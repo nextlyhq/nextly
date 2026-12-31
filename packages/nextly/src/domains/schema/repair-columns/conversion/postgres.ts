@@ -18,6 +18,7 @@ import { sql, TransactionRollbackError, type SQL } from "drizzle-orm";
 import { NextlyError } from "../../../../errors/nextly-error";
 import { querySqlRows } from "../../pipeline/classifier/count-helpers";
 import type { PgCollation } from "../../pipeline/live-table-facts";
+import { pgRelationOf } from "../../pipeline/pg-visible-relation";
 import { referenceConversionStatements } from "../../pipeline/reference-list-conversion";
 import { quoteIdent } from "../../pipeline/sql-templates/identifier-quoting";
 import { postgresAlterTypeUsing } from "../../pipeline/sql-templates/postgres-alter-type-using";
@@ -506,7 +507,7 @@ interface ForeignKeyRow {
 
 /**
  * Reads the facts `postgresCarry` judges, from the catalog of the table an unqualified statement
- * reaches (`to_regclass(quote_ident(..))`). The new type is resolved by PostgreSQL itself
+ * reaches (`pgRelationOf`: the stored name quoted, then resolved). The new type is resolved by PostgreSQL itself
  * (`to_regtype`), so what it can cast, collate and index is the database's answer.
  */
 async function readPostgresCarryFacts(
@@ -516,7 +517,7 @@ async function readPostgresCarryFacts(
   facts: Omit<PostgresCarryFacts, "expressions">;
   definitions: ExpressionDefinitions;
 }> {
-  const relation = sql`to_regclass(quote_ident(${request.table}))`;
+  const relation = pgRelationOf(request.table);
   const newType = sql`to_regtype(${renderedType(request.to)})`;
   // The collation is read here, through the same quoted relation as the rest, so a mixed-case
   // table is found and its column's own collation restated. A default casts automatically where it keeps its type, where PostgreSQL has an implicit or

@@ -47,12 +47,9 @@ import type { NoticeIntent } from "./notice-kinds";
 /**
  * The Inbox's tabs: "For you", what people did that involves the person, and
  * "Alerts", what on the site needs fixing.
- *
- * @experimental
  */
 export const NOTICE_TABS = ["for-you", "alerts"] as const;
 
-/** @experimental */
 export type NoticeTab = (typeof NOTICE_TABS)[number];
 
 /** The intent each tab lists. */
@@ -75,8 +72,6 @@ const EVERY_INTENT_HAS_A_TAB: [
  * The tab an intent's notices are listed in: {@link INTENT_OF} read the
  * other way, so the tab a kind is offered under and the tab that lists its
  * notices are one mapping.
- *
- * @experimental
  */
 export function tabOfIntent(intent: NoticeIntent): NoticeTab {
   const tab = NOTICE_TABS.find(each => INTENT_OF[each] === intent);
@@ -254,6 +249,32 @@ export class NoticeQuery {
     return Object.fromEntries(
       keys.map(key => [key, Number(row?.[key] ?? 0)])
     ) as Record<K, number>;
+  }
+
+  /**
+   * Which of `kinds` this person holds at least one notice of, in any state:
+   * unread, read, an alert fixed or open, or filed away as Done. One
+   * statement, grouped by kind, so a person with many items of a kind still
+   * answers one row for it.
+   */
+  static async kindsHeld(
+    db: NoticeQueryDb,
+    userId: string,
+    kinds: readonly string[]
+  ): Promise<Set<string>> {
+    if (kinds.length === 0) return new Set();
+    const table = noticesTables(db.dialect).nextlyNotices;
+    const rows = await db
+      .getDrizzle<DrizzleSelect>()
+      .select({ kind: table.kind })
+      .from(table)
+      .where(and(eq(table.userId, userId), inArray(table.kind, [...kinds])))
+      .groupBy(table.kind);
+    const held = new Set<string>();
+    for (const row of rows) {
+      if (typeof row.kind === "string") held.add(row.kind);
+    }
+    return held;
   }
 
   /** The statement {@link count} runs, for one to embed it. */

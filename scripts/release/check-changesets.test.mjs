@@ -1,13 +1,25 @@
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import {
+  baseOption,
   checkChangesets,
   declaredReleases,
+  departureEdits,
   fixedGroupShape,
   groupMatchesWorkspace,
   lockstepPackages,
+  onlyDropsDeparted,
+  parseCatFileBatch,
   pathsToCheck,
   problemsWith,
+  readAtRef,
+  releasedIn,
 } from "./check-changesets.mjs";
 
 /** A lockstep group small enough to read, shaped like the real one. */
@@ -479,4 +491,329 @@ describe("what the check is pointed at", () => {
     // none at all — and that must not be a failure.
     expect(checkChangesets([], () => "", CONFIG, WORKSPACE)).toEqual([]);
   });
+});
+
+describe("a changeset edited only because a package left the workspace", () => {
+  // Written when the group was `nextly`, `@nextlyhq/ui` and a package since
+  // removed, so it predates `@nextlyhq/builder`: the backlog's shape.
+  const BEFORE = changeset([
+    ["nextly", "patch"],
+    ["@nextlyhq/ui", "patch"],
+    ["@nextlyhq/departed", "patch"],
+  ]);
+  const AFTER = changeset([
+    ["nextly", "patch"],
+    ["@nextlyhq/ui", "patch"],
+  ]);
+
+  it("is recognised when the only change is the departed name", () => {
+    expect(onlyDropsDeparted(BEFORE, AFTER, WORKSPACE.all)).toBe(true);
+  });
+
+  it("is not held to a group it predates, and an unexempted read of it is", () => {
+    // The pair separates the exemption from a check that passes anything: the
+    // same file, judged in full, is missing `@nextlyhq/builder`.
+    const read = () => AFTER;
+    expect(
+      checkChangesets(["a.md"], read, CONFIG, WORKSPACE, new Set(["a.md"]))
+    ).toEqual([]);
+    const full = checkChangesets(["a.md"], read, CONFIG, WORKSPACE);
+    expect(full).toHaveLength(1);
+    expect(full[0]).toContain("@nextlyhq/builder");
+  });
+
+  it("keeps every other check: a bump other than patch is still reported", () => {
+    const minorBefore = changeset([
+      ["nextly", "minor"],
+      ["@nextlyhq/departed", "patch"],
+    ]);
+    const minorAfter = changeset([["nextly", "minor"]]);
+    expect(onlyDropsDeparted(minorBefore, minorAfter, WORKSPACE.all)).toBe(
+      true
+    );
+    const problems = checkChangesets(
+      ["a.md"],
+      () => minorAfter,
+      CONFIG,
+      WORKSPACE,
+      new Set(["a.md"])
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("nextly: minor");
+  });
+
+  it("is still one when the summary only gained or lost whitespace", () => {
+    // The commit hook formats every staged Markdown file, so a departure edit
+    // can arrive with a blank line Prettier added.
+    const reflowed = AFTER.replace(
+      "Something changed.",
+      "Something\n\nchanged."
+    );
+    expect(onlyDropsDeparted(BEFORE, reflowed, WORKSPACE.all)).toBe(true);
+  });
+
+  it("is not one when the summary changed too", () => {
+    const reworded = AFTER.replace("Something changed.", "Something else.");
+    expect(onlyDropsDeparted(BEFORE, reworded, WORKSPACE.all)).toBe(false);
+  });
+
+  it("is not one when a bump changed too", () => {
+    const bumped = changeset([
+      ["nextly", "minor"],
+      ["@nextlyhq/ui", "patch"],
+    ]);
+    expect(onlyDropsDeparted(BEFORE, bumped, WORKSPACE.all)).toBe(false);
+  });
+
+  it("is not one when a package was added", () => {
+    const widened = changeset([
+      ["nextly", "patch"],
+      ["@nextlyhq/ui", "patch"],
+      ["@nextlyhq/builder", "patch"],
+    ]);
+    expect(onlyDropsDeparted(BEFORE, widened, WORKSPACE.all)).toBe(false);
+  });
+
+  it("is not one when the name taken out still belongs to the workspace", () => {
+    // Dropping a package that is still here is an author narrowing a changeset,
+    // which is exactly what coverage exists to catch.
+    const withUi = changeset([
+      ["nextly", "patch"],
+      ["@nextlyhq/ui", "patch"],
+    ]);
+    const withoutUi = changeset([["nextly", "patch"]]);
+    expect(onlyDropsDeparted(withUi, withoutUi, WORKSPACE.all)).toBe(false);
+  });
+
+  it("is not one when nothing was taken out", () => {
+    expect(onlyDropsDeparted(AFTER, AFTER, WORKSPACE.all)).toBe(false);
+  });
+
+  it("is not one when either side cannot be read", () => {
+    expect(onlyDropsDeparted("no frontmatter", AFTER, WORKSPACE.all)).toBe(
+      false
+    );
+    expect(onlyDropsDeparted(BEFORE, "no frontmatter", WORKSPACE.all)).toBe(
+      false
+    );
+  });
+
+  it("never covers an added changeset, which has no base to compare", () => {
+    const files = { "old.md": AFTER, "new.md": AFTER };
+    const atBase = { "old.md": BEFORE };
+    expect(
+      departureEdits(
+        ["old.md", "new.md"],
+        path => files[path],
+        path => atBase[path],
+        WORKSPACE.all
+      )
+    ).toEqual(new Set(["old.md"]));
+  });
+});
+
+describe("reading changesets at the base commit", () => {
+  it("reads blobs by their size in bytes and leaves out a path that was missing", () => {
+    // "é" is two bytes: a size read as characters would cut the next header.
+    const first = Buffer.from('---\n"nextly": patch\n---\n\nCafé.\n');
+    const output = Buffer.concat([
+      Buffer.from(`${"a".repeat(40)} blob ${first.length}\n`),
+      first,
+      Buffer.from("\nHEAD:.changeset/new.md missing\n"),
+    ]);
+    const texts = parseCatFileBatch(output, [
+      ".changeset/old.md",
+      ".changeset/new.md",
+    ]);
+    expect(texts.get(".changeset/old.md")).toBe(first.toString("utf8"));
+    expect(texts.has(".changeset/new.md")).toBe(false);
+  });
+
+  it("reads a real repository's files at a commit", () => {
+    const committed = changeset([["nextly", "patch"]]);
+    const repo = mkdtempSync(join(tmpdir(), "check-changesets-"));
+    try {
+      const git = (...args) =>
+        execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+      git("init", "-q", "-b", "main");
+      writeFileSync(join(repo, "a.md"), committed);
+      git("add", "-A");
+      git(
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "-m",
+        "base"
+      );
+      // The working copy moves on; the base is what was committed.
+      writeFileSync(join(repo, "a.md"), COMPLETE);
+      const texts = readAtRef("HEAD", ["a.md", "b.md"], repo);
+      expect(texts.get("a.md")).toBe(committed);
+      expect(texts.has("b.md")).toBe(false);
+      // lint-staged passes absolute paths; each is answered under the path
+      // it was given.
+      const absolute = join(repo, "a.md");
+      expect(readAtRef("HEAD", [absolute], repo).get(absolute)).toBe(committed);
+      expect(() => readAtRef("no-such-ref", ["a.md"], repo)).toThrow(
+        "names no commit"
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the --base option", () => {
+  it("is taken out of the arguments, leaving the paths", () => {
+    expect(baseOption(["--base", "HEAD^1", "a.md"])).toEqual({
+      base: "HEAD^1",
+      rest: ["a.md"],
+    });
+  });
+
+  it("is absent from a hand-run, which then judges every file in full", () => {
+    expect(baseOption(["a.md"])).toEqual({ base: undefined, rest: ["a.md"] });
+  });
+
+  it("refuses to run without the commit it names", () => {
+    expect(() => baseOption(["--base"])).toThrow("needs the commit");
+  });
+});
+
+describe("changesets a prerelease has already used", () => {
+  /** A `pre.json` in the given mode, listing the given changeset ids as used. */
+  const preState = (mode, changesets) =>
+    JSON.stringify({ mode, tag: "alpha", initialVersions: {}, changesets });
+
+  const RELEASED = ".changeset/released-before-the-group-grew.md";
+  const TODAYS = ".changeset/written-today.md";
+
+  it("names the ones pre.json lists, by id", () => {
+    expect(
+      releasedIn(
+        [RELEASED, TODAYS],
+        preState("pre", ["released-before-the-group-grew"])
+      )
+    ).toEqual(new Set([RELEASED]));
+  });
+
+  it("matches the whole id, not a name it begins or ends with", () => {
+    expect(
+      releasedIn(
+        [".changeset/written-today-too.md", ".changeset/not-written-today.md"],
+        preState("pre", ["written-today"])
+      )
+    ).toEqual(new Set());
+  });
+
+  it("names none while leaving pre mode, which reads them all", () => {
+    expect(
+      releasedIn(
+        [RELEASED],
+        preState("exit", ["released-before-the-group-grew"])
+      )
+    ).toEqual(new Set());
+  });
+
+  it("names none outside pre mode, where there is no pre.json", () => {
+    expect(releasedIn([RELEASED], null)).toEqual(new Set());
+  });
+
+  it("is not held to a group that grew after it, and a new one still is", () => {
+    const short = changeset([["nextly", "patch"]]);
+    const released = releasedIn(
+      [RELEASED, TODAYS],
+      preState("pre", ["released-before-the-group-grew"])
+    );
+    const problems = checkChangesets(
+      [RELEASED, TODAYS],
+      () => short,
+      CONFIG,
+      WORKSPACE,
+      released
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`${TODAYS}: missing 2 of 3`);
+  });
+
+  it("keeps every other check, since a release still reads it", () => {
+    // Changesets checks each file's packages against the workspace before it
+    // sets the used ones aside, so a name no package answers to still fails.
+    const stray = changeset([
+      ...PACKAGES.map(name => [name, "patch"]),
+      ["@nextlyhq/departed", "patch"],
+    ]);
+    const problems = checkChangesets(
+      [RELEASED],
+      () => stray,
+      CONFIG,
+      WORKSPACE,
+      releasedIn(
+        [RELEASED],
+        preState("pre", ["released-before-the-group-grew"])
+      )
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("@nextlyhq/departed");
+  });
+});
+
+describe("running the script", () => {
+  const SCRIPT = fileURLToPath(
+    new URL("./check-changesets.mjs", import.meta.url)
+  );
+
+  /**
+   * Runs the script with `args`, its stdin a pipe that is written `input` and
+   * ended only when `endStdin` says so, and answers how it ended, or "still
+   * running" when it has not within `waitMs`.
+   */
+  function run(args, { endStdin, input = "", waitMs = 15_000 }) {
+    return new Promise(resolve => {
+      const child = spawn(process.execPath, [SCRIPT, ...args], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", chunk => (stdout += chunk));
+      child.stderr.on("data", chunk => (stderr += chunk));
+      const timer = setTimeout(() => {
+        child.kill();
+        resolve("still running");
+      }, waitMs);
+      child.on("exit", code => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr });
+      });
+      if (input !== "") child.stdin.write(input);
+      if (endStdin) child.stdin.end();
+    });
+  }
+
+  it("ends with files as arguments while stdin stays open and silent", async () => {
+    // As the commit hook calls it from a background shell: arguments name the
+    // files, and stdin is a pipe nobody writes to or closes.
+    const result = await run(["package.json"], { endStdin: false });
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: expect.stringContaining("No changesets added or edited"),
+    });
+  }, 20_000);
+
+  it("still reads the list from stdin when no argument is given", async () => {
+    // As CI calls it: only `--base` as an argument, the list piped in, then
+    // the pipe closed. The one path piped names no file, so only a script
+    // that read it fails, naming it.
+    const result = await run(["--base", "HEAD"], {
+      endStdin: true,
+      input: ".changeset/piped-in-and-never-written.md\n",
+    });
+    expect(result).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("piped-in-and-never-written.md"),
+    });
+  }, 20_000);
 });

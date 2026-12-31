@@ -4,11 +4,12 @@
  *
  * - Design › Styles › Button › Primary: in Normal, Hover and Disabled, the
  *   Background color left empty shows the colour it inherits, named by its
- *   variable, grayed, its swatch painted, and tagged "Block defaults".
+ *   variable, grayed, its swatch painted, and tagged "from site", since the
+ *   block's default is one of the site's colours.
  * - A worn style (Secondary), edited at Hover, shows its own Normal value
- *   tagged "Normal".
+ *   tagged "from Normal".
  * - A placed Button wearing Secondary, at Hover and Disabled: its empty
- *   Background color says "Secondary style", named by its variable.
+ *   Background color says "from Secondary style", named by its variable.
  * - The variable's code name shows only while "Show CSS names" is on.
  *
  * Reads the site's styles and writes none, so it takes the site style's
@@ -20,6 +21,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { openDesignGroup } from "./support/design-groups";
+import { panelMenuButton } from "./support/inspector-top";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -152,7 +154,8 @@ async function inheritedBackground(page: Page) {
       (element as HTMLElement).style.getPropertyValue("--nx-swatch")
     ),
     inherited: (await swatch.getAttribute("data-inherited")) !== null,
-    tag: await row.locator("[data-source-tag]").textContent(),
+    // With the label: the box holds the swatch and the colour's name.
+    tag: await row.locator("label [data-source-tag]").textContent(),
   };
 }
 
@@ -177,7 +180,7 @@ test.describe("every state shows what it inherits", () => {
       expectNamed(shown.hint);
       expect(shown.painted, state).not.toBe("");
       expect(shown.inherited, state).toBe(true);
-      expect(shown.tag, state).toBe("Block defaults");
+      expect(shown.tag, state).toBe("from site");
     }
   });
 
@@ -191,7 +194,7 @@ test.describe("every state shows what it inherits", () => {
     expect(shown.value).toBe("");
     expectNamed(shown.hint);
     expect(shown.painted).not.toBe("");
-    expect(shown.tag).toBe("Normal");
+    expect(shown.tag).toBe("from Normal");
   });
 
   test("a placed Button wearing Secondary names the style, in Hover and Disabled, with the code name only under Show CSS names", async ({
@@ -217,13 +220,13 @@ test.describe("every state shows what it inherits", () => {
       expect(shown.value, state).toBe("");
       expectNamed(shown.hint);
       expect(shown.painted, state).not.toBe("");
-      expect(shown.tag, state).toBe("Secondary style");
+      expect(shown.tag, state).toBe("from Secondary style");
     }
 
     // The variable's code name, only while CSS names are shown.
     const names = backgroundRow(page).locator(".nx-css-names");
     await expect(names).toHaveCount(0);
-    const options = page.getByRole("button", { name: "Panel options" });
+    const options = panelMenuButton(page);
     const toggle = page.getByRole("menuitemcheckbox", {
       name: "Show CSS names",
     });

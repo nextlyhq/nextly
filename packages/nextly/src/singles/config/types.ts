@@ -204,10 +204,9 @@ export interface SingleAdminOptions {
    * Single, and for the Single opened in a language other than the default.
    *
    * Without it, the Single opens as a collection of the same shape would: in
-   * a view that asks to open first for its main field (the first top-level
-   * field that is not hidden, not `title` and not `slug`), so a Single whose
-   * main field is a page layout opens in the Page Builder, and in the form
-   * otherwise. `"form"` keeps it in the form.
+   * a view that asks to open first for its main field (see `mainField`), so
+   * a Single with a page layout opens in the Page Builder wherever the layout
+   * sits, and in the form otherwise. `"form"` keeps it in the form.
    *
    * A path no view offered on a field type answers, or one whose field type
    * is not among the Single's top-level fields, stops the boot. A view a
@@ -219,6 +218,19 @@ export interface SingleAdminOptions {
    * ```
    */
   opensIn?: string;
+
+  /**
+   * @experimental The field the Single opens on, by name, where it has more
+   * than one field a document view asks to open first for, as a
+   * collection's `admin.mainField`. The boot refuses a Single with several
+   * that names none, and a name that is not one of them.
+   *
+   * @example
+   * ```typescript
+   * admin: { mainField: "layout" }
+   * ```
+   */
+  mainField?: string;
 }
 
 // ============================================================

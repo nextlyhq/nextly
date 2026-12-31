@@ -1,4 +1,5 @@
 import { pluginAdminSlug } from "@nextlyhq/plugin-sdk";
+import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -39,8 +40,18 @@ describe("what the server and the admin screens agree on", () => {
     expect(admin?.menu).toEqual([
       expect.objectContaining({
         to: adminPageHref("list"),
+        // An address card, apart from the Users icon staff accounts wear in
+        // Settings.
+        icon: "Contact",
         requiredPermission: "read-accounts",
       }),
     ]);
+  });
+
+  it("names only icons the admin draws, so its menu item is not a generic glyph", () => {
+    // A name the admin's icon set lacks is drawn as its fallback, silently.
+    expect(
+      iconsTheAdminCannotDraw(accounts({ origin: "https://shop.example.com" }))
+    ).toEqual([]);
   });
 });

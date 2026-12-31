@@ -31,6 +31,7 @@ import {
   LEDGER_RETENTION_MS,
   type TagExpiryLedgerAdapter,
 } from "../../runtime/cache/tag-expiry-ledger";
+import { staleMarksFor } from "../../runtime/cache/tag-stale-marks";
 import type { Logger } from "../../shared/types";
 import { pruneAuditDataSafely, type AuditPruneAdapter } from "../audit/prune";
 import {
@@ -107,7 +108,10 @@ export interface RetentionPassInput {
   pluginEvents?: boolean;
   /** Sweep recorded preview links long past their end. */
   previewLinks?: boolean;
-  /** Prune cache tag expiries older than the ledger keeps them. */
+  /**
+   * Prune cache tag expiries older than the ledger keeps them, and the cache
+   * tag stale marks older than that too.
+   */
   cacheTagExpiries?: boolean;
   /** Prune Inbox items past the Inbox's own fixed windows. */
   notices?: boolean;
@@ -337,7 +341,9 @@ export function buildRetentionPasses(
   // On wherever a configuration reached the call site, as the sweeps above
   // are: the cache handlers refuse entries older than the ledger keeps a tag's
   // expiry, so a row past that age decides nothing, and without the pass the
-  // table keeps one row for every tag ever expired.
+  // table keeps one row for every tag ever expired. The stale marks are
+  // pruned on the same turn and at the same age, by a prune of their own,
+  // for the same reason: a mark older than any entry served marks nothing.
   if (input.cacheTagExpiries)
     passes.push({
       key: CACHE_TAG_EXPIRIES_RETENTION_GATE_KEY,
@@ -353,6 +359,20 @@ export function buildRetentionPasses(
           warnQuietly(
             input.logger,
             "Cache tag expiries retention pass failed",
+            {
+              error: error instanceof Error ? error.message : "unknown error",
+            }
+          );
+        }
+        // Apart from the ledger's, so a failure of one leaves the other.
+        try {
+          await staleMarksFor(input.adapter).prune(LEDGER_RETENTION_MS, {
+            maxBatches,
+          });
+        } catch (error) {
+          warnQuietly(
+            input.logger,
+            "Cache tag stale marks retention pass failed",
             {
               error: error instanceof Error ? error.message : "unknown error",
             }

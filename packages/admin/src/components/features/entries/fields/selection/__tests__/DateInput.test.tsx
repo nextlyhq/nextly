@@ -93,4 +93,53 @@ describe("DateInput west of UTC", () => {
     // 20:00 UTC is noon in Los Angeles in January.
     expect(input(container).value).toBe("2025-01-01T12:00");
   });
+
+  it("keeps a date whose year is being typed digit by digit", () => {
+    const { container } = render(<Harness value={null} />);
+    // What a browser reports as the year 2026 is typed after the day and
+    // the month: the year 0002, then 0020, 0202 and 2026. Each must stay in
+    // the field: written back without its leading zeros, the value is one a
+    // date input refuses, and the browser empties the field.
+    for (const typed of [
+      "0002-12-01",
+      "0020-12-01",
+      "0202-12-01",
+      "2026-12-01",
+    ]) {
+      fireEvent.change(input(container), { target: { value: typed } });
+      expect(input(container).value).toBe(typed);
+    }
+    expect(saved).toBe("2026-12-01T00:00:00.000Z");
+  });
+
+  it("keeps a month and a date and time whose year is being typed", () => {
+    const month = render(<Harness appearance="monthOnly" value={null} />);
+    fireEvent.change(input(month.container), { target: { value: "0002-12" } });
+    expect(input(month.container).value).toBe("0002-12");
+
+    const moment = render(<Harness appearance="dayAndTime" value={null} />);
+    fireEvent.change(input(moment.container), {
+      target: { value: "0002-12-01T10:30" },
+    });
+    expect(input(moment.container).value).toBe("0002-12-01T10:30");
+  });
+
+  it("keeps a date whose year runs past four digits as it is typed", () => {
+    // A date input with no latest date takes a year of up to six digits, so
+    // one digit too many is a keystroke away: kept, it can be deleted again.
+    const { container } = render(<Harness value={null} />);
+    fireEvent.change(input(container), { target: { value: "20261-12-01" } });
+    expect(input(container).value).toBe("20261-12-01");
+    expect(saved).toBe("+020261-12-01T00:00:00.000Z");
+
+    const month = render(<Harness appearance="monthOnly" value={null} />);
+    fireEvent.change(input(month.container), { target: { value: "20261-12" } });
+    expect(input(month.container).value).toBe("20261-12");
+
+    const moment = render(<Harness appearance="dayAndTime" value={null} />);
+    fireEvent.change(input(moment.container), {
+      target: { value: "20261-12-01T10:30" },
+    });
+    expect(input(moment.container).value).toBe("20261-12-01T10:30");
+  });
 });

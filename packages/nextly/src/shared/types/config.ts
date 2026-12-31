@@ -40,6 +40,7 @@ import type {
 import type { AnyJobDefinition } from "../../domains/jobs/job-registry";
 import {
   resolveStoreSetting,
+  resolveStoreTimeoutSetting,
   type LimitStoreSelection,
   type RateLimitStoreSetting,
 } from "../../domains/limits/limit-store-setting";
@@ -180,6 +181,42 @@ export interface DatabaseConfig {
   };
 
   /**
+   * @experimental MySQL-only options.
+   */
+  mysql?: {
+    /**
+     * The isolation level each transaction Nextly opens on MySQL runs at:
+     * `"read committed"` (the default), as on PostgreSQL, or
+     * `"repeatable read"`, InnoDB's own default.
+     *
+     * At READ COMMITTED each plain read sees what other connections have
+     * committed by the time it runs, which is how Nextly's code is written
+     * and tested. At REPEATABLE READ every plain read of a transaction
+     * answers from one snapshot taken at its first read. A transaction that
+     * names its own level keeps it either way, as does a plugin's
+     * `ctx.db.transaction(fn, { isolation: "snapshot" })`.
+     *
+     * READ COMMITTED needs row-based binary logging. On a server whose binary
+     * log is on with `binlog_format=STATEMENT`, the adapter keeps REPEATABLE
+     * READ whatever this says. Where the server's sessions start with
+     * autocommit off, it sets no level whatever this says, so transactions run
+     * at the session's own, InnoDB's REPEATABLE READ by default. Nextly prints
+     * a warning naming the server setting for either, at start and in each CLI
+     * command.
+     *
+     * Applies to the adapter Nextly builds from the environment, at start and
+     * in every CLI command that loads the config; `initDatabase()` and the service dispatcher's
+     * fallback, which have no config, build theirs at the default. An adapter the application builds and passes in
+     * keeps its own `transactionIsolation` option. PostgreSQL and SQLite
+     * ignore it with a warning, so a config shared across dialects does not
+     * have to branch; a value that is neither level is refused at start.
+     *
+     * @default "read committed"
+     */
+    transactionIsolation?: "read committed" | "repeatable read";
+  };
+
+  /**
    * Directory for generated Drizzle schema files.
    * Each collection generates a separate schema file.
    *
@@ -247,6 +284,32 @@ export interface DatabaseConfig {
    * ```
    */
   rawSqlPlugins?: readonly string[];
+
+  /**
+   * @experimental The bounds every transaction opened through REST, the
+   * admin, plugin routes and the Direct API is held to, in milliseconds; 0
+   * turns one off. PostgreSQL enforces both, per
+   * transaction. MySQL bounds the lock wait (`innodb_lock_wait_timeout`, in
+   * whole seconds) and has no idle bound; SQLite runs as without them.
+   *
+   * - `idleMs`: the database ends a transaction no statement has run on for
+   *   this long, and rolls it back, so a save whose process stopped part way
+   *   never keeps holding its collection's locks. The save answers "cancelled,
+   *   nothing was saved". Only time between statements counts.
+   * - `lockWaitMs`: a statement waiting for another save's lock fails after
+   *   this long, answered busy with a retry hint. Keep it longer than
+   *   `idleMs`, so a save queued behind a stopped one goes through once the
+   *   database ends that one.
+   *
+   * The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and
+   * are not held to them.
+   *
+   * @default { idleMs: 30000, lockWaitMs: 40000 }
+   */
+  transactionBounds?: {
+    idleMs?: number;
+    lockWaitMs?: number;
+  };
 }
 
 // ============================================================
@@ -319,6 +382,17 @@ export interface RateLimitingConfig {
    * @experimental
    */
   maxEntries?: number;
+
+  /**
+   * How long one call to the limit store may take, in milliseconds, before
+   * it is answered as unavailable, and each limit decides as it does while
+   * its store is away: core's sign-in is refused, the API let through
+   * uncounted. Sized for a database in another region by default; at most a
+   * minute.
+   *
+   * @default 5000
+   */
+  storeTimeoutMs?: number;
 
   /**
    * Function to generate a unique key for rate limiting.
@@ -399,6 +473,8 @@ export interface SanitizedRateLimitingConfig {
   singleInstance?: boolean;
   /** The most live entries the selected store holds; its default when absent. */
   maxEntries?: number;
+  /** How long a limit store call may take; the default when absent. */
+  storeTimeoutMs?: number;
   /** Function to generate a unique key for rate limiting (optional) */
   keyGenerator?: (request: Request) => string;
   /** Function to skip rate limiting for certain requests (optional) */
@@ -459,6 +535,31 @@ export interface SanitizedApiKeysConfig {
 // ============================================================
 
 /**
+ * How the command line and agents may reach this site.
+ *
+ * @experimental
+ */
+export interface AgentsConfig {
+  /**
+   * Whether the command line may sign in by phone: `nextly login --device`,
+   * or where no browser can be opened, shows a short code and a link that a
+   * person signed in to the admin on another device enters and approves.
+   * On unless set to `false`, which refuses it, including a phone sign-in
+   * already started, at its next step. Signing in through the browser is
+   * not affected.
+   *
+   * @default true
+   * @experimental
+   */
+  phoneSignIn?: boolean;
+}
+
+/** {@link AgentsConfig} once defaults are applied. @experimental */
+export interface SanitizedAgentsConfig {
+  phoneSignIn: boolean;
+}
+
+/**
  * Security configuration for Nextly.
  *
  * Controls security headers, CORS, file upload restrictions, and
@@ -512,6 +613,13 @@ export interface SecurityConfig {
     json?: string | number;
     multipart?: string | number;
     fileSize?: string | number;
+    /**
+     * The largest request body the host lets through, which the admin states
+     * and checks before an upload, lowering `fileSize` where it is smaller.
+     * On Vercel (where `VERCEL=1` is set) it is 4.5 MB without this; set it
+     * for a plan or a proxy with another limit.
+     */
+    requestBody?: string | number;
     fileCount?: number;
     fieldCount?: number;
     fieldSize?: string | number;
@@ -552,6 +660,18 @@ export interface SecurityConfig {
   trustProxy?: boolean;
 
   /**
+   * @experimental The site is behind Cloudflare: every request reaches it
+   * through Cloudflare, which sets its own location headers (`cf-ipcountry`,
+   * and `cf-ipcity` where its visitor location headers are on). The
+   * approximate place a command line sign-in page shows is then read from
+   * them. Unset, those headers are whatever the client sent, and are never
+   * read. Vercel's own location headers are read on Vercel without this.
+   *
+   * @default false
+   */
+  behindCloudflare?: boolean;
+
+  /**
    * @experimental Where a plugin's password check asks whether a password
    * has appeared in a breach, when the plugin asks for that check.
    *
@@ -559,6 +679,38 @@ export interface SecurityConfig {
    * the password's SHA-1 (20 bits) ever leave the process.
    */
   breachedPasswords?: BreachedPasswordsConfig;
+
+  /**
+   * @experimental Loopback and private hosts a plugin's `ctx.fetch` may
+   * reach, by plugin name: a model server on this machine or the LAN, such
+   * as Ollama or LM Studio, that a plugin cannot name in its own manifest.
+   *
+   * Each entry is ONE exact host, `host[:port]`: a hostname, or a loopback or
+   * private IP address (IPv6 in brackets). Without a port it means port 80,
+   * a plain-http service; any other port, 443 included, is named with its
+   * number. No wildcards, ranges or CIDR blocks. A named host may answer
+   * with a private address and may be reached over plain `http`. A redirect
+   * reaches a named host only from a named host, and every other hop is
+   * judged by the ordinary rules. Cloud metadata, link-local, carrier-NAT
+   * and unspecified addresses (`169.254.0.0/16`, `fe80::/10`,
+   * `fd00:ec2::/32`, `fd20:ce::/32`, `fd00:c1::/32`, `100.64.0.0/10`,
+   * `0.0.0.0`, `::`) are refused even when named, and an entry that is not
+   * accepted stops the start with an error naming it.
+   *
+   * Entries only add to a plugin whose manifest declares
+   * `capabilities.net.outbound`. Read from this config before any plugin's
+   * `setup` runs, so no plugin can add to it.
+   *
+   * @example
+   * ```typescript
+   * security: {
+   *   pluginPrivateHosts: {
+   *     "@acme/plugin-ai": ["localhost:11434", "192.168.1.20:1234"],
+   *   },
+   * }
+   * ```
+   */
+  pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
 }
 
 /**
@@ -609,8 +761,10 @@ export interface AdminBrandingColors {
 }
 
 /**
- * The site's own name for its environment, shown beside it, and the changes
- * its config makes to the environments' safety defaults.
+ * The site's own name for its environment, shown beside the environment's
+ * name in the admin's environment mark and in System health, and the changes
+ * its config makes to the environments' safety defaults. The mark's colour
+ * always comes from the environment itself.
  *
  * @example
  * // One config for every deployment: each sets its own label.
@@ -628,7 +782,11 @@ export interface AdminEnvironmentConfig {
    * characters. Optional: a site may change its defaults without naming it.
    */
   label?: string;
-  /** How loudly the badge reads. Defaults to `"neutral"`. */
+  /**
+   * No longer read: the environment mark takes its colour from the
+   * environment, so a config can't make production look calm or staging look
+   * live. Still accepted, so a config that sets it starts as before.
+   */
   tone?: AdminEnvironmentTone;
   /**
    * Safety defaults this site sends normally instead, by environment: `local`
@@ -640,7 +798,7 @@ export interface AdminEnvironmentConfig {
   defaults?: SafetyDefaultOverrides;
 }
 
-/** The tones an environment badge may take. */
+/** The tones the config accepts for `tone`, which is no longer read. */
 export type AdminEnvironmentTone = "neutral" | "warning" | "critical";
 
 /** Every tone a badge may take, which the startup check holds a config to. */
@@ -713,6 +871,16 @@ export interface AdminBrandingConfig {
 }
 
 /**
+ * @experimental A site's override for one of a plugin's menu items.
+ */
+export interface PluginItemOverride {
+  /** Where the item appears; `"none"` draws no menu link for it. */
+  placement?: AdminPlacement;
+  /** Its order among the items in that place (lower = higher). */
+  order?: number;
+}
+
+/**
  * Per-plugin overrides for sidebar placement and appearance.
  *
  * The host developer can override any subset of a plugin's admin config
@@ -720,8 +888,30 @@ export interface AdminBrandingConfig {
  * only specified fields override the plugin author's defaults.
  */
 export interface PluginOverride {
-  /** Override the plugin's sidebar placement */
+  /**
+   * Override where the plugin's menu items appear, for each item that names
+   * no place of its own. There is no Plugins place: one naming nothing gets
+   * no menu link, and a development start warns about its page.
+   */
   placement?: AdminPlacement;
+  /**
+   * @experimental Override one top-level menu item's place or order, keyed
+   * by the item's `to` as the plugin writes it (a collection link may also be
+   * keyed by the slug this site renamed it to). Wins over the item's own
+   * `section` and over `placement` above. A child item is drawn inside its
+   * parent, so it moves or hides with its parent and is not keyed here. There is no admin screen for this; it is
+   * changed here, in code.
+   *
+   * @example
+   * ```ts
+   * pluginOverrides: {
+   *   "acme-reports": {
+   *     items: { "/admin/plugins/acme-reports/settings": { placement: "standalone" } },
+   *   },
+   * }
+   * ```
+   */
+  items?: Record<string, PluginItemOverride>;
   /** Override the plugin's sort order */
   order?: number;
   /** Override the position anchor for standalone plugins (which built-in section to appear after) */
@@ -892,6 +1082,27 @@ export interface AuthConfig {
   loginPlugins?: readonly string[];
 
   /**
+   * @experimental Plugins allowed to issue AI-app passes, by name.
+   *
+   * A plugin that declares `capabilities.auth.aiAppPasses` opens a door for
+   * AI apps with `ctx.auth.aiAppPasses`: each pass it begins lets an AI app
+   * act for the person who connects it, with that person's roles. Declaring
+   * it is not enough: the app lists the plugin here too, and an enabled
+   * plugin that declares it without being listed refuses the boot, naming
+   * the line to add.
+   *
+   * Not a sandbox, as for `loginPlugins`: the listing keeps the grant in the
+   * app's code review, so a plugin update cannot add it quietly.
+   *
+   * @default []
+   * @example
+   * ```ts
+   * auth: { aiAppPassPlugins: ["@nextlyhq/plugin-mcp"] }
+   * ```
+   */
+  aiAppPassPlugins?: readonly string[];
+
+  /**
    * Your own password hasher, for every account password: creating an
    * account, setting, changing and resetting one, an invite, the first
    * password, and every sign-in. Without one, core hashes with bcrypt.
@@ -934,6 +1145,12 @@ export interface SanitizedAuthConfig {
    * sanitization always fills it, defaulting to `[]`.
    */
   loginPlugins?: readonly string[];
+  /**
+   * @experimental Plugins allowed to issue AI-app passes
+   * (`auth.aiAppPassPlugins`). Optional here so a consumer's existing `auth`
+   * object stays assignable; sanitization always fills it, defaulting to `[]`.
+   */
+  aiAppPassPlugins?: readonly string[];
   /** The app's password hasher (`auth.passwordHasher`), when it brings one. */
   passwordHasher?: PasswordHasher;
 }
@@ -946,6 +1163,7 @@ export const DEFAULT_AUTH_CONFIG: SanitizedAuthConfig = {
   allowRegistration: false,
   minPasswordLength: 8,
   loginPlugins: [],
+  aiAppPassPlugins: [],
 };
 
 // ============================================================
@@ -1051,6 +1269,18 @@ export interface NextlyConfig {
 
   /** Security configuration for headers, CORS, uploads, and sanitization. */
   security?: SecurityConfig;
+
+  /**
+   * How the command line and agents may reach this site.
+   *
+   * @example
+   * ```typescript
+   * agents: { phoneSignIn: false }
+   * ```
+   *
+   * @experimental
+   */
+  agents?: AgentsConfig;
 
   /** Admin UI customization. */
   admin?: AdminConfig;
@@ -1195,7 +1425,11 @@ export interface SanitizedNextlyConfig {
   typescript: Required<TypeScriptConfig>;
 
   /** Database configuration with defaults applied. */
-  db: Required<DatabaseConfig>;
+  // Every setting filled, except the transaction bounds and the MySQL
+  // options: a type a consumer may build by hand stays as it was before they
+  // were added, and `sanitizeConfig` still fills them.
+  db: Required<Omit<DatabaseConfig, "transactionBounds" | "mysql">> &
+    Pick<DatabaseConfig, "transactionBounds" | "mysql">;
 
   /**
    * Rate limiting configuration.
@@ -1239,6 +1473,9 @@ export interface SanitizedNextlyConfig {
 
   /** Security configuration for headers, CORS, uploads, and sanitization. */
   security?: SecurityConfig;
+
+  /** @experimental How the command line and agents may reach this site, defaults applied. */
+  agents?: SanitizedAgentsConfig;
 
   /** Admin UI customization config. */
   admin?: AdminConfig;
@@ -1318,6 +1555,9 @@ export const DEFAULT_DB_CONFIG: Required<DatabaseConfig> = {
   // Likewise: `db.postgres.schema` reads as undefined rather than throwing,
   // and undefined is what "public" means here.
   postgres: {},
+  // Likewise for `db.mysql.transactionIsolation`, where undefined is the
+  // adapter's own default, READ COMMITTED.
+  mysql: {},
   schemasDir: "./src/db/schemas/collections",
   // Read from its own module, which `withNextly` reads without this one.
   migrationsDir: DEFAULT_MIGRATIONS_DIR,
@@ -1327,6 +1567,9 @@ export const DEFAULT_DB_CONFIG: Required<DatabaseConfig> = {
   // migration; it bounds only how long a run that died keeps the lock.
   migrateLockTtlSeconds: 120,
   rawSqlPlugins: [],
+  // An empty object: each bound absent takes its default in
+  // `database/transaction-bounds`, which is the one place the defaults live.
+  transactionBounds: {},
 };
 
 /**
@@ -1705,6 +1948,9 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     ...rateLimitStores(config.rateLimit?.store),
     singleInstance: config.rateLimit?.singleInstance === true,
     maxEntries: rateLimitMaxEntries(config.rateLimit?.maxEntries),
+    storeTimeoutMs: resolveStoreTimeoutSetting(
+      config.rateLimit?.storeTimeoutMs
+    ),
     keyGenerator: config.rateLimit?.keyGenerator,
     skip: config.rateLimit?.skip,
     collections: config.rateLimit?.collections,
@@ -1754,6 +2000,14 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
           ? { schema: config.db.postgres.schema }
           : {}),
       },
+      mysql: {
+        // Left undefined when unset, as `postgres.schema` is, so "the operator
+        // said nothing" stays apart from a chosen level, which the warning on
+        // the other dialects depends on.
+        ...(config.db?.mysql?.transactionIsolation !== undefined
+          ? { transactionIsolation: config.db.mysql.transactionIsolation }
+          : {}),
+      },
       schemasDir: config.db?.schemasDir ?? DEFAULT_DB_CONFIG.schemasDir,
       migrationsDir:
         config.db?.migrationsDir ?? DEFAULT_DB_CONFIG.migrationsDir,
@@ -1768,6 +2022,8 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       // grants from here, and plugin code that could add a name to this list
       // would grant itself on the next read.
       rawSqlPlugins: Object.freeze([...(config.db?.rawSqlPlugins ?? [])]),
+      // As the app set it; the defaults are filled where the bounds are read.
+      transactionBounds: { ...config.db?.transactionBounds },
     },
     rateLimit,
     apiKeys,
@@ -1789,6 +2045,10 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       // the app's login grants from here, and plugin code that could add a
       // name to this list would grant itself on the next read.
       loginPlugins: Object.freeze([...(config.auth?.loginPlugins ?? [])]),
+      // The AI-app pass listing, copied and frozen for the same reason.
+      aiAppPassPlugins: Object.freeze([
+        ...(config.auth?.aiAppPassPlugins ?? []),
+      ]),
       // Passed through as given: its contract is asserted where the services
       // register it, the one place every start path meets.
       ...(config.auth?.passwordHasher
@@ -1805,6 +2065,9 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     permissions: config.permissions,
     presetGrants: config.presetGrants,
     security: config.security,
+    // Resolved so readers need no default of their own: only `false` turns
+    // phone sign-in off.
+    agents: { phoneSignIn: config.agents?.phoneSignIn !== false },
     admin: config.admin,
     // Carried explicitly, because this object is ENUMERATED rather than spread:
     // a field the sanitizer does not name is dropped before anything downstream

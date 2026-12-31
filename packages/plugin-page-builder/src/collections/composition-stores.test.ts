@@ -81,9 +81,10 @@ describe("the composition stores reach a running site", () => {
     // and into `requiredPermission` would look identical on an installation
     // that renamed nothing, and would send readers to a list that does not
     // exist on one that did. Core resolves both; asserted there.
-    expect(entry("Saved sections")?.collection).toBe(PATTERNS_SLUG);
+    expect(entry("Sections")?.collection).toBe(PATTERNS_SLUG);
     expect(entry("Components")?.collection).toBe(COMPONENTS_SLUG);
-    expect(entry("Header & footer")?.collection).toBe(LAYOUTS_SLUG);
+    // Headers and footers are components: no entry of their own.
+    expect(menu.some(item => item.collection === LAYOUTS_SLUG)).toBe(false);
 
     // The control, and the reason the three above are not simply "every entry
     // names a collection": Pages deliberately names none, so it keeps the
@@ -172,8 +173,9 @@ describe("a Layout points at real components", () => {
     ).not.toContain("header");
   });
 
-  it("draws the rows as a Header picker and a Footer picker, named Header & footer, never Areas", () => {
-    // The stored rows stay as above; only the form's control changes.
+  it("names the rows Header & footer, never Areas, and draws them as the form's own rows", () => {
+    // The stored rows stay as above. The set's own pickers are gone with its
+    // screens, so the form names no component of the plugin's for them.
     const field = areasField() as
       | (DeclaredField & {
           label?: string;
@@ -181,9 +183,7 @@ describe("a Layout points at real components", () => {
         })
       | undefined;
     expect(field?.label).toBe("Header & footer");
-    expect(field?.admin?.component).toBe(
-      "@nextlyhq/plugin-page-builder/admin#LayoutAreasField"
-    );
+    expect(field?.admin?.component).toBeUndefined();
   });
 });
 
@@ -320,7 +320,6 @@ describe("exactly one navigation source claims each store", () => {
   it.each([
     ["patterns", PATTERNS_SLUG, patternsCollection],
     ["components", COMPONENTS_SLUG, componentsCollection],
-    ["layouts", LAYOUTS_SLUG, layoutsCollection],
   ])(
     "%s is offered by the plugin menu and by nothing else",
     (_l, slug, build) => {
@@ -392,17 +391,26 @@ describe("exactly one navigation source claims Pages", () => {
     ).toEqual([]);
 
     // The control. Without it an empty menu — or one this test could not read
-    // — satisfies the assertion above while saying nothing.
+    // — satisfies the assertion above while saying nothing. In the menu's
+    // order: Components (headers and footers among them), Sections and
+    // Collection templates, then the pages.
     expect(menu.map(item => item.collection)).toEqual([
-      PATTERNS_SLUG,
       COMPONENTS_SLUG,
-      LAYOUTS_SLUG,
+      PATTERNS_SLUG,
       TEMPLATES_SLUG,
-      // The bindings report and the Fonts page, pages rather than
-      // collections.
+      // Settings and the bindings report, pages rather than collections.
+      // Fonts is a tab of Settings, so it has no menu item of its own.
       undefined,
       undefined,
     ]);
+    // Each of those pages is the plugin's own, none of them Pages.
+    expect(
+      menu
+        .filter(item => item.collection === undefined)
+        .every(item =>
+          item.to?.startsWith("/admin/plugins/nextlyhq-plugin-page-builder/")
+        )
+    ).toBe(true);
   });
 });
 

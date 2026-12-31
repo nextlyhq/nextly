@@ -34,6 +34,7 @@ import { pngBuffer } from "./support/media-files";
 import { uploadImage } from "./support/media-upload";
 import { storedPageNodes } from "./support/stored-page";
 import { LOCK } from "./support/locks";
+import { readSiteParts } from "./support/site-parts";
 import { includingHidden, test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -408,8 +409,6 @@ test.describe("an Image whose library file is gone", () => {
 });
 
 const COMPONENTS = "/admin/api/collections/components/entries";
-const LAYOUT_CHOICES =
-  "/admin/api/plugins/@nextlyhq/plugin-page-builder/layouts/choices";
 
 /** A stored block, read without trusting its shape. */
 interface TreeNode {
@@ -440,15 +439,8 @@ async function headerWithImage(
   request: APIRequestContext,
   image: Record<string, unknown>
 ): Promise<string> {
-  const choices = await request.get(LAYOUT_CHOICES);
-  expect(choices.ok(), `layout choices: ${choices.status()}`).toBe(true);
-  const { items, meta } = (await choices.json()) as {
-    items: { id: string; regions: { area: string; componentId: string }[] }[];
-    meta: { defaultLayout: string | null };
-  };
-  const header = items
-    .find(item => item.id === meta.defaultLayout)
-    ?.regions.find(region => region.area === "header")?.componentId;
+  const { header: chosen } = await readSiteParts(request);
+  const header = chosen?.kind === "component" ? chosen.id : undefined;
   expect(header, "the site default has a header").toBeDefined();
   const starter = await request.get(`${COMPONENTS}/${header}`);
   expect(starter.ok(), `the starter header: ${starter.status()}`).toBe(true);

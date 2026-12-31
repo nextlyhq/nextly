@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * A Menu's "Show ☰ menu on", in its Phone menu section: the site's own
+ * A Menu's "Collapse at", in its Phone menu section: the site's own
  * screen sizes, smallest first, between "Never" and "All screen sizes". The
  * smallest is called by its own name ("Mobile"), each wider one with every
  * size below it ("Tablet and smaller"). Left unset, the first screen size
@@ -29,7 +29,6 @@ import {
   phoneMenuWidthOf,
 } from "@nextlyhq/blocks-react";
 import {
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -41,6 +40,7 @@ import * as React from "react";
 import { useCanvasFrame } from "../../canvas/canvas-frame-context";
 import { useHeld, useMenuShownHolders } from "../../canvas/hovered-block";
 import { MENU_WORDS } from "../../glossary/words";
+import { FieldRow } from "../field-row";
 import { propLabel } from "../inspector";
 
 import type { ContentControlProps } from "./content-services";
@@ -74,7 +74,7 @@ function sizesWithWidth(sizes: BreakpointSet | undefined): BreakpointDef[] {
 }
 
 /**
- * The choices "Show ☰ menu on" offers, in order, with their words: "Never",
+ * The choices "Collapse at" offers, in order, with their words: "Never",
  * the screen sizes smallest first, "All screen sizes". "Never" and "All
  * screen sizes" are the Menu's own words for them.
  */
@@ -172,10 +172,11 @@ function PhonePreview({
     [phone, nodeId]
   );
   return (
-    <div className="nx-inspector__field" data-content-control="menu-preview">
-      <p className="nx-inspector__field-name" id={`${id}-preview`}>
-        {MENU_WORDS.preview}
-      </p>
+    <FieldRow
+      label={MENU_WORDS.preview}
+      labelId={`${id}-preview`}
+      data-content-control="menu-preview"
+    >
       <Segmented
         id={`${id}-preview-choice`}
         labelledBy={`${id}-preview`}
@@ -185,12 +186,12 @@ function PhonePreview({
         disabled={false}
         onChoose={choice => phone.set(choice === "open" ? nodeId : null)}
       />
-    </div>
+    </FieldRow>
   );
 }
 
 /**
- * "Show ☰ menu on", and "Preview: Closed · Open" under it while the canvas
+ * "Collapse at", and "Preview: Closed · Open" under it while the canvas
  * is laid out at a width the Menu shows "☰" at. `Segmented` is the Content
  * tab's own row of choices, handed in so the two read alike.
  */
@@ -209,8 +210,11 @@ export function MenuPhoneMenuOnControl({
   const drawn = phoneMenuDrawnAt(prop.value, sizes, useCanvasMediaWidth());
   return (
     <>
-      <div className="nx-inspector__field" data-content-control="select">
-        <Label htmlFor={id}>{propLabel(prop.name, prop.schema)}</Label>
+      <FieldRow
+        label={propLabel(prop.name, prop.schema)}
+        htmlFor={id}
+        data-content-control="select"
+      >
         <Select
           disabled={disabled}
           value={chosen}
@@ -227,7 +231,7 @@ export function MenuPhoneMenuOnControl({
             ))}
           </SelectContent>
         </Select>
-      </div>
+      </FieldRow>
       {drawn && nodeId !== undefined ? (
         <PhonePreview id={id} nodeId={nodeId} Segmented={Segmented} />
       ) : null}

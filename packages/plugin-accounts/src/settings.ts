@@ -101,6 +101,8 @@ type AccountsOptionsShape = {
   pages: z.ZodDefault<z.ZodObject<PagesShape, z.core.$strict>>;
   /** Whether visitors may make their own accounts, or the site lets people in only another way. */
   signUp: z.ZodDefault<z.ZodEnum<{ open: "open"; closed: "closed" }>>;
+  /** Where a link page keeps the link's token: its address, or a cookie the site's Proxy moves it into. */
+  linkTokens: z.ZodDefault<z.ZodEnum<{ address: "address"; cookie: "cookie" }>>;
   /** Whether an address must be verified before its account signs in. */
   verificationRequired: z.ZodDefault<z.ZodBoolean>;
   session: z.ZodDefault<z.ZodObject<SessionShape, z.core.$strict>>;
@@ -158,6 +160,17 @@ const accountsOptionsSchema: z.ZodObject<AccountsOptionsShape, z.core.$strict> =
        * come only from the site's own code.
        */
       signUp: z.enum(["open", "closed"]).default("open"),
+      /**
+       * Where a page a link from an email lands on keeps the link's token.
+       * `address` by default: the page reads it from its own address, as a
+       * site's pages were written to. `cookie`: on a site whose Proxy hands
+       * requests to Nextly, the token moves out of the address on arrival
+       * into a short-lived cookie of that page's own, which the plugin's
+       * actions and endpoints read, so the page never holds it. A site
+       * turns it on once its link pages read the token with
+       * `linkPageToken`.
+       */
+      linkTokens: z.enum(["address", "cookie"]).default("address"),
       /** Whether an address must be verified before its account signs in. */
       verificationRequired: z.boolean().default(true),
       session: z

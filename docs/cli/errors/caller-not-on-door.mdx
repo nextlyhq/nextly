@@ -1,0 +1,24 @@
+---
+title: CALLER_NOT_ON_DOOR
+description: "The approval rules were asked about a caller through a door it never comes through, so the run was refused before anything was changed."
+---
+
+## Cause
+
+The approval rules were asked about a caller through a door it never comes through, so the run was refused before anything was changed.
+
+The approval rules know which callers each door takes: the command line on the machine the database is on comes only through its own door, a site's command door and its AI apps' door take command-line sign-ins, agent passes, AI apps and API keys, and a deploy pipeline's door takes none of these. A run asked about any other way is refused rather than judged by another door's rules. No `nextly` command asks this way, so seeing it means something called the rules wrongly.
+
+## Fix
+
+- Run the command through the door it belongs to: on the machine the database is on, or with `--site <name>`.
+- If a `nextly` command printed it, report it with the command you ran.
+
+## Example
+
+```text
+✗ An agent doesn't run operations through the command line on this machine, so nothing was changed.
+  Why:  Each door has its own callers: the command line on this machine comes only through its own door, and a site's doors take sign-ins, agent passes, AI apps and API keys. A run asked about otherwise is refused rather than judged by another door's rules.
+  Next: Run it through the door it belongs to. If you see this from a Nextly command, report it: no command should ask this way.
+  Docs: https://nextlyhq.com/docs/cli/errors/caller-not-on-door  (CALLER_NOT_ON_DOOR)
+```

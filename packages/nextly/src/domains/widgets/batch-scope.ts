@@ -94,3 +94,14 @@ export function createBatchScope(): BatchScope {
     forCaller: () => viewOver(aboutCaller),
   };
 }
+
+/**
+ * Shared work of its own, outside any widget batch: one piece of work that
+ * asks the same question in several places, such as one read of the Inbox,
+ * whose alert checks and fixed-checks read the same store, hands each place
+ * this one view, so the store is read once between them. Dropped with the
+ * work, as a batch's is.
+ */
+export function createWorkScope(): WidgetScope {
+  return viewOver(new Map());
+}

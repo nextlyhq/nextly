@@ -1,0 +1,24 @@
+---
+title: PROTOCOL_VERSION_UNSUPPORTED
+description: "The command line and the site share no command protocol version, so nothing was sent; the command line or the site must be upgraded."
+---
+
+## Cause
+
+The command line and the site share no command protocol version, so nothing was sent; the command line or the site must be upgraded.
+
+Every call the command line makes to a site's command door names the command protocol version it speaks. A site serves its current version and the one before it, and its discovery document says which. When the two share none, the command line refuses before sending anything, and a site refuses a call naming a version it does not serve with `400 PROTOCOL_VERSION_UNSUPPORTED`. The message names which side is behind.
+
+## Fix
+
+- When the command line is behind, upgrade it: `npm install nextly@latest` in the project.
+- When the site is behind, upgrade Nextly on the site and deploy it.
+
+## Example
+
+```text
+✗ This site serves command protocol 1, and the request speaks 2, which is newer. Upgrade Nextly on the site, or use a command line of the site's Nextly version.
+  Why:  A site serves its current command protocol version and the one before it, so a command line more than one version behind or ahead of it can't reach it until one of the two is upgraded.
+  Next: Upgrade whichever side the message names: the command line with `npm install nextly@latest`, or Nextly on the site.
+  Docs: https://nextlyhq.com/docs/cli/errors/protocol-version-unsupported  (PROTOCOL_VERSION_UNSUPPORTED)
+```

@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/blocks-react",
-  "version": "0.0.2-alpha.88",
+  "version": "0.0.2-alpha.106.10",
   "description": "The React Server Component renderer for Nextly block documents, usable with or without the CMS.",
   "license": "MIT",
   "repository": {
@@ -47,6 +47,11 @@
       "import": "./dist/form-send.mjs",
       "default": "./dist/form-send.mjs"
     },
+    "./soft-link": {
+      "types": "./dist/soft-link.d.ts",
+      "import": "./dist/soft-link.mjs",
+      "default": "./dist/soft-link.mjs"
+    },
     "./icons/lucide": {
       "types": "./dist/icons/lucide.d.ts",
       "import": "./dist/icons/lucide.mjs",
@@ -88,9 +93,9 @@
   "devDependencies": {
     "@nextlyhq/module-specifiers": "workspace:*",
     "@nextlyhq/tsconfig": "workspace:*",
-    "@testing-library/react": "^16.3.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "html-validate": "11.21.1",
     "nextly": "workspace:*",
@@ -99,7 +104,7 @@
     "rimraf": "^6.1.5",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public",

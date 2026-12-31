@@ -1,16 +1,22 @@
 "use client";
 
 /**
- * The breadcrumb of the Page Builder's own admin pages, drawn as the admin
- * draws its own: Dashboard, then Page Builder, then the page.
+ * The breadcrumb of the Page Builder's own admin pages (Fonts, Settings,
+ * Missing fields): the admin's own trail, drawn in its top bar as
+ * every list and document draws its trail, starting at "Page Builder" and
+ * linking to the overview.
+ *
+ * The admin starts the trail of the collections the plugin's own menu entry
+ * lists (Components, Sections, Collection templates) at that same step,
+ * named by the plugin's label and linking where its entry opens, so the
+ * plugin's pages, lists and documents share one parent.
  *
  * @module admin/page-breadcrumb
  */
-import { navigateTo } from "@nextlyhq/plugin-sdk/admin";
-import { ChevronRight } from "lucide-react";
+import { Breadcrumbs } from "@nextlyhq/plugin-sdk/admin";
 import type { JSX } from "react";
 
-import { navigateWithin } from "./plain-click";
+import { OVERVIEW_PAGE_HREF, PAGE_BUILDER_LABEL } from "../overview/contract";
 
 /**
  * The trail to one of the plugin's pages.
@@ -20,28 +26,11 @@ import { navigateWithin } from "./plain-click";
  */
 export function PageBuilderBreadcrumb({ page }: { page: string }): JSX.Element {
   return (
-    <nav aria-label="Breadcrumb" className="mb-6">
-      <ol className="flex items-center gap-2 text-sm text-muted-foreground">
-        <li className="flex items-center gap-2">
-          <a
-            href="/admin"
-            onClick={navigateWithin("/admin", navigateTo).onClick}
-            className="hover:text-foreground hover:underline"
-          >
-            Dashboard
-          </a>
-          <ChevronRight aria-hidden="true" className="h-4 w-4" />
-        </li>
-        <li className="flex items-center gap-2">
-          <span>Page Builder</span>
-          <ChevronRight aria-hidden="true" className="h-4 w-4" />
-        </li>
-        <li>
-          <span aria-current="page" className="font-medium text-foreground">
-            {page}
-          </span>
-        </li>
-      </ol>
-    </nav>
+    <Breadcrumbs
+      items={[
+        { label: PAGE_BUILDER_LABEL, href: OVERVIEW_PAGE_HREF },
+        { label: page },
+      ]}
+    />
   );
 }

@@ -73,6 +73,27 @@ export function useSavedRevision(saved: unknown): number {
   return seen.current.revision;
 }
 
+/**
+ * What a page's address has before its slug: `/` where pages are served at
+ * the site's root, `/blog/` where the host serves them beneath `/blog/`. Read
+ * off the saved address, so it is what the host's path says and no guess;
+ * nothing where the address does not end with the slug, which it then can't
+ * be shown in front of. A page beneath another page holds that part in its
+ * slug (`docs/start`), so it is in the field already, never here too.
+ */
+export function beforeSlug(
+  path: string | null,
+  savedSlug: string | undefined
+): string | undefined {
+  if (path === null || savedSlug === undefined || savedSlug === "") {
+    return undefined;
+  }
+  // An address is encoded for the browser; its slug is stored as typed.
+  const encoded = savedSlug.split("/").map(encodeURIComponent).join("/");
+  const ending = [savedSlug, encoded].find(slug => path.endsWith(`/${slug}`));
+  return ending === undefined ? undefined : path.slice(0, -ending.length);
+}
+
 /** The address a page is saved at, as the server answers it. */
 export interface SavedAddressRead {
   /** The answer, or undefined while it is read, has failed, or is not asked. */

@@ -7,7 +7,7 @@
  */
 import type { Readable, Writable } from "node:stream";
 
-import { SelectPrompt, isCancel } from "@clack/core";
+import { SelectPrompt, getColumns, isCancel } from "@clack/core";
 
 import { flowActionOf } from "../prompts/flow/keys";
 
@@ -51,11 +51,13 @@ export async function askReview(
     render() {
       // Cleared once chosen, so what comes next draws in its place.
       if (this.state === "submit" || this.state === "cancel") return "";
-      // Drawn to fit the terminal, read again as it is resized.
-      const screen = (terminal.output ?? process.stdout) as ScreenSize;
+      // Drawn to fit the terminal, read again as it is resized. The width
+      // is the one clack wraps each frame to (80 for an output that reports
+      // none), so no row it draws is wrapped under it.
+      const output = terminal.output ?? process.stdout;
       return reviewFrame(model, this.cursor, message, {
-        rows: screen.rows,
-        columns: screen.columns,
+        rows: (output as ScreenSize).rows,
+        columns: getColumns(output),
       });
     },
   });

@@ -170,6 +170,57 @@ describe("the style guide's sections", () => {
     expect(screen.getAllByText("Captions show under pictures")).toHaveLength(1);
   });
 
+  it("keeps a type size's value as written on hover where its row says it in px", () => {
+    const tokens = {
+      tokens: [
+        {
+          name: "font-size.reading",
+          label: "Reading",
+          kind: "dimension",
+          values: { light: "1.125rem" },
+        },
+        {
+          name: "line-height.reading",
+          label: "Reading line height",
+          kind: "number",
+          values: { light: "1.5" },
+        },
+        {
+          name: "font-size.fine-print",
+          label: "Fine print",
+          kind: "dimension",
+          values: { light: "0.875rem" },
+        },
+        {
+          name: "font-size.badge",
+          label: "Badge",
+          kind: "dimension",
+          values: { light: "12px" },
+        },
+      ],
+    };
+    render(
+      <StyleGuideBody
+        kit={guideKit(tokens as never, [], "light")}
+        inputs={inputsWith([])}
+        tokenPrefix={undefined}
+      />
+    );
+    const value = (name: RegExp) =>
+      screen
+        .getByRole("button", { name })
+        .closest(".nx-guide__row")
+        ?.querySelector<HTMLElement>(".nx-guide__value");
+    // Paired and alone, a size written in rem reads in px with the rem on
+    // hover; one already written as the row says it needs no hover.
+    expect(value(/^Reading:/)?.textContent).toBe("18 / 1.5");
+    expect(value(/^Reading:/)?.title).toBe("1.125rem");
+    expect(value(/^Fine print:/)?.textContent).toBe("14px");
+    expect(value(/^Fine print:/)?.title).toBe("0.875rem");
+    expect(value(/^Badge:/)?.textContent).toBe("12px");
+    expect(value(/^Badge:/)?.hasAttribute("title")).toBe(false);
+  });
+
   it("reads a renamed radius and shadow by the variable they were written under", () => {
     const tokens = {
       tokens: [

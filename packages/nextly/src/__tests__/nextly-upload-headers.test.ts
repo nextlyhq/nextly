@@ -144,6 +144,40 @@ describe("withNextly", () => {
     );
   });
 
+  it("adds no second copy of the upload rules to a config that sends them already", async () => {
+    // A new project's config returns nextlyUploadHeaders() from its own
+    // headers(), and adding the SEO plugin wraps that config in withNextly.
+    const config = withNextly({
+      headers: async () => nextlyUploadHeaders(),
+    }) as { headers: () => Promise<HeaderRule[]> };
+    expect(await config.headers()).toEqual(nextlyUploadHeaders());
+  });
+
+  it("keeps the upload policy last when the config sends the upload rules before a site-wide one", async () => {
+    // A new project's config returns nextlyUploadHeaders() and a site adds
+    // its own policy after them: Next.js applies the last matching rule for
+    // a header, so the SVG policy must still come after the site's.
+    const site: HeaderRule = {
+      source: "/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: "default-src 'self'" },
+      ],
+    };
+    const config = withNextly({
+      headers: async () => [...nextlyUploadHeaders(), site],
+    }) as { headers: () => Promise<HeaderRule[]> };
+    const rules = await config.headers();
+    // The two upload rules last, after the site's. The admin's framing rules
+    // are admin-frame-headers.test.ts's.
+    const uploads = nextlyUploadHeaders().slice(-2);
+    expect(sentFor(uploads, "/uploads/a.svg")).not.toEqual({});
+    expect(rules.slice(-2)).toEqual(uploads);
+    expect(rules).toContainEqual(site);
+    expect(sentFor(rules, "/uploads/a.svg")["Content-Security-Policy"]).toBe(
+      SVG_CSP_HEADER
+    );
+  });
+
   it("keeps the app's own header rules, with the upload policy after them", async () => {
     const theirs: HeaderRule = {
       source: "/:path*",
@@ -156,7 +190,9 @@ describe("withNextly", () => {
       headers: () => Promise<HeaderRule[]>;
     };
     const rules = await config.headers();
-    expect(rules[0]).toEqual(theirs);
+    // Behind only the admin's two framing rules, which lead so the site's
+    // own rules override them.
+    expect(rules[2]).toEqual(theirs);
     // The site's own policy for its pages stays; an SVG upload gets the
     // stricter one, whatever a site-wide rule says.
     expect(sentFor(rules, "/about")).toEqual({

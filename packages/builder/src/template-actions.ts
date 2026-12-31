@@ -1,8 +1,9 @@
 /**
  * The collection template actions as data: what an API client, a script or an
- * agent sends to give a collection its template, to publish it and to delete
- * it, and to give one entry a design of its own or take it away, with the
- * schema that judges it.
+ * agent sends to give a collection its default template or a named alternate,
+ * to publish and delete one, to pick which of its collection's templates an
+ * entry is drawn with, and to turn an entry's existing own design into a
+ * named template or take it away, with the schema that judges it.
  *
  * Published from the `ops` subpath beside the composition actions, for the
  * same reason: the page builder's template route parses its bodies with this
@@ -23,15 +24,21 @@ import { z } from "zod";
  */
 export type TemplateAction =
   /**
-   * Give a collection its template, always saved as a draft: publishing it
-   * is `publish-template`, its own action. Refused when the collection
-   * already has one, naming it.
+   * Give a collection a template, always saved as a draft: publishing it is
+   * `publish-template`, its own action. The collection's first template is
+   * its default, which every entry that picks none is drawn with; a later
+   * one is a named alternate an entry may pick (`pick-entry-template`), with
+   * no address of its own. Refused when the name is one the collection's
+   * templates already have, naming that template.
    */
   | {
       readonly kind: "create-template";
       /** The collection whose entries the template renders, by slug. */
       readonly collection: string;
-      /** The template's name in the admin; the collection's name by default. */
+      /**
+       * The template's name in the admin, the one an entry picks it by; the
+       * collection's name by default.
+       */
       readonly title?: string;
       /**
        * What the template starts from: `"article"`, the collection's fields
@@ -43,7 +50,8 @@ export type TemplateAction =
        * The address the collection's entries are served at, as
        * `set-template-address` takes it: needs the routing permission
        * (`manage-template-routing`), asked before anything else. An empty
-       * value is none.
+       * value is none. A default's only: an alternate is drawn at its
+       * collection's address.
        */
       readonly address?: string;
     }
@@ -53,18 +61,33 @@ export type TemplateAction =
       readonly id: string;
     }
   /**
-   * Give an entry its own design: a copy of its collection's published
-   * template, saved as a draft, so the entry keeps being drawn with the
-   * template until the copy is published. Refused when the collection has no
-   * published template, or the entry already has its own design.
+   * Pick which of its collection's templates an entry is drawn with: an
+   * alternate by id, or `null` for the default. Needs the right to update
+   * the entry. The site draws the entry with the picked alternate while it
+   * is published, else with the default.
    */
   | {
-      readonly kind: "give-entry-design";
+      readonly kind: "pick-entry-template";
       /** The entry's collection, by slug. */
       readonly collection: string;
       /** The entry's id. */
       readonly entry: string;
-      /** The own design's name in the admin; the entry's title by default. */
+      /** The alternate's id, or `null` for the collection's default. */
+      readonly template: string | null;
+    }
+  /**
+   * "Make it a template": turn an entry's existing own design into a named
+   * alternate of its collection, kept as it is (its blocks, drafts and
+   * history), and have the entry pick it, so the site draws what it drew.
+   * Refused when the entry has no own design, or the name is taken.
+   */
+  | {
+      readonly kind: "make-entry-design-a-template";
+      /** The entry's collection, by slug. */
+      readonly collection: string;
+      /** The entry's id. */
+      readonly entry: string;
+      /** The template's name; the entry's title by default. */
       readonly title?: string;
     }
   /**
@@ -77,11 +100,14 @@ export type TemplateAction =
       readonly entry: string;
     }
   /**
-   * Delete a template by id: a collection's template, after which the
-   * collection's entries without their own design are not shown as pages until
-   * it has a published template again, or an entry's own design, after which
-   * the entry is drawn with its collection's template. A dry run answers the
-   * template it would delete, so a client can say what that means first.
+   * Delete a template by id: a collection's default, after which the
+   * collection's entries without their own design are not shown as pages
+   * until it has a published template again, refused while the collection
+   * has an alternate; an alternate, after which the entries that picked it
+   * are drawn with the default; or an entry's own design, after which the
+   * entry is drawn with its collection's template. A dry run answers the
+   * template it would delete and, for an alternate, how many entries use
+   * it, so a client can say what that means first.
    */
   | {
       readonly kind: "delete-template";
@@ -130,7 +156,13 @@ const templateActionOptions = [
     id,
   }),
   z.strictObject({
-    kind: z.literal("give-entry-design"),
+    kind: z.literal("pick-entry-template"),
+    collection: id,
+    entry: id,
+    template: id.nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal("make-entry-design-a-template"),
     collection: id,
     entry: id,
     title: z.string().trim().min(1).max(255).optional(),

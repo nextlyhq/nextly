@@ -18,6 +18,11 @@ import {
 import { Accordion, AccordionContent, AccordionItem } from "@nextlyhq/ui";
 import * as React from "react";
 
+import {
+  useAllowedEdits,
+  type EditorAllowedEdits,
+} from "../../rights/editor-rights";
+import { styleSectionHeldForRole } from "../../rights/style-edit-kind";
 import type { ParentArrangement } from "../../styles/plain-layout";
 import type { StyleProvenance } from "../../styles/style-provenance";
 import { ChoiceLineSubject } from "../choice-line";
@@ -41,6 +46,8 @@ import {
   offersArrange,
 } from "./css-properties";
 import { FocalFrame } from "./focal-frame";
+import { NamedWidthLine } from "./named-width-line";
+import { NamedWidthPicks } from "./named-width-picks";
 import {
   ArrangeFields,
   arrangedAway,
@@ -59,9 +66,8 @@ import {
   type WidthPlace,
 } from "./plain-parent-controls";
 import { SectionHeld } from "./section-held";
-import { SectionPaddingFields } from "./section-padding-fields";
 import { spacingRings } from "./spacing-box";
-import { SpacingBox } from "./spacing-box-fields";
+import { SpacingRows } from "./spacing-box-fields";
 import {
   BlockShortcutsFields,
   BlockPresetsOver,
@@ -73,7 +79,11 @@ import {
 } from "./style-field-surroundings";
 import { fieldStyles } from "./style-field-target";
 import { StyleIconFields } from "./style-icon-fields";
-import type { InspectedStyleProperty, StyleSection } from "./style-inspector";
+import {
+  setCount,
+  type InspectedStyleProperty,
+  type StyleSection,
+} from "./style-inspector";
 import { StylePropertyFields } from "./style-property-fields";
 import type { StyleTarget } from "./style-target";
 import { TextStylePicker } from "./text-style-picker";
@@ -156,38 +166,46 @@ export function StyleSections({
   // Drawn wherever the block has any Style section, so the tab always ends
   // the same way.
   const css = sections.length === 0 ? undefined : arranged.extras;
-  const { open, onOpenChange } = useTabFolds(
-    "style",
-    styleFolds(placed, css, added.used)
-  );
+  const { open, onOpenChange } = useTabFolds("style", styleFolds(placed, css));
+  // What the person's role lets them change: a section none of whose
+  // properties they may set is held, saying why.
+  const heldFor = useHeldReasons(readOnlyReason);
   return (
     <RevealedRows.Provider value={revealed}>
       <HeightChoicesOffered.Provider value={offersHeightChoices(placed)}>
-        <FocalFrame.Provider value={{ picture, position, fit }}>
-          <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
-            {placed.map(section => (
-              <StyleSectionItem
-                // Keyed by group alone, so a closed section whose heading reads
-                // the same is kept as it is for the next block. What a field
-                // holds is keyed by node inside it (`SectionBody`).
-                key={section.key}
-                section={section}
-                open={open.includes(section.key)}
-                hidden={!sectionShown(match, "style", section.key)}
-                readOnlyReason={readOnlyReason}
-                {...surroundings}
-              />
-            ))}
-            {css === undefined ? null : (
-              <CssPropertiesSection
-                extras={css}
-                added={added}
-                readOnlyReason={readOnlyReason}
-                surroundings={surroundings}
-              />
-            )}
-          </Accordion>
-        </FocalFrame.Provider>
+        <NamedWidthPicks surroundings={surroundings}>
+          <FocalFrame.Provider value={{ picture, position, fit }}>
+            <Accordion
+              type="multiple"
+              value={open}
+              onValueChange={onOpenChange}
+            >
+              {placed.map(section => (
+                <StyleSectionItem
+                  // Keyed by group alone, so a closed section whose heading reads
+                  // the same is kept as it is for the next block. What a field
+                  // holds is keyed by node inside it (`SectionBody`).
+                  key={section.key}
+                  section={section}
+                  open={open.includes(section.key)}
+                  hidden={!sectionShown(match, "style", section.key)}
+                  {...heldFor(section.properties.map(each => each.property))}
+                  {...surroundings}
+                />
+              ))}
+              {css === undefined ? null : (
+                <CssPropertiesSection
+                  extras={css}
+                  added={added}
+                  readOnlyReason={
+                    heldFor(css.map(each => each.row.property)).readOnlyReason
+                  }
+                  surroundings={surroundings}
+                />
+              )}
+            </Accordion>
+          </FocalFrame.Provider>
+        </NamedWidthPicks>
       </HeightChoicesOffered.Provider>
     </RevealedRows.Provider>
   );
@@ -292,11 +310,37 @@ type StyleSectionItemProps = {
   hidden: boolean;
   /** Why every control is read-only. */
   readOnlyReason: string | undefined;
+  /**
+   * Why the person's role holds the section, said above its fields; the
+   * same sentence as `readOnlyReason` where it is the role that holds it.
+   */
+  roleReason?: string | undefined;
 } & StyleFieldSurroundings;
 
-/** Whether any of a section's properties holds a value. */
-function holdsValues(section: StyleSection): boolean {
-  return section.properties.some(property => property.set);
+/** A section's read-only reason, and its role's where the role holds it. */
+type HeldReasons = {
+  readOnlyReason: string | undefined;
+  roleReason: string | undefined;
+};
+
+/**
+ * A section's reasons by the properties it sets: a lock's reason where one
+ * holds the design, else the role's, where the person may set none of them.
+ */
+function useHeldReasons(
+  readOnlyReason: string | undefined
+): (properties: readonly string[]) => HeldReasons {
+  const allowed: EditorAllowedEdits = useAllowedEdits();
+  // A shared style is the site's design, held by its own permission and
+  // locks: the page's switches hold only a block's own styles.
+  const block = React.useContext(StyleTargetContext).kind === "block";
+  return properties => {
+    if (readOnlyReason !== undefined || !block) {
+      return { readOnlyReason, roleReason: undefined };
+    }
+    const roleReason = styleSectionHeldForRole(allowed, properties);
+    return { readOnlyReason: roleReason, roleReason };
+  };
 }
 
 /**
@@ -313,20 +357,21 @@ function sameClosedSection(
     before.hidden === after.hidden &&
     before.section.key === after.section.key &&
     before.section.label === after.section.label &&
-    holdsValues(before.section) === holdsValues(after.section)
+    setCount(before.section.properties) === setCount(after.section.properties)
   );
 }
 
 /**
  * One section: its heading, and while it is open, its fields.
  *
- * **The header marks a section that holds values** with a dot and the words
- * "has values" for a screen reader, so an author can see which sections they
- * have touched without opening each one, and the dot is never colour alone.
+ * **The header marks a section that holds values** with how many ("Spacing
+ * · 2 set"), a dot and the words "has changes" for a screen reader, so an
+ * author can see which sections they have touched without opening each one,
+ * and the dot is never colour alone.
  *
  * Kept as it is while it stays closed and its heading reads the same, so a
  * selection rebuilds only the sections that change: the open one, and any
- * whose dot comes or goes.
+ * whose count changes.
  */
 const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
   React.memo(function StyleSectionItem({
@@ -334,6 +379,7 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
     open: _open,
     hidden,
     readOnlyReason,
+    roleReason,
     ...surroundings
   }: StyleSectionItemProps): React.JSX.Element {
     return (
@@ -344,7 +390,7 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
       >
         <SectionHeading
           label={section.label}
-          holdsValues={holdsValues(section)}
+          holds={setCount(section.properties)}
         />
         <AccordionContent>
           <SectionBody
@@ -353,6 +399,7 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
             key={surroundings.nodeId}
             section={section}
             readOnlyReason={readOnlyReason}
+            roleReason={roleReason}
             {...surroundings}
           />
         </AccordionContent>
@@ -360,14 +407,18 @@ const StyleSectionItem: React.NamedExoticComponent<StyleSectionItemProps> =
     );
   }, sameClosedSection);
 
-/** The spacing box's properties, which the filter keeps it by. */
-const SPACING_IDS: readonly string[] = ["margin", "padding"];
+/**
+ * Padding and Margin's rows, which the filter keeps them by: a Section's
+ * Padding steps are its stored step's place too.
+ */
+const SPACING_IDS: readonly string[] = [
+  "margin",
+  "padding",
+  PADDING_PRESET_PROP,
+];
 
 /** The block's settings Content width draws, which the filter keeps it by. */
 const CONTENT_WIDTH_IDS: readonly string[] = ["contained", "contentWidth"];
-
-/** A Section's Padding, which the filter keeps it by. */
-const PADDING_PRESET_IDS: readonly string[] = [PADDING_PRESET_PROP];
 
 /**
  * The Size shortcuts drawn at the top of the section, which the filter keeps
@@ -396,6 +447,7 @@ function shownProperties(
 function SectionBody({
   section,
   readOnlyReason,
+  roleReason,
   orientation,
   nodeId,
   state,
@@ -427,16 +479,22 @@ function SectionBody({
   const { shown, arrange, widthRow } = useSectionRows(section, surroundings);
   const { revealed, reveal } = React.useContext(RevealedRows);
   return (
-    <SectionFields
-      sectionKey={section.key}
-      shown={shown}
-      widthRow={widthRow}
-      readOnly={readOnly}
-      surroundings={surroundings}
-      arrange={arrange}
-      revealed={revealed}
-      onReveal={reveal}
-    />
+    <>
+      {/* Why the person's role holds the section, above its fields. */}
+      {roleReason === undefined ? null : (
+        <p className="nx-inspector__held-reason">{roleReason}</p>
+      )}
+      <SectionFields
+        sectionKey={section.key}
+        shown={shown}
+        widthRow={widthRow}
+        readOnly={readOnly}
+        surroundings={surroundings}
+        arrange={arrange}
+        revealed={revealed}
+        onReveal={reveal}
+      />
+    </>
   );
 }
 
@@ -578,25 +636,11 @@ const WIDTH_PROPERTY = "width";
  */
 function styleFolds(
   placed: readonly StyleSection[],
-  css: ReturnType<typeof arrangeCssProperties>["extras"] | undefined,
-  used: boolean
-): { key: string; label: string; holdsValue: boolean }[] {
+  css: ReturnType<typeof arrangeCssProperties>["extras"] | undefined
+): { key: string; label: string }[] {
   return [
-    ...placed.map(section => ({
-      key: section.key,
-      label: section.label,
-      holdsValue: holdsValues(section),
-    })),
-    ...(css === undefined
-      ? []
-      : [
-          {
-            ...CSS_PROPERTIES_SECTION,
-            // Kept open once the author works in it, so removing its last
-            // value doesn't close the section they are using.
-            holdsValue: used || css.some(each => each.row.set),
-          },
-        ]),
+    ...placed.map(section => ({ key: section.key, label: section.label })),
+    ...(css === undefined ? [] : [CSS_PROPERTIES_SECTION]),
   ];
 }
 
@@ -681,8 +725,7 @@ function arrangedSection(
 
 /**
  * What a section draws above its rows: Layout's Content width and Arrange,
- * Inside its parent's Width, a Section's Padding above the spacing box,
- * Size's shortcuts.
+ * Inside its parent's Width, Size's shortcuts.
  */
 function SectionLead({
   sectionKey,
@@ -722,13 +765,6 @@ function SectionLead({
   if (sectionKey === "typography") {
     return <TextStylePicker surroundings={surroundings} />;
   }
-  if (sectionKey === "spacing") {
-    return (
-      <SettingSlot tab="style" ids={PADDING_PRESET_IDS}>
-        <SectionPaddingFields surroundings={surroundings} />
-      </SettingSlot>
-    );
-  }
   if (sectionKey !== "size") return null;
   return (
     <SettingSlot tab="style" ids={SHORTCUTS}>
@@ -762,8 +798,8 @@ function LayoutLead({
 }
 
 /**
- * A section's fields: the spacing box where the section draws one, then each
- * shown property as before.
+ * A section's fields: Padding and Margin's rows where the section draws
+ * them, then each shown property as before.
  */
 function SectionFields({
   sectionKey,
@@ -816,10 +852,7 @@ function SectionFields({
       )
       ?.focus();
   }, [focusRow]);
-  const rings =
-    sectionKey === "spacing"
-      ? spacingRings(shown, surroundings.orientation)
-      : undefined;
+  const rings = sectionKey === "spacing" ? spacingRings(shown) : undefined;
 
   return (
     <fieldset ref={fields} className="nx-inspector__fields" disabled={readOnly}>
@@ -835,7 +868,7 @@ function SectionFields({
           />
           {rings === undefined ? null : (
             <SettingSlot tab="style" ids={SPACING_IDS}>
-              <SpacingBox
+              <SpacingRows
                 margin={rings.margin}
                 padding={rings.padding}
                 surroundings={surroundings}
@@ -936,6 +969,8 @@ function ShownRow({
           {...surroundings}
         />
       )}
+      {/* Under Width where Size draws it; "Inside its parent" draws its own. */}
+      {property.property === WIDTH_PROPERTY ? <NamedWidthLine /> : null}
     </>
   );
 }

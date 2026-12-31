@@ -962,12 +962,13 @@ describe("applyRenameDecisions (rename collapsing)", () => {
     expect(out.map(o => o.type)).toEqual(["drop_column", "add_column"]);
   });
 
-  it("dedupes Cartesian acceptances: only first-accepting decision wins (F11 PR 3 review fix #2)", () => {
+  it("refuses accepted renames that give one column two names, rather than keeping the first", () => {
     // Setup: table dc_posts has drops [a, b] and adds [x, y]. The
-    // RegexRenameDetector emits 4 candidates (a→x, a→y, b→x, b→y).
-    // If user accepts (a→x) AND (a→y), we should emit RENAME a→x ONLY
-    // and leave the second accept's drop+add as a normal pair so apply
-    // doesn't try to RENAME the same column twice.
+    // RegexRenameDetector emits 4 candidates (a→x, a→y, b→x, b→y), and
+    // accepting every one (`--accept-renames`) gives `a` and `x` two
+    // partners each. Keeping the first accepted applied the alphabetical
+    // pairing, each field's values under another's name; which removed
+    // field an added one continues cannot be told, so nothing is applied.
     const ops = [
       {
         type: "drop_column" as const,
@@ -1005,28 +1006,26 @@ describe("applyRenameDecisions (rename collapsing)", () => {
       },
       accepted: true,
     });
-    const decisions = [
-      candidate("a", "x"),
-      candidate("a", "y"), // overlapping drop column
-      candidate("b", "x"), // overlapping add column (x already claimed)
-      candidate("b", "y"), // both columns still free, should be accepted
-    ];
 
-    const out = applyRenameDecisionsForTest(ops, decisions);
+    expect(() =>
+      applyRenameDecisionsForTest(ops, [
+        candidate("a", "x"),
+        candidate("a", "y"),
+        candidate("b", "x"),
+        candidate("b", "y"),
+      ])
+    ).toThrow(/give a field more than one name/);
 
-    // Two RENAME COLUMN ops produced: a→x and b→y. The other two
-    // overlapping decisions are skipped silently.
+    // Answered one pair per field, both renames are applied.
+    const out = applyRenameDecisionsForTest(ops, [
+      candidate("a", "y"),
+      candidate("b", "x"),
+    ]);
     const renames = out.filter(o => o.type === "rename_column");
-    expect(renames).toHaveLength(2);
-    expect(renames).toContainEqual(
-      expect.objectContaining({ fromColumn: "a", toColumn: "x" })
-    );
-    expect(renames).toContainEqual(
-      expect.objectContaining({ fromColumn: "b", toColumn: "y" })
-    );
-
-    // No leftover drop/add ops because both drops + both adds were
-    // claimed (first acceptance wins for each column).
+    expect(renames).toEqual([
+      expect.objectContaining({ fromColumn: "a", toColumn: "y" }),
+      expect.objectContaining({ fromColumn: "b", toColumn: "x" }),
+    ]);
     expect(out.filter(o => o.type === "drop_column")).toHaveLength(0);
     expect(out.filter(o => o.type === "add_column")).toHaveLength(0);
   });

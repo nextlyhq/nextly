@@ -30,6 +30,8 @@ import {
   POSITION_WORDS,
 } from "../../glossary/words";
 
+import { BACKGROUND_SIZE_CHOICES } from "./background-placement";
+
 const SIZE_KEYWORDS: Readonly<Record<string, string>> = {
   auto: "Auto",
   none: "None",
@@ -184,6 +186,19 @@ const KEYWORD_LABELS: Readonly<
     "no-repeat": "Don't repeat",
     space: "Tile with space",
     round: "Tile and stretch",
+  },
+  // A pointer's shape, named for what it looks like or says where the CSS
+  // name doesn't ("default" is the arrow); the rest read as spelled.
+  cursor: {
+    default: "Arrow",
+    pointer: "Pointing hand",
+    wait: "Busy",
+    progress: "Busy, still usable",
+    alias: "Shortcut",
+    "no-drop": "Can't drop here",
+    "all-scroll": "Scroll any way",
+    "col-resize": "Resize columns",
+    "row-resize": "Resize rows",
   },
   "background-attachment": {
     scroll: "Scroll with the page",
@@ -357,4 +372,20 @@ export function menuGroups(
 function inWords(keyword: string): string {
   const words = keyword.replace(/-/g, " ").replace(/\s+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * The words a control draws its choices in where its value is not a keyword
+ * list: a background's size (Cover, Fit, Tile) and a text decoration's line
+ * (None, Underline, Strikethrough, Overline). Each icon is named by these, so
+ * "Find a setting" finds the row by the same words its icons are named by.
+ */
+export function drawnChoiceWords(cssProperty: string): readonly string[] {
+  if (cssProperty === "background-size") {
+    return BACKGROUND_SIZE_CHOICES.map(choice => choice.label);
+  }
+  if (cssProperty === "text-decoration") {
+    return Object.values(KEYWORD_LABELS["text-decoration-line"] ?? {});
+  }
+  return [];
 }

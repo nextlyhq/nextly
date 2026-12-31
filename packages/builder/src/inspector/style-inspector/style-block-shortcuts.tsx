@@ -16,6 +16,7 @@ import {
   SPACER_BLOCK,
 } from "../../styles/block-shortcuts";
 import type { StyleControl } from "../../styles/style-controls";
+import { FieldRow } from "../field-row";
 import { SegmentChoices } from "../segment-choices";
 
 import {
@@ -123,13 +124,14 @@ export function SpacerHeightPresets({
   const at = { state, breakpoint };
   const held = offeredPreset(stored, presets);
   return (
-    <div
+    // Labelled above: the site's spacing as chips that wrap across the row.
+    <FieldRow
+      type="above"
       className="nx-block-shortcuts nx-spacer-presets"
       data-control="spacer-height"
+      label="Presets"
+      labelId={`${id}-presets`}
     >
-      <span id={`${id}-presets`} className="nx-inspector__field-name">
-        Presets
-      </span>
       <SegmentChoices
         options={presets.map(preset => presetKey(preset.identity))}
         // A zero height is no preset here (there is no None to mark), so
@@ -144,6 +146,6 @@ export function SpacerHeightPresets({
           if (op !== null) editor.apply(op);
         }}
       />
-    </div>
+    </FieldRow>
   );
 }

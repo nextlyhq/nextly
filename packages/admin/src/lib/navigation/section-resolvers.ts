@@ -1,8 +1,11 @@
 import {
-  isNavSection,
+  NO_RAIL_SECTION,
   type ActiveNavSection,
   type NavSection,
 } from "@admin/constants/nav-sections";
+import { collectionOnPath } from "@admin/lib/content-address";
+import { mainMenuEntryHolds } from "@admin/lib/plugins/main-menu-claim";
+import { pluginPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import type { RouteSectionContext } from "@admin/types/route-section";
 
@@ -66,43 +69,57 @@ export function builderSection(
 }
 
 /**
+ * The main-menu entry that holds the collection `slug`, if any
+ * (`mainMenuEntryHolds`). A plugin placed elsewhere leaves its collections to
+ * the panel of its place, and one Content lists instead stays in Content.
+ */
+function mainMenuClaim(
+  slug: string,
+  { standalonePlugins, collections }: RouteSectionContext
+): ActiveNavSection | undefined {
+  const owner = standalonePlugins.find(plugin =>
+    mainMenuEntryHolds(plugin, slug, collections)
+  );
+  return owner === undefined
+    ? undefined
+    : `standalone-${pluginSlug(owner.name)}`;
+}
+
+/**
  * Which rail entry owns a collection's CONTENT url.
  *
  * A collection's URL is always `/admin/collections/<name>`, so the URL cannot
- * answer this: the same shape belongs to Collections, to Plugins, to Settings,
- * or to a standalone plugin's own entry depending on who owns the collection
- * and where that owner placed it. Ownership is therefore consulted before the
- * generic answer, and `from` is consulted only after — a plugin that placed a
- * collection under Settings means it, whatever rail the user came from.
+ * answer this: the same shape belongs to Collections, to Settings, to a
+ * standalone plugin's own entry, or to no entry at all, depending on who owns
+ * the collection and where that owner placed it. Ownership is therefore
+ * consulted before the generic answer, and `from` is consulted only after — a
+ * plugin that placed a collection under Settings means it, whatever rail the
+ * user came from.
  */
 export function collectionContentSection(
   context: RouteSectionContext
 ): ActiveNavSection {
-  const { pathname, collections, getCollectionPlacement, standalonePlugins } =
-    context;
+  const { pathname, collections, getCollectionPlacement } = context;
+  const slug = collectionOnPath(pathname);
 
-  for (const plugin of standalonePlugins) {
-    const owns = (plugin.collections ?? []).some(name =>
-      pathname.includes(`/admin/collections/${name}`)
-    );
-    if (owns) return `standalone-${pluginSlug(plugin.name)}`;
-  }
+  const claimed = slug === null ? undefined : mainMenuClaim(slug, context);
+  if (claimed !== undefined) return claimed;
 
-  const pluginCollections = (collections ?? []).filter(c => c.admin?.isPlugin);
-  const owner = pluginCollections.find(collection =>
-    pathname.includes(`/admin/collections/${collection.name}`)
+  const owner = (collections ?? []).find(
+    collection => collection.admin?.isPlugin && collection.name === slug
   );
 
   if (owner) {
-    const placement = getCollectionPlacement(owner);
+    const placement = pluginPlace(undefined, getCollectionPlacement(owner));
     // User management is rendered inside the Settings sub-sidebar, so a
     // collection placed there highlights Settings rather than an entry of
     // its own.
     if (placement === "users" || placement === "settings") return "settings";
     if (placement === "collections") return "collections";
     if (placement === "singles") return "singles";
-    // Declared "plugins", or nothing at all, both belong to Plugins.
-    return "plugins";
+    // Placed nowhere, a retired place, or standalone in an entry this reader
+    // is not shown: no panel lists it, so no rail entry is lit.
+    return NO_RAIL_SECTION;
   }
 
   return sectionFromParam(context.from) ?? "collections";
@@ -115,26 +132,30 @@ export function collectionContentSection(
  * facts are in hand: what the surface declared, what its plugin declared, and
  * which slug a standalone entry would be addressed by.
  *
- * The order is a deferral chain rather than a list of defaults. A surface that
- * names a section means it; one that says nothing defers to its plugin, so a
- * plugin already placed under Settings does not repeat itself on every page;
- * and a plugin that has said nothing either belongs under Plugins.
- *
- * An unrecognised value falls to Plugins rather than being trusted. A plugin
- * built against a newer vocabulary can name a section this admin does not
- * have, and landing somewhere visible is recoverable where selecting nothing
- * is not.
+ * The place is the surface's own, deferring to its plugin's (`pluginPlace`),
+ * so an item and a page contributed by one plugin cannot disagree about where
+ * that plugin lives. A page placed nowhere, or naming no place there is (a
+ * retired "plugins" from an older server included), lights no rail entry and
+ * opens no panel, as the person's own account page does: there is no Plugins
+ * place to fall back to, and lighting a panel that does not list the page
+ * would point the reader at the wrong menu.
  */
 export function pluginSurfaceSection(
   declared: string | undefined,
   pluginPlacement: string | undefined,
   slug: string
 ): ActiveNavSection {
-  const chosen = declared ?? pluginPlacement;
-  if (chosen === "standalone") return `standalone-${slug}`;
-  // "users" is rendered inside the Settings sub-sidebar rather than a rail
-  // entry of its own, matching how a plugin collection placed there behaves.
-  if (chosen === "users") return "settings";
-  if (chosen && isNavSection(chosen)) return chosen;
-  return "plugins";
+  const place = pluginPlace(declared, pluginPlacement);
+  switch (place) {
+    case "standalone":
+      return `standalone-${slug}`;
+    // "users" is rendered inside the Settings sub-sidebar rather than a rail
+    // entry of its own, matching how a plugin collection placed there behaves.
+    case "users":
+      return "settings";
+    case "none":
+      return NO_RAIL_SECTION;
+    default:
+      return place;
+  }
 }

@@ -1,10 +1,9 @@
 /**
  * The content types the Content menu lists for the signed-in reader, from the
  * one server read every listing place shares (`GET /api/admin-meta/content-menu`):
- * the Content panel, the Content page, the command palette and the
- * dashboard's Content card all draw and count from it, so none can list a
- * type another leaves out. Types a site or plugin declares `internal` never
- * arrive.
+ * the Content panel, the Content page and the command palette all draw and
+ * count from it, so none can list a type another leaves out. Types a site or
+ * plugin declares `internal` never arrive.
  *
  * Kept as one cached answer holding both halves, so a screen that reads its
  * collections and its Singles asks once, and both halves come from the same
@@ -63,14 +62,17 @@ export function useContentMenuSingles({
  * reader: the panel draws these rather than grouping the types itself, so
  * every surface that draws the menu draws one arrangement.
  */
-export function useContentMenuGroups(): UseQueryResult<
-  ContentMenuGroup[],
-  Error
-> {
+export function useContentMenuGroups({
+  enabled = true,
+}: {
+  /** Whether to ask for them, for a reader that waits to be asked, as `useContentMenuSingles`. */
+  enabled?: boolean;
+} = {}): UseQueryResult<ContentMenuGroup[], Error> {
   return useQuery({
     queryKey: contentMenuKey(),
     queryFn: ({ signal }) => fetchContentMenu(signal),
     select: (menu: ContentMenu) => menu.groups,
     staleTime: CONTENT_MENU_STALE_MS,
+    enabled,
   });
 }

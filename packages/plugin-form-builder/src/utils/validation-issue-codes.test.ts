@@ -16,24 +16,21 @@
 import { describe, expect, it } from "vitest";
 
 import { generateZodSchema, getValidationIssues } from "./generate-schema";
-import type { FormFieldConfig } from "../types";
+import type { AnyFormField } from "../types";
 
-function issuesFor(
-  fields: FormFieldConfig[],
-  submitted: Record<string, unknown>
-) {
+function issuesFor(fields: AnyFormField[], submitted: Record<string, unknown>) {
   const result = generateZodSchema(fields).safeParse(submitted);
   return getValidationIssues(result, submitted);
 }
 
-const email: FormFieldConfig = {
+const email: AnyFormField = {
   name: "email",
   label: "Email",
   type: "email",
   required: true,
 };
 
-const bio: FormFieldConfig = {
+const bio: AnyFormField = {
   name: "bio",
   label: "Bio",
   type: "textarea",
@@ -76,7 +73,7 @@ describe("validation issue codes", () => {
     // supplied answer blank and tells the visitor to fill in a field they
     // already answered. `prepare-submission` passes the raw submission for
     // exactly this reason; this pins the property at the level that decides it.
-    const choices: FormFieldConfig = {
+    const choices: AnyFormField = {
       name: "choices",
       label: "Choices",
       type: "select",
@@ -105,13 +102,13 @@ describe("validation issue codes", () => {
 
 describe("a required answer left out of a submission", () => {
   it("is refused as required, by the field's label, not as a wrong type", () => {
-    const consent: FormFieldConfig = {
+    const consent: AnyFormField = {
       name: "privacy",
       label: "Privacy",
       type: "consent",
       required: true,
       agreementText: "I agree to the privacy policy",
-    } as FormFieldConfig;
+    } as AnyFormField;
     const result = generateZodSchema([email, consent]).safeParse({});
     expect(result.success).toBe(false);
     const messages = result.success

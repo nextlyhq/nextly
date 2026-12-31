@@ -53,6 +53,7 @@ import { z } from "zod";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { AddressKind } from "../../../shared/address-rule";
+import { appDatabaseUrl } from "../../../shared/lib/database-url";
 import { consoleLogger } from "../../../shared/types";
 import { MetaService } from "../../meta/services/meta-service";
 import { busyTableBounds } from "../busy-table/bounds";
@@ -935,7 +936,7 @@ const SETTLES =
  */
 export async function refuseWhileSaveLeftPartWay(args: {
   projectRoot: string;
-  /** The URL the command would reach; `DATABASE_URL` where not given. */
+  /** The URL the command would reach; the app's database URL where not given. */
   databaseUrl?: string;
   /** `db.postgres.schema`, which the URL does not carry. */
   postgresSchema?: string;
@@ -945,7 +946,7 @@ export async function refuseWhileSaveLeftPartWay(args: {
   const database = databaseIdentity(args.databaseUrl, args.postgresSchema);
   // A command run with no database named (`migrate:check` in CI, which needs none) cannot tell
   // whose a marker is, so every marker of this host is taken as its database's.
-  const url = args.databaseUrl ?? process.env.DATABASE_URL;
+  const url = args.databaseUrl ?? appDatabaseUrl()?.url;
   const anyDatabase = url === undefined || url === "";
   const left: string[] = [];
   for (const marker of await readSaveMarkers(args.projectRoot)) {

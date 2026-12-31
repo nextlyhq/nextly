@@ -16,7 +16,10 @@ vi.mock("../../auth/middleware", () => ({
 }));
 
 import { requireAuthentication } from "../../auth/middleware";
-import { withTimezoneFormatting } from "../../shared/lib/date-formatting";
+import {
+  SKIP_TIMEZONE_FORMAT_HEADER,
+  withTimezoneFormatting,
+} from "../../shared/lib/date-formatting";
 import type { PluginContext } from "../plugin-context";
 
 import { runPluginRoute } from "./dispatch";
@@ -30,8 +33,14 @@ const baseCtx = {
   logger: { info() {}, warn() {}, error() {} },
 } as unknown as PluginContext;
 
-/** A body whose OPAQUE text happens to look like a timestamp. */
-const opaque = { items: [{ props: { heading: "2026-09-08T12:34Z" } }] };
+/** A body whose OPAQUE text happens to look like a timestamp, beside a timestamp key. */
+const opaque = {
+  items: [
+    {
+      props: { heading: "2026-09-08T12:34Z", createdAt: "2026-09-08T12:34:56" },
+    },
+  ],
+};
 
 function route(extra: Partial<PluginRoute>): PluginRoute {
   return {
@@ -55,28 +64,59 @@ beforeEach(() => {
 describe("a plugin route's body is opaque to the framework", () => {
   it("REWRITES an unmarked body, which is what makes the marker matter", async () => {
     // The positive control, and it is the whole reason the test below means
-    // anything: the formatter walks nested values and rewrites any string that
-    // matches its ISO pattern BY VALUE, whatever the key is called. Without
-    // this, an assertion that a marked body is unchanged is equally satisfied
-    // by a formatter that changes nothing at all.
+    // anything: the formatter walks nested values and re-renders the value
+    // under a key its timestamp pattern recognises — `createdAt` here — while
+    // the date-looking `heading` beside it is kept as stored. Without this,
+    // an assertion that a marked body is unchanged is equally satisfied by a
+    // formatter that changes nothing at all.
     const formatted = await withTimezoneFormatting(Response.json(opaque));
 
-    expect(await formatted.json()).not.toEqual(opaque);
+    const body = (await formatted.json()) as typeof opaque;
+    expect(body).not.toEqual(opaque);
+    expect(body.items[0].props.heading).toBe(opaque.items[0].props.heading);
+    expect(body.items[0].props.createdAt).not.toBe(
+      opaque.items[0].props.createdAt
+    );
   });
 
   it("leaves a plugin's own JSON exactly as the plugin wrote it", async () => {
     // A plugin's body is whatever that plugin defined; the framework knows
-    // nothing about its shape. Rewriting a value inside it is silent
-    // corruption of content — a block prop holding text like the one above
-    // reaches the editor already rewritten, and saving persists something the
-    // author never wrote. Same reason a webhook delivery's captured text opts
-    // out: opaque text must survive verbatim.
+    // nothing about its shape. A route that has not asked for timestamp
+    // formatting is marked opaque, so even its timestamp-keyed values reach
+    // the editor exactly as written — a block prop holding text like the one
+    // above survives verbatim instead of being silently rewritten before it
+    // is shown and saved back.
     reqAuth.mockResolvedValue(okAuth as never);
 
     const res = await runPluginRoute(req(), match(route({})));
     const formatted = await withTimezoneFormatting(res);
 
     expect(await formatted.json()).toEqual(opaque);
+  });
+});
+
+describe("a route that ASKS for timestamp formatting is judged by the key rule", () => {
+  it("re-renders its timestamp keys and keeps everything else", async () => {
+    // The default is unformatted; `formatTimestamps` is the route opting in,
+    // the way a route answering with collection documents does. Opting in
+    // removes the opaque mark, so the response pass judges the body by the
+    // same rule any built-in read is judged by — recognised keys re-render,
+    // and the date-looking text the pattern does not recognise is kept.
+    reqAuth.mockResolvedValue(okAuth as never);
+
+    const res = await runPluginRoute(
+      req(),
+      match(route({ formatTimestamps: true }))
+    );
+    expect(res.headers.get(SKIP_TIMEZONE_FORMAT_HEADER)).toBeNull();
+
+    const formatted = await withTimezoneFormatting(res);
+    const body = (await formatted.json()) as typeof opaque;
+
+    expect(body.items[0].props.createdAt).not.toBe(
+      opaque.items[0].props.createdAt
+    );
+    expect(body.items[0].props.heading).toBe(opaque.items[0].props.heading);
   });
 });
 

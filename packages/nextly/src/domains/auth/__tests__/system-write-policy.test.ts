@@ -2,8 +2,8 @@
  * The REST route gates ask exactly what the system write and read policies
  * say.
  *
- * The Direct API reads `SYSTEM_WRITE_POLICY` for its checked role, permission,
- * field-group and media writes, and a plugin's media service reads it too;
+ * The Direct API reads `SYSTEM_WRITE_POLICY` for its checked role, permission
+ * and media writes, and a plugin's media service reads it too;
  * it reads `SYSTEM_READ_POLICY` for its checked user, role, permission and
  * media reads.
  * REST picks its own grants today, in the route gate (`resolveAuthorization`),

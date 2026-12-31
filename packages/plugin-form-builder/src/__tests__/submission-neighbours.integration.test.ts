@@ -10,6 +10,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import type { WhereFilter } from "nextly";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -65,10 +66,11 @@ async function boot(dialect: TestDialect) {
     (
       (await t.nextly.find({
         collection: "form-submissions",
-        where,
+        // The admin's list filters, built as plain query data.
+        where: where as WhereFilter,
         sort,
         limit: 100,
-      })) as { items: Array<{ id: string; submittedAt: string }> }
+      })) as unknown as { items: Array<{ id: string; submittedAt: string }> }
     ).items;
   const markRead = (id: string) =>
     t.nextly.update({

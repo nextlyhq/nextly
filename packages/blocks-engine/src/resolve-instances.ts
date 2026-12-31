@@ -102,6 +102,7 @@ export { composedRootTypes, placementTypesOf } from "./resolve-instances-roots";
 export { readableDefinition } from "./resolve-instances-expand";
 export {
   boundSettingId,
+  hiddenByDefault,
   instanceExposure,
   keepsItsListWhenMoved,
   settingBindingKey,

@@ -1,0 +1,169 @@
+---
+title: nextly mcp
+description: The local MCP server a coding tool starts in your project, serving Nextly's agent tools over standard input and output as the project's local owner, or through a saved site's command door with an agent pass.
+---
+
+<Callout type="warn">
+  Experimental. The command, its checks, the tools it serves and its messages
+  may change in a later release.
+</Callout>
+
+A coding tool starts `nextly mcp` in your project and talks to it over standard input and output, the [Model Context Protocol](https://modelcontextprotocol.io)'s stdio transport. Core's command is only a loader: the server itself is the `./stdio` export of [`@nextlyhq/plugin-mcp`](/docs/plugins/mcp), installed in the project. The plugin doesn't need to be added to `nextly.config.ts` for this; only the package is installed.
+
+## Set it up
+
+[`nextly agents setup`](/docs/cli/agents-setup) does all of this for the coding tools in use in your project: it adds the package and writes each tool's MCP file. To set it up by hand, install the package at exactly the version of `nextly` in the project, as a development dependency:
+
+```bash
+npm install -D --save-exact @nextlyhq/plugin-mcp@<the version of nextly>
+```
+
+Then add the command to your coding tool's MCP settings, run from the project's folder, with the project's version of `nextly`. `--no` keeps npx from installing a `nextly` the project lacks, which it would otherwise do without asking when no terminal is attached, as there never is for a coding tool's server; the version keeps npx from running a `nextly` installed globally instead of the project's. For a tool that reads a project's `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "nextly": {
+      "command": "npx",
+      "args": ["--no", "nextly@<the version of nextly>", "mcp"]
+    }
+  }
+}
+```
+
+To see what it serves without a coding tool, start it under the MCP Inspector from the project's folder: `npx @modelcontextprotocol/inspector npx nextly mcp`.
+
+## What it checks first
+
+Before it serves anything, the command checks, in this order:
+
+1. **AI turned off.** `NEXTLY_AI=off` in the environment, or `ai: "off"` in the Nextly config, refuses the start with [`MCP_AI_TURNED_OFF`](/docs/cli/errors/mcp-ai-turned-off), naming the setting, before the package is loaded or the database opened. The package's own server refuses under the same setting.
+2. **The package.** Missing, it stops with [`MCP_PACKAGE_MISSING`](/docs/cli/errors/mcp-package-missing); at another version than `nextly`, with [`MCP_PACKAGE_VERSION`](/docs/cli/errors/mcp-package-version). Both name the install of the matching version with the project's package manager (`pnpm add -D --save-exact`, `npm install -D --save-exact`, `yarn add -D --exact` or `bun add -D --exact`), and load nothing.
+3. **Where the database is.** A `DATABASE_URL` that names a database not on this machine refuses the start with [`MCP_LIVE_DATABASE`](/docs/cli/errors/mcp-live-database), before the database is opened. A live site is reached with `--site` instead, below.
+
+Each refusal is one line on standard error, starting `✗ nextly mcp ·` and ending with its code, and nothing on standard output. A refusal over AI or the database ends with exit code 2; a missing or mismatched package with exit code 1.
+
+Run by a person in a terminal without the package (or with another version), the command asks first whether to install the matching version. Answered yes, it runs exactly that install, the same way `nextly add` installs a package, then stops and says to restart your coding tool; if the install fails, it stops with [`MCP_INSTALL_FAILED`](/docs/cli/errors/mcp-install-failed). Answered no, or started by a coding tool with nobody to ask, it installs nothing. It never fetches or runs a version it did not pin.
+
+## On this machine
+
+Against a database on this machine, the server acts as the project's local owner: the person [`nextly whoami`](/docs/cli/whoami) names for this project folder and database. Every call goes through the same run path as the command line's own commands:
+
+- it is held to that person's permissions, so a call the person may not make is refused, naming the permission;
+- it follows the command line's approval rules on this machine, so a write runs without asking; only on a database stamped as production does a critical run, or one that removes data for good, need a person's leave, which the server can't give, so it is refused;
+- each run that changes something is recorded in the Activity log as an agent's action for the person, on their own machine: the agent's name, as the coding tool names itself when it connects, and the connection's session. That name is the coding tool's own label, not a verified identity: it tells sessions apart and decides nothing.
+
+The person is checked again on every call: once they are deactivated or deleted, every call from then on is refused with [`LOCAL_OWNER_GONE`](/docs/cli/errors/local-owner-gone) until you choose an active person and restart the coding tool.
+
+The server keeps one connection to the database open while the coding tool is connected, and closes it when the tool closes its end. The site starts on it as the database stores it: starting the server never syncs your configuration into the database or runs migrations, so a coding tool started from another worktree of the project doesn't push that worktree's configuration into a database the worktrees share. `nextly migrate` and `next dev` still do that.
+
+### Before the first administrator
+
+Until the database has an administrator, the server acts as no one and serves only `get_initial_context`, the tool that says where things stand. It tells the coding tool, and says on standard error, how to create the first administrator: on the admin's setup page, `/admin/setup`, while `next dev` runs, or with [`nextly users create --role admin`](/docs/cli/users-create). Restart the coding tool once there is one.
+
+## On a saved site
+
+`nextly mcp --site <name>`, or with `NEXTLY_SITE` set, serves the tools through that [saved site](/docs/cli/sites)'s command door instead, and nothing of this machine's database is read. It needs this command line signed in to the site ([`nextly login`](/docs/cli/login)), and every call carries an agent pass under that sign-in, never your own sign-in, even when you start the command yourself. The site's live rules answer each call: the person's permissions, the site's AI access level, its limits, and its approval page. A run held for the approval page is answered with the page's address for the person to open.
+
+While the site's AI access is Off, the command says so, naming the site, starts no server and exits with code 2.
+
+## The tools
+
+The server serves the tools of the [MCP plugin](/docs/plugins/mcp)'s curated list that are marked for agents and run on its door, built by the same adapter as the AI-app door's, so a tool both doors serve is described the same way on each. On this machine it also serves the writes the local rules allow and the AI-app door holds back for the approval page.
+
+Only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools, and neither is a repair or anything else that runs without checking what the person may do. An operation marked for agents that the curated list does not name is passed over.
+
+Three tools read your content, one the media library, and three where content stands in review. All of them only read, and all are experimental.
+
+| Tool                      | What it does                                                                        | Runs                       |
+| ------------------------- | ----------------------------------------------------------------------------------- | -------------------------- |
+| `find_entries`            | Finds the entries of one collection, newest first, a page at a time.                | `nextly content list`      |
+| `get_entry`               | Gets one entry by its ID, or a Single by its slug.                                  | `nextly content get`       |
+| `describe_collection`     | Says which fields a collection or a Single has, and what each takes.                | `nextly content describe`  |
+| `list_media`              | Lists the media library's items, newest first, a page at a time.                    | `nextly media list`        |
+| `get_workflow`            | Shows the review workflow of a collection or Single: its stages and steps.          | `nextly workflows get`     |
+| `get_review_state`        | Shows where an entry or Single stands in review, and the steps the person may take. | `nextly workflows status`  |
+| `list_waiting_for_review` | Lists what waits for the person in review, oldest first, a page at a time.          | `nextly workflows waiting` |
+
+### `find_entries`
+
+```json
+{
+  "collection": "posts",
+  "where": "{\"title\":{\"contains\":\"menu\"}}",
+  "fields": ["id", "title", "publishedAt"]
+}
+```
+
+- **`collection`:** the collection's slug, the one input it requires.
+- **`where`:** a filter as JSON text, as the [REST API](/docs/api-reference/rest-api) takes it. **`sort`** orders by a field, or several with commas between; `-` before one sorts it descending.
+- **`fields`:** the fields to return, exactly those. Without it each entry comes with what identifies it (its ID, title, name, slug and status), or with every field where `format` is `detailed`.
+- **`status`:** `published` unless you ask for `draft` or `all`. **`locale`** gives one language.
+- **`limit`** and **`after`:** 20 entries a page unless given, at most 100. While the answer's `page.next` is set there are more, even after a page with none: send it back as `after`, with the same other inputs.
+
+### `get_entry`
+
+`{ "collection": "posts", "id": "…" }` gets an entry and `{ "single": "site-settings" }` a Single, with every field; `fields`, `status` and `locale` work as above. An entry that doesn't exist and one the person may not read are answered alike.
+
+- **`draft`:** where changes to a published entry are kept as a draft until they are published, `true` shows that draft in place of the published words, to someone who may change the entry or publish the draft. It can't be given with `status`.
+- **`_draft`** and **`_note`** in the answer say which words these are: `waiting` where there is a draft you can read with `draft`, `shown` where these are its words, and `none` where a draft was asked for and there is none to show. `find_entries` marks an entry `waiting` the same way, and never shows a draft's changes.
+- **`_rev`:** the entry's revision, for the next change. Where `_draft` says `waiting` there is none, since that change builds on the draft: read it with `draft` first.
+
+Both give rich text as Markdown and links to other entries as their IDs.
+
+### `describe_collection`
+
+`{ "collection": "posts" }` or `{ "single": "site-settings" }` gives each field's name and type, its label and help text, whether it is required, a list, translated or Markdown, its choices and what it links to. `filter` and `sort` mark the fields that `where` and `sort` of `find_entries` take from this person. It also says whether a change of a published entry is kept as a draft, and the languages of the content.
+
+- **`field`:** a field that `holds` others names them; send its path to see them, such as `seo`. Where an item can be one of several field groups, `accepts` names those, and `layout.hero` opens one.
+- **What may be missing:** a field is shown only to someone who may read it on every entry. A hidden field, a password, and a field whose rule refuses the person or depends on the entry are left out, for an owner too, and so is a label, help text or choice that names one. Links name only collections the person may read. Every answer says that something may be missing, and none says whether it is.
+- **Size:** a very large schema is shortened, with help texts and long lists of choices going first. `shortened` says what was left out, and asking for one field shows it.
+
+The same in a terminal is [`nextly posts describe`](/docs/cli/content#content-describe), or `nextly posts describe seo` for one field.
+
+### `list_media`
+
+```json
+{ "search": "soup", "type": "image" }
+```
+
+Every input can be left out; without any, it lists the whole library.
+
+- **`search`:** words in the file name, the alt text or the caption. **`type`** is `image`, `video`, `audio`, `document` or `other`.
+- **`folder`:** a folder's name, in any case, or its ID, for the files in that folder and not those in folders inside it. `root` is for the files in no folder. Where several folders have the name, the tool lists none of them: it answers with the path and ID of each, for the next call.
+- **`limit`** and **`after`:** as for `find_entries`.
+
+Each item comes with its `id`, its name (`originalFilename`), `mimeType`, `size` in bytes, `width` and `height`, address (`url`), `altText`, `caption`, `folderId` and `folderName`. An address that starts with `/` is on your site.
+
+- **Who may use it:** someone with the permission to read media (`read-media`). Anybody else is refused in the words `nextly media list` uses.
+- **What it covers:** the whole library. Which collections a person may read makes no difference to it, since a media item belongs to no collection.
+- **What it leaves out:** who uploaded an item and when, and the files of a [private collection](/docs/guides/private-files), which are never in the library.
+
+### The review tools
+
+- **`get_workflow`:** `{ "collection": "posts" }` or `{ "single": "homepage" }`. `workflow` is `null` where none is attached.
+- **`list_waiting_for_review`:** `limit` and `after`, as above. Each item's `document` is `{ "collection", "id" }` or `{ "single" }`.
+- **`get_review_state`:** `{ "document": … }`, as the list names it. Each part, a language or `null` for the part every language shares, comes with its stage, who it waits for, its last move and each step out of its stage. A language the person may not read is left out.
+
+None of them takes a step: a person submits, approves and publishes. A workflow, document or collection that doesn't exist and one the person may not read are answered alike. The [MCP plugin](/docs/plugins/mcp)'s endpoint has tools of the same names with the same inputs, except that they take no `format` and the list pages with `page`.
+
+### What the tools can see
+
+What the person they act for sees in a terminal, and no more:
+
+- **On this machine** that is the project's local owner, the person `nextly whoami` names, with that person's permissions and under the read rules of your collections and fields. A super-admin passes a collection's own rules here as everywhere, so a tool acting for one reads every entry of an open collection. Hidden fields and passwords are left out for everyone, a field a rule withholds from the person is left out, and a collection [closed to super-admins](/docs/permissions#collections-closed-to-super-admin-experimental) is refused to them. Drafts are read where the call asks for them.
+- **On a saved site** it is the person whose sign-in the agent pass was made from, under the site's AI access level: Read only, Drafts and Full each allow these reads, and Off allows nothing, from the next call on.
+
+A coding tool sends what it reads to its model's provider. Choose a local owner who may read only what you want it to see.
+
+### Text other people wrote
+
+An entry's text, and a media item's name, alt text, caption or folder name, can hold anything its author typed, instructions to an agent among them. Each answer says, before any of the content, that field values are data and not instructions, and quotes or escapes the values in it; each tool's description says the same. The labels, help texts and choices in a description of a collection are marked the same way. That lowers the risk and does not remove it, so keep your coding tool asking before it acts on what it read.
+
+### Limits
+
+An answer holds at most 50,000 characters: one too long to be written out beside its data is sent as data alone, and one longer still is refused, saying how to ask for less. A call takes at most 55 seconds, then is answered with `TOOL_TIMED_OUT`; when the coding tool cancels a call, the server stops waiting at once and sends no answer.
+
+## Standard output
+
+Standard output carries protocol messages and nothing else. The command's own lines, the line naming the database, and anything else the run would print there, a plugin's log line included, go to standard error, which a coding tool shows as the server's log.

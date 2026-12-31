@@ -70,12 +70,18 @@ const AGENT_DETECTOR_FILES = [
   "packages/nextly/src/cli/__tests__/agent-defaults.test.ts",
   "packages/nextly/src/cli/__tests__/never-waits-for-input.test.ts",
   "packages/nextly/src/cli/__tests__/permission-path-ignores-detection.test.ts",
+  // Hands the helper that clears them an environment holding them, a plain object, to see none left.
+  "packages/nextly/src/cli/__tests__/helpers/person-environment.test.ts",
   // Sets one for a CLI run of its own, to see that run's usage data marked an agent's.
   "packages/nextly/src/cli/__tests__/command-run-usage.test.ts",
   // Pass one to a headless first administrator, to see the site send it as an agent's.
   "packages/nextly/src/domains/usage-data/__tests__/milestones.test.ts",
   "packages/nextly/src/domains/usage-data/__tests__/site-usage.integration.test.ts",
   "packages/create-nextly-app/src/usage-data/answers.ts",
+  // Sets one for a sign-in of its own, to see that an agent with no terminal still gets the link.
+  "packages/nextly/src/cli/commands/__tests__/login.test.ts",
+  // Sets one for a saved-site run of its own, to see that run take an agent pass named for the agent.
+  "packages/nextly/src/cli/__tests__/site-flag.test.ts",
 ];
 
 // Room for a listing past the 1 MiB a spawn may print by default.

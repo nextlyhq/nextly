@@ -39,7 +39,7 @@ function answeredLater() {
         answer = resolve;
       })
   );
-  const offer: PendingRecovery = { restoreChecked, dismiss: vi.fn() };
+  const offer: PendingRecovery = { restoreChecked };
   return { offer, asked, answer: (outcome: KeepOutcome) => answer(outcome) };
 }
 

@@ -28,6 +28,7 @@ import {
   carriableDefault,
   carriedDefinition,
   defaultFitsType,
+  receivingCollationOf,
   receivingType,
   typeCarried,
 } from "./carried-definition";
@@ -66,14 +67,23 @@ export function lostOnMove(
   moved: readonly { field: string; column: string }[],
   extras: ReadonlyMap<string, ColumnExtras>,
   receiving: ReceivingDefaults,
-  existing: ReadonlyMap<string, ColumnExtras> = new Map()
+  existing: ReadonlyMap<string, ColumnExtras> = new Map(),
+  /** The dialect the receiving column is created on, which decides a collation it names. */
+  dialect?: SupportedDialect
 ): ColumnMoveLoss[] {
   return moved.flatMap(({ field, column }) => {
     const source = extras.get(column);
     if (source === undefined) return [];
     const there = existing.get(column);
-    // What the receiving column has: its own definition where it is there, else its table's.
-    const target = there ?? { comment: null, ...receiving };
+    // What the receiving column has: its own definition where it is there, else its table's,
+    // with a collation the statement creating it names (`receivingCollationOf`).
+    const named =
+      dialect === undefined ? undefined : receivingCollationOf(column, dialect);
+    const target = there ?? {
+      comment: null,
+      ...receiving,
+      ...(named === undefined ? {} : { collation: named }),
+    };
     // A part the source does not state is lost only from a column already there, whose own one
     // the move would keep in place of the source's.
     const differs = (part: "charset" | "collation") =>
@@ -136,7 +146,8 @@ export async function lossesOnMove(
       await readColumnExtras(db, dialect, move.from, columns),
       await readReceivingDefaults(db, dialect, move.to),
       // A receiving column already there is judged as it is, not by its table's defaults.
-      await readColumnExtras(db, dialect, move.to, columns)
+      await readColumnExtras(db, dialect, move.to, columns),
+      dialect
     ),
     uncarriable
   );

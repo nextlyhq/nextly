@@ -73,6 +73,7 @@ function judge(
     path: "content",
     field: { name: "content", type: "blocks" },
     data: {},
+    notAnEntryWrite: true,
   } as never);
 }
 
@@ -121,6 +122,7 @@ describe("a blocks value, judged under the limits the site configured", () => {
       path: "content",
       field: { name: "content", type: "blocks" },
       data: {},
+      notAnEntryWrite: true,
     } as never;
     const tooDeep = field.validate!(
       page(nested(DEFAULT_LIMITS.maxDepth + 1)),

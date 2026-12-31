@@ -26,6 +26,8 @@
 import type { BreakpointId, BreakpointSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
+import { CANVAS_WELL } from "../shell-state";
+
 import {
   deviceLabelOf,
   draggedPaintedWidth,
@@ -288,11 +290,13 @@ function Edges({
     // The page takes no pointer while the handle is dragged across it.
     if (page !== null) page.style.pointerEvents = "none";
     const stage = box?.parentElement ?? null;
-    // The well's own width: the stage grows past it with a frame wider than
-    // it, so the canvas region around it is what the frame centres in. The
-    // stage's where the frame is drawn outside the shell.
-    const region =
+    // The room the frame centres in: the canvas region's width (the stage's
+    // where the frame is drawn outside the shell), less the 4px well the
+    // stage's padding keeps on both sides of the frame. The stage grows past
+    // the region with a frame wider than that room.
+    const measured =
       (box?.closest(".nx-canvas-scroller") ?? stage)?.clientWidth ?? 0;
+    const region = Math.max(0, measured - 2 * CANVAS_WELL);
     const painted = width * scale;
     drag.current = {
       pointerId: event.pointerId,
@@ -312,11 +316,12 @@ function Edges({
       width,
       frameRequest: null,
     };
-    // A frame wider than the region keeps its stage at its width for the
-    // drag, so it narrows centred in it and the region's scroll stays put
-    // under the pointer rather than being clamped as the frame narrows.
+    // A frame wider than that room keeps its stage at its width and the
+    // well's for the drag, so it narrows centred in it and the region's
+    // scroll stays put under the pointer rather than being clamped as the
+    // frame narrows.
     if (stage !== null && region > 0 && painted > region) {
-      stage.style.minWidth = `${String(painted)}px`;
+      stage.style.minWidth = `${String(painted + 2 * CANVAS_WELL)}px`;
     }
     setDragging(true);
     onDragging?.(true);

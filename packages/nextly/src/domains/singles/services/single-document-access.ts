@@ -43,10 +43,8 @@ import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope"
 import { transitionGrantNeeded } from "../../../lib/status-transition";
 import { readCompanionLocaleStatus } from "../../i18n/companion-join";
 import { appLocalization } from "../../i18n/configured-locales";
-import {
-  publishesPerLanguage,
-  storesPerLanguage,
-} from "../../i18n/per-language-storage";
+import { keepsStatusPerLanguageIn } from "../../i18n/per-language-fields";
+import { storesPerLanguage } from "../../i18n/per-language-storage";
 import { buildCompanionSchema } from "../../i18n/runtime/companion-io";
 import { cachedCompanionReadiness } from "../../i18n/runtime/companion-readiness";
 import { schemaDraftsEnabled } from "../../versions/draft-split-eligibility";
@@ -266,7 +264,13 @@ async function statusesMovedFrom(
     locale === undefined ||
     !localization ||
     !storesPerLanguage(record) ||
-    !publishesPerLanguage(record)
+    // A language keeps a status of its own only where a translations table holds one
+    // (`keepsStatusPerLanguageIn`).
+    !keepsStatusPerLanguageIn({
+      localized: record.localized,
+      status: record.status,
+      fields: Array.isArray(record.fields) ? record.fields : [],
+    })
   ) {
     return [main];
   }
@@ -315,6 +319,20 @@ async function storedSingleDocumentAllows(
   const document = await storedRow(slug, record.tableName);
   if (!document) return false;
 
+  return gateAllows(slug, operation, { user, actor, routeAuthorized, locale });
+}
+
+/** Who a gate is asked about: a subject, or the visitor, who is no user. */
+type GateSubject = Omit<SingleAccessSubject, "user"> & {
+  user: SingleAccessSubject["user"] | undefined;
+};
+
+/** The Single's own gate for `operation`, whether or not it has a document yet. */
+async function gateAllows(
+  slug: string,
+  operation: "read" | "update" | "publish" | "unpublish",
+  { user, actor, routeAuthorized, locale }: GateSubject
+): Promise<boolean> {
   // The gate reads no row, so where a language is named it is told that one,
   // as a read or a write of it would be. Where none is named it is told what
   // the caller set: a REST autosave or discard has set the request's own.
@@ -391,4 +409,15 @@ async function storedRow(
       singleNotMigrated(getService("singleRegistryService"), slug)
     );
   }
+}
+
+/**
+ * Whether `subject` may save the Single, asked of the gate its save asks. For one that has no
+ * document yet too, which its first save makes; {@link singleDocumentEditable} answers no there.
+ */
+export function singleEditable(
+  slug: string,
+  subject: GateSubject
+): Promise<boolean> {
+  return gateAllows(slug, "update", subject);
 }

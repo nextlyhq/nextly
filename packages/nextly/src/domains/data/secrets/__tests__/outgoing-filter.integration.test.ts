@@ -97,8 +97,12 @@ function byColumnName(
 
 /** One seeded value, the place it was written and that place's label. */
 interface Seed extends SeededSecret {
-  /** What the place is labelled, written here by hand as the oracle. */
-  readonly expect: DataLabel | "log";
+  /**
+   * What the place is labelled, written here by hand as the oracle: a label,
+   * `log` for a log a backup carries, or `site` for a setting of this site
+   * alone, which a backup carries and no export does.
+   */
+  readonly expect: DataLabel | "log" | "site";
 }
 
 type Insert = (table: string, row: Record<string, unknown>) => Promise<void>;
@@ -193,6 +197,18 @@ const SEEDERS: ReadonlyArray<
       ends_at: Date.now() + 60_000,
     });
     return [token];
+  },
+  async insert => {
+    // A sign-in still waiting to be approved: the whole row is a credential.
+    const poll = at("nextly_cli_sign_in_requests", "credential");
+    await insert("nextly_cli_sign_in_requests", {
+      id: randomUUID(),
+      flow: "phone",
+      poll_token_hash: poll.value,
+      created_at: Date.now(),
+      expires_at: Date.now() + 60_000,
+    });
+    return [poll];
   },
   async insert => {
     const secret = at("nextly_one_time_secrets", "credential");
@@ -368,7 +384,8 @@ const SEEDERS: ReadonlyArray<
     return [agent];
   },
   async insert => {
-    const name = at("roles.name", "settings");
+    // Who may do what on this site is a setting of this site alone.
+    const name = at("roles.name", "site");
     await insert("roles", {
       id: randomUUID(),
       name: name.value,
@@ -524,9 +541,14 @@ describe("the outgoing filter over every core table", () => {
           const raw = await dumpCoreTables(fresh, (_table, rows) => rows);
           expect(placesFound(raw, seeds)).toEqual(every);
 
+          // The seeded plugin labels its one setting that is not secret,
+          // `theme`, as settings: a plugin's setting it labels nothing would
+          // stay home, with a warning, whatever the profile.
+          const pluginSettings = { fixture: { theme: "settings" as const } };
           const exported = createOutgoingFilter({
             dialect,
             profile: { kind: "export", includePersonal: true },
+            pluginSettings,
           });
           const exportParts = await dumpCoreTables(fresh, (table, rows) =>
             exported.rows(table, rows)
@@ -538,6 +560,7 @@ describe("the outgoing filter over every core table", () => {
           const withoutPeople = createOutgoingFilter({
             dialect,
             profile: { kind: "export", includePersonal: false },
+            pluginSettings,
           });
           const contentParts = await dumpCoreTables(fresh, (table, rows) =>
             withoutPeople.rows(table, rows)
@@ -549,6 +572,7 @@ describe("the outgoing filter over every core table", () => {
           const backup = createOutgoingFilter({
             dialect,
             profile: { kind: "backup" },
+            pluginSettings,
           });
           const backupParts = await dumpCoreTables(fresh, (table, rows) =>
             backup.rows(table, rows)
@@ -561,6 +585,7 @@ describe("the outgoing filter over every core table", () => {
               "credential",
               "secret",
               "log",
+              "site",
             ])
           );
           // Core's own tables are all labelled, so nothing is kept home for

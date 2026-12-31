@@ -488,9 +488,11 @@ describe("the outline of a page drawn inside its Layout", () => {
             region("footer", [heading("Notes")]),
             region("header", [heading("Notes")]),
           ],
-          page: {
-            ...shared,
-            document: page(heading("Notes"), probeNode()),
+          content: {
+            page: {
+              ...shared,
+              document: page(heading("Notes"), probeNode()),
+            },
           },
           shared,
           siteStyles: undefined,
@@ -526,7 +528,12 @@ describe("the outline of parts that reuse a node id", () => {
               prepared: null,
             },
           ],
-          page: { ...shared, document: page(heading("Notes", { id: "same" })) },
+          content: {
+            page: {
+              ...shared,
+              document: page(heading("Notes", { id: "same" })),
+            },
+          },
           shared,
           siteStyles: undefined,
           definitions: new Map(),
@@ -741,22 +748,24 @@ describe("a heading drawn once per entry of a Collection list", () => {
               prepared: null,
             },
           ],
-          page: {
-            ...shared,
-            document: page({
-              id: "list",
-              type: "core/collection-loop",
-              version: 1,
-              props: { collection: "posts", limit: 10 },
-              slots: {
-                children: [
-                  {
-                    ...richText(empty, "r"),
-                    bindings: { content: { $bind: "body", source: "item" } },
-                  },
-                ],
-              },
-            }),
+          content: {
+            page: {
+              ...shared,
+              document: page({
+                id: "list",
+                type: "core/collection-loop",
+                version: 1,
+                props: { collection: "posts", limit: 10 },
+                slots: {
+                  children: [
+                    {
+                      ...richText(empty, "r"),
+                      bindings: { content: { $bind: "body", source: "item" } },
+                    },
+                  ],
+                },
+              }),
+            },
           },
           shared,
           siteStyles: undefined,

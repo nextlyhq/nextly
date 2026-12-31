@@ -106,7 +106,8 @@ test.describe("a placed component's name", () => {
     // block's own name.
     const rows = tree.getByRole("treeitem");
     await expect(rows).toHaveCount(3);
-    await expect(rows.nth(0)).toHaveAccessibleName("Heading");
+    // A heading nobody named reads its own words.
+    await expect(rows.nth(0)).toHaveAccessibleName(`Heading · Lead ${tag}`);
     await expect(rows.nth(1)).toHaveAccessibleName(`${title} component`);
     await expect(rows.nth(2)).toHaveAccessibleName("Pricing teaser component");
 

@@ -1,9 +1,10 @@
 /**
  * The Content panel is one list: the rail's Content item opens it with the
  * collections under a Collections heading and the Singles under a Singles
- * heading, each with its count, a Single marked in words. One search filters
- * both, a Single opens straight into its editor, and a heading the person
- * folds stays folded after a reload.
+ * heading, each with its count, a Single marked in words. Its one box,
+ * "Search or jump to…", opens the command palette holding what was typed and
+ * never filters the panel; a Single opens straight into its editor, and a
+ * heading the person folds stays folded after a reload.
  *
  * Reads the whole collection set (each heading's count), so it holds the
  * schema lock against a spec creating collections meanwhile.
@@ -12,7 +13,7 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import { waitForShellAnswers } from "./support/shell-geometry";
@@ -60,14 +61,12 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoAdmin(page, "/");
   await waitForShellAnswers(page);
-  // Found in the navigation: a dashboard card's title is the button that
-  // opens its quick settings, so the Content card draws a second "Content".
-  // The rail's entry opens the Content overview, with the panel beside it.
+  // The rail's entry opens where Content lands, with the panel beside it.
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Content", exact: true })
     .click();
-  await page.waitForURL(/\/admin\/content$/);
+  await expect(contentList(page)).toBeVisible();
 });
 
 test("lists Collections then Singles, each heading with its count", async ({
@@ -97,51 +96,48 @@ test("lists Collections then Singles, each heading with its count", async ({
   ).toBeVisible();
 });
 
-test("one search filters both headings", async ({ page }) => {
+test("its box opens the command palette holding what was typed, and leaves the panel as it was", async ({
+  page,
+}) => {
   // Read only once both lists have arrived: a heading still loading shows no
-  // count, and one read then would not be the count the search narrows.
+  // count.
   await countsSettled(page);
   const before = {
     collections: await countOf(page, "Collections"),
     singles: await countOf(page, "Singles"),
   };
 
-  // "page" names collections (Block Pages) and Singles (Homepage, Landing
-  // Page), and not Posts.
   await page
     .getByTestId("sub-sidebar")
-    .getByRole("textbox", { name: "Search content" })
-    .fill("page");
+    .getByRole("button", { name: /^Search or jump to…/ })
+    .focus();
+  await page.keyboard.type("page");
 
-  await expect(
-    contentList(page).getByRole("link", { name: "Block Pages", exact: true })
-  ).toBeVisible();
-  await expect(
-    contentList(page).getByRole("link", {
-      name: "Homepage",
-      exact: true,
-    })
-  ).toBeVisible();
-  await expect(
-    contentList(page).getByRole("link", { name: "Posts", exact: true })
-  ).toHaveCount(0);
-  const after = {
+  const palette = page.getByRole("dialog");
+  await expect(palette).toBeVisible();
+  await expect(palette.getByPlaceholder("Search or jump to…")).toHaveValue(
+    "page"
+  );
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+
+  // The panel lists what it listed before: nothing was filtered.
+  expect({
     collections: await countOf(page, "Collections"),
     singles: await countOf(page, "Singles"),
-  };
-  expect(after.collections).toBeGreaterThan(0);
-  expect(after.collections).toBeLessThan(before.collections);
-  expect(after.singles).toBeGreaterThan(0);
-  expect(after.singles).toBeLessThanOrEqual(before.singles);
-
-  // And a search nothing matches says so.
-  await page
-    .getByTestId("sub-sidebar")
-    .getByRole("textbox", { name: "Search content" })
-    .fill("no content is named this");
-  await expect(page.getByTestId("sub-sidebar").getByRole("status")).toHaveText(
-    "Nothing matches “no content is named this”."
-  );
+  }).toEqual(before);
+  await expect(
+    contentList(page).getByRole("link", { name: "Posts", exact: true })
+  ).toBeVisible();
+  // An absence check sees hidden elements too: a hidden copy of the page
+  // holding the old search field would otherwise pass it. Both halves keep
+  // them: the test-id lookup through `includingHidden`, and the role lookup,
+  // which leaves hidden elements out unless asked.
+  await expect(
+    includingHidden(page)
+      .getByTestId("sub-sidebar")
+      .getByRole("textbox", { includeHidden: true })
+  ).toHaveCount(0);
 });
 
 test("a Single opens straight into its editor, with no list page first", async ({

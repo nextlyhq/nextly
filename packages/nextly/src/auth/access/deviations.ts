@@ -24,9 +24,6 @@ export const DEVIATIONS = [
   // A Single asked by a route that authorized no user falls through to the
   // visitor's answer, where a collection refuses.
   "single-route-authorized-visitor",
-  // A key's permission is matched on its stored slug, so a scope carrying
-  // slugs without grant rows is judged on the slugs.
-  "key-slug-string-match",
   // A route that accepts any of several permissions asks no rule, for people
   // or keys, even where the target declares one.
   "any-of-skips-rules",
@@ -40,7 +37,7 @@ export const DEVIATIONS = [
   // `ctx.caller.can` and a held permission refuse an empty action or
   // resource, a super-admin's included.
   "can-refuses-empty-action-or-resource",
-  // A key holds a named permission by its stored slug alone: the target's
+  // A key holds a named permission by its own permissions alone: the target's
   // rule is not read.
   "holds-permission-key-skips-rules",
   // The schema list shows a collection to whoever holds its read permission,

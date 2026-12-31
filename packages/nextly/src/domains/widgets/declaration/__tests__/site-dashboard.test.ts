@@ -148,13 +148,14 @@ describe("a site config that names what exists", () => {
 
   it("refuses an id in a retired per-collection namespace, naming it and what replaced it", () => {
     // 🔴 Core no longer makes a card per collection or per Single, so an id in
-    // `collection/` or `single/` names nothing, wherever the config names it:
-    // `hide`, `overrides` and `defaultLayout` alike.
+    // `collection/` or `single/` names nothing that can be drawn: `overrides`
+    // and `defaultLayout` alike are refused. `hide` is not: see the test below.
     const message = refusal(() =>
       resetWidgetRegistries([shop], {
         hide: ["single/home-card"],
         overrides: {
           "collection/posts-count": { size: { default: { w: 6, h: 4 } } },
+          "single/home-card": { title: "Home" },
         },
         defaultLayout: [{ widget: "collection/posts-count", w: 6, h: 3 }],
       })
@@ -165,7 +166,11 @@ describe("a site config that names what exists", () => {
     // A Single's card is never told to pick a collection: the widgets with a
     // Collection setting offer collections only.
     const toldSingle = `which is a retired card: core no longer makes a card per Single. A Single's edits show in Continue where you left off (core/continue).`;
-    expect(message).toContain(`hide names "single/home-card", ${toldSingle}`);
+    expect(message).toContain(
+      `overrides names "single/home-card", ${toldSingle}`
+    );
+    // The same id in `hide` is no fault: it is warned of, once start-up goes on.
+    expect(message).not.toContain('hide names "single/home-card"');
     expect(message).toContain(
       `overrides names "collection/posts-count", ${told}`
     );
@@ -228,6 +233,72 @@ describe("a site config that names what exists", () => {
         `defaultLayout names "core/quick-create", which is a retired card: creating entries now lives in the dashboard header's New button.`
       );
     }
+  });
+
+  it("starts when hide names retired cards, warning once with what replaced each", () => {
+    // 🔴 A site that hid a card wanted it gone, and a retired card is gone, so
+    // the upgrade that retires it does not stop that site. The author is told
+    // what replaced each, to remove the entry. One rule for every retired card:
+    // by id and by namespace alike.
+    expect(() =>
+      resetWidgetRegistries([shop], {
+        hide: [
+          "core/content-table",
+          "core/quick-create",
+          "single/home-card",
+          "core/team",
+        ],
+      })
+    ).not.toThrow();
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(
+      (warn.mock.calls[0]?.[0] as { message?: unknown }).message
+    );
+    expect(message).toContain(
+      `"core/content-table" is a retired card: every collection and Single is listed in the Content menu.`
+    );
+    expect(message).toContain(
+      `"core/quick-create" is a retired card: creating entries now lives in the dashboard header's New button.`
+    );
+    expect(message).toContain(
+      `"single/home-card" is a retired card: core no longer makes a card per Single.`
+    );
+    // The live widget it hides is hidden, and is not warned of.
+    expect(message).not.toContain("core/team");
+    expect([...siteDashboardRules().hidden]).toContain("core/team");
+  });
+
+  it("still refuses the retired Content card everywhere but hide, and an unknown id in hide", () => {
+    // Overrides, replace and the default layout ask for a card that cannot be
+    // drawn, so each is refused with what replaced it, `optional` or not.
+    const told = `which is a retired card: every collection and Single is listed in the Content menu.`;
+    for (const optional of [false, true]) {
+      const message = refusal(() =>
+        resetWidgetRegistries([shop], {
+          overrides: { "core/content-table": { title: "Content" } },
+          replace: { "core/content-table": "acme/recent-orders" },
+          defaultLayout: [
+            { widget: "core/team" },
+            { widget: "core/content-table", optional },
+          ],
+        })
+      );
+      expect(message).toContain(
+        `overrides names "core/content-table", ${told}`
+      );
+      expect(message).toContain(`replace names "core/content-table", ${told}`);
+      expect(message).toContain(
+        `defaultLayout names "core/content-table", ${told}`
+      );
+    }
+    // An id in hide that no widget declares, and that names no retired card,
+    // is refused as before: only a retired card is let through.
+    expect(
+      refusal(() =>
+        resetWidgetRegistries([shop], { hide: ["core/content-tabel"] })
+      )
+    ).toContain('hide names "core/content-tabel", which no widget declares');
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -710,8 +781,8 @@ describe("the default the site config asks for", () => {
     expect(placed).not.toContain("form-builder/new-submissions");
     // The control: the rest of the default resolved, in order around the missing card.
     expect(placed.slice(-3)).toEqual([
+      "core/upcoming-releases",
       "core/continue",
-      "core/content-table",
       "core/team-activity",
     ]);
   });
@@ -731,6 +802,26 @@ describe("the default the site config asks for", () => {
     expect(message).toContain(
       'the site config, widget "core/team": defaultLayout optional must be true or false, got "yes"'
     );
+  });
+
+  it("refuses the Content card in defaultLayout, saying where its collections are", () => {
+    // Core no longer has the card: its id is retired, so a site default naming
+    // it is told the Content menu lists them, not offered a nearest match.
+    const message = refusal(() =>
+      resetWidgetRegistries([], {
+        defaultLayout: [{ widget: "core/content-table" }],
+      })
+    );
+    expect(message).toContain(
+      'the site config, widget "core/content-table": defaultLayout names "core/content-table", which is a retired card: every collection and Single is listed in the Content menu.'
+    );
+    expect(message).not.toContain("did you mean");
+    // The control: Continue, a card core still has, is accepted in its place.
+    expect(() =>
+      resetWidgetRegistries([], {
+        defaultLayout: [{ widget: "core/continue" }],
+      })
+    ).not.toThrow();
   });
 
   it("still checks an optional card's size when its widget is installed", () => {
@@ -762,8 +853,8 @@ describe("a list with an empty slot", () => {
   it("is refused in each list of the site config, naming the list", () => {
     const message = refusal(() =>
       resetWidgetRegistries([shop], {
-        hide: holed(3, { 0: "core/team", 2: "core/content-table" }),
-        defaultLayout: holed(3, { 0: "core/content-table", 2: "core/team" }),
+        hide: holed(3, { 0: "core/team", 2: "core/continue" }),
+        defaultLayout: holed(3, { 0: "core/continue", 2: "core/team" }),
         widgets: holed(2, { 0: { ...revenue, id: "site/revenue" } }),
       })
     );

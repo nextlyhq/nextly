@@ -18,7 +18,10 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import {
   createEntry,
@@ -173,6 +176,7 @@ test("shows the address read-only to someone who may update templates but not ch
     const limited = await signInAsLimitedUser(browser, admin, baseURL, [
       "read-templates",
       "update-templates",
+      ...PAGE_EDITOR_PERMISSIONS,
     ]).finally(() => admin.dispose());
     try {
       const other = await limited.context.newPage();

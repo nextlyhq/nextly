@@ -119,22 +119,22 @@ a size can take its share of a Row or a Grid without declaring anything more.
 
 ### layout
 
-| Property              | Flag | Value                                         | Tokens    | Emits                   | Applies when                           |
-| --------------------- | ---- | --------------------------------------------- | --------- | ----------------------- | -------------------------------------- |
-| `boxSizing`           |      | keyword (`content-box`/`border-box`)          |           | `box-sizing`            | always                                 |
-| `display`             |      | keyword                                       |           | `display`               | always                                 |
-| `flexDirection`       |      | keyword                                       |           | `flex-direction`        | flex-container                         |
-| `flexWrap`            |      | keyword                                       |           | `flex-wrap`             | flex-container                         |
-| `justifyContent`      |      | keyword (`start`/`end`, never `left`/`right`) |           | `justify-content`       | flex-or-grid-container                 |
-| `alignItems`          |      | keyword                                       |           | `align-items`           | flex-or-grid-container                 |
-| `alignContent`        |      | keyword                                       |           | `align-content`         | wrapping-flex-or-grid, block-container |
-| `gap`                 |      | dimension                                     | dimension | `gap`                   | flex-or-grid-container                 |
-| `rowGap`              |      | dimension                                     | dimension | `row-gap`               | flex-or-grid-container                 |
-| `columnGap`           |      | dimension                                     | dimension | `column-gap`            | flex-or-grid-container                 |
-| `gridTemplateColumns` |      | css value                                     |           | `grid-template-columns` | grid-container                         |
-| `gridTemplateRows`    |      | css value                                     |           | `grid-template-rows`    | grid-container                         |
-| `gridAutoFlow`        |      | keyword                                       |           | `grid-auto-flow`        | grid-container                         |
-| `justifyItems`        |      | keyword                                       |           | `justify-items`         | grid-container                         |
+| Property              | Flag | Value                                         | Tokens    | Emits                   | Applies when                            |
+| --------------------- | ---- | --------------------------------------------- | --------- | ----------------------- | --------------------------------------- |
+| `boxSizing`           |      | keyword (`content-box`/`border-box`)          |           | `box-sizing`            | always                                  |
+| `display`             |      | keyword                                       |           | `display`               | always                                  |
+| `flexDirection`       |      | keyword                                       |           | `flex-direction`        | flex-container                          |
+| `flexWrap`            |      | keyword                                       |           | `flex-wrap`             | flex-container                          |
+| `justifyContent`      |      | keyword (`start`/`end`, never `left`/`right`) |           | `justify-content`       | flex-or-grid-container                  |
+| `alignItems`          |      | keyword                                       |           | `align-items`           | flex-or-grid-container                  |
+| `alignContent`        |      | keyword                                       |           | `align-content`         | wrapping-flex-or-grid, block-container  |
+| `gap`                 |      | dimension                                     | dimension | `gap`                   | flex-or-grid-container, block-container |
+| `rowGap`              |      | dimension                                     | dimension | `row-gap`               | flex-or-grid-container                  |
+| `columnGap`           |      | dimension                                     | dimension | `column-gap`            | flex-or-grid-container                  |
+| `gridTemplateColumns` |      | css value                                     |           | `grid-template-columns` | grid-container                          |
+| `gridTemplateRows`    |      | css value                                     |           | `grid-template-rows`    | grid-container                          |
+| `gridAutoFlow`        |      | keyword                                       |           | `grid-auto-flow`        | grid-container                          |
+| `justifyItems`        |      | keyword                                       |           | `justify-items`         | grid-container                          |
 
 ### dimensions
 
@@ -226,8 +226,14 @@ an overlay set at one device covers an image set at another.
 | `filter`       |      | css value                                                                                                       |                  | `filter`                                                           | always       |
 | `mixBlendMode` |      | keyword                                                                                                         |                  | `mix-blend-mode`                                                   | always       |
 | `transform`    |      | css value                                                                                                       |                  | `transform`                                                        | always       |
+| `cursor`       |      | keyword                                                                                                         |                  | `cursor`                                                           | always       |
 | `transition`   |      | css value                                                                                                       | custom, duration | `transition`                                                       | always       |
 | `appear`       |      | composite: `effect` (keyword), `duration` and `delay` (whole milliseconds, 0–10000), `start` (`scroll`, `load`) |                  | `--nx-pb-appear-effect` …, and the block's `animation-*` longhands | always       |
+
+`cursor` takes CSS's keywords only, less three kinds: an image (`url()`);
+`none`, which hides the pointer; and the resize arrows named by compass point
+(`n-resize` to `nwse-resize`), since the catalog says directions as start and
+end. `col-resize` and `row-resize` say the two axes.
 
 Nothing is transitioned automatically. A transition happens because an author
 asked for one.
@@ -377,6 +383,7 @@ from the site's variables.
 | `menuCurrentWeight`         |      | keyword or number 1–1000                           | fontWeight, number | `--nx-pb-menu-current-weight`          | always       |
 | `menuAreaColor`             |      | color                                              | color              | `--nx-pb-menu-area-color`              | always       |
 | `menuAreaBackground`        |      | color                                              | color              | `--nx-pb-menu-area-background`         | always       |
+| `menuAreaWeight`            |      | keyword or number 1–1000                           | fontWeight, number | `--nx-pb-menu-area-weight`             | always       |
 | `menuDropdownBackground`    |      | color                                              | color              | `--nx-pb-menu-dropdown-background`     | always       |
 | `menuDropdownCorners`       |      | dimension                                          | dimension          | `--nx-pb-menu-dropdown-radius`         | always       |
 | `menuDropdownShadow`        |      | css value                                          | shadow             | `--nx-pb-menu-dropdown-shadow`         | always       |

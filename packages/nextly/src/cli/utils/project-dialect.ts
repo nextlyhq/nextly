@@ -21,6 +21,7 @@ import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import { headerLinesOf } from "../../domains/schema/migrate/history-line";
 import { compareMigrationBaseNames } from "../../domains/schema/migrate/migration-order";
 import { ignoredByGit } from "../../domains/schema/ui-schema/committed-definition";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { databaseEnvError, dialectNotStated } from "../errors/areas/database";
 import { exitWithError } from "../errors/report";
 
@@ -103,7 +104,7 @@ function leadingComments(text: string): string[] {
 function dialectFromEnvironment(
   env: Readonly<Record<string, string | undefined>>
 ): SupportedDialect | undefined {
-  if (!env.DB_DIALECT && !env.DATABASE_URL) return undefined;
+  if (!env.DB_DIALECT && schemaDatabaseUrl(env) === undefined) return undefined;
   const named = environmentDialect(env);
   if ("problem" in named) {
     throw databaseEnvError({
@@ -134,7 +135,7 @@ async function askDialect(): Promise<SupportedDialect> {
  *
  * @throws {CliError} `DIALECT_NOT_STATED` where nothing says and nobody can be asked
  */
-async function projectDialect(args: {
+export async function projectDialect(args: {
   flag?: SupportedDialect;
   migrationsDir: string;
   env?: Readonly<Record<string, string | undefined>>;

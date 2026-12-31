@@ -20,6 +20,7 @@ import {
   type OneTimeSecrets,
   type SecretsAdapter,
 } from "../../plugins/security/one-time-secrets";
+import { vercelProductionOrigin } from "../../shared/lib/get-base-url";
 import { generationsCurrentFirst } from "../../shared/lib/secret-generations";
 
 /** What the link's token is for: no other purpose's token is taken, nor this one for another. */
@@ -33,9 +34,6 @@ const FIRST_ADMIN_LINK_PATH = "/admin/reset-password";
 
 /** The query value that puts the set-password screen in its first-administrator mode. */
 const FIRST_ADMIN_LINK_MODE = "first-admin";
-
-/** The site's address when the project names none: the one `next dev` serves on. */
-export const DEFAULT_SITE_URL = "http://localhost:3000";
 
 /** What the link's tokens are built from: the database, the install's secrets and a clock. */
 export interface FirstAdminLinkSources {
@@ -104,17 +102,20 @@ export async function spendFirstAdminLink(
 }
 
 /**
- * The link to print: the site's address (`NEXT_PUBLIC_APP_URL`, else {@link DEFAULT_SITE_URL}),
- * the set-password screen in its first-administrator mode, and the token.
+ * The link to print: the site's address (`NEXT_PUBLIC_APP_URL`, else
+ * Vercel's production address), the set-password screen in its
+ * first-administrator mode, and the token. With no address configured, the
+ * path alone, to open on the address the site is served on: no address is
+ * guessed, since a link on a port the site does not serve reaches nothing.
  */
 export function firstAdminLinkUrl(
   token: string,
   env: Readonly<Record<string, string | undefined>>
 ): string {
-  const site = (env.NEXT_PUBLIC_APP_URL?.trim() || DEFAULT_SITE_URL).replace(
-    /\/+$/,
-    ""
-  );
+  const site =
+    env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "") ||
+    vercelProductionOrigin(env) ||
+    "";
   const query = new URLSearchParams({ for: FIRST_ADMIN_LINK_MODE, token });
   return `${site}${FIRST_ADMIN_LINK_PATH}?${query.toString()}`;
 }

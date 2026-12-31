@@ -68,7 +68,6 @@ describe("core widget components register at runtime", () => {
 
     for (const path of [
       "core#Setup",
-      "core#ContentTable",
       "core#TeamSummary",
       "core#TeamActivity",
       "core#UpcomingReleases",
@@ -77,7 +76,7 @@ describe("core widget components register at runtime", () => {
     }
   });
 
-  it("no longer registers the Content tile card's path, only the table's", async () => {
+  it("no longer registers the Content tile card's path, nor the Content table's", async () => {
     const { hasComponent } = await import(
       "@admin/lib/plugins/component-registry"
     );
@@ -86,8 +85,9 @@ describe("core widget components register at runtime", () => {
     registerCoreWidgetComponents();
 
     // The control: the call ran, so an absence below is the path being gone.
-    expect(hasComponent("core#ContentTable")).toBe(true);
+    expect(hasComponent("core#ContinueCard")).toBe(true);
     expect(hasComponent("core#CollectionQuickLinks")).toBe(false);
+    expect(hasComponent("core#ContentTable")).toBe(false);
   });
 
   it("registers Continue where you left off, and no longer Recently edited", async () => {

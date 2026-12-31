@@ -98,6 +98,48 @@ describe("a variable on the pages the index does not cover", () => {
     });
   });
 
+  it("finds a colour only words take, and not one whose name starts the same", async () => {
+    const worded = (style: string) => ({
+      title: "A page",
+      content: {
+        nodes: [
+          {
+            id: "t",
+            type: "core/paragraph",
+            props: {
+              text: {
+                root: {
+                  type: "root",
+                  children: [
+                    {
+                      type: "paragraph",
+                      children: [{ type: "text", text: "word", style }],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    const outcome = await variablesOnUncoveredPages({
+      asked: variablesAsked(["t-accent", "t-sun", "t-acc"], undefined),
+      pages: pagesOf([
+        [page("p1"), [worded("color: site-color(t-accent);")]],
+        [page("p2"), [worded("background-color: site-color(t-sun);")]],
+      ]),
+      deadline: Number.POSITIVE_INFINITY,
+    });
+    expect(outcome).toEqual({
+      kind: "used",
+      uses: new Map([
+        ["t-accent", [page("p1")]],
+        ["t-sun", [page("p2")]],
+      ]),
+    });
+  });
+
   it("is clear where no uncovered page uses it, read past the walk's bound", async () => {
     // A page far larger than any walk bound: its text is read, not its blocks.
     const large = {

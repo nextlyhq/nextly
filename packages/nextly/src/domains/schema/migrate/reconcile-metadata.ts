@@ -66,6 +66,7 @@ import {
 } from "../../i18n/migration/label-legacy-archive-rows";
 import { removeUntranslatedFieldSources } from "../../i18n/provenance/removed-field-sources";
 import { SingleRegistryService } from "../../singles/services/single-registry-service";
+import { appliedFromOneRead } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import type {
   EntitySettingsRecord,
@@ -101,7 +102,10 @@ import {
 import type { PluginEntitySources } from "./plugin/plugin-collection-sources";
 import { anySlugs, droppedEntities } from "./registry-history";
 import { readRegistrySource, type RegistrySource } from "./registry-source";
-import { writeRegistryFromSource } from "./registry-writer";
+import {
+  writeRegistryFromSource,
+  type RowBehindSource,
+} from "./registry-writer";
 import {
   capturesWait,
   recordRetiredDocumentEvents,
@@ -208,6 +212,12 @@ export interface ReconcileMetadataResult {
   rowsNotWritten: string[];
   /** Rows of entities an applied migration dropped, removed this run, as `<kind> <slug>`. */
   rowsRemoved: string[];
+  /**
+   * Rows written though no migration newer than the stored schema version changed their entity:
+   * something else had changed or deleted them, and this run set them back to the newest applied
+   * migration. Each as it differed before. Absent where the rows weren't written from it.
+   */
+  rowsSetBack?: RowBehindSource[];
   /**
    * What dropped entities left in the tables every entity shares, removed this
    * run once their rows were gone: one line each, naming the entity and what
@@ -444,22 +454,17 @@ export async function reconcileMigrationMetadata(
       const events = new SchemaEventsRepository(tx.getDrizzle(), dialect);
 
       /*
-       * Memoized because both halves of this pass ask the ledger about the
-       * same files: registration, to decide what it may insert, and the
-       * sweep's evidence, to decide what shape the database has reached. One
-       * query per migration file rather than two, and — more usefully — one
-       * ANSWER, so the two halves cannot disagree about whether a file ran.
+       * One read of the ledger for the whole pass (`appliedFromOneRead`),
+       * because both halves of it ask about the same files: registration, to
+       * decide what it may insert, and the sweep's evidence, to decide what
+       * shape the database has reached. One query rather than one per
+       * migration file, and — more usefully — one ANSWER, so the two halves
+       * cannot disagree about whether a file ran. The pass records nothing in
+       * the ledger, so the read stays true for all of it.
        */
-      const appliedCache = new Map<string, Promise<boolean>>();
-      const isApplied = (filename: string): Promise<boolean> => {
-        const cached = appliedCache.get(filename);
-        if (cached) return cached;
-        const pending = inRegistryStep(adapter, () =>
-          events.isFileApplied(filename)
-        );
-        appliedCache.set(filename, pending);
-        return pending;
-      };
+      const isApplied = appliedFromOneRead(() =>
+        inRegistryStep(adapter, () => events.listFileApplies())
+      );
 
       /*
        * The newest app migration the ledger records applied: what the stored
@@ -638,7 +643,7 @@ async function holdersInPlace(deps: ReconcileMetadataDeps): Promise<boolean> {
   const events = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
   const source = await readRegistrySource({
     migrationsDir,
-    isApplied: filename => events.isFileApplied(filename),
+    isApplied: events.appliedFileReader(),
   });
   return (
     source.kind === "snapshot" &&
@@ -768,7 +773,7 @@ export async function finishOwedRetirements(
   const events = new SchemaEventsRepository(db, dialect);
   const source = await readRegistrySource({
     migrationsDir,
-    isApplied: filename => events.isFileApplied(filename),
+    isApplied: events.appliedFileReader(),
   });
   const chain =
     source.kind === "snapshot" ? (source.chain ?? [source.entities]) : [];
@@ -802,7 +807,7 @@ export async function leftoverPermissionsOf(
     );
     const source = await readRegistrySource({
       migrationsDir: deps.migrationsDir,
-      isApplied: filename => events.isFileApplied(filename),
+      isApplied: events.appliedFileReader(),
     });
     if (source.kind !== "snapshot") return undefined;
     const scope = leftoverOrphanScopeOf(
@@ -845,7 +850,7 @@ async function leftoversOfDroppedEntities(
     const events = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
     const source = await readRegistrySource({
       migrationsDir,
-      isApplied: filename => events.isFileApplied(filename),
+      isApplied: events.appliedFileReader(),
     });
     if (source.kind !== "snapshot") return none;
     return await removeDroppedEntityLeftovers({
@@ -1054,7 +1059,11 @@ async function registerRows(
   const writeFrom = async (
     source: Extract<RegistrySource, { kind: "snapshot" }>,
     rewrites?: (kind: SettingsEntityKind, slug: string) => boolean
-  ): Promise<{ rows: RegisteredRows; complete: boolean }> => {
+  ): Promise<{
+    rows: RegisteredRows;
+    complete: boolean;
+    brought: RowBehindSource[];
+  }> => {
     const written = await (deps.writeRegistryFn ?? writeRegistryFromSource)(
       source,
       {
@@ -1075,6 +1084,7 @@ async function registerRows(
         rowsRemoved: written.removed,
       },
       complete: written.failed.length === 0,
+      brought: written.brought,
     };
   };
   // A first run with no migration carrying the metadata takes its rows from
@@ -1155,7 +1165,23 @@ async function registerRows(
     }
     return insertMissing();
   }
-  return writeFrom(source);
+  const { rows, complete, brought } = await writeFrom(source);
+  if (brought.length === 0) return { rows, complete };
+  // The version the registry stores is still the one from before this write, which it is
+  // committed with, so what the migrations since it changed is theirs to write, and anything
+  // else had been changed by something other than a migration.
+  const owed = await outstandingEntityChanges({
+    migrationsDir,
+    isApplied,
+    writtenThrough: await writtenThrough(),
+  });
+  return {
+    rows: {
+      ...rows,
+      rowsSetBack: brought.filter(({ kind, slug }) => !owed[kind].has(slug)),
+    },
+    complete,
+  };
 }
 
 /** What step 1 wrote, as the pass reports it. */
@@ -1166,6 +1192,7 @@ type RegisteredRows = Pick<
   | "fieldGroupsRegistered"
   | "rowsNotWritten"
   | "rowsRemoved"
+  | "rowsSetBack"
 >;
 
 /**

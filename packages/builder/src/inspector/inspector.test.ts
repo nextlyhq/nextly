@@ -281,7 +281,7 @@ describe("a block inside an area locked to its content", () => {
     );
 
     expect(inspection?.designLock).toEqual({
-      headline: "This area of Hero is locked to its content.",
+      headline: "This part of Hero is locked to its content.",
       remedy: "Headline's design and settings can't change here.",
     });
   });
@@ -303,7 +303,7 @@ describe("a block inside an area locked to its content", () => {
     );
 
     expect(inspection?.designLock?.headline).toBe(
-      "This area of Hero is locked to its content."
+      "This part of Hero is locked to its content."
     );
     expect(
       inspection?.props.find(prop => prop.name === "align")?.readOnly
@@ -674,12 +674,12 @@ describe("lockStatusOf and designIsWritable", () => {
         // The lock refusal's own wording: one sentence for the read-only
         // reason and a refused edit.
         reason:
-          "This area of Frame is locked to its content. Text's design and settings can't change here.",
+          "This part of Frame is locked to its content. Text's design and settings can't change here.",
       },
     });
     expect(designIsWritable(doc, "t")).toBe(false);
     expect(designReadOnlyReason(doc, "t")).toBe(
-      "This area of Frame is locked to its content. Text's design and settings can't change here."
+      "This part of Frame is locked to its content. Text's design and settings can't change here."
     );
   });
 

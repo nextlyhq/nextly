@@ -2,14 +2,18 @@
 
 /**
  * The Page Builder overview, the page its rail item opens: what needs fixing,
- * the four libraries pages are built from, and where the builder is used.
+ * the three libraries pages are built from, and where the builder is used.
  *
  * Top to bottom:
- * - the bindings to fix, only while there are any, as a warning that leads to
- *   the "Bindings to fix" page; its number is the report's own count for the
- *   reader, read through the same request the dashboard card makes;
+ * - for those who manage the site, why the header & footer conversion has
+ *   not finished, only while it has not (`carry-over-notice`);
+ * - the missing fields, while there are any, as a warning that leads to the
+ *   "Missing fields" page, or "All fields connected" once a check found none;
+ *   its number is the report's own count for the reader, read through the
+ *   same request the dashboard card makes;
  * - the libraries the reader may read, grouped by family: "Linked" for the
- *   components, the header & footer and the collection templates, which
+ *   components (headers and footers among them) and the collection
+ *   templates, which
  *   change everywhere they are used, and "Copies" for the saved sections,
  *   each group explained in one line; each library with its count and, for
  *   a reader who may create there, a New that opens its create page;
@@ -37,12 +41,12 @@ import {
 import { Alert, AlertDescription, Skeleton } from "@nextlyhq/ui";
 import {
   AlertTriangle,
+  CircleCheck,
   Component,
   FileText,
   LayoutDashboard,
   LayoutTemplate,
   List,
-  PanelRight,
   Plus,
   type LucideIcon,
 } from "lucide-react";
@@ -57,7 +61,8 @@ import {
   type OverviewUse,
   type PageBuilderOverview as Overview,
 } from "../../overview/contract";
-import { useBindingsToFix } from "../bindings-report/client";
+import { checkedNow, useBindingsToFix } from "../bindings-report/client";
+import { CarryOverNotice } from "../carry-over-notice";
 import {
   collectionListPath,
   entryCreatePath,
@@ -79,9 +84,9 @@ const LIBRARY_WORDS: Readonly<
   >
 > = {
   patterns: {
-    name: "Saved sections",
+    name: "Sections",
     about: "Ready-made parts of a page. Add one, then change it freely.",
-    create: "New saved section",
+    create: "New section",
     icon: LayoutTemplate,
     family: "copy",
   },
@@ -91,13 +96,6 @@ const LIBRARY_WORDS: Readonly<
       "Built once, used on many pages. Edit it once and every page updates.",
     create: "New component",
     icon: Component,
-    family: "linked",
-  },
-  layouts: {
-    name: "Header & footer",
-    about: "The header and footer around your pages.",
-    create: "New header & footer",
-    icon: PanelRight,
     family: "linked",
   },
   templates: {
@@ -113,7 +111,6 @@ const LIBRARY_WORDS: Readonly<
 /** The order the linked libraries are listed in, then the copies. */
 const FAMILY_ORDER: readonly LibraryKind[] = [
   "components",
-  "layouts",
   "templates",
   "patterns",
 ];
@@ -136,27 +133,51 @@ function AdminLink({
   );
 }
 
-/** "1 connected field to fix." or "N connected fields to fix." */
+/** "1 missing field." or "N missing fields." */
 function bindingsSentence(count: number): string {
-  return `${count} ${count === 1 ? "connected field" : "connected fields"} to fix.`;
+  return `${count} ${count === 1 ? "missing field" : "missing fields"}.`;
 }
 
 /**
- * The warning that leads to the "Bindings to fix" page, or nothing: before
- * the report answers, when it cannot be read, and while there is nothing to
- * fix.
+ * What the overview says about connected fields: a warning that leads to the
+ * "Missing fields" page while any are missing, "All fields connected" once a
+ * check found none, and nothing before the report answers, when it cannot be
+ * read, or while no check has finished, since then nothing is known.
  */
 function BindingsNotice(): JSX.Element | null {
   const report = useBindingsToFix();
-  const count = report.data?.meta.bindings ?? 0;
-  if (count === 0) return null;
+  const meta = report.data?.meta;
+  if (meta === undefined) return null;
+  if (meta.bindings === 0) {
+    // Only a finished check may say so: a report never checked, or one being
+    // checked again, counts nothing yet, which is not every field connected.
+    // The "Missing fields" page asks the same question the same way.
+    if (!checkedNow(meta)) return null;
+    return (
+      <p
+        role="status"
+        data-testid="overview-bindings-clear"
+        className="flex items-center gap-2 text-sm text-muted-foreground"
+      >
+        {/* The success colour marks the outcome on the icon, where it needs
+            only 3:1, so the sentence keeps the muted text colour. */}
+        <CircleCheck
+          aria-hidden="true"
+          className="size-4 shrink-0 text-success"
+        />
+        <span>All fields connected</span>
+      </p>
+    );
+  }
   return (
     <Alert variant="warning" role="status" data-testid="overview-bindings">
       <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
       <div className="flex min-w-0 flex-1 flex-col gap-3 @xl/content:flex-row @xl/content:items-center">
         <AlertDescription className="min-w-0 flex-1">
-          <span className="font-semibold">{bindingsSentence(count)}</span> A
-          field changed after these blocks were connected to it.
+          <span className="font-semibold">
+            {bindingsSentence(meta.bindings)}
+          </span>{" "}
+          A field changed after these blocks were connected to it.
         </AlertDescription>
         <Button asChild variant="outline" size="sm" className="self-start">
           <AdminLink href={BINDINGS_TO_FIX_PAGE_HREF}>Review</AdminLink>
@@ -453,6 +474,9 @@ export function PageBuilderOverview(): JSX.Element {
         description="Build pages visually from blocks. Everything editors reuse lives here."
       />
       <div className="flex min-w-0 flex-col gap-8">
+        {/* For those who manage the site only, and only while the header &
+          footer conversion has not finished. */}
+        <CarryOverNotice />
         <BindingsNotice />
         {body}
       </div>

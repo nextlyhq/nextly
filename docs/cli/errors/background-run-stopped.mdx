@@ -1,0 +1,24 @@
+---
+title: BACKGROUND_RUN_STOPPED
+description: "A background run the command was waiting for stopped before it ended, paused or waiting for a person's approval, so the command stopped waiting and the run keeps what it did."
+---
+
+## Cause
+
+A background run the command was waiting for stopped before it ended, paused or waiting for a person's approval, so the command stopped waiting and the run keeps what it did.
+
+A paused run stays where it is until someone resumes it, and a run waiting for approval goes on only once a person approves the work it reached. Neither moves while the command waits, so the command stops waiting: with exit code 5 for a run waiting for approval, and 1 for a paused one.
+
+## Fix
+
+- For a paused run, run `nextly jobs resume <id>` to go on from where it stopped.
+- For a run waiting for approval, ask someone who may approve it to do so, then follow it with `nextly jobs get <id>`.
+
+## Example
+
+```text
+✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 was paused, so this command stopped waiting. The run keeps what it did.
+  Why:  The run was paused, which keeps it where it is until it is resumed.
+  Next: Run `nextly jobs resume 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10` to go on from where it stopped.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-stopped  (BACKGROUND_RUN_STOPPED)
+```

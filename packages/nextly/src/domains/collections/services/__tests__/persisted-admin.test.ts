@@ -240,3 +240,16 @@ describe("opensIn", () => {
     expect(declared("builder").admin?.opensIn).toBe("builder");
   });
 });
+
+/**
+ * The field a collection's entries open on, where several could be. Read by
+ * the admin from the collection row as `opensIn` is, so it is stored too.
+ */
+describe("mainField", () => {
+  it("carries the named field to the persisted shape, and none where none is named", () => {
+    expect(toPersistedAdmin({ mainField: "body" })?.mainField).toBe("body");
+    expect(
+      toPersistedAdmin({ useAsTitle: "title" })?.mainField
+    ).toBeUndefined();
+  });
+});

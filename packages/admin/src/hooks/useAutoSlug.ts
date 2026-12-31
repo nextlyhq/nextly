@@ -22,10 +22,17 @@
  * as the user types something else into the slug field, the live value
  * diverges from the ref and the hook stops overwriting.
  *
+ * The address is made by core's one rule (`nextly/slugify`), the server's
+ * own, so the form shows the address the server would make: the title's own
+ * letters, in any script. It follows the title only until the address is
+ * first saved. A form that opens with a slug is editing a saved address,
+ * which changes only when someone edits it: never because the title does.
+ *
  * @module hooks/useAutoSlug
  * @since 1.0.0
  */
 
+import { slugify, type SlugLetters } from "nextly/slugify";
 import { useEffect, useRef } from "react";
 import {
   useWatch,
@@ -34,7 +41,6 @@ import {
 } from "react-hook-form";
 
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
-import { slugify } from "@admin/lib/utils";
 
 export interface UseAutoSlugOptions<TValues extends FieldValues = FieldValues> {
   /**
@@ -87,6 +93,14 @@ export interface UseAutoSlugOptions<TValues extends FieldValues = FieldValues> {
    * a slug the person did not choose stays the one they had.
    */
   restore?: Pick<EditorRestore, "holds">;
+  /**
+   * Which letters the collection's addresses keep (its `db.slugLetters`), so
+   * the form makes the address the server would: every script's by default,
+   * `a` to `z` where the collection is set to Latin-only addresses.
+   *
+   * @default "any"
+   */
+  letters?: SlugLetters;
 }
 
 /**
@@ -114,6 +128,7 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
   enabled = true,
   frozen = false,
   restore,
+  letters = "any",
 }: UseAutoSlugOptions<TValues>): void {
   const titleValue = useWatch({
     control: form.control,
@@ -131,6 +146,8 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
   // the slug themselves and we back off until the field is cleared.
   const lastGeneratedRef = useRef<string>("");
   const initializedRef = useRef(false);
+  // Whether the form opened on a saved address, which the title never moves.
+  const savedRef = useRef(false);
 
   useEffect(() => {
     if (!enabled) return;
@@ -148,7 +165,7 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
     // (would yield "[object Object]" otherwise — meaningless slug).
     const currentTitle = typeof titleValue === "string" ? titleValue : "";
     const currentSlug = typeof slugValue === "string" ? slugValue : "";
-    const generatedSlug = slugify(currentTitle);
+    const generatedSlug = slugify(currentTitle, { letters });
 
     if (!initializedRef.current) {
       // First pass on mount. Seed the ref so manual-edit detection has
@@ -156,12 +173,14 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
       initializedRef.current = true;
       lastGeneratedRef.current = generatedSlug;
 
-      // Existing slug matches what we'd generate — leave alone, treat as auto.
-      if (currentSlug === generatedSlug) return;
-      // Existing slug is non-empty and doesn't match — assume the user
-      // (or seed data) set it deliberately, don't overwrite.
-      if (currentSlug !== "") return;
+      // An existing slug is a saved address (or one given deliberately):
+      // it is never re-derived from the title, whatever the title says.
+      if (currentSlug !== "") {
+        savedRef.current = true;
+        return;
+      }
     }
+    if (savedRef.current) return;
 
     const isStillAuto =
       currentSlug === "" || currentSlug === lastGeneratedRef.current;
@@ -195,5 +214,6 @@ export function useAutoSlug<TValues extends FieldValues = FieldValues>({
     titleValue,
     slugValue,
     restore,
+    letters,
   ]);
 }

@@ -1,11 +1,12 @@
 import path from "node:path";
+import { inspect } from "node:util";
 
 import { Command } from "commander";
 
 import { resolveProjectArg, validateProjectName } from "./cli-args";
 import { createNextly as runCreateNextly } from "./create-nextly";
 import { connectionMismatch } from "./lib/choices";
-import { redactConnection, scrubbed } from "./lib/connection-string";
+import { scrubbed } from "./lib/connection-string";
 import { packageVersion } from "./lib/package-version";
 import { notYetCreated, planLines } from "./output/plan-text";
 import {
@@ -143,6 +144,30 @@ function refuseRemovedChoice(
 ): void {
   const removed = removedChoiceOf(options);
   if (removed !== undefined) refuse(output, "removed-choice", removed, args, 2);
+}
+
+/** An error's message, or what was thrown when it is no `Error`. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * `error` as it may be rethrown. Node prints an uncaught error whole: its
+ * message, its stack and its own properties, such as the `input` a URL error
+ * keeps. One whose printed form holds a connection string is replaced by a
+ * plain error whose message and stack are masked as every printed line is.
+ */
+function maskedError(
+  error: unknown,
+  args: readonly string[],
+  known: readonly (string | undefined)[]
+): unknown {
+  const printed = inspect(error);
+  if (scrubbed(printed, args, ...known) === printed) return error;
+  const masked = new Error(scrubbed(errorText(error), args, ...known));
+  const stack = error instanceof Error ? error.stack : undefined;
+  if (stack !== undefined) masked.stack = scrubbed(stack, args, ...known);
+  return masked;
 }
 
 /** A line said beside the run, never on the JSON document's stream. */
@@ -421,7 +446,12 @@ function creationOptions(
   options: CliOptions
 ): Pick<
   CreateNextlyOptions,
-  "planAnswers" | "projectType" | "database" | "skills"
+  | "planAnswers"
+  | "projectType"
+  | "database"
+  | "skills"
+  | "features"
+  | "languages"
 > {
   const asksNothing = Boolean(options.yes) || !run.interactive;
   const source = asksNothing ? filledAnswers(run.plan) : run.answers;
@@ -433,6 +463,9 @@ function creationOptions(
       source.start === undefined ? undefined : projectTypeFor(source.start),
     database: source.db && databaseTypeFor(source.db),
     skills: source.agents === undefined ? undefined : source.agents.length > 0,
+    // Added as the project is created; a guided run sets them from its plan.
+    features: source.features,
+    languages: source.languages,
   };
 }
 
@@ -523,7 +556,7 @@ export function buildProgram(deps: ProgramDeps = {}): Command {
     )
     .option(
       "--git",
-      "Make a git repository (the default outside one; not made by this release yet)"
+      "Make a git repository with a first commit (the default outside one)"
     )
     .option("--no-git", "Do not make a git repository or a first commit")
     .option(
@@ -623,7 +656,9 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
           args
         );
         databaseUrl = run.databaseUrl;
-        for (const notice of run.notices) say(`Note: ${notice}`);
+        for (const notice of run.notices) {
+          say(scrubbed(`Note: ${notice}`, args, databaseUrl));
+        }
 
         // A dry run sends nothing, so usage data is not started for it. A
         // refusal above sends nothing either: nothing was said about usage
@@ -645,7 +680,9 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
             databaseUrl !== undefined && !run.databaseUrlFromStdin,
           commandArguments: args,
           packageManager: run.answers.packageManager,
-          git: plan.git,
+          // The answer given, if any: left out, a new project outside a
+          // repository gets one, and a run where git is missing says so.
+          git: run.answers.git,
           localTemplatePath: options.localTemplate,
           skipInstall: options.skipInstall,
           useYalc: options.useYalc,
@@ -703,15 +740,14 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
         }
         usage?.failed({ error_code: "unknown" });
         // An error nothing above caught still never prints the connection
-        // string (a driver's message can quote it), nor a connection string
+        // string (a driver's message can quote it): the one given here, or
+        // the DATABASE_URL a run given none takes. Nor a connection string
         // given to another flag, which a runtime error can echo back.
-        const message = scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          args
-        );
+        const known = [databaseUrl, process.env.DATABASE_URL?.trim()];
+        const message = scrubbed(errorText(error), args, ...known);
         output.stop("failed", message);
         output.finish(1);
-        if (databaseUrl === undefined) throw error;
+        if (databaseUrl === undefined) throw maskedError(error, args, known);
         // Not an exit: the usage data below still waits to be sent.
         console.error(`Error: ${message}`);
         process.exitCode = 1;

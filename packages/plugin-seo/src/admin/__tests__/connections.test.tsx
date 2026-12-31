@@ -61,6 +61,7 @@ let rereads: number;
 function serving(
   document: Record<string, unknown>,
   state: ConnectionsBody = {
+    searchPings: "sent",
     searchConsole: { configured: true },
     indexNow: {},
   }
@@ -224,7 +225,11 @@ describe("Search Console on the Connections tab", () => {
   it("can't be connected until the site names a Google sign-in, and says so", () => {
     serving(
       { _rev: "1" },
-      { searchConsole: { configured: false }, indexNow: {} }
+      {
+        searchPings: "sent",
+        searchConsole: { configured: false },
+        indexNow: {},
+      }
     );
     render(<SeoSettingsPage />);
     open();
@@ -266,6 +271,7 @@ describe("Search Console on the Connections tab", () => {
     serving(
       { _rev: "1" },
       {
+        searchPings: "sent",
         searchConsole: {
           configured: true,
           connected: { email: "sara@rext.ai", property: "sc-domain:rext.ai" },
@@ -312,6 +318,7 @@ describe("Search Console on the Connections tab", () => {
     serving(
       { _rev: "1" },
       {
+        searchPings: "sent",
         searchConsole: {
           configured: true,
           connected: {
@@ -356,6 +363,7 @@ describe("Search Console on the Connections tab", () => {
     serving(
       { _rev: "1" },
       {
+        searchPings: "sent",
         searchConsole: {
           configured: true,
           failed: {
@@ -411,6 +419,7 @@ describe("IndexNow on the Connections tab", () => {
     serving(
       { _rev: "3", indexNow: true },
       {
+        searchPings: "sent",
         searchConsole: { configured: true },
         indexNow: {
           last: {
@@ -466,6 +475,7 @@ describe("IndexNow on the Connections tab", () => {
     serving(
       { _rev: "3", indexNow: true },
       {
+        searchPings: "sent",
         searchConsole: { configured: true },
         indexNow: { keyCheck: { at: dayAgo, result: "answering" } },
       }
@@ -484,6 +494,7 @@ describe("IndexNow on the Connections tab", () => {
     serving(
       { _rev: "3", indexNow: true },
       {
+        searchPings: "sent",
         searchConsole: { configured: true },
         indexNow: {
           keyCheck: { at: new Date().toISOString(), result: "answering" },

@@ -35,18 +35,10 @@ interface HintWords {
 }
 
 /**
- * The tooltip words of the field around a control, for a part of it that
- * shows a tooltip of its own (a spacing-box side), so that tooltip still
- * leads with what the setting does; `undefined` outside a field's hint.
- */
-export const FieldHintWords: React.Context<HintWords | undefined> =
-  React.createContext<HintWords | undefined>(undefined);
-
-/**
  * A control's tooltip: what it does in words, then what it holds and where
  * that comes from (`details`, for a part that says it), then what it writes.
  */
-export function HintContent({
+function HintContent({
   summary,
   details = [],
   writes,
@@ -77,45 +69,47 @@ export function HintContent({
 export function CssHint({
   writes,
   summary,
+  details,
   opensOnTap,
   children,
 }: {
   writes: string | undefined;
   /** What the control does, in words, said above the code. */
   summary?: string | undefined;
+  /** What it holds and where that comes from, between the two. */
+  details?: readonly string[] | undefined;
   /** A tap opens it too: for help that lives only in this tooltip. */
   opensOnTap?: boolean;
   /** The control: one element, which becomes the tooltip's trigger. */
   children: React.ReactElement<TriggerHandlers>;
 }): React.JSX.Element {
-  const words = React.useMemo(() => ({ summary, writes }), [summary, writes]);
   if (writes === undefined && summary === undefined) return children;
   return (
     // Its own provider, so a control drawn outside the panel still has one; a
     // provider above keeps the shell's shared delay.
-    <FieldHintWords.Provider value={words}>
-      <TooltipProvider delayDuration={300}>
-        <ChromeTooltip
-          content={<HintContent summary={summary} writes={writes} />}
-          side="left"
-          align="start"
-          {...(opensOnTap === undefined ? {} : { opensOnTap })}
-        >
-          {React.cloneElement(children, {
-            ...ownElementsOnly(children.props),
-            // Noted in the control's own document, which is an iframe's where
-            // the editor is drawn in one.
-            ref: withNavigationNoted(children.props.ref),
-          })}
-        </ChromeTooltip>
-      </TooltipProvider>
-    </FieldHintWords.Provider>
+    <TooltipProvider delayDuration={300}>
+      <ChromeTooltip
+        content={
+          <HintContent summary={summary} details={details} writes={writes} />
+        }
+        side="left"
+        align="start"
+        {...(opensOnTap === undefined ? {} : { opensOnTap })}
+      >
+        {React.cloneElement(children, {
+          ...ownElementsOnly(children.props),
+          // Noted in the control's own document, which is an iframe's where
+          // the editor is drawn in one.
+          ref: withNavigationNoted(children.props.ref),
+        })}
+      </ChromeTooltip>
+    </TooltipProvider>
   );
 }
 
 /**
- * Marks a part of a control that shows a tooltip of its own, composed with
- * the control's words (`FieldHintWords`), so the control's does not open too.
+ * Marks a part of a control that shows a tooltip of its own (a spacing
+ * row's Reset), so the control's does not open too: one tooltip at a time.
  */
 export const OWN_TOOLTIP = "data-own-tooltip";
 
@@ -197,9 +191,8 @@ export function keyboardFocus(target: EventTarget): boolean {
  * Escape that should close it. Marked handled, the tooltip leaves them.
  */
 function ownElementsOnly(props: TriggerHandlers): TriggerHandlers {
-  // Outside the control (a portal's), or on a part of it that says its own
-  // tooltip (a spacing side naming where its value comes from), which leads
-  // with these words itself: one tooltip at a time.
+  // Outside the control (a portal's, such as a list it opened), or on a
+  // part of it that says its own tooltip.
   const outside = (event: React.SyntheticEvent<HTMLElement>) =>
     !isElement(event.target) ||
     !event.currentTarget.contains(event.target) ||

@@ -29,9 +29,11 @@ all wait. A provider's **Send a test**, which sends a fixed message to your own 
 sends, and so does a webhook's test ping: neither carries the site's data. A provider's connection
 check sends nothing.
 
-Not held yet: newsletters and scheduled sends, the SEO plugin's search pings, and plugins' own side
-effects. Each is held by its own feature as it learns held mode; until then, a held site with the
-SEO plugin still pings search engines.
+The [SEO plugin](/docs/plugins/seo#indexnow) holds its own search pings: a held site's IndexNow
+notices wait, unsent, in the plugin's settings, and go out with its first notice once the site isn't
+held. Newsletters and scheduled sends wait too
+([Safety defaults](/docs/environments/safety-defaults#newsletters-and-scheduled-sends)). Another
+plugin holds what it sends itself as it learns held mode ([For plugins](#for-plugins)).
 
 ### A copy, and the stamped database itself
 

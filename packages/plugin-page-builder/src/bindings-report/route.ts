@@ -27,6 +27,7 @@ import { z } from "nextly/zod";
 
 import { labelOf } from "../collection-labels";
 import { PAGES_SLUG } from "../collections/pages";
+import { TEMPLATES_SLUG } from "../collections/templates";
 import { optionalText, parseRouteQuery } from "../route-query";
 
 import {
@@ -72,11 +73,24 @@ interface Editing {
   readonly componentStore: string;
   readonly defaultLocale: string | undefined;
   readonly blocks: BlockRegistryReader;
+  /** The collection templates are stored in, under the host's name for it. */
+  readonly templates: string;
 }
 
 /** A capital first letter, for a name read off a key. */
 function named(key: string): string {
   return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+/**
+ * Whether what the binding shows differs by entry or list item, as an unbind
+ * judges it (`unbind-kept`): a list item's, or a template's own entry's,
+ * unless its field is gone and all of them show the same.
+ */
+function valueVaries(row: BindingReportRow, inTemplate: boolean): boolean {
+  if (row.codes.includes("binding-field-missing")) return false;
+  const { source } = row.binding;
+  return source === "item" || (inTemplate && source === "entry");
 }
 
 /**
@@ -86,7 +100,8 @@ function named(key: string): string {
  */
 function withLabels(
   bare: BindingReportRow,
-  editing: Editing
+  editing: Editing,
+  inTemplate: boolean
 ): BindingsToFixRow {
   // A Single it reads is named as the admin names it, its slug where none.
   const sourceLabel =
@@ -105,6 +120,7 @@ function withLabels(
     ...(bare.locale !== undefined && bare.locale !== editing.defaultLocale
       ? { inAnotherLanguage: true as const }
       : {}),
+    ...(valueVaries(bare, inTemplate) ? { valueVaries: true as const } : {}),
   };
   if (row.blockType === "") {
     // The document's own metadata: `seo.title` is the page's Title.
@@ -205,7 +221,7 @@ function filtersOf(req: Request): z.output<typeof reportQuery> {
     req.url,
     ["document", "place", "page"],
     reportQuery,
-    "connected fields to fix"
+    "missing fields"
   );
 }
 
@@ -231,7 +247,13 @@ function itemFor(
     place: entry.place,
     title: singleLabel ?? readable.title,
     collectionLabel: singleLabel ?? readable.collectionLabel,
-    rows: rows.map(row => withLabels(row, editing)),
+    rows: rows.map(row =>
+      withLabels(
+        row,
+        editing,
+        entry.kind === "collection" && entry.slug === editing.templates
+      )
+    ),
     checkedAt: entry.checkedAt.toISOString(),
   };
 }
@@ -270,6 +292,7 @@ async function readBindingsToFix(
     componentStore: deps.componentStore(),
     defaultLocale: deps.defaultLocale(),
     blocks: deps.blocks,
+    templates: ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
   };
   const visible = stored.flatMap(entry => {
     const item = itemFor(entry, readable.get(entry.documentKey), editing);

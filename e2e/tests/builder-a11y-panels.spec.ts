@@ -21,6 +21,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { gotoAdmin } from "./support/admin";
 import { settleTransitions } from "./support/axe-scan.mjs";
 import { canvasBlock } from "./support/canvas-frame";
+import { openDesignGroups } from "./support/design-groups";
 import { ownSeat, test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -133,6 +134,24 @@ const SURFACES: ReadonlyArray<{
       await expect(page.getByRole("menu")).toBeVisible();
     },
   },
+  ...(
+    [
+      ["Colors", "New group", "New group"],
+      ["Text", "Add text style", "New text style"],
+      ["Spacing", "Add radius", "New radius"],
+    ] as const
+  ).map(([tab, add, title]) => ({
+    name: `the ${title} form`,
+    open: async (page: Page) => {
+      await railButton(page, "Design").click();
+      await page.getByRole("tab", { name: tab, exact: true }).click();
+      await openDesignGroups(
+        page.getByRole("region", { name: "Design panel" })
+      );
+      await page.getByRole("button", { name: add, exact: true }).click();
+      await expect(page.getByRole("dialog", { name: title })).toBeVisible();
+    },
+  })),
   {
     name: "the Style tab's Add CSS property list",
     open: async page => {

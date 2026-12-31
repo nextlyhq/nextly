@@ -114,7 +114,13 @@ function settingsHost(): {
     draws: () => draws,
     renderSettings: dialog => {
       draws += 1;
-      return dialog.open ? <p>Settings open</p> : null;
+      // The editor's own preferences, drawn where the host draws Settings.
+      return dialog.open ? (
+        <div>
+          <p>Settings open</p>
+          {dialog.editorPreferences}
+        </div>
+      ) : null;
     },
   };
 }
@@ -200,27 +206,34 @@ describe("the rail, Help and Settings, drawn again only for what they show", () 
     expect(railItem("Add").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("draws Help again as it opens, and with the panel keys turned off", async () => {
+  it("draws Help again as it opens, and with the panel keys turned off in Settings", async () => {
     const store = memoryStore();
     const settings = settingsHost();
     render(shellFor(store, settings.renderSettings, "Alpha"));
     let drawn = counted.help;
 
     fireEvent.click(railItem("Help"));
-    const keys = await screen.findByRole("switch", {
+    await screen.findByRole("dialog");
+    expect(counted.help).toBeGreaterThan(drawn);
+    // Help lists the keys; their switch is in Settings.
+    expect(
+      screen.queryByRole("switch", { name: "Single-letter shortcuts" })
+    ).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(railItem("Settings"));
+    const keys = screen.getByRole("switch", {
       name: "Single-letter shortcuts",
     });
-    expect(counted.help).toBeGreaterThan(drawn);
-
     drawn = counted.help;
     fireEvent.click(keys);
     await waitFor(() =>
       expect(keys.getAttribute("aria-checked")).toBe("false")
     );
+    // Help is drawn again for keys it no longer lists.
     expect(counted.help).toBeGreaterThan(drawn);
-    // The rail sits behind the open modal, hidden from the tree there.
-    const layers = screen.getByRole("button", { name: "Layers", hidden: true });
-    expect(layers.hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect(railItem("Layers").hasAttribute("aria-keyshortcuts")).toBe(false);
   });
 
   it("draws Settings again as it opens, and for a new render the host hands it, and not the rail or Help", () => {

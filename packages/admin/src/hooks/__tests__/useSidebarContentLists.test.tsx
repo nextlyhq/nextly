@@ -1,6 +1,6 @@
 /**
- * The sidebar's lists, which the Content panel, the Content page, the command
- * palette and the dashboard's Content card all read, come from the one
+ * The sidebar's lists, which the Content panel, the Content page and the
+ * command palette all read, come from the one
  * content-menu read and nothing else.
  *
  * The read answers the reader's content types whole, with the types a site or
@@ -74,6 +74,11 @@ describe("the sidebar's lists", () => {
     fetchContentMenu.mockResolvedValue({
       collections: [collection("posts")],
       singles: [{ id: "homepage", slug: "homepage", label: "Homepage" }],
+      // The headings the server arranges over them, which decide what is listed.
+      groups: [
+        { kind: "collections", items: [{ kind: "collection", slug: "posts" }] },
+        { kind: "singles", items: [{ kind: "single", slug: "homepage" }] },
+      ],
     });
 
     const { result } = renderHook(

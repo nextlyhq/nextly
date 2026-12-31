@@ -15,6 +15,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/starter-pages-client
  */
+import { slotAdmits } from "@nextlyhq/blocks-engine";
 import {
   applyStarterPage,
   DocumentMiniature,
@@ -33,6 +34,7 @@ import {
   type StarterPagesResponse,
 } from "../../../starter-pages/starter-pages-contract";
 import type { EditorView } from "../editor-view";
+import { useFieldAllow, type FieldAllow } from "../panels/field-allow";
 import { usePictureRender } from "../panels/section-pictures";
 
 /** The icon a starter's tile shows when its picture can't be drawn. */
@@ -165,8 +167,22 @@ function useStarterRow(view: StarterRowView): StarterRow {
 }
 
 /**
- * The canvas's page inserters with the empty page's starter row: a
- * component of its own, so the row's read and pictures are hooks the
+ * "Start typing" with the field's allow-list, read as the save reads it
+ * (`slotAdmits`), so it adds only blocks the field accepts; a field that
+ * names none accepts every block.
+ */
+function typingInField(
+  typing: PageInsertersProps["start"]["typing"],
+  allow: FieldAllow
+): PageInsertersProps["start"]["typing"] {
+  if (typing === undefined || allow === undefined) return typing;
+  return { ...typing, admits: type => slotAdmits(allow, type) };
+}
+
+/**
+ * The canvas's page inserters with the empty page's starter row, and
+ * "Start typing" held to the field's allow-list: a component of its own,
+ * so the row's read and pictures, and the field's list, are hooks the
  * canvas region, a plain function of the view, can draw.
  */
 export function EditorPageInserters({
@@ -174,11 +190,13 @@ export function EditorPageInserters({
   ...props
 }: PageInsertersProps & { readonly view: StarterRowView }): React.JSX.Element {
   const row = useStarterRow(view);
+  const typing = typingInField(props.start.typing, useFieldAllow());
   return (
     <PageInserters
       {...props}
       start={{
         ...props.start,
+        ...(typing === undefined ? {} : { typing }),
         ...(row.starters.length === 0
           ? {}
           : { starters: row.starters, onStarter: row.onStarter }),

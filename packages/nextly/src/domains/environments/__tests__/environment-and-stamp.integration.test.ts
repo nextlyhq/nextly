@@ -466,7 +466,7 @@ describe.each(getConfiguredTestDialects())(
             "BUILDER_DISABLED"
           );
           expect(() =>
-            refuseSchemaChangeInProduction("fieldGroups.create")
+            refuseSchemaChangeInProduction("userFields.create")
           ).toThrow(/off in production/);
         } finally {
           await shutdownNextly();

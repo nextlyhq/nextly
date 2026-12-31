@@ -198,6 +198,20 @@ function writes(editor: { apply: ReturnType<typeof vi.fn> }): object[] {
   );
 }
 
+/**
+ * A button that adds a row, once it can be pressed. It is drawn off until the
+ * collection's fields are read, and a press on it before that does nothing.
+ */
+async function addButton(
+  name: "Add filter" | "Add sort"
+): Promise<HTMLButtonElement> {
+  return waitFor(() => {
+    const button = screen.getByRole<HTMLButtonElement>("button", { name });
+    expect(button.disabled).toBe(false);
+    return button;
+  });
+}
+
 /** The rows an open picker lists, by their words. */
 function listed(name: string): string[] {
   return within(screen.getByRole("listbox", { name }))
@@ -380,10 +394,7 @@ describe("a list's filters", () => {
         value: "a",
       }));
     mount({ collection: "posts", filters: filtersOf(LIST_MAX_FILTERS - 1) });
-    const below = (await screen.findByRole("button", {
-      name: "Add filter",
-    })) as HTMLButtonElement;
-    expect(below.disabled).toBe(false);
+    const below = await addButton("Add filter");
     expect(below.getAttribute("aria-describedby")).toBeNull();
     cleanup();
     clearBlocks();
@@ -399,7 +410,7 @@ describe("a list's filters", () => {
 
   it("offers only the fields visitors can see, none holding several values, and says so", async () => {
     mount({ collection: "posts" });
-    fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
+    fireEvent.click(await addButton("Add filter"));
     // A new filter opens open, its field menu with it.
     const fields = listed("Fields to filter by");
     expect(
@@ -413,7 +424,7 @@ describe("a list's filters", () => {
 
   it("writes a new row once it is complete, and nothing before", async () => {
     const editor = mount({ collection: "posts" });
-    fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
+    fireEvent.click(await addButton("Add filter"));
     fireEvent.click(screen.getByRole("option", { name: /^Title/ }));
     // A field and an operator but no value yet: kept here, and said.
     expect(editor.apply).not.toHaveBeenCalled();
@@ -551,9 +562,10 @@ describe("the judgement for a host naming no readable fields", () => {
 describe("a list's sort", () => {
   it("names the direction in words for the field's kind", async () => {
     mount({ collection: "posts", sort: "-publishedAt,title,-views" });
-    const directions = await screen.findAllByRole("combobox", {
-      name: /^Order of/,
-    });
+    // In the kind's words once the collection's fields, and so their kinds,
+    // are read.
+    await screen.findByText("Newest first");
+    const directions = screen.getAllByRole("combobox", { name: /^Order of/ });
     expect(directions.map(each => each.textContent)).toEqual([
       "Newest first",
       "A–Z",
@@ -632,7 +644,7 @@ describe("a list's sort", () => {
 
   it("adds a key from the fields a list may sort by, newest first for a date", async () => {
     const editor = mount({ collection: "posts" });
-    fireEvent.click(await screen.findByRole("button", { name: "Add sort" }));
+    fireEvent.click(await addButton("Add sort"));
     // A relation orders by nothing an author reads, so it is not offered.
     expect(listed("Fields to sort by").join(" ")).not.toContain("Author");
     fireEvent.click(screen.getByRole("option", { name: /^Published date/ }));
@@ -692,8 +704,9 @@ describe("a list's sort", () => {
       })
     ).toBeDefined();
     expect(
-      // The collection by the name authors read it by, not its slug.
-      screen.getByText(
+      // The collection by the name authors read it by, not its slug, which it
+      // is named by until the collections are read.
+      await screen.findByText(
         /sorts by "rating", which Posts doesn.t have\. Choose another field\./
       )
     ).toBeDefined();

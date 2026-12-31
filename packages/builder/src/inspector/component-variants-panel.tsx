@@ -51,6 +51,7 @@ import {
 import { ChevronRight, Plus, RotateCcw, Trash2 } from "lucide-react";
 import * as React from "react";
 
+import { PANEL_HELP_WORDS } from "../glossary/panel-help-words";
 import { exposedFields } from "../panels/components/component-fields";
 import {
   addVariant,
@@ -67,6 +68,7 @@ import {
   type VariantPreviewBinding,
   type VariantUse,
 } from "../panels/components/component-variants";
+import { PanelInfo } from "../panels/panel-help";
 import type { EditorState } from "../store/editor-state";
 import { useStoredDraft } from "../store/stored-draft";
 
@@ -189,9 +191,13 @@ function VariantsSection({
       data-component-variants=""
     >
       <div className="nx-variants__header">
-        <h3 id={headingId} className="nx-inspector__heading">
-          Variants
-        </h3>
+        {/* The heading and its ⓘ, which says what a variant is. */}
+        <span className="nx-panel-head">
+          <h3 id={headingId} className="nx-inspector__heading">
+            Variants
+          </h3>
+          <PanelInfo help={PANEL_HELP_WORDS.variants} />
+        </span>
         <Button
           type="button"
           variant="outline"
@@ -204,15 +210,10 @@ function VariantsSection({
         </Button>
       </div>
       {fields.length === 0 ? (
-        <p className="nx-inspector__note">
-          Add a property first. A variant is a named set of values for the
-          properties each use of the component can change.
-        </p>
+        <p className="nx-inspector__note">Add a property first.</p>
       ) : options.length === 0 ? (
-        <p className="nx-inspector__note">
-          No variants yet. A variant is a named set of property values, like
-          “Featured” or “Compact”, that each use of the component can choose.
-        </p>
+        // Add variant, beside the heading, is the first step.
+        <p className="nx-inspector__note">No variants yet.</p>
       ) : null}
       {/*
         Listed whether or not any field is left: removing the last field keeps

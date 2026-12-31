@@ -98,7 +98,7 @@ vi.mock("node:readline", async importOriginal => ({
 // The commands below reach their questions only past a database, a lock and
 // the work before the question; each is stood in for, so the question is the
 // only thing left to observe.
-vi.mock("../program", () => ({
+vi.mock("../context", () => ({
   createContext: () => recordingContext(),
 }));
 

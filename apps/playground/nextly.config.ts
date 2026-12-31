@@ -23,6 +23,7 @@
  * runtime ignores this field. See packages/nextly/src/auth/handlers/session.ts.
  */
 
+import { ai } from "@nextlyhq/plugin-ai";
 import { formBuilder } from "@nextlyhq/plugin-form-builder";
 import { mcpPlugin } from "@nextlyhq/plugin-mcp";
 import { blocks, pageBuilder } from "@nextlyhq/plugin-page-builder";
@@ -47,6 +48,7 @@ import { FoldedBlocksPages } from "./src/collections/folded-blocks-pages";
 import { EntryArticles } from "./src/collections/entry-articles";
 import { ContributionStories } from "./src/collections/contribution-stories";
 import { ListStories } from "./src/collections/list-stories";
+import { SummaryStories } from "./src/collections/summary-stories";
 import { e2eFormSends, e2eRateLimit } from "./src/e2e-rate-limit";
 import { E2E_NAMED_QUERIES } from "./src/named-queries";
 import { E2E_STARTER_PAGES } from "./src/starter-pages";
@@ -68,6 +70,11 @@ import { pageCheckFixturePlugin } from "./src/plugins/page-check-fixture/plugin"
 import { contributionsFixturePlugin } from "./src/plugins/contributions-fixture/plugin";
 import { missingWidgetFixturePlugin } from "./src/plugins/missing-widget-fixture/plugin";
 import { pageSummaryFixturePlugin } from "./src/plugins/page-summary-fixture/plugin";
+import { UNPLACED_SLUG } from "./src/plugins/placement-fixture/constants";
+import {
+  placementFixturePlugin,
+  unplacedFixturePlugin,
+} from "./src/plugins/placement-fixture/plugin";
 import { readingListsFixturePlugin } from "./src/plugins/reading-lists-fixture/plugin";
 import { slowWidgetFixturePlugin } from "./src/plugins/slow-widget-fixture/plugin";
 import { startupReadFixturePlugin } from "./src/plugins/startup-read-fixture/plugin";
@@ -93,6 +100,12 @@ const brandingColorsEnabled = process.env.NEXTLY_E2E_BRANDING === "1";
 // specs (`E2E_LANGUAGES_UNLOCKED_ONLY`): the site declares no languages, so
 // Settings keeps them.
 const languagesInSettings = process.env.NEXTLY_E2E_LANGUAGES === "settings";
+
+// The AI package, on the suite's own server, but for the run of the specs of
+// a site without one (`E2E_AI_SITE=no-package`).
+const withAIPackage =
+  process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" &&
+  process.env.NEXTLY_E2E_NO_AI_PACKAGE !== "1";
 
 /**
  * `node` with every `localized` flag in it cleared, its fields' included.
@@ -246,10 +259,54 @@ const ReviewedPages = defineCollection({
   }),
 });
 
-/** A kind of listing page hidden from search as a whole, as tag pages often are. */
+/**
+ * Pages a workflow holds, each opening in the page editor: its Page Builder
+ * field first, so the editor's own Publish, review steps and "Ready to
+ * publish?" can be shown and tested in both of its views. Its own workflow,
+ * so the settings each workflow is given never meet another spec's.
+ * Registered for the e2e run and the visual check only, by the fixture switch.
+ */
+const ReviewedLayouts = defineCollection({
+  slug: "reviewed-layouts",
+  labels: { singular: "Reviewed layout", plural: "Reviewed layouts" },
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    blocks({ name: "content", label: "Content" }),
+    text({ name: "title", label: "Title", required: true }),
+    textarea({ name: "summary", label: "Summary", required: true }),
+  ],
+  workflow: reviewWorkflow({
+    slug: "layout-review",
+    label: "Layout review",
+  }),
+});
+
+/**
+ * A Single that opens in the page editor and keeps drafts, so its History can
+ * restore a version as the draft: the playground's Landing Page keeps a
+ * Draft / Published lifecycle without drafts, where a restore is refused.
+ * Registered for the e2e run and the visual check only, by the fixture switch.
+ */
+const DraftedLanding = defineSingle({
+  slug: "drafted-landing",
+  label: { singular: "Drafted landing" },
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    text({ name: "title", label: "Title" }),
+    blocks({ name: "layout", label: "Layout" }),
+  ],
+});
+
+/**
+ * A kind of listing page hidden from search as a whole, as tag pages often are.
+ * Labelled apart from the blog's own Tags, so the menu and tables never list
+ * two collections of one name.
+ */
 const SeoTags = defineCollection({
   slug: "seo-tags",
-  labels: { singular: "Tag", plural: "Tags" },
+  labels: { singular: "SEO tag", plural: "SEO tags" },
   fields: [
     text({ name: "title", label: "Title", required: true }),
     text({ name: "slug", label: "Slug" }),
@@ -312,10 +369,12 @@ export const pageBuilderPlugin = pageBuilder({
   ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
     ? { namedQueries: [...E2E_NAMED_QUERIES] }
     : {}),
-  // The browser tests' starter page, by the same switch: a new page made
-  // from it in the New page dialog, and an empty page started from it.
+  // The browser tests' starter page, by the same switch: an empty page
+  // started from it. The page builder's own five, off by default, are turned
+  // on there too, so the browser tests reach them as a site that turns them
+  // on does; the playground otherwise offers none, as a default install.
   ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
-    ? { starterPages: [...E2E_STARTER_PAGES] }
+    ? { starterPages: [...E2E_STARTER_PAGES], builtInStarterPages: true }
     : {}),
   pagePreviewPath: "/{slug}",
   // Each post is served at `/blog/<its slug>` by the same route as the pages,
@@ -353,6 +412,17 @@ export const pageBuilderPlugin = pageBuilder({
 
 export default definePlaygroundConfig({
   admin: {
+    // Under the e2e suite only: the placement fixture's second plugin put in
+    // the retired Plugins place, as an older site's config would, so its pages
+    // get no menu link and a development start warns about each. The value is
+    // no longer one the type offers, which is the point.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? {
+          pluginOverrides: {
+            [UNPLACED_SLUG]: { placement: "plugins" as never },
+          },
+        }
+      : {}),
     branding: {
       logoUrlLight: "/Nextly_Icon_dark.svg",
       logoUrlDark: "/Nextly_Icon_Light.svg",
@@ -451,6 +521,9 @@ export default definePlaygroundConfig({
     // The same under its own workflow, translated, for the Languages panel's stages; by the
     // same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ReviewedPages] : []),
+    // The same in the page editor, for its review steps and checks; by the
+    // same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ReviewedLayouts] : []),
     // The browser test of a document editable in one language and read-only
     // in another needs a rule that answers by language; registered for the
     // e2e run only, by the same switch.
@@ -465,6 +538,9 @@ export default definePlaygroundConfig({
     // page-built entry holding a public to-many relation; registered for the
     // e2e run only, by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ListStories] : []),
+    // The browser test of a draft made from its title alone, with a second
+    // required field left for publishing to ask for; by the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [SummaryStories] : []),
     // The one collection the contributions fixture's replacement applies to,
     // for the browser test of a plugin extending a page, by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
@@ -499,6 +575,9 @@ export default definePlaygroundConfig({
     // A Single with a field the public may not read, for the browser test of
     // the editor marking a bound value a visitor will not see.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ContactDetails] : []),
+    // A Single with drafts that opens in the page editor, for the browser
+    // test of its History's Restore as draft.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [DraftedLanding] : []),
     // The Single the SEO plugin extends, by the plugin's own switch.
     ...(seoPluginEnabled ? [SeoHome] : []),
   ],
@@ -544,8 +623,31 @@ export default definePlaygroundConfig({
     // answers on the hostname of NEXT_PUBLIC_APP_URL, or on localhost when that
     // is unset, which is how the dev server and the e2e run are reached.
     mcpPlugin({ enabled: true }),
+    // AI, on the suite's own server only, for the AI settings pages' browser
+    // test and visual checks. Its one provider is a local stub address: an
+    // OpenAI-compatible service on this machine's discard port, where nothing
+    // listens, so no key is configured and no request ever leaves the machine.
+    ...(withAIPackage
+      ? [
+          ai({
+            providers: [
+              {
+                kind: "openai-compatible",
+                id: "local-stub",
+                baseURL: "http://localhost:9/v1",
+              },
+            ],
+            roles: { writer: { provider: "local-stub", model: "stub-writer" } },
+          }),
+        ]
+      : []),
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [styleFixturePlugin]
+      : []),
+    // A plugin menu item in each place, and pages in none, for the browser
+    // suite's menu-place spec.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? [placementFixturePlugin, unplacedFixturePlugin]
       : []),
     // A plugin's own item at the rail's foot and in the person's menu, for the
     // browser suite and the visual checks, which run with the same switch.

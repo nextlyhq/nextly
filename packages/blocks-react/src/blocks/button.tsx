@@ -18,6 +18,7 @@ import {
 import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
+import { drawLink } from "../link-element";
 
 import { INTERACTIVE } from "./categories";
 import { renderIconSvg } from "./icon";
@@ -201,11 +202,8 @@ export async function renderButton({
     );
   }
 
-  return (
-    <a {...shared} {...link}>
-      {content}
-    </a>
-  );
+  // A page of the site moves without a reload where the route turned it on.
+  return drawLink(ctx.link, { ...shared, ...link }, content);
 }
 
 /**
@@ -363,7 +361,14 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
   baseStyles: BUTTON_BASE_STYLES,
   parts: BUTTON_PARTS,
   props: {
-    label: { label: "Label", role: "content", type: "text" },
+    // A button's words: room for any language, with advice past one line.
+    label: {
+      label: "Label",
+      role: "content",
+      type: "text",
+      maxLength: 200,
+      actionLabel: true,
+    },
     ...LINK_PROPS,
     // What the button does when it is not a link: offered only without a
     // link, to a URL or to an entry, since a link is what it then does. An

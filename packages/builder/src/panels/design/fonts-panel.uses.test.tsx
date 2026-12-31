@@ -2,11 +2,10 @@
 
 /**
  * The Fonts screen's words about where a font is used, and what follows from
- * them: each family's details name the Body and Headings fonts it is and how
- * many places use it through the site's font variables, each a link; Remove
- * refuses the Body or Headings font and names the fallback of every variable
- * that loses it; and a font that finishes adding asks how to use it, with a
- * toast that can take the answer back.
+ * them: each font's Used names the jobs it does and how many places use it
+ * through the site's font variables; Remove asks first, naming the jobs and
+ * the fallback of every variable that loses it; and a font that finishes
+ * adding asks how to use it, with a toast that can take the answer back.
  *
  * @module fonts-panel.uses.test
  */
@@ -126,37 +125,47 @@ function panel(props: Partial<FontsPanelProps> = {}): void {
   );
 }
 
-async function details(family: string): Promise<HTMLElement> {
-  fireEvent.click(
-    screen.getByRole("button", { name: new RegExp(`^${family},`) })
-  );
-  return screen.findByRole("dialog", { name: family });
+/** The table's own row for a family, not the card view's copy of it. */
+function tableRow(family: string): HTMLElement {
+  const table = screen.getByRole("table");
+  const name = within(table).getByText(family, {
+    selector: "[data-font-family]",
+  });
+  const row = name.closest("tr");
+  if (row === null) throw new Error(`${family} has no row`);
+  return row;
+}
+
+/** A family's Used cell, found by its header: the Details toggle comes first. */
+function usedCell(family: string): HTMLElement {
+  const headers = within(screen.getByRole("table"))
+    .getAllByRole("columnheader")
+    .map(cell => (cell.textContent ?? "").trim());
+  const cells = within(tableRow(family)).getAllByRole("cell");
+  const used = cells[headers.indexOf("Used")];
+  if (used === undefined) throw new Error(`${family} has no Used cell`);
+  return used;
+}
+
+/** Remove, chosen from a family's row menu: the question it asks. */
+async function askRemove(family: string): Promise<HTMLElement> {
+  // Enter as a browser presses it, a keydown and then the button's click: the
+  // table draws a plain button that opens on its click, and once used, a menu
+  // trigger that opens on the key.
+  const trigger = within(tableRow(family)).getByRole("button", {
+    name: `Actions for ${family}`,
+  });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  return screen.getByRole("group", { name: `Remove ${family}` });
 }
 
 describe("where a font is used", () => {
-  it("says it is the Body and the Headings font, each a link to its picker", async () => {
-    const onOpenRole = vi.fn();
+  it("says it does the Headings and the Body text jobs", () => {
     const body = withFontRole(TOKENS, "body", '"Inter", sans-serif');
-    panel({
-      tokens: withFontRole(body, "heading", '"Inter", sans-serif'),
-      onOpenRole,
-    });
-    const open = await details("Inter");
-    const used = within(open).getByRole("list", { name: "Where it’s used" });
-    fireEvent.click(within(used).getByRole("button", { name: "Body font" }));
-    expect(onOpenRole).toHaveBeenLastCalledWith("body");
-    fireEvent.click(
-      within(used).getByRole("button", { name: "Headings font" })
-    );
-    expect(onOpenRole).toHaveBeenLastCalledWith("heading");
-  });
-
-  it("names a role without a link where nothing opens it", async () => {
-    panel({ tokens: withFontRole(TOKENS, "body", '"Inter", sans-serif') });
-    const open = await details("Inter");
-    const used = within(open).getByRole("list", { name: "Where it’s used" });
-    expect(used.textContent).toBe("Body font");
-    expect(within(used).queryByRole("button")).toBeNull();
+    panel({ tokens: withFontRole(body, "heading", '"Inter", sans-serif') });
+    expect(usedCell("Inter").textContent).toBe("Headings, Body text");
   });
 
   it("says how many places use it through its variables, as the Colours rows do, linking to them", async () => {
@@ -168,8 +177,7 @@ describe("where a font is used", () => {
       }),
       onOpenTokens,
     });
-    const open = await details("Lora");
-    const count = await within(open).findByRole("button", {
+    const count = await within(usedCell("Lora")).findByRole("button", {
       name: "Used in 12 places",
     });
     fireEvent.click(count);
@@ -194,9 +202,10 @@ describe("where a font is used", () => {
         usageTogether,
       },
     });
-    const open = await details("Lora");
     // Ten documents between them, and the shared style: not 9 + 2 + 1.
-    expect(await within(open).findByText("Used in 11 places")).toBeTruthy();
+    await waitFor(() =>
+      expect(usedCell("Lora").textContent).toBe("Used in 11 places")
+    );
     expect(usageTogether).toHaveBeenCalledWith(
       [["font.display", "font.quote"]],
       expect.anything()
@@ -215,59 +224,86 @@ describe("where a font is used", () => {
         },
       },
     });
-    const open = await details("Lora");
-    expect(await within(open).findByText("Used in 12 places")).toBeTruthy();
+    await waitFor(() =>
+      expect(usedCell("Lora").textContent).toBe("Used in 12 places")
+    );
   });
 
-  it("counts the places that use the Body font's own variable", async () => {
+  it("counts the places that use the Body text font's own variable", async () => {
     panel({
       tokens: withFontRole(TOKENS, "body", '"Inter", sans-serif'),
       usage: access({ "font.body": reach(4) }),
     });
-    const open = await details("Inter");
-    const used = within(open).getByRole("list", { name: "Where it’s used" });
-    expect(within(used).getByText("Body font")).toBeTruthy();
-    expect(await within(used).findByText("Used in 4 places")).toBeTruthy();
+    await waitFor(() =>
+      expect(usedCell("Inter").textContent).toBe("Body text · Used in 4 places")
+    );
   });
 
-  it("says nothing of places for a font no variable names", async () => {
-    panel({ usage: access({ "font.display": reach(9) }) });
-    const open = await details("Inter");
-    expect(
-      within(open).queryByRole("list", { name: "Where it’s used" })
-    ).toBeNull();
+  it("says Not used for a font no job or variable uses", async () => {
+    panel({
+      usage: access({ "font.display": reach(9), "font.quote": reach(0) }),
+    });
+    await waitFor(() =>
+      expect(usedCell("Lora").textContent).toBe("Used in 9 places")
+    );
+    expect(usedCell("Inter").textContent).toBe("Not used");
+  });
+
+  it("says Not used only once every page is counted, never while its count is partial or missing", async () => {
+    // Counted in part, no place found yet: pages not counted may use it.
+    const partial = { ...reach(0), complete: false };
+    panel({
+      usage: access({ "font.display": partial, "font.quote": partial }),
+    });
+    await waitFor(() =>
+      expect(usedCell("Lora").textContent).toBe("Still checking")
+    );
+    cleanup();
+
+    // A count that fails says nothing either way.
+    panel({
+      usage: {
+        ...access({}),
+        usage: async () => {
+          throw new Error("The count could not be read");
+        },
+      },
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(usedCell("Lora").textContent).toBe("Still checking");
+    cleanup();
+
+    // Every page counted and none uses it: now it is not used.
+    panel({
+      usage: access({ "font.display": reach(0), "font.quote": reach(0) }),
+    });
+    await waitFor(() => expect(usedCell("Lora").textContent).toBe("Not used"));
   });
 });
 
 describe("removing a font in use", () => {
-  it("refuses the Body or Headings font, and says to choose another first", async () => {
+  it("asks before removing the Headings font, saying so, and removes it once confirmed", async () => {
     const onRemoveFamily = vi.fn(async () => undefined);
-    const onOpenRole = vi.fn();
     panel({
       tokens: withFontRole(TOKENS, "heading", '"Inter", sans-serif'),
       onRemoveFamily,
-      onOpenRole,
     });
-    const open = await details("Inter");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
-    const refused = within(open).getByRole("group", {
-      name: "Inter can’t be removed",
-    });
-    expect(refused.textContent).toContain(
-      "Inter is your headings font. Choose another headings font first."
+    const ask = await askRemove("Inter");
+    expect(ask.textContent).toContain(
+      "Remove Inter? It’s used for Headings. Text set in it falls back to the next font in its list."
     );
-    expect(
-      within(open).queryByRole("button", { name: "Remove Inter" })
-    ).toBeNull();
-    fireEvent.click(
-      within(refused).getByRole("button", { name: "Choose another font" })
-    );
-    expect(onOpenRole).toHaveBeenCalledWith("heading");
     expect(onRemoveFamily).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(
+        within(ask).getByRole("button", { name: "Remove Inter" })
+      );
+    });
+    expect(onRemoveFamily).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses a font the Body font draws in dark mode only", async () => {
-    const onRemoveFamily = vi.fn(async () => undefined);
+  it("names Body text for a font the Body text font draws in dark mode only", async () => {
     panel({
       tokens: {
         tokens: [
@@ -280,22 +316,13 @@ describe("removing a font in use", () => {
         ],
         siteText: { body: { fontFamily: { $token: "font.body" } } },
       },
-      onRemoveFamily,
     });
-    const open = await details("Lora");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
-    expect(
-      within(open).getByRole("group", { name: "Lora can’t be removed" })
-        .textContent
-    ).toContain("Lora is your body font. Choose another body font first.");
-    expect(
-      within(open).queryByRole("button", { name: "Remove Lora" })
-    ).toBeNull();
-    expect(onRemoveFamily).not.toHaveBeenCalled();
+    expect((await askRemove("Lora")).textContent).toContain(
+      "used for Body text"
+    );
   });
 
-  it("refuses a font a heading row takes from the text style it follows", async () => {
-    const onRemoveFamily = vi.fn(async () => undefined);
+  it("names Headings for a font a heading row takes from the text style it follows", async () => {
     panel({
       tokens: {
         ...TOKENS,
@@ -310,14 +337,10 @@ describe("removing a font in use", () => {
           styles: { base: { base: { fontFamily: '"Lora", serif' } } },
         },
       ],
-      onRemoveFamily,
     });
-    const open = await details("Lora");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
-    expect(
-      within(open).getByRole("group", { name: "Lora can’t be removed" })
-    ).toBeTruthy();
-    expect(onRemoveFamily).not.toHaveBeenCalled();
+    expect((await askRemove("Lora")).textContent).toContain(
+      "used for Headings"
+    );
   });
 
   it("says when a change to the site's fonts wasn't saved", () => {
@@ -327,44 +350,31 @@ describe("removing a font in use", () => {
     );
   });
 
-  it("refuses a font the Body row reads through a site variable's var()", async () => {
-    const onRemoveFamily = vi.fn(async () => undefined);
+  it("names Body text for a font the Body row reads through a site variable's var()", async () => {
     panel({
       tokens: {
         ...TOKENS,
         siteText: { body: { fontFamily: "var(--site-font-display), serif" } },
       },
-      onRemoveFamily,
     });
-    const open = await details("Lora");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
-    expect(
-      within(open).getByRole("group", { name: "Lora can’t be removed" })
-        .textContent
-    ).toContain("Lora is your body font. Choose another body font first.");
-    expect(onRemoveFamily).not.toHaveBeenCalled();
+    expect((await askRemove("Lora")).textContent).toContain(
+      "used for Body text"
+    );
   });
 
-  it("refuses a font the Body row draws as the fallback of a var() naming no site variable", async () => {
-    const onRemoveFamily = vi.fn(async () => undefined);
+  it("names Body text for a font the Body row draws as the fallback of a var() naming no site variable", async () => {
     panel({
       tokens: {
         ...TOKENS,
         siteText: { body: { fontFamily: "var(--unset, Lora), serif" } },
       },
-      onRemoveFamily,
     });
-    const open = await details("Lora");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
-    expect(
-      within(open).getByRole("group", { name: "Lora can’t be removed" })
-        .textContent
-    ).toContain("Lora is your body font. Choose another body font first.");
-    expect(onRemoveFamily).not.toHaveBeenCalled();
+    expect((await askRemove("Lora")).textContent).toContain(
+      "used for Body text"
+    );
   });
 
-  it("refuses a font the Body font's variable reads through another variable", async () => {
-    const onRemoveFamily = vi.fn(async () => undefined);
+  it("names Body text for a font the Body text font's variable reads through another variable", async () => {
     panel({
       tokens: {
         tokens: [
@@ -377,19 +387,13 @@ describe("removing a font in use", () => {
         ],
         siteText: { body: { fontFamily: { $token: "font.body" } } },
       },
-      onRemoveFamily,
     });
-    const open = await details("Lora");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
-    expect(
-      within(open).getByRole("group", { name: "Lora can’t be removed" })
-        .textContent
-    ).toContain("Lora is your body font. Choose another body font first.");
-    expect(onRemoveFamily).not.toHaveBeenCalled();
+    expect((await askRemove("Lora")).textContent).toContain(
+      "used for Body text"
+    );
   });
 
-  it("refuses a font one heading row draws, though the headings are mixed", async () => {
-    const onRemoveFamily = vi.fn(async () => undefined);
+  it("names Headings for a font one heading row draws, though the headings are mixed", async () => {
     panel({
       tokens: {
         ...TOKENS,
@@ -398,14 +402,10 @@ describe("removing a font in use", () => {
           h2: { fontFamily: '"Inter", sans-serif' },
         },
       },
-      onRemoveFamily,
     });
-    const open = await details("Lora");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
-    expect(
-      within(open).getByRole("group", { name: "Lora can’t be removed" })
-    ).toBeTruthy();
-    expect(onRemoveFamily).not.toHaveBeenCalled();
+    expect((await askRemove("Lora")).textContent).toContain(
+      "used for Headings"
+    );
   });
 
   it("lists the variables using it and what their text falls back to, then removes it once confirmed", async () => {
@@ -414,11 +414,12 @@ describe("removing a font in use", () => {
       usage: access({ "font.display": reach(3), "font.quote": reach(1) }),
       onRemoveFamily,
     });
-    const open = await details("Lora");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
-    const confirm = within(open).getByRole("group", { name: "Remove Lora" });
+    await waitFor(() =>
+      expect(usedCell("Lora").textContent).toBe("Used in 4 places")
+    );
+    const confirm = await askRemove("Lora");
     expect(confirm.textContent).toContain(
-      "Remove Lora? It’s used in 4 places. These variables will fall back:"
+      "Remove Lora? It’s used in 4 places.These variables will fall back:"
     );
     const fallbacks = within(confirm).getByRole("list");
     expect(
@@ -446,8 +447,7 @@ describe("using a font once it is added", () => {
 
   /** Upload a file named for `family`, as the upload editor takes one. */
   async function upload(family: string): Promise<void> {
-    fireEvent.click(screen.getByRole("button", { name: "Add a font" }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "Add a font" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add font" }), {
       key: "Enter",
     });
     fireEvent.click(
@@ -640,11 +640,10 @@ describe("using a font once it is added", () => {
     await waitFor(() =>
       expect(screen.getByRole("group", { name: "Use Brand for:" })).toBeTruthy()
     );
-    const open = await details("Brand");
-    fireEvent.click(within(open).getByRole("button", { name: "Remove" }));
+    const ask = await askRemove("Brand");
     await act(async () => {
       fireEvent.click(
-        within(open).getByRole("button", { name: "Remove Brand" })
+        within(ask).getByRole("button", { name: "Remove Brand" })
       );
     });
     await waitFor(() =>

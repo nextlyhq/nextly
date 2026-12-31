@@ -27,6 +27,16 @@ const SHARED_EXIT_CODES = `0 done or nothing to do · 1 failed or refused · ${S
 
 /** The codes particular commands add, before the local owner rule's. */
 const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
+  // `aiTestOutcome`: a failed check ends the test with 2, with its report;
+  // a test that couldn't run (AI not set up or turned off) ends with 1.
+  "ai test": [
+    "2 a check failed: a key, a model or a budget, each named with what to do",
+  ],
+  // `aiSetupExitStatus`: Test my key's failure, and each refusal before anything is changed.
+  "ai setup": [
+    "2 Test my key found a failure, or refused until something named is fixed: a key given as an argument, an answer with no flag, an env file git keeps, a provider the config must name",
+    "5 with --site: a change waits for a person's approval on the site",
+  ],
   // `migrateExitCode`: an edited applied file is told apart from any other
   // failure.
   migrate: ["2 an applied migration file was edited since it ran"],
@@ -37,6 +47,14 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   "generate:types": [
     "with --check: 2 the component map is out of step with the config, 1 it could not be checked",
   ],
+  // `endWithFindings`: any finding ends the check with 2; one it could not run ends with 1.
+  "migrate:check": [
+    "2 out of step: a finding in the migrations, their snapshots or the config",
+  ],
+  // The deploy gate's verdict (`outOfStepMigrations`); without --check the listing ends 0.
+  "migrate:status": [
+    "with --check: 2 the database and the migrations folder are out of step, 1 it could not tell (a migration in progress, a lock it cannot read, settings that name two databases)",
+  ],
   // `runCreateAdmin`'s refusals before it connects: a database that is not on this machine, where a
   // site's first administrator is made on its setup page, and for `users create` a role it does
   // not make. Its other refusals end with 1.
@@ -45,6 +63,27 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   ],
   "users create-admin": ["2 refused: a database not on this machine"],
   "users:create-admin": ["2 refused: a database not on this machine"],
+  // The trash commands refuse a database that is not on this machine, and
+  // `--cwd` naming another project, before anything is read, as the run path
+  // refuses them (`cli/commands/trash.ts`).
+  ...Object.fromEntries(
+    ["trash empty", "trash list", "trash restore"].map(words => [
+      words,
+      [
+        "2 refused: a database not on this machine, or --cwd naming another project",
+      ],
+    ])
+  ),
+  // `runMcp`'s refusals before anything is served; a missing package, or one at another version,
+  // ends with 1, the server ending as the coding tool closes its end with 0.
+  mcp: [
+    "2 refused before serving: AI turned off, a database not on this machine, or a saved site that can't be reached as an agent (AI access Off, or not signed in)",
+  ],
+  // `nextly agents setup`'s refusals before it changes anything (`exitStatusOf`); an install or a
+  // write that fails ends with 1.
+  "agents setup": [
+    "2 refused before anything changed: nobody to approve the plan without --yes, a coding tool Nextly doesn't set up, or no nextly installed",
+  ],
   // `runWhoami`'s refusals.
   whoami: [
     "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",

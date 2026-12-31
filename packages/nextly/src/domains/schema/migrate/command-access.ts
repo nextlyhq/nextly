@@ -96,14 +96,18 @@ async function onCommandConnection<T>(
 const LIFECYCLE_RECORDS_TABLE = "nextly_schema_events";
 
 /**
- * The plugins recorded as anything but installed: uninstalled, kept data or
- * not, or with an uninstall begun. Read by the reader a production start
+ * The plugins recorded as anything but installed or removed from code:
+ * uninstalled, kept data or not, or with an uninstall begun. Read by the reader a production start
  * judges the plugins with (`readPluginLifecycle`). Their uninstall marked
  * their permissions orphaned, and only their install declares them again, so
  * neither `nextly migrate`'s seeding (`pluginsDeclared`) nor an applied
  * migration's orphan pass (`leavingPluginsNotInstalled`) takes them for
  * declared. A plugin with no record is not among them. A database without the
  * ledger or the owner registry holds no record.
+ *
+ * Nor is one recorded removed from code with its data kept: no uninstall ran
+ * and nothing marked its permissions, which it keeps as an installed plugin
+ * does, so a later migration's orphan pass leaves them unmarked.
  */
 export async function pluginsRecordedNotInstalled(
   adapter: DrizzleAdapter
@@ -121,7 +125,10 @@ export async function pluginsRecordedNotInstalled(
   );
   return new Set(
     [...states]
-      .filter(([, record]) => record.state !== "installed")
+      .filter(
+        ([, record]) =>
+          record.state !== "installed" && record.state !== "removed-from-code"
+      )
       .map(([name]) => name)
   );
 }

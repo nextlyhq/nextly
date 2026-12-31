@@ -1,0 +1,24 @@
+---
+title: AI_IMAGE_INPUT_UNAVAILABLE
+description: "An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written."
+---
+
+## Cause
+
+An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written.
+
+A task declares the abilities it needs from a model. One that declares image input (`abilities: { imageInput: true }`) needs the model to see the image itself, but every request this version of `@nextlyhq/plugin-ai` builds is text. A model asked about an image it can't see could still answer in the task's shape, describing an image it never saw, and the run would be paid for. So such a task is refused before its content is read or sent, and the run costs nothing.
+
+## Fix
+
+- Upgrade `@nextlyhq/plugin-ai` and `nextly` together to a version that sends images to a model.
+- Run the task again.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" needs a model to see an image, which this version of @nextlyhq/plugin-ai can't send yet. Nothing was sent to a model, and nothing was written.
+  Why:  Every request this version of the AI package builds is text, so a model asked about an image would answer about one it never saw. A task that declares it needs image input is refused before its content is read or sent, so the run costs nothing.
+  Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-image-input-unavailable  (AI_IMAGE_INPUT_UNAVAILABLE)
+```

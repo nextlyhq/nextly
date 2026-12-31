@@ -1,14 +1,14 @@
 /**
- * In-memory `ui-schema.json` mutations for the dev write API (spec §4.12.3).
+ * In-memory `ui-schema.json` mutations for the Schema Builder's save.
  *
  * `mutateManifest` applies one upsert/delete by slug and re-validates the whole
- * manifest through the shared Zod schema (validation Layer 4) — throwing
+ * manifest through the shared Zod schema — throwing
  * NEXTLY_UI_SCHEMA_INVALID before the caller writes anything. Pure: no HTTP, no
- * filesystem. The HTTP handler (route-handler/dev-schema-handler.ts) loads the
- * current manifest, calls this, then serializes + writes the result.
+ * filesystem. The save's writer (`builder-save/collection-save`), the one writer of the file,
+ * loads the current manifest, calls this, then serializes + writes the result with the migration.
  *
  * @module domains/schema/ui-schema/mutate
- * @since v0.0.3-alpha (Plan D3)
+ * @since v0.0.3-alpha
  */
 import { NextlyError } from "../../../errors";
 import {
@@ -26,44 +26,8 @@ import { restorePluginFieldOptions } from "./preserve-plugin-options";
 export type ManifestKind = "collections" | "singles" | "components";
 
 export type ManifestMutation =
-  | {
-      type: "upsert";
-      kind: ManifestKind;
-      entity: unknown;
-      /**
-       * Whether this write owns the entity's review workflow keys (`workflow`, `drafts`): only the
-       * Schema Builder's own save, which judges them before it writes. Every other write keeps the
-       * stored values of those keys whatever it sends (`withStoredWorkflowKeys`).
-       */
-      ownsWorkflowKeys?: boolean;
-    }
+  | { type: "upsert"; kind: ManifestKind; entity: unknown }
   | { type: "delete"; kind: ManifestKind; slug: string };
-
-/** The definition-file keys only the Schema Builder's own save writes. */
-const WORKFLOW_KEYS = ["workflow", "drafts"] as const;
-
-/**
- * `entity` with the stored entity's review workflow keys in place of its own: set where the stored
- * entry sets them, and absent where it does not, whatever `entity` sends. The workflow an entity
- * names, and the drafts it keeps for it, are judged and written by the Schema Builder's own save
- * alone; a write that merely mirrors the entity, such as the admin's copy of it after a save, can
- * neither drop them nor change them.
- */
-function withStoredWorkflowKeys(entity: unknown, stored: unknown): unknown {
-  if (entity === null || typeof entity !== "object" || Array.isArray(entity)) {
-    return entity;
-  }
-  const kept: Record<string, unknown> = { ...entity };
-  for (const key of WORKFLOW_KEYS) {
-    delete kept[key];
-    const value =
-      stored !== null && typeof stored === "object"
-        ? (stored as Record<string, unknown>)[key]
-        : undefined;
-    if (value !== undefined) kept[key] = value;
-  }
-  return kept;
-}
 
 const SIBLING_KIND: Record<ManifestKind, SiblingEntityKind> = {
   collections: "collection",
@@ -98,14 +62,11 @@ export function mutateManifest(
     const slug = slugOf(mutation.entity);
     const idx =
       slug === undefined ? -1 : list.findIndex(e => slugOf(e) === slug);
-    // Full-replace by slug is intentional: callers (the admin builder via
-    // settings-to-manifest.ts) send a COMPLETE entity, so replacing lets a
-    // user unset an optional flag (e.g. turn Draft/Published off). We do not
-    // merge with the stored entity — a shallow merge would make unsetting
-    // impossible (an omitted key would silently retain the old value). The one
-    // exception is the review workflow keys, which only the Builder's own save
-    // writes (`ownsWorkflowKeys`); every other write keeps them as stored.
-    // Structurally-partial entities (missing slug/fields) are already
+    // Full-replace by slug is intentional: the save hands over a COMPLETE
+    // entity, so replacing lets a user unset an optional flag (e.g. turn
+    // Draft/Published off). We do not merge with the stored entity: a shallow
+    // merge would make unsetting impossible (an omitted key would silently
+    // retain the old value). Structurally-partial entities (missing slug/fields) are already
     // rejected by the Zod re-validation below (NEXTLY_UI_SCHEMA_INVALID).
     // The manifest is this road's record of the entity, so a pair of sibling fields its stored
     // entry already holds keeps working and only a pair this write creates is refused, except a
@@ -115,15 +76,8 @@ export function mutateManifest(
       (mutation.entity as { fields?: unknown }).fields ?? [],
       idx >= 0 ? ((list[idx] as { fields?: unknown }).fields ?? []) : null
     );
-    const entity =
-      mutation.ownsWorkflowKeys === true
-        ? mutation.entity
-        : withStoredWorkflowKeys(
-            mutation.entity,
-            idx >= 0 ? list[idx] : undefined
-          );
-    if (idx >= 0) list[idx] = entity;
-    else list.push(entity);
+    if (idx >= 0) list[idx] = mutation.entity;
+    else list.push(mutation.entity);
   } else {
     const filtered = list.filter(e => slugOf(e) !== mutation.slug);
     list.length = 0;
@@ -150,8 +104,7 @@ export function mutateManifest(
   const next = restorePluginFieldOptions(result.data, draft);
 
   // The upserted entity's own field types get to judge their declarations
-  // before this reaches the file. `dev-schema-handler` writes whatever comes
-  // back, so without this a declaration its plugin rejects lands in
+  // before this reaches the file. The save writes whatever comes back, so without this a declaration its plugin rejects lands in
   // `ui-schema.json` and is refused later — by HMR, or by the next boot, at a
   // point that no longer names the request that wrote it.
   //

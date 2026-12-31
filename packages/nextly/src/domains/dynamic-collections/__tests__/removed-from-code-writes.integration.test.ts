@@ -142,12 +142,28 @@ const AFTER_REMOVAL = {
  * plugin leaves the configuration, with everything that guarded them.
  */
 const SHOP = "@test/rw-shop";
+/**
+ * The plugin's own collection, closed to every writer by its rules while the
+ * plugin runs, as a first-party plugin's internal collections are.
+ */
+const SHOP_ORDERS = "rw_shop_orders";
 const shop = () =>
   definePlugin({
     name: SHOP,
     version: "1.0.0",
     nextly: ">=0.0.0",
     contributes: {
+      collections: [
+        defineCollection({
+          slug: SHOP_ORDERS,
+          fields: [text({ name: "title" })],
+          access: {
+            create: () => false,
+            update: () => false,
+            delete: () => false,
+          },
+        }),
+      ],
       singles: [notice(REMOVED.single), notice(REMOVED_EMPTY_SINGLE)],
     },
   });
@@ -1334,12 +1350,21 @@ async function boot(
 
 /** A key whose role holds only the update permission of the removed Single. */
 async function editorKey(adapter: DrizzleAdapter): Promise<string> {
+  return keyOfRoleHolding(adapter, [`update-${REMOVED.single}`]);
+}
+
+/** A key whose role holds exactly `slugs`, minted by the founder. */
+async function keyOfRoleHolding(
+  adapter: DrizzleAdapter,
+  slugs: readonly string[]
+): Promise<string> {
   const roleId = randomBytes(12).toString("hex");
   const now = new Date();
   await adapter.insert("roles", {
     id: roleId,
-    name: "Removed writer",
-    slug: "removed-writer",
+    // A role of its own per key, as a case may mint more than one.
+    name: `Removed writer ${roleId}`,
+    slug: `removed-writer-${roleId}`,
     level: 10,
     isSystem: false,
     createdAt: now,
@@ -1349,7 +1374,7 @@ async function editorKey(adapter: DrizzleAdapter): Promise<string> {
     `SELECT id, slug FROM permissions`
   );
   for (const { id, slug } of permissions) {
-    if (slug !== `update-${REMOVED.single}`) continue;
+    if (!slugs.includes(slug)) continue;
     await adapter.insert("role_permissions", {
       id: randomBytes(12).toString("hex"),
       roleId,
@@ -1780,7 +1805,7 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(message).toContain(`"${REMOVED.single}"`);
       expect(message).toContain(`"${SHOP}"`);
-      expect(message).toContain("put the plugin back");
+      expect(message).toContain("add the plugin back");
 
       const single = (await t().nextly.findSingle({
         slug: REMOVED.single as never,
@@ -1849,6 +1874,123 @@ describe.each(getConfiguredTestDialects())(
       ]);
       const changed = changedTables(before, await everyRow(caseDb().adapter));
       expect(changed.filter(table => !/release/i.test(table))).toEqual([]);
+    }, 300_000);
+
+    /**
+     * A plugin's collection goes as its Single does: its rules, hooks and
+     * validation left with the plugin, so a role or key granted its
+     * permissions would otherwise write rows the plugin kept closed. Every
+     * write is refused, the system's included, until the plugin is back.
+     */
+    it("refuses every write to its collection, whoever asks, and takes them again once the plugin is back", async () => {
+      await boot(caseDb(), BESIDE_THE_PLUGIN, [shop()]);
+      const created = (await t().nextly.create({
+        overrideAccess: true,
+        collection: SHOP_ORDERS as never,
+        data: { title: "First" } as never,
+      })) as unknown as { item: { id: string } };
+      const orderId = String(created.item.id);
+      const writerKey = await keyOfRoleHolding(caseDb().adapter, [
+        `create-${SHOP_ORDERS}`,
+        `update-${SHOP_ORDERS}`,
+        `delete-${SHOP_ORDERS}`,
+      ]);
+      // The deploy of the configuration without the plugin.
+      await boot(caseDb(), BESIDE_THE_PLUGIN);
+
+      const [row] = await caseDb().adapter.executeQuery<{ source: string }>(
+        `SELECT source FROM dynamic_collections WHERE slug = '${SHOP_ORDERS}'`
+      );
+      expect(row?.source).toBe(`plugin:${SHOP}`);
+      const before = await everyRow(caseDb().adapter);
+      const operations = [
+        {
+          name: "Direct API create as the system",
+          run: () =>
+            t().nextly.create({
+              overrideAccess: true,
+              collection: SHOP_ORDERS as never,
+              data: { title: "New" } as never,
+            }),
+        },
+        {
+          name: "Direct API update as the system",
+          run: () =>
+            t().nextly.update({
+              overrideAccess: true,
+              collection: SHOP_ORDERS as never,
+              id: orderId,
+              data: { title: "Changed" } as never,
+            }),
+        },
+        {
+          name: "Direct API delete as the system",
+          run: () =>
+            t().nextly.delete({
+              overrideAccess: true,
+              collection: SHOP_ORDERS as never,
+              id: orderId,
+            }),
+        },
+        {
+          name: "HTTP POST with a key of a role that may create",
+          run: () => {
+            apiKey = writerKey;
+            return httpWrite("POST", ["collections", SHOP_ORDERS, "entries"], {
+              title: "New",
+            });
+          },
+        },
+        {
+          name: "HTTP PATCH with a key of a role that may update",
+          run: () => {
+            apiKey = writerKey;
+            return httpWrite(
+              "PATCH",
+              ["collections", SHOP_ORDERS, "entries", orderId],
+              { title: "Changed", _overwrite: true }
+            );
+          },
+        },
+      ];
+      for (const operation of operations) {
+        expect
+          .soft(
+            refusalOf(await refusedWith(operation.run())),
+            `${operation.name} is refused`
+          )
+          .toMatchObject({
+            code: "ENTITY_REMOVED_FROM_CODE",
+            data: { kind: "collection", slug: SHOP_ORDERS },
+            status: 409,
+          });
+      }
+      expect
+        .soft(changedTables(before, await everyRow(caseDb().adapter)))
+        .toEqual([]);
+
+      // The refusal names the plugin and the way on, and no step that would
+      // drop the data the plugin keeps.
+      const { message } = refusalOf(await refusedWith(operations[0].run()));
+      expect(message).toContain(`"${SHOP_ORDERS}"`);
+      expect(message).toContain(`"${SHOP}"`);
+      expect(message).toContain("add the plugin back");
+      expect(message).not.toContain("migrate:create");
+
+      // Its entries are still read.
+      const kept = (await t().nextly.find({
+        overrideAccess: true,
+        collection: SHOP_ORDERS as never,
+      })) as unknown as { items: Array<{ title?: string }> };
+      expect(kept.items.map(item => item.title)).toEqual(["First"]);
+
+      await boot(caseDb(), BESIDE_THE_PLUGIN, [shop()]);
+      const back = (await t().nextly.create({
+        overrideAccess: true,
+        collection: SHOP_ORDERS as never,
+        data: { title: "Back" } as never,
+      })) as unknown as { item: { id: string } };
+      expect(back.item.id).toBeDefined();
     }, 300_000);
 
     it("takes writes again once the plugin is back", async () => {

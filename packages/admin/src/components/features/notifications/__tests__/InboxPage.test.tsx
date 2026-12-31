@@ -327,8 +327,14 @@ describe("the Inbox page", () => {
       await list("For you");
       await waitFor(() => expect(server.asked).toContain("GET /notices/kinds"));
       await userEvent.click(screen.getByRole("combobox", { name: "Kind" }));
-      const options = await screen.findAllByRole("option");
-      expect(options.map(option => option.textContent)).toEqual(choices);
+      // The open list's own options: the page-size menu's stay reachable on
+      // the page while this one is open, and are no kinds.
+      const listbox = await screen.findByRole("listbox");
+      expect(
+        within(listbox)
+          .getAllByRole("option")
+          .map(option => option.textContent)
+      ).toEqual(choices);
     }
   );
 

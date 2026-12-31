@@ -275,6 +275,44 @@ export function planRenameExposure(
 }
 
 /**
+ * Whether a visibility field's block is shown where a placement and its
+ * variant choose nothing. Shown is stored as nothing, so a component never
+ * hidden by default reads as one that predates the setting. A field of any
+ * other type is refused by the definition's own check.
+ *
+ * The default is the BLOCK's: one visibility field saying hidden hides it
+ * (`hiddenByDefault`, in the resolver). So showing it clears every visibility field on
+ * that block, and a second field on the same block cannot keep it hidden
+ * behind a box that reads shown.
+ *
+ * @experimental Settles when the component editor that uses it ships.
+ */
+export function planSetExposureShown(
+  definition: BlockDocument,
+  id: string,
+  shown: boolean,
+  limits: DocumentLimits = DEFAULT_LIMITS
+): ExposureEditResult {
+  const draft = editable(definition);
+  if ("problem" in draft) return draft;
+  const at = exposureIndex(draft, id);
+  if (at === undefined) return { problem: "unknown-exposure" };
+
+  const exposed = [...(draft.exposed ?? [])];
+  const target = exposed[at];
+  const sameBlock = (entry: unknown): boolean =>
+    isPlainRecord(entry) &&
+    entry.type === "visibility" &&
+    entry.nodeId === target.nodeId;
+  draft.exposed = exposed.map((entry, index) => {
+    if (index !== at && !(shown && sameBlock(entry))) return entry;
+    const { shown: _previous, ...rest } = entry;
+    return shown ? rest : { ...rest, shown: false };
+  });
+  return finished(draft, id, NOTHING_RETIRED, [], limits);
+}
+
+/**
  * Point a field at another prop, or at a node's visibility.
  *
  * When the new target has the field's type, the id and every placement's
@@ -312,7 +350,16 @@ export function planRetargetExposure(
   if ("problem" in pointed) return pointed;
 
   if (keepsValues(current, pointed)) {
-    exposed[at] = { id, label: current.label, ...pointed };
+    exposed[at] = {
+      id,
+      label: current.label,
+      ...pointed,
+      // A visibility field moved to another block keeps its default with its
+      // values: what a placement choosing nothing shows is part of the field.
+      ...(pointed.type === "visibility" && current.shown !== undefined
+        ? { shown: current.shown }
+        : {}),
+    };
     draft.exposed = exposed;
     const broken = newFollowerErrors(
       definition,

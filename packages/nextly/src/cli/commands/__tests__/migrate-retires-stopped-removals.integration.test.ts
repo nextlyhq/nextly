@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 
 import { expect, it, vi } from "vitest";
 
+import { createMysqlUser } from "../../../__tests__/helpers/mysql-user";
 import { createAdapter } from "../../../database/factory";
 import {
   recordStoppedRuns,
@@ -427,20 +428,22 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
   /** `run`, as a MySQL account that may do everything a migration does and lock no table. */
   async function withoutLockTables<T>(run: () => Promise<T>): Promise<T> {
     const own = process.env.DATABASE_URL!;
-    const url = new URL(own);
-    const database = url.pathname.replace(/^\//, "");
+    const database = new URL(own).pathname.replace(/^\//, "");
     const user = `${database.slice(-20)}_nolock`;
-    url.username = user;
-    url.password = "nolock";
     await project.adapter.executeQuery(`DROP USER IF EXISTS '${user}'@'%'`);
-    await project.adapter.executeQuery(
-      `CREATE USER '${user}'@'%' IDENTIFIED BY 'nolock'`
+    const url = await createMysqlUser(
+      statement => project.adapter.executeQuery(statement),
+      own,
+      {
+        name: user,
+        password: "nolock",
+        grants: [
+          `SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, TRIGGER, CREATE VIEW, SHOW VIEW, CREATE TEMPORARY TABLES ON \`${database}\`.*`,
+        ],
+      }
     );
     try {
-      await project.adapter.executeQuery(
-        `GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, TRIGGER, CREATE VIEW, SHOW VIEW, CREATE TEMPORARY TABLES ON \`${database}\`.* TO '${user}'@'%'`
-      );
-      process.env.DATABASE_URL = url.toString();
+      process.env.DATABASE_URL = url;
       _resetEnvCache();
       return await run();
     } finally {
@@ -449,6 +452,39 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
       await project.adapter.executeQuery(`DROP USER '${user}'@'%'`);
     }
   }
+
+  // Read from another connection: the point comes straight after the capture's commit, before the
+  // file's first statement, so the one open transaction is the one opened again there.
+  it.skipIf(dialect !== "mysql")(
+    "runs a file's statements at the adapter's level once its documents were read before them",
+    async () => {
+      const gone = await removalWritten(dialect);
+      const other = await otherInstance(dialect);
+      const levels: unknown[] = [];
+
+      try {
+        const failed = await withStopPoints(
+          async point => {
+            if (point !== `${removal()}: before statement 1`) return;
+            const open = await other.executeQuery<{ level: string }>(
+              `SELECT t.ISOLATION_LEVEL AS level
+                 FROM performance_schema.events_transactions_current t
+                 JOIN performance_schema.threads c ON c.THREAD_ID = t.THREAD_ID
+                WHERE c.PROCESSLIST_DB = DATABASE()
+                  AND t.STATE = 'ACTIVE' AND t.AUTOCOMMIT = 'NO'`
+            );
+            levels.push(...open.map(row => row.level));
+          },
+          () => migrate(gone)
+        );
+        expect(failed).toBeUndefined();
+      } finally {
+        await other.disconnect();
+      }
+
+      expect(levels).toEqual(["READ COMMITTED"]);
+    }
+  );
 
   it.each(dialect === "mysql" ? STAYING : [])(
     "sends no drop where the lock was lost while its documents were read, %s",
@@ -806,7 +842,9 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
       },
       false,
       // The hold a migration run makes for the unit, so this case reads what the run reads.
-      tableHold(project.adapter, dialect)
+      tableHold(project.adapter, dialect),
+      // And the level the run opens the unit's transactions at.
+      project.adapter.getCapabilities().transactionIsolation?.level
     );
     const db = project.adapter.getDrizzle();
 

@@ -265,6 +265,8 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
       projectType: "plugin",
       targetDir: target,
       database: { type: "sqlite" } as unknown as DatabaseConfig,
+      // pnpm, which the workspace file below is written for.
+      packageManager: "pnpm",
       templateSource: {
         basePath: path.join(templatesRoot, "base"),
         templatePath: path.join(templatesRoot, "plugin"),

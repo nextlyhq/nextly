@@ -55,6 +55,8 @@ import {
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const at = (path: string, locale = "en"): ServedAddress => {
   const address = servedAddress(locale, path);
   if (address === null) throw new Error(`${path} names no address`);
@@ -757,9 +759,8 @@ describe.each(getConfiguredTestDialects())(
         ]);
         expect(waitOutcome.status).toBe("fulfilled");
         if (releaseOutcome.status === "rejected") {
-          // MySQL reads a transaction's rows from its snapshot, so a release
-          // that met a wait committed after it began is refused, as a
-          // conflict to retry, with nothing done. Retried, it sees the wait.
+          // On MySQL a release that met a wait its reads did not see is
+          // refused, as a conflict to retry, with nothing done. Retried, it sees the wait.
           expect(dialect).toBe("mysql");
           expect(NextlyError.isCode(releaseOutcome.reason, "CONFLICT")).toBe(
             true
@@ -917,7 +918,11 @@ describe.each(getConfiguredTestDialects())(
     it("lists who waits for an address and who holds it, by title", async () => {
       const t = await boot();
       const author = await person(t, "author");
-      await grant(t, author, ["read-pages", "update-pages"]);
+      await grant(t, author, [
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
       const waiting = await create(t, "pages", pageData("Waiting page"));
       const holder = await create(t, "pages", pageData("Holder page"));
       await seedWait(t, waiting, page(holder));
@@ -941,7 +946,11 @@ describe.each(getConfiguredTestDialects())(
     it("lists a list waiting for its later pages at the later page in its way", async () => {
       const t = await boot();
       const author = await person(t, "author");
-      await grant(t, author, ["read-pages", "update-pages"]);
+      await grant(t, author, [
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
       const waiting = await create(t, "pages", pageData("News page"));
       const holder = await create(t, "pages", pageData("Second page"));
       const spaceKey = storedKey("space:en|/news");
@@ -979,7 +988,11 @@ describe.each(getConfiguredTestDialects())(
     it("names a holder the caller may not read by its id alone", async () => {
       const t = await boot();
       const author = await person(t, "author");
-      await grant(t, author, ["read-pages", "update-pages"]);
+      await grant(t, author, [
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
       const waiting = await create(t, "pages", pageData("Waiting page"));
       const hidden = await create(t, "components", {
         title: "Secret card",
@@ -1008,6 +1021,7 @@ describe.each(getConfiguredTestDialects())(
       await grant(t, author, [
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-ac_articles",
       ]);
       const waiting = await create(t, "pages", pageData("Waiting page"));
@@ -1023,7 +1037,11 @@ describe.each(getConfiguredTestDialects())(
     it("names a holder in a collection the site no longer has by its id", async () => {
       const t = await boot();
       const author = await person(t, "author");
-      await grant(t, author, ["read-pages", "update-pages"]);
+      await grant(t, author, [
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
       const waiting = await create(t, "pages", pageData("Waiting page"));
       await seedWait(t, waiting, { collection: "removed_things", id: "x1" });
 
@@ -1037,7 +1055,11 @@ describe.each(getConfiguredTestDialects())(
     it("refuses a malformed page as the caller's mistake", async () => {
       const t = await boot();
       const author = await person(t, "author");
-      await grant(t, author, ["read-pages", "update-pages"]);
+      await grant(t, author, [
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
       const cookie = await sessionOf(t, author);
       for (const page of ["0", "two", "1.5"]) {
         expect((await report(cookie, `?page=${page}`)).status).toBe(400);
@@ -1054,7 +1076,11 @@ describe.each(getConfiguredTestDialects())(
     it("keeps the claims themselves off the wire", async () => {
       const t = await boot();
       const author = await person(t, "author");
-      await grant(t, author, ["read-pages", "update-pages"]);
+      await grant(t, author, [
+        "read-pages",
+        "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
       await seedWait(
         t,
         await create(t, "pages", pageData("Waiting page")),

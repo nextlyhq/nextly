@@ -124,6 +124,7 @@ const NEXTLY_FIELDS = new Set([
   "label",
   "description",
   "group",
+  "purpose",
   "fluid",
 ]);
 

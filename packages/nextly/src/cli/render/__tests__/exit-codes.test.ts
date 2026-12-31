@@ -22,6 +22,7 @@ const SHARED =
 /** `migrations apply`, adding 3 and its own 2, declared highest first. */
 const APPLY: BuiltOperation = {
   id: "migrations.apply",
+  version: 1,
   command: ["migrations", "apply"],
   summary: "Apply the pending migrations",
   doors: ["local"],
@@ -43,6 +44,7 @@ const APPLY: BuiltOperation = {
 /** `widgets list`, adding no code. */
 const LIST: BuiltOperation = {
   id: "widgets.list",
+  version: 1,
   command: ["widgets", "list"],
   summary: "List the widgets",
   doors: ["local"],

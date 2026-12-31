@@ -15,7 +15,10 @@
 
 import { readableTitleText } from "nextly/config";
 
-import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import {
+  entryTitleValue,
+  UNTITLED,
+} from "@admin/components/features/entries/entry-title";
 import { useCollection } from "@admin/hooks/queries/useCollections";
 import { useEntry } from "@admin/hooks/queries/useEntry";
 import { useSingleSchema } from "@admin/hooks/queries/useSingles";
@@ -102,12 +105,16 @@ export function useVersionDocumentTitle(
     collection.data?.admin?.useAsTitle
   );
 
-  // The id is the fallback rather than the slug alone: a slug names the
-  // collection, and every entry in it would then share one title. It is also
-  // what the URL already shows, so a reader can at least match the two while
-  // the entry loads or when its title field is empty.
+  // A loaded entry with no title is "Untitled", as its editor calls it. Until
+  // it loads, or where its read failed, the id stands in rather than the slug
+  // alone: a slug names the collection, and every entry in it would then share
+  // one title. It is also what the URL already shows.
   return {
-    title: fromField ?? `${scope.slug} · ${scope.entryId}`,
+    title:
+      fromField ??
+      (entry.data !== undefined && entry.data !== null
+        ? UNTITLED
+        : `${scope.slug} · ${scope.entryId}`),
     // The title field is named by the collection and filled by the entry, so
     // the name is final only once both reads have answered, or failed.
     known:

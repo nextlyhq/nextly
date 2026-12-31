@@ -140,7 +140,7 @@ describe("documentFrom, on blocks stored at an older version", () => {
     // edited props as old ones.
     const doc = documentFrom(stored());
     expect(byId(doc, "quote")?.version).toBe(2);
-    expect(byId(doc, "form")?.version).toBe(2);
+    expect(byId(doc, "form")?.version).toBe(3);
     expect(byId(doc, "text")?.version).toBe(2);
   });
 

@@ -780,7 +780,8 @@ A copy of your site that isn't the live one shouldn't appear in search results. 
 
 A Vercel preview deployment is a staging site. The header is sent with or without the SEO plugin;
 the robots file and sitemap in the table are the ones these helpers build, and where the
-[SEO plugin](/docs/plugins/seo) serves those files instead, its own are served.
+[SEO plugin](/docs/plugins/seo) serves those files instead, its own follow the same table
+([Keeping copies out of search](/docs/plugins/seo#keeping-copies-out-of-search)).
 
 - **The header** comes from the site's [Proxy](/docs/plugins/proxy#wire-the-proxy-once). It
   reads the environment from the deploy's settings, so it needs no database and no start: on a

@@ -36,6 +36,7 @@ import {
   openEditorWith,
   selection,
 } from "./canvas/editor-driver";
+import { publishDesignChanges } from "./support/design-changes";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
 
@@ -326,7 +327,8 @@ async function storeSiteStyle(
   });
   expect(response.ok(), `writing the site style: ${response.status()}`).toBe(
     true
-  );
+  ); // A write of the site's design waits for Publish, as a Design edit does.
+  await publishDesignChanges(api);
 }
 
 async function storedTokens(api: APIRequestContext): Promise<unknown> {
@@ -557,15 +559,14 @@ test("a new Section's padding says it comes from the site's section spacing, and
     if ((await spacing.getAttribute("aria-expanded")) !== "true") {
       await spacing.click();
     }
-    return page.locator(".nx-spacing-box");
+    return inspector.getByRole("group", { name: "Padding" });
   };
-  const sectionBox = await openSpacing("ct-new-heading", "ct-new-section");
-  const source = sectionBox.locator("[data-site-default]");
-  await expect(source).toBeVisible();
-  await expect(source).toHaveText("Site default: Section spacing");
-  await expect(
-    sectionBox.getByText("Section padding (top and bottom)").first()
-  ).toBeVisible();
+  const sectionPadding = await openSpacing("ct-new-heading", "ct-new-section");
+  // Each row shows the value in force and where it comes from.
+  await expect(sectionPadding.locator(".nx-spacing-row__value")).toHaveText([
+    "Normal · site default",
+    "Normal · site default",
+  ]);
   // The canvas draws the padding the line names.
   const section = await block(page, "ct-new-section");
   const padding = await section.evaluate(element => {
@@ -575,8 +576,11 @@ test("a new Section's padding says it comes from the site's section spacing, and
   expect(Number.parseFloat(padding[0] ?? "0")).toBeGreaterThanOrEqual(48);
   expect(padding[0]).toBe(padding[1]);
 
-  const boxBox = await openSpacing("ct-box-heading", "ct-new-box");
-  await expect(boxBox.locator("[data-site-default]")).toHaveCount(0);
+  const boxPadding = await openSpacing("ct-box-heading", "ct-new-box");
+  await expect(boxPadding.locator(".nx-spacing-row__value")).toHaveText([
+    "None · site default",
+    "None · site default",
+  ]);
   const box = await block(page, "ct-new-box");
   expect(
     await box.evaluate(element => getComputedStyle(element).paddingTop)

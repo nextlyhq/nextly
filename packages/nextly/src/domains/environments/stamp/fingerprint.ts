@@ -43,9 +43,9 @@ async function serverIdentity(
   if (adapter.dialect === "sqlite") return null;
   const { sql } = await import("drizzle-orm");
   // The driver's handle, typed here by the one call made on it.
-  const db = adapter.getDrizzle() as {
+  const db = adapter.getDrizzle<{
     execute: (query: unknown) => Promise<unknown>;
-  };
+  }>();
   try {
     const raw = await db.execute(
       adapter.dialect === "postgresql"

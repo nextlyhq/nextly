@@ -3,10 +3,11 @@
  * may put back, the language it goes into, and whether the history is offered.
  */
 import type { FieldConfig } from "nextly/config";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, renderHook } from "@admin/__tests__/utils";
+import { act, createTestQueryClient, renderHook } from "@admin/__tests__/utils";
 import type { EditorRestoreSurface } from "@admin/components/features/versions/document-history-context";
 import {
   useEditorRestoreSurface,
@@ -139,6 +140,9 @@ function usePage({
     form,
     restore,
     fields: formFields,
+    // The page hands the declared layout beside the form's flat list, so its
+    // gates read the unnamed rows and groups the flat list leaves out.
+    layout: asThePage ? fields : undefined,
     rows: asThePage ? flatRows : rows,
     units,
     readOnly,
@@ -149,9 +153,15 @@ function usePage({
   return { form, history, editor, own };
 }
 
-/** The page as a hook, which can be given another input. */
+/** The page as a hook, which can be given another input. The host keeps the comparison's reads, so the page runs on the client they ask on. */
 function page(input: Input = {}) {
-  return renderHook((props: Input) => usePage(props), { initialProps: input });
+  const client = createTestQueryClient();
+  return renderHook((props: Input) => usePage(props), {
+    initialProps: input,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
 }
 
 beforeEach(() => {
@@ -213,6 +223,15 @@ describe("what a restore may put back on a translation page", () => {
   it("is never a field that is in neither the form nor the rows", () => {
     const { result } = page();
     expect(result.current.editor.canEdit("gone")).toBe(false);
+  });
+
+  it("offers the document's editor only where the declared layout leaves the field open", () => {
+    const { result } = page({ asThePage: true });
+    // The read-only row around `boxed` is in the declared layout, which the
+    // form's flat list leaves out: without it, the hand-off would offer a
+    // restore the document's editor refuses, a link to a dead end.
+    expect(result.current.history.canEditInDocument("boxed")).toBe(false);
+    expect(result.current.history.canEditInDocument("title")).toBe(true);
   });
 
   it("follows a field's condition as the form stands when it is asked", () => {
@@ -338,7 +357,12 @@ describe("whether a translation page offers its document's history", () => {
   });
 
   it("offers it where the type does not say whether it keeps versions", () => {
-    const { result } = renderHook(() => usePageWithUnknownVersions());
+    const client = createTestQueryClient();
+    const { result } = renderHook(() => usePageWithUnknownVersions(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
     expect(result.current.history.offered).toBe(true);
   });
 

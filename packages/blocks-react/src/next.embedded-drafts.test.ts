@@ -347,5 +347,74 @@ describe("every other request reads what the page embeds published", () => {
   });
 });
 
+/** How many cached reads were tagged with the site style's Single. */
+function styleReadsCached(calls: readonly unknown[][]): number {
+  return calls.filter(([, options]) =>
+    ((options as { tags?: readonly string[] }).tags ?? []).some(tag =>
+      tag.includes("site-style")
+    )
+  ).length;
+}
+
+describe("the site's style in a preview", () => {
+  /** A provider recording what each read was told, and whether it was cached. */
+  function styles() {
+    const told: boolean[] = [];
+    return {
+      told,
+      siteStyles: {
+        read: vi.fn(async ({ drafts }: { drafts: boolean }) => {
+          told.push(drafts);
+          return undefined;
+        }),
+        singles: ["site-style"],
+      },
+    };
+  }
+
+  it("is read as it is being edited, uncached, where the preview is granted what the page embeds", async () => {
+    const { told, siteStyles } = styles();
+    const { cachedFind } = await import("nextly/runtime");
+    vi.mocked(cachedFind).mockClear();
+    await render(
+      gate("p1", () => true),
+      createPublicBlocksPage,
+      { siteStyles }
+    );
+
+    expect(told).toEqual([true]);
+    // Its read reached no cache another visitor is served from.
+    expect(styleReadsCached(vi.mocked(cachedFind).mock.calls)).toBe(0);
+  });
+
+  it("is read through the route's cache on a visit (the control the case above needs)", async () => {
+    request.draftMode = false;
+    const { told, siteStyles } = styles();
+    const { cachedFind } = await import("nextly/runtime");
+    vi.mocked(cachedFind).mockClear();
+    await render(
+      gate("p1", () => true),
+      createPublicBlocksPage,
+      { siteStyles }
+    );
+
+    expect(told).toEqual([false]);
+    expect(styleReadsCached(vi.mocked(cachedFind).mock.calls)).toBe(1);
+  });
+
+  it("is read published on a visit, on a preview without the grant, and for another entry", async () => {
+    for (const [draft, mode] of [
+      [gate("p1", () => true), false],
+      [gate("p1"), true],
+      [gate("p9", () => true), true],
+    ] as const) {
+      request.draftMode = mode;
+      const { told, siteStyles } = styles();
+      await render(draft, createPublicBlocksPage, { siteStyles });
+      expect(told).toEqual([false]);
+    }
+  });
+});
+
 // Pages here may outrun their caps, and a route logs that after a short quiet.
 afterAll(afterOverrunLines);

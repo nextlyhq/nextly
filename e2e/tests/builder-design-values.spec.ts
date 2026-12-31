@@ -189,10 +189,11 @@ test("a font variable is picked from the site's and the system's fonts, and a we
     const panel = page.getByRole("region", { name: "Design panel" });
     const editor = page.locator(".nx-vars-editor");
 
-    // The Heading variable's row, not the Headings font picker above it,
-    // in a group a first visit leaves folded.
+    // The Headings font variable's row ("Headings font, …"), not the
+    // Headings font picker above it ("Headings font (…)"), in a group a first
+    // visit leaves folded.
     await openDesignGroup(panel, "Fonts and weights");
-    await panel.getByRole("button", { name: /^Heading, / }).click();
+    await panel.getByRole("button", { name: /^Headings font, / }).click();
     // A picker, with no box to type a family into.
     await expect(editor.getByRole("textbox", { name: "Light" })).toHaveCount(0);
     await editor.getByRole("button", { name: /^Font, / }).click();

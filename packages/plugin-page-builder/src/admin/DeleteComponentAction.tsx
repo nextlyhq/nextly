@@ -35,7 +35,7 @@ import {
   type DocumentActionReplacementProps,
 } from "@nextlyhq/plugin-sdk/admin";
 import { Trash2 } from "lucide-react";
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useLayoutEffect, useState, type JSX } from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
@@ -142,9 +142,15 @@ function registerDeleteComponentAction(listSlug: string): void {
  * was chosen on.
  *
  * `collectionSlug` is the list's own, renamed or not. The row action is
- * registered for it here, while rendering: the tools are drawn above the
- * table, so they render before it reads its row actions, and registering
- * again is a no-op.
+ * registered for it once these tools are mounted, never while they render:
+ * the lists subscribe to the registry, so a registration tells a list
+ * already on screen at once, and doing that during this render would update
+ * the list while another component renders. The tools are fetched when first
+ * drawn, so the list is usually on screen first. A layout effect, so a list
+ * already on screen draws the row's menu in the same paint as the tools; a
+ * list mounted with them sees the change when it subscribes, and one mounted
+ * later reads it from the registry. Registering again, from a second copy of
+ * the tools or a later mount, is a no-op.
  */
 export function ComponentDeleteListTools({
   collectionSlug,
@@ -152,7 +158,9 @@ export function ComponentDeleteListTools({
   readonly collectionSlug?: string;
 }): JSX.Element | null {
   const listSlug = collectionSlug ?? "";
-  registerDeleteComponentAction(listSlug);
+  useLayoutEffect(() => {
+    registerDeleteComponentAction(listSlug);
+  }, [listSlug]);
   const [current, setCurrent] = useState<Asked | null>(null);
   useEffect(() => {
     const mine = openers.get(listSlug) ?? [];

@@ -138,8 +138,8 @@ function latestSnapshotTables(t: TestNextly): string[] {
   return (parsed.snapshot?.tables ?? parsed.tables ?? []).map(t => t.name);
 }
 
-/** The three entry points that change or delete a field group. */
-const WAYS = ["builder", "route", "direct"] as const;
+/** The two entry points that change or delete a field group. */
+const WAYS = ["builder", "route"] as const;
 type Way = (typeof WAYS)[number];
 
 /** The field group as the definition file lists it, if it does. */
@@ -166,10 +166,6 @@ async function relabelVia(
     await dispatchComponents("updateComponent", { slug }, { label });
     return;
   }
-  if (way === "direct") {
-    await t.nextly.fieldGroups.update({ slug, data: { label } });
-    return;
-  }
   const response = await patchFieldGroupRoute(
     new Request(`http://localhost/api/field-groups/${slug}`, {
       method: "PATCH",
@@ -188,10 +184,6 @@ async function relabelVia(
 async function deleteVia(way: Way, t: TestNextly, slug: string): Promise<void> {
   if (way === "builder") {
     await dispatchComponents("deleteComponent", { slug }, undefined);
-    return;
-  }
-  if (way === "direct") {
-    await t.nextly.fieldGroups.delete({ slug });
     return;
   }
   const response = await deleteFieldGroupRoute(

@@ -18,6 +18,7 @@ import type {
   StartTemplate,
 } from "../types";
 import { detectAppPackageManager, detectPackageManager } from "../utils/detect";
+import { onPath } from "../utils/on-path";
 
 import { answerApplies, resolvePlan } from "./resolve";
 import {
@@ -377,25 +378,8 @@ export async function planEnvironment(
   };
 }
 
-/** Whether a program by this name is on PATH, without running it. */
-function onPath(
-  name: string,
-  env: Readonly<Record<string, string | undefined>>
-): boolean {
-  const extensions =
-    process.platform === "win32"
-      ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";")
-      : [""];
-  return (env.PATH ?? "")
-    .split(path.delimiter)
-    .filter(Boolean)
-    .some(dir =>
-      extensions.some(extension => existsSync(path.join(dir, name + extension)))
-    );
-}
-
 /** Whether `folder`, which may not exist yet, sits inside a git repository. */
-function insideGitRepository(folder: string): boolean {
+export function insideGitRepository(folder: string): boolean {
   let dir = path.resolve(folder);
   for (;;) {
     if (existsSync(path.join(dir, ".git"))) return true;

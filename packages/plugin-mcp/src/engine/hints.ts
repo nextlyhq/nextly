@@ -10,7 +10,9 @@
  * @module hints
  * @experimental
  */
-import type { AgentOperation, RiskLevel } from "./operation";
+import { highestLevel } from "nextly/agent-tools";
+
+import type { AgentOperation } from "./operation";
 
 /** The four hints, every one stated. */
 export interface ToolHints {
@@ -20,31 +22,9 @@ export interface ToolHints {
   readonly openWorldHint: boolean;
 }
 
-/** The levels lowest first, as core orders them. */
-const LEVEL_ORDER: readonly RiskLevel[] = [
-  "read",
-  "draft",
-  "change",
-  "critical",
-];
-
 /**
- * The highest level any run of `operation` can reach: its declared level, or
- * a higher one a raise rule names. Hints are fixed for every call, so they
- * follow this rather than the declared level alone.
- */
-export function highestLevel(
-  operation: Pick<AgentOperation, "level" | "raise">
-): RiskLevel {
-  let highest = LEVEL_ORDER.indexOf(operation.level);
-  for (const rule of operation.raise ?? []) {
-    highest = Math.max(highest, LEVEL_ORDER.indexOf(rule.level));
-  }
-  return LEVEL_ORDER[highest] ?? "critical";
-}
-
-/**
- * The hints for `operation`:
+ * The hints for `operation`, which hold for every call, so they follow the highest level any run can
+ * reach (core's `highestLevel`):
  *
  * - read-only only when no run can rise above `read`, it destroys nothing and
  *   it spends none of the site's AI budget, so a read that some inputs turn

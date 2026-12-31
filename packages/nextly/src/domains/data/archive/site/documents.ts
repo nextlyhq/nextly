@@ -20,11 +20,11 @@ import {
   readableHistoryLocales,
   redactSnapshotForUser,
   type RedactionSchema,
+  stripVersionPasswords,
 } from "../../../../api/versions-access";
 import { NextlyError } from "../../../../errors/nextly-error";
 import type { WhereFilter } from "../../../collections/query/query-operators";
 import type { UserContext } from "../../../singles/types";
-import { stripPasswordsThroughComponents } from "../../../versions/tag-component-types";
 import type { OutgoingFilter } from "../../secrets/outgoing-filter";
 
 import {
@@ -248,7 +248,7 @@ function accessOf(readAs: ReadAs): {
 }
 
 /** One page of a collection's entries: their documents, and who made each. */
-export interface EntryPage {
+interface EntryPage {
   readonly docs: Array<Record<string, unknown>>;
   /** The maker of each entry on the page, by id, from its owner column. */
   readonly owners: ReadonlyMap<string, string | null>;
@@ -266,7 +266,7 @@ export interface EntryPage {
  * entry added or removed while the archive is made moves no other entry in or
  * out of a page. The owner column, which no read answers, comes with the ids.
  */
-export async function* entryPages(args: {
+async function* entryPages(args: {
   readonly entries: EntryListing;
   readonly db: ArchiveDb;
   readonly collection: string;
@@ -327,7 +327,7 @@ export async function* entryPages(args: {
  * A Single's document; `undefined` when nobody has saved it yet, or when the
  * reader may not read it (then `refused` is told).
  */
-export async function singleDocument(args: {
+async function singleDocument(args: {
   readonly singles: SingleReading;
   readonly slug: string;
   readonly readAs: ReadAs;
@@ -387,29 +387,11 @@ function once<T>(
 }
 
 /**
- * A snapshot without what the current schema marks a password, in place: the
- * first step of the versions API's redaction (`redactSnapshotForUser`), by the
- * same walk. Capture leaves passwords out, but a snapshot taken before a field
- * became a password still holds that field's value as it was then.
- */
-function withoutStoredPasswords(
-  snapshot: unknown,
-  schema: RedactionSchema
-): void {
-  if (typeof snapshot !== "object" || snapshot === null) return;
-  if (schema.fields.length > 0) {
-    stripPasswordsThroughComponents(
-      snapshot,
-      schema.fields,
-      schema.componentFields
-    );
-  }
-}
-
-/**
  * The judging of stored snapshots for who the archive reads as. A trusted
  * reader may read every language and field, so each snapshot goes, but never
- * with a password in it. For a person, the languages they may read each
+ * with a password in it (`stripVersionPasswords`): capture leaves them out, but a
+ * snapshot taken before a field became a password still holds that field's value
+ * as it was then. For a person, the languages they may read each
  * document in (`readableHistoryLocales`), then the versions API's redaction,
  * which strips passwords and the fields the person may not read, each judged
  * in the snapshot's language. The current schema is read once per collection
@@ -422,8 +404,10 @@ export function snapshotRedaction(readAs: ReadAs): SnapshotRedaction {
       currentRedactionSchema(scopeKind, slug)
     );
   if (readAs.overrideAccess) {
-    return async (version, scopeKind, slug) => {
-      withoutStoredPasswords(version.snapshot, await schemaOf(scopeKind, slug));
+    return async ({ snapshot }, scopeKind, slug) => {
+      if (typeof snapshot === "object" && snapshot !== null) {
+        await stripVersionPasswords(snapshot, await schemaOf(scopeKind, slug));
+      }
       return true;
     };
   }
@@ -463,7 +447,7 @@ export function snapshotRedaction(readAs: ReadAs): SnapshotRedaction {
  * Singles, by entry id: each through the outgoing filter, as every row that
  * leaves the site goes.
  */
-export async function workingDraftsOf(args: {
+async function workingDraftsOf(args: {
   readonly db: ArchiveDb;
   readonly dialect: string;
   readonly filter: OutgoingFilter;
@@ -504,7 +488,7 @@ export async function workingDraftsOf(args: {
 }
 
 /** A working draft as the entry line carries it, before its schema checks it. */
-interface DraftLine extends Row {
+export interface DraftLine extends Row {
   locale: string | null;
   snapshot: unknown;
 }
@@ -523,4 +507,122 @@ function workingDraftLine(row: Row): DraftLine {
     changedLocales: row.changed_locales ?? null,
     sharedChanged: row.shared_changed ?? null,
   };
+}
+
+/**
+ * An entry or Single as the archive writes it, before the labels: its
+ * document, its maker (an entry's, where the reader may know it) and its
+ * pending changes.
+ */
+export type ArchiveDocument = ReturnType<typeof documentOf> & {
+  readonly createdBy?: string | null;
+  readonly workingDrafts: DraftLine[];
+};
+
+/** A collection or Single as its registry records it, as far as a read needs it. */
+export interface DocumentRecord {
+  readonly slug: string;
+  /** Its table, for a collection's paging. */
+  readonly tableName: string;
+  /** Whether it has the Draft/Published lifecycle. */
+  readonly status?: boolean | null;
+}
+
+/** What the archive's document reads are made through. */
+export interface DocumentReading {
+  readonly db: ArchiveDb;
+  readonly dialect: string;
+  /** Every pending change goes through it, as every row that leaves does. */
+  readonly filter: OutgoingFilter;
+  readonly languages: SiteLanguages | null;
+  readonly readAs: ReadAs;
+  readonly redact: SnapshotRedaction;
+}
+
+/**
+ * Every entry of a collection, a page at a time in id order, as the archive
+ * writes each (`ArchiveDocument`), before the labels. Who made an entry is
+ * never disclosed to a reader who is not trusted (a read leaves it out for
+ * anyone but its maker), so it goes only with a trusted read.
+ */
+export async function* collectionDocuments(
+  reading: DocumentReading & {
+    readonly entries: EntryListing;
+    readonly collection: DocumentRecord;
+    readonly pageSize: number;
+    /** Told when the reader may not read the collection. */
+    readonly refused: () => void;
+  }
+): AsyncGenerator<ArchiveDocument[]> {
+  const { collection } = reading;
+  for await (const page of entryPages({
+    entries: reading.entries,
+    db: reading.db,
+    collection: collection.slug,
+    table: collection.tableName,
+    readAs: reading.readAs,
+    pageSize: reading.pageSize,
+    refused: reading.refused,
+  })) {
+    const owners: ReadonlyMap<string, string | null> = reading.readAs
+      .overrideAccess
+      ? page.owners
+      : new Map();
+    const drafts = await workingDraftsOf({
+      db: reading.db,
+      dialect: reading.dialect,
+      filter: reading.filter,
+      scopeKind: "collection",
+      scopeSlug: collection.slug,
+      ids: page.docs.map(doc => String(doc.id)),
+      redact: reading.redact,
+    });
+    yield page.docs.map(doc => {
+      const document = documentOf(
+        doc,
+        reading.languages,
+        collection.status === true
+      );
+      return {
+        ...document,
+        createdBy: owners.get(document.id) ?? null,
+        workingDrafts: drafts.get(document.id) ?? [],
+      };
+    });
+  }
+}
+
+/**
+ * A Single as the archive writes it, before the labels; `undefined` when
+ * nobody has saved it, or the reader may not read it (then `refused` is told).
+ */
+export async function singleArchiveDocument(
+  reading: DocumentReading & {
+    readonly singles: SingleReading;
+    readonly single: DocumentRecord;
+    readonly refused: () => void;
+  }
+): Promise<ArchiveDocument | undefined> {
+  const doc = await singleDocument({
+    singles: reading.singles,
+    slug: reading.single.slug,
+    readAs: reading.readAs,
+    refused: reading.refused,
+  });
+  if (doc === undefined) return undefined;
+  const document = documentOf(
+    doc,
+    reading.languages,
+    reading.single.status === true
+  );
+  const drafts = await workingDraftsOf({
+    db: reading.db,
+    dialect: reading.dialect,
+    filter: reading.filter,
+    scopeKind: "single",
+    scopeSlug: reading.single.slug,
+    ids: [document.id],
+    redact: reading.redact,
+  });
+  return { ...document, workingDrafts: drafts.get(document.id) ?? [] };
 }

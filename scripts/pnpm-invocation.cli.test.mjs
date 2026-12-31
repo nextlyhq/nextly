@@ -48,7 +48,11 @@ function runPnpm(args, cwd) {
   const { command, args: argv, shell } = pnpmInvocation(args);
 
   return new Promise((resolve, reject) => {
-    const child = spawn(command, argv, { cwd, shell, stdio: "pipe" });
+    // An .npmrc naming ${NODE_AUTH_TOKEN}, as a runner set up for publishing
+    // has, makes pnpm warn on stderr where it is not set. A stand-in keeps
+    // stderr to what the command itself says; nothing here signs in anywhere.
+    const env = { NODE_AUTH_TOKEN: "unused", ...process.env };
+    const child = spawn(command, argv, { cwd, env, shell, stdio: "pipe" });
 
     let stdout = "";
     let stderr = "";

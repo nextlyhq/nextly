@@ -36,6 +36,7 @@ import {
   type Rect,
   type Scale,
 } from "../geometry";
+import { CANVAS_WELL } from "../shell-state";
 
 import type { CornerRadii } from "./border-radii";
 import { SQUARE_CORNERS, usedCornerRadii } from "./border-radii";
@@ -253,10 +254,11 @@ export const CANVAS_LAYER_ATTRIBUTE = "data-nx-canvas-layer";
 
 /**
  * How far past the frame's viewport the layer draws, on every side, in the
- * chrome's pixels: as far as a selection ring stands outside its block, so the
- * ring of a block flush with the page's edge is drawn rather than cut off.
+ * chrome's pixels: across the well round the page (`CANVAS_WELL`), which is
+ * as wide as a selection ring stands outside its block, so the ring of a block
+ * flush with the page's edge is drawn in the well rather than cut off.
  */
-export const CHROME_BLEED = 4;
+export const CHROME_BLEED: number = CANVAS_WELL;
 
 /** The attribute marking the box holding a canvas frame and its layer. */
 export const CANVAS_FRAME_BOX_ATTRIBUTE = "data-nx-canvas-frame-box";

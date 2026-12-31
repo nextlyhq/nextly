@@ -1,0 +1,24 @@
+---
+title: AI_CALLER_NO_LONGER_STANDS
+description: "Whoever an AI task's run was for could no longer use it when it was about to call a model (their API key revoked, expired or changed, or their account no longer active), so the run stopped and nothing more was sent."
+---
+
+## Cause
+
+Whoever an AI task's run was for could no longer use it when it was about to call a model (their API key revoked, expired or changed, or their account no longer active), so the run stopped and nothing more was sent.
+
+Before each model call (the first try, each retry and a role's fallback), `@nextlyhq/plugin-ai` asks Nextly again whether whoever the run is for still stands: their API key not revoked, not expired and not changed in role or grants since the run began, and their account active. Nextly asks the same before handing the run over and before each read the run makes. They no longer stood, so the run stopped before its next model call, and nothing more was sent or written. The message doesn't say which: the run's record in the log does.
+
+## Fix
+
+- Run the task again as a person, or with an API key, that may still use AI.
+- If the key was revoked or the account closed on purpose, nothing needs doing: the run stopped as it should.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" stopped: whoever it runs for may no longer use it (their API key revoked, expired or changed, or their account no longer active). Nothing more was sent to a model.
+  Why:  Before each model call, the first try, each retry and a fallback, the AI package asks Nextly again whether whoever the run is for still stands. They didn't, so the run stopped there, whatever it had done before.
+  Next: Run the task again as a person, or with an API key, that may still use AI. If the key was revoked on purpose, nothing needs doing.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-caller-no-longer-stands  (AI_CALLER_NO_LONGER_STANDS)
+```

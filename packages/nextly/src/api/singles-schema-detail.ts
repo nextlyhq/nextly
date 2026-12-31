@@ -39,6 +39,7 @@ import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { getNextlyLogger } from "../observability/logger";
 import { resolveBuilderRevalidate } from "../revalidation/builder-revalidate";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { FieldGroupRegistryService } from "../services/field-groups/field-group-registry-service";
 import type { SingleRegistryService } from "../services/singles/single-registry-service";
 import { requireBuilderEnabled } from "../shared/builder-access";
@@ -150,7 +151,7 @@ export const GET = withErrorHandler(
  * `updateSingleSchema` authorization. The registry returns 403 if the Single
  * is locked (code-first Singles cannot be modified via API).
  */
-export const PATCH = withErrorHandler(
+const handlePatch = withErrorHandler(
   async (request: Request, context: RouteContext) => {
     // Schema DDL: refuse when the builder is disabled for this environment.
     requireBuilderEnabled("update-single-schema");
@@ -189,7 +190,7 @@ export const PATCH = withErrorHandler(
     }
 
     if (body.fields !== undefined) {
-      // Same rules as the ui-schema.json mirror (see api/fields-payload).
+      // Same rules as ui-schema.json has (see api/fields-payload).
       // The names are judged under the lock below, against the row as stored then.
       assertValidFieldsPayload(body.fields, { stored: "under-lock" });
       updateData.fields = body.fields;
@@ -330,6 +331,9 @@ export const PATCH = withErrorHandler(
   }
 );
 
+/** `handlePatch`, asked the session-write checks first (`claimedWrite`). */
+export const PATCH = claimedWrite(handlePatch);
+
 /**
  * DELETE handler for removing a Single.
  *
@@ -342,7 +346,7 @@ export const PATCH = withErrorHandler(
  * them, is refused with 409 naming each, and with 503 when those cannot be
  * read; nothing is removed either way.
  */
-export const DELETE = withErrorHandler(
+const handleDelete = withErrorHandler(
   async (request: Request, context: RouteContext) => {
     // Schema DDL: refuse when the builder is disabled for this environment.
     requireBuilderEnabled("delete-single");
@@ -383,3 +387,6 @@ export const DELETE = withErrorHandler(
     return new Response(null, { status: 204 });
   }
 );
+
+/** `handleDelete`, asked the session-write checks first (`claimedWrite`). */
+export const DELETE = claimedWrite(handleDelete);

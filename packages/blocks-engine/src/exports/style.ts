@@ -91,6 +91,7 @@ export {
   collectStyleTokens,
   documentTokenUsage,
   forEachStyleValues,
+  nodeWordVariables,
   onlySiteProperties,
   onlyVariableIdentities,
   styleEnvelopeProperties,
@@ -98,6 +99,7 @@ export {
   styleSitePropertiesIn,
   styleVariablesIn,
   type TokenUsage,
+  variantWordVariables,
 } from "../style/document-token-usage";
 export type {
   CssValueRejection,
@@ -220,6 +222,9 @@ export type { ModeFile, ModesRead } from "../style/dtcg-modes";
 // Whether two tokens say the same thing: one answer for a stored override and
 // for an editor's Reset.
 export { sameJsonValue, sameSiteToken } from "../style/same-token";
+// What a value is for: one check for every reader of stored or imported values.
+export { isTokenPurpose } from "../style/token-purpose";
+export type { TokenPurpose } from "../style/token-purpose";
 // A colour written as a value rather than through a variable, which the
 // inspector marks as not adapted to dark mode.
 export { isRawColour } from "../style/raw-colour";
@@ -264,11 +269,8 @@ export type { ContrastLevel, ContrastResult, Rgb } from "../style/contrast";
 // The one CSS-colour policy. Both surfaces that put a stored colour on a page
 // read it from here: the React renderer, which may not import the CMS, and the
 // CMS's own serializer, which lives where the renderer cannot reach.
-export {
-  cssColor,
-  hasCssInjection,
-  normalizeCssValue,
-} from "../style/css-color";
+export { cssColor } from "../style/css-color";
+export { hasCssInjection, normalizeCssValue } from "../style/css-injection";
 // One reading of a rich-text inline style. The CMS serializer, the React
 // renderer and the versions differ all ask this module rather than each other.
 export {
@@ -278,6 +280,21 @@ export {
   readInlineStyle,
   sanitizeInlineStyle,
 } from "../style/inline-style";
+export type { InlineStyleOptions } from "../style/inline-style";
+// Colours on a run of words: the form rich text stores the site's in, what a
+// style says in colours alone, and the form an editor draws. @experimental
+export {
+  type ColoursOnly,
+  siteColourId,
+  siteColourReference,
+  siteColoursOnly,
+  wordColoursOnly,
+} from "../style/site-colour";
+export {
+  drawSiteColours,
+  siteColourVar,
+  storeSiteColours,
+} from "../style/site-colour-css";
 export type {
   CompiledPageCss,
   // A host's checker for author-written CSS, which the compile asks before it
@@ -352,7 +369,11 @@ export {
 export type { CompiledDeclarations, Declaration } from "../style/declarations";
 // Pointing an imported file's `$token` and `var()` references at the site
 // importing it: the one remap a design token file and a transfer file share.
-export { cssTextProperties, remapTokenReferences } from "../style/token-remap";
+export {
+  cssTextProperties,
+  remapTokenReferences,
+  remapWordColours,
+} from "../style/token-remap";
 export type { TokenRemap } from "../style/token-remap";
 
 // What an order the site can store is: the stored site style and a design
@@ -423,7 +444,7 @@ export type {
 } from "../migration";
 
 // Named classes: reusable style presets a node applies by id.
-export type { NamedClass } from "../style/named-class";
+export type { NamedClass, StarredLookReach } from "../style/named-class";
 export {
   // A block type's own look, and the edits to its base a site's library holds.
   // `@experimental` (with `blockOwnLooks` and `overlaidStyles`) until the
@@ -434,9 +455,11 @@ export {
   isLook,
   isUsableNamedClass,
   ownLooksRead,
-  // Which style is each block type's ★ default, as the compiler reads it.
+  // Which style is each block type's ★ default, as the compiler reads it, and
+  // which blocks it reaches, for a reader of the styles a page draws with.
   // `@experimental` until the Styles tab that moves ★ settles.
   starredLooksOf,
+  starredLookReach,
   LOOK_CLASS_PREFIX,
   namedClassName,
   orderedNamedClasses,
@@ -538,6 +561,19 @@ export {
 } from "../style/breakpoint-set";
 
 /**
+ * The width a device is previewed at, a typical screen of its kind inside
+ * the widths it styles. Public because the editor's canvas and the admin's
+ * page preview (on the server) both offer a site's devices at a width, and
+ * must give one device the same one.
+ */
+export {
+  deviceKind,
+  type DeviceKind,
+  TYPICAL_PREVIEW_WIDTHS,
+  typicalPreviewWidth,
+} from "../style/device-preview-width";
+
+/**
  * The value a size made with Fluid… takes, for a site's fluid range. Public
  * because both the editor that writes it and a save that merges two authors'
  * edits must write the same value from the same sizes and range.
@@ -567,15 +603,21 @@ export {
  * links, buttons and captions, set once for every page of a site. Public
  * because the block library compiles it, the plugin stores and judges it, and
  * the editor draws its rows, and each must read one map the same way.
+ * A list's markers and a quotation's line are public for the same reason:
+ * the List and Quote blocks draw with the very defaults every list and quote
+ * on a page takes.
  */
 export {
   DEFAULT_SITE_TEXT,
+  listMarkerStyles,
+  quoteLineStyles,
   resolveSiteText,
   SITE_TEXT_LABELS,
   SITE_TEXT_ROLES,
   SITE_TEXT_ROOT,
   SITE_TEXT_UNDERLINES,
   siteTextElementBases,
+  siteTextElementTiers,
   siteTextIssues,
   siteTextRoleOf,
   siteTextStyles,
@@ -586,3 +628,33 @@ export {
   type SiteTextRole,
   type SiteTextUnderline,
 } from "../style/site-text";
+/**
+ * Word styles: the site's named looks for a few words, each a size relative
+ * to the text around them and optionally a colour and a weight. Public
+ * because the plugin stores and judges the list, the editor makes them and
+ * offers them in the text toolbar, and the renderer and the CMS's HTML draw
+ * the mark that names one, all by one reading.
+ *
+ * @experimental
+ */
+export {
+  MAX_WORD_STYLE_NAME_LENGTH,
+  MAX_WORD_STYLES,
+  renameWordStyle,
+  usableWordStyles,
+  WORD_STYLE_SIZE_RANGE,
+  WORD_STYLE_WEIGHTS,
+  wordStyleEm,
+  wordStyleIdFor,
+  wordStylesCss,
+  wordStylesIssues,
+  wordStyleValues,
+  type WordStyle,
+} from "../style/word-styles";
+export {
+  isWordStyleId,
+  WORD_STYLE_CLASS_PREFIX,
+  WORD_STYLE_STATE_KEY,
+  wordStyleClassName,
+  wordStyleOf,
+} from "../rich-text-word-style";

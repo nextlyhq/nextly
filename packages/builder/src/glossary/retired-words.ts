@@ -19,12 +19,13 @@
  *
  * @module glossary/retired-words
  */
-import { EDITOR_WORDS } from "./editor-words";
+import { EDITOR_WORDS, SET_HERE_WORDS } from "./editor-words";
 import {
   ADD_PANEL_WORDS,
   CONNECT_WORDS,
   GAP_WORDS,
   HEADER_FOOTER_WORDS,
+  MENU_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -149,9 +150,7 @@ const SET_NOUN =
  */
 const HEADER_FOOTER_PLACES = [
   "packages/plugin-page-builder/src/admin/editor/header-footer/set-",
-  "packages/plugin-page-builder/src/admin/editor/header-footer/new-set-dialog.tsx",
   "packages/plugin-page-builder/src/admin/editor/header-footer/region-card.tsx",
-  "packages/plugin-page-builder/src/admin/editor/header-footer/header-footer-group.tsx",
   "packages/plugin-page-builder/src/admin/editor/top-bar/editor-top-bar.tsx",
   "packages/plugin-page-builder/src/admin/layout-area-client.ts",
   "packages/plugin-page-builder/src/admin/layout-writes-client.ts",
@@ -272,6 +271,18 @@ const BIND =
 /** A bare "Template" as a name; "Collection templates" stays. */
 const BARE_TEMPLATE = /(?<![Cc]ollection )\bTemplates?\b/;
 
+/** "Saved section" for what is now one word, "Sections". */
+const SAVED_SECTION = /\bsaved[ -]sections?\b/i;
+
+/**
+ * "area" for a part of a block, of a page or of the editor: "This area of
+ * Hero is locked", "a locked area", "Current area". A part locked to its
+ * content is a "part". The word in code names and selectors ("area[href]")
+ * is never shown, so the rule names the shown phrases rather than the word.
+ */
+const AREA =
+  /\blocked areas?\b|\bareas? (?:locked|that fix)|\bthis area\b|\barea (?:it|each|they) sits? in\b|\bcurrent area\b|\bareas? of the editor\b|\bmain area\b/i;
+
 export const RETIRED_WORDS: readonly RetiredWord[] = [
   {
     id: "token",
@@ -380,6 +391,13 @@ export const RETIRED_WORDS: readonly RetiredWord[] = [
     test: matching(/^fields$/i),
   },
   {
+    // The block panel's filter is named by what it keeps: values set here.
+    id: "only-changed",
+    says: SET_HERE_WORDS.setHere,
+    where: BUILDER_AND_PLUGIN,
+    test: matching(/\bonly changed\b/i),
+  },
+  {
     id: "page-data",
     says: "Content this page loads",
     test: matching(/\bpage data\b/i),
@@ -389,6 +407,18 @@ export const RETIRED_WORDS: readonly RetiredWord[] = [
     says: ADD_PANEL_WORDS.collectionTemplates,
     where: BUILDER_AND_PLUGIN,
     test: matching(BARE_TEMPLATE),
+  },
+  {
+    id: "saved-section",
+    says: EDITOR_WORDS.sections,
+    where: BUILDER_AND_PLUGIN,
+    test: matching(SAVED_SECTION),
+  },
+  {
+    id: "area",
+    says: `part, or ${MENU_WORDS.currentSection}`,
+    where: BUILDER_AND_PLUGIN,
+    test: matching(AREA),
   },
   ...Object.entries(BRITISH_SPELLINGS).map(
     ([british, us]): RetiredWord => ({

@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { CANVAS_FRAME, canvasLayer } from "../support/canvas-frame";
+import { replaceWords } from "../support/rich-field";
 import { includingHidden, test } from "../support/test";
 
 import {
@@ -28,9 +29,9 @@ import {
 const ROUTE = "/builder-locks";
 
 const FIXED =
-  "This area of Fixed row is locked. Its blocks can't be added, removed or moved.";
+  "This part of Fixed row is locked. Its blocks can't be added, removed or moved.";
 const SEALED_DESIGN =
-  "This area of Sealed card is locked to its content. Heading's design and settings can't change here.";
+  "This part of Sealed card is locked to its content. Heading's design and settings can't change here.";
 
 /** The block tree the store holds, as ids: `[id, [children]]` for a container. */
 async function tree(page: Page): Promise<unknown> {
@@ -133,7 +134,7 @@ test.describe("the editor inside locked areas", () => {
     // Refused while the pointer is still over it, in the lock's words, drawn
     // over the frame in the editor's document.
     const notice = canvasLayer(page).locator(".nx-drop-refusal");
-    await expect(notice).toContainText("This area of Fixed row is locked.");
+    await expect(notice).toContainText("This part of Fixed row is locked.");
     // The neutral notice Layers draws too: the editor's surface with a red
     // edge and a warning mark, not a red fill.
     const look = await notice.evaluate(element => {
@@ -228,7 +229,7 @@ test.describe("the editor inside locked areas", () => {
     await page.keyboard.press("Escape");
     // Content still saves through the store.
     const text = page.getByLabel("Text", { exact: true });
-    await text.fill("Spring sale");
+    await replaceWords(text, "Spring sale");
     await text.blur();
     await expect.poll(() => undoDepth(page)).toBe(1);
 
@@ -282,8 +283,8 @@ test.describe("repairing a page stored before its locks were enforced", () => {
     await notice.getByRole("button", { name: "Review the repair" }).click();
 
     await expect(notice.getByRole("listitem")).toHaveText([
-      "Move Text out of Fixed row's locked area, to just after Fixed row.",
-      "Move Text out of Fixed row's locked area, to just after Sealed shelf.",
+      "Move Text out of Fixed row's locked part, to just after Fixed row.",
+      "Move Text out of Fixed row's locked part, to just after Sealed shelf.",
     ]);
     expect(await tree(page)).toEqual(BROKEN);
     expect(await undoDepth(page)).toBe(0);

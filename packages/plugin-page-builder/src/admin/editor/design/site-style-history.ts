@@ -45,6 +45,7 @@ import {
 } from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
 
+import { joinable, offerOneStep, type RecordStep } from "./site-style-one-step";
 import { useFocusKeptAcrossReplay } from "./style-replay-focus";
 
 /**
@@ -54,12 +55,24 @@ import { useFocusKeptAcrossReplay } from "./style-replay-focus";
  */
 export interface StyleReplay {
   revision: number;
+  /**
+   * How many times the design values were rewritten behind the surfaces'
+   * back (waiting design changes discarded). Such a rewrite never touches
+   * the screen sizes, so a surface holding only those keeps its draft.
+   */
+  rewrites: number;
   settling: boolean;
+  /**
+   * Counts a rewrite on a screen with no editor (the admin's Settings page),
+   * where no history does. Absent in an editor and on every other screen.
+   */
+  rewritten?: () => void;
 }
 
 export const StyleRevisionContext: Context<StyleReplay> =
   createContext<StyleReplay>({
     revision: 0,
+    rewrites: 0,
     settling: false,
   });
 
@@ -78,20 +91,28 @@ function again(current: SiteStyleReplay | null): SiteStyleReplay | null {
  * Design panel's tabs, and the breakpoint manager with its draft and the save
  * it holds the read against. A write made behind its back would otherwise be
  * overwritten by its next edit, or left looking stale for good.
+ *
+ * `keepOnRewrite` keeps a surface that holds no design value (Settings, with
+ * its screen-size draft and its other tabs' drafts) mounted through a
+ * discard of design changes, which rewrites only design values: remounting
+ * it would lose those drafts for nothing it shows.
  */
 export function RemountOnStyleReplay({
   children,
+  keepOnRewrite = false,
 }: {
   children: ReactNode;
+  keepOnRewrite?: boolean;
 }): JSX.Element {
-  const { revision, settling } = useContext(StyleRevisionContext);
+  const { revision, rewrites, settling } = useContext(StyleRevisionContext);
+  const key = keepOnRewrite ? String(revision) : `${revision}:${rewrites}`;
   // Inert while settling and then remounted, the surface would leave a
   // keyboard author's focus on the page itself: it is put back.
-  const keepFocus = useFocusKeptAcrossReplay(revision, settling);
+  const keepFocus = useFocusKeptAcrossReplay(key, settling);
   return createElement(
     "div",
     {
-      key: revision,
+      key,
       ref: keepFocus,
       className: "contents",
       inert: settling,
@@ -169,12 +190,6 @@ function useReadBack(
   };
 }
 
-/** The editor's history, as far as a style step needs it. */
-type RecordStep = (step: {
-  readonly undo: () => Promise<boolean>;
-  readonly redo: () => Promise<boolean>;
-}) => () => void;
-
 /**
  * Held ABOVE the editor's own hooks, because some of the style writers run in
  * the editor component itself and read the context from its parent. The
@@ -189,6 +204,7 @@ export function useSiteStyleHistory(): {
   preview: ReadonlyMap<SiteStyleSection, unknown>;
 } {
   const [revision, setRevision] = useState(0);
+  const [rewrites, setRewrites] = useState(0);
   const { shown, preview } = useHeldPreview();
   const { inFlight, waitForRead, settling } = useReadBack(setRevision);
   const settled = useRef(new Map<SiteStyleSection, SectionChain>()).current;
@@ -217,17 +233,26 @@ export function useSiteStyleHistory(): {
           inFlight(-1);
         }
       };
-    return {
-      settled,
-      preview,
-      record: step =>
-        recorder.current?.({
-          undo: replay(step.undo, "undone"),
-          redo: replay(step.redo, "redone"),
-        }) ?? (() => {}),
-    };
+    // Several writes that are one change to the author join one step here.
+    const { record, oneStep } = joinable(() => recorder.current);
+    return offerOneStep(
+      {
+        settled,
+        preview,
+        rewritten: () => setRewrites(count => count + 1),
+        record: step =>
+          record({
+            undo: replay(step.undo, "undone"),
+            redo: replay(step.redo, "redone"),
+          }),
+      },
+      oneStep
+    );
   }, [settled, inFlight, waitForRead, preview]);
-  const replay = useMemo(() => ({ revision, settling }), [revision, settling]);
+  const replay = useMemo(
+    () => ({ revision, rewrites, settling }),
+    [revision, rewrites, settling]
+  );
   useReleaseWhenDone(history);
   return { history, replay, connect, preview: shown };
 }

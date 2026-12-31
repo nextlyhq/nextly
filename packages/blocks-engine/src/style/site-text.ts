@@ -192,8 +192,73 @@ function heading(): NodeStyles {
 }
 
 /**
+ * A list's bullets or numbers, with room for them inside its edge: what
+ * every list on a page is drawn with, by the List block's own default and by
+ * the site's text defaults for every `ul` and `ol` (a list in rich text, or
+ * any block's). One definition for both, so the two lists never differ.
+ *
+ * `revert` rather than a marker, so one rule gives a `ul` its bullets and an
+ * `ol` its numbers (and a list inside a list the browser's next marker): a
+ * host's reset takes them away (Tailwind's Preflight sets `list-style: none`
+ * on both), and a list without them reads as plain lines. The padding is
+ * where the marker is drawn: `2.5em`, what a browser reserves, which carries
+ * a three-digit number at 16px. A block drawing a list as something else (a
+ * menu, a table of contents, a gallery) states its own, which outweighs both.
+ *
+ * Built per call, as the tier is: a caller adjusting its copy in place moves
+ * no one else's.
+ */
+export function listMarkerStyles(): NodeStyles {
+  return {
+    base: {
+      base: { listStyleType: "revert", padding: { inlineStart: "2.5em" } },
+    },
+  };
+}
+
+/**
+ * A quotation's line: a line on the inline start in the site's accent
+ * colour, following writing direction, the words indented from it, and no
+ * outer margin on any side, since a browser's own 40px either side would add
+ * to the indent. The Quote block's own default (its "Line" style), and every
+ * `blockquote`'s in the site's text defaults, so a quote in rich text is told
+ * from its paragraphs as that block is. One definition for both.
+ *
+ * Built per call, as {@link listMarkerStyles} is.
+ */
+export function quoteLineStyles(): NodeStyles {
+  return {
+    base: {
+      base: {
+        margin: { ...flushMargin(), inlineStart: "0", inlineEnd: "0" },
+        padding: { inlineStart: "1.5em" },
+        border: {
+          width: {
+            blockStart: "0",
+            blockEnd: "0",
+            inlineStart: "4px",
+            inlineEnd: "0",
+          },
+          style: "solid",
+          color: { $token: "color.primary" },
+        },
+      },
+    },
+  };
+}
+
+/** A list's own default: no outer margin on the block axis, and its markers. */
+function list(): NodeStyles {
+  const markers = listMarkerStyles();
+  return {
+    base: { base: { ...markers.base?.base, margin: flushMargin() } },
+  };
+}
+
+/**
  * What the elements a block renders text as carry before any row: no outer
- * margin on the block axis, and bold headings.
+ * margin on the block axis, bold headings, a list's markers and a quote's
+ * line.
  *
  * The space between two blocks is the gap of the container holding them,
  * and the space between the paragraphs of rich text is that block's own gap,
@@ -218,9 +283,9 @@ function elementDefaults(): Partial<Record<ElementBaseKey, NodeStyles>> {
     h5: heading(),
     h6: heading(),
     p: flush(),
-    // Rendered by List, Quote, Image and rich text, each with a browser
-    // margin a host without a reset keeps.
-    blockquote: flush(),
+    // Rendered by Quote and rich text, with a browser margin a host without
+    // a reset keeps, and no line a reader tells it by once a reset ran.
+    blockquote: quoteLineStyles(),
     // Flush on every side: a browser also indents a figure inline, and an
     // image with no caption is a bare `img` with no such inset.
     figure: {
@@ -231,8 +296,10 @@ function elementDefaults(): Partial<Record<ElementBaseKey, NodeStyles>> {
       },
     },
     hr: flush(),
-    ol: flush(),
-    ul: flush(),
+    // Rendered by List and rich text, with the same margin, and no markers
+    // once a host's reset ran.
+    ol: list(),
+    ul: list(),
     // A code block in rich text, with the browser's block margins otherwise.
     pre: flush(),
   };
@@ -420,18 +487,65 @@ export function siteTextElementBases(
   stated?: SiteTextMap,
   classes?: readonly NamedClass[]
 ): Readonly<Partial<Record<ElementBaseKey, NodeStyles>>> {
-  const rows = resolveSiteText(stated);
-  const out = elementDefaults();
+  // Derived from the split tiers rather than read again, so the two exports
+  // cannot drift: the rows laid over the baseline, element by element.
+  const { bases, rows } = siteTextElementTiers(stated, classes);
+  const out: Partial<Record<ElementBaseKey, NodeStyles>> = { ...bases };
+  for (const key of Object.keys(rows) as ElementBaseKey[]) {
+    const laid = laidOver(out[key], rows[key]);
+    if (laid !== undefined) out[key] = laid;
+  }
+  return out;
+}
+
+/**
+ * The elements whose row a text style replaces: the heading levels, whose
+ * rows are typography a text style also holds. A block wearing a text style
+ * takes that text style's look whole, never laid over its level's row, so
+ * two text styles are never mixed on one element.
+ *
+ * Body is written on the page root and inherited, so any rule on the element
+ * beats it already; Links write a colour and an underline, which no text
+ * style holds; and no caption element wears a text style (a block's style is
+ * on its figure or its root), so the Captions row stays with the baseline.
+ */
+const TEXT_STYLE_REPLACES: ReadonlySet<ElementBaseKey> = new Set(HEADINGS);
+
+/**
+ * The element tier in two parts: `bases`, for every element (its own
+ * defaults, Body on the page root, the Links and Captions rows), and `rows`,
+ * the heading rows, which the compiler writes only on an element that wears
+ * no text style (`StyleCompileContext.elementRows`).
+ *
+ * {@link siteTextElementBases} is the two laid together, for a caller that
+ * compiles without that split.
+ *
+ * @param stated - the rows the site states; the built-in rows stand for the rest
+ * @experimental
+ */
+export function siteTextElementTiers(
+  stated?: SiteTextMap,
+  classes?: readonly NamedClass[]
+): {
+  readonly bases: Readonly<Partial<Record<ElementBaseKey, NodeStyles>>>;
+  readonly rows: Readonly<Partial<Record<ElementBaseKey, NodeStyles>>>;
+} {
+  const resolved = resolveSiteText(stated);
+  const bases = elementDefaults();
+  const rows: Partial<Record<ElementBaseKey, NodeStyles>> = {};
   for (const role of SITE_TEXT_ROLES) {
     const key = ROW_ELEMENT[role];
     if (key === undefined) continue;
-    const styles = laidOver(
-      out[key],
-      siteTextStyles(role, rows[role], classes)
-    );
-    if (styles !== undefined) out[key] = styles;
+    const styles = siteTextStyles(role, resolved[role], classes);
+    if (styles === undefined) continue;
+    if (TEXT_STYLE_REPLACES.has(key)) {
+      rows[key] = styles;
+      continue;
+    }
+    const laid = laidOver(bases[key], styles);
+    if (laid !== undefined) bases[key] = laid;
   }
-  return out;
+  return { bases, rows };
 }
 
 /** The keys a link row may hold, and the keys every other row may. */
@@ -483,6 +597,16 @@ function textStyleIssues(
       ];
 }
 
+/** How many of a map's unknown rows, or a row's unknown parts, are named. */
+const UNKNOWN_NAMES_NAMED = 5;
+
+/**
+ * How many issues a map is reported with at most, besides each refused
+ * row's first. A stated map is site data of any size, and a report is read
+ * by a person.
+ */
+const MAX_SITE_TEXT_ISSUES = 50;
+
 /** A refusal at one place in the map. */
 function refusal(path: string, message: string): ValidationIssue {
   return { path, code: "invalid-style-value", severity: "error", message };
@@ -505,15 +629,49 @@ export function siteTextIssues(
     return [refusal(path, "Site text is a set of rows, one per kind of text.")];
   }
   const issues: ValidationIssue[] = [];
-  for (const role of Object.keys(value)) {
+  let unreported = 0;
+  // A row's first issue is always kept, past the bound too: a reader takes
+  // off each row an issue names, so a refused row is never left unnamed.
+  const report = (issue: ValidationIssue, first: boolean): void => {
+    if (first || issues.length < MAX_SITE_TEXT_ISSUES) issues.push(issue);
+    else unreported++;
+  };
+  // Counted in one pass, never gathered: a stated map can hold any number
+  // of names, and only the first few are worth naming.
+  let unknownRows = 0;
+  for (const role in value) {
+    if (!Object.hasOwn(value, role)) continue;
     const at = `${path}/${role}`;
     if (!(SITE_TEXT_ROLES as readonly string[]).includes(role)) {
-      issues.push(
-        refusal(at, `"${role.slice(0, 40)}" is not a row of Site text.`)
-      );
+      unknownRows++;
+      if (unknownRows <= UNKNOWN_NAMES_NAMED) {
+        report(
+          refusal(at, `"${role.slice(0, 40)}" is not a row of Site text.`),
+          false
+        );
+      }
       continue;
     }
-    issues.push(...entryIssues(role as SiteTextRole, value[role], at));
+    // One at a time: a row's report is site data's, and a spread of a long
+    // one overflows the call stack.
+    let first = true;
+    for (const issue of entryIssues(role as SiteTextRole, value[role], at)) {
+      report(issue, first);
+      first = false;
+    }
+  }
+  if (unknownRows > UNKNOWN_NAMES_NAMED) {
+    issues.push(
+      refusal(
+        path,
+        `And ${String(unknownRows - UNKNOWN_NAMES_NAMED)} more names that are not rows of Site text.`
+      )
+    );
+  }
+  if (unreported > 0) {
+    issues.push(
+      refusal(path, `And ${String(unreported)} more issues with Site text.`)
+    );
   }
   return issues;
 }
@@ -529,16 +687,31 @@ function entryIssues(
     return [refusal(at, `${label} is not a row of values.`)];
   }
   const held = role === "link" ? LINK_KEYS : TEXT_KEYS;
-  return [
-    ...Object.keys(entry)
-      .filter(key => !held.has(key))
-      .map(key =>
+  const issues: ValidationIssue[] = [];
+  let unknown = 0;
+  for (const key in entry) {
+    if (!Object.hasOwn(entry, key) || held.has(key)) continue;
+    unknown++;
+    if (unknown <= UNKNOWN_NAMES_NAMED) {
+      issues.push(
         refusal(`${at}/${key}`, `${label} has no "${key.slice(0, 40)}".`)
-      ),
-    ...fluidIssues(entry, label, at),
-    ...underlineIssues(entry, label, at),
-    ...textStyleIssues(entry, held, label, at),
-    ...JUDGED_AS.filter(
+      );
+    }
+  }
+  if (unknown > UNKNOWN_NAMES_NAMED) {
+    issues.push(
+      refusal(
+        at,
+        `${label} has ${String(unknown - UNKNOWN_NAMES_NAMED)} more parts it has no use for.`
+      )
+    );
+  }
+  // The rest are few: one or two for each key a row holds.
+  return issues.concat(
+    fluidIssues(entry, label, at),
+    underlineIssues(entry, label, at),
+    textStyleIssues(entry, held, label, at),
+    JUDGED_AS.filter(
       ([key]) => entry[key] !== undefined && held.has(key)
     ).flatMap(([key, judged]) =>
       valueIssues(
@@ -547,8 +720,8 @@ function entryIssues(
         `${at}/${key}`,
         `${label}'s ${VALUE_WORDS[key] ?? key}`
       )
-    ),
-  ];
+    )
+  );
 }
 
 /** Why a row's fluid sizes cannot be kept, if they cannot. */

@@ -17,6 +17,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openMediaIn } from "./media-view-for-tests";
+
 import { renderWithProviders } from "@admin/__tests__/utils";
 
 const api = vi.hoisted(() => ({ fetchMedia: vi.fn() }));
@@ -75,7 +77,7 @@ describe("the media page's pager", () => {
   // The list's pager, unless a test picks a view: Media opens in the grid
   // for someone who never chose one.
   beforeEach(() => {
-    window.localStorage.setItem("nextly:admin:media:view-mode", "list");
+    openMediaIn("list");
   });
 
   it("holds its controls while the next page loads", async () => {
@@ -163,7 +165,7 @@ describe("what the media page's pager says", () => {
   ])(
     "counts the files in the %s view, and says the page once",
     async (view, name) => {
-      window.localStorage.setItem("nextly:admin:media:view-mode", view);
+      openMediaIn(view);
       api.fetchMedia.mockImplementation(({ page }: { page: number }) =>
         Promise.resolve(pageOf(page))
       );

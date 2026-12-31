@@ -66,6 +66,7 @@ import {
   siteDashboardRulesOf,
   siteDashboardSnapshot,
   siteDefaultLayoutPlan,
+  warnOfRetiredHidden,
 } from "../../domains/widgets/declaration/site-dashboard";
 import { setDefaultLayoutPlan } from "../../domains/widgets/default-layout";
 import type { WidgetQuery } from "../../domains/widgets/query";
@@ -204,6 +205,9 @@ export function resetWidgetRegistries(
   });
   // Only once the check above found no fault, so every item kept is whole.
   registerAttentionItems(dashboards);
+  // A retired card the site hides is no fault, but its author is told to
+  // remove the entry; after the check, so a refused startup says it once.
+  warnOfRetiredHidden(site);
   // The one default dashboard, from the copies just checked: the site's
   // `defaultLayout` or core's. A plugin's `suggest` is checked above and places
   // nothing; the add panel offers its widgets.

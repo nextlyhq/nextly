@@ -7,7 +7,7 @@
  * would pass against a guard that shows it for one frame and then leaves.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@admin/__tests__/utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
@@ -90,6 +90,30 @@ describe("PermissionGuard", () => {
     );
     expect(screen.getByText("the page")).toBeTruthy();
     expect(mockNavigateTo).not.toHaveBeenCalled();
+  });
+
+  it("opens a page naming several permissions to a holder of any one, and to no one else", () => {
+    const visit = (held: string[], required: string | string[]) => {
+      holding(held);
+      const { unmount } = render(
+        <PermissionGuard requiredPermission={required}>
+          <Page />
+        </PermissionGuard>
+      );
+      const opened = screen.queryByText("the page") !== null;
+      unmount();
+      return opened;
+    };
+    const either = ["manage-site", "update-style"];
+    expect(visit(["manage-site"], either)).toBe(true);
+    expect(visit(["update-style"], either)).toBe(true);
+    expect(visit(["read-pages"], either)).toBe(false);
+    expect(visit([], either)).toBe(false);
+    // An empty list names no one, so it opens for no one.
+    expect(visit(either, [])).toBe(false);
+    // Nor does a blank permission open the page, as it would if it were read
+    // as nothing required.
+    expect(visit(either, "")).toBe(false);
   });
 
   it("says a collection is out of reach, and stays on the page", () => {
@@ -559,5 +583,64 @@ describe("PermissionGuard", () => {
     expect(screen.queryByRole("heading", { name: /don't have access/ })).toBe(
       null
     );
+  });
+});
+
+describe("PermissionGuard for an owners-only route", () => {
+  /** A reader holding `slugs`, an owner or not. */
+  const reader = (slugs: string[] | "every", isSuperAdmin: boolean) => {
+    mockPermissions.mockReturnValue({
+      hasPermission: (slug: string) =>
+        slugs === "every" || slugs.includes(slug),
+      canAccessCollection: () => slugs === "every",
+      isSuperAdmin,
+      isLoading: false,
+      hasAnswer: true,
+      error: null,
+      content: {
+        isLoading: false,
+        hasAnswer: true,
+        error: null,
+        isPlaceholder: false,
+      },
+      retry: vi.fn(),
+    } as unknown as ReturnType<typeof useCurrentUserPermissions>);
+  };
+
+  const opens = () => {
+    const { unmount } = render(
+      <PermissionGuard requiredPermission={[]} superAdminOnly>
+        <Page />
+      </PermissionGuard>
+    );
+    const opened = screen.queryByText("the page") !== null;
+    unmount();
+    return opened;
+  };
+
+  it("opens for an owner", () => {
+    reader([], true);
+    expect(opens()).toBe(true);
+  });
+
+  it("refuses an editor, and an admin holding every grant who is not an owner, in place", () => {
+    reader(["read-settings", "read-posts", "update-posts"], false);
+    expect(opens()).toBe(false);
+    reader("every", false);
+    expect(opens()).toBe(false);
+    expect(pageRendered).not.toHaveBeenCalled();
+    expect(mockNavigateTo).not.toHaveBeenCalled();
+  });
+
+  it("is the owner check alone: the same reader opens a route asking a grant they hold", () => {
+    // The control: the admin refused above is let into a route that asks a
+    // grant, so the refusal is the owners-only rule and nothing else.
+    reader("every", false);
+    render(
+      <PermissionGuard requiredPermission="read-settings">
+        <Page />
+      </PermissionGuard>
+    );
+    expect(screen.getByText("the page")).toBeTruthy();
   });
 });

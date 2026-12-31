@@ -214,9 +214,10 @@ function onThePageRoot(entry: StyleTraceEntry): boolean {
 
 /*
  * The typographic baseline is deliberately NOT part of the case above. It does
- * land on the block — `:where(h1)` styles the heading itself rather than the
- * page root — so it needs no descendant to reach one, and `styleOrigin` has
- * already refused it for any subject whose element does not match.
+ * land on the block — `:where(.nx-pb-page) h1` styles the heading itself
+ * rather than the page root — so it needs no descendant to reach one, and
+ * `styleOrigin` has already refused it for any subject whose element does not
+ * match.
  *
  * The subject learns its tag from the CANVAS — `renderedTagOf` reads the
  * element carrying the node's id — so a heading reports its size as coming from

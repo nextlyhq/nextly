@@ -11,7 +11,7 @@
  * renders today's popups would notice it.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -33,7 +33,7 @@ const NOT_BLOCK_POPUPS: Readonly<Record<string, string>> = {
     "a list of suggestions for a field outside it",
 };
 
-/** The source files under `folder`, tests left out. */
+/** The source files under `folder`, tests left out, named with `/` on Windows too. */
 function sourcesIn(folder: string): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(join(SRC, folder), {
@@ -42,7 +42,9 @@ function sourcesIn(folder: string): string[] {
   })) {
     if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
     if (/\.(test|spec|fixture)\./.test(entry.name)) continue;
-    found.push(relative(SRC, join(entry.parentPath, entry.name)));
+    found.push(
+      relative(SRC, join(entry.parentPath, entry.name)).split(sep).join("/")
+    );
   }
   return found.sort();
 }
@@ -51,6 +53,21 @@ const files = BLOCK_SETTINGS.flatMap(sourcesIn).map(path => ({
   path,
   text: readFileSync(join(SRC, path), "utf8"),
 }));
+
+/**
+ * Whether `text` draws its popups on the wrapper itself: no plain popover
+ * tag, and the wrapper's name bound by its own import, so a plain popover
+ * imported under the wrapper's name doesn't pass for it.
+ */
+function drawsOnWrapper(text: string): boolean {
+  if (/<BuilderPopoverContent\b/.test(text)) return false;
+  // Nothing else is imported under the wrapper's name.
+  if (/\bas\s+BlockPopoverContent\b/.test(text)) return false;
+  // And the wrapper itself is imported, from its own module.
+  return /import\s*\{[^}]*\bBlockPopoverContent\b[^}]*\}\s*from\s*["'][./]*(?:popups\/)?block-popover["']/.test(
+    text
+  );
+}
 
 const popups = files.filter(file =>
   /<(Block|Builder)PopoverContent\b/.test(file.text)
@@ -62,11 +79,30 @@ describe("the popups that edit a block", () => {
     expect(popups.length).toBeGreaterThanOrEqual(10);
   });
 
+  it("tells the wrapper from a plain popover, under its own name or the wrapper's", () => {
+    const tag = '<BlockPopoverContent side="bottom">';
+    expect(
+      drawsOnWrapper(
+        `import { BlockPopoverContent } from "../../popups/block-popover";\n${tag}`
+      )
+    ).toBe(true);
+    expect(
+      drawsOnWrapper(
+        `import { BuilderPopoverContent } from "../../popups/builder-popover";\n<BuilderPopoverContent>`
+      )
+    ).toBe(false);
+    expect(
+      drawsOnWrapper(
+        `import { BuilderPopoverContent as BlockPopoverContent } from "../../popups/builder-popover";\n${tag}`
+      )
+    ).toBe(false);
+  });
+
   it.each(popups.map(file => [file.path, file] as const))(
     "%s draws its popups on BlockPopoverContent",
     (path, file) => {
       if (path in NOT_BLOCK_POPUPS) return;
-      expect(file.text).not.toMatch(/<BuilderPopoverContent\b/);
+      expect(drawsOnWrapper(file.text)).toBe(true);
     }
   );
 

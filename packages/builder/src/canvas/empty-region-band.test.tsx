@@ -161,3 +161,12 @@ describe("the canvas around the page", () => {
     expect(screen.queryAllByRole("group")).toEqual([]);
   });
 });
+
+describe("the band's direction", () => {
+  it("is its own, so its words never decide the page's", () => {
+    render(<EmptyRegionBand area="header" band={band()} />);
+    expect(
+      screen.getByRole("group", { name: "Site header" }).getAttribute("dir")
+    ).toBe("auto");
+  });
+});

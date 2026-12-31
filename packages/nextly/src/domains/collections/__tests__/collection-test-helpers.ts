@@ -127,6 +127,9 @@ export function createMockAdapter(db: MockRecord): MockRecord {
     dialect: "postgresql",
     // No transaction is open around a call these tests make.
     transactionOpenInFlow: vi.fn().mockReturnValue(false),
+    // No optional core table is there, the trash included: a delete here is
+    // permanent, as on a database `nextly migrate` has not reached.
+    tableExistsThrough: vi.fn().mockResolvedValue(false),
     insert: vi.fn().mockResolvedValue({
       id: "new-entry-id",
       title: "Test",
@@ -403,6 +406,10 @@ export function createMockComponentDataService(): MockRecord {
     // handing this the presence map resolved beforehand. Absent from the double,
     // the write threw partway and the failure read as a denied or errored save.
     saveComponentDataInTransaction: vi.fn().mockResolvedValue(undefined),
+    // A save asks which columns are named other than their fields: undefined, as the service
+    // answers where it must read the definitions to know; and no field here is kept per language.
+    getColumnsNamedApart: vi.fn().mockResolvedValue(undefined),
+    getTranslatedFieldNames: vi.fn().mockResolvedValue(undefined),
     // Asked before the caller opens its transaction, and its result is handed
     // to `saveComponentDataInTransaction`. An empty map is what production
     // returns when no localization is configured, which is the shape these

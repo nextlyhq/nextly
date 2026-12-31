@@ -1,5 +1,5 @@
 /**
- * The read behind the Page Builder overview: the four libraries the caller
+ * The read behind the Page Builder overview: the three libraries the caller
  * may read, each with how many entries they may read and whether they may
  * create one, and the collections and Singles that have a Page Builder field,
  * as far as the caller may read them.
@@ -32,7 +32,6 @@ import { requireNextly } from "nextly/runtime";
 
 import { labelOf, pluralLabelOf } from "../collection-labels";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
@@ -60,7 +59,6 @@ import {
 const LIBRARY_SLUGS: Readonly<Record<LibraryKind, string>> = {
   patterns: PATTERNS_SLUG,
   components: COMPONENTS_SLUG,
-  layouts: LAYOUTS_SLUG,
   templates: TEMPLATES_SLUG,
 };
 

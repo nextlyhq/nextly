@@ -54,16 +54,17 @@ beforeAll(() => {
 
   // A viewport tall enough to hold a window but not the whole tree.
   //
-  // `offsetHeight`, not `getBoundingClientRect`: the virtualizer measures its scroll element with
-  // the former, and jsdom reports zero for it. Stubbing the rect instead leaves the window empty
-  // and every assertion here passing against nothing — which is what happened first.
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+  // `clientHeight`, not `getBoundingClientRect`: the virtualizer measures its scroll element with
+  // the former (`offsetHeight` before @tanstack/virtual-core 3.20), and jsdom reports zero for it.
+  // Stubbing the rect instead leaves the window empty and every assertion here passing against
+  // nothing — which is what happened first.
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
     get() {
       return 200;
     },
   });
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get() {
       return 240;

@@ -13,6 +13,7 @@
  * Router with. A release that renames either fails here, loudly, instead of
  * the warning going quiet or a background read failing.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -193,5 +194,52 @@ describe('Next.js refusing a "use cache" call outside App Router', () => {
     expect(wrapper).toContain(
       `'"use cache" cannot be used outside of App Router. Expected a WorkUnitStore.'`
     );
+  });
+});
+
+/**
+ * Throws an error out of a `"use cache"` function as the installed Next.js does in production:
+ * React's production stream, with the error handler Next.js gives it, read back by the caller.
+ * Prints the digest and message of the copy the caller gets.
+ */
+const THROUGH_THE_CACHE = `
+  globalThis.AsyncLocalStorage = require("node:async_hooks").AsyncLocalStorage;
+  const { join } = require("node:path");
+  const dist = join(process.argv[1], "dist");
+  const flight = name => require(join(dist, "compiled", "react-server-dom-webpack", name));
+  const { createReactServerErrorHandler } = require(
+    join(dist, "server", "app-render", "create-error-handler.js")
+  );
+  const error = Object.assign(new Error("the message"), { digest: "OURS;1" });
+  const stream = flight("server.node.js").renderToReadableStream(
+    Promise.reject(error),
+    {},
+    { onError: createReactServerErrorHandler(false, false, new Map(), () => {}) }
+  );
+  const read = async () =>
+    flight("client.node.js").createFromReadableStream(stream, {
+      serverConsumerManifest: { moduleMap: {}, moduleLoading: null, serverModuleMap: {} },
+    });
+  read().catch(copy =>
+    process.stdout.write(JSON.stringify({ digest: copy.digest, message: copy.message }))
+  );
+`;
+
+describe('an error thrown out of a "use cache" function in production', () => {
+  // What tells an outage apart after a cached read (`markedUnavailable`) is its digest alone.
+  it("still reaches its caller without its message and with its own digest, in the installed Next.js", () => {
+    const require = createRequire(import.meta.url);
+    const next = dirname(require.resolve("next/package.json"));
+    const printed = execFileSync(
+      process.execPath,
+      ["--conditions=react-server", "-e", THROUGH_THE_CACHE, next],
+      {
+        encoding: "utf8",
+        env: { ...process.env, NODE_ENV: "production", NEXT_RUNTIME: "nodejs" },
+      }
+    );
+    const copy = JSON.parse(printed) as { digest: string; message: string };
+    expect(copy.digest).toBe("OURS;1");
+    expect(copy.message).not.toContain("the message");
   });
 });

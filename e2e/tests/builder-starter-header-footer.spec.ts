@@ -1,12 +1,12 @@
 /**
- * A fresh site's starter header and footer: the default set the boot seeded,
- * tagged as the starter on the canvas, and drawn around a published page at
- * a phone's width and a laptop's.
+ * A fresh site's starter header and footer: the site's default header and
+ * footer the boot seeded, tagged as the starter on the canvas, and drawn
+ * around a published page at a phone's width and a laptop's.
  *
- * The browser tests start on a fresh database, so the site default is the
+ * The browser tests start on a fresh database, so the site's defaults are the
  * boot's own seed; the run's setup spends the first fill and puts the
  * starter back, so no spec's seeded header takes its place. Specs that change
- * the default hold the same lock and put the previous default back, and none
+ * the defaults hold the same lock and put the previous ones back, and none
  * edits the starter.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
@@ -18,6 +18,7 @@ import { expect, type Page } from "@playwright/test";
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { readSiteParts } from "./support/site-parts";
 import { test } from "./support/test";
 
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
@@ -29,13 +30,10 @@ const TITLE = `Starter check ${STAMP}`;
 const SLUG = `starter-check-${STAMP}`;
 
 interface Choices {
-  items: {
-    id: string;
-    title: string;
-    regions: { area: string; componentId: string }[];
-  }[];
+  items: unknown[];
   meta: {
     defaultLayout: string | null;
+    siteParts?: { defaultHeader: string | null; defaultFooter: string | null };
     regionComponents: Record<string, { untouchedStarter?: string }>;
   };
 }
@@ -48,7 +46,7 @@ async function choices(page: Page): Promise<Choices> {
   return (await answer.json()) as Choices;
 }
 
-/** A published page naming no set, so it is drawn inside the default. */
+/** A published page naming no header or footer, so it draws the site's. */
 async function seedPage(page: Page): Promise<string> {
   if (pageId !== undefined) return pageId;
   await gotoAdmin(page, "/");
@@ -79,23 +77,23 @@ async function seedPage(page: Page): Promise<string> {
   return pageId;
 }
 
-test("the site default on a fresh site is Main, holding the untouched starter", async ({
+test("the site default header and footer on a fresh site are the untouched starter header and starter footer", async ({
   page,
 }) => {
   await seedPage(page);
+  const parts = await readSiteParts(page.request);
+  expect(parts.header?.kind, "the site's default header").toBe("component");
+  expect(parts.footer?.kind, "the site's default footer").toBe("component");
+  const header = parts.header?.kind === "component" ? parts.header.id : "";
+  const footer = parts.footer?.kind === "component" ? parts.footer.id : "";
   const { items, meta } = await choices(page);
-  const main = items.find(item => item.id === meta.defaultLayout);
-  expect(main?.title).toBe("Main");
-  const byArea = Object.fromEntries(
-    (main?.regions ?? []).map(r => [r.area, r.componentId])
-  );
-  expect(Object.keys(byArea).sort()).toEqual(["footer", "header"]);
-  expect(meta.regionComponents[byArea.header ?? ""]?.untouchedStarter).toBe(
-    "header"
-  );
-  expect(meta.regionComponents[byArea.footer ?? ""]?.untouchedStarter).toBe(
-    "footer"
-  );
+  // No header & footer set is listed or the default: the site's own parts are.
+  expect(items).toEqual([]);
+  expect(meta.defaultLayout).toBeNull();
+  expect(meta.siteParts?.defaultHeader).toBe(header);
+  expect(meta.siteParts?.defaultFooter).toBe(footer);
+  expect(meta.regionComponents[header]?.untouchedStarter).toBe("header");
+  expect(meta.regionComponents[footer]?.untouchedStarter).toBe("footer");
 });
 
 test("tags the starter on the canvas, in the builder only", async ({

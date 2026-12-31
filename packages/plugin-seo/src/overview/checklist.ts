@@ -29,6 +29,7 @@
  */
 import {
   NextlyError,
+  pluginSetupProgress,
   respondAction,
   respondDoc,
   type PluginContext,
@@ -58,6 +59,7 @@ import type { BrandFacts } from "../settings/rules";
 
 import {
   CHECKLIST_ROUTE_PATH,
+  SETUP_PROGRESS_ROUTE_PATH,
   type ChecklistBody,
   type ChecklistItemState,
 } from "./contract";
@@ -250,7 +252,11 @@ async function visibilityOf(req: Request): Promise<boolean> {
 
 /**
  * The checklist's routes: one reads it, one hides or shows it for everyone
- * who opens the Overview. Both are site-wide SEO's, as the Overview is.
+ * who opens the Overview, and one reports how far along it is, which the
+ * Plugins screen reads for "Finish setup". All are site-wide SEO's, as the
+ * Overview is. The progress counts the same items the Overview lists, read
+ * the same way, and is reported whether or not someone hid the checklist:
+ * hiding it hides the list, it does not finish the setup.
  */
 export function checklistRoutes(setup: ChecklistSetup): PluginRoute[] {
   const routes: PluginRoute[] = [
@@ -260,6 +266,16 @@ export function checklistRoutes(setup: ChecklistSetup): PluginRoute[] {
       noStore: true,
       requiredPermission: MANAGE_SEO_PERMISSION,
       handler: async (_req, ctx) => respondDoc(await readChecklist(ctx, setup)),
+    },
+    {
+      method: "GET",
+      path: SETUP_PROGRESS_ROUTE_PATH,
+      noStore: true,
+      requiredPermission: MANAGE_SEO_PERMISSION,
+      handler: async (_req, ctx) =>
+        respondDoc(
+          pluginSetupProgress((await readChecklist(ctx, setup)).items)
+        ),
     },
     {
       method: "POST",

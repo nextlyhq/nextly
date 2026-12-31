@@ -38,8 +38,8 @@ export function isLifecycleStatus(
 /**
  * Why a write's `status` is refused, or null where it is not: where a workflow governs the
  * collection or Single (`governed`), a status the lifecycle does not hold is refused, since a value
- * the workflow cannot place would otherwise be stored past it. Elsewhere any value is stored as
- * before, and only `"published"` is ever served as published ({@link resolvePublishTransition}).
+ * the workflow cannot place would otherwise be stored past it. Elsewhere {@link statusWordRefusal}
+ * answers, and only `"published"` is ever served as published.
  * A write that names no status is never refused here.
  */
 export function unknownStatusRefusal(
@@ -56,6 +56,66 @@ export function unknownStatusRefusal(
         path: "status",
         code: "UNKNOWN_STATUS",
         message: `A workflow decides when this is published, so its status is "draft" or "published"; ${JSON.stringify(data.status) ?? "that"} is neither.`,
+      },
+    ],
+  });
+}
+
+/** Letters written with a stroke or without a dot, which NFKD leaves as they are. */
+const PLAIN_LETTERS: Readonly<Record<string, string>> = {
+  ł: "l",
+  đ: "d",
+  ð: "d",
+  ħ: "h",
+  ı: "i",
+};
+
+/**
+ * The letters a status comes to: trimmed, in its compatibility form (NFKD),
+ * without marks, characters that show nothing and control characters, in lower
+ * case, each of {@link PLAIN_LETTERS} as its plain letter.
+ */
+function plainLettersOf(status: string): string {
+  return status
+    .normalize("NFKD")
+    .replace(/[\p{M}\p{Cc}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[łđðħı]/g, letter => PLAIN_LETTERS[letter]);
+}
+
+/**
+ * Why a write's `status` is refused on a collection or Single with the
+ * Draft/Published lifecycle (`lifecycle`), or null where it is not. The status
+ * that publishes is the word `"published"`, written so: a text that comes to
+ * the same letters is refused, and so is a list or an object, which is no
+ * word. Any other value goes on as it was sent.
+ *
+ * `stored` is the status the row written holds: that word is taken when it is
+ * sent back unchanged. A write that names no status is never refused here.
+ */
+export function statusWordRefusal(
+  data: Readonly<Record<string, unknown>>,
+  lifecycle: boolean,
+  stored?: unknown
+): NextlyError | null {
+  const { status } = data;
+  if (!lifecycle || status === "published") return null;
+  if (typeof status === "string") {
+    if (status === stored || plainLettersOf(status) !== "published")
+      return null;
+  } else if (typeof status !== "object" || status === null) {
+    return null;
+  }
+  return NextlyError.validation({
+    errors: [
+      {
+        path: "status",
+        code: "UNKNOWN_STATUS",
+        message:
+          typeof status === "string"
+            ? `The status that publishes is written "published", and this one is ${JSON.stringify(status)}.`
+            : 'A status is a word, such as "draft" or "published", and not a list or an object.',
       },
     ],
   });

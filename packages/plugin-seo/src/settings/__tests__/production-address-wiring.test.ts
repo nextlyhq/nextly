@@ -16,6 +16,7 @@ vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
 }));
 
 import { seoPlugin } from "../../plugin";
+import { siteView } from "../../__tests__/site-view";
 
 /** The plugin's robots.txt route, as `options` declare it. */
 function robotsRoute(options: Parameters<typeof seoPlugin>[0]) {
@@ -60,6 +61,8 @@ const ctx = {
       }),
     },
   },
+  // A production site whose deploy names no address: the saved one is read.
+  site: siteView(),
 } as unknown as PluginContext;
 
 describe("the saved production address", () => {

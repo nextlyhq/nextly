@@ -1,0 +1,26 @@
+---
+title: SITE_RUN_CONFIRMATION_REQUIRED
+description: "A change on a live site, run on your own sign-in, asks before it is sent, and no terminal could ask it (output that isn't a terminal, CI, or --non-interactive) and --yes was not given, so nothing was sent to run."
+---
+
+## Cause
+
+A change on a live site, run on your own sign-in, asks before it is sent, and no terminal could ask it (output that isn't a terminal, CI, or --non-interactive) and --yes was not given, so nothing was sent to run.
+
+When you run a command on a saved site (`--site <name>`) with your own sign-in, a run that changes what others see asks first: `Run this on <host>? [y/N]`, or, for a run that removes content or media, the site's saved name typed exactly. It is never sent unasked. Where nobody can be asked here (standard output isn't a terminal, `CI` is set, or `--non-interactive` was given) and `--yes` was not given, the run ends with exit 2 before anything is sent to run.
+
+A run with no terminal on standard input, or one a coding agent makes, goes out on an agent pass instead, and the site's own rules decide it: it never ends with this code.
+
+## Fix
+
+- Run the command again from your own terminal and answer the question.
+- To answer the y/N question without being asked, give `--yes`. It never answers the typed name: a run that removes content or media on a live site needs you at the terminal.
+
+## Example
+
+```text
+✗ `nextly media delete` was not run on example.com: it asks before it is sent, and nobody could be asked here. Nothing was sent to run.
+  Why:  A change on a live site, run on your own sign-in, goes ahead only once you confirm it. No terminal is attached to ask (or `--non-interactive` was given, or `CI` is set), and `--yes` was not given.
+  Next: Run it again from your own terminal and type live when asked: --yes never answers a run that removes content or media.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-confirmation-required  (SITE_RUN_CONFIRMATION_REQUIRED)
+```

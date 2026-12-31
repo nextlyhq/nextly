@@ -11,8 +11,9 @@
  *
  * - MySQL: the entity's named locks and its registry row `FOR UPDATE` on a connection kept for the
  *   scope (`holdEntityOnSession`); the save's own statements run on other connections.
- * - PostgreSQL: the entity's advisory lock, exclusive, on a connection kept for the scope
- *   (`holdEntityOnPostgresSession`).
+ * - PostgreSQL: the entity's advisory lock, exclusive, in a transaction kept open on a connection
+ *   kept for the scope (`holdEntityOnPostgresSession`), so a transaction-mode pooler keeps the
+ *   lock, each ask whether it is kept and its end on one server connection.
  * - SQLite: the entity's lock in this process (`holdEntityInProcess`).
  *
  * @module domains/schema/builder-save/save-hold

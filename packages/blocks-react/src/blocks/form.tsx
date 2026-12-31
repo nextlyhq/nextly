@@ -7,7 +7,9 @@
  * and otherwise to the simple form's "Send to" address, server to server.
  * The visitor comes back to the same cacheable page with the outcome in the
  * address's fragment, and a CSS `:target` rule shows the answer
- * (`form-draw.tsx`). The block itself ships no script.
+ * (`form-draw.tsx`). None of that needs a script; the block's small client
+ * part only answers a send in place and sends the form's event once a send
+ * is accepted (`nextly:form-sent`, `form-sent.ts`).
  *
  * **Two modes, one drawing.** With a provider's form picked (`form`), the
  * block draws the provider's description of it; with none, its own fields.
@@ -30,7 +32,7 @@ import type { ReactElement } from "react";
 
 // The package's own client entry, by its published name, so the bundle keeps
 // it a module of its own whose `"use client"` a host's bundler honors.
-import { SendingForm } from "@nextlyhq/blocks-react/form-state";
+import { FormSentSignal, SendingForm } from "@nextlyhq/blocks-react/form-state";
 
 import type {
   BlockRenderArgs,
@@ -39,6 +41,7 @@ import type {
   FormReference,
   PageContext,
 } from "../context";
+import type { FormSentDetail } from "../form-sent";
 
 import { INTERACTIVE } from "./categories";
 import {
@@ -63,9 +66,17 @@ import {
   FORM_FIELD_TYPES,
   formFieldDrawings,
   receiverKeepsName,
+  withSentNames,
   type FormFieldSpec,
 } from "./form-fields";
-import { FORM_BASE_STYLES, FORM_PARTS } from "./form-parts";
+import {
+  FORM_BASE_STYLES,
+  FORM_PARTS,
+  FORM_SENDING_CSS,
+  FORM_SENDING_STYLE_KEY,
+  FORM_WORDS_CSS,
+  FORM_WORDS_STYLE_KEY,
+} from "./form-parts";
 import {
   fetchableUrl,
   LINK_PROPS,
@@ -221,6 +232,26 @@ interface FormSpec {
   readonly pictures?: ChoicePictures;
   /** The words the block writes itself; English where absent. */
   readonly words?: FormWordsDrawn;
+  /** The provider's form it is drawn from; none for the block's own fields. */
+  readonly form?: FormReference;
+}
+
+/**
+ * What the form's event says once a send is accepted: the block, the list
+ * entry's copy, and the picked form. Never an answer.
+ */
+function sentDetail(
+  spec: FormSpec,
+  nodeId: string,
+  item: string | undefined
+): FormSentDetail {
+  return {
+    block: nodeId,
+    ...(item === undefined ? {} : { item }),
+    ...(spec.form === undefined
+      ? {}
+      : { form: { provider: spec.form.provider, ref: spec.form.ref } }),
+  };
 }
 
 /**
@@ -315,6 +346,7 @@ function drawForm(
     ctx.itemPosition === undefined ? node.id : `${node.id}-${ctx.itemPosition}`;
   const blockWords = spec.words ?? FORM_WORDS;
   const onPage = pageSend(ctx, spec);
+  const sent = sentDetail(spec, node.id, ctx.itemPosition);
   const fields = drawFieldRows(spec.fields, {
     stem,
     partClass,
@@ -336,6 +368,14 @@ function drawForm(
       {/* Hoisted and deduped by React: one copy per page. */}
       <style href={FORM_RESULT_STYLE_KEY} precedence="default">
         {FORM_RESULT_CSS}
+      </style>
+      {/* One long word wraps in a label, the button or the message. */}
+      <style href={FORM_WORDS_STYLE_KEY} precedence="default">
+        {FORM_WORDS_CSS}
+      </style>
+      {/* The button says that the form is being sent. */}
+      <style href={FORM_SENDING_STYLE_KEY} precedence="default">
+        {FORM_SENDING_CSS}
       </style>
       {fields.rows ? (
         <style href={FORM_ROW_STYLE_KEY} precedence="default">
@@ -374,6 +414,11 @@ function drawForm(
     return (
       <form {...formMarks} {...attributes}>
         {inside}
+        {/* Only where the form has somewhere to post, and never on the
+            editor's canvas, which draws the form but sends nothing. */}
+        {ctx.forms === undefined || ctx.canvas === true ? null : (
+          <FormSentSignal stem={stem} sent={sent} />
+        )}
       </form>
     );
   }
@@ -385,6 +430,7 @@ function drawForm(
       page={onPage.page}
       stem={stem}
       attributes={formMarks}
+      {...(ctx.canvas === true ? {} : { sent })}
       summary={{
         className: partClass("message"),
         heading: blockWords.invalid,
@@ -502,6 +548,7 @@ async function renderPicked(
       submitText: words(drawing.submitText, "Send"),
       sentMessage: providerSentMessage(props, drawing, drawnWords.sent),
       words: drawnWords,
+      form: picked,
       multipart: drawing.encoding === "multipart",
       ...(drawing.script === undefined ? {} : { script: drawing.script }),
       pictures: await readChoicePictures(drawing.fields, args),
@@ -587,6 +634,19 @@ function fromVersion1(props: Record<string, unknown>): Record<string, unknown> {
 const VERSION_1_DROPS = { 1: ["method"] } as const;
 
 /**
+ * Version 2 to 3: each field's sent name is written into it, as the name it
+ * is sent under now (`withSentNames`). Until then a field with no name of
+ * its own was sent under one made from its label, which changed when the
+ * label was renamed or translated, and two fields of one label swapped names
+ * when moved. Written once here, every reader (the page, the editor, the
+ * receiver) reads the same names, and submissions keep their keys.
+ */
+function fromVersion2(props: Record<string, unknown>): Record<string, unknown> {
+  const fields = withSentNames(props.fields);
+  return fields === props.fields ? props : { ...props, fields };
+}
+
+/**
  * A version 1 field with the name it was sent under written down: one with
  * none was sent as `field-<n>`, and a receiving address may expect exactly
  * that, where a field added now is named from its label.
@@ -621,8 +681,8 @@ const FIELD_TYPE_LABELS: Readonly<Record<string, string>> = {
 // published types is typed the same as one compiled here. See `./index.ts`.
 export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
   name: "core/form",
-  version: 2,
-  migrate: { 1: fromVersion1 },
+  version: 3,
+  migrate: { 1: fromVersion1, 2: fromVersion2 },
   drops: VERSION_1_DROPS,
   // What an author reads, in the Add panel and the block card: one plain line.
   description:
@@ -642,7 +702,8 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
       type: "array",
       of: "object",
       item: {
-        label: { label: "Label", type: "text" },
+        // Room for a question or a consent sentence, in any language.
+        label: { label: "Label", type: "text", maxLength: 500 },
         type: {
           label: "Field type",
           type: "select",
@@ -650,7 +711,13 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
           optionLabels: FIELD_TYPE_LABELS,
         },
         required: { label: "Required", type: "checkbox" },
-        options: { label: "Options", type: "array", of: "text" },
+        // Each option's words, held to a field label's room.
+        options: {
+          label: "Options",
+          type: "array",
+          of: "text",
+          maxLength: 500,
+        },
         name: { label: "Name sent with the form", type: "text" },
       },
     },
@@ -672,6 +739,8 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
       section: "After sending",
       role: "content",
       type: "text",
+      // A few sentences of thanks and what happens next, in any language.
+      maxLength: 1000,
     },
     href: { ...LINK_PROPS.href, label: "Page", section: "After sending" },
     entryCollection: {
@@ -680,25 +749,34 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
     },
     entryId: { ...LINK_PROPS.entryId, section: "After sending" },
     action: { label: "Send to", type: "url" },
-    submitText: { label: "Button text", role: "content", type: "text" },
+    // A button's words: room for any language, with advice past one line.
+    submitText: {
+      label: "Button text",
+      role: "content",
+      type: "text",
+      maxLength: 200,
+      actionLabel: true,
+    },
   },
   // What a new Form starts with: the three fields almost every contact form
   // asks, and a button that says what it does.
+  // Each with its sent name written, as a field added in the editor is, so
+  // renaming a label never changes the key its answers arrive under.
   defaultProps: {
     submitText: "Send",
     fields: [
-      { label: "Name", type: "text", required: true },
-      { label: "Email", type: "email", required: true },
-      { label: "Message", type: "textarea" },
+      { label: "Name", name: "name", type: "text", required: true },
+      { label: "Email", name: "email", type: "email", required: true },
+      { label: "Message", name: "message", type: "textarea" },
     ],
   },
   example: {
     props: {
       submitText: "Send",
       fields: [
-        { label: "Name", type: "text", required: true },
-        { label: "Email", type: "email", required: true },
-        { label: "Message", type: "textarea" },
+        { label: "Name", name: "name", type: "text", required: true },
+        { label: "Email", name: "email", type: "email", required: true },
+        { label: "Message", name: "message", type: "textarea" },
       ],
     },
   },
@@ -719,11 +797,12 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
   },
   // Its fields and its button are interactive, and it is a form.
   contentModel: () => ({ is: ["flow", "form", "interactive"] }),
-  // A small client part, where the page takes the form's post itself
-  // (`SendingForm`): every form still works with no script.
+  // A small client part: the page taking the form's post itself
+  // (`SendingForm`), and the event an accepted send sends
+  // (`FormSentSignal`). Every form still works with no script.
   island: {
     reason:
-      "Sends without leaving the page, and draws a refused send's answers and reasons in place. Works without JavaScript too.",
+      "Sends without leaving the page, draws a refused send's answers and reasons in place, and tells the page's analytics once a send is accepted. Works without JavaScript too.",
   },
   render: renderForm,
 });

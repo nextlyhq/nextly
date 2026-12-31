@@ -35,6 +35,7 @@ import type {
   RecordedEntitySettings,
 } from "./entity-settings";
 import type { RenameDecision } from "./prompt-renames";
+import { pairsSharingAField } from "./rename-pairing";
 
 /** Where each kind's declarations sit in a snapshot's settings record. */
 const RECORD_KEYS: Record<I18nTransitionKind, keyof EntitySettingsRecord> = {
@@ -59,6 +60,11 @@ export interface FieldGroupRenamePlan {
   up: string[];
   /** Their reverse, for the DOWN. */
   down: string[];
+  /**
+   * Each accepted rename as the values the UP moves: the parent's table, the field's old name, and
+   * where its rows go.
+   */
+  valueMoves: { table: string; column: string; reason: string }[];
   /** The parent tables whose fields were renamed, which the migration changes. */
   parentTables: Set<string>;
   /** How many renames were accepted. */
@@ -105,6 +111,7 @@ export async function planFieldGroupRenames(args: {
   const plan: FieldGroupRenamePlan = {
     up: [],
     down: [],
+    valueMoves: [],
     parentTables: new Set(),
     accepted: 0,
   };
@@ -158,6 +165,11 @@ export async function planFieldGroupRenames(args: {
           groupTables,
         })
       );
+      plan.valueMoves.push({
+        table: entity.tableName,
+        column: rename.fromColumn,
+        reason: `renamed to ${rename.toColumn}; its rows in ${groupTables.join(", ")} move to the new name`,
+      });
       plan.parentTables.add(entity.tableName);
       plan.accepted += 1;
     }
@@ -175,9 +187,7 @@ function refuseOneFieldTwoNames(
   slug: string,
   accepted: readonly RenameCandidate[]
 ): void {
-  const seen = (side: (c: RenameCandidate) => string) =>
-    accepted.some((c, i) => accepted.findIndex(o => side(o) === side(c)) !== i);
-  if (!seen(c => c.fromColumn) && !seen(c => c.toColumn)) return;
+  if (pairsSharingAField(accepted).length === 0) return;
   const pairs = accepted.map(c => `"${c.fromColumn}" → "${c.toColumn}"`);
   const message =
     `The renames accepted for "${slug}" give a field group more than one name ` +

@@ -39,6 +39,7 @@ import { variableValueText } from "../../styles/style-variables";
 import { useChoiceLine } from "../choice-line";
 import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
+import { FieldRow } from "../field-row";
 import { arrowTo } from "../segment-choices";
 
 /** The site token that holds the site's content width. */
@@ -244,10 +245,7 @@ function OwnWidthField({
   };
   const pick = (identity: string) => onWidth({ $token: identity });
   return (
-    <div className="nx-inspector__field nx-content-width__own">
-      <label className="nx-inspector__field-name" htmlFor={id}>
-        Width
-      </label>
+    <FieldRow className="nx-content-width__own" label="Width" htmlFor={id}>
       {isTokenRef(width) ? (
         <VariableChip
           leaf={WIDTH_LEAF}
@@ -301,7 +299,7 @@ function OwnWidthField({
           Use a width such as 1400px or 90%.
         </p>
       ) : null}
-    </div>
+    </FieldRow>
   );
 }
 
@@ -365,17 +363,14 @@ export function ContentWidthControl({
       data-control="content-width"
       disabled={isHeld}
     >
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          {SIZE_WORDS.contentWidth}
-        </span>
+      <FieldRow label={SIZE_WORDS.contentWidth} labelId={labelId}>
         <WidthChoices
           contained={contained}
           labelId={labelId}
           held={isHeld}
           onContained={choose}
         />
-      </div>
+      </FieldRow>
       <p className="nx-content-width__line" aria-live="polite">
         {!contained ? (
           fullWidthLine

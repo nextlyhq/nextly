@@ -1,6 +1,6 @@
-SHA-256 of the file: ac3d3a07d07a41c830abbcad740f118ed5c27bb3aa6e1e03375ea1c30817fae3
+SHA-256 of the file: 654eb21d7d2a8c29b832bc58921f9168d8433907ff59f0daf7ae8e822dcd9f03
 
-== manifest.json (1827 bytes)
+== manifest.json (1782 bytes)
 {
   "format": "nextly-archive",
   "formatVersion": 1,
@@ -19,9 +19,7 @@ SHA-256 of the file: ac3d3a07d07a41c830abbcad740f118ed5c27bb3aa6e1e03375ea1c3081
     "name": "Sara"
   },
   "source": {
-    "database": "sqlite",
-    "siteId": "site-1",
-    "environment": "production"
+    "database": "sqlite"
   },
   "schemaHash": "4c9d89598e27f679c8dcd0f225eb5253761354c12a0ba5a353804930664983ba",
   "languages": {

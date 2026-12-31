@@ -29,6 +29,8 @@ vi.mock("../../services/dispatcher", async () => {
 // The services read as registered, so the getter's boot does no work, and the
 // gates it waits on resolve at once.
 vi.mock("../../di/register", () => ({
+  // Nothing is held for a development apply here, so nothing waits to run.
+  readyPluginsAfterBootApply: vi.fn(async () => {}),
   registerServices: vi.fn(),
   shutdownServices: vi.fn(),
 }));

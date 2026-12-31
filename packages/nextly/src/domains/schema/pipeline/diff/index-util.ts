@@ -1,3 +1,4 @@
+import { defaultLocalizedForType } from "../../../i18n/classify-fields";
 import {
   fieldProducesColumn,
   toSnakeCase,
@@ -94,6 +95,49 @@ const SYSTEM_INDEX_NAMES: ReadonlySet<string> = new Set([
   "updatedAt",
 ]);
 
+/**
+ * Why an index cannot name a field kept per language, and what to do.
+ *
+ * The fix is the same for every field: `localized: false`, which keeps its
+ * column on the entity's table. For a field that says `localized: true` that
+ * means changing the flag, not removing it, since a text-like field left
+ * unmarked is per language again by default. An unmarked field is text-like
+ * and per language by default, on every site and in a collection that is not
+ * translated too, which surprises an author who translates nothing: the
+ * message says so. Only a field of bounded width can be part of an index on
+ * the entity's table, so for a text-like field the unbounded types are named
+ * as ones no index can use even there.
+ */
+function perLanguageIndexRefusal(field: {
+  name: string;
+  type?: unknown;
+  localized?: unknown;
+}): string {
+  const name = field.name;
+  const textLike =
+    typeof field.type === "string" && defaultLocalizedForType(field.type);
+  const parts =
+    field.localized === true
+      ? [
+          `Index names "${name}", which says localized: true, so its column is in the companion "_locales" table, not this one.`,
+          `If "${name}" is a key that is never translated, change localized: true to localized: false on "${name}": its column then stays on this table.`,
+        ]
+      : [
+          `Index names "${name}", a field kept per language, so its column is in the companion "_locales" table, not this one.`,
+          "Every site keeps its text fields (text, textarea, rich text, email, code) per language, a collection that is not translated included.",
+          `If "${name}" is a key that is never translated, add localized: false to "${name}": its column then stays on this table.`,
+        ];
+  parts.push(
+    `If "${name}" already holds values, none are lost: the next migration moves the default language's to this table and keeps every other language's in the archive; migrate:create says what it needs first.`
+  );
+  if (textLike) {
+    parts.push(
+      "A text or email field there can be part of an index; a textarea, rich text or code field has no bounded width, so no index can name it."
+    );
+  }
+  return parts.join(" ");
+}
+
 /** What one name in a declared index's `fields` resolves to. */
 export type DeclaredIndexTarget<F> =
   | { kind: "field"; field: F }
@@ -114,7 +158,12 @@ export type DeclaredIndexTarget<F> =
  * children together in one JSON column, so a child has no column of its own.
  */
 export function resolveDeclaredIndexName<
-  F extends { name: string; type?: unknown; options?: unknown },
+  F extends {
+    name: string;
+    type?: unknown;
+    options?: unknown;
+    localized?: unknown;
+  },
 >(
   fieldName: string,
   fields: readonly F[],
@@ -122,20 +171,22 @@ export function resolveDeclaredIndexName<
 ): DeclaredIndexTarget<F> {
   const field = fields.find(f => f.name === fieldName);
   if (field !== undefined) {
-    // A localized field's column lives in the migration-owned `_locales`
-    // table, so an index on it here would name a column this table lacks.
-    // Every text field is kept per language by default, so a key that is
-    // never translated is named with the fix: keeping it on this table.
-    if (localizedNames.has(fieldName)) {
-      return {
-        kind: "refused",
-        message: `Index names the localized field "${fieldName}", whose column lives in the companion "_locales" table. Mark "${fieldName}" localized: false if it is a key that is never translated, which keeps its column on this table.`,
-      };
-    }
+    // A field with no column on any table (a many-to-many, a virtual field)
+    // is named as such first: it has no column in `_locales` either, so the
+    // per-language reason and its fix below would both be wrong for it.
     if (!fieldProducesColumn(field)) {
       return {
         kind: "refused",
         message: `Index names the field "${fieldName}", which materialises no column on this table.`,
+      };
+    }
+    // A field kept per language has its column in the migration-owned
+    // `_locales` table, so an index on it here would name a column this table
+    // lacks.
+    if (localizedNames.has(fieldName)) {
+      return {
+        kind: "refused",
+        message: perLanguageIndexRefusal(field),
       };
     }
     return { kind: "field", field };

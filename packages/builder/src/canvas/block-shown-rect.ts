@@ -39,3 +39,26 @@ export function sameRect(a: Rect | null, b: Rect | null): boolean {
     a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
   );
 }
+
+/**
+ * Less than this apart, in CSS pixels, two places draw a plate the same: a
+ * zoomed canvas rounds a box's edges a fraction of a pixel differently from
+ * one read to the next.
+ */
+const SAME_PLACE_WITHIN = 0.5;
+
+/**
+ * Two rectangles that draw a plate at the same place and size, each edge less
+ * than half a pixel from the other's, or both not laid out. A measure that
+ * keeps the place it has when the new one is this close stops at the first
+ * read rather than following sub-pixel noise.
+ */
+export function closeRect(a: Rect | null, b: Rect | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    Math.abs(a.x - b.x) < SAME_PLACE_WITHIN &&
+    Math.abs(a.y - b.y) < SAME_PLACE_WITHIN &&
+    Math.abs(a.width - b.width) < SAME_PLACE_WITHIN &&
+    Math.abs(a.height - b.height) < SAME_PLACE_WITHIN
+  );
+}

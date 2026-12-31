@@ -88,13 +88,14 @@ These records keep the request's IP address and browser, which only owners see.
 | A queued email retried or cancelled | Which was done |
 | Log retention changed | Each window before and after (see [Retention](/docs/audit-log#retention)) |
 | Activity log exported | The format and the filters (see [Exporting the log](/docs/audit-log/export)) |
-| A collection, Single or component saved or deleted in the Schema Builder, or through the REST API or the Direct API | The collection, Single or component, and the fields added, removed and changed, by name; or which of the type's own settings changed. Only owners read it |
+| A collection, Single or component saved or deleted in the Schema Builder, or through the REST API | The collection, Single or component, and the fields added, removed and changed, by name; or which of the type's own settings changed. Only owners read it |
 | A system run: a database upgrade, a schema sync, a seed or a plugin's start-up | What ran, how it ended and what it changed, counted (see [System runs](#system-runs)) |
 | System writes | The site's own write outside any run, once per place per start (see [System runs](#system-runs)) |
 | A background job's run | What ran, how it ended, its attempts and what they changed, counted (see [System runs](#system-runs)) |
 | A background job retried or cancelled by a person | The job by its id and type, which was done (retried, cancelled, or asked to stop after the attempt running it), and how many attempts it had made. Never its input or its error |
 | A scheduled release's run | Which release, how it ended and what its passes changed, counted (see [System runs](#system-runs)) |
 | An operation's run | Which operation, its plan, how it ended and its level (see [Operation runs](#operation-runs)) |
+| A change an agent asked a site's MCP endpoint for | Which tool, the names of its inputs, the document and how it ended (see [Agents' tool calls](#agents-tool-calls)) |
 
 ## System runs
 
@@ -213,7 +214,10 @@ recorded when that attempt ends.
 
 Each run of one of Nextly's operations that could change something is recorded once, whichever door
 it came through: the person's own machine, the site's command door, an AI app or a deploy. Refused
-runs are recorded too. A dry run, and an operation that only reads, are not.
+runs are recorded too, except that an agent that keeps running into
+[the limit on what it may change](/docs/cli/errors/agent-change-limit-reached) gets one record in 10
+minutes, not one for each try. A dry run is not recorded. An operation that only reads is recorded
+when it came through the site's command door, and not when it ran on the person's own machine.
 
 | Fact | What it says |
 |---|---|
@@ -243,8 +247,45 @@ When an agent acts for a person, its change is recorded like any other, as the p
 record names the agent, the door it came through, its session and the approval behind the call
 (see [Agents, doors and approvals](/docs/audit-log#agents-doors-and-approvals)).
 
-What agents read is not recorded yet. The Type **Agents and AI access** is where those records
-will be filed, kept 30 days.
+When someone revokes a command-line sign-in or an agent's pass, the record names who revoked it,
+whose it was, how many ended and of which kinds, and the ID of each one. A sign-in ends together
+with the passes made from it. An API key made for an agent is recorded with the other API keys, as
+a security record.
+
+Each read an agent makes through the site's command door is recorded as well: which operation it ran,
+and how it ended, never what it read. Those records are filed under the Type **Agents and AI
+access** and kept 30 days (see [Retention](/docs/audit-log#retention)).
+
+### Agents' tool calls
+
+What an agent calls at the site's [MCP endpoint](/docs/plugins/mcp) is recorded, reads as well as
+changes, and refused calls as well as done ones. A record names the person the agent acts for, or
+the API key it uses, and the AI app where one is connected.
+
+| Fact | What it says |
+|---|---|
+| Tool | The tool's name. Left out when there is no such tool |
+| Inputs | The names of the inputs the call sent, never what they held. Only names the tool has: any other input is counted, not named |
+| Document | The collection or Single the call named, and the entry, where the site has them and the person reading the record may read them too |
+| Outcome | `done`, `refused` (nothing was done), `failed`, or `unknown`: a change that was ended without its answer, so it may have finished |
+| Reason | For a call that wasn't done, the code it was answered with, never a message |
+| Request ID | The ID the agent was given, in its answer's `x-request-id` header and in a refusal |
+| Took | How long the call took |
+| Address | For a connected AI app, the checked host name of who publishes it |
+| Calls | How many calls of one request the record stands for: those of one tool that were refused together. Left out for a single call |
+| Further refused | How many more calls were refused in a minute than have a record of their own |
+
+A call that was done, failed or may have finished is recorded on its own, however many there are. Of
+the calls that were refused, up to 30 a minute are recorded one by one for each AI app's connection,
+API key or signed-in person. A request that is refused whole, because a limit was reached, is
+recorded once a minute for each tool it called. The others are counted, and one record a minute says
+how many they were, with the request ID of the last.
+
+A record of a read is kept 30 days, and one of a change as long as any change. The records are shown
+to people holding **Read settings**. One about an entry names it to those who may read that entry,
+only its collection to those who may read that, and neither to anyone else. The Team activity card
+leaves them out. The record is made beside the call and never fails it, so it says what an agent
+asked for, not everything that happened: what a change did has a record of its own.
 
 ## Plugins
 
@@ -287,8 +328,8 @@ The log leaves out:
 - **Runs that changed nothing**, such as a database upgrade with nothing to apply (see
   [System runs](#system-runs)).
 - **A plugin added to or removed from your configuration**, not recorded yet.
-- **What anyone reads.** Opening an entry, a list or a setting writes nothing, and neither does
-  reading the log.
+- **What a person reads.** Opening an entry, a list or a setting writes nothing, and neither does
+  reading the log. What an agent reads is recorded (see [Agents](#agents)).
 - **Values.** A record keeps the names of the fields a change touched, never what they held, and
   never content, a password, a token or a key. The exception is the short list in
   [Before and after](#before-and-after). An entry's or a Single's

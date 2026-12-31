@@ -27,6 +27,8 @@ export type {
   DataFromSingleSlug,
   InProcessRow,
   RowFromCollectionSlug,
+  CollectionReadRow,
+  StatusOption,
   RowFromSingleSlug,
   UserContext,
   RequestContext,
@@ -128,9 +130,6 @@ export type {
   FieldGroupDefinition,
   FindFieldGroupsArgs,
   FindFieldGroupBySlugArgs,
-  CreateFieldGroupArgs,
-  UpdateFieldGroupArgs,
-  DeleteFieldGroupArgs,
 } from "./field-groups";
 
 export type {

@@ -42,6 +42,29 @@ function editorAt(start: string) {
 }
 
 describe("steps joined since a mark", () => {
+  it("leave no step at all when they end where the mark began: an undo of it would change nothing", () => {
+    const { result } = editorAt("64");
+    act(() => {
+      result.current.apply(write("40"));
+    });
+    const mark = result.current.steps.mark();
+    for (const value of ["72", "40"]) {
+      act(() => {
+        result.current.apply(write(value));
+      });
+    }
+    act(() => {
+      result.current.steps.joinSince(mark);
+    });
+    expect(label(result.current.document)).toBe("40");
+    // Only the edit from before the mark is left, so the next undo is it.
+    expect(result.current.undoDepth).toBe(1);
+    act(() => {
+      void result.current.undo();
+    });
+    expect(label(result.current.document)).toBe("64");
+  });
+
   it("become one step: one undo goes back to the mark, one redo forward", () => {
     const { result } = editorAt("64");
     act(() => {

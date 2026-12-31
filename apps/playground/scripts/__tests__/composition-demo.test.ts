@@ -6,7 +6,7 @@
  * `pnpm dev:app` rather than a test. This holds each one to the engine's
  * strict validation, and holds the welcome page to what it exists to show: a
  * pattern's copy, placements that set only what the card exposes, and a
- * Layout header that is locked.
+ * header of its own that is locked.
  */
 import { describe, expect, it } from "vitest";
 
@@ -295,17 +295,12 @@ describe("seeding the welcome page", () => {
   it("uses the row another seed run made when its own insert is refused as a duplicate", async () => {
     const { store, rows } = memoryStore(
       {},
-      new Set(["components/demo-site-header", "pages/welcome"])
+      new Set(["components/demo-site-header"])
     );
-    expect(await seedCompositionDemo(store, noImage)).toEqual({ created: 0 });
+    expect(await seedCompositionDemo(store, noImage)).toEqual({ created: 1 });
 
-    const layout = rows.get("layouts/demo-site") as {
-      areas: { area: string; component: string }[];
-    };
-    expect(layout.areas).toContainEqual({
-      area: "header",
-      component: "winner-components/demo-site-header",
-    });
+    const page = rows.get("pages/welcome") as { header: string };
+    expect(page.header).toBe("winner-components/demo-site-header");
   });
 
   it("leaves an existing welcome page and its parts alone", async () => {

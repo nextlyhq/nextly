@@ -174,13 +174,13 @@ export async function issueSetupTokenAtBoot(input: {
         logger.warn?.(
           `${SETUP_TOKEN_LOG_PREFIX}: ${SETUP_TOKEN_ENV} is set but too weak, so setup stays closed. ` +
             `It needs at least ${OPERATOR_TOKEN_MIN_LENGTH} characters, ${OPERATOR_TOKEN_MIN_DISTINCT} of them distinct; ` +
-            "run `nextly setup-token --generate` for a suitable value."
+            "run `nextly setup token --generate --reveal` for a suitable value."
         );
         return;
       case "already-issued":
         logger.info?.(
           `${SETUP_TOKEN_LOG_PREFIX}: already issued for this install. Find the line that starts with ` +
-            `"${SETUP_TOKEN_LOG_PREFIX} " in this install's earlier output, or run \`nextly setup-token\` ` +
+            `"${SETUP_TOKEN_LOG_PREFIX} " in this install's earlier output, or run \`nextly setup token --reveal\` ` +
             "against its database for a new one."
         );
         return;
@@ -191,7 +191,7 @@ export async function issueSetupTokenAtBoot(input: {
   } catch (error) {
     logger.warn?.(
       `${SETUP_TOKEN_LOG_PREFIX}: could not be issued (${error instanceof Error ? error.message : String(error)}). ` +
-        "Setup stays closed until a start issues one, or run `nextly setup-token` against this database."
+        "Setup stays closed until a start issues one, or run `nextly setup token --reveal` against this database."
     );
   }
 }

@@ -20,10 +20,11 @@
  * - The "+" in the gap below a Section adds in that gap, even though the
  *   Section is then selected. A "+" that only selected the Section would
  *   put a Heading inside it.
- * - One component added by a click, by Enter on its tile, from the
- *   Components panel and from search, each with the Section selected, lands
- *   inside the Section each time. A surface with a placement of its own
- *   stores its copy somewhere else.
+ * - One component added from Components reached by Add's "Open Components",
+ *   by Enter in Components' search, from its row there and from the editor's
+ *   search, each with the Section selected, lands inside the Section each
+ *   time. A surface with a placement of its own stores its copy somewhere
+ *   else.
  *
  * Each test makes its own page, named uniquely, so no lock is needed.
  *
@@ -378,7 +379,7 @@ test.describe("where a clicked block lands", () => {
     ]);
   });
 
-  test("a click, Enter, the Components panel and search put one block in one place", async ({
+  test("Add's link to Components, Enter, a Components row and search put one block in one place", async ({
     page,
   }) => {
     const title = `Badge ${stamp()}`;
@@ -387,20 +388,31 @@ test.describe("where a clicked block lands", () => {
     await openBuilder(page, id);
     const combobox = page.getByRole("combobox", { name: "Insert a block" });
 
-    // A click on its Add tile.
+    // Add lists no component: its search says one matches, and its link
+    // opens Components on that search, where a click places it.
     await select(page, HERO);
     await openAdd(page);
     await combobox.fill(title);
-    // A component's tile is named with the Linked mark it draws.
-    await tile(page, `${title}, Linked`).click();
+    await page
+      .locator(".nx-insert-panel")
+      .getByRole("button", { name: "Open Components" })
+      .click();
+    const componentsSearch = page.getByRole("searchbox", {
+      name: "Search components",
+    });
+    await expect(componentsSearch).toHaveValue(title);
+    await page
+      .locator(".nx-components-panel")
+      .getByRole("button", { name: title, exact: true })
+      .click();
     await announced(page, `${title} added inside Hero, at the end`);
     await expect.poll(() => heroChildren(page)).toBe(2);
 
-    // Enter on its Add tile.
+    // Enter in Components' search places its first match.
     await select(page, HERO);
-    await openAdd(page);
-    await combobox.fill(title);
-    await combobox.press("Enter");
+    await openPanel(page, "Components");
+    await componentsSearch.fill(title);
+    await componentsSearch.press("Enter");
     await expect.poll(() => heroChildren(page)).toBe(3);
 
     // Its row in the Components panel.

@@ -42,14 +42,9 @@ import {
 } from "../../styles/style-numeric";
 import { useFieldDescription } from "../css-hint";
 
-import {
-  InheritedNoteId,
-  InheritedTag,
-  InheritedValue,
-} from "./inherited-value";
+import { InheritedNoteId, InheritedValue } from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
-import { SourceTag, type SourceTagWords } from "./source-tag";
-import { CompactSides } from "./spacing-box";
+import { InFieldSource } from "./source-tag";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { keywordLabel } from "./style-keyword-labels";
 import {
@@ -148,7 +143,6 @@ export function NumericField({
   describedBy,
   onCommit,
   onType,
-  seed,
   offerVariables = true,
 }: {
   id: string;
@@ -156,13 +150,8 @@ export function NumericField({
   stored: StyleValue | undefined;
   tokens: SiteTokenSet | undefined;
   /**
-   * What the field starts with in place of the stored value, as if typed:
-   * the digit that opened a spacing side's popover.
-   */
-  seed?: string | undefined;
-  /**
    * Whether the field offers the site's saved values beside it (the ◇); a
-   * spacing side's popover lists them as its presets instead.
+   * spacing row's "Custom…" number leaves them to the row's list.
    */
   offerVariables?: boolean;
   /**
@@ -204,7 +193,6 @@ export function NumericField({
   // value it puts back shows its unit in the suffix again.
   const [typing, setTyping] = React.useState(false);
   const { draft, setDraft, live } = useDraft(stored, () => setTyping(false));
-  useSeededDraft(seed, setDraft);
   // Read from the DRAFT, so the menu offers units for the quantity on screen
   // and swaps the unit on that quantity rather than on a superseded one.
   const measurement = measurementOfText(draft);
@@ -218,8 +206,6 @@ export function NumericField({
   // leaf with no units to offer never reaches this: `unitChoicesFor` answers
   // empty for anything that is not a dimension, so `line-height` as a number
   // has no menu to gain a unit from.
-  // Not in the spacing box, whose sides take the unit as typed.
-  const compact = React.useContext(CompactSides);
   const unitMenu = useFieldUnit({
     leaf: control.leaf,
     stored,
@@ -228,9 +214,8 @@ export function NumericField({
     onCommit,
   });
   const { unit, keywords } = unitMenu;
-  const showUnits = !compact && unitMenu.acts;
+  const showUnits = unitMenu.acts;
   const hold = useHeldBlur(storedText(stored));
-  const shownTag = useInFieldTag(stored, inheritedHint, typing);
   const suffix = suffixState(unitMenu, typing, measurement);
   const menu = useValueMenu({
     showUnits,
@@ -316,11 +301,13 @@ export function NumericField({
           unit={unit}
         />
       ) : null}
-      <InFieldTag {...shownTag} />
+      {/* Where an inherited value comes from, after it in the box; beside a
+          unit the box has no room, and the label says it. */}
+      {showUnits ? null : <InFieldSource />}
       {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
           one, the saved values that fit the field, where any do: "◇ 4".
-          None in a side of the box, or where the caller lists them itself. */}
-      {offerVariables && !compact ? (
+          None where the caller lists them itself. */}
+      {offerVariables ? (
         <VariableChoice
           leaf={control.leaf}
           tokens={tokens}
@@ -330,56 +317,6 @@ export function NumericField({
         />
       ) : null}
     </div>
-  );
-}
-
-/**
- * The source tag the box shows: where the value in force comes from, while
- * the field holds no value of its own. While one is being typed, the tag the
- * empty field showed keeps its place out of sight: the panel writes the
- * first keystroke, which ends what reached the field, and the box must not
- * shift beside the value being typed. Gone once the typing ends.
- */
-function useInFieldTag(
-  stored: StyleValue | undefined,
-  inherited: string | undefined,
-  typing: boolean
-): { words: SourceTagWords | undefined; held: boolean } {
-  const words = React.useContext(InheritedTag);
-  const compact = React.useContext(CompactSides);
-  const shown = !compact && stored === undefined && inherited !== undefined;
-  const last = React.useRef<SourceTagWords | undefined>(undefined);
-  // None on a side of the box, which has no room for one.
-  if (shown) last.current = words;
-  else if (compact || !typing) last.current = undefined;
-  return shown
-    ? { words, held: false }
-    : { words: last.current, held: true };
-}
-
-/**
- * The source tag of the value in force, in the box beside the value it
- * marks, while the field holds no value of its own. Hidden from assistive
- * technology, which hears the source in the field's name from the label's
- * own tag; the label's is drawn out of sight while this one shows.
- */
-function InFieldTag({
-  words,
-  held,
-}: {
-  words: SourceTagWords | undefined;
-  /** Whether it only holds its place, the field having a value now. */
-  held: boolean;
-}): React.JSX.Element | null {
-  if (words === undefined) return null;
-  return (
-    <span
-      className="nx-style-inspector__in-field-tag"
-      aria-hidden="true"
-      data-held={held ? "" : undefined}
-    >
-      <SourceTag {...words} />
-    </span>
   );
 }
 
@@ -397,9 +334,7 @@ function PxReading({
 }): React.JSX.Element | null {
   const px = pxReadingOf(draft, unit);
   if (px === undefined) return null;
-  return (
-    <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>
-  );
+  return <span className="nx-style-inspector__px-reading">{`· ${px} px`}</span>;
 }
 
 /**
@@ -633,20 +568,6 @@ function KeywordItem({
 }
 
 /**
- * The seed put in the draft once, after the draft has read the stored value:
- * the first character of a value typed on a spacing side, which opened it.
- */
-function useSeededDraft(
-  seed: string | undefined,
-  setDraft: (value: string) => void
-): void {
-  const first = React.useRef(seed);
-  React.useEffect(() => {
-    if (first.current !== undefined) setDraft(first.current);
-  }, [setDraft]);
-}
-
-/**
  * A unit menu's keywords after a line, in words with the CSS spelling in the
  * tooltip; see style-keyword-labels. Those a menu leaves out are left out
  * unless the field holds one.
@@ -775,11 +696,13 @@ function useNumericLabelScrub({
 
 /**
  * A field's hint while it shows its unit: what an unset value IS where the
- * property's initial value is a word ("Auto" for a width, a height or an
- * inset, "None" for a max size), so the hint never reads like a real default;
- * letter spacing's "0", which is what an unset one adds; otherwise nothing,
- * never an example number. Margin allows `auto` but
- * starts at 0, so it shows nothing.
+ * property's initial value is a word ("Auto" for a width or a height, "None"
+ * for a max size), so the hint never reads like a real default; letter
+ * spacing's "0", which is what an unset one adds; otherwise nothing, never an
+ * example number. Margin allows `auto` but starts at 0, so it shows nothing.
+ * A position's offset shows nothing either: `auto` is a value an author sets
+ * there on purpose (to undo a pin), and an "Auto" hint on an offset left
+ * unset read as that value.
  */
 function bareNumberHint(control: StyleControl): string {
   const { leaf } = control;
@@ -788,7 +711,7 @@ function bareNumberHint(control: StyleControl): string {
   // Unset, letter spacing is the font's own, none added: "0 em".
   if (css === "letter-spacing") return "0";
   if (keywords.includes("none") && /^max-/.test(css)) return "None";
-  if (keywords.includes("auto") && !/^(margin|padding)/.test(css)) {
+  if (keywords.includes("auto") && !/^(margin|padding|inset)/.test(css)) {
     return "Auto";
   }
   return "";

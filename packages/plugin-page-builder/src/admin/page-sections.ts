@@ -45,8 +45,8 @@
  */
 import {
   asOneLine,
-  authoredText,
   deriveSeoFromDocument,
+  oneParagraphLines,
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
@@ -150,8 +150,9 @@ function sectionLineBlocks(
     return {
       ...definition,
       seo: (props: object) => ({
-        // One line, as the outline reads it: a line break is a space.
-        title: asOneLine(authoredText((props as { text?: unknown }).text)),
+        // One line, as the outline reads it: a line break is a space, and
+        // a formatted heading's words are read without their formatting.
+        title: asOneLine(oneParagraphLines((props as { text?: unknown }).text)),
       }),
     };
   };

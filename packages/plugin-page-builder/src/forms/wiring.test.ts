@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { pageBuilder } from "../plugin";
+import { siteFontsStylesheetRoute } from "../site-fonts/stylesheet";
 
 import {
   EDITOR_FORM_ROUTE_PATH,
@@ -35,12 +36,19 @@ describe("the plugin's form receiver", () => {
     expect(routes[0]).not.toHaveProperty("requiredPermission");
   });
 
-  it("is the only public route the plugin has", () => {
+  it("is the plugin's only public route but the site's fonts stylesheet", () => {
+    // The fonts stylesheet is read by every visitor's published page, so it
+    // takes no sign-in either. Any other route the plugin makes public fails
+    // here until it is named.
+    const fonts = siteFontsStylesheetRoute();
     expect(
       (contributes?.routes ?? [])
         .filter(route => route.public === true)
         .map(route => `${route.method} ${route.path}`)
-    ).toEqual([`POST ${FORM_RECEIVER_PATH}`]);
+        .sort()
+    ).toEqual(
+      [`${fonts.method} ${fonts.path}`, `POST ${FORM_RECEIVER_PATH}`].sort()
+    );
   });
 
   it("declares its send limit, so the plugin's limiter exists", () => {

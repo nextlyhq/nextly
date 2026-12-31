@@ -5,6 +5,7 @@
  * @module components/features/settings/languages/language-settings-model
  */
 
+import type { LanguageContent } from "@admin/services/languagesApi";
 import type { LanguageDirection, LanguageView } from "@admin/types/languages";
 
 /** A language's writing direction, in words. */
@@ -54,6 +55,42 @@ export function contentCount(
   code: string
 ): number | undefined {
   return counts === undefined ? undefined : (counts[code] ?? 0);
+}
+
+/**
+ * What a language's Content cell says: "3 documents" for the default, "2 of 3
+ * translated" for another ("Nothing to translate yet" where it is out of no
+ * documents), or that it could not be counted, where a read
+ * behind it failed (`counted: false`, drawn muted and in words, never by color
+ * alone). Undefined while the counts are being read, and for a language the
+ * answer does not name, so nothing is drawn rather than a number from another
+ * list.
+ */
+export function contentPhrase(
+  content: LanguageContent | undefined,
+  failed: boolean,
+  code: string
+): { text: string; counted: boolean } | undefined {
+  if (failed || content?.notCounted.includes(code)) {
+    return { text: "Not counted", counted: false };
+  }
+  const counts = content?.languages.find(language => language.code === code);
+  if (counts === undefined) return undefined;
+  if ("documents" in counts) {
+    return {
+      text: `${counts.documents} ${counts.documents === 1 ? "document" : "documents"}`,
+      counted: true,
+    };
+  }
+  // A language with no documents to be out of has nothing to translate: "0 of 0 translated" says
+  // the same thing less plainly. A language that could not be counted is answered above.
+  if (counts.of === 0) {
+    return { text: "Nothing to translate yet", counted: true };
+  }
+  return {
+    text: `${counts.translated} of ${counts.of} translated`,
+    counted: true,
+  };
 }
 
 /** The languages in use, in the site's order. */

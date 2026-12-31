@@ -183,6 +183,42 @@ describe.each(DIALECTS)(
       );
     });
 
+    it("offers no rename of a removed container's column to a text field added, where the previous snapshot declares it inside a group with no name", async () => {
+      // A group with no name lays its fields out on the row, so the container inside it is the
+      // row's, as one at the top is. The snapshot lists no column of a field inside such a group
+      // among the translated ones, so the container's column is never a candidate.
+      const layout = {
+        type: "group",
+        fields: [{ ...SLIDES, localized: true }],
+      } as unknown as MinimalConfigEntity["fields"][number];
+      await run(1, [HEADING, VIEWS, layout], true);
+      const meta = resolve(dir, "meta");
+      const [file] = await readdir(meta);
+      const { snapshot } = JSON.parse(
+        await readFile(resolve(meta, file!), "utf-8")
+      ) as {
+        snapshot: { tables: { name: string; localizedColumns?: string[] }[] };
+      };
+      expect(
+        snapshot.tables.find(table => table.name === "dc_posts")
+          ?.localizedColumns
+      ).toEqual(["heading"]);
+
+      const { asked, up } = await run(
+        2,
+        [HEADING, VIEWS, { name: "summary", type: "text" }],
+        true
+      );
+
+      expect(asked).toEqual([]);
+      expect(up).toMatch(
+        new RegExp(
+          `${named("dc_posts_locales")}[^;]*ADD (COLUMN )?${named("summary")}`
+        )
+      );
+      expect(up).not.toMatch(/RENAME COLUMN/);
+    });
+
     it("offers a text field's rename beside a removed container the previous snapshot declares", async () => {
       await earlierRelease(true);
 

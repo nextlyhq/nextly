@@ -294,7 +294,7 @@ function refusal(message: string): Error {
 }
 
 /** Whether this hook is running inside a transaction its caller owns. */
-function isInsideACallerTransaction(context: unknown): boolean {
+export function isInsideACallerTransaction(context: unknown): boolean {
   return (
     typeof context === "object" &&
     context !== null &&
@@ -373,7 +373,7 @@ async function siteDefaultOf(
 }
 
 /** Whether the Direct API handed to the hook can read a Single. */
-function readsSingles(
+export function readsSingles(
   nextly: unknown
 ): nextly is Pick<DefaultLayoutDirectApi, "findSingle"> {
   return (
@@ -388,7 +388,7 @@ function readsSingles(
  * one. A delete names it in `data`; an update may send only the changed fields,
  * so the row as stored names it there.
  */
-function componentIdOf(context: unknown): string | null {
+export function componentIdOf(context: unknown): string | null {
   if (typeof context !== "object" || context === null) return null;
   const hook = context as { data?: unknown; originalData?: unknown };
   return idIn(hook.data) ?? idIn(hook.originalData);
@@ -402,7 +402,7 @@ function idIn(row: unknown): string | null {
 }
 
 /** The Direct API the request carries, or null. */
-function directApiOf(context: unknown): LayoutGuardDirectApi | null {
+export function directApiOf(context: unknown): LayoutGuardDirectApi | null {
   if (typeof context !== "object" || context === null) return null;
   const req = (context as { req?: unknown }).req;
   if (typeof req !== "object" || req === null) return null;

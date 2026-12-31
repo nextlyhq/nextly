@@ -104,20 +104,29 @@ describe("the kept-off record and the sources describe one refresh", () => {
 });
 
 describe("an entity removed from code", () => {
-  /** The running configuration: it declares "posts" alone. */
+  /**
+   * The running configuration: it declares "posts", and its plugin "acme"
+   * contributes "plugged" (a configuration's collections include those its
+   * plugins contribute).
+   */
   const declaresPosts = () =>
-    publishDeclaredEntities({ collections: [{ slug: "posts" }], singles: [] });
+    publishDeclaredEntities({
+      collections: [{ slug: "posts" }, { slug: "plugged" }],
+      singles: [],
+    });
 
   it("is kept off: no source, and recorded for every surface that lists from the registry", async () => {
     declaresPosts();
     // "retired" is the app's code's and the configuration no longer declares it: its registry
-    // row stayed behind, and its table may be gone. A Builder collection and a plugin's are never
-    // in the configuration, so their absence from it leaves them on the dashboard.
+    // row stayed behind, and its table may be gone. "departed" came from a plugin the
+    // configuration no longer has, so it is removed from code the same way. A Builder
+    // collection is never in the configuration, so its absence leaves it on the dashboard.
     registryHolds([
       { slug: "posts", source: "code" },
       { slug: "retired", source: "code" },
       { slug: "drawn", source: "ui" },
       { slug: "plugged", source: "plugin:acme" },
+      { slug: "departed", source: "plugin:gone" },
     ]);
     await refreshCollectionSources();
 
@@ -127,6 +136,8 @@ describe("an entity removed from code", () => {
         .sort()
     ).toEqual(["collection:drawn", "collection:plugged", "collection:posts"]);
     expect(isKeptOffDashboard("collection", "retired")).toBe(true);
+    expect(isKeptOffDashboard("collection", "departed")).toBe(true);
+    expect(isKeptOffDashboard("collection", "plugged")).toBe(false);
     expect(isKeptOffDashboard("collection", "posts")).toBe(false);
     expect(isKeptOffDashboard("collection", "drawn")).toBe(false);
   });

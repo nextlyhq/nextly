@@ -428,7 +428,7 @@ describe("a draft pull request, and the advisory checks", () => {
   });
 
   const HEAVY = [
-    ["ci.yml", ci, ["e2e", "e2e-postgres", "e2e-mysql", "e2e-cache-components-off"]],
+    ["ci.yml", ci, ["e2e", "e2e-postgres", "e2e-mysql", "e2e-cache-components-off", "e2e-production"]],
     ["integration.yml", integration, Object.keys(integration.jobs)],
     ["multi-instance-cache.yml", read(".github/workflows/multi-instance-cache.yml"), ["changes"]],
   ];
@@ -446,6 +446,107 @@ describe("a draft pull request, and the advisory checks", () => {
       }
     });
   }
+
+  describe("the advisory jobs behind the main job", () => {
+    /** Every job that waits for `ci` and is skipped when `ci` is: read from the workflow, so a new one is held too. */
+    const behind = Object.entries(ci.jobs)
+      .filter(([id, job]) => [job.needs].flat().includes("ci") && !["gate", "main-red", "e2e-cache-components-off"].includes(id))
+      .map(([id]) => id);
+    /** Whether the job runs, with the `success()` GitHub adds where a condition calls no status function. */
+    const runs = (id, known) => {
+      const condition = String(ci.jobs[id].if ?? "true");
+      if (/\b(?:success|failure|cancelled|always)\(\)/.test(condition)) return decide(condition, known);
+      return String(!known["cancelled()"] && known["needs.ci.result"] === "success" && (condition === "true" || decide(condition, known) === "true"));
+    };
+
+    it("are the five this rule was written for", () => {
+      expect(behind.sort()).toEqual(["cache-components", "dev-reload", "dev-script-smoke", "e2e-production", "scaffold-smoke"]);
+    });
+
+    it("run in a run started by hand whether the main job passed or not", () => {
+      for (const id of behind) {
+        for (const result of ["success", "failure", "cancelled"]) {
+          expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "needs.ci.result": result })), `${id}, ${result}`).toBe("true");
+        }
+      }
+    });
+
+    it("wait for the main job to pass on every other event", () => {
+      const events = [
+        ["push", other("push", "refs/heads/dev")],
+        ["a pull request", pull({ draft: false })],
+        ["the merge queue", other("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-s1")],
+        ["the nightly", other("schedule", "refs/heads/dev")],
+      ];
+      for (const id of behind) {
+        for (const [event, known] of events) {
+          for (const result of ["failure", "cancelled", "skipped"]) {
+            expect(runs(id, { ...known, "needs.ci.result": result }), `${id}, ${event}, ${result}`).toBe("false");
+          }
+        }
+        expect(runs(id, other("push", "refs/heads/dev")), id).toBe("true");
+        expect(runs(id, pull({ draft: false })), id).toBe("true");
+      }
+    });
+
+    it("are skipped with the main job, by hand too, so an inert commit or an undecided scope runs none", () => {
+      for (const id of behind) {
+        expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "needs.ci.result": "skipped" })), id).toBe("false");
+      }
+    });
+
+    it("are skipped in a run that was cancelled", () => {
+      for (const id of behind) {
+        expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "cancelled()": true })), id).toBe("false");
+      }
+    });
+  });
+
+  describe("the integration steps that follow a shard's suite", () => {
+    const LANE = /\blane:test:integration:([a-z0-9]+)/;
+    /** Each leg's steps that run a lane: the suite first, then what follows it on the same database. */
+    const legs = Object.entries(integration.jobs)
+      .map(([id, job]) => [id, (job.steps ?? []).filter(step => LANE.test(step.run ?? ""))])
+      .filter(([, lanes]) => lanes.length > 0);
+    /** The names of a shard's lane steps that run, and how the shard ends, where the steps in `red` fail: GitHub's rule, one step at a time. */
+    const shard = (lanes, { number = 1, red = [], cancelled = false } = {}) => {
+      const ran = [];
+      let failed = false;
+      for (const step of lanes) {
+        const known = { "success()": !failed && !cancelled, "failure()": failed && !cancelled, "cancelled()": cancelled, "matrix.shard": number };
+        const condition = String(step.if ?? "true");
+        const waits = !/\b(?:success|failure|cancelled|always)\(\)/.test(condition);
+        if ((waits && !known["success()"]) || (condition !== "true" && decide(condition, known) !== "true")) continue;
+        ran.push(step.name);
+        if (red.includes(step.name) && step["continue-on-error"] !== true) failed = true;
+      }
+      return { ran, failed };
+    };
+
+    it("are one on each of the three databases, after the suite", () => {
+      expect(legs.map(([, lanes]) => lanes.map(step => LANE.exec(step.run)[1]))).toEqual([
+        ["postgres", "playground"],
+        ["mysql", "playground"],
+        ["sqlite", "playground"],
+      ]);
+    });
+
+    it("run after a red suite, and the shard is red whichever of the two is", () => {
+      for (const [id, lanes] of legs) {
+        const [suite, after] = lanes.map(step => step.name);
+        expect(shard(lanes), id).toEqual({ ran: [suite, after], failed: false });
+        expect(shard(lanes, { red: [suite] }), id).toEqual({ ran: [suite, after], failed: true });
+        expect(shard(lanes, { red: [after] }), id).toEqual({ ran: [suite, after], failed: true });
+      }
+    });
+
+    it("run on the first shard alone, and in no run that was cancelled", () => {
+      for (const [id, lanes] of legs) {
+        expect(shard(lanes, { number: 2, red: [lanes[0].name] }).ran, id).toEqual([lanes[0].name]);
+        expect(shard(lanes, { cancelled: true }).ran, id).toEqual([]);
+      }
+    });
+  });
 
   it("still reports every required check on a draft", () => {
     // The Integration legs report `skipped`; `CI gate` and the comment check run.
@@ -2359,3 +2460,138 @@ function scriptsNamedIn(text) {
   const viaPackage = rootScriptsNamedIn(text);
   return [...[text, ...viaPackage].flatMap(source => [...source.matchAll(SCRIPT_PATH)].map(match => match[0])), ...(viaPackage.length > 0 ? ["package.json"] : [])];
 }
+
+describe("the production browser tests before merge", () => {
+  /*
+   * They run on every push to `main` and `dev`, and on a pull request only when
+   * it changes what they test or how it is built and started, or carries the
+   * label. Each part is read from the job itself: the paths through the same
+   * function `change-scope.mjs` runs them through, and the conditions through
+   * the evaluator above, for every event they meet.
+   */
+  const ci = read(".github/workflows/ci.yml");
+  const job = ci.jobs["e2e-production"];
+  const LABEL = "ci:production-e2e";
+  const decide = (condition, known) =>
+    String(
+      evaluate(conditionTokens(String(condition)), String(condition), known)
+    );
+  const stepNamed = name => job.steps.find(step => step.name === name);
+  /** The expression the scope step writes, unwrapped from its shell line. */
+  const runExpression = /\$\{\{([\s\S]*?)\}\}/.exec(
+    stepNamed("Whether to run").run
+  )[1];
+  const context = ({
+    event = "pull_request",
+    draft = false,
+    inert = "false",
+    labels = [],
+  } = {}) => ({
+    "github.event_name": event,
+    "github.event.pull_request.draft": event === "pull_request" ? draft : null,
+    "github.event.pull_request.labels.*.name":
+      event === "pull_request" ? labels : null,
+    "steps.decide.outputs.inert": inert,
+    "needs.ci.result": "success",
+    "cancelled()": false,
+  });
+
+  it("runs on every push, on a dispatched run, and on a pull request once it is out of draft", () => {
+    expect(decide(job.if, context({ event: "push" }))).toBe("true");
+    expect(decide(job.if, context({ draft: false }))).toBe("true");
+    expect(decide(job.if, context({ draft: true }))).toBe("false");
+    // A dispatch is how main-catch-up tests a branch's newest commit after a
+    // merge; a push run rarely reaches this job, since newer pushes cancel or
+    // supersede it.
+    expect(decide(job.if, context({ event: "workflow_dispatch" }))).toBe("true");
+    // Nothing else changes: the queue and the schedule skip it, as before.
+    for (const event of ["merge_group", "schedule"]) {
+      expect(decide(job.if, context({ event })), event).toBe("false");
+    }
+  });
+
+  it("runs every step on a dispatched run, whatever the scope would say", () => {
+    // A dispatch has no pull request, so the scope step does not run and the
+    // run answer is true: a catch-up run tests everything.
+    expect(decide(stepNamed("Decide").if, context({ event: "workflow_dispatch" }))).toBe("false");
+    expect(decide(runExpression, context({ event: "workflow_dispatch", inert: "" }))).toBe("true");
+  });
+
+  it("asks the scope only on a pull request, from a checkout that holds the merge base", () => {
+    const step = stepNamed("Decide");
+    expect(step.if).toBe("github.event_name == 'pull_request'");
+    expect(step.run).toBe("node scripts/change-scope.mjs");
+    expect(stepNamed("Checkout").with["fetch-depth"]).toBe(0);
+  });
+
+  // The step's own pattern, read by the function `change-scope.mjs` runs it
+  // through: each kind of path asks for the tests on its own, and a pull request
+  // of other product code, other browser tests or docs asks for none.
+  it("is asked for by each path that can break the tests, and by no other", () => {
+    const inert = new RegExp(stepNamed("Decide").env.INERT_PATHS);
+    const running = files => filesThatRun(files, { inert });
+    const affecting = [
+      "e2e/tests/production/composition-exit.spec.ts",
+      "e2e/playwright.production.config.ts",
+      "e2e/production-server.mjs",
+      "e2e/support/empty-install.ts",
+      "e2e/package.json",
+      "apps/playground/next.config.ts",
+      "apps/playground/instrumentation.ts",
+      "apps/playground/package.json",
+      "packages/nextly/src/next.ts",
+      "packages/nextly/src/next-runtime-includes.ts",
+      "packages/nextly/src/cache-handler.ts",
+      "packages/nextly/src/cache-handlers.ts",
+      ".github/workflows/ci.yml",
+    ];
+    for (const file of affecting) expect(running([file]), file).toEqual([file]);
+    const elsewhere = [
+      "packages/admin/src/components/Button.tsx",
+      "packages/nextly/src/next-helpers.ts",
+      "e2e/tests/builder/insert.spec.ts",
+      "e2e/playwright.config.ts",
+      "apps/playground/src/app/page.tsx",
+      "docs/guides/deploy.mdx",
+      ".github/workflows/integration.yml",
+      "pnpm-lock.yaml",
+    ];
+    expect(running(elsewhere)).toEqual([]);
+  });
+
+  it("runs on a push, on an affected pull request, on the label, and when the scope could not answer", () => {
+    expect(decide(runExpression, context({ event: "push", inert: "" }))).toBe(
+      "true"
+    );
+    expect(decide(runExpression, context({ inert: "false" }))).toBe("true");
+    expect(decide(runExpression, context({ inert: "true" }))).toBe("false");
+    expect(
+      decide(runExpression, context({ inert: "true", labels: [LABEL] }))
+    ).toBe("true");
+    expect(
+      decide(runExpression, context({ inert: "true", labels: ["ci:all-os"] }))
+    ).toBe("false");
+    // A Decide that failed writes nothing, and nothing is not `true`.
+    expect(decide(runExpression, context({ inert: "" }))).toBe("true");
+  });
+
+  it("has every step after the decision read it, or run only on a push", () => {
+    const after = job.steps.slice(
+      job.steps.indexOf(stepNamed("Whether to run")) + 1
+    );
+    // A floor, so a reader that found no steps cannot pass by checking nothing.
+    expect(after.length).toBeGreaterThanOrEqual(8);
+    for (const step of after) {
+      expect(String(step.if), step.name).toMatch(
+        /steps\.scope\.outputs\.run == 'true'|github\.event_name == 'push'/
+      );
+    }
+  });
+
+  it("names a label the repository declares", () => {
+    expect(runExpression).toContain(`'${LABEL}'`);
+    expect(read(".github/labels.yml").map(label => label.name)).toContain(
+      LABEL
+    );
+  });
+});

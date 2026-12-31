@@ -30,7 +30,7 @@ const loaded = vi.hoisted(() => ({
   config: undefined as unknown,
 }));
 // `../program` imports every command; the commands under test are handed their context here.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({
     logger: {
       debug: () => {},
@@ -191,7 +191,7 @@ describe("migrate:check and a Builder collection's workflow", () => {
 
     await definition({ status: true, versions: true, workflow: "review" });
     const before = await check();
-    expect(before.code).toBe(1);
+    expect(before.code).toBe(2);
     expect(before.said.join("\n")).toContain("news: workflow");
 
     expect((await create()).code).toBeUndefined();

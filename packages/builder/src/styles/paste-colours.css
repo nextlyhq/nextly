@@ -23,6 +23,7 @@
 
 /* Each line read: the swatch beside its name, then its value and fate. */
 .nx-paste__list {
+  position: relative;
   margin: 0;
   padding: 2px 10px;
   list-style: none;

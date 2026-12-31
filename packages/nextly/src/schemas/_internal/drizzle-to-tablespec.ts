@@ -74,18 +74,152 @@ function indexSpecOf(candidate: unknown): IndexSpec | undefined {
   // drops names it manages (`idx_`/`uq_` prefixes), and no core index is named
   // that way.
   if (where !== undefined && where !== null) return undefined;
-  const names = Array.isArray(columns)
-    ? columns.flatMap(column => {
-        const columnName = (column as { name?: unknown } | null)?.name;
-        return typeof columnName === "string" ? [columnName] : [];
-      })
-    : [];
+  const names = columnNamesOf(columns);
   // A PostgreSQL hash index keeps its method, so an index the reconcile adds
   // to an existing database is the one a fresh database gets; a B-tree, the
   // default, carries none.
   return method === "hash"
     ? { name, columns: names, unique: unique === true, method: "hash" }
     : { name, columns: names, unique: unique === true };
+}
+
+/**
+ * A table's indexes and unique constraints as its own dialect's accessor reads them, or undefined
+ * for a dialect none reads.
+ *
+ * A switch rather than a lookup, because the three accessors are generic over their own dialect's
+ * table type: as a union they share no callable signature, and each `case` is one concrete
+ * function applied to one handle. Each returns its own entry types, read here as `unknown`.
+ */
+function tableConfigOf(
+  table: Table,
+  dialect: SupportedDialect
+): { indexes: unknown[]; uniqueConstraints: unknown[] } | undefined {
+  switch (dialect) {
+    case "postgresql":
+      return pgTableConfig(table as never);
+    // No `as never` here, unlike its neighbours: the MySQL accessor takes a
+    // plain `Table`, while the PostgreSQL and SQLite ones are generic over
+    // their own dialect's table type and reject a bare `Table`.
+    case "mysql":
+      return mysqlTableConfig(table);
+    case "sqlite":
+      return sqliteTableConfig(table as never);
+    default:
+      return undefined;
+  }
+}
+
+/** The SQL names of a list of Drizzle columns, each read by its `name`. */
+function columnNamesOf(columns: unknown): string[] {
+  return Array.isArray(columns)
+    ? columns.flatMap(column => {
+        const columnName = (column as { name?: unknown } | null)?.name;
+        return typeof columnName === "string" ? [columnName] : [];
+      })
+    : [];
+}
+
+/** What a table declares unique beyond the indexes its `TableSpec` carries. */
+export interface DeclaredUniques {
+  /**
+   * The name of every index and unique constraint the table declares, a partial index's and a
+   * column's own `.unique()` included.
+   */
+  names: ReadonlySet<string>;
+  /** The columns, in order, of each unique constraint, a column's own `.unique()` included. */
+  columnLists: readonly (readonly string[])[];
+  /** Everything it declares unique, its unique indexes included. */
+  uniques: readonly DeclaredUnique[];
+}
+
+/** One thing a table declares unique: an index, a constraint or a column. */
+export interface DeclaredUnique {
+  name: string | undefined;
+  /** Its columns, in order; none for an expression. */
+  columns: readonly string[];
+  /** Whether it covers only the rows its condition names. */
+  partial: boolean;
+}
+
+/** A name a table declares, or undefined where it is none. */
+function nameOrNone(name: unknown): string | undefined {
+  return typeof name === "string" ? name : undefined;
+}
+
+/** An index as its table declares it, unique or not. */
+function declaredIndexOf(entry: unknown): DeclaredUnique & { unique: boolean } {
+  const { name, unique, columns, where } = ((
+    entry as { config?: unknown } | null
+  )?.config ?? {}) as {
+    name?: unknown;
+    unique?: unknown;
+    columns?: unknown;
+    where?: unknown;
+  };
+  return {
+    name: nameOrNone(name),
+    columns: columnNamesOf(columns),
+    partial: where !== undefined && where !== null,
+    unique: unique === true,
+  };
+}
+
+/** A table's unique constraints, then each column's own `.unique()`. */
+function declaredConstraintsOf(
+  table: Table,
+  constraints: readonly unknown[]
+): { name: string | undefined; columns: string[] }[] {
+  const ofTheTable = constraints.map(entry => {
+    const { name, columns } = (entry ?? {}) as {
+      name?: unknown;
+      columns?: unknown;
+    };
+    return { name: nameOrNone(name), columns: columnNamesOf(columns) };
+  });
+  const ofItsColumns = Object.values(getColumns(table)).flatMap(column => {
+    const { isUnique, uniqueName } = column as {
+      isUnique?: unknown;
+      uniqueName?: unknown;
+    };
+    return isUnique === true
+      ? [{ name: nameOrNone(uniqueName), columns: [column.name] }]
+      : [];
+  });
+  return [...ofTheTable, ...ofItsColumns];
+}
+
+/**
+ * The uniqueness a table declares that `drizzleTableToTableSpec` cannot carry: a column's own
+ * `.unique()`, a table's unique constraint and a partial index, which the spec leaves out. For a
+ * comparison that must tell a unique index the database holds for one of them from one nobody
+ * declared. Undefined where the accessor cannot read the table: unknown, not "none".
+ */
+export function declaredUniquesOf(
+  table: Table,
+  dialect: SupportedDialect
+): DeclaredUniques | undefined {
+  try {
+    const config = tableConfigOf(table, dialect);
+    if (!config) return undefined;
+    const indexes = config.indexes.map(declaredIndexOf);
+    const constraints = declaredConstraintsOf(table, config.uniqueConstraints);
+    return {
+      names: new Set(
+        [...indexes, ...constraints].flatMap(({ name }) => name ?? [])
+      ),
+      columnLists: constraints.map(({ columns }) => columns),
+      uniques: [
+        ...indexes
+          .filter(({ unique }) => unique)
+          .map(({ name, columns, partial }) => ({ name, columns, partial })),
+        // A constraint covers every row; Drizzle can declare none that does not.
+        ...constraints.map(each => ({ ...each, partial: false })),
+      ],
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -101,24 +235,7 @@ function declaredIndexes(
   dialect: SupportedDialect
 ): IndexSpec[] | undefined {
   try {
-    // A switch rather than a lookup, because the three accessors are generic
-    // over their own dialect's table type: as a union they share no callable
-    // signature, and each `case` is one concrete function applied to one handle.
-    const declared: unknown[] | undefined = (() => {
-      switch (dialect) {
-        case "postgresql":
-          return pgTableConfig(table as never).indexes;
-        // No `as never` here, unlike its neighbours: the MySQL accessor takes a
-        // plain `Table`, while the PostgreSQL and SQLite ones are generic over
-        // their own dialect's table type and reject a bare `Table`.
-        case "mysql":
-          return mysqlTableConfig(table).indexes;
-        case "sqlite":
-          return sqliteTableConfig(table as never).indexes;
-        default:
-          return undefined;
-      }
-    })();
+    const declared = tableConfigOf(table, dialect)?.indexes;
     if (!declared) return undefined;
     return declared.flatMap(entry => {
       const spec = indexSpecOf(entry);

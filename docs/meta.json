@@ -33,6 +33,7 @@
     "telemetry",
     "---Reference---",
     "cli",
+    "data",
     "templates"
   ]
 }

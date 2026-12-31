@@ -16,8 +16,10 @@
 
 import { isRecord, isText } from "../dashboard/answer-guards";
 
-/** One of the three environments, as the server names them. */
-export type HeldEnvironment = "local" | "staging" | "production";
+import {
+  isHeldEnvironment,
+  type HeldEnvironment,
+} from "./environment-mark-model";
 
 /** Where the deploy's environment came from. */
 export type HeldSource = "config" | "host" | "database-location";
@@ -40,15 +42,10 @@ export type HeldReason =
 /** A piece of a sentence: words, or a setting or command shown as code. */
 export type HeldWords = Array<string | { code: string }>;
 
-const ENVIRONMENTS: readonly HeldEnvironment[] = [
-  "local",
-  "staging",
-  "production",
-];
-
-/** Whether `value` names one of the three environments. */
-export const isHeldEnvironment = (value: unknown): value is HeldEnvironment =>
-  ENVIRONMENTS.some(environment => environment === value);
+// The three environments are named where the environment mark, in the shell
+// every page shares, reads them: these words load only with the routes that
+// say them.
+export { isHeldEnvironment, type HeldEnvironment };
 
 /** Whether `value` names where an environment came from. */
 export const isHeldSource = (value: unknown): value is HeldSource =>

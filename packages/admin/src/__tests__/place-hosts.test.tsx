@@ -95,6 +95,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
       capabilities,
       hasPermission: () => true,
       canAccessCollection: () => true,
+      knows: () => true,
       content: { isPlaceholder: false, hasAnswer: true },
       retry: vi.fn(),
     }),
@@ -427,6 +428,12 @@ const PLACE_HOSTS: { [P in CoreAdminPlaceId]: PlaceHost } = {
     render: () =>
       render(<EntryList collectionSlug="posts" />, { wrapper: Providers }),
     own: () => screen.findByRole("table", { name: "Entries table" }),
+  },
+  "collection.list.actions": {
+    render: () =>
+      render(<EntryList collectionSlug="posts" />, { wrapper: Providers }),
+    // The list's New button, beside its title.
+    own: () => screen.findByRole("button", { name: /^New / }),
   },
   "collection.edit": {
     render: () =>

@@ -226,7 +226,8 @@ function fakeDeps(
     }
   );
   const count = vi.fn(async () => 0);
-  const updateEntry = vi.fn(async () => ({}));
+  // Taking what it is called with, so its calls can be read back.
+  const updateEntry = vi.fn(async (..._args: unknown[]) => ({}));
   const deps = {
     collections: { listEntries, count, updateEntry },
     digests: () => ({

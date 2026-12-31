@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { NO_RAIL_SECTION } from "@admin/constants/nav-sections";
+
 import { pluginSurfaceSection } from "../section-resolvers";
 
 /**
  * The deferral chain a plugin's page or menu item follows to find its rail
- * entry. Each case names which of the three inputs decides, because the value
+ * entry, if it has one. Each case names which of the three inputs decides, because the value
  * alone does not say which rule produced it.
  */
 describe("pluginSurfaceSection", () => {
@@ -16,8 +18,10 @@ describe("pluginSurfaceSection", () => {
 
   it("lets the surface OVERRIDE its plugin's placement", () => {
     // The case that makes this a chain rather than a lookup: a plugin under
-    // Settings can still put one page under Media.
-    expect(pluginSurfaceSection("media", "settings", "acme")).toBe("media");
+    // Settings can still put one page under Collections.
+    expect(pluginSurfaceSection("collections", "settings", "acme")).toBe(
+      "collections"
+    );
   });
 
   it("defers to the plugin's placement when the surface says nothing", () => {
@@ -26,8 +30,23 @@ describe("pluginSurfaceSection", () => {
     );
   });
 
-  it("falls to Plugins when neither declares anything", () => {
-    expect(pluginSurfaceSection(undefined, undefined, "acme")).toBe("plugins");
+  it("lights no rail entry when neither declares anything", () => {
+    expect(pluginSurfaceSection(undefined, undefined, "acme")).toBe(
+      NO_RAIL_SECTION
+    );
+  });
+
+  it("lights no rail entry for a page placed nowhere", () => {
+    expect(pluginSurfaceSection("none", undefined, "acme")).toBe(
+      NO_RAIL_SECTION
+    );
+    // Named on the page, it is not overridden by its plugin's place.
+    expect(pluginSurfaceSection("none", "settings", "acme")).toBe(
+      NO_RAIL_SECTION
+    );
+    expect(pluginSurfaceSection(undefined, "none", "acme")).toBe(
+      NO_RAIL_SECTION
+    );
   });
 
   it.each([
@@ -43,18 +62,19 @@ describe("pluginSurfaceSection", () => {
     expect(pluginSurfaceSection("users", undefined, "acme")).toBe("settings");
   });
 
-  it("ignores a value that names no rail entry rather than trusting it", () => {
-    // Older servers, or a plugin built against a newer vocabulary, can send a
-    // section this admin does not know. Landing on Plugins is visible and
-    // recoverable; trusting it selects nothing at all.
-    expect(pluginSurfaceSection("nonsense", undefined, "acme")).toBe("plugins");
-  });
-
-  it("does not treat 'dashboard' as a fallback", () => {
-    // Guards the specific failure this whole change removes: an unknown value
-    // must not resolve to the section that also means "nothing matched".
-    expect(pluginSurfaceSection("nonsense", "nonsense", "acme")).not.toBe(
-      "dashboard"
-    );
-  });
+  it.each(["plugins", "media", "dashboard", "nonsense"])(
+    "lights no rail entry for %s, which names no place there is",
+    value => {
+      // Older servers, or a plugin built against a newer vocabulary, can send
+      // a place this admin does not have: there is no Plugins place to fall
+      // back to, and lighting a panel that does not list the page would point
+      // at the wrong menu.
+      expect(pluginSurfaceSection(value, undefined, "acme")).toBe(
+        NO_RAIL_SECTION
+      );
+      expect(pluginSurfaceSection(undefined, value, "acme")).toBe(
+        NO_RAIL_SECTION
+      );
+    }
+  );
 });

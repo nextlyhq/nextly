@@ -38,13 +38,13 @@ import {
   type AppMigrationInputsArgs,
 } from "../migrate-create/app-migration-inputs";
 import {
-  declaredPermissionsOf,
   permissionChanges,
   type OwnerPermissions,
   type PermissionChange,
   type PermissionRecord,
 } from "../migrate-create/declared-permissions";
 import {
+  lostFieldSettingsAdvice,
   settingsChangesFor,
   type EntitySettingsChange,
 } from "../migrate-create/entity-settings";
@@ -61,7 +61,10 @@ import {
   recordsForTheFirstTime,
 } from "../pending/pending-changes";
 import { pendingChanges } from "../pending/plan-pending";
-import type { Operation } from "../pipeline/diff/types";
+import type {
+  ChangeColumnCollationOp,
+  Operation,
+} from "../pipeline/diff/types";
 
 /** The declared entities, as `migrate:create` generates from them. */
 export interface DeclaredEntities {
@@ -121,6 +124,11 @@ export interface UnwrittenChanges {
    * newest snapshot asks for (`besideNotRecorded`): a notice, never a change.
    */
   besideNotRecorded?: readonly BesideFile[];
+  /**
+   * The collation moves `migrate:create` would write for columns the newest snapshot records with no
+   * collation (`collationsNotRecorded`): a notice, never a change.
+   */
+  collationsNotRecorded?: readonly ChangeColumnCollationOp[];
 }
 
 /** Whether `changes` names nothing. */
@@ -199,10 +207,17 @@ export function compareWithNewestSnapshot(args: {
     entities,
     settings,
   });
+  const tables = recordsTranslationsTables(latest)
+    ? pending.tables
+    : pending.diffed;
+  const unrecorded = collationsNotRecorded(tables, latest);
+  const unrecordedOps = new Set<Operation>(unrecorded);
   return {
     // With no file of the translations tables named, what one does to the main table is named
-    // itself: the snapshot does record that table.
-    tables: recordsTranslationsTables(latest) ? pending.tables : pending.diffed,
+    // itself: the snapshot does record that table. A collation the snapshot never recorded is a
+    // notice of its own, not one of them.
+    tables: tables.filter(op => !unrecordedOps.has(op)),
+    ...(unrecorded.length === 0 ? {} : { collationsNotRecorded: unrecorded }),
     beside: pending.beside.filter(file => !notRecorded.includes(file)),
     ...(notRecorded.length === 0 ? {} : { besideNotRecorded: notRecorded }),
     settings,
@@ -219,6 +234,35 @@ export function compareWithNewestSnapshot(args: {
     noSnapshot: latest === null,
     perLanguageMoves: pending.perLanguageMoves,
   };
+}
+
+/**
+ * The collation moves in `tables` whose column the newest snapshot records with no collation at all.
+ *
+ * A snapshot written before collations were recorded says nothing about any column's collation, and
+ * `migrate:create` reads that silence as the table's default (`withUnrecordedCollations`), so its next
+ * file moves a column a release now declares with one (MySQL's `slug`). The configuration did not
+ * change, so, as with settings and permissions such a snapshot predates, its silence is never a
+ * difference here: `nextly migrate`, a production start and `migrate:check` give a notice and carry
+ * on. A collation the snapshot does record, the table's default included, is compared as before.
+ */
+function collationsNotRecorded(
+  tables: readonly Operation[],
+  latest: { data: SnapshotFile } | null
+): ChangeColumnCollationOp[] {
+  if (latest === null) return [];
+  const recorded = new Map(
+    latest.data.snapshot.tables.map(table => [
+      table.name,
+      new Map(table.columns.map(column => [column.name, column])),
+    ])
+  );
+  return tables.filter((op): op is ChangeColumnCollationOp => {
+    if (op.type !== "change_column_collation") return false;
+    // Only a column the snapshot holds and says nothing of: one it lacks is no silence of its.
+    const column = recorded.get(op.tableName)?.get(op.columnName);
+    return column !== undefined && column.collation === undefined;
+  });
 }
 
 /** The list of `DeclaredEntities` each kind of entity's settings are recorded under. */
@@ -412,10 +456,13 @@ export function unwrittenChangesError(
   if (nothingUnwritten(changes)) return undefined;
   const lines = unwrittenChangeLines(changes);
   const count = lines.length;
-  const next =
-    options.baselineFirst === true
-      ? `${CREATE_MIGRATION}\n${BASELINE_FIRST}`
-      : CREATE_MIGRATION;
+  const next = [
+    CREATE_MIGRATION,
+    ...(options.baselineFirst === true ? [BASELINE_FIRST] : []),
+    lostFieldSettingsAdvice(changes.settings),
+  ]
+    .filter(line => line !== undefined)
+    .join("\n");
   const why = [
     "The database is not reported as up to date while the configuration holds changes no migration records. Nothing was changed.",
     ...lines,
@@ -460,6 +507,7 @@ export type UnwrittenChangesArgs = Pick<
   | "dialect"
   | "logger"
   | "firstFieldGroupNaming"
+  | "entityProvenance"
 > & {
   /**
    * What the database records, asked only where the newest snapshot predates
@@ -502,6 +550,11 @@ export async function unwrittenChangesOf(
     ...(args.firstFieldGroupNaming === undefined
       ? {}
       : { firstFieldGroupNaming: args.firstFieldGroupNaming }),
+    // Which plugin each recorded entity belongs to, where the caller reads the database: a
+    // departed plugin's entities are carried as recorded, never read as removed.
+    ...(args.entityProvenance === undefined
+      ? {}
+      : { entityProvenance: args.entityProvenance }),
   });
   const entities: DeclaredEntities = {
     collections: inputs.collections,
@@ -519,10 +572,8 @@ export async function unwrittenChangesOf(
     (latest.template !== true &&
       (latest.data.entities === undefined ||
         latest.data.permissions === undefined));
-  const permissions = declaredPermissionsOf(args.config, {
-    collections: inputs.collections,
-    singles: inputs.singles,
-  });
+  // With a departed plugin's own permissions kept as recorded (`appMigrationInputs`).
+  const { permissions } = inputs;
   // The table changes as `migrate:create` plans them from these inputs, so this refusal names
   // what that run would write, and nothing it would not.
   const pending = await pendingChanges({

@@ -32,6 +32,7 @@ import {
   planImport,
   variableCss,
 } from "./tokens-transfer";
+import { isWidth } from "./widths";
 
 /** A site whose second token is RENAMED, so identity and name differ. */
 const SITE: SiteTokenSet = {
@@ -1931,6 +1932,85 @@ describe("an import that leaves out a variable's optional fields", () => {
       ...stored.tokens[0],
       values: { light: "#111111", dark: "#eeeeee" },
     });
+  });
+});
+
+describe("what a spacing value is for, through an import", () => {
+  const card: SiteTokenSet["tokens"][number] = {
+    name: "space.card",
+    kind: "dimension",
+    values: { light: "24px" },
+  };
+  const site: SiteTokenSet = { tokens: [{ ...card, purpose: "gap" }] };
+  const planned = (token: typeof card) => {
+    const plan = planImport(
+      [{ name: "kit.json", text: exportDtcg({ tokens: [token] }).text }],
+      site
+    );
+    if (!plan.ok) throw new Error(plan.error);
+    return plan;
+  };
+  const imported = (token: typeof card) => {
+    const plan = planned(token);
+    const result = applyImport(plan, site, new Map());
+    if (!result.ok) throw new Error(result.error);
+    return { plan, token: result.tokens.tokens[0] };
+  };
+
+  it("is the file's where the file says, and a change of it alone counts", () => {
+    const { plan, token } = imported({ ...card, purpose: "margin" });
+    expect(plan.changed.map(each => each.name)).toEqual(["space.card"]);
+    expect(token?.purpose).toBe("margin");
+  });
+
+  it("stays the site's where the file doesn't say", () => {
+    // Leaving it out is no change: a file that says nothing new has nothing
+    // to import.
+    const plan = planned(card);
+    expect(plan.changed).toEqual([]);
+    expect(plan.unchanged.map(each => each.purpose)).toEqual(["gap"]);
+    expect(
+      imported({ ...card, values: { light: "24px", dark: "20px" } }).token
+        ?.purpose
+    ).toBe("gap");
+  });
+});
+
+describe("a site's widths, through an export and an import", () => {
+  it("are written as dimensions, and come back as widths under any name", () => {
+    const widths: SiteTokenSet = {
+      tokens: [
+        {
+          name: "content.width",
+          kind: "dimension",
+          values: { light: "72rem" },
+        },
+        {
+          name: "size.article",
+          label: "Article",
+          kind: "dimension",
+          values: { light: "720px" },
+          purpose: "width",
+        },
+      ],
+    };
+    const { text } = exportDtcg(widths);
+    const file = JSON.parse(text) as Record<
+      string,
+      Record<string, { $type?: string }>
+    >;
+    expect(file.content?.width?.$type).toBe("dimension");
+    expect(file.size?.article?.$type).toBe("dimension");
+
+    const plan = planImport([{ name: "kit.json", text }], { tokens: [] });
+    if (!plan.ok) throw new Error(plan.error);
+    const result = applyImport(plan, { tokens: [] }, new Map());
+    if (!result.ok) throw new Error(result.error);
+    expect(result.tokens.tokens.filter(isWidth).map(each => each.name)).toEqual(
+      ["content.width", "size.article"]
+    );
+    // CONTROL: without what it says, its name would not make it one.
+    expect(isWidth({ name: "size.article", kind: "dimension" })).toBe(false);
   });
 });
 

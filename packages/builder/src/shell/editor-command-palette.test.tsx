@@ -438,7 +438,7 @@ describe("the editor's places, under Go to", () => {
       "Layers",
       "VariablesDesign",
       "Shared stylesDesign › Styles",
-      "Screen sizesSite settings",
+      "Screen sizesSettings",
       "Collection templatesPages",
     ]);
     search("shared styles");
@@ -473,7 +473,7 @@ describe("the editor's places, under Go to", () => {
     expect(screen.queryByRole("group", { name: "Go to" })).toBeNull();
     search("go to");
     expect(rowsUnder("Go to").map(row => row.textContent)).not.toContain(
-      "Screen sizesSite settings"
+      "Screen sizesSettings"
     );
   });
 });

@@ -1559,17 +1559,21 @@ describe("FieldGroupDataService", () => {
       ctx.registry.registerComponent("account", {
         slug: "account",
         tableName: "comp_account",
-        fields: [{ name: "email", type: "text", required: true }],
+        fields: [
+          { name: "email", type: "text", required: true },
+          { name: "label", type: "text" },
+        ],
       });
       ctx.adapter.select.mockResolvedValue([]);
 
+      // An instance holding a value without its required field: one holding nothing is none.
       await expect(
         ctx.service.saveComponentData({
           parentId: "e1",
           parentTable: "dc_pages",
           access: TRUSTED,
           fields: [accountField()],
-          data: { account: {} },
+          data: { account: { label: "L" } },
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
       expect(ctx.adapter.insert).not.toHaveBeenCalled();

@@ -390,6 +390,7 @@
 }
 
 .nx-preview-picker__list {
+  position: relative;
   max-height: 20rem;
   padding: 0.25rem;
   overflow-y: auto;

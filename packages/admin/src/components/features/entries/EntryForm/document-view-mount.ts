@@ -13,7 +13,7 @@ import {
   type DocumentKind,
 } from "@admin/lib/plugins/document-view-registry";
 
-import type { DocumentViewMount } from "./DocumentViewBody";
+import type { DocumentViewMount, ViewFieldInDetails } from "./DocumentViewBody";
 
 /**
  * The view at `view` on this document, or `undefined` on its plain edit
@@ -38,4 +38,40 @@ export function documentViewMount(
       navigateTo(withCurrentQuery(editPath, DOCUMENT_VIEW_ADDRESS_PARAMS)),
     ...("fieldType" in routed ? { fieldType: routed.fieldType } : {}),
   };
+}
+
+/**
+ * The live document's fields as the form's body draws them: all of them on
+ * the edit screen, and in a document view's Details all but the view's own,
+ * which is drawn too where the view asks for it.
+ */
+export function liveFieldsIn<F extends object>(
+  fields: readonly F[],
+  inDetails: ViewFieldInDetails | undefined
+): F[] {
+  const leftOut = inDetails?.drawn === true ? undefined : inDetails?.omitted;
+  return withoutViewField(fields, leftOut);
+}
+
+/**
+ * The fields a document view's copy of the form body draws: all of them but
+ * the view's own (`omitted`, a top-level name), which the view draws itself.
+ * A list that is not there (no past version on screen) stays not there.
+ */
+export function withoutViewField<F extends object>(
+  fields: readonly F[],
+  omitted: string | undefined
+): F[];
+export function withoutViewField<F extends object>(
+  fields: readonly F[] | null,
+  omitted: string | undefined
+): F[] | null;
+export function withoutViewField<F extends object>(
+  fields: readonly F[] | null,
+  omitted: string | undefined
+): F[] | null {
+  if (fields === null) return null;
+  return omitted === undefined
+    ? [...fields]
+    : fields.filter(field => !("name" in field && field.name === omitted));
 }

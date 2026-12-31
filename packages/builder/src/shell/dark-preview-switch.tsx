@@ -70,7 +70,12 @@ export function DarkPreviewSwitch({
   );
 }
 
-/** One half: the sun or the moon, filled while its mode is the one shown. */
+/**
+ * One half: the sun or the moon, filled while its mode is the one shown.
+ * The half not shown steps aside where the editor's top bar is tight
+ * (`data-topbar-tight`), so the switch draws as one icon toggle: the shown
+ * mode's icon, its name and pressed state, and its tooltip, unchanged.
+ */
 function Side({
   mode,
   on,
@@ -83,6 +88,7 @@ function Side({
     <span
       data-side={mode}
       data-on={on}
+      data-topbar-tight={on ? undefined : ""}
       aria-hidden="true"
       className={cn(
         "inline-flex h-full items-center rounded px-2",

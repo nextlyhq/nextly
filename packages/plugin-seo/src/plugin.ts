@@ -7,7 +7,6 @@
  *
  * @module plugin
  */
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
 import {
@@ -18,6 +17,7 @@ import {
   NextlyError,
   type ExtensionSwitch,
   type FieldConfig,
+  type PageMetadataInput,
   type PageMetadataResolver,
   type PluginContext,
   type PluginContributions,
@@ -26,6 +26,15 @@ import {
   type Secret,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
+
+// The version and the Nextly ranges come from package.json, so the definition can never drift
+// from what ships: the version is the package's own, and the ranges are its declaration's, which
+// `nextly plugins add` and `nextly plugins search` read before any code runs. One range each,
+// stated once, so the declaration and the definition can't differ.
+import {
+  nextly as PLUGIN_DECLARATION,
+  version as PLUGIN_VERSION,
+} from "../package.json";
 
 import {
   CATCH_UP_TRANSACTION_BOUNDS,
@@ -47,6 +56,7 @@ import {
   prepareRecordMove,
   recordReady,
 } from "./address-record/store";
+import { seoArchive } from "./archive";
 import { BULK_PAGE } from "./bulk/contract";
 import { bulkRoutes } from "./bulk/route";
 import { readCodeListing } from "./code-pages/code-listing";
@@ -111,6 +121,7 @@ import {
   INSPECT_PAGE,
   OVERVIEW_PAGE,
   OVERVIEW_PAGE_HREF,
+  SETUP_PROGRESS_ROUTE_PATH,
 } from "./overview/contract";
 import {
   CHECK_SEO_PERMISSION,
@@ -181,14 +192,20 @@ import { shareCardRoute } from "./social/card-route";
 import { shareImageRoute } from "./social/route";
 import { decideStanding, stagingGuard } from "./staging/guard";
 import { keepStartWork, lastStartWork } from "./start-work";
+import { warnOfLeftOut } from "./structured-data/left-out";
 import { withStructuredData } from "./structured-data/provider";
+import { relatedRequestsOf } from "./structured-data/related";
 import {
   checkedTypeRules,
   rulesFromOptions,
   type ReadStructuredDataRules,
-  type StructuredDataOptions,
   type StructuredDataBrand,
 } from "./structured-data/rules";
+import {
+  checkedSiteNodes,
+  type SeoStructuredDataOptions,
+} from "./structured-data/site-nodes";
+import { warnOfUnknownBusinessTypes } from "./structured-data/unknown-business-types";
 import { seoTabParts } from "./tab/install";
 import { SEO_GROUP } from "./tab/typed";
 import {
@@ -202,13 +219,6 @@ import {
   seoIssuesWidget,
   seoProblemsAttentionItem,
 } from "./widget-card";
-
-// Read the version from package.json so the plugin's declared version can never
-// drift from what actually ships (mirrors @nextlyhq/plugin-form-builder).
-const require = createRequire(import.meta.url);
-const { version: PLUGIN_VERSION } = require("../package.json") as {
-  version: string;
-};
 
 export interface SeoPluginOptions {
   /**
@@ -351,8 +361,11 @@ export interface SeoPluginOptions {
    *
    * Structured data is written with absolute addresses, so `baseUrl` is
    * needed for any to be served.
+   *
+   * `nodes` adds the site's own nodes to each page's graph, linked to the
+   * plugin's by `@id` (see {@link SeoStructuredDataOptions.nodes}).
    */
-  structuredData?: StructuredDataOptions;
+  structuredData?: SeoStructuredDataOptions;
   /**
    * @experimental What every page's social card states beyond the page:
    * the site's name, until one is saved in the SEO settings, the language
@@ -928,7 +941,9 @@ function isVirtual(field: { virtual?: unknown; options?: unknown }): boolean {
   );
 }
 
-export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
+// Every option is optional, so the plugin may be placed with none: `nextly plugins add seo`
+// registers `seoPlugin()`, as its declaration declares no options to ask for.
+export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
   // Always nest the fields (default or custom) under a single `seo` group so
   // every project exposes SEO consistently at `entry.seo.*`.
   const seoFields =
@@ -936,6 +951,8 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     defaultSeoFields({ hardLengthLimits: options.hardLengthLimits === true });
   const pagePermissions = options.pagePermissions === true;
   const goneAnswer = goneAnswerOf(options.gonePage);
+  // Checked here, so a value that is not a function fails when the site starts.
+  const siteNodes = checkedSiteNodes(options.structuredData?.nodes);
   const seoGroup = group({
     name: "seo",
     label: "SEO",
@@ -1052,7 +1069,11 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   // A page of a type whose SEO is switched off is answered nothing, so its
   // route serves only what its own code sets. The verification codes are
   // the site's, not the type's, so the home page keeps them either way.
-  const pageMetadata = (ctx: PluginContext): PageMetadataResolver =>
+  // `told` hears what structured data was built for a page being served.
+  const pageMetadata = (
+    ctx: PluginContext,
+    told?: Parameters<typeof withStructuredData>[4]
+  ): PageMetadataResolver =>
     withVerification(
       withSeoOff(
         ctx,
@@ -1071,7 +1092,9 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
                 ),
                 readSocialCardRules
               ),
-              structuredDataFromSettings(readStructuredDataRules)
+              structuredDataFromSettings(readStructuredDataRules),
+              siteNodes,
+              told
             ),
             plainCopies
           ),
@@ -1164,15 +1187,33 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     // The plugin's own tables, for bookkeeping written in one statement:
     // the log of addresses not found.
     schema: seoSchema,
+    archive: seoArchive(problemChecks), // Its data in archives (`archive`).
     // Every page's head, as worked out above, each page built in code
     // recorded as connected as its route asks for its head, and what each
     // entry's or Single's route supplies in code kept for the admin.
     services: {
-      pageMetadata: ctx =>
-        withCodePageConnections(
+      pageMetadata: ctx => ({
+        ...withCodePageConnections(
           ctx,
-          withRouteValues(ctx, pageMetadata(ctx), types)
+          withRouteValues(
+            ctx,
+            pageMetadata(ctx, (built, input) =>
+              warnOfLeftOut(ctx, built, input)
+            ),
+            types
+          )
         ),
+        // The entries a page names that its route read only the ids of.
+        related: async (input: PageMetadataInput) =>
+          relatedRequestsOf(
+            ctx,
+            input,
+            await problemChecks.readers.readStructuredDataRules(
+              ctx,
+              input.locale
+            )
+          ),
+      }),
       // Which types' SEO the settings switch off: the admin then draws no
       // SEO tab or group on their pages, and nothing else changes.
       [EXTENSION_SWITCH_SERVICE]: (ctx): ExtensionSwitch => ({
@@ -1396,7 +1437,7 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
       },
       ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
       readRules,
-      pageMetadata,
+      pageMetadata: ctx => pageMetadata(ctx),
       structuredDataReaders: problemChecks.readers,
       aiCrawlers: options.aiCrawlers,
     }),
@@ -1447,8 +1488,9 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
   return definePlugin({
     name: "@nextlyhq/plugin-seo",
     version: PLUGIN_VERSION,
-    // Core-compat range (the field is literally `nextly`), DERIVED from the
-    // version this plugin ships at rather than typed.
+    // Core-compat range (the field is literally `nextly`), read from the
+    // package's declaration, which the release stamps with the version this
+    // plugin ships at (`scripts/release/plugin-declarations.mjs`), never typed.
     //
     // 🔴 A hand-written floor goes stale the moment the plugin starts using
     // something newer, and the staleness is silent in the direction that
@@ -1462,9 +1504,10 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     // Every package in this repository releases at ONE version, so the core
     // published beside this plugin always carries exactly what it was built
     // against. Naming that version is therefore both the tightest honest floor
-    // and one that cannot fall behind, because it is the same string the
-    // package already reads for its own `version`.
-    nextly: `>=${PLUGIN_VERSION}`,
+    // and one that cannot fall behind: the release's version step stamps the
+    // declaration's `core` with the version being cut, and its check refuses
+    // a Version PR whose floor is any other.
+    nextly: PLUGIN_DECLARATION.core,
     // The schema version its migrations bring the database to, read from the
     // one declaration of its tables.
     schemaVersion: seoSchemaPlugin.schemaVersion,
@@ -1483,7 +1526,14 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
       // The section opens on its Overview; someone who may not open it
       // lands on the first menu item they may.
       landing: OVERVIEW_PAGE_HREF,
-      appearance: { icon: "Search", label: "SEO" },
+      // Its settings live on its own Settings page, where "Settings" goes.
+      settingsPage: SETTINGS_PAGE_HREF,
+      // Setup lives on the Overview, whose checklist reports how far along it is.
+      setup: { page: OVERVIEW_PAGE_HREF, progress: SETUP_PROGRESS_ROUTE_PATH },
+      // A globe: how the site appears on the web. Not `Search`, which the
+      // rail's Search button wears, and which made SEO read as a second way
+      // into search.
+      appearance: { icon: "Globe", label: "SEO", tint: "blue" },
       description:
         "Add an SEO meta field group to your collections, with title, description and social preview fields",
     },
@@ -1493,7 +1543,12 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
     provides: ["page-metadata"],
     // Where the Page Builder runs, its Settings dialog has an SEO tab; where
     // it does not, the tab is left out and the site starts as before.
-    optionalDependsOn: { [PAGE_BUILDER_PLUGIN]: `>=${PLUGIN_VERSION}` },
+    // Its range is the declaration's, which the release stamps with the
+    // version being cut, as it does the Nextly range above.
+    optionalDependsOn: {
+      [PAGE_BUILDER_PLUGIN]:
+        PLUGIN_DECLARATION.plugins.worksWith["@nextlyhq/plugin-page-builder"],
+    },
     contributes,
     capabilities: {
       // IndexNow's shared endpoint and Google's Search Console addresses,
@@ -1509,6 +1564,8 @@ export function seoPlugin(options: SeoPluginOptions): PluginDefinition {
           "seoPlugin: urlFor and basePath no longer shape the sitemap, which lists each page at the address its content type declares. Declare publicAddress on each public collection instead."
         );
       }
+      // A fixed kind of business schema.org does not name, named once.
+      warnOfUnknownBusinessTypes(ctx, options.structuredData?.types);
       // The site-wide record that keeps each public address to one page:
       // asked on every save, and told what each document holds after it.
       prepareRecordMove(ctx);

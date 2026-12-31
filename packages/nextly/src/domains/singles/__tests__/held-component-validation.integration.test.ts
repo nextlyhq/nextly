@@ -327,7 +327,7 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.ok).toBe(false);
       expect(refused.issues).toContainEqual({
         path: "layout.hero",
-        message: "Component data must be an object.",
+        message: "layout.hero must be an object.",
       });
     });
   }

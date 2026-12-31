@@ -25,7 +25,6 @@
  */
 import {
   Button,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -43,6 +42,7 @@ import {
   type PreviewedBlocksField,
   type PreviewedCollection,
 } from "../../canvas/previewed-entry";
+import { FieldRow } from "../field-row";
 import { propLabel } from "../inspector";
 
 import type { ContentControlProps } from "./content-controls";
@@ -101,8 +101,7 @@ export function EntryFieldControl({
   const chosen = chosenWords(field, offered, removed, collection);
   const entryId = previewed?.kind === "entry" ? previewed.id : undefined;
   return (
-    <div className="nx-inspector__field" data-content-control="entryField">
-      <Label htmlFor={id}>{name}</Label>
+    <FieldRow label={name} htmlFor={id} data-content-control="entryField">
       <Select
         disabled={disabled}
         value={field}
@@ -150,6 +149,6 @@ export function EntryFieldControl({
           Open {singular}
         </Button>
       </div>
-    </div>
+    </FieldRow>
   );
 }

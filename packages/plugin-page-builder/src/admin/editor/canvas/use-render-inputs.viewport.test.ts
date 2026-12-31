@@ -70,7 +70,8 @@ describe("a width previewed in place of the device's own", () => {
     act(() => result.current.setPreviewWidth(900));
     act(() => result.current.setChosenDevice("tablet"));
     expect(result.current.previewWidth).toBeNull();
-    expect(result.current.frameWidth).toBe(1023);
+    // Tablet's own preview width: a typical tablet inside its widths.
+    expect(result.current.frameWidth).toBe(820);
   });
 
   it("stays gone when the shell reports the first device back", () => {

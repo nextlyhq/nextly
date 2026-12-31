@@ -6,7 +6,7 @@
  *   and one Undo takes it back;
  * - the row of a link with sub-links, open, shows its dropdown open on the
  *   canvas, and closed, closes it;
- * - "Show ☰ menu on" offers the site's screen sizes, "Tablet and smaller"
+ * - "Collapse at" offers the site's screen sizes, "Tablet and smaller"
  *   chosen; at Mobile the canvas shows "☰ Menu" and the panel offers
  *   "Preview: Closed · Open", whose Open shows the phone menu on the canvas
  *   only: the live page at a phone's width starts closed;
@@ -144,7 +144,7 @@ function devices(page: Page) {
   return page.getByRole("radiogroup", { name: "Device" });
 }
 
-// Reads the site's screen sizes ("Show ☰ menu on" lists them, and Mobile is
+// Reads the site's screen sizes ("Collapse at" lists them, and Mobile is
 // pressed on the Device radiogroup), which are the site style's: a spec
 // storing other breakpoints ("Phone" in `builder-editing-device`) under its
 // lock, run beside this one, changed the list this test reads.
@@ -206,14 +206,14 @@ test.describe("a Menu edited on the canvas", () => {
     await expect(dropdown).toBeHidden();
   });
 
-  test("Show ☰ menu on offers the site's screen sizes; at Mobile, Preview opens the phone menu on the canvas only", async ({
+  test("Collapse at offers the site's screen sizes; at Mobile, Preview opens the phone menu on the canvas only", async ({
     page,
   }) => {
     const { id, slug } = await menuPage(page.request);
     await openBuilder(page, id);
     await clickBlock(page, "nav");
     await openPhoneMenu(page);
-    const setting = page.getByRole("combobox", { name: "Show ☰ menu on" });
+    const setting = page.getByRole("combobox", { name: "Collapse at" });
     await setting.scrollIntoViewIfNeeded();
     await expect(setting).toHaveText("Tablet and smaller");
     await setting.click();

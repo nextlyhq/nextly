@@ -37,6 +37,7 @@ describe("resolveAccountsSettings", () => {
         acceptInvitation: "/account/invitation",
       },
       signUp: "open",
+      linkTokens: "address",
       verificationRequired: true,
       session: { idleHours: 336, absoluteDays: 30, perAccount: 20 },
       unverifiedKeptDays: 7,
@@ -140,6 +141,15 @@ describe("resolveAccountsSettings", () => {
     );
     for (const signUp of ["off", false, "Closed"]) {
       expect(refusalOf({ origin, signUp })?.paths).toEqual(["signUp"]);
+    }
+  });
+
+  it("keeps a link's token in its page's address unless the site asks for the cookie, and takes no other word for it", () => {
+    expect(
+      resolveAccountsSettings({ origin, linkTokens: "cookie" }).linkTokens
+    ).toBe("cookie");
+    for (const linkTokens of ["Cookie", true, "on", ""]) {
+      expect(refusalOf({ origin, linkTokens })?.paths).toEqual(["linkTokens"]);
     }
   });
 

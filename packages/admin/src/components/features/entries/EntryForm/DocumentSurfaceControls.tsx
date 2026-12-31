@@ -78,6 +78,7 @@ function HostedSaveIndicator({
         // wait (see `pendingRecovery`), so the chip's Save and the bar's
         // are one action, refused for the same reasons.
         save={offeredSave(hosted)}
+        reoffered={hosted.keepReoffered}
         {...(className === undefined ? {} : { className })}
       />
       <DocumentStatusLive

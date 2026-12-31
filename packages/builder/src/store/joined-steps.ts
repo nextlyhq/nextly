@@ -13,10 +13,16 @@
  * leaves the steps as they are, so the history never describes an edit that
  * did not happen and a save point never falls inside a joined step.
  *
+ * Steps that end on the document the mark began on are taken off rather
+ * than joined: an undo of them would change nothing, which reads as the
+ * history being broken, the case `applyOps` refuses for one group of ops.
+ *
  * @module joined-steps
  */
 
-import type { BuilderOp } from "../op-vocabulary";
+import type { BlockDocument } from "@nextlyhq/blocks-engine";
+
+import { sameStoredValue, type BuilderOp } from "../op-vocabulary";
 
 import type { HistoryEntry } from "./editor-history";
 import { typingEpoch } from "./typing-run";
@@ -35,6 +41,8 @@ export interface StepsMark {
   readonly forgotten: number;
   /** The stretch of typing then: a save since moves it on. */
   readonly epoch: number;
+  /** The document then, where the editor marked it (`withDocument`). */
+  readonly document?: BlockDocument;
 }
 
 /**
@@ -51,6 +59,41 @@ export interface JoinedSteps {
    * other way than by new document edits.
    */
   readonly joinSince: (mark: StepsMark) => boolean;
+}
+
+/**
+ * The history's own steps: its join is told whether the document is back
+ * where the mark began, which only the editor holding the document knows.
+ */
+export interface HistorySteps {
+  readonly mark: () => StepsMark;
+  readonly joinSince: (mark: StepsMark, unchanged: boolean) => boolean;
+}
+
+/** The editor's steps, one per history, so their identity holds. */
+const withDocuments = new WeakMap<HistorySteps, JoinedSteps>();
+
+/**
+ * `steps` of a history, marked with the document as `document` holds it
+ * then, and joined knowing whether the document is back where it began.
+ */
+export function withDocument(
+  steps: HistorySteps,
+  document: { readonly current: BlockDocument }
+): JoinedSteps {
+  const known = withDocuments.get(steps);
+  if (known !== undefined) return known;
+  const made: JoinedSteps = {
+    mark: () => ({ ...steps.mark(), document: document.current }),
+    joinSince: mark =>
+      steps.joinSince(
+        mark,
+        mark.document !== undefined &&
+          sameStoredValue(mark.document, document.current)
+      ),
+  };
+  withDocuments.set(steps, made);
+  return made;
 }
 
 /**
@@ -84,7 +127,8 @@ export function markOf(
 export function joinedSince(
   undo: readonly HistoryEntry[],
   mark: StepsMark,
-  forgotten: number
+  forgotten: number,
+  unchanged = false
 ): HistoryEntry[] | undefined {
   if (mark.epoch !== typingEpoch() || mark.forgotten !== forgotten) {
     return undefined;
@@ -99,5 +143,7 @@ export function joinedSince(
     if (entry.kind !== "ops") return undefined;
     ops.push(...entry.ops);
   }
+  // Back where the mark began: the steps are taken off, not joined.
+  if (unchanged) return undo.slice(0, start);
   return [...undo.slice(0, start), { kind: "ops", ops }];
 }

@@ -376,6 +376,12 @@ and what they return is ignored. `afterAuthenticate` can **challenge**.
 | `determineUser(request)`        | `GET /auth/session` only                                                   | Custom credential (API key, alt token) → return a user or `null`. The returned user must still pass the account gate: an unknown, deactivated, or (where sign-in requires it) unverified account is not answered as a session. Deciding who is signed in makes the plugin login-capable: the app must list it in `auth.loginPlugins`, or the boot refuses |
 | `customizeClaims(claims, user)` | Building the JWT (login **and** refresh)                                   | Add JWT claims only. Every claim core built — identity, `roleIds` and the token claims — is restored as core built it. A claim named after a configured user field can be neither added nor changed, and one whose value could not be read is left out rather than set to null. The reserved `nbf`, `aud`, `iss` and `typ` cannot be added                |
 
+A command line sign-in (`nextly login`, experimental) runs `afterLogin` alone,
+once its tokens are issued, with the person who approved it. There it only
+notifies: a throw is logged and the sign-in stands, since its tokens are already
+on their way to the command line. `beforeLogin` and `afterAuthenticate` do not
+run for it: the person approving passed them when they signed in to the admin.
+
 Hooks observe-or-mutate; they do **not** replace strategies. Use a strategy to
 authenticate, a hook to gate/decorate.
 

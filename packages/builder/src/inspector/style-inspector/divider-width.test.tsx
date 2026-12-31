@@ -184,18 +184,19 @@ function width(): HTMLElement {
   return within(fields).getByRole("radiogroup", { name: "Width" });
 }
 
-/** Width's choices, by their words. */
+/** Width's choices, by their words: each is an icon, named by them. */
 function choices(): string[] {
   return within(width())
     .getAllByRole("radio")
-    .map(radio => radio.textContent?.trim() ?? "");
+    .map(radio => radio.getAttribute("aria-label")?.trim() ?? "");
 }
 
 function chosen(): string | undefined {
   return within(width())
     .getAllByRole("radio")
     .find(radio => radio.getAttribute("aria-checked") === "true")
-    ?.textContent?.trim();
+    ?.getAttribute("aria-label")
+    ?.trim();
 }
 
 function choose(choice: string): void {
@@ -300,8 +301,8 @@ describe("a Divider's line color", () => {
       .getAllByRole("note")
       .find(note => note.hasAttribute("data-source-tag"));
     // The variable is named once, in the field ("Border", grayed); the tag
-    // says where the value comes from, the site's part in its tooltip.
-    expect(tag?.textContent).toBe("Block defaults");
+    // says where the value comes from.
+    expect(tag?.textContent).toBe("from site");
     expect(tag?.getAttribute("aria-label")).toMatch(
       /, as the Border variable$/
     );

@@ -2,8 +2,9 @@
 
 /**
  * The starter spacing steps and corner sizes in the Design panel: the empty
- * Radius group's one-click add, which puts the host's starter values into a
- * site that has none, and the built-in variables listed only while used.
+ * Radius group's add, which says what the host's starter values would bring
+ * to a site that has none before it adds them, and the built-in variables
+ * listed only while used.
  *
  * The values are the host's: the panel is handed them (`starter` on the
  * panel), so a host with none shows no button. They are added as the site's
@@ -20,13 +21,17 @@ import {
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { Checkbox, Label } from "@nextlyhq/ui";
+import { Button, Checkbox, Label, Popover, PopoverTrigger } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
 import { STARTER_VALUE_WORDS } from "../../glossary/editor-words";
 
-import { lengthFamilyOf, type VariableEntry } from "./tokens-studio";
+import {
+  lengthFamilyOf,
+  variableGroups,
+  type VariableEntry,
+} from "./tokens-studio";
 import {
   applyImport,
   type ConflictChoice,
@@ -34,12 +39,14 @@ import {
   type ImportPlan,
   type ImportResult,
 } from "./tokens-transfer";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import {
   usageState,
   type UsageState,
   type VariablesAccess,
 } from "./variable-usage";
 import type { VariableUsageHere } from "./variable-usage-view";
+import { GroupCard } from "./variables-transfer-colours";
 
 /**
  * Built-in variables the panel lists only while something uses them: a
@@ -102,18 +109,28 @@ function useListedWhileUsed<
 /** A name compared as an author reads it. */
 const plain = (text: string): string => text.trim().toLowerCase();
 
+/** What adding the starter values would do, worked out before it is done. */
+export interface StarterPlan {
+  /** The set with them in. */
+  readonly tokens: SiteTokenSet;
+  /** The values added. */
+  readonly added: readonly SiteToken[];
+  /** The values left out, the site having one of that name already. */
+  readonly skipped: readonly SiteToken[];
+}
+
 /**
- * The set with the starter values added after the site's own, and how many
- * were added. A value is skipped where the site already writes its CSS
- * variable (under its code name or one spelled the same in CSS),
- * or already shows a value of the same kind (spacing, radius) under its
- * name: nothing the author has is renamed, changed or moved, and the stored
- * order is left as it is.
+ * The set with the starter values added after the site's own, with the ones
+ * added and the ones skipped. A value is skipped where the site already
+ * writes its CSS variable (under its code name or one spelled the same in
+ * CSS), or already shows a value of the same kind (spacing, radius) under
+ * its name: nothing the author has is renamed, changed or moved, and the
+ * stored order is left as it is.
  */
 export function addStarterValues(
   tokens: SiteTokenSet | undefined,
   starter: readonly SiteToken[]
-): { tokens: SiteTokenSet; added: number } {
+): StarterPlan {
   const base = tokens ?? { tokens: [] };
   // By the CSS variable each writes, as the engine names it: `space-m` and
   // `space.m` both write `--…space-m`, and the site refuses two of one name.
@@ -126,35 +143,39 @@ export function addStarterValues(
         `${lengthFamilyOf(token) ?? ""}:${plain(tokenDisplayLabel(token))}`
     )
   );
-  const added = starter.filter(
-    token =>
-      !identities.has(written(token)) &&
-      !shown.has(
-        `${lengthFamilyOf(token) ?? ""}:${plain(tokenDisplayLabel(token))}`
-      )
-  );
+  const taken = (token: SiteToken): boolean =>
+    identities.has(written(token)) ||
+    shown.has(
+      `${lengthFamilyOf(token) ?? ""}:${plain(tokenDisplayLabel(token))}`
+    );
+  const added = starter.filter(token => !taken(token));
   return {
     tokens: {
       ...base,
       tokens: [...base.tokens, ...added.map(token => ({ ...token }))],
     },
-    added: added.length,
+    added,
+    skipped: starter.filter(taken),
   };
 }
 
-/** What the one-click add needs from the panel, where the host gave values. */
+/** What the add needs from the panel, where the host gave values. */
 export interface StarterValuesHost {
+  /** What adding them would do to the site's variables as they are now. */
+  readonly plan: () => StarterPlan;
   /** Add the starter values to the site's variables now, as one change. */
   readonly onAdd: () => void;
 }
 
-/** The panel's one-click add, or null where the host gave no values. */
+/** The panel's add, or null where the host gave no values. */
 export const StarterValues: React.Context<StarterValuesHost | null> =
   React.createContext<StarterValuesHost | null>(null);
 
 /**
  * "Add the starter spacing and radius", in the Radius group while it is
- * empty and the author may edit the design. Drawn as the add rows are.
+ * empty and the author may edit the design. Drawn as the add rows are. It
+ * opens what would be added beside the panel, and nothing is added before
+ * that is confirmed.
  */
 export function StarterValuesAdd({
   group,
@@ -167,18 +188,94 @@ export function StarterValuesAdd({
   readOnly: boolean;
 }): React.JSX.Element | null {
   const host = React.useContext(StarterValues);
+  const [open, setOpen] = React.useState(false);
+  const row = React.useRef<HTMLButtonElement>(null);
   if (host === null || readOnly || !shown || group !== "radius") return null;
   return (
-    <button type="button" className="nx-vars__add-row" onClick={host.onAdd}>
-      <Plus aria-hidden="true" size={14} />
-      {STARTER_VALUE_WORDS.add}
-    </button>
+    <Popover open={open} onOpenChange={setOpen} modal>
+      <BesidePanelAnchor row={row} />
+      <PopoverTrigger asChild>
+        <button ref={row} type="button" className="nx-vars__add-row">
+          <Plus aria-hidden="true" size={14} />
+          {STARTER_VALUE_WORDS.add}
+        </button>
+      </PopoverTrigger>
+      <BesidePanelContent
+        className="nx-vars-editor"
+        aria-label={STARTER_VALUE_WORDS.add}
+      >
+        <StarterSummary
+          plan={host.plan()}
+          onCancel={() => setOpen(false)}
+          onAdd={() => {
+            setOpen(false);
+            host.onAdd();
+          }}
+        />
+      </BesidePanelContent>
+    </Popover>
   );
 }
 
 /**
- * The one-click add for a panel: its starter values added to the variables
- * as they are now, in one `onChange`. Null where the host gave none.
+ * What adding the starter values would do: each group they go in with their
+ * names, and the ones left out because the site has a value of that name.
+ */
+function StarterSummary({
+  plan,
+  onCancel,
+  onAdd,
+}: {
+  plan: StarterPlan;
+  onCancel: () => void;
+  onAdd: () => void;
+}): React.JSX.Element {
+  // By the group the panel lists each in, as the import's summary does.
+  const groups = new Map<string, string[]>();
+  for (const { heading, entries } of variableGroups({
+    tokens: [...plan.added],
+  })) {
+    for (const entry of entries) {
+      const title = plan.added[entry.row.at]?.group ?? heading;
+      groups.set(title, [...(groups.get(title) ?? []), entry.label]);
+    }
+  }
+  return (
+    <div className="nx-vars-editor__body">
+      <p className="nx-vars-editor__label">{STARTER_VALUE_WORDS.add}</p>
+      <ul className="nx-vars-import__groups">
+        {[...groups].map(([title, names]) => (
+          <GroupCard key={title} title={title} names={names} />
+        ))}
+      </ul>
+      {plan.skipped.length === 0 ? null : (
+        <section className="nx-vars-import__section">
+          <h3>{STARTER_VALUE_WORDS.skipped}</h3>
+          <p className="nx-vars-import__names">
+            {plan.skipped.map(tokenDisplayLabel).join(", ")}
+          </p>
+        </section>
+      )}
+      <div className="nx-vars-editor__actions">
+        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
+          {STARTER_VALUE_WORDS.cancel}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={plan.added.length === 0}
+          onClick={onAdd}
+        >
+          {STARTER_VALUE_WORDS.addCount(plan.added.length)}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The add for a panel: its starter values added to the variables as they are
+ * now, in one `onChange`. Null where the host gave none.
  */
 function useStarterValuesHost(
   starter: readonly SiteToken[] | undefined,
@@ -190,9 +287,11 @@ function useStarterValuesHost(
       starter === undefined || starter.length === 0
         ? null
         : {
+            plan: () => addStarterValues(currentTokens(), starter),
             onAdd: () => {
+              // Worked out again on the variables as they are by now.
               const next = addStarterValues(currentTokens(), starter);
-              if (next.added > 0) onChange(next.tokens);
+              if (next.added.length > 0) onChange(next.tokens);
             },
           },
     [starter, currentTokens, onChange]
@@ -214,7 +313,7 @@ export interface StarterValuesSource {
 
 /**
  * Whether the site holds every starter value as the host gave it: the same
- * code name, name, value and group, nothing renamed, changed or removed.
+ * code name, name, value, group and use, nothing renamed, changed or removed.
  */
 function startersUnchanged(
   tokens: SiteTokenSet,
@@ -230,7 +329,8 @@ function startersUnchanged(
       tokenDisplayLabel(mine) === tokenDisplayLabel(value) &&
       mine.values.light === value.values.light &&
       mine.values.dark === value.values.dark &&
-      mine.group === value.group
+      mine.group === value.group &&
+      mine.purpose === value.purpose
     );
   });
 }
@@ -575,7 +675,7 @@ function collectReferences(
 
 /** What the variables view hands its rows for the starter values. */
 export interface StarterViewInputs {
-  /** The host's starter values; absent, no one-click add. */
+  /** The host's starter values; absent, no add is offered. */
   readonly starter: readonly SiteToken[] | undefined;
   /** The variables the open page uses, which are listed whatever the count. */
   readonly usedOnPage: ReadonlySet<string> | undefined;
@@ -586,7 +686,7 @@ export interface StarterViewInputs {
 /**
  * What the variables view takes from the starter values: its groups
  * without the built-ins listed only while used ({@link useListedWhileUsed}),
- * and the one-click add ({@link useStarterValuesHost}).
+ * and the add ({@link useStarterValuesHost}).
  */
 export function useStarterView<
   G extends { readonly entries: readonly VariableEntry[] },

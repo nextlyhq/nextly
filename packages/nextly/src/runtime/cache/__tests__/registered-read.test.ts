@@ -9,8 +9,10 @@
  * test ends by running out the removals it left pending, so no reader carries
  * over into the next test.
  */
+import { createDatabaseError } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { isNextlyUnavailable } from "../../../errors/unavailable";
 import * as logger from "../../../observability/logger";
 import { applyCache, type UnstableCache } from "../cached-find";
 import {
@@ -102,7 +104,7 @@ describe("readThroughRegistered", () => {
     expect(warn).not.toHaveBeenCalled();
     // Once both are done and the deferred-fill window has passed, the key is released.
     await vi.advanceTimersByTimeAsync(DEFERRED_FILL_WINDOW_MS);
-    expect(() => runRegisteredRead("k")).toThrow();
+    await expect(runRegisteredRead("k")).rejects.toThrow();
   });
 
   it("lets a stale entry's background fill, run after the call returned, find the reader", async () => {
@@ -161,7 +163,7 @@ describe("readThroughRegistered", () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(runRegisteredRead("w")).resolves.toBe("w");
     await vi.advanceTimersByTimeAsync(DEFERRED_FILL_WINDOW_MS);
-    expect(() => runRegisteredRead("w")).toThrow();
+    await expect(runRegisteredRead("w")).rejects.toThrow();
   });
 
   it("reads directly, and says so, when the cached function finds no reader", async () => {
@@ -187,6 +189,33 @@ describe("readThroughRegistered", () => {
     );
   });
 
+  // Outside a cached function the error itself arrives; in development a copy that keeps its text.
+  it.each<[string, (error: Error & { digest?: string }) => unknown]>([
+    ["the error itself", error => error],
+    [
+      "development's copy of it",
+      error =>
+        Object.assign(new Error(error.message), { digest: error.digest }),
+    ],
+  ])("reads directly where %s arrives", async (_what, arriving) => {
+    vi.spyOn(logger, "getNextlyLogger").mockReturnValue({
+      error: vi.fn(),
+      warn: vi.fn(),
+      info: vi.fn(),
+      debug: vi.fn(),
+    } as never);
+    const cachedRead: CachedRead = async () => {
+      try {
+        return await runRegisteredRead("other");
+      } catch (error) {
+        throw arriving(error as Error);
+      }
+    };
+    await expect(
+      readThroughRegistered(cachedRead, "k", async () => "direct", [], false)
+    ).resolves.toBe("direct");
+  });
+
   it("lets any other failure of the cached function through", async () => {
     const boom = new Error("cache handler down");
     const cachedRead: CachedRead = async () => {
@@ -195,6 +224,98 @@ describe("readThroughRegistered", () => {
     await expect(
       readThroughRegistered(cachedRead, "k", async () => "x", [], false)
     ).rejects.toBe(boom);
+  });
+});
+
+describe("an outage inside a cached read", () => {
+  /** The app's function as production runs it: an error comes out as a copy with its digest. */
+  let hashes = 0;
+  const masking: CachedRead = async key => {
+    try {
+      return await runRegisteredRead(key);
+    } catch (error) {
+      const thrown = error as { digest?: string };
+      // Next.js's handler writes its own digest on an error that has none.
+      thrown.digest ??= String(++hashes);
+      throw Object.assign(
+        new Error("An error occurred in the Server Components render."),
+        { digest: thrown.digest }
+      );
+    }
+  };
+  const lost = () =>
+    createDatabaseError({ kind: "connection", message: "lost" });
+  const failing = (key: string, error: () => unknown) => (): Promise<unknown> =>
+    readThroughRegistered(
+      masking,
+      key,
+      async () => {
+        throw error();
+      },
+      [],
+      false
+    );
+
+  it("is still one to the caller", async () => {
+    const error = await failing("k", lost)().catch((e: unknown) => e);
+    expect(isNextlyUnavailable(error)).toBe(true);
+  });
+
+  it("is still one through a read inside a read", async () => {
+    const error = await readThroughRegistered(
+      masking,
+      "outer",
+      failing("inner", lost),
+      [],
+      false
+    ).catch((e: unknown) => e);
+    expect(isNextlyUnavailable(error)).toBe(true);
+  });
+
+  it("is still one where another cached function gave the error its digest first", async () => {
+    const seen = Object.assign(lost(), { digest: "2320114632" });
+    const error = await failing("k", () => seen)().catch((e: unknown) => e);
+    expect(isNextlyUnavailable(error)).toBe(true);
+    expect(seen.digest).toBe("2320114632");
+  });
+
+  it("is still one where the reader throws before it returns a promise", async () => {
+    const error = await readThroughRegistered(
+      masking,
+      "k",
+      () => {
+        throw lost();
+      },
+      [],
+      false
+    ).catch((e: unknown) => e);
+    expect(isNextlyUnavailable(error)).toBe(true);
+  });
+
+  it("is told apart from a bug, which comes out as it would without us", async () => {
+    const error = await failing("k", () => new TypeError("bug"))().catch(
+      (e: unknown) => e
+    );
+    expect(isNextlyUnavailable(error)).toBe(false);
+    expect((error as { digest: string }).digest).toMatch(/^\d+$/);
+  });
+
+  it("reads directly when the cached function found no reader, though its error is a copy", async () => {
+    vi.spyOn(logger, "getNextlyLogger").mockReturnValue({
+      error: vi.fn(),
+      warn: vi.fn(),
+      info: vi.fn(),
+      debug: vi.fn(),
+    } as never);
+    await expect(
+      readThroughRegistered(
+        () => masking("nobody's", [], false),
+        "k",
+        async () => "direct",
+        [],
+        false
+      )
+    ).resolves.toBe("direct");
   });
 });
 

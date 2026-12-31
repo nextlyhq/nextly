@@ -92,7 +92,12 @@ export interface TransactionOptions {
  *
  * PostgreSQL applies both to each outermost transaction it opens in the
  * scope (`SET LOCAL lock_timeout` and `idle_in_transaction_session_timeout`).
- * MySQL and SQLite run the transactions as before.
+ * MySQL applies `lockWaitMs` (`innodb_lock_wait_timeout`, in whole seconds,
+ * put back when the transaction ends). SQLite runs the transactions as before.
+ *
+ * Each is a whole number of milliseconds; 0 turns that bound off for the
+ * scope. PostgreSQL then sets it to 0 for the transaction, which also lifts a
+ * timeout the database role sets; MySQL leaves the session's own setting.
  *
  * @experimental
  */

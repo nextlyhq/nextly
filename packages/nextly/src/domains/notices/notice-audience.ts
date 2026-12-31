@@ -60,11 +60,14 @@ export async function audienceHolders(
     });
     for (const row of rows) candidates.add(String(row.userId));
   }
+  // The roles just walked are the ones each person is answered against, so
+  // they are handed in rather than walked a second time.
   const answers = await holderAnswers(
     adapter,
     [...candidates].map(id => ({ kind: "user" as const, id })),
     audience.action,
-    audience.resource
+    audience.resource,
+    new Map([[audience.action, roles]])
   );
   return [...candidates].filter(
     id => answers.get(holderKey({ kind: "user", id })) === "holds"

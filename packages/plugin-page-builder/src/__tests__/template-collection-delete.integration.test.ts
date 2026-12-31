@@ -33,6 +33,7 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TEMPLATES_SLUG } from "../collections/templates";
+import { TEMPLATE_PICKS_SLUG } from "../templates/template-picks-contract";
 import { pageBuilder } from "../plugin";
 
 import { person, post, sessionOf } from "./transfer-harness";
@@ -213,12 +214,35 @@ describe.each(getConfiguredTestDialects())(
           })
         ).status
       ).toBe(200);
+      // The entry's own design as a site made before alternates keeps it,
+      // and an alternate of the collection's template with a pick of it.
+      const entryId = String(entry.item.id);
+      await t.nextly.create({
+        collection: TEMPLATES_SLUG,
+        data: {
+          title: "Hello world",
+          entry: `${HOST}/${entryId}`,
+          entryCollection: HOST,
+          entryId,
+        },
+        overrideAccess: true,
+      });
+      const alternate = await act({
+        kind: "create-template",
+        collection: HOST,
+        title: "Article page · Featured",
+      });
+      expect(alternate.status).toBe(200);
       expect(
         (
           await act({
-            kind: "give-entry-design",
+            kind: "pick-entry-template",
             collection: HOST,
-            entry: String(entry.item.id),
+            entry: entryId,
+            template: String(
+              (alternate.body.item as { template?: { id?: string } }).template
+                ?.id
+            ),
           })
         ).status
       ).toBe(200);
@@ -236,13 +260,27 @@ describe.each(getConfiguredTestDialects())(
       expect(items.map(item => item.kind).sort()).toEqual([
         "design",
         "template",
+        "template",
       ]);
       expect(items).toContainEqual({ label: "Hello world", kind: "design" });
-      expect((await templateTitles(t)).length).toBe(2);
+      expect(items).toContainEqual({
+        label: "Article page · Featured",
+        kind: "template",
+      });
+      expect((await templateTitles(t)).length).toBe(3);
 
+      // The alternate before the default, so the default's delete is not
+      // refused for it, and the pick with the alternate.
       const deleted = await api(cookie, "DELETE", ["collections", HOST]);
       expect(deleted.status).toBe(200);
       expect(await templateTitles(t)).toEqual([]);
+      const picksLeft = await t.nextly.find({
+        collection: TEMPLATE_PICKS_SLUG,
+        overrideAccess: true,
+        depth: 0,
+        limit: 5,
+      });
+      expect(picksLeft.items).toEqual([]);
     });
 
     it("updates none of the own designs it deletes, and empties the link of a copy it keeps", async () => {
@@ -266,15 +304,18 @@ describe.each(getConfiguredTestDialects())(
         data: { title: "Hello world", slug: "hello-world" },
         overrideAccess: true,
       });
-      expect(
-        (
-          await act({
-            kind: "give-entry-design",
-            collection: HOST,
-            entry: String(article.item.id),
-          })
-        ).status
-      ).toBe(200);
+      const articleId = String(article.item.id);
+      await t.nextly.create({
+        collection: TEMPLATES_SLUG,
+        data: {
+          title: "Hello world",
+          entry: `${HOST}/${articleId}`,
+          entryCollection: HOST,
+          entryId: articleId,
+          forkedFrom: template,
+        },
+        overrideAccess: true,
+      });
       // The control: an entry of the kept collection given a copy of the same
       // template, which the delete keeps and so must update.
       const kept = await t.nextly.create({

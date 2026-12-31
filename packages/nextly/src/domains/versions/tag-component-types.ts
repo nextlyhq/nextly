@@ -21,7 +21,10 @@ import { NextlyError } from "../../errors";
 import type { AddressableField } from "../../shared/addressable-fields";
 import { addressableFields } from "../../shared/addressable-fields";
 import { hasComponentInContainer } from "../../shared/lib/entry-validation";
-import { stripSnapshotPasswords } from "../../shared/lib/password-fields";
+import {
+  type NamedField,
+  stripSnapshotPasswords,
+} from "../../shared/lib/password-fields";
 import { storageTypeToken } from "../../shared/lib/plugin-storage";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import {
@@ -614,13 +617,16 @@ export function stripPasswordsThroughComponents(
     throw NextlyError.internal({
       logContext: { reason: "unresolved-component-schema", slug },
     });
-  }
+  },
+  /** See `FieldGroupReach.everyPassword`. */
+  everyPassword?: readonly NamedField[]
 ): void {
   stripSnapshotPasswords(
     value,
     fields,
     slug => componentFields.get(slug),
-    onUnresolvedComponent
+    onUnresolvedComponent,
+    everyPassword
   );
 }
 

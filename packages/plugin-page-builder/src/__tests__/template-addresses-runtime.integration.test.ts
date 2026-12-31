@@ -45,6 +45,8 @@ import type { TemplateActionResult } from "../templates/template-actions-contrac
 
 import { holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -56,6 +58,7 @@ const TEMPLATE_AUTHOR = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-templates",
 ];
 

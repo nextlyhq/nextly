@@ -23,6 +23,7 @@ import {
   sharedStyleUse,
   SHARED_STYLE_NOT_WHOLE_NOTE,
   SHARED_STYLE_RENAME_PENDING,
+  SHARED_STYLE_UNCOUNTED_CONFIRM,
   SHARED_STYLE_UNCOUNTED_USES,
   type BlocksOnThisPage,
   type SharedStyleRefusal,
@@ -192,11 +193,16 @@ function Removal({
   ...remove
 }: {
   removal: SharedStyleRemoval;
-} & React.ComponentProps<typeof RemoveOne>): React.JSX.Element | null {
+} & Omit<
+  React.ComponentProps<typeof RemoveOne>,
+  "uncounted"
+>): React.JSX.Element | null {
   if (removal.kind === "refused") {
     return <p className="nx-shared-styles__meta">{removal.reason}</p>;
   }
-  return removal.kind === "removable" ? <RemoveOne {...remove} /> : null;
+  return removal.kind === "removable" ? (
+    <RemoveOne {...remove} uncounted={removal.uncounted === true} />
+  ) : null;
 }
 
 /** The class name a typed name gives, or the style's own while it is unchanged. */
@@ -507,6 +513,7 @@ export function UsesTail({
 function RemoveOne({
   id,
   name,
+  uncounted,
   access,
   heldBy,
   onRemoved,
@@ -514,6 +521,8 @@ function RemoveOne({
 }: {
   id: string;
   name: string;
+  /** Pages are still being counted, so it isn't said to be unused. */
+  uncounted: boolean;
   access: SharedStylesAccess;
   /** The server refused: its words, and whether it said the style is used. */
   onRefused: (refusal: SharedStyleRefusal) => void;
@@ -555,7 +564,10 @@ function RemoveOne({
           {/* What the count knows, and what it cannot see: it asks even at
               a count of zero, since a zero is not permission. */}
           <p>
-            Remove <strong>{name}</strong>? No page uses it in the editor.
+            Remove <strong>{name}</strong>?{" "}
+            {uncounted
+              ? SHARED_STYLE_UNCOUNTED_CONFIRM
+              : "No page uses it in the editor."}
           </p>
           <p className="nx-shared-styles__meta">
             {SHARED_STYLE_UNCOUNTED_USES}

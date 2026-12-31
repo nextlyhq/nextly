@@ -12,11 +12,14 @@ const sent = vi.hoisted(() => [] as { body: unknown }[]);
 /** Whether the route answers at once, or never, as a slow read stays open. */
 const route = vi.hoisted(() => ({
   answers: true,
+  /** Whether the route refuses instead, as a failed read does. */
+  fails: false,
   value: undefined as unknown,
 }));
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   writePluginRoute: (request: { body: unknown }) => {
     sent.push({ body: request.body });
+    if (route.fails) return Promise.reject(new Error("the read failed"));
     return route.answers
       ? Promise.resolve(route.value)
       : new Promise<undefined>(() => {});
@@ -36,6 +39,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   sent.length = 0;
   route.answers = true;
+  route.fails = false;
   route.value = undefined;
 });
 afterEach(() => {
@@ -126,6 +130,58 @@ describe("what the SEO tab asks its route", () => {
     expect(sent).toHaveLength(2);
     expect(sent[1]?.body).toMatchObject({ locale: null });
     expect(result.current.status).toBe("ready");
+    expect(result.current.context).toEqual(route.value);
+  });
+});
+
+describe("the SEO tab's levels on a past version", () => {
+  /** One version's values, as the tab is handed them. */
+  const versionA = { title: "Version A" };
+  const versionB = { title: "Version B" };
+
+  it("forgets one version's levels when another version is on screen", async () => {
+    route.value = { levels: {}, typeLabel: "Read for A" };
+    const { result, rerender } = renderHook(
+      ({ snapshot }) => useSeoTabContext(TARGET, snapshot, snapshot),
+      { initialProps: { snapshot: versionA } }
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.context).toEqual(route.value);
+
+    // The same document and language, another version: until its own levels
+    // are read, none are shown, never the first version's.
+    route.answers = false;
+    rerender({ snapshot: versionB });
+    expect(result.current.context).toBeUndefined();
+    expect(result.current.status).toBe("loading");
+  });
+
+  it("never shows one version's levels for another whose read failed", async () => {
+    route.value = { levels: {}, typeLabel: "Read for A" };
+    const { result, rerender } = renderHook(
+      ({ snapshot }) => useSeoTabContext(TARGET, snapshot, snapshot),
+      { initialProps: { snapshot: versionA } }
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    route.fails = true;
+    rerender({ snapshot: versionB });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(sent).toHaveLength(2);
+    expect(result.current.status).toBe("failed");
+    expect(result.current.context).toBeUndefined();
+  });
+
+  it("keeps the levels shown while the live document is typed, as before", async () => {
+    route.value = { levels: {}, typeLabel: "Post" };
+    const { result, rerender } = renderHook(
+      ({ document }) => useSeoTabContext(TARGET, document),
+      { initialProps: { document: { title: "P" } } }
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    route.answers = false;
+    rerender({ document: { title: "Po" } });
     expect(result.current.context).toEqual(route.value);
   });
 });

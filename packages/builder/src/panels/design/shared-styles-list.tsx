@@ -6,84 +6,76 @@
  * @module shared-styles-list
  */
 
-import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { PANEL_EMPTY_WORDS } from "../../glossary/panel-help-words";
 import {
-  inSharedStyleFilter,
-  sharedStyleFilterEmpty,
-  SHARED_STYLE_FILTERS,
   SHARED_STYLE_COUNTING_NOTE,
   SHARED_STYLE_UNCOUNTABLE_NOTE,
   SHARED_STYLE_UNUSED_UNCERTAIN,
   SHARED_STYLES_WORD,
-  type SharedStyleFilter,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
+import { firstStepOf, PanelEmpty, type FirstStepHost } from "../panel-help";
 
 import type { Issue } from "./shared-styles-usage";
+import { FilterCount, UsageFilterPills } from "./usage-filter";
 import {
-  BackgroundJobsLink,
-  CountedByJobs,
-  countNowWords,
-  type CountNow,
-} from "./usage-reads";
+  inSharedStyleFilter,
+  sharedStyleFilterEmpty,
+  type SharedStyleFilter,
+  type SharedStyleStanding,
+} from "./usage-filter-rule";
+import { CountedByJobs } from "./usage-reads";
 
 /**
- * All · Used · Unused · Locked, each with how many styles it holds. Used and
- * Unused are counted only once every count is exact: while some pages are
- * still being counted, or some usage is still being read, a number there
+ * The filters over the list: All, Unused and Used on this page, and Locked
+ * beside them, each with how many styles it leaves of those the other one
+ * lists. Unused is counted only once every count is exact, and Used on this
+ * page only once the open page is read in full: until then a number there
  * would be a guess.
  */
 export function FilterBar({
   rows,
   filter,
   onFilter,
-  usageOf,
+  standingOf,
   exact,
+  pageRead,
 }: {
   rows: readonly SharedStyleRow[];
   filter: SharedStyleFilter;
   onFilter: (filter: SharedStyleFilter) => void;
-  usageOf: (row: SharedStyleRow) => "used" | "unused" | undefined;
+  standingOf: (row: SharedStyleRow) => SharedStyleStanding;
+  /** Whether every style's count is exact. */
   exact: boolean;
+  /** Whether the open page was read in full. */
+  pageRead: boolean;
 }): React.JSX.Element {
   const countOf = (candidate: SharedStyleFilter): number | undefined => {
-    if ((candidate === "used" || candidate === "unused") && !exact) {
-      return undefined;
-    }
-    return rows.filter(row => inSharedStyleFilter(row, candidate, usageOf(row)))
-      .length;
+    if (candidate.usage === "unused" && !exact) return undefined;
+    if (candidate.usage === "page" && !pageRead) return undefined;
+    return rows.filter(row =>
+      inSharedStyleFilter(row, candidate, standingOf(row))
+    ).length;
   };
   return (
-    <div className="nx-shared-styles__filters" role="group" aria-label="Show">
-      <div className="nx-vars__seg">
-        {SHARED_STYLE_FILTERS.map(({ filter: candidate, word }) => {
-          const count = countOf(candidate);
-          return (
-            <button
-              key={candidate}
-              type="button"
-              className="nx-shared-styles__filter"
-              aria-pressed={filter === candidate}
-              aria-label={
-                count === undefined ? word : `${word} ${String(count)}`
-              }
-              onClick={() => onFilter(candidate)}
-            >
-              {word}
-              {count === undefined ? null : (
-                <span
-                  className="nx-shared-styles__filter-count"
-                  aria-hidden="true"
-                >
-                  {count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+    <div className="nx-shared-styles__filters">
+      <UsageFilterPills
+        label={`Show ${SHARED_STYLES_WORD}`}
+        value={filter.usage}
+        onChange={usage => onFilter({ ...filter, usage })}
+        countOf={usage => countOf({ ...filter, usage })}
+      />
+      <button
+        type="button"
+        className="nx-usage-filter__choice"
+        aria-pressed={filter.locked}
+        onClick={() => onFilter({ ...filter, locked: !filter.locked })}
+      >
+        Locked
+        <FilterCount count={countOf({ ...filter, locked: true })} />
+      </button>
     </div>
   );
 }
@@ -103,20 +95,17 @@ export function issueBesideList(
 
 /**
  * The one note while counts are floors, at the top of the list, and while
- * pages are still being counted, what counts them, with Count now. Carries
- * the id Remove unused points at when it says why that waits.
+ * pages are still being counted, what counts them. Carries the id Remove unused points at when it says why that waits.
  */
 export function TopNote({
   note,
   says,
   jobs,
-  counter,
 }: {
   note: string | undefined;
   /** Whether it says why Remove unused waits. */
   says: boolean;
   jobs: boolean;
-  counter: CountNow | undefined;
 }): React.JSX.Element | null {
   if (note === undefined) return null;
   return (
@@ -127,47 +116,7 @@ export function TopNote({
       >
         {note}
       </p>
-      {jobs ? <CountedBy counter={counter} /> : null}
-    </div>
-  );
-}
-
-/**
- * Who counts the pages, beside a note that some are not counted yet. The
- * counts are filled in by one of the site's background jobs, which nothing
- * runs on a site with no scheduler, so there the counts never finish; this
- * says so, and links to how the jobs are run, rather than promising a wait.
- */
-function CountedBy({
-  counter,
-}: {
-  /** Counting the pages now, when this author may and the host can. */
-  counter: CountNow | undefined;
-}): React.JSX.Element {
-  if (counter === undefined) return <CountedByJobs />;
-  // One line under the note: the count, what it found, and how the jobs
-  // that would have counted run. A button, since it does work; the docs are
-  // a link, since they go somewhere.
-  return (
-    <div className="nx-shared-styles__count-row">
-      {/* None once a count said another cannot get further. */}
-      {counter.final ? null : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="nx-shared-styles__count-now"
-          disabled={counter.busy}
-          onClick={counter.run}
-        >
-          {countNowWords(counter)}
-        </Button>
-      )}
-      {/* What the last count found, said as it changes. */}
-      <span className="nx-vars__note" role="status">
-        {counter.said ?? ""}
-      </span>
-      <BackgroundJobsLink />
+      {jobs ? <CountedByJobs /> : null}
     </div>
   );
 }
@@ -235,7 +184,7 @@ export function countingNotes(
   one: boolean;
   /** The top note's words, while counts are floors. */
   top: string | undefined;
-  /** Whether that note says pages are not counted yet, so who counts them. */
+  /** Whether that note says pages are still being checked, so who counts them. */
   jobs: boolean;
 } {
   return {
@@ -258,9 +207,14 @@ export function countingNotes(
 export function unusedWithheld(
   filter: SharedStyleFilter,
   found: readonly SharedStyleRow[],
-  usageOf: (row: SharedStyleRow) => "used" | "unused" | undefined
+  standingOf: (row: SharedStyleRow) => SharedStyleStanding
 ): boolean {
-  return filter === "unused" && found.some(row => usageOf(row) === undefined);
+  return (
+    filter.usage === "unused" &&
+    found.some(
+      row => (!filter.locked || row.locked) && standingOf(row).use === undefined
+    )
+  );
 }
 
 /**
@@ -295,6 +249,7 @@ export function StyleList({
   query,
   withheld,
   covered,
+  teach,
   children,
 }: {
   rows: readonly SharedStyleRow[];
@@ -309,6 +264,12 @@ export function StyleList({
   withheld: boolean;
   /** Whether the top note already says why rows are held back. */
   covered: boolean;
+  /**
+   * How the empty list teaches its first use: to someone who may make a
+   * shared style, how one is made and the button that starts it; absent, it
+   * says only that there are none.
+   */
+  teach: FirstStepHost | undefined;
   children: React.ReactNode;
 }): React.JSX.Element {
   // Whenever Unused holds a row back it says so, beside the rows it lists.
@@ -320,19 +281,23 @@ export function StyleList({
     );
   }
   if (rows.length === 0) {
+    const words = PANEL_EMPTY_WORDS.sharedStyles;
     return (
-      <p className="nx-vars__empty">
-        {`No ${SHARED_STYLES_WORD} yet. Select a block and choose Save as shared style…`}
-      </p>
+      <PanelEmpty
+        kind="shared-styles"
+        title={words.title}
+        {...(teach === undefined
+          ? {}
+          : {
+              line: words.line,
+              action: firstStepOf(teach, "save-as-shared-style"),
+            })}
+      />
     );
   }
   if (found.length === 0) {
     return (
-      <p className="nx-vars__empty">
-        {filter === "all"
-          ? `No ${SHARED_STYLES_WORD} match “${query}”.`
-          : sharedStyleFilterEmpty(filter, query)}
-      </p>
+      <p className="nx-vars__empty">{sharedStyleFilterEmpty(filter, query)}</p>
     );
   }
   return <ul className="nx-vars__list">{children}</ul>;

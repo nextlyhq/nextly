@@ -1,0 +1,26 @@
+---
+title: MCP_LIVE_DATABASE
+description: "`nextly mcp` was pointed at a database that is not on this machine, without `--site`, so no MCP server was started and nothing was read."
+---
+
+## Cause
+
+`nextly mcp` was pointed at a database that is not on this machine, without `--site`, so no MCP server was started and nothing was read.
+
+On this machine `nextly mcp` acts as the project's local owner, on the database the command line would use, and only on a database on this machine. `DATABASE_URL` names a database elsewhere, so nothing was read. A live site is reached through its command door instead, as the person signed in there, with an agent pass and the site's own rules.
+
+## Fix
+
+- Point `DATABASE_URL` at a database on this machine, or
+- Save the live site with `nextly sites add <name> <url>`, sign in with `nextly login <name>`, then start `nextly mcp --site <name>`.
+
+## Example
+
+`nextly mcp` writes this on one line of standard error, with nothing on standard output: `✗ nextly mcp · <what happened> <what to do next> (<CODE>)`. The full shape is below.
+
+```text
+✗ `nextly mcp` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine, so no MCP server was started. Nothing was read.
+  Why:  On this machine the server acts as the project's local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, with an agent pass.
+  Next: Point DATABASE_URL at a database on this machine, or reach the live site through its command door: save it with `nextly sites add <name> <url>`, sign in with `nextly login <name>`, then start `nextly mcp --site <name>`.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-live-database  (MCP_LIVE_DATABASE)
+```

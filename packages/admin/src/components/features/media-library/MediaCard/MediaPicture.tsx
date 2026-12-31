@@ -7,9 +7,10 @@
  * - a picture the browser already holds is drawn at full opacity in the
  *   first frame its tile appears, with no fade, so coming back to Media shows
  *   every picture at once;
- * - a picture still downloading is hidden over the box's own backdrop, which
- *   holds its space at its final size, and fades in over about 100 ms when it
- *   arrives (at once where the person asks for reduced motion);
+ * - a picture still downloading is hidden while its box, at its final size,
+ *   shows the item's main color (its own neutral backdrop for an item without
+ *   one), and fades in over about 100 ms when it arrives (at once where the
+ *   person asks for reduced motion), the color fading out with it;
  * - the first screen's pictures load at once and the rest only as they near
  *   the view.
  *
@@ -43,6 +44,12 @@ type MediaPictureProps = {
   eager: boolean;
   /** How the picture sits in its box (size and fit). */
   className?: string;
+  /**
+   * The color the box shows while the picture downloads: the item's main
+   * color. Without one the box's own neutral backdrop shows. The box must be
+   * positioned (`relative`), since the color fills it.
+   */
+  placeholderColor?: string;
   onError?: () => void;
 };
 
@@ -63,6 +70,7 @@ function ArrivingPicture({
   alt,
   eager,
   className,
+  placeholderColor,
   onError,
 }: MediaPictureProps): React.JSX.Element {
   const imageRef = useRef<HTMLImageElement>(null);
@@ -84,21 +92,45 @@ function ArrivingPicture({
     );
   }, []);
 
+  // A picture that waited fades in, and its color fades out with it, so the
+  // box goes from the color to the picture on its neutral backdrop.
+  const fade =
+    arrival.fades &&
+    "transition-opacity duration-100 ease-out motion-reduce:transition-none";
+
   return (
-    <img
-      ref={imageRef}
-      src={src}
-      alt={alt}
-      loading={eager ? "eager" : "lazy"}
-      decoding="async"
-      onLoad={() => setArrival(current => ({ ...current, shown: true }))}
-      onError={onError}
-      className={cn(
-        className,
-        arrival.shown ? "opacity-100" : "opacity-0",
-        arrival.fades &&
-          "transition-opacity duration-100 ease-out motion-reduce:transition-none"
+    <>
+      {placeholderColor === undefined ? null : (
+        <span
+          aria-hidden="true"
+          data-media-placeholder=""
+          // The item's own color, a value from its record, not a theme
+          // color: only a `#rrggbb` reaches here (`mediaPlaceholderColor`).
+          style={{ backgroundColor: placeholderColor }}
+          className={cn(
+            "pointer-events-none absolute inset-0",
+            arrival.shown ? "opacity-0" : "opacity-100",
+            fade
+          )}
+        />
       )}
-    />
+      <img
+        ref={imageRef}
+        src={src}
+        alt={alt}
+        loading={eager ? "eager" : "lazy"}
+        decoding="async"
+        onLoad={() => setArrival(current => ({ ...current, shown: true }))}
+        onError={onError}
+        // Positioned, so it is drawn above the color, which is positioned
+        // too.
+        className={cn(
+          "relative",
+          className,
+          arrival.shown ? "opacity-100" : "opacity-0",
+          fade
+        )}
+      />
+    </>
   );
 }

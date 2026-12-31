@@ -32,4 +32,7 @@ export const EntryArticles = defineCollection({
       access: { read: ({ user }) => user !== null },
     }),
   ],
+  // Two Page Builder fields: the one an article opens on in the page editor,
+  // which boot asks a collection with several to name.
+  admin: { mainField: "body" },
 });

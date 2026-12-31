@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setNonInteractive } from "../../domains/schema/migrate/can-prompt";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 
 import { runWebhooksPruneCommand } from "./webhooks-prune";
 

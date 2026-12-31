@@ -47,6 +47,7 @@ import {
   type LayoutValues,
   type ParentArrangement,
 } from "../../styles/plain-layout";
+import { findSettingField, setHereButton } from "../find-a-setting.fixture";
 import { InspectorPanel } from "../inspector-panel";
 
 import { widthFieldPlace } from "./plain-parent-controls";
@@ -232,10 +233,14 @@ function choose(axis: string, choice: string): void {
 
 function chosen(axis: string): string | undefined {
   const group = within(fields()).getByRole("radiogroup", { name: axis });
-  return within(group)
-    .getAllByRole("radio")
-    .find(radio => radio.getAttribute("aria-checked") === "true")
-    ?.textContent?.trim();
+  return (
+    within(group)
+      .getAllByRole("radio")
+      .find(radio => radio.getAttribute("aria-checked") === "true")
+      // Drawn as an icon, a choice is named by its words.
+      ?.getAttribute("aria-label")
+      ?.trim()
+  );
 }
 
 function stored(): Record<string, unknown> {
@@ -297,8 +302,7 @@ describe("one Width, under Inside its parent", () => {
 });
 
 describe("the width field, found by Find a setting where it is drawn", () => {
-  const search = () =>
-    screen.getByRole("searchbox", { name: "Find a setting" });
+  const search = () => findSettingField();
   /** Every width field drawn, and whether the filter shows it. */
   const drawnWidths = () =>
     [...document.querySelectorAll<HTMLElement>('[data-property="width"]')].map(
@@ -350,12 +354,12 @@ describe("the width field, found by Find a setting where it is drawn", () => {
   ];
 
   for (const [name, page, expected] of cases) {
-    it(`keeps ${name} in view through a search for it and through Only changed`, () => {
+    it(`keeps ${name} in view through a search for it and through Set here`, () => {
       mountPage(page());
       fireEvent.change(search(), { target: { value: "width" } });
       expect(drawnWidths()).toEqual(expected);
       fireEvent.change(search(), { target: { value: "" } });
-      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      fireEvent.click(setHereButton());
       expect(drawnWidths()).toEqual(expected);
     });
   }
@@ -393,18 +397,43 @@ describe("where the Width field is drawn", () => {
   });
 });
 
-describe("a Fixed width and the site's size variables", () => {
-  it("binds the width to a variable picked in its field", () => {
-    mountPage(pageOf(STACK, "core/text"));
-    choose("Width", "Fixed");
-    // A width offers the site's content widths, from its ◇.
+describe("a Fixed width and the site's widths", () => {
+  /** Picks the site's one width from a field's list of them. */
+  function pickCard(field: HTMLElement): void {
     fireEvent.click(
-      within(widthField()!).getByRole("button", {
-        name: /^Saved widths: \d+$/,
-      })
+      within(field).getByRole("button", { name: /^Saved widths: \d+$/ })
     );
     fireEvent.click(screen.getByRole("option", { name: /^Content card/ }));
-    expect(stored().width).toEqual({ $token: "content.card" });
+  }
+  const maxWidthField = () =>
+    section("size").querySelector<HTMLElement>('[data-property="maxWidth"]')!;
+  const CARD = { $token: "content.card" };
+  const CENTERED = { inlineStart: "auto", inlineEnd: "auto" };
+  const line = () =>
+    document.querySelector<HTMLElement>("[data-named-width]")?.textContent;
+
+  it("keeps a width picked in Width in Max width, centers the block, and says so, as one step", () => {
+    mountPage(pageOf(STACK, "core/text", { width: "320px" }));
+    expect(line()).toBeUndefined();
+    pickCard(widthField()!);
+    expect(stored()).toEqual({ maxWidth: CARD, margin: CENTERED });
+    expect(line()).toBe("No wider than Content card, set in Max width.");
+    act(() => editor().undo());
+    expect(stored()).toEqual({ width: "320px" });
+    expect(line()).toBeUndefined();
+  });
+
+  it("centers a block whose width is picked in Max width, by its parent", () => {
+    for (const [parent, place] of [
+      [STACK, { margin: CENTERED }],
+      [GRID, { justifySelf: "center" }],
+      [ROW, {}],
+    ] as const) {
+      mountPage(pageOf(parent, "core/text"));
+      pickCard(maxWidthField());
+      expect(stored()).toEqual({ maxWidth: CARD, ...place });
+      cleanup();
+    }
   });
 
   it("shows a bound width as its variable, under Width", () => {
@@ -597,19 +626,18 @@ describe("a Button's Full width", () => {
     expect(on()).toBe(true);
   });
 
-  it("stays in view under Only changed once turned on, as Width's Fill it writes", () => {
+  it("stays in view under Set here once turned on, as Width's Fill it writes", () => {
     for (const parent of [STACK, ROW, GRID]) {
       mountPage(button(parent));
       choose("Width", "Fit");
       fireEvent.click(fullWidth());
-      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      fireEvent.click(setHereButton());
       expect(anyFullWidth().closest("[hidden]")).toBeNull();
       // Found by the CSS it writes in this parent too.
-      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
-      fireEvent.change(
-        screen.getByRole("searchbox", { name: "Find a setting" }),
-        { target: { value: parent === ROW ? "flex-grow" : "width" } }
-      );
+      fireEvent.click(setHereButton());
+      fireEvent.change(findSettingField(), {
+        target: { value: parent === ROW ? "flex-grow" : "width" },
+      });
       expect(anyFullWidth().closest("[hidden]")).toBeNull();
       cleanup();
     }

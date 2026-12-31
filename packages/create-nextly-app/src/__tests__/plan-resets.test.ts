@@ -147,10 +147,10 @@ describe("a list that only looks the same", () => {
 
 describe("an answer nothing depends on", () => {
   it("changes only itself", () => {
-    const next = changeAnswer(DRAFT, "images", "uploadthing");
+    const next = changeAnswer(DRAFT, "images", "later");
     expect(next).toEqual({
       ...DRAFT,
-      answers: { ...DRAFT.answers, images: "uploadthing" },
+      answers: { ...DRAFT.answers, images: "later" },
     });
   });
 });

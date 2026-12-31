@@ -30,12 +30,7 @@
 import { z } from "zod";
 
 import { crossSiteSessionWrite } from "../auth/csrf/cross-site-session-write";
-import {
-  isErrorResponse,
-  requireAnyPermission,
-  type AuthContext,
-} from "../auth/middleware";
-import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
+import type { AuthContext } from "../auth/middleware";
 import { actorFromAuthContext } from "../auth/request-actor";
 import { getService } from "../di/service-access";
 import {
@@ -51,13 +46,16 @@ import { siteNoticeVersionInForce } from "../domains/usage-data/notice-version";
 import {
   changeUsageSwitch,
   readUsageSwitch,
-  usageSwitchTransaction,
 } from "../domains/usage-data/switch";
-import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 
 import { readJsonBody } from "./read-json-body";
 import { respondData, respondMutation } from "./response-shapes";
+import { signedInPersonWith } from "./signed-in-person";
+import {
+  respondSwitchChange,
+  siteSwitchChangeDeps,
+} from "./site-switch-change-deps";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -70,24 +68,11 @@ const DismissUsageNotice = z
   .strict();
 
 /**
- * The caller, if it may `permissions` and is a signed-in person. Asked as the
+ * How a caller that is not a signed-in person is refused. Asked as the
  * general settings ask, then refused for anything but a session: whether the
  * site shares usage data is a person's decision.
  */
-async function signedInPersonWith(
-  req: Request,
-  permissions: ReadonlyArray<{ action: string; resource: string }>
-): Promise<AuthContext> {
-  const auth = await requireAnyPermission(req, [...permissions]);
-  if (isErrorResponse(auth)) throw toNextlyAuthError(auth);
-  if (auth.authMethod !== "session") {
-    throw NextlyError.personOnly({
-      doing: "manage usage data",
-      logContext: { reason: "session-only", route: "usage-data" },
-    });
-  }
-  return auth;
-}
+const PERSON_ONLY = { doing: "manage usage data", route: "usage-data" };
 
 /**
  * GET /api/usage-data
@@ -95,7 +80,11 @@ async function signedInPersonWith(
  * @experimental
  */
 export const getUsageData = withErrorHandler(async (req: Request) => {
-  await signedInPersonWith(req, SYSTEM_READ_POLICY.settings.read.anyOf);
+  await signedInPersonWith(
+    req,
+    SYSTEM_READ_POLICY.settings.read.anyOf,
+    PERSON_ONLY
+  );
   await getCachedNextly();
   const state = await readUsageSwitch(getService("metaService"), process.env);
   return respondData({ ...state });
@@ -109,7 +98,8 @@ export const getUsageData = withErrorHandler(async (req: Request) => {
 export const updateUsageData = withErrorHandler(async (req: Request) => {
   const auth = await signedInPersonWith(
     req,
-    SYSTEM_WRITE_POLICY.settings.update.anyOf
+    SYSTEM_WRITE_POLICY.settings.update.anyOf,
+    PERSON_ONLY
   );
   // A precondition, before the body is read or anything moves: a change the
   // session cookie authenticated must come from the site's own pages.
@@ -126,25 +116,22 @@ export const updateUsageData = withErrorHandler(async (req: Request) => {
   if (!parsed.success) throw nextlyValidationFromZod(parsed.error);
 
   await getCachedNextly();
-  const { changed, state } = await changeUsageSwitch(
-    {
-      meta: getService("metaService"),
-      // One transaction for the switch and its activity row, so the row
-      // commits with the change and one that cannot be written undoes it,
-      // run again by the adapter when it loses a deadlock.
-      transaction: usageSwitchTransaction(getService("adapter")),
-      recordChange: recordUsageSwitchChange,
-    },
+  const result = await changeUsageSwitch(
+    // One transaction for the switch and its activity row, so the row commits
+    // with the change and one that cannot be written undoes it, run again by
+    // the adapter when it loses a deadlock.
+    siteSwitchChangeDeps(recordUsageSwitchChange),
     {
       enabled: parsed.data.enabled,
       actor: actorFromAuthContext(auth),
       env: process.env,
     }
   );
-  const word = parsed.data.enabled ? "on" : "off";
-  return respondMutation(
-    changed ? `Usage data turned ${word}.` : `Usage data is already ${word}.`,
-    state
+  // Worded as every stored switch's change is answered.
+  return respondSwitchChange(
+    { name: "Usage data", verb: "is" },
+    parsed.data.enabled,
+    result
   );
 });
 
@@ -172,7 +159,8 @@ async function noticeFor(
 export const getUsageNotice = withErrorHandler(async (req: Request) => {
   const auth = await signedInPersonWith(
     req,
-    SYSTEM_WRITE_POLICY.settings.update.anyOf
+    SYSTEM_WRITE_POLICY.settings.update.anyOf,
+    PERSON_ONLY
   );
   await getCachedNextly();
   return respondData(await noticeFor(auth));
@@ -190,7 +178,8 @@ export const getUsageNotice = withErrorHandler(async (req: Request) => {
 export const dismissUsageNotice = withErrorHandler(async (req: Request) => {
   const auth = await signedInPersonWith(
     req,
-    SYSTEM_WRITE_POLICY.settings.update.anyOf
+    SYSTEM_WRITE_POLICY.settings.update.anyOf,
+    PERSON_ONLY
   );
   // A precondition, before the body is read or anything is kept: a dismissal
   // the session cookie authenticated must come from the site's own pages.

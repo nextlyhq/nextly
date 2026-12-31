@@ -24,7 +24,7 @@ import {
 import { FormProvider } from "react-hook-form";
 
 import { sourceValueAt } from "@admin/components/features/entries/container-text";
-import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import { entryDisplayTitle } from "@admin/components/features/entries/entry-title";
 import { HISTORY_REASON } from "@admin/components/features/entries/EntryForm/document-actions";
 import { DocumentLockBanner } from "@admin/components/features/entries/EntryForm/DocumentLockBanner";
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
@@ -66,7 +66,6 @@ import {
   dismissTranslationSuggestion,
   type TranslationUnit,
 } from "@admin/services/translationUnits";
-import type { ReleaseDocumentRef } from "@admin/types/releases";
 
 import {
   TranslationHistoryBody,
@@ -80,19 +79,14 @@ import { useTranslationReview } from "../workflow/useTranslationReview";
 import { languagesGoingLiveToo, languageStanding } from "./language-standing";
 import {
   heldValue,
-  textLevel,
-  textPerLanguage,
   textsIn,
   type NestedText,
   type TextLevel,
 } from "./nested-text";
 import { NestedTextLevel } from "./NestedTextLevel";
 import { emptyFields } from "./reader-preview";
-import {
-  eligibleSources,
-  shownSource,
-  type SourceFacts,
-} from "./source-eligibility";
+import { shownSource, type SourceFacts } from "./source-eligibility";
+import { pageSources, textLevels } from "./text-sources";
 import {
   translationFields,
   translationFieldsInOneLanguage,
@@ -120,6 +114,7 @@ import {
   type TranslationSchema,
 } from "./useTranslationDocument";
 import {
+  reviewedDocument,
   useTranslationForm,
   type TranslationForm as TranslationFormState,
 } from "./useTranslationForm";
@@ -322,10 +317,8 @@ function titleOf(
     ])
   );
   const named = { ...sharedRead({ live, written }), ...inDefault };
-  return (
-    entryTitleValue(named, schema.useAsTitle) ??
-    `Entry ${document.id.substring(0, 8)}...`
-  );
+  // "Untitled" for an entry saved before it was titled, as its editor says.
+  return entryDisplayTitle(named, schema.useAsTitle);
 }
 
 /**
@@ -348,15 +341,6 @@ function otherLanguages(live: DocumentRow | undefined): ValuesPerLanguage {
 /** The document's id, as its read answers it. */
 function idOf(document: DocumentRow): string {
   return typeof document.id === "string" ? document.id : "";
-}
-
-/** The document, as its review is kept for; a Single is named by its slug. */
-function reviewedDocument(document: TranslatedDocument): ReleaseDocumentRef {
-  return {
-    scopeKind: document.kind,
-    scopeSlug: document.slug,
-    entryId: document.kind === "collection" ? document.id : "",
-  };
 }
 
 /** The stage the language stands in, and who it waits for, in words. */
@@ -415,41 +399,6 @@ interface SourcesRead {
   nested: readonly TranslationField[];
   /** Reads the form's rows, which a text's own row is known by. */
   readRows: () => Readonly<Record<string, unknown>>;
-}
-
-/**
- * The page's own answer, for a text the server says no sources of: from the
- * languages' standing, and for a text inside a container, from the same row of
- * the other language; what is recorded of where it came from is the container's.
- */
-function pageSources({
-  facts,
-  nested,
-  readRows,
-}: SourcesRead): Pick<Sources, "valuesAt" | "eligibleFor"> {
-  const containerAt = (path: string) =>
-    nested.find(({ name }) => path.startsWith(`${name}.`));
-  const valuesAt: Sources["valuesAt"] = path => {
-    const container = containerAt(path);
-    return container === undefined
-      ? (facts.values[path] ?? {})
-      : textPerLanguage(
-          container,
-          path,
-          facts.values[container.name] ?? {},
-          readRows()
-        );
-  };
-  const eligibleFor: Sources["eligibleFor"] = path => {
-    const container = containerAt(path);
-    return container === undefined
-      ? eligibleSources(path, facts)
-      : eligibleSources(container.name, {
-          ...facts,
-          values: { [container.name]: valuesAt(path) },
-        });
-  };
-  return { valuesAt, eligibleFor };
 }
 
 /**
@@ -521,26 +470,6 @@ function useFieldSources(
       };
     },
   };
-}
-
-/** The containers that hold something, with the text inside each. */
-function textLevels(
-  nested: readonly TranslationField[],
-  written: DocumentRow,
-  form: TranslationFormState["form"]
-): ReadonlyMap<string, TextLevel> {
-  // The rows as the form has them, which only a read of the document changes.
-  const shown = form.getValues();
-  return new Map(
-    nested.flatMap(container => {
-      // Nothing in every language, and no row or instance to write it in.
-      if (heldValue(container.field, written[container.name]) === null) {
-        return [];
-      }
-      const level = textLevel(container, shown[container.name]);
-      return level === undefined ? [] : [[container.name, level] as const];
-    })
-  );
 }
 
 /** What publishing says of the fields, and the texts inside, left empty. */
@@ -656,6 +585,9 @@ function usePageHistory(
     form: editing.form,
     restore: editing.restore,
     fields: editing.fields,
+    // The declared layout, with the unnamed rows and groups the form's flat
+    // list leaves out: the document-restore gates read a container's own.
+    layout: schema.fields,
     rows: set.rows,
     units,
     readOnly: writesHeld,
@@ -921,18 +853,28 @@ function RowAt({
         suggested === undefined ? undefined : { value: suggested.value }
       }
       suggestionChoices={suggestionChoices}
-      // Offered for a field of the document's own alone: what changed is kept
-      // of a top-level field, so a text inside a container (drawn with the
-      // gate it inherits) keeps its mark and has no review.
+      // Offered for a field of the document's own, and for a text inside a
+      // container (drawn with the gate it inherits) that the list names: it is
+      // reviewed by the path its record is kept by, not its place in the form.
       review={
-        inside.inherited === undefined
+        inside.inherited === undefined || unit !== undefined
           ? row => (
               <FieldSourceReview
                 document={props.document}
                 field={translated}
+                {...(unit === undefined || unit.path === path
+                  ? {}
+                  : { recordPath: unit.path })}
                 target={props.target}
                 languageOf={languageOf}
                 origin={view.originOf(path)}
+                // The server says `null` where it holds none; an older one
+                // says nothing, and neither does the review then.
+                suggested={
+                  unit?.suggestion === undefined
+                    ? undefined
+                    : unit.suggestion !== null
+                }
                 isSaving={view.editing.isSaving}
                 reload={props.reload}
                 {...row}
@@ -1170,6 +1112,7 @@ function PageFrame({
         {...(schema.retention === undefined
           ? {}
           : { retention: schema.retention })}
+        documentHref={editorAddress(props.document)}
       >
         {children}
       </TranslationHistoryProvider>

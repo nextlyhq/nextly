@@ -6,6 +6,8 @@
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
+import { siteView } from "../../__tests__/site-view";
+
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
   typesWithoutAddress: async () => [],
@@ -84,10 +86,14 @@ describe("the content types route", () => {
 });
 
 describe("the settings document route", () => {
-  /** What the route answers, its body as the screen reads it. */
+  /**
+   * What the route answers, its body as the screen reads it, on a site whose
+   * deploy names `productionAddresses` to core.
+   */
   async function answer(
     can: (action: string, resource: string) => Promise<boolean> = async () =>
-      true
+      true,
+    productionAddresses: readonly string[] = []
   ): Promise<{
     single?: string;
     serverAddresses?: unknown;
@@ -97,6 +103,7 @@ describe("the settings document route", () => {
       ...context(),
       caller: { can },
       self: { singles: { "seo-settings": "site-seo" } },
+      site: siteView({ productionAddresses }),
     } as unknown as PluginRouteContext;
     const response = await settingsDocumentRoute().handler(
       new Request("http://x/"),
@@ -112,29 +119,17 @@ describe("the settings document route", () => {
     };
   }
 
-  it("names the production addresses the server sets, which win over saved ones", async () => {
-    vi.stubEnv(
-      "NEXTLY_PRODUCTION_ADDRESSES",
-      "https://example.com, https://de.example.com/"
-    );
-    try {
-      expect(await answer()).toEqual({
-        single: "site-seo",
-        serverAddresses: ["https://example.com", "https://de.example.com"],
-        canChange: true,
-      });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+  it("names the production addresses core reads from the server, which win over saved ones", async () => {
+    const deploy = ["https://example.com", "https://de.example.com"];
+    expect(await answer(undefined, deploy)).toEqual({
+      single: "site-seo",
+      serverAddresses: deploy,
+      canChange: true,
+    });
   });
 
   it("names none where the server sets none", async () => {
-    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "");
-    try {
-      expect((await answer()).serverAddresses).toEqual([]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect((await answer()).serverAddresses).toEqual([]);
   });
 
   it("says whether the reader may change the settings, asked of the Single the host registered", async () => {

@@ -2,8 +2,8 @@
  * A colour's contrast in its editor, as a table: "On background" (the colour
  * drawn on the site's Background) and "With text" (the site's Text drawn on
  * the colour) down the side, "Light" and "Dark" across, each cell a ratio and
- * what it is good for. Drawn the same in a colour's editor and in the add
- * editor, which measures a colour not yet saved.
+ * what it is good for. Drawn in a colour's editor; the Add color form says
+ * the same figures as one badge (`colour-contrast-badge.tsx`).
  *
  * @module colour-contrast-table
  */

@@ -3,7 +3,7 @@ title: Coding agents
 description: The agent guide and skills a Nextly project comes with, how to add the skills to an existing project, and how to keep them in step with the Nextly version you run.
 ---
 
-Coding agents such as Claude Code, Codex and Cursor answer from whatever they remember of some other Nextly version unless the project tells them otherwise. A project made with `create-nextly-app` tells them in two ways:
+Coding agents such as Claude Code, Codex and Grok Build (formerly Cursor) answer from whatever they remember of some other Nextly version unless the project tells them otherwise. A project made with `create-nextly-app` tells them in two ways:
 
 - **`AGENTS.md`**, with `CLAUDE.md` pointing to it: where things are, the commands, and the mistakes worth avoiding. Agents read it in every session.
 - **Skills**: step-by-step instructions for common Nextly tasks (installing Nextly, defining collections, authentication, going live). An agent loads a skill only when a task needs it, so a skill can go into more detail than `AGENTS.md`.
@@ -12,12 +12,12 @@ The skills are written for one Nextly release and checked against it. The ones a
 
 ## Where the skills are
 
-| folder            | read by                                           |
-| ----------------- | ------------------------------------------------- |
-| `.agents/skills/` | Codex, Cursor, GitHub Copilot, Gemini CLI, others |
-| `.claude/skills/` | Claude Code                                       |
+| folder            | read by                                               |
+| ----------------- | ----------------------------------------------------- |
+| `.agents/skills/` | Codex, Grok Build, GitHub Copilot, Gemini CLI, others |
+| `.claude/skills/` | Claude Code                                           |
 
-Both folders hold the same files. They are real copies rather than a link from one to the other, because Git for Windows checks a symbolic link out as a plain text file. Commit both.
+Both folders hold the same files. They are real copies rather than a link from one to the other, because Git for Windows checks a symbolic link out as a plain text file. Commit both. A project made for some tools only (`--agents codex`) gets only the folder those tools read: `.agents/skills/` for Codex and Grok Build, `.claude/skills/` for Claude Code.
 
 ## New projects
 

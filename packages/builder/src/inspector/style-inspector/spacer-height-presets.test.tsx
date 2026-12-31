@@ -155,6 +155,13 @@ describe("a Spacer's Height presets", () => {
     expect(presets().closest(".nx-spacer-presets")).not.toBeNull();
   });
 
+  it("is a row labelled above, its chips across the row under its label", () => {
+    mount("core/spacer");
+    expect(
+      presets().closest(".nx-inspector__field")?.getAttribute("data-row")
+    ).toBe("above");
+  });
+
   it("is held on a Spacer locked in Layers", () => {
     mount("core/spacer", { locked: true });
     // Held by the section's fieldset, as the section's other fields are.

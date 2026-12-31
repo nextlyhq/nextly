@@ -82,6 +82,10 @@ async function boot(dialect: TestDialect): Promise<{
   const created = await h.createEntry(
     { collectionName: SLUG, overrideAccess: true },
     {
+      // A title too: the collection declares none, so publishing is refused
+      // by the title's required rule since an untitled draft stays
+      // untitled (#6010).
+      title: "live",
       body: "live",
       ops: { note: "live-note", runbook: "live-runbook" },
       status: "published",

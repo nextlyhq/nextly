@@ -23,8 +23,18 @@ interface ReviewFingerprints {
   sourceFingerprint?: string;
 }
 
+/** What is told of the translation shown, beside what changed in its source. */
+interface TranslationShown extends ReviewFingerprints {
+  /**
+   * Where the translation shown came from, as its record says: a held draft's
+   * where that is what is shown, `null` where it has no record. Absent where an
+   * older server answers.
+   */
+  origin?: string | null;
+}
+
 /** The source as the translation was made, and as it is now, as stored. */
-export type SourceChange = ReviewFingerprints &
+export type SourceChange = TranslationShown &
   (
     | {
         available: true;
@@ -41,11 +51,15 @@ export type SourceChange = ReviewFingerprints &
       }
   );
 
-/** One translated field of a document. */
+/** One translated field of a document, or one text inside it. */
 export interface TranslatedFieldRef {
   document: TranslatedDocument;
   /** The translation's language. */
   locale: string;
+  /**
+   * The field's name, or, for a text inside a container, the path its record
+   * is kept by (`slides#<row id>.caption`).
+   */
   field: string;
 }
 

@@ -233,6 +233,26 @@ describe("the bar over a collection template's canvas", () => {
     );
   });
 
+  it("says the posts that picked another template, beside those with their own design", async () => {
+    renderStrip(
+      previewOf({ reach: { entries: 38, total: 42, own: 2, picked: 2 } })
+    );
+    fireEvent.focus(screen.getByText("38 posts"));
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      "38 of 42 posts. 2 have their own design. 2 use another template."
+    );
+  });
+
+  it("says one post that picked another template, with no own designs, in the singular", async () => {
+    renderStrip(
+      previewOf({ reach: { entries: 3, total: 4, own: 0, picked: 1 } })
+    );
+    fireEvent.focus(screen.getByText("3 posts"));
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      "3 of 4 posts. 1 uses another template."
+    );
+  });
+
   it("offers nothing on the count where every post follows the template", () => {
     renderStrip(previewOf({ reach: { entries: 4, total: 4, own: 0 } }));
     const count = screen.getByText("4 posts");

@@ -61,7 +61,10 @@ import {
   actorForScope,
   actorForUser,
 } from "../../auth/access/resolve-actor";
-import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import type {
+  AuthenticatedScope,
+  PersonBehind,
+} from "../../auth/authenticated-scope";
 import { isUniqueViolation } from "../../database/errors";
 import { NextlyError } from "../../errors";
 import type { WorkflowRefusalPublicData } from "../../errors/public-data";
@@ -71,7 +74,10 @@ import {
   type CallerGrants,
 } from "../../shared/lib/field-level-registry";
 import type { UserContext } from "../collections/services/collection-types";
-import type { ContentEventActor } from "../content-events/actor";
+import {
+  contentEventActor,
+  type ContentEventActor,
+} from "../content-events/actor";
 import {
   contentEventKind,
   registerContentEventKind,
@@ -150,7 +156,19 @@ import { readWorkflowSettings } from "./workflow-settings-repository";
  */
 export type WorkflowCaller =
   | { kind: "user"; userId: string }
-  | { kind: "key"; keyId: string; userId: string; scope: AuthenticatedScope }
+  | {
+      kind: "key";
+      keyId: string;
+      userId: string;
+      scope: AuthenticatedScope;
+      /**
+       * Set where the scope holds a person to less than they may do, as an AI
+       * app's pass does: who the move is recorded as, and what is asked once
+       * more before it is made. Judged as a key all the same, so a step only a
+       * person takes is refused.
+       */
+      person?: PersonBehind;
+    }
   | { kind: "system" };
 
 /**
@@ -460,6 +478,7 @@ async function resolveCaller(
       }
       // The key's actor as a gate builds it from the scope, named with the key's id.
       const scoped = actorForScope(caller.scope, { id: caller.userId });
+      const { person } = caller;
       return {
         actor: actorForKey({
           keyId: caller.keyId,
@@ -469,8 +488,14 @@ async function resolveCaller(
           superAdmin: scoped.superAdmin,
         }),
         accountable: caller.userId,
-        event: { kind: "apiKey", id: caller.keyId, name: null },
-        ownerId: caller.userId,
+        event:
+          person === undefined
+            ? { kind: "apiKey", id: caller.keyId, name: null }
+            : contentEventActor(
+                person.actor,
+                (await readPerson(adapter, caller.userId))?.name ?? null
+              ),
+        ownerId: person === undefined ? caller.userId : null,
       };
     }
     case "system":
@@ -1037,7 +1062,8 @@ async function readParts(
     c.input.document,
     c.workflow,
     namedParts(c.input.parts, c.table.localized),
-    c.liveOn
+    c.liveOn,
+    c.table.localized
   );
 }
 
@@ -1050,9 +1076,11 @@ async function readPartsOn(
   document: ReviewDocument,
   workflow: Workflow,
   parts: readonly (string | null)[],
-  liveOn: ReadonlyMap<string | null, boolean>
+  liveOn: ReadonlyMap<string | null, boolean>,
+  /** Whether the document keeps translations, as its table says: see `pendingPartsOn`. */
+  localized: boolean
 ): Promise<PartRead[]> {
-  const pending = await pendingPartsOn(tx, document);
+  const pending = await pendingPartsOn(tx, document, localized);
   const read: PartRead[] = [];
   for (const part of parts) {
     const state = await readReviewState(tx, partOf(document, part));
@@ -1751,6 +1779,9 @@ export async function takeWorkflowStep(
   const step = findStep(registered.workflow, input.step);
   const context = await prepareStep(adapter, input, registered, step);
   ensureWorkflowContentEventKinds();
+  // Everything read so far took time, in which the credential that acts for a
+  // person may have ended. Once the transaction has begun, the move is made.
+  if (input.caller.kind === "key") await input.caller.person?.mayStillChange();
   const outcome = await adapter.transaction(tx => runStep(tx, context));
   if (!("taken" in outcome)) {
     throw await hiddenFieldsForbidden(adapter, context, outcome.hidden);
@@ -1806,7 +1837,7 @@ async function submitStepOut(
   refuseUnknownParts(table, parts, () => "parts");
   const liveOn = await livePartsOf(adapter, input.document, parts);
   const read = await adapter.transaction(tx =>
-    readPartsOn(tx, input.document, workflow, parts, liveOn)
+    readPartsOn(tx, input.document, workflow, parts, liveOn, table.localized)
   );
   const idle = read.filter(entry => !staged(entry));
   if (idle.length > 0) {
@@ -1990,7 +2021,9 @@ async function readAssignedParts(
       document.scopeSlug,
       document.entryId,
     ]);
-    const pending = pendingOf.get(key) ?? (await pendingPartsOn(tx, document));
+    const pending =
+      pendingOf.get(key) ??
+      (await pendingPartsOn(tx, document, c.tables[index].localized));
     pendingOf.set(key, pending);
     const state = await readReviewState(tx, partOf(document, part));
     const content = { live: c.live[index] === true, pending: pending(part) };

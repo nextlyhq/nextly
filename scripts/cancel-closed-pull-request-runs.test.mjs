@@ -91,22 +91,22 @@ describe("the command a workflow step runs", () => {
 
   it("cancels each of the pull request's unfinished runs, and nothing else", async () => {
     const { fetchImpl, calls } = api({ queued: [run(1), run(5, { event: "push" })], in_progress: [run(2), run(99)] });
-    expect(await main(env, { fetchImpl })).toBe(0);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(0);
     expect(calls.filter(call => call.startsWith("POST"))).toEqual([`POST repos/${REPO}/actions/runs/1/cancel`, `POST repos/${REPO}/actions/runs/2/cancel`]);
   });
 
   it("reads every unfinished state, so a run waiting or pending is cancelled too", async () => {
     const { fetchImpl, calls } = api({ waiting: [run(3)], pending: [run(4)] });
-    expect(await main(env, { fetchImpl })).toBe(0);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(0);
     expect(calls).toContain(`POST repos/${REPO}/actions/runs/3/cancel`);
     expect(calls).toContain(`POST repos/${REPO}/actions/runs/4/cancel`);
   });
 
   it("counts a run that finished in the meantime as done, and fails on a refused cancel", async () => {
     const finished = api({ queued: [run(1)] }, () => 409);
-    expect(await main(env, { fetchImpl: finished.fetchImpl })).toBe(0);
+    expect(await main(env, { fetchImpl: finished.fetchImpl, settleMs: 0 })).toBe(0);
     const refused = api({ queued: [run(1)] }, () => 403);
-    expect(await main(env, { fetchImpl: refused.fetchImpl })).toBe(1);
+    expect(await main(env, { fetchImpl: refused.fetchImpl, settleMs: 0 })).toBe(1);
   });
 
   it("cancels nothing when the pull request is open again by the time this runs", async () => {
@@ -119,7 +119,7 @@ describe("the command a workflow step runs", () => {
       if (url.endsWith(`/pulls/${PULL.number}`)) return { ok: true, status: 200, json: async () => ({ state: "open" }) };
       return { ok: true, status: 200, json: async () => ({ total_count: 1, workflow_runs: url.includes("status=queued&") && url.includes("event=pull_request&") ? [run(1)] : [] }) };
     };
-    expect(await main(env, { fetchImpl })).toBe(0);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(0);
     expect(posts).toEqual([]);
   });
 
@@ -129,7 +129,7 @@ describe("the command a workflow step runs", () => {
       calls.push(method);
       return { ok: false, status: 500, json: async () => ({}) };
     };
-    expect(await main(env, { fetchImpl })).toBe(1);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(1);
     expect(calls).not.toContain("POST");
   });
 
@@ -143,7 +143,7 @@ describe("the command a workflow step runs", () => {
       const queued = url.includes("status=queued&") && url.includes("event=pull_request&");
       return { ok: true, status: 200, json: async () => ({ total_count: queued ? 5 : 0, workflow_runs: queued ? [run(1)] : [] }) };
     };
-    expect(await main(env, { fetchImpl })).toBe(1);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(1);
     expect(posts).toEqual([1]);
   });
 
@@ -161,7 +161,7 @@ describe("the command a workflow step runs", () => {
       const total = queued ? (queuedReads === 1 ? 2 : 1) : 0;
       return { ok: true, status: 200, json: async () => ({ total_count: total, workflow_runs: queued ? [run(1)] : [] }) };
     };
-    expect(await main(env, { fetchImpl })).toBe(0);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(0);
     expect(posts).toEqual([1]);
   });
 
@@ -175,7 +175,7 @@ describe("the command a workflow step runs", () => {
       const total = queued ? (queuedReads <= 2 ? 2 : 1) : 0;
       return { ok: true, status: 200, json: async () => ({ total_count: total, workflow_runs: queued ? [run(1)] : [] }) };
     };
-    expect(await main(env, { fetchImpl })).toBe(0);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(0);
     expect(queuedReads).toBe(3);
   });
 
@@ -190,7 +190,7 @@ describe("the command a workflow step runs", () => {
       const full = url.includes("status=queued&") && url.includes("event=pull_request&");
       return { ok: true, status: 200, json: async () => ({ total_count: full ? 1500 : 0, workflow_runs: full ? page : [] }) };
     };
-    expect(await main(env, { fetchImpl })).toBe(1);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(1);
     expect(posts).toBe(100);
   });
 
@@ -205,7 +205,56 @@ describe("the command a workflow step runs", () => {
       },
     };
     const { fetchImpl, calls } = api(byStatus);
-    expect(await main(env, { fetchImpl })).toBe(0);
+    expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(0);
     expect(calls.filter(call => call.startsWith("POST"))).toEqual([`POST repos/${REPO}/actions/runs/1/cancel`, `POST repos/${REPO}/actions/runs/9/cancel`]);
+  });
+
+  describe("a run left cancelling after its cancel was accepted", () => {
+    /**
+     * A fetch listing `queued` runs, answering each cancel with `cancelStatus`, each read of one run with
+     * the state `stateAfter` gives it, and each force-cancel with `forceStatus`, recording the POSTs.
+     */
+    function stuck({ queued, cancelStatus = () => 202, stateAfter, forceStatus = () => 202 }) {
+      const posts = [];
+      const fetchImpl = async (url, { method = "GET" } = {}) => {
+        const path = url.replace("https://api.github.com/", "");
+        const id = Number(path.split("/").at(method === "POST" ? -2 : -1));
+        if (method === "POST") {
+          posts.push(path);
+          const status = path.endsWith("/force-cancel") ? forceStatus(id) : cancelStatus(id);
+          return { ok: status < 300, status };
+        }
+        if (/actions\/runs\/\d+$/.test(path)) return { ok: true, status: 200, json: async () => ({ id, status: stateAfter(id) }) };
+        return listed(path, { queued });
+      };
+      return { fetchImpl, posts };
+    }
+
+    it("force-cancels each accepted run still unfinished after the wait, and only those", async () => {
+      const states = { 1: "queued", 2: "in_progress", 3: "completed" };
+      const { fetchImpl, posts } = stuck({ queued: [run(1), run(2), run(3)], stateAfter: id => states[id] });
+      expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(0);
+      expect(posts.filter(path => path.endsWith("/force-cancel"))).toEqual([`repos/${REPO}/actions/runs/1/force-cancel`, `repos/${REPO}/actions/runs/2/force-cancel`]);
+    });
+
+    it("never force-cancels a run whose cancel answered that it had finished", async () => {
+      const { fetchImpl, posts } = stuck({ queued: [run(1)], cancelStatus: () => 409, stateAfter: () => "queued" });
+      expect(await main(env, { fetchImpl, settleMs: 0 })).toBe(0);
+      expect(posts.filter(path => path.endsWith("/force-cancel"))).toEqual([]);
+    });
+
+    it("counts a force-cancel answered 409 as done, and fails on a refused one", async () => {
+      const finished = stuck({ queued: [run(1)], stateAfter: () => "queued", forceStatus: () => 409 });
+      expect(await main(env, { fetchImpl: finished.fetchImpl, settleMs: 0 })).toBe(0);
+      const refused = stuck({ queued: [run(1)], stateAfter: () => "queued", forceStatus: () => 403 });
+      expect(await main(env, { fetchImpl: refused.fetchImpl, settleMs: 0 })).toBe(1);
+    });
+
+    it("waits only when a cancel was accepted, so a pull request with no runs left returns at once", async () => {
+      // A ten-minute wait would outlast the test's own timeout, so finishing at all shows it was skipped.
+      const { fetchImpl, posts } = stuck({ queued: [], stateAfter: () => "queued" });
+      expect(await main(env, { fetchImpl, settleMs: 600_000 })).toBe(0);
+      expect(posts).toEqual([]);
+    });
   });
 });

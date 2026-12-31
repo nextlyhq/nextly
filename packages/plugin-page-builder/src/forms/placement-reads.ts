@@ -10,7 +10,6 @@ import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 import type { FormAccess } from "@nextlyhq/plugin-sdk/blocks";
 
 import { singleLabelsOf } from "../bindings-report/route";
-import { setBuilderPath } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { componentUsageIndex } from "../component-usage";
@@ -245,7 +244,10 @@ export function placementReadsOf(
       return settings.defaultLayout;
     },
     layoutsSlug,
-    layoutEditHref: id => setBuilderPath(layoutsSlug(), id),
+    // The set's own form: the builder no longer opens a set, and a set
+    // exists only until the carry-over to each page's own parts finishes.
+    layoutEditHref: id =>
+      `/admin/collections/${encodeURIComponent(layoutsSlug())}/${encodeURIComponent(id)}`,
     readable: (collection, ids, access) =>
       readableEntries(ctx, collection, ids, access),
     readableSingles: (slugs, access) => readableSingles(ctx, slugs, access),

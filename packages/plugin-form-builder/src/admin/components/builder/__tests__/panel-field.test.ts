@@ -229,10 +229,12 @@ describe("the panel's spelling of a form's settings", () => {
 
   it("keeps a plugin setting named like the form's own settings", () => {
     // Any key a plugin declares is its own, `form` included.
-    const field = {
+    // Declared by the plugin, so no form field type names it.
+    const withPluginOptions = {
       ...EVERY_TYPE[13]!,
       pluginOptions: { form: "compact" },
-    } as AnyFormField;
+    };
+    const field = withPluginOptions as AnyFormField;
     const panel = toPanelField(field, "f-13");
     expect(panel.pluginOptions).toStrictEqual({ form: "compact" });
     expect(fromPanelField({ ...panel, label: "Rating" })).toStrictEqual({

@@ -10,12 +10,16 @@
  * have, or leaving a number-id table unmatched, is refused naming the plugin.
  */
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { defineCollection, text } from "../../../config";
 
 import type {
   ExtensionColumn,
   ExtensionTable,
 } from "../../../domains/schema/extension/types";
 import type { PluginDefinition } from "../../plugin-context";
+import { createOutgoingFilter } from "../../../domains/data/secrets/outgoing-filter";
 import { collectPluginArchives, type ArchiveSchema } from "../collect";
 import type { PluginReferenceShape } from "../../../domains/data/references/plugin-reference-shapes";
 import type { PluginArchiveDeclaration, PluginArchiveTable } from "../types";
@@ -249,12 +253,14 @@ describe("collectPluginArchives", () => {
     });
 
     const seen: unknown[] = [];
-    const visited = collected.referenceShapes
-      .get("item-links")
-      ?.visit("the value", reference => {
+    const visited = collected.referenceShapes.get("item-links")?.shape.visit(
+      "the value",
+      reference => {
         seen.push(reference);
         return undefined;
-      });
+      },
+      undefined
+    );
     expect(visited).toBe("the value");
     // Its own renamed collection as the site names it; another as it is.
     expect(seen).toEqual([
@@ -470,6 +476,378 @@ describe("collectPluginArchives", () => {
           })
         )
       ).toBe("not refused");
+    });
+  });
+});
+
+describe("collectPluginArchives, what a plugin labels", () => {
+  const optionsTable = ownTable(PLUGIN, "options", [
+    column("id", "id", "varchar", { primaryKey: true }),
+    column("optionKey", "option_key"),
+    column("value", "value"),
+  ]);
+
+  /** A plugin with a collection, a Single and settings to label. */
+  function labelling(
+    archive: PluginArchiveDeclaration,
+    extra: Partial<PluginDefinition> = {}
+  ): PluginDefinition {
+    return {
+      name: PLUGIN,
+      version: "1.0.0",
+      nextly: "*",
+      contributes: {
+        collections: [
+          {
+            slug: "items",
+            fields: [
+              { name: "title", type: "text" },
+              { name: "ownerEmail", type: "text" },
+              { name: "parentId", type: "text" },
+              // A nameless group keeps its fields on the entry.
+              {
+                type: "group",
+                fields: [{ name: "verification", type: "text" }],
+              },
+            ],
+          },
+          { slug: "cache", fields: [] },
+        ] as unknown as NonNullable<
+          PluginDefinition["contributes"]
+        >["collections"],
+        singles: [
+          { slug: "site", fields: [{ name: "address", type: "text" }] },
+        ] as unknown as NonNullable<PluginDefinition["contributes"]>["singles"],
+        settings: z.object({ report: z.string(), theme: z.string() }),
+        archive,
+      },
+      ...extra,
+    };
+  }
+
+  const collected = (
+    definition: PluginDefinition,
+    tables: ExtensionTable[] = []
+  ) =>
+    collectPluginArchives({ plugins: [definition], schema: schemaOf(tables) });
+
+  it("turns a table's row rule and backup mark into core's, under column names", () => {
+    const labelFor = (value: unknown) =>
+      value === "starter"
+        ? ({ label: "runtime", keptInBackups: true } as const)
+        : value === "bogus"
+          ? ("public" as unknown as "content")
+          : undefined;
+    const archives = collected(
+      labelling({
+        tables: {
+          options: {
+            labels: {},
+            rows: { decidedBy: "optionKey", labelFor },
+            keptInBackups: true,
+            ...calls,
+          },
+        },
+      }),
+      [optionsTable]
+    );
+    const labels = archives.labels.otherTables.p__options.labels;
+
+    expect(labels.keptInBackups).toBe(true);
+    expect(labels.rows?.decidedBy).toBe("option_key");
+    expect(labels.rows?.labelFor("starter", {})).toEqual({
+      label: "runtime",
+      keptInBackups: true,
+    });
+    expect(labels.rows?.labelFor("other", {})).toBeUndefined();
+    // An answer that is no label labels nothing, so the row stays home.
+    expect(labels.rows?.labelFor("bogus", {})).toBeNull();
+  });
+
+  it("labels its collections and Singles by the slugs this site gives them, with each declared field", () => {
+    const archives = collected(
+      labelling(
+        {
+          collections: {
+            items: {
+              label: "content",
+              fields: { ownerEmail: "personal" },
+              siteSpecific: ["verification"],
+            },
+          },
+          singles: { site: { label: "settings", siteSpecific: ["address"] } },
+        },
+        { renameMap: { items: "renamed-items" } }
+      )
+    );
+
+    expect(archives.labels.entities.collections).toEqual({
+      "renamed-items": {
+        why: `labelled by the plugin "${PLUGIN}" in its archive hook`,
+        label: "content",
+        fields: { ownerEmail: "personal" },
+        siteSpecific: ["verification"],
+        declared: ["title", "ownerEmail", "parentId", "verification"],
+      },
+    });
+    expect(Object.keys(archives.labels.entities.singles)).toEqual(["site"]);
+  });
+
+  it("reads a field's ids in a collection, its own named as this site names it", () => {
+    const archives = collected(
+      labelling(
+        {
+          collections: {
+            items: { references: { parentId: { collection: "items" } } },
+          },
+        },
+        { renameMap: { items: "renamed-items" } }
+      )
+    );
+    const shape = archives.fieldReferences.collections
+      .get("renamed-items")
+      ?.get("parentId")?.shape;
+    const seen: unknown[] = [];
+    const visited = shape?.visit(
+      ["a", "b"],
+      reference => {
+        seen.push(reference);
+        return "id" in reference && reference.id === "a" ? "z" : undefined;
+      },
+      undefined
+    );
+
+    expect(seen).toEqual([
+      { collection: "renamed-items", id: "a" },
+      { collection: "renamed-items", id: "b" },
+    ]);
+    expect(visited).toEqual(["z", "b"]);
+  });
+
+  it("reads a site with no schema of its own as one with no tables", () => {
+    const archives = collectPluginArchives({
+      plugins: [labelling({ collections: { items: { label: "personal" } } })],
+      schema: null,
+    });
+
+    expect(archives.notIncluded).toEqual([]);
+    expect(archives.plugins.map(each => each.tables)).toEqual([[]]);
+    expect(archives.labels.entities.collections.items?.label).toBe("personal");
+  });
+
+  it("labels its settings keys, and reads a turned-off plugin's labels too", () => {
+    const archives = collected(
+      labelling({ settings: { report: "runtime" } }, { enabled: false })
+    );
+
+    expect(archives.labels.pluginSettings).toEqual({
+      [PLUGIN]: { report: "runtime" },
+    });
+  });
+
+  it("keeps the settings labels of a plugin named __proto__ as its own", () => {
+    const archives = collected(
+      labelling({ settings: { report: "runtime" } }, { name: "__proto__" })
+    );
+
+    // An own key, which the filter looks its owner up by.
+    expect(Object.hasOwn(archives.labels.pluginSettings, "__proto__")).toBe(
+      true
+    );
+    expect(archives.labels.pluginSettings["__proto__"]).toEqual({
+      report: "runtime",
+    });
+  });
+
+  it("counts the title and slug its define call added as core's values, not the author's fields", () => {
+    const definition: PluginDefinition = {
+      name: PLUGIN,
+      version: "1.0.0",
+      nextly: "*",
+      contributes: {
+        collections: [
+          defineCollection({
+            slug: "items",
+            fields: [text({ name: "body" })],
+          }),
+          defineCollection({
+            slug: "titled",
+            fields: [text({ name: "title" }), text({ name: "body" })],
+          }),
+        ],
+        archive: {
+          collections: {
+            items: { fields: { body: "personal", title: "content" } },
+            titled: { fields: { body: "personal" } },
+          },
+        },
+      },
+    };
+    const { collections } = collected(definition).labels.entities;
+
+    // The added ones may still be labelled by name, as `title` is here.
+    expect(collections.items?.declared).toEqual(["body"]);
+    // A title its author declared is the author's.
+    expect(collections.titled?.declared).toEqual(["title", "body"]);
+  });
+
+  it("keeps home every settings key of a plugin that labels none, naming each, and accepts a key kept in backups", () => {
+    const row = (key: string) => ({
+      owner: PLUGIN,
+      key,
+      value: '"x"',
+      is_secret: false,
+      updated_at: "2026-01-01",
+      updated_by: null,
+    });
+    const filterOf = (archive: PluginArchiveDeclaration) =>
+      createOutgoingFilter({
+        dialect: "sqlite",
+        profile: { kind: "backup" },
+        ...collected(labelling(archive)).labels,
+      });
+
+    // No labels, or an empty list: nothing the plugin keeps leaves on
+    // core's guess, and the archive names what stayed.
+    for (const archive of [{}, { settings: {} }]) {
+      const filter = filterOf(archive);
+      expect(filter.row("nextly_plugin_settings", row("report"))).toBeNull();
+      expect(filter.warnings()).toEqual([
+        { table: "nextly_plugin_settings", row: `${PLUGIN}: report` },
+      ]);
+    }
+    // A setting of this site alone, in its own backup and no other.
+    const kept = {
+      settings: { report: { label: "runtime", keptInBackups: true } },
+    } as const;
+    expect(
+      filterOf(kept).row("nextly_plugin_settings", row("report"))
+    ).not.toBeNull();
+  });
+
+  it("keeps a turned-off plugin's { collection } references and leaves out its own visits", () => {
+    // A visit is the plugin's code, and its `prepare` would need a context
+    // a turned-off plugin does not have; reading ids in a collection is core's.
+    const archive: PluginArchiveDeclaration = {
+      collections: {
+        items: {
+          references: {
+            parentId: { collection: "items" },
+            title: { prepare: async () => new Set(), visit: value => value },
+          },
+        },
+      },
+    };
+    const fieldsOf = (definition: PluginDefinition) => [
+      ...(collected(definition)
+        .fieldReferences.collections.get("items")
+        ?.keys() ?? []),
+    ];
+
+    expect(fieldsOf(labelling(archive, { enabled: false }))).toEqual([
+      "parentId",
+    ]);
+    // The control: the same plugin turned on keeps both.
+    expect(fieldsOf(labelling(archive))).toEqual(["parentId", "title"]);
+  });
+
+  describe("refuses, naming the plugin", () => {
+    const cases: Array<{
+      title: string;
+      archive: PluginArchiveDeclaration;
+      reason: string;
+    }> = [
+      {
+        title: "a collection it does not contribute",
+        archive: { collections: { posts: { label: "content" } } },
+        reason: "archive-entity-unknown",
+      },
+      {
+        title: "a field the collection does not have",
+        archive: { collections: { items: { fields: { body: "content" } } } },
+        reason: "archive-label-unknown-column",
+      },
+      {
+        title: "a site-specific field the collection does not have",
+        archive: { collections: { items: { siteSpecific: ["body"] } } },
+        reason: "archive-entity-unknown-field",
+      },
+      {
+        title: "an entity label that is not a label",
+        archive: {
+          collections: {
+            items: { label: "public" as unknown as "content" },
+          },
+        },
+        reason: "archive-label-invalid",
+      },
+      {
+        title: "a collection both labelled and derived",
+        archive: {
+          collections: { cache: { label: "content" } },
+          derived: { collections: ["cache"] },
+          rebuild: () => {},
+        },
+        reason: "archive-entity-labelled-and-derived",
+      },
+      {
+        title: "a field reference that is neither a collection nor a visit",
+        archive: {
+          collections: {
+            items: {
+              references: {
+                parentId: { media: true } as unknown as { collection: string },
+              },
+            },
+          },
+        },
+        reason: "archive-field-reference-invalid",
+      },
+      {
+        title: "a settings key its schema does not declare",
+        archive: { settings: { colour: "settings" } },
+        reason: "archive-label-unknown-column",
+      },
+      {
+        title:
+          "a settings label that is neither a label nor runtime a backup keeps",
+        archive: {
+          settings: {
+            report: {
+              label: "content",
+              keptInBackups: true,
+            } as unknown as "content",
+          },
+        },
+        reason: "archive-label-invalid",
+      },
+    ];
+
+    it.each(cases)("$title", ({ archive, reason }) => {
+      expect(refusedFor(() => collected(labelling(archive)))).toMatchObject({
+        code: "PLUGIN_RESOLUTION_ERROR",
+        reason,
+        plugin: PLUGIN,
+      });
+    });
+
+    it("a row rule on a column the table does not have", () => {
+      expect(
+        refusedFor(() =>
+          collected(
+            labelling({
+              tables: {
+                options: {
+                  labels: {},
+                  rows: { decidedBy: "missing", labelFor: () => undefined },
+                  ...calls,
+                },
+              },
+            }),
+            [optionsTable]
+          )
+        )
+      ).toMatchObject({ reason: "archive-row-rule-invalid", plugin: PLUGIN });
     });
   });
 });

@@ -452,9 +452,11 @@ function ComponentForm(
           </div>
 
           <DialogFooter>
+            {/* The outline button at the main button's height, as every
+                builder dialog's Cancel is. */}
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               disabled={busy}
               onClick={onClose}
             >

@@ -36,7 +36,15 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { z } from "zod";
 
 import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
@@ -46,6 +54,7 @@ import { recordDeclaredClosedMarks } from "../../../init/record-declared-closed-
 import { getNextlyLogger } from "../../../observability/logger";
 import { runWithRequestCaller } from "../../../auth/caller-scope";
 import { createPluginAudit } from "../../../plugins/plugin-audit-provider";
+import { definePlugin } from "../../../plugins/plugin-context";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -53,6 +62,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { _resetEnvCache } from "../../../shared/lib/env";
 import { writeOperation } from "../../../operations/__tests__/fixtures";
 import type { OperationRunContext } from "../../../operations/definition";
 import { assembleOperationList } from "../../../operations/list";
@@ -69,6 +79,7 @@ import { container } from "../../../di/container";
 import { defineJob, type JobRegistry } from "../../jobs/job-registry";
 import { JobsRepository } from "../../jobs/jobs-repository";
 import { recordAddressSearch } from "../../email/address-search-activity";
+import { defineSuperAdminEmail } from "../../email/plugin-super-admin-email";
 import { recordProviderActivity } from "../../email/provider-activity";
 import { recordQueuedEmailActivity } from "../../email/queued-email-activity";
 import { recordTemplateActivity } from "../../email/template-activity";
@@ -108,6 +119,9 @@ import {
   sessionCookie,
 } from "./security-rows-fixture";
 
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
+
 /** What no stored column may hold, in any spelling the inputs use. */
 const MARKER = /marker-?7f3c/i;
 /** A value marked so a row holding any part of it is found. */
@@ -143,11 +157,29 @@ const FILES = "contracts";
 /** A collection translated into Spanish, whose translations are reviewed. */
 const NOTES = "notes";
 
+/** A plugin declaring one email to the site's owners. */
+const OWNER_MAIL_PLUGIN = definePlugin({
+  name: "@test/owner-mail",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    superAdminEmails: [
+      defineSuperAdminEmail({
+        event: "providers-changed",
+        label: "Providers changed",
+        why: "Content may go somewhere new.",
+      }),
+    ],
+  },
+});
+
 async function boot(dialect: TestDialect): Promise<Install> {
   const storage = new MemoryPrivateStorage();
   const t = await createTestNextly({
     dialect,
     storagePlugins: [storage.plugin([FILES])],
+    // A plugin that may email the owners, so its event can be turned off.
+    plugins: [OWNER_MAIL_PLUGIN],
     localization: { locales: ["en", "es"], defaultLocale: "en" },
     collections: [
       defineCollection({
@@ -264,6 +296,19 @@ type Driver = (i: Install) => Promise<void>;
 /** The origin the auth router's requests come from, its own. */
 const ORIGIN = "http://localhost";
 
+// The invite driver's link needs the site's address. These requests carry no
+// address the site has said is its own (no Host, and not under `next dev`),
+// so the address is set as a site behind such requests would set it. The
+// environment is validated once and cached, so the cache is dropped around it.
+beforeAll(() => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", ORIGIN);
+  _resetEnvCache();
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+  _resetEnvCache();
+});
+
 /**
  * A password change through the auth router, as the admin's form sends it:
  * signed in as the person, with the cross-site token pair when `csrf`.
@@ -305,6 +350,7 @@ async function previewLinks(
       method: "POST",
       headers: {
         cookie: await sessionCookie(i.admin),
+        origin: ORIGIN,
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
@@ -522,7 +568,9 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
     const { item } = (await res.json()) as {
       item: { invite: { link: string } };
     };
-    inviteToken = String(new URL(item.invite.link).searchParams.get("token"));
+    inviteToken = String(
+      new URL(item.invite.link, SITE).searchParams.get("token")
+    );
   },
   // The invitation just made, taken up with a marked password.
   "user-invite-accepted": async i => {
@@ -947,6 +995,50 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
     await i.t.nextly.jobs.cancel({ id, ...checked });
   },
   "operation-runs": driveOperationRuns,
+  // The AI access setting turned from Off to Drafts and back by the admin,
+  // through its route: each row keeps the two levels and no value. Then who
+  // may connect AI apps moved to a role named by the marked value: its row
+  // keeps the role's id and never its name.
+  "ai-access": async i => {
+    for (const change of [
+      { from: "off", to: "drafts" },
+      { from: "drafts", to: "off" },
+    ]) {
+      await expectStatus(
+        await adminCall(i, "PATCH", ["ai-access"], change),
+        200
+      );
+    }
+    const { items } = await i.t.nextly.permissions.find({ limit: 1 });
+    const made = await i.t.nextly.roles.create({
+      data: {
+        name: `${VALUE} connects`,
+        slug: "connects-ai-apps",
+        permissionIds: items.map(permission => String(permission.id)),
+      },
+    });
+    await expectStatus(
+      await adminCall(i, "PATCH", ["ai-access", "who-may-connect"], {
+        version: null,
+        to: { who: "chosen", roleIds: [String(made.item.id)] },
+      }),
+      200
+    );
+  },
+  // An owner turning a plugin's email off and on again, through its route:
+  // each row keeps the plugin, the event and the choice, never a value.
+  "plugin-super-admin-emails": async i => {
+    for (const enabled of [false, true]) {
+      await expectStatus(
+        await adminCall(i, "PATCH", ["plugin-super-admin-emails"], {
+          plugin: "@test/owner-mail",
+          event: "providers-changed",
+          enabled,
+        }),
+        200
+      );
+    }
+  },
   // Both of its writers: a search by address, and a queued email retried.
   "email-deliveries": async i => {
     await recordAddressSearch({ actor: adminActor(i), found: 2 });

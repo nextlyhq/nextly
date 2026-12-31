@@ -73,6 +73,8 @@ function runRequest(): AIProviderRunRequest {
     target: null,
     personId: "person-1",
     agent: null,
+    startedBy: "api",
+    jobId: null,
   };
 }
 

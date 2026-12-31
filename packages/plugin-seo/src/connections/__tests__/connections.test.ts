@@ -1,15 +1,41 @@
 /**
- * The optional connections' pure parts: what each IndexNow answer means,
+ * The optional connections' pure parts: whether a site sends search pings,
+ * what each IndexNow answer means,
  * the one request a notice is, the property that is the site, and the state
  * the Connections tab is told, which never carries a credential.
  */
 import { withNextly } from "nextly/next";
 import { describe, expect, it } from "vitest";
 
-import { indexNowLine, keyCheckLine } from "../contract";
+import {
+  indexNowLine,
+  keyCheckLine,
+  searchPingsLine,
+  searchPingsOf,
+} from "../contract";
 import { INDEXNOW_KEY_ROUTE_PATH, resultOfStatus } from "../indexnow";
 import { INDEXNOW_ENDPOINT, sendIndexNow } from "../indexnow-send";
 import { propertyFor, searchConsoleState } from "../search-console";
+
+describe("whether a site sends search pings", () => {
+  it("is only a production site that isn't held; any other says why", () => {
+    const of = (
+      environment: "local" | "staging" | "production",
+      held: boolean
+    ) => searchPingsOf({ environment, held });
+    expect(of("production", false)).toBe("sent");
+    expect(of("production", true)).toBe("held");
+    // Off production the environment says it, held or not: its notes are
+    // dropped rather than kept to wait.
+    expect(of("staging", false)).toBe("staging");
+    expect(of("staging", true)).toBe("staging");
+    expect(of("local", true)).toBe("local");
+    expect(searchPingsLine("sent")).toBeUndefined();
+    expect(searchPingsLine("staging")).toBe(
+      "This is a staging site, so no search pings are sent from it."
+    );
+  });
+});
 
 describe("what IndexNow's answer means", () => {
   it("takes 200 as sent, 202 as accepted with the key not checked yet, 403 and 422 as a refused key, 429 as a rate limit", () => {

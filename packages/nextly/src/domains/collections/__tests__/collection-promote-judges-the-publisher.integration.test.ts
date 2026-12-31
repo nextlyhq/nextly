@@ -42,6 +42,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -246,7 +247,15 @@ describe.each(getConfiguredTestDialects())(
 
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
-        { body: "live", guarded: "live-value", status: "published" }
+        // A title with each: the collection declares none, so publishing is
+        // refused by the title's required rule since an untitled draft stays
+        // untitled (#6010).
+        {
+          title: "live",
+          body: "live",
+          guarded: "live-value",
+          status: "published",
+        }
       );
       const id = (created.data as { id?: string }).id as string;
 
@@ -309,6 +318,7 @@ describe.each(getConfiguredTestDialects())(
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
         {
+          title: "live",
           body: "live",
           ops: { runbook: "live-runbook" },
           status: "published",
@@ -355,7 +365,12 @@ describe.each(getConfiguredTestDialects())(
 
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
-        { body: "live", guarded: "live-value", status: "published" }
+        {
+          title: "live",
+          body: "live",
+          guarded: "live-value",
+          status: "published",
+        }
       );
       const id = (created.data as { id?: string }).id as string;
 
@@ -435,6 +450,7 @@ describe.each(getConfiguredTestDialects())(
       const created = await h.createEntry(
         { collectionName: slug, overrideAccess: true },
         {
+          title: "live",
           body: "live",
           gtext: "t",
           gdate: "2026-01-02T03:04:05.000Z",
@@ -500,6 +516,7 @@ describe.each(getConfiguredTestDialects())(
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
         {
+          title: "live",
           body: "live",
           ops: { runbook: "live-runbook" },
           status: "published",
@@ -546,7 +563,12 @@ describe.each(getConfiguredTestDialects())(
 
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
-        { body: "live", guarded: "live-value", status: "published" }
+        {
+          title: "live",
+          body: "live",
+          guarded: "live-value",
+          status: "published",
+        }
       );
       const id = (created.data as { id?: string }).id as string;
 
@@ -623,6 +645,7 @@ describe.each(getConfiguredTestDialects())(
       const created = await h.createEntry(
         { collectionName: slug, overrideAccess: true },
         {
+          title: "live",
           body: "live",
           goesLive: "2026-01-02T03:04:05.000Z",
           guarded: "live-value",
@@ -701,7 +724,12 @@ describe.each(getConfiguredTestDialects())(
 
       const created = await h.createEntry(
         { collectionName: slug, overrideAccess: true },
-        { body: "live", ops: { note: "live-note" }, status: "published" }
+        {
+          title: "live",
+          body: "live",
+          ops: { note: "live-note" },
+          status: "published",
+        }
       );
       const id = (created.data as { id?: string }).id as string;
 
@@ -755,6 +783,7 @@ describe.each(getConfiguredTestDialects())(
       const created = await h.createEntry(
         { collectionName: slug, overrideAccess: true },
         {
+          title: "live",
           body: "live",
           ops: { note: "live-note", runbook: "live-runbook" },
           status: "published",
@@ -831,7 +860,7 @@ describe.each(getConfiguredTestDialects())(
 
         const created = await h.createEntry(
           { collectionName: slug, overrideAccess: true },
-          { body: "live", ops: live, status: "published" }
+          { title: "live", body: "live", ops: live, status: "published" }
         );
         const id = (created.data as { id?: string }).id as string;
 
@@ -885,7 +914,12 @@ describe.each(getConfiguredTestDialects())(
 
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
-        { body: "live", guarded: "live-value", status: "published" }
+        {
+          title: "live",
+          body: "live",
+          guarded: "live-value",
+          status: "published",
+        }
       );
       const id = (created.data as { id?: string }).id as string;
 
@@ -935,7 +969,12 @@ describe.each(getConfiguredTestDialects())(
 
       const created = await h.createEntry(
         { collectionName: SLUG, overrideAccess: true },
-        { body: "live", guarded: "live-value", status: "published" }
+        {
+          title: "live",
+          body: "live",
+          guarded: "live-value",
+          status: "published",
+        }
       );
       const id = (created.data as { id?: string }).id as string;
 
@@ -992,7 +1031,7 @@ describe("a collection field rule is judged on the CALLER's own authority", () =
 
     const created = await h.createEntry(
       { collectionName: slug, overrideAccess: true },
-      { body: "b", secret: "before" }
+      { title: "b", body: "b", secret: "before" }
     );
     const id = (created.data as { id?: string }).id as string;
 
@@ -1005,6 +1044,7 @@ describe("a collection field rule is judged on the CALLER's own authority", () =
         authenticatedScope: {
           actorType: "apiKey",
           permissions: [`update-${slug}`, "write-secret"],
+          grants: grantsNamed([`update-${slug}`, "write-secret"]),
         },
       } as never,
       { body: "b2", secret: "after", _overwrite: true }

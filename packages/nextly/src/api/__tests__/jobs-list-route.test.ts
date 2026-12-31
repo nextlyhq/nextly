@@ -48,6 +48,7 @@ function job(
     lastError,
     cancelRequestedAt: null,
     personActions: null,
+    stuckSince: null,
     createdAt: at,
     updatedAt: at,
   };

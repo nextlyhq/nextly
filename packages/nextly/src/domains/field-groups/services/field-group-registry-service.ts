@@ -27,7 +27,10 @@ import {
   type RecordedWriteOptions,
 } from "../../collections/services/collection-registry-service";
 import type { TeardownAdapter } from "../../collections/services/teardown-adapter-in-transaction";
-import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import {
+  cachedRegistryRow,
+  clearRegistryRowCache,
+} from "../../dynamic-collections/services/collection-row-cache";
 import { teardownEntityI18n } from "../../i18n/migration/teardown-entity-i18n";
 import type { BuilderSaveSetup } from "../../schema/builder-save/collection-save";
 import type { SettledSave } from "../../schema/builder-save/settle-left-save";
@@ -37,6 +40,7 @@ import {
   schemaHashesMatch,
 } from "../../schema/services/schema-hash";
 import { isConfigOwnedSource } from "../../webhooks/recording-provenance";
+import { columnsNamedApart } from "../columns-named-apart";
 import {
   lookingUpRegistry,
   notedRegistryName,
@@ -452,12 +456,77 @@ export class FieldGroupRegistryService extends BaseRegistryService<
   }
 
   /**
+   * The columns of every stored field group's table whose names are not their fields' declared
+   * ones: what a save asks before it reads a definition to find a value sent under one.
+   * Kept as the registry's rows are, and read again once any registry write is made; undefined
+   * while a transaction is open, where nothing kept may be served.
+   */
+  async getColumnsNamedApart(): Promise<readonly string[] | undefined> {
+    if (this.adapter.transactionOpenInFlow()) return undefined;
+    const { columns } = await cachedRegistryRow(
+      this.adapter,
+      "field-group-columns-named-apart",
+      "",
+      async () => ({
+        columns: [
+          ...new Set(
+            (await this.getAllFieldLists()).flatMap(({ fields }) =>
+              columnsNamedApart(fields ?? [])
+            )
+          ),
+        ],
+      })
+    );
+    return columns;
+  }
+
+  /**
    * Every stored field group's table: where a row placed under a field-group instance can be,
    * whatever the definitions place now. Read on `executor` when a write's transaction supplies
    * one, so the read waits on no second connection, and as stored rather than cached.
    */
   async getAllTableNames(executor?: unknown): Promise<string[]> {
     return this.lookingUp(executor, () => this.storedTableNames(executor));
+  }
+
+  /**
+   * Every stored field group's slug, table and fields, read on `executor` as
+   * {@link getAllTableNames} reads the tables, through the same lookup and the
+   * same deserializing: for work inside a write's transaction that needs each
+   * group's definition beside its table, such as finding the rows of other
+   * entries' field groups that point at an entry being deleted.
+   */
+  async getAllDefinitionsOn(
+    executor?: unknown
+  ): Promise<{ slug: string; tableName: string; fields: unknown[] }[]> {
+    return this.lookingUp(executor, () => this.storedDefinitions(executor));
+  }
+
+  private async storedDefinitions(
+    executor?: unknown
+  ): Promise<{ slug: string; tableName: string; fields: unknown[] }[]> {
+    try {
+      const rows = await this.adapter.select<Record<string, unknown>>(
+        await this.resolveRegistryTableName(),
+        { columns: ["slug", "table_name", "fields"] },
+        executor
+      );
+      return rows.flatMap(row => {
+        const record = this.deserializeRecord(row);
+        return typeof record.tableName === "string" && record.tableName !== ""
+          ? [
+              {
+                slug: record.slug,
+                tableName: record.tableName,
+                fields: Array.isArray(record.fields) ? [...record.fields] : [],
+              },
+            ]
+          : [];
+      });
+    } catch (error) {
+      if (NextlyError.is(error)) throw error;
+      throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
+    }
   }
 
   private async storedTableNames(executor?: unknown): Promise<string[]> {
@@ -891,8 +960,8 @@ export class FieldGroupRegistryService extends BaseRegistryService<
    * Delete a Component: its nested instances, its translations, its table and
    * its registry row.
    *
-   * Every way a field group is deleted reaches this method (the Builder, the
-   * schema route and the Direct API), so the check that nothing depends on it
+   * Every way a field group is deleted reaches this method (the Builder and
+   * the schema route), so the check that nothing depends on it
    * lives here. It holds the schema lock from the check to the last drop: a
    * Builder save that places the field group, or a migration that keys its
    * table, cannot land between the two and be dropped with it.
@@ -956,7 +1025,7 @@ export class FieldGroupRegistryService extends BaseRegistryService<
 
     // Where a Builder save writer is set up, the delete is written as the field group's migration,
     // inside this same exclusion, so every entry point that deletes one (the Builder, the REST
-    // route, the Direct API) leaves no snapshot still recording its tables. Loaded on demand: the
+    // route) leaves no snapshot still recording its tables. Loaded on demand: the
     // writer reaches much of the schema machinery, and this registry is imported early.
     const { checkEntitySaveHistory, entitySaveDeps, writeEntityDelete } =
       await import("../../schema/builder-save/entity-save");

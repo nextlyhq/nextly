@@ -49,6 +49,7 @@ import {
   type LayoutValues,
   type ParentArrangement,
 } from "../../styles/plain-layout";
+import { findSettingField, setHereButton } from "../find-a-setting.fixture";
 import { inspectSelection } from "../inspector";
 import { InspectorPanel } from "../inspector-panel";
 import { styleEntries } from "../settings-entries";
@@ -247,10 +248,14 @@ function chosen(): string | undefined {
   const group = within(section("size")).getByRole("radiogroup", {
     name: "Height",
   });
-  return within(group)
-    .getAllByRole("radio")
-    .find(radio => radio.getAttribute("aria-checked") === "true")
-    ?.textContent?.trim();
+  return (
+    within(group)
+      .getAllByRole("radio")
+      .find(radio => radio.getAttribute("aria-checked") === "true")
+      // Drawn as an icon, a choice is named by its words.
+      ?.getAttribute("aria-label")
+      ?.trim()
+  );
 }
 
 function stored(device = "base"): Record<string, unknown> {
@@ -479,9 +484,8 @@ describe("what each Height choice writes", () => {
   });
 });
 
-describe("Height, found by Find a setting and Only changed", () => {
-  const search = () =>
-    screen.getByRole("searchbox", { name: "Find a setting" });
+describe("Height, found by Find a setting and Set here", () => {
+  const search = () => findSettingField();
   /** Height's row in Size, choices or field, and whether the filter shows it. */
   const heightShown = () => {
     const group = within(section("size")).queryByRole("radiogroup", {
@@ -518,12 +522,12 @@ describe("Height, found by Find a setting and Only changed", () => {
   ];
 
   for (const [name, page] of cases) {
-    it(`keeps ${name} in view through a search for it and through Only changed`, () => {
+    it(`keeps ${name} in view through a search for it and through Set here`, () => {
       mountPage(page());
       fireEvent.change(search(), { target: { value: "height" } });
       expect(heightShown()).toBe(true);
       fireEvent.change(search(), { target: { value: "" } });
-      fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+      fireEvent.click(setHereButton());
       expect(heightShown()).toBe(true);
     });
   }

@@ -29,6 +29,8 @@ const site = vi.hoisted(() => ({
   /** The posts, by id, and which of them the caller may read. */
   posts: {} as Record<string, Record<string, unknown>>,
   readable: new Set<string>(),
+  /** The title the template's working draft holds, or null where none waits. */
+  draftTitle: null as string | null,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
@@ -79,6 +81,7 @@ beforeEach(() => {
     p3: { id: "p3", title: "Private notes", slug: "private-notes" },
   };
   site.readable = new Set(["p1", "p2"]);
+  site.draftTitle = null;
 });
 
 /**
@@ -142,6 +145,11 @@ function setupWith(
       ({
         templatesCollection: "templates",
         declaredAddresses: declared,
+        templatesOf: async () => [
+          { id: "t1", title: "Post template", isDefault: true },
+          { id: "a1", title: "Post · Featured", isDefault: false },
+        ],
+        workingDraftTitleOf: async () => site.draftTitle,
       }) as unknown as TemplateGuardSetup,
     waitingEntries: async () => 0,
     servedEntries,
@@ -282,6 +290,20 @@ describe("publish-template's dry run", () => {
 
     expect(item.refusals).not.toEqual([]);
     expect(item.publishing).toBeUndefined();
+  });
+
+  it("answers a working draft's name another template took since as a refusal, before any write", async () => {
+    site.published = true;
+    site.draftTitle = "post · featured";
+    const { ctx, write } = contextFor(RIGHTS);
+    const { setup } = setupWith();
+
+    const item = (await publish(ctx, setup)).item as TemplateActionResult;
+
+    expect(item.refusals).toEqual([
+      'The collection "posts" already has a template named "Post · Featured". Give this one another name.',
+    ]);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("reads no reach on the publish itself", async () => {

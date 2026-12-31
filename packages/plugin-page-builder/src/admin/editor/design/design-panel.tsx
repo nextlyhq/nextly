@@ -35,6 +35,7 @@ import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
+import { DesignHeldForRoleContext } from "../editor-rights";
 import { useDesignFolds, type FirstGroup } from "../shared/group-folds";
 
 import {
@@ -271,6 +272,28 @@ function scrollWhenDrawn(
 }
 
 /**
+ * The author's folds, with a group they fold kept in view. A group's heading
+ * is held at the top while its rows scroll under it, so it can be folded from
+ * far down the group: the rows go, and the tab would be left showing whatever
+ * came to that place, the folded heading scrolled away above it.
+ */
+function useFoldsInView(
+  root: React.RefObject<HTMLElement | null>,
+  { folded, onFold }: GroupFolds
+): GroupFolds {
+  return React.useMemo(
+    () => ({
+      folded,
+      onFold: (group, fold) => {
+        onFold(group, fold);
+        if (fold) scrollWhenDrawn(root, group, REVEAL_TRIES);
+      },
+    }),
+    [root, folded, onFold]
+  );
+}
+
+/**
  * A request from outside the panel to show one group of one tab, such as the
  * block panel's "Edit block styles" asking for a block type's styles. Counted,
  * so the same group asked for twice is two requests.
@@ -339,6 +362,36 @@ export function useDesignHeaderSlot(): HTMLElement | null {
   return React.useContext(DesignHeaderSlot);
 }
 
+/**
+ * Where "Publish design changes" goes: a row of its own under the title,
+ * whichever tab is open, drawn there by the panel's frame, which reads the
+ * site style. A row rather than the title's: the title row already holds the
+ * style guide and the open tab's controls. Whether its list is open is kept
+ * here too, by the panel, which outlives the frame's remount after a discard.
+ * `element` is `null` until the header has mounted.
+ */
+export interface DesignChangesPlace {
+  readonly element: HTMLElement | null;
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+}
+
+/** `undefined` outside a Design panel, such as the Fonts page. */
+const DesignChangesSlot = React.createContext<DesignChangesPlace | undefined>(
+  undefined
+);
+
+/** Where "Publish design changes" is drawn, inside a Design panel. */
+export function useDesignChangesSlot(): DesignChangesPlace | undefined {
+  return React.useContext(DesignChangesSlot);
+}
+
+/**
+ * The row holds no box of its own, so the header's gap opens only while it
+ * draws something: nothing waiting, nothing shows.
+ */
+const CHANGES_ROW: React.CSSProperties = { display: "contents" };
+
 /** The tabs as they are, for a panel with nothing around them. */
 function noFrame(tabs: React.ReactNode): React.ReactNode {
   return tabs;
@@ -386,6 +439,8 @@ export function DesignPanel({
   frame?: (tabs: React.ReactNode) => React.ReactNode;
 }): React.JSX.Element {
   const fontsOpen = fonts !== undefined && view.current === FONTS_SCREEN_VIEW;
+  // Why the panel is read-only for the person's role, said under its title.
+  const designHeld = React.useContext(DesignHeldForRoleContext);
   // The screen opens from Type, so Type is the tab under it and the one the
   // way back returns to.
   const current = fontsOpen ? "type" : designViewOf(view.current);
@@ -395,6 +450,18 @@ export function DesignPanel({
   // State rather than a ref, so a tab reading the slot renders again once the
   // header element exists.
   const [slot, setSlot] = React.useState<HTMLElement | null>(null);
+  const [changesSlot, setChangesSlot] = React.useState<HTMLElement | null>(
+    null
+  );
+  const [changesOpen, setChangesOpen] = React.useState(false);
+  const changesPlace = React.useMemo(
+    () => ({
+      element: changesSlot,
+      open: changesOpen,
+      setOpen: setChangesOpen,
+    }),
+    [changesSlot, changesOpen]
+  );
   // Drawn once per tab and per set of tabs: the header's own update above
   // re-renders this panel, and that is no reason to rebuild the open tab.
   const open = React.useMemo(() => tabs[current](), [tabs, current]);
@@ -403,7 +470,7 @@ export function DesignPanel({
   const root = React.useRef<HTMLElement>(null);
   const [matches, setMatches] = React.useState<DesignMatches>({});
   const first = useFirstGroup(root, current, fontsOpen, firstGroups?.[current]);
-  const folds = useDesignFolds(foldStore, current, first);
+  const folds = useFoldsInView(root, useDesignFolds(foldStore, current, first));
   // Parts report the counts they list; only the counts that changed land.
   const reportMatches = React.useCallback((reported: DesignMatches) => {
     setMatches(current =>
@@ -457,7 +524,7 @@ export function DesignPanel({
   return (
     <section
       ref={root}
-      className="nx-pb-design"
+      className="nx-pb-design nx-pb-design--tabs"
       aria-label={`${EDITOR_WORDS.design} panel`}
     >
       <Tabs
@@ -478,6 +545,12 @@ export function DesignPanel({
               />
             </div>
           </div>
+          {/* Why the panel is read-only, for a role that can't change the
+              site's design. */}
+          {designHeld === undefined ? null : (
+            <p className="nx-pb-design__held-reason">{designHeld}</p>
+          )}
+          <div ref={setChangesSlot} style={CHANGES_ROW} />
           <TabsList
             aria-label={EDITOR_WORDS.design}
             className="nx-pb-design__tabs"
@@ -507,21 +580,23 @@ export function DesignPanel({
         </div>
         <DesignBrowseContext.Provider value={browse}>
           <DesignHeaderSlot.Provider value={slot}>
-            {/* A style change undone or redone is written behind the frame's
-              and the open tab's back, so both are mounted afresh to read it. */}
-            <RemountOnStyleReplay>
-              {frame(
-                DESIGN_VIEWS.map(entry => (
-                  <TabsContent
-                    key={entry.value}
-                    value={entry.value}
-                    className="nx-pb-design__body"
-                  >
-                    {entry.value === current ? open : null}
-                  </TabsContent>
-                ))
-              )}
-            </RemountOnStyleReplay>
+            <DesignChangesSlot.Provider value={changesPlace}>
+              {/* A style change undone or redone is written behind the frame's
+                and the open tab's back, so both are mounted afresh to read it. */}
+              <RemountOnStyleReplay>
+                {frame(
+                  DESIGN_VIEWS.map(entry => (
+                    <TabsContent
+                      key={entry.value}
+                      value={entry.value}
+                      className="nx-pb-design__body"
+                    >
+                      {entry.value === current ? open : null}
+                    </TabsContent>
+                  ))
+                )}
+              </RemountOnStyleReplay>
+            </DesignChangesSlot.Provider>
           </DesignHeaderSlot.Provider>
         </DesignBrowseContext.Provider>
       </Tabs>

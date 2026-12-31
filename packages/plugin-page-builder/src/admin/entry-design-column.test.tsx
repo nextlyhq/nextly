@@ -95,7 +95,10 @@ function answer(
       templateReadable: true,
       templateAllowed: true,
       mayCreateTemplate: false,
-      mayGiveDesign: false,
+      alternates: [],
+      picks: {},
+      mayPick: false,
+      mayMakeTemplate: false,
       servedBySite: null,
       address: "/blog",
       entry: null,
@@ -474,6 +477,36 @@ describe("the rows on screen, past a capped answer", () => {
     // One path for the whole page, never one per row.
     expect([...new Set(lookups)]).toEqual([
       "/templates/entry-designs?collection=posts&entries=p1,p2,p9",
+    ]);
+  });
+
+  it("names the alternate a row picked, from one lookup of the page's rows, whatever the collection's answer's size", async () => {
+    const FEATURED = {
+      id: "a1",
+      title: "Blog post · Featured",
+      status: "published",
+    } as const;
+    const whole = answer(BLOG_POST);
+    cellRead = {
+      data: { ...whole, meta: { ...whole.meta, alternates: [FEATURED] } },
+      error: null,
+    };
+    const looked = answer(BLOG_POST);
+    lookupRead = {
+      data: {
+        ...looked,
+        meta: { ...looked.meta, alternates: [FEATURED], picks: { p2: "a1" } },
+      },
+      error: null,
+    };
+    render(page(["p1", "p2"]));
+
+    await waitFor(() =>
+      expect(screen.getByText("Blog post · Featured")).toBeTruthy()
+    );
+    expect(screen.getAllByText("Collection template")).toHaveLength(1);
+    expect([...new Set(lookups)]).toEqual([
+      "/templates/entry-designs?collection=posts&entries=p1,p2",
     ]);
   });
 

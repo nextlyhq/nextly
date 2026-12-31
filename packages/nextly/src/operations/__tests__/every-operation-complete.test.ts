@@ -80,7 +80,7 @@ describe("the completeness check", () => {
     ).toEqual([]);
   });
 
-  it("passes a content read, and a content write that can print a secret (control)", async () => {
+  it("passes a content read, a content write that can print a secret, and an act kept for a person (control)", async () => {
     expect(
       await operationListProblems([
         {
@@ -88,11 +88,70 @@ describe("the completeness check", () => {
           operations: [
             readOperation({ content: "read" }),
             writeOperation({ content: "write", printsSecret: true }),
+            writeOperation({
+              id: "posts.approve",
+              command: ["posts", "approve"],
+              personOnly: true,
+            }),
           ],
         },
       ])
     ).toEqual([]);
   });
+
+  /** A page-only act that hands a secret over, as complete as one can be. */
+  function pageOnlyAct(
+    overrides: Partial<OperationDefinition> = {}
+  ): OperationDefinition {
+    return writeOperation({
+      id: "keys.ask",
+      command: ["keys", "ask"],
+      level: "critical",
+      doors: ["site"],
+      permission: { kind: "permission", name: "create-api-keys" },
+      pageOnly: true,
+      handsOver: true,
+      ...overrides,
+    });
+  }
+
+  it("passes a page-only act that hands a secret over, and one that hands none (control)", async () => {
+    expect(await problemsOf(pageOnlyAct())).toEqual([]);
+    expect(await problemsOf(pageOnlyAct({ handsOver: undefined }))).toEqual([]);
+  });
+
+  it.each<[string, Partial<OperationDefinition>, string]>([
+    [
+      "on a door besides the site's",
+      { doors: ["local", "site"] },
+      "its one door is the site's",
+    ],
+    ["below critical", { level: "change" }, "so it is critical"],
+    ["long-running", { long: true }, "so it is not long-running"],
+    ["without a plan", { plan: undefined }, "it has no plan()"],
+    [
+      "seen by chat apps",
+      { doors: ["site", "chat"], chatExposed: true },
+      "chat apps never see it",
+    ],
+    ["kept for a person", { personOnly: true }, "it is kept for a person"],
+    [
+      "handing a secret over without the page-only mark",
+      { pageOnly: undefined },
+      "is not marked page-only",
+    ],
+    [
+      "handing a secret over from a plugin",
+      { source: { kind: "plugin", name: "@nextlyhq/plugin-seo" } },
+      "only Nextly's own operations may",
+    ],
+  ])(
+    "refuses a page-only act %s, naming why",
+    async (_case, overrides, refusal) => {
+      const problems = await problemsOf(pageOnlyAct(overrides));
+      expect(problems.some(problem => problem.includes(refusal))).toBe(true);
+    }
+  );
 
   it.each(Object.entries(REQUIRED_FACTS))(
     "refuses a declaration without its %s, for that reason alone",
@@ -182,7 +241,23 @@ describe("a declaration plain JavaScript got wrong", () => {
       false,
       "its secret mark is false; it may only be true, or left out",
     ],
+    [
+      "personOnly",
+      false,
+      "its person-only mark is false; it may only be true, or left out",
+    ],
     ["content", "edit", 'its content mark "edit" is neither read nor write'],
+    [
+      "positional",
+      "limit",
+      'its positional fields are "limit", not a list of field names',
+    ],
+    ["positional", ["limit", "limit"], "it names one positional field twice"],
+    [
+      "positional",
+      ["limit"],
+      'it takes "limit" as a word, and an example does not give it as text',
+    ],
     [
       "source",
       { kind: "plugni", name: "posts" },
@@ -198,34 +273,6 @@ describe("a declaration plain JavaScript got wrong", () => {
       expect(problems[0]).toContain(refusal);
     }
   );
-
-  it.each([
-    ["the operation's", "false"],
-    ["the operation's", true],
-  ])('refuses %s "Always allow" mark set to %j', async (_whose, mark) => {
-    const critical = writeOperation({ level: "critical" });
-    const problems = await problemsOf(
-      withUntyped(critical, "alwaysAllow", mark)
-    );
-    expect(problems).toEqual([
-      `Operation "posts.publish" from core: its "Always allow" mark is ${JSON.stringify(mark)}; it may only be false, or left out`,
-    ]);
-  });
-
-  it('refuses a raise rule\'s "Always allow" mark set to "false"', async () => {
-    const rule = {
-      when: "always",
-      level: "critical",
-      alwaysAllow: "false",
-      applies: () => true,
-    };
-    const problems = await problemsOf(
-      withUntyped(writeOperation(), "raise", [rule])
-    );
-    expect(problems).toEqual([
-      'Operation "posts.publish" from core: its raise rule "always" has the "Always allow" mark "false"; it may only be false, or left out',
-    ]);
-  });
 
   it("refuses doors given as text on a project operation, by name", async () => {
     const project = readOperation({

@@ -16,6 +16,11 @@
  * @module components/features/activity-log/activity-sentences
  */
 
+import {
+  AI_ACCESS_LEVEL_LABELS,
+  AI_APP_CONNECTORS_LABELS,
+} from "nextly/ai-contract";
+
 import type { ActivityLogItem, ActivityLogTarget } from "./activity-log-types";
 
 /** Where a row's target leads, before the screen turns it into an address. */
@@ -821,6 +826,7 @@ const RUN_OUTCOME_WORDS: Readonly<Record<string, string>> = {
   "out-of-date": "out of date",
   held: "held for approval",
   failed: "failed",
+  unknown: "may have finished",
 };
 
 /** Why a run was refused, by its stored code, in a word or two. */
@@ -833,12 +839,25 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   INVALID_INPUT: "invalid input",
 };
 
+/** Why a tool call was refused, in the same words, by the codes a tool answers with. */
+const CALL_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  FORBIDDEN: "forbidden",
+  AUTH_REQUIRED: "no longer signed in",
+  NOT_FOUND: "not found",
+  VALIDATION_ERROR: "invalid input",
+  RATE_LIMITED: "limit reached",
+};
+
+/** What the row of an agent's tool call is filed under, with the operations' runs. */
+const TOOL_CALLS = "operation-runs";
+
 /**
  * ": done", ": refused (forbidden)", ": held for approval": how a run ended,
  * and for a refusal why, where the row says and the reason has words here.
  */
 function runOutcomeTail(
-  facts: Record<string, unknown> | undefined
+  facts: Record<string, unknown> | undefined,
+  refusals: Readonly<Record<string, string>> = REFUSAL_WORDS
 ): string | undefined {
   const outcome = textFact(facts, "outcome");
   if (outcome === undefined || !Object.hasOwn(RUN_OUTCOME_WORDS, outcome)) {
@@ -848,8 +867,8 @@ function runOutcomeTail(
   const why =
     outcome === "refused" &&
     reason !== undefined &&
-    Object.hasOwn(REFUSAL_WORDS, reason)
-      ? ` (${REFUSAL_WORDS[reason]})`
+    Object.hasOwn(refusals, reason)
+      ? ` (${refusals[reason]})`
       : "";
   return `: ${RUN_OUTCOME_WORDS[outcome]}${why}`;
 }
@@ -867,6 +886,112 @@ function operationRunSentence(item: ActivityLogItem): Sentence {
 }
 
 /**
+ * An agent's call of one of the site's tools, a read or a change: "called
+ * get_review_state: done", "called submit_for_review: refused (forbidden)",
+ * "called submit_for_review: may have finished". Always how it ended, so a
+ * refused read never reads as one that was made. A row that names no tool is of
+ * a call to one the site hasn't got, told by the request it kept, or says how
+ * many more calls were refused than have rows. Undefined for any other row.
+ */
+function toolCallSentence(item: ActivityLogItem): Sentence | undefined {
+  const { facts, target } = item;
+  if (target?.kind !== "settings" || target.slug !== TOOL_CALLS) {
+    return undefined;
+  }
+  const more = countFact(facts, "furtherRefused");
+  if (more !== undefined) {
+    return phrase(`had ${counted(more, "more call", "more calls")} refused`);
+  }
+  const tool = textFact(facts, "tool");
+  const tail = runOutcomeTail(facts, CALL_REFUSAL_WORDS);
+  if (tool !== undefined) {
+    return phrase("called", live(tool, false, undefined), tail);
+  }
+  return textFact(facts, "requestId") === undefined
+    ? undefined
+    : phrase("called a tool the site doesn’t have", undefined, tail);
+}
+
+/**
+ * A change of an AI setting, with the two levels or choices the row keeps:
+ * "changed AI access from Off to Drafts", "changed who may connect AI apps
+ * from Built-in roles to Chosen roles". One this admin does not know is left
+ * out rather than shown as its id. And connections someone ended: "revoked 3
+ * connected apps and devices".
+ */
+function aiAccessSentence(item: ActivityLogItem): Sentence | undefined {
+  if (textFact(item.facts, "setting") === "connected-apps-and-devices") {
+    const ended = countFact(item.facts, "ended") ?? 0;
+    return phrase(
+      ended > 1
+        ? `revoked ${counted(ended, "connected app or device", "connected apps and devices")}`
+        : "revoked a connected app or device"
+    );
+  }
+  // Core's own names (`nextly/ai-contract`), never a copy.
+  const connectors = textFact(item.facts, "setting") === "who-may-connect";
+  const labels: Readonly<Record<string, string>> = connectors
+    ? AI_APP_CONNECTORS_LABELS
+    : AI_ACCESS_LEVEL_LABELS;
+  const named = (key: "from" | "to") => {
+    const id = textFact(item.facts, key);
+    return id !== undefined && Object.hasOwn(labels, id)
+      ? labels[id]
+      : undefined;
+  };
+  const from = named("from");
+  const to = named("to");
+  const tail =
+    to === undefined
+      ? undefined
+      : from === undefined
+        ? ` to ${to}`
+        : ` from ${from} to ${to}`;
+  return phrase(
+    "changed",
+    live(
+      connectors ? "who may connect AI apps" : item.kind.label,
+      false,
+      undefined
+    ),
+    tail
+  );
+}
+
+/**
+ * A plugin's email to the site's owners, sent by the System, or an owner
+ * turning one of a plugin's emails off or on: "emailed 2 owners: AI tools:
+ * AI providers changed", "turned off the owners' email AI tools: AI providers
+ * changed". Named by the title the row stored, which is the plugin's label
+ * and the event's label, never the email's own words.
+ */
+function pluginOwnerEmailSentence(item: ActivityLogItem): Sentence | undefined {
+  const name = storedName(item);
+  if (item.what.action === "run") {
+    const recipients = countFact(item.facts, "recipients");
+    const verb =
+      recipients === undefined
+        ? "emailed the owners"
+        : `emailed ${counted(recipients, "owner", "owners")}`;
+    return name ? phrase(`${verb}:`, name) : phrase(verb);
+  }
+  const enabled = item.facts?.enabled;
+  // A row that kept no choice still says what it was about.
+  if (typeof enabled !== "boolean") {
+    return aboutNamed(
+      name,
+      "changed the owners' email",
+      "changed an owners' email"
+    );
+  }
+  return aboutNamed(
+    name,
+    enabled ? "turned on the owners' email" : "turned off the owners' email",
+    enabled ? "turned on an owners' email" : "turned off an owners' email"
+  );
+}
+
+/**
  * The settings areas whose rows say more than "changed <area>", each with
  * its own sentence: the delivery log's work, a webhook endpoint's change,
  * a Schema Builder save, the site's own settings and an operation's run.
@@ -879,6 +1004,8 @@ const AREA_SENTENCES: Readonly<
   schema: schemaSentence,
   "operation-runs": operationRunSentence,
   settings: siteSettingsSentence,
+  "ai-access": aiAccessSentence,
+  "plugin-super-admin-emails": pluginOwnerEmailSentence,
 };
 
 /** " after 3 attempts", from the count a job's row keeps; none without one. */
@@ -944,6 +1071,47 @@ function releaseMemberWords(
     return slug ? names.collection(slug) : "a Single";
   }
   return entryIn(slug ? names.collection(slug) : undefined);
+}
+
+/**
+ * The document an agent's call named (`member`), as a target the details link:
+ * "an entry in Blog posts", a Single by its name, or the collection alone.
+ * Undefined where the row names none, and for any other kind of row.
+ */
+export function calledDocumentOf(
+  item: ActivityLogItem,
+  names: Pick<SentenceNames, "collection">
+):
+  | { kind: "entry" | "single" | "collection"; target: SentenceTarget }
+  | undefined {
+  const member = item.facts?.member;
+  if (
+    textFact(item.facts, "tool") === undefined ||
+    member === null ||
+    typeof member !== "object"
+  ) {
+    return undefined;
+  }
+  const named = member as Record<string, unknown>;
+  const slug = textFact(named, "scopeSlug");
+  if (slug === undefined) return undefined;
+  const collection = names.collection(slug);
+  if (textFact(named, "scopeKind") === "single") {
+    return {
+      kind: "single",
+      target: live(collection, false, { kind: "single", slug }),
+    };
+  }
+  const id = textFact(named, "entryId");
+  return id === undefined
+    ? {
+        kind: "collection",
+        target: live(collection, false, { kind: "collection", slug }),
+      }
+    : {
+        kind: "entry",
+        target: live(entryIn(collection), false, { kind: "entry", slug, id }),
+      };
 }
 
 /** "the release" with its stored name, "a release" without: `verb` around it. */
@@ -1052,7 +1220,12 @@ function settingsSentence(
 ): Sentence | undefined {
   // A system run, by its kind. An operation's run is a run too, but not a
   // system one: its area words it.
-  if (item.what.action === "run" && item.kind.id !== "operation-runs") {
+  // A plugin's email to the owners is a run its area words too.
+  if (
+    item.what.action === "run" &&
+    item.kind.id !== "operation-runs" &&
+    item.kind.id !== "plugin-super-admin-emails"
+  ) {
     return runSentence(item);
   }
   if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {
@@ -1167,13 +1340,14 @@ export function sentenceOf(
 ): Sentence {
   const target = sentenceTarget(item, names);
   const found =
-    item.record === "security"
+    toolCallSentence(item) ??
+    (item.record === "security"
       ? securitySentence(item, target, names)
       : item.kind.id === "agent-read"
         ? phrase("read entries in", target)
         : item.kind.id === "collection" || item.kind.id === "single"
           ? contentSentence(item, target)
-          : settingsSentence(item, target, names);
+          : settingsSentence(item, target, names));
   return found ?? { kind: "label", label: item.kind.label };
 }
 

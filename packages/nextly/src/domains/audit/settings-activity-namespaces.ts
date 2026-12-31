@@ -38,7 +38,9 @@
  */
 
 import type { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../operations/run/activity";
+import type { AI_ACCESS_ACTIVITY_COLLECTION } from "../command-door/ai-access-activity";
 import type { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../email/address-search-activity";
+import type { PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION } from "../email/plugin-super-admin-email";
 import type { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../email/provider-activity";
 import type { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../email/template-activity";
 import type { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../plugins/settings-activity";
@@ -74,7 +76,9 @@ export type SettingsActivityNamespace =
   | typeof SCHEMA_ACTIVITY_COLLECTION
   | typeof SYSTEM_RUN_ACTIVITY_COLLECTION
   | typeof BACKGROUND_JOB_ACTIVITY_COLLECTION
-  | typeof OPERATION_RUN_ACTIVITY_COLLECTION;
+  | typeof OPERATION_RUN_ACTIVITY_COLLECTION
+  | typeof AI_ACCESS_ACTIVITY_COLLECTION
+  | typeof PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION;
 
 /** The field names a settings change touched, which every namespace may carry. */
 const CHANGED_FIELDS = "changedFields";
@@ -238,18 +242,90 @@ export const SETTINGS_ACTIVITY_KINDS = {
     readWith: "manage-background-jobs",
   },
   // One row per run of an operation that is not a read, refusals included,
-  // through any door (`operations/run/activity`): which operation, the plan
-  // it ran or was refused on (none for a run refused before it was
-  // planned), how it ended (`done`, `refused`, `out-of-date`, `held`,
-  // `failed`), its level, and for one that did not go ahead, the error's
-  // code as `reason`. Never its input or anything its plan read. The door
-  // it came through is the row's attribution, not a fact. Read by whoever
-  // may read the site's settings, as the system runs are.
+  // through any door, and one per read as well through the command door
+  // (`operations/run/activity`): which operation, the plan it ran or was
+  // refused on (none for a run refused before it was planned), how it ended
+  // (`done`, `refused`, `out-of-date`, `held`, `failed`), its level, for one
+  // that did not go ahead the error's code as `reason`, for one held for
+  // approval the request it waits in, by its id, as `request`, and for a call
+  // made with a credential that credential's kind (`cli-sign-in`,
+  // `agent-pass`, `api-key`) as `credential`. Never its input or anything its
+  // plan read.
+  // The door it came through, the credential's id and the agent are the
+  // row's attribution, not facts. Read by whoever may read the site's
+  // settings, as the system runs are.
+  //
+  // And one row per call of a tool a plugin's route serves to agents, reads
+  // and refusals included (`operations/run/tool-call`): the `tool`, how it
+  // ended, its level and code, the names of the `inputs` it was sent that the
+  // tool declares and how many `otherInputs` came with them, the document it
+  // named as `member`, shown only as far as a reader may read it, the
+  // `requestId` the caller was given, how long it took, how many `calls` the
+  // row stands for where a request was refused whole, and the checked
+  // `address` of the app. A row with `furtherRefused` names no tool: it says how
+  // many more calls were refused than were recorded. Never what an input held.
   "operation-runs": {
     type: "data",
     label: "Operation runs",
-    facts: ["operation", "plan", "outcome", "level", "reason"],
+    facts: [
+      "operation",
+      "plan",
+      "outcome",
+      "level",
+      "reason",
+      "request",
+      "credential",
+      "tool",
+      "inputs",
+      "otherInputs",
+      "member",
+      "requestId",
+      "durationMs",
+      "calls",
+      "furtherRefused",
+      "address",
+    ],
     readWith: "read-settings",
+  },
+  // One row per change of the site's AI access setting: who changed it, and
+  // the level it moved `from` and `to`, each one of the four levels' ids
+  // (`off`, `read-only`, `drafts`, `full`). One per change of who may connect
+  // AI apps too, its `setting` saying so: the choice it moved `from` and `to`,
+  // and the ids of the roles each named, never their names. And one for each
+  // person whose connections someone ended (`setting` saying so): from which
+  // `connectionSource`, whose by their id, how many and of which `kinds`, and
+  // the ended `connections` by their ids. Under "Agents and AI access", and
+  // read by whoever may read the site's settings, as the usage-data switch's
+  // rows are.
+  "ai-access": {
+    type: "agents",
+    label: "AI access",
+    facts: [
+      "setting",
+      "from",
+      "to",
+      "fromRoles",
+      "toRoles",
+      "connectionSource",
+      "person",
+      "ended",
+      "kinds",
+      "connections",
+      CHANGED_FIELDS,
+    ],
+    readWith: "read-settings",
+  },
+  // One row per email a plugin sent the site's owners, written by the
+  // System: which plugin (its boot name), which of its declared events, and
+  // to how many owners; and one per owner turning a plugin's event off or on
+  // (`enabled`). Never the email's subject or body, which are the plugin's
+  // words and could carry anything, and never an address. Owners alone read
+  // it, as they alone receive the emails.
+  "plugin-super-admin-emails": {
+    type: "settings",
+    label: "Plugin emails to owners",
+    readWith: null,
+    facts: ["plugin", "event", "recipients", "enabled", CHANGED_FIELDS],
   },
 } as const satisfies Record<
   SettingsActivityNamespace,

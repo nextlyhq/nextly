@@ -51,6 +51,7 @@ import {
 import {
   apiErrorMessage,
   validationIssues,
+  type ValidationIssue,
 } from "@admin/lib/api/parseApiError";
 import {
   refusedAsChangedSince,
@@ -68,6 +69,11 @@ import type { PartReview } from "@admin/types/workflows";
 
 import { useReturnFocusOnClose } from "../../releases/dialog-opener";
 import type { LanguageLabel } from "../publishAllOutcomes";
+import {
+  DISCARD_SHARED_CHANGES,
+  sharedEditsPendingMessage,
+  type SharedDiscardOffer,
+} from "../shared-changes/shared-changes-copy";
 
 import { changedSinceDescribed, sameMarks } from "./described-changes";
 import type { TranslationOverview } from "./out-of-date";
@@ -146,6 +152,23 @@ export interface PublishPartsDialogProps {
    * menu, rather than at the choice of parts.
    */
   asksReason?: boolean;
+  /**
+   * Offer to discard the language's shared changes when the server refuses
+   * to publish it without them: the way to publish the language alone. The
+   * dialog closes first, and the editor asks before discarding.
+   */
+  onDiscardSharedChanges?: () => void;
+  /**
+   * What the editor offers for those changes, as its status line does: the
+   * discard, or why it waits (unsaved edits). Absent where it offers none,
+   * so the dialog offers none either rather than a button that only closes.
+   */
+  sharedDiscardOffer?: SharedDiscardOffer;
+  /**
+   * A field of the document by its label, for refusals that name fields.
+   * Absent, a refusal over shared changes names no field.
+   */
+  fieldLabelOf?: (name: string) => string;
 }
 
 /** The request that asks what publishing every language would do. */
@@ -224,6 +247,28 @@ function isAbort(error: unknown): boolean {
 }
 
 /** Whether the server refuses to publish a chosen language without the shared fields. */
+/**
+ * The admin's own sentence for a language refused over its shared changes,
+ * from what the refusal names (its language and the fields, by name), never
+ * the server's: that one spells fields and flags as the API does.
+ */
+function sharedEditsSaid(
+  labelOf: LanguageLabel,
+  fieldLabelOf: ((name: string) => string) | undefined
+): (issue: ValidationIssue) => string | undefined {
+  return issue => {
+    if (issue.code !== SHARED_EDITS_PENDING) return undefined;
+    const names = (issue.path ?? "")
+      .split(",")
+      .map(name => name.trim())
+      .filter(name => name !== "");
+    return sharedEditsPendingMessage({
+      language: issue.locale === undefined ? undefined : labelOf(issue.locale),
+      fields: fieldLabelOf === undefined ? [] : names.map(fieldLabelOf),
+    });
+  };
+}
+
 function needsShared(refusal: unknown): boolean {
   return validationIssues(refusal).some(
     issue => issue.code === SHARED_EDITS_PENDING
@@ -301,9 +346,12 @@ function useDescribedParts({
     enabled: asksEvery,
   });
   const settling = asksEvery && beingAsked(every);
-  // Where a language's change holds the shared values too, the editor's read does not say they
-  // changed; the server does, refusing the language without them. From then on they are a choice
-  // to make for as long as the dialog is open.
+  // Where a language's change holds the shared values too (kept whole), the editor's read says so
+  // (`_sharedChangesPending` beside `_sharedChangesKeptWhole`), which arrives as `sharedPending`
+  // and chooses them, since the language is refused without them. Where the read did not say so
+  // (a change saved since it, or a server that does not tell), the server's refusal of the
+  // language without them does; from then on they are a choice to make for as long as the dialog
+  // is open.
   const [editsShared, setEditsShared] = useState(false);
   const known = {
     languages,
@@ -738,7 +786,11 @@ export function PublishPartsDialog(
   // What the server refuses, by part: from the move when it was refused, else from the
   // description, which is refused for the same reasons the move would be.
   const refusal = move.error ?? parts.error;
-  const refused = refusalsByPart(refusal, [...languages, SHARED_PATH]);
+  const refused = refusalsByPart(
+    refusal,
+    [...languages, SHARED_PATH],
+    sharedEditsSaid(labelOf, props.fieldLabelOf)
+  );
   // What holds Publish where a workflow governs the document, each with its fix. A field it
   // lists is said there, and not again among the general refusals.
   const problems = problemsOf(review, direction, {
@@ -837,6 +889,13 @@ export function PublishPartsDialog(
             direction,
             labelOf,
           })}
+        />
+        <DiscardSharedOffer
+          refusal={refusal}
+          onScreen={props.currentLocale}
+          offer={props.sharedDiscardOffer}
+          onDiscard={props.onDiscardSharedChanges}
+          onClose={() => onOpenChange(false)}
         />
 
         {reason !== null ? (
@@ -962,6 +1021,71 @@ function Facts({ facts }: { facts: readonly string[] }): JSX.Element | null {
         <li key={fact}>{fact}</li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * Whether the refusal is over the shared changes of the language on screen:
+ * the only language the editor's discard reaches. Kept whole, a publish of
+ * another language chosen in the dialog can be refused over that language's
+ * own changes, which a discard from this editor would not touch.
+ */
+function sharedEditsRefusedFor(
+  refusal: unknown,
+  language: string | undefined
+): boolean {
+  if (language === undefined) return false;
+  return validationIssues(refusal).some(
+    issue => issue.code === SHARED_EDITS_PENDING && issue.locale === language
+  );
+}
+
+/**
+ * The way to publish a language alone when it is refused over its shared
+ * changes: discard them, which the editor asks before doing. Drawn only for
+ * that refusal of the language on screen, and only as the editor offers it:
+ * the action, or why it waits, in the words its status line uses.
+ */
+function DiscardSharedOffer({
+  refusal,
+  onScreen,
+  offer,
+  onDiscard,
+  onClose,
+}: {
+  refusal: unknown;
+  /** The language on screen, whose shared changes the editor's discard reaches. */
+  onScreen: string | undefined;
+  offer: SharedDiscardOffer | undefined;
+  onDiscard: (() => void) | undefined;
+  onClose: () => void;
+}): JSX.Element | null {
+  if (
+    onDiscard === undefined ||
+    offer === undefined ||
+    !sharedEditsRefusedFor(refusal, onScreen)
+  ) {
+    return null;
+  }
+  if (!offer.offered) {
+    return <p className="text-sm text-muted-foreground">{offer.reason}</p>;
+  }
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      // The dialog lays its parts out on a grid, which stretches a child across it: from the
+      // tablet width up the action keeps its own width under the refusal it answers, and on a
+      // phone it spans the dialog as the footer's buttons do.
+      className="sm:justify-self-start"
+      onClick={() => {
+        onClose();
+        onDiscard();
+      }}
+    >
+      {DISCARD_SHARED_CHANGES}
+    </Button>
   );
 }
 

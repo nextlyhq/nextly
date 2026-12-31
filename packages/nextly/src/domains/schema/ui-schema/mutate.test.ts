@@ -251,15 +251,13 @@ describe("mutateManifest and sibling fields", () => {
   });
 });
 
-// The workflow an entity names, and the drafts it keeps for it, are written by the Schema Builder's
-// own save alone: the admin's mirror of the entity after a save sends neither, and must not clear
-// or change them.
-describe("mutateManifest keeps the review workflow keys to the Builder's own save", () => {
+// A save hands over the whole entity, so a key it leaves out is unset: the workflow a save removed
+// goes from the file, and the drafts it still sends stay.
+it("replaces an entry whole, unsetting what the save leaves out", () => {
   const named = uiSchemaManifest.parse({
     collections: [
       {
         slug: "events",
-        status: true,
         versions: true,
         workflow: "review",
         drafts: true,
@@ -267,56 +265,16 @@ describe("mutateManifest keeps the review workflow keys to the Builder's own sav
       },
     ],
   });
-  const mirrored = (extra: Record<string, unknown> = {}) => ({
-    slug: "events",
-    status: true,
-    versions: true,
-    fields: [{ name: "title", type: "text" }],
-    ...extra,
-  });
-
-  it("keeps them through a write that sends neither", () => {
-    const next = mutateManifest(named, {
-      type: "upsert",
-      kind: "collections",
-      entity: mirrored(),
-    });
-    expect(next.collections[0]).toMatchObject({
-      workflow: "review",
+  const next = mutateManifest(named, {
+    type: "upsert",
+    kind: "collections",
+    entity: {
+      slug: "events",
+      versions: true,
       drafts: true,
-    });
+      fields: [{ name: "title", type: "text" }],
+    },
   });
-
-  it("keeps them through a write that sends other values", () => {
-    const next = mutateManifest(named, {
-      type: "upsert",
-      kind: "collections",
-      entity: mirrored({ workflow: "legal", drafts: false }),
-    });
-    expect(next.collections[0]).toMatchObject({
-      workflow: "review",
-      drafts: true,
-    });
-  });
-
-  it("adds none to an entity that names no workflow", () => {
-    const next = mutateManifest(base, {
-      type: "upsert",
-      kind: "collections",
-      entity: { ...mirrored(), workflow: "review", drafts: true },
-    });
-    expect(next.collections[0]).not.toHaveProperty("workflow");
-    expect(next.collections[0]).not.toHaveProperty("drafts");
-  });
-
-  it("lets the Builder's own save remove the workflow, keeping the drafts it sends", () => {
-    const next = mutateManifest(named, {
-      type: "upsert",
-      kind: "collections",
-      entity: mirrored({ drafts: true }),
-      ownsWorkflowKeys: true,
-    });
-    expect(next.collections[0]).not.toHaveProperty("workflow");
-    expect(next.collections[0]).toMatchObject({ drafts: true });
-  });
+  expect(next.collections[0]).not.toHaveProperty("workflow");
+  expect(next.collections[0]).toMatchObject({ versions: true, drafts: true });
 });

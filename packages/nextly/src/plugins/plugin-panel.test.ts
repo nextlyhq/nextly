@@ -127,6 +127,82 @@ describe("publishedPluginPanel", () => {
   });
 });
 
+describe("an item hidden while its badge reads 0", () => {
+  it("keeps hidesAtZero beside the badge it reads, and adds none where absent", () => {
+    const panel = publishedPluginPanel(
+      reportsPlugin({
+        menu: [
+          {
+            label: "Stale",
+            to: "/admin/plugins/acme-reports/overview",
+            badge: { attention: "acme/stale" },
+            hidesAtZero: true,
+          },
+          {
+            label: "Shown",
+            to: "/admin/plugins/acme-reports/overview",
+            badge: { attention: "acme/stale" },
+          },
+        ],
+      })
+    );
+    expect(panel.problems).toEqual([]);
+    expect(panel.menu[0]).toMatchObject({
+      badge: { attention: "acme/stale" },
+      hidesAtZero: true,
+    });
+    // Absent means shown at 0, as before: nothing is added to the item.
+    expect("hidesAtZero" in panel.menu[1]).toBe(false);
+  });
+
+  it("drops hidesAtZero with a badge left out, beside a count, and on a child", () => {
+    const panel = publishedPluginPanel(
+      reportsPlugin({
+        menu: [
+          {
+            label: "Overdue",
+            to: "/admin/plugins/acme-reports/overview",
+            badge: { attention: "core/overdue-releases" },
+            hidesAtZero: true,
+          },
+          {
+            label: "Quiet",
+            to: "/admin/collections/reports",
+            count: { collection: "reports" },
+            hidesAtZero: true,
+          },
+          {
+            label: "Parent",
+            to: "/admin/collections/reports",
+            children: [
+              {
+                label: "Child",
+                to: "/admin/collections/reports?x=1",
+                hidesAtZero: true,
+              },
+            ],
+          },
+        ],
+      })
+    );
+    // A number never read can never be 0, so the item would always show;
+    // a count is shown at 0 by what it is; a child is drawn by its parent.
+    expect(panel.menu.map(item => "hidesAtZero" in item)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(panel.menu[1].count).toBeDefined();
+    expect(panel.menu[2].children).toEqual([
+      { label: "Child", to: "/admin/collections/reports?x=1" },
+    ]);
+    expect(panel.problems.map(p => [p.kind, p.subject])).toEqual([
+      ["panel-count-undeclared-attention", "Overdue"],
+      ["panel-child-panel-fields", "Child"],
+    ]);
+  });
+});
+
 describe("reportPluginPanelWarnings", () => {
   const broken = reportsPlugin({
     menu: [

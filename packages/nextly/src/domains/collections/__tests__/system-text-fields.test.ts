@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { slugify } from "../../../slugify";
 import {
   SYSTEM_TEXT_FIELD_NAMES,
   withSystemTextFields,
@@ -18,6 +19,27 @@ const localizedOf = (
   fields: readonly { name?: unknown; localized?: unknown }[],
   name: string
 ) => fields.find(field => field.name === name)?.localized;
+
+describe("the system slug the entry form validates", () => {
+  it("accepts every address the rule makes and every address saved under the earlier rule", () => {
+    const slug = withSystemTextFields([]).find(field => field.name === "slug");
+    const pattern = (slug as { validation?: { pattern?: string } } | undefined)
+      ?.validation?.pattern;
+    // Compiled as the admin's form compiles it: no flags.
+    const accepts = (value: string) =>
+      pattern === undefined || new RegExp(pattern).test(value);
+    for (const address of [
+      slugify("ہمارے بارے میں"),
+      slugify("Café & menu"),
+      slugify("关于我们"),
+      "about",
+      "my_page",
+      "About-Us",
+    ]) {
+      expect(accepts(address), address).toBe(true);
+    }
+  });
+});
 
 describe("the system title and slug", () => {
   it("are added to a collection that declares neither, as not translated", () => {

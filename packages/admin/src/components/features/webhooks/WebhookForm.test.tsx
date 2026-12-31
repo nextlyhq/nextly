@@ -66,6 +66,23 @@ describe("WebhookForm", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("says an address that is not HTTPS cannot be used, and submits nothing", async () => {
+    const { onSubmit, user } = setup({
+      defaultValues: seeded,
+      savedUrlPrefix: "https://hooks.example.com/services/",
+      submitLabel: "Save changes",
+      pendingLabel: "Saving…",
+    });
+    await user.type(
+      screen.getByPlaceholderText("Leave empty to keep the saved address"),
+      "http://hooks.example.com/in"
+    );
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+    expect(await screen.findByText("Use an HTTPS URL.")).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("submits the seeded values", async () => {
     const { onSubmit, user } = setup({
       defaultValues: seeded,

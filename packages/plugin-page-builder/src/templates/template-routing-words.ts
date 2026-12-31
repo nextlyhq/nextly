@@ -20,6 +20,7 @@ export const TEMPLATE_ROUTING_WORDS: {
   readonly onlyTheyCanChange: string;
   readonly theyCanSetTheAddress: string;
   readonly theyCanSetIt: string;
+  readonly alternateHasNoAddress: string;
 } = {
   // The address field, read-only to someone without it.
   onlyTheyCanSetThis: `Only ${lowerFirst(WITH_THE_PERMISSION)} can set or change this address.`,
@@ -29,6 +30,9 @@ export const TEMPLATE_ROUTING_WORDS: {
   theyCanSetTheAddress: `${WITH_THE_PERMISSION} can set the address.`,
   // Publishing a template whose collection has no address yet.
   theyCanSetIt: `${WITH_THE_PERMISSION} can set it.`,
+  // An alternate's form, in place of the address it does not have.
+  alternateHasNoAddress:
+    "This template has no address of its own: entries that pick it are served at the address of their collection's default template.",
 };
 
 /** "someone …", for the middle of a sentence. */

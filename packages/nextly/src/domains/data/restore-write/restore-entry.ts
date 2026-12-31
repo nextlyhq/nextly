@@ -16,6 +16,7 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { getService } from "../../../di/service-access";
+import { holdingFor } from "../held-effects/held-run";
 
 import { restoreWriteKey } from "./restore-write-key";
 import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "./types";
@@ -51,21 +52,28 @@ export async function prepareRestore(
  * field it was refused for and nothing of it written. What it writes over is
  * read under locks (`lockingReads`), as it stands when the write takes it,
  * whatever isolation `tx` was opened with.
+ *
+ * Held for the run (`holdingFor`): nothing the write records is sent per
+ * entry. Its webhook events are not recorded, and what it would expire or
+ * announce once it commits is kept for the run's end (`held-effects`).
+ * Validation and field access are judged as for any write.
  */
 export async function restoreEntry(
   tx: TransactionContext,
   entry: RestoredEntry,
   run: RestoreRun
 ): Promise<RestoreWriteAnswer> {
-  if (entry.kind === "collection") {
-    return getService("collectionsHandler")
-      .getEntryService()
-      .restoreEntryOnTx(tx, entry, run, restoreWriteKey());
-  }
-  return getService("singleEntryService").restoreSingleOnTx(
-    tx,
-    entry,
-    run,
-    restoreWriteKey()
-  );
+  return holdingFor({ runId: run.runId }, () => {
+    if (entry.kind === "collection") {
+      return getService("collectionsHandler")
+        .getEntryService()
+        .restoreEntryOnTx(tx, entry, run, restoreWriteKey());
+    }
+    return getService("singleEntryService").restoreSingleOnTx(
+      tx,
+      entry,
+      run,
+      restoreWriteKey()
+    );
+  });
 }

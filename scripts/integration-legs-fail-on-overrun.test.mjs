@@ -49,6 +49,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   jobIds,
   jobsMentioning,
+  jobSteps,
   jobTimeouts,
   workflowSteps,
 } from "./workflow-run-blocks.mjs";
@@ -62,6 +63,8 @@ const WORKFLOW = path.join(
   "integration.yml"
 );
 const SCRIPT = path.join(HERE, "run-with-budget.sh");
+/** The workflow's path from the repository root, for the reader's errors. */
+const WORKFLOW_NAME = path.relative(path.join(HERE, ".."), WORKFLOW);
 
 const LANE = /\blane:test:integration:([a-z0-9]+)/;
 const WRAPPER = "scripts/run-with-budget.sh";
@@ -142,15 +145,34 @@ function bareInvocations(name, block) {
 /** The escalation delay the SCRIPT enforces, in minutes. */
 function escalationMinutes(text) {
   const found = /^KILL_AFTER=(\d+)m$/m.exec(text);
-  expect(found, "run-with-budget.sh declares KILL_AFTER in minutes").not.toBeNull();
+  expect(
+    found,
+    "run-with-budget.sh declares KILL_AFTER in minutes"
+  ).not.toBeNull();
   return Number(found[1]);
+}
+
+/**
+ * The minutes every step of a job may take under the wrapper, one per call:
+ * a literal budget, or the workflow's shared one. A budget this cannot read
+ * is NaN, so a comparison with it fails rather than leaving the step out.
+ */
+function budgetsOf(steps, shared) {
+  return steps
+    .flatMap(step => simpleCommands(step.block))
+    .filter(command => command.includes(WRAPPER))
+    .map(command => {
+      const [, given] = command.split(WRAPPER)[1].split(/\s+/);
+      if (given === '"$INTEGRATION_SUITE_BUDGET"') return shared;
+      return /^\d+m$/.test(given) ? Number.parseInt(given, 10) : Number.NaN;
+    });
 }
 
 describe("integration.yml", () => {
   it("invokes a lane for at least every dialect the suite is known to run", () => {
     // The floor. Without it, a reader that returned nothing would make every
     // "for each leg" assertion below vacuously true.
-    const invoked = workflowSteps(workflow).flatMap(step =>
+    const invoked = workflowSteps(workflow, WORKFLOW_NAME).flatMap(step =>
       dialectsInvoked(step.block)
     );
 
@@ -162,7 +184,7 @@ describe("integration.yml", () => {
   it("runs EVERY lane it invokes through the budget wrapper", () => {
     // Derived from the workflow — named steps and anonymous ones alike — so a
     // dialect added later is covered without anybody editing this file.
-    const bare = workflowSteps(workflow).flatMap(step =>
+    const bare = workflowSteps(workflow, WORKFLOW_NAME).flatMap(step =>
       bareInvocations(step.name, step.block)
     );
 
@@ -182,8 +204,15 @@ describe("integration.yml", () => {
     // number here would agree today and drift the first time the script's
     // changed alone — and the drift would only show as a job cancelled during
     // an escalation this guard had certified there was room for.
-    const floor =
-      Number(budget[1]) + escalationMinutes(script) + SETUP_MINUTES;
+    //
+    // Summed over every bounded step of the leg: a step that runs after a
+    // stopped suite needs its own budget and escalation on top of the suite's.
+    const steps = jobSteps(workflow, WORKFLOW_NAME);
+    const floorOf = id =>
+      budgetsOf(steps.get(id), Number(budget[1])).reduce(
+        (sum, minutes) => sum + minutes + escalationMinutes(script),
+        SETUP_MINUTES
+      );
     const ceilings = jobTimeouts(workflow);
 
     // The jobs that RUN the budgeted step are the ones that owe the floor. A
@@ -211,8 +240,71 @@ describe("integration.yml", () => {
     for (const id of legs) {
       expect(
         ceilings.get(id),
-        `${id} leaves no room above the budget`
-      ).toBeGreaterThanOrEqual(floor);
+        `${id} leaves no room above its steps' budgets`
+      ).toBeGreaterThanOrEqual(floorOf(id));
+      // More than the suite's alone, so the sum is known to hold the others.
+      expect(floorOf(id)).toBeGreaterThan(
+        Number(budget[1]) + escalationMinutes(script) + SETUP_MINUTES
+      );
     }
+  });
+});
+
+describe("the leg check over every form a leg can be written in", () => {
+  /** The bare lane invocations the check finds in a workflow's text. */
+  function bareIn(text) {
+    return workflowSteps(text).flatMap(step =>
+      bareInvocations(step.name, step.block)
+    );
+  }
+
+  // `integration.yml` writes every leg as `run: |` today, so the check over
+  // the real file cannot show that a leg in another form is read. These
+  // fixtures can: a reader that skipped the form returns no step, and the
+  // check then passes over the unwrapped lane it exists to catch.
+  it("finds an unwrapped lane in a folded block, naming the step", () => {
+    const text = [
+      "jobs:",
+      "  integration-mysql:",
+      "    steps:",
+      "      - name: Run integration tests (mysql)",
+      "        run: >",
+      "          pnpm",
+      "          lane:test:integration:mysql",
+    ].join("\n");
+
+    expect(bareIn(text)).toEqual([
+      "Run integration tests (mysql): pnpm lane:test:integration:mysql",
+    ]);
+  });
+
+  it("finds an unwrapped lane in a step written as a list item", () => {
+    const text = [
+      "jobs:",
+      "  integration-mysql:",
+      "    steps:",
+      "      - run: pnpm lane:test:integration:mysql",
+    ].join("\n");
+
+    expect(bareIn(text)).toEqual([
+      "(unnamed step): pnpm lane:test:integration:mysql",
+    ]);
+  });
+
+  it("passes a lane a folded block runs through the wrapper", () => {
+    // The other side of the two cases above: folding joins the wrapper's lines
+    // into the one command that invokes the lane, so a wrapped leg is not
+    // reported because it was written folded.
+    const text = [
+      "jobs:",
+      "  integration-mysql:",
+      "    steps:",
+      "      - run: >-",
+      `          ${WRAPPER}`,
+      "          pnpm lane:test:integration:mysql",
+    ].join("\n");
+
+    expect(bareIn(text)).toEqual([]);
+    expect(workflowSteps(text)).toHaveLength(1);
   });
 });

@@ -131,6 +131,18 @@ describe("what a finished Text edit writes", () => {
     });
   });
 
+  it("writes the words' word style by its id, and a changed style as a change", () => {
+    registerText();
+    const doc = documentWith("Grow");
+    const before = paragraph(words("Grow"));
+    const styled = paragraph({ ...words("Grow"), $: { wordStyle: "accent" } });
+    expect(richInlineTextOp(doc, "t", "text", styled, before, "Grow")).toEqual({
+      kind: "update",
+      id: "t",
+      patch: { props: { text: styled } },
+    });
+  });
+
   it("writes nothing for an edit that changed nothing but the editor's own fields", () => {
     registerText();
     const doc = documentWith("Same");
@@ -155,6 +167,16 @@ describe("what a finished Text edit writes", () => {
     expect(richInlineTextOp(doc, "t", "text", next, before, "Same")).toBeNull();
   });
 });
+
+/**
+ * Say the text buttons are drawn for the passage served, as the block
+ * toolbar does while it holds them; answers the way to take them away.
+ */
+function drawTextControls(): () => void {
+  const served = formatBar.get().target;
+  if (served === null) throw new Error("no passage served");
+  return formatBar.drawn(served.element);
+}
 
 /** A fake session with the format bar's verbs. */
 function session() {
@@ -221,12 +243,28 @@ describe("opening a Text on the canvas", () => {
       "bold",
       "italic",
       "link",
+      "wordStyle",
+      "colour",
+      "highlight",
+      "clear",
       "turnInto",
     ]);
   });
 
+  it("draws a word style's words with the page's class, and hands the bar the editor's Word style", async () => {
+    const live = { ...session(), wordStyle: vi.fn() };
+    const { attach } = await openText({ live });
+    const options = attach.mock.calls[0]?.[2] as {
+      wordStyles?: { classOf: (id: string) => string | undefined };
+    };
+    expect(options.wordStyles?.classOf("small-print")).toBe("nx-w-small-print");
+    formatBar.get().target?.session.wordStyle?.("accent");
+    expect(live.wordStyle).toHaveBeenCalledWith("accent");
+  });
+
   it("opens the address field on ⌘K when words are selected, and keeps it from the page", async () => {
     const { element } = await openText();
+    const release = drawTextControls();
     const outer = vi.fn();
     document.body.addEventListener("keydown", outer);
     const press = new KeyboardEvent("keydown", {
@@ -241,16 +279,34 @@ describe("opening a Text on the canvas", () => {
     expect(formatBar.get().linking).toBe(true);
     expect(press.defaultPrevented).toBe(true);
     expect(outer).not.toHaveBeenCalled();
+    release();
   });
 
   it("does the same on Ctrl+K", async () => {
     const { element } = await openText();
+    const release = drawTextControls();
     act(() => {
       element?.dispatchEvent(
         new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })
       );
     });
     expect(formatBar.get().linking).toBe(true);
+    release();
+  });
+
+  it("opens no address field on ⌘K while no toolbar draws the text buttons, still keeping the key from the page", async () => {
+    const { element } = await openText();
+    const press = new KeyboardEvent("keydown", {
+      key: "k",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      element?.dispatchEvent(press);
+    });
+    expect(press.defaultPrevented).toBe(true);
+    expect(formatBar.get().linking).toBe(false);
   });
 
   it("keeps ⌘B and ⌘I for the editor, out of the page's own shortcuts", async () => {

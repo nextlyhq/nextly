@@ -15,6 +15,7 @@ import type { Nextly } from "../../direct-api/nextly";
 import type { UserContext } from "../../direct-api/types/shared";
 import { NextlyError } from "../../errors/nextly-error";
 import { TRUSTS_EVERY_COLLECTION } from "../../services/collections/trust-grant";
+import { foldAddress } from "../../slugify";
 import { cachedFind } from "../cache/cached-find";
 import { nextlyTags, readTags } from "../cache/nextly-tags";
 import { releaseBoundedRevalidate } from "../cache/release-cache-window";
@@ -275,6 +276,38 @@ async function readOverlay(
 }
 
 /**
+ * `reader`, with each lookup by `slugField` that finds nothing asked again
+ * with the address as the address rule spells it (`foldAddress`: composed and
+ * lowercased). The address as asked comes first, so one saved with capitals,
+ * or by any earlier rule, is served at its own spelling; then `/About`
+ * reaches `/about`, and a decomposed `é` a composed one, on every database
+ * alike, while two addresses that differ in accent marks stay two.
+ */
+function readingAddressAsSpelled(
+  reader: NextlyContentReader,
+  slugField: string
+): NextlyContentReader {
+  return {
+    findByID: args => reader.findByID(args),
+    find: async args => {
+      const found = await reader.find(args);
+      const asked = (
+        args.where as Record<string, { equals?: unknown } | undefined>
+      )[slugField]?.equals;
+      if (found.items.length > 0 || typeof asked !== "string") return found;
+      const spelled = foldAddress(asked);
+      if (spelled === asked) return found;
+      // The same read in every other respect, its trust bound included.
+      const asSpelled = {
+        ...args,
+        where: { ...args.where, [slugField]: { equals: spelled } },
+      };
+      return reader.find(asSpelled);
+    },
+  };
+}
+
+/**
  * How a read returns rich text, from the options: each part only where the
  * caller set it, so an unset one leaves the reader's own default.
  */
@@ -296,10 +329,14 @@ export async function resolveContent(
   slug: string,
   options: ResolveContentOptions = {}
 ): Promise<ContentEntry | null> {
-  // Waits for a start in flight, as the start-up hook no longer holds requests
-  // until Nextly has started.
-  const nextly = options.nextly ?? (await requireNextlyOnceStarted());
   const slugField = options.slugField ?? "slug";
+  // Waits for a start in flight, as the start-up hook no longer holds requests
+  // until Nextly has started. Every slug lookup below reads the address as
+  // asked, then as the address rule spells it (`readingAddressAsSpelled`).
+  const nextly = readingAddressAsSpelled(
+    options.nextly ?? (await requireNextlyOnceStarted()),
+    slugField
+  );
   const draft = options.draft ?? false;
   const grantedEntryId = options.entryId;
   const depth = options.depth ?? 1;

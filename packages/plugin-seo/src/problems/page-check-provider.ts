@@ -11,8 +11,8 @@
  * a person rather than a route's caller: the types they may read are core's
  * answer for them, each entry is read as them, and a redirect chain, which
  * the list names only to site-wide SEO, is left out here as it is there. A
- * problem whose fix is in the page's SEO tab opens the builder's SEO tab of
- * Page settings; any other is listed with no fix.
+ * problem whose fix is in the page's SEO tab opens that tab in the page's
+ * Details; any other is listed with no fix.
  *
  * Registered through the page builder's `pageChecks` service from this
  * plugin's `init`, so the page builder knows nothing of this plugin.
@@ -28,10 +28,14 @@ import type {
 } from "@nextlyhq/plugin-sdk/blocks";
 
 import { PAGE_BUILDER_PLUGIN } from "../resolver/design-level";
-import { PAGE_BUILDER_TAB } from "../template/contributions";
 
 import { checkedInTurn, problemList, type ProblemChecks } from "./check";
-import { KIND_TEXT, type Problem } from "./contract";
+import {
+  KIND_TEXT,
+  seoTabIdOf,
+  type Problem,
+  type ProblemSubject,
+} from "./contract";
 import { readableTypesOf, readerAs, readsAs } from "./reader";
 
 /** Who the page is checked for: the person editing it. */
@@ -39,6 +43,11 @@ type CheckAccess = Parameters<PageCheckProvider["check"]>[1]["access"];
 
 /** The provider's id among a site's page check providers. */
 const SEO_PAGE_CHECKS_ID = "seo";
+
+/** Whether a problem's page is a Single's or a collection entry's. */
+function kindOf(subject: ProblemSubject): "collection" | "single" {
+  return subject.type?.startsWith("single:") === true ? "single" : "collection";
+}
 
 /** One problem as a finding under Search, in the problem list's own words. */
 export function findingOfProblem(problem: Problem): PageCheckFinding {
@@ -48,9 +57,10 @@ export function findingOfProblem(problem: Problem): PageCheckFinding {
     what: problem.what,
     why: KIND_TEXT[problem.kind].explain,
     todo: problem.action,
-    // Fixed in the page's SEO tab: the builder's own SEO tab of Page settings.
+    // Fixed in the page's SEO tab: the page's own, which the builder shows
+    // in the page's Details.
     ...(fix.place === "page" && fix.tab === "seo"
-      ? { fix: { settingsTab: PAGE_BUILDER_TAB.id } }
+      ? { fix: { settingsTab: seoTabIdOf(kindOf(problem.subject)) } }
       : {}),
   };
 }

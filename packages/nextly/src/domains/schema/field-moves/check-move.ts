@@ -173,7 +173,8 @@ function keptPerLanguage(placed: PlacedField, entity: MoveEntity): boolean {
   return isFieldLocalized(holder, localized);
 }
 
-function label(field: FieldDefinition): string {
+/** What a message calls a field: its label, or its name where it has none. */
+export function label(field: FieldDefinition): string {
   const { label: given } = field as { label?: unknown };
   return typeof given === "string" && given.length > 0
     ? given

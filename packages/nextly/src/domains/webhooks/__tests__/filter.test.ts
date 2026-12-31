@@ -82,6 +82,61 @@ describe("matchesFilter", () => {
       ).toBe(false);
     });
 
+    describe("a data run's event", () => {
+      /** A `data.imported` event for a run that wrote in these collections and Singles. */
+      const runEvent = (
+        collections: readonly string[],
+        singles: readonly string[] = []
+      ): WebhookEvent =>
+        envelope({
+          type: "data.imported",
+          resource: { kind: "run", id: "run-1" },
+          data: {
+            runId: "run-1",
+            kind: "import",
+            outcome: "finished",
+            collections: Object.fromEntries(
+              collections.map(slug => [slug, { created: 1, updated: 0 }])
+            ),
+            singles: Object.fromEntries(
+              singles.map(slug => [slug, { created: 0, updated: 1 }])
+            ),
+          },
+        });
+
+      it("matches when the run wrote in a listed collection", () => {
+        const f: FilterSpec = { version: 1, collections: ["posts"] };
+        expect(matchesFilter(f, runEvent(["pages", "posts"]))).toBe(true);
+      });
+
+      it("rejects when the run wrote in none of the listed collections, nor by a Single's slug", () => {
+        const f: FilterSpec = { version: 1, collections: ["authors", "home"] };
+        expect(matchesFilter(f, runEvent(["pages", "posts"], ["home"]))).toBe(
+          false
+        );
+      });
+
+      it("rejects, without throwing, a stored event whose counts are not an object", () => {
+        const f: FilterSpec = { version: 1, collections: ["posts"] };
+        for (const data of [
+          null,
+          { collections: null },
+          { collections: "posts" },
+        ]) {
+          expect(
+            matchesFilter(
+              f,
+              envelope({
+                type: "data.imported",
+                resource: { kind: "run", id: "run-1" },
+                data: data as unknown as Record<string, unknown>,
+              })
+            )
+          ).toBe(false);
+        }
+      });
+    });
+
     describe("a release's event", () => {
       /** A release event holding these documents. */
       const releaseEvent = (

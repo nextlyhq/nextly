@@ -109,31 +109,62 @@ export function adminMediaSrc(
 export interface MediaImageSource {
   url: string;
   thumbnailUrl?: string | null;
+  thumbnail96Url?: string | null;
+  thumbnail320Url?: string | null;
 }
 
 /**
- * What an image is drawn for: a `tile`, one of a page of many, or a
- * `preview`, one image on its own (the details panel, the viewer, the edit
- * dialog).
+ * What an image is drawn for: a `tile`, one of a page of many in the grid,
+ * the media picker or an upload field; a `row`, a list row's small picture;
+ * or a `preview`, one image on its own (the details panel, the viewer, the
+ * edit dialog).
  */
-export type MediaImagePurpose = "tile" | "preview";
+export type MediaImagePurpose = "tile" | "row" | "preview";
 
 /**
  * Where to draw an item's image from, for what it is drawn for. The one place
  * the choice is made.
  *
  * - A preview shows one image, whole and sharp: the original file.
- * - A tile is one of a page of many, so it takes the light copy: the stored
- *   thumbnail, the whole image fitted inside 480 by 480 (an older item's is a
- *   square, which the tile draws whole too); and the original only when there
- *   is no thumbnail.
+ * - A tile takes the admin's 320 px thumbnail, at every screen density: the
+ *   whole image fitted inside 320 by 320, WebP, sharp at a tile's size and a
+ *   fraction of the 480 px one's bytes. Never the 96 px one, which a tile
+ *   would blur.
+ * - A row takes the admin's 96 px thumbnail, and the 320 px one when only
+ *   that was made: either is sharp at a row's size.
+ * - An item without them (uploaded before they were made, until they are
+ *   made for it) is drawn from the stored 480 px thumbnail, as before; and
+ *   from the original only when it has no thumbnail at all.
  */
 export function mediaImageSrc(
   media: MediaImageSource,
   { purpose }: { purpose: MediaImagePurpose }
 ): string {
   if (purpose === "preview") return adminMediaSrc(media.url);
-  return adminMediaSrc(media.thumbnailUrl ?? media.url);
+  const sized =
+    purpose === "row"
+      ? (media.thumbnail96Url ?? media.thumbnail320Url)
+      : media.thumbnail320Url;
+  return adminMediaSrc(sized ?? media.thumbnailUrl ?? media.url);
+}
+
+/** A color as the server records an item's main color: `#rrggbb`. */
+const MAIN_COLOR = /^#[0-9a-f]{6}$/i;
+
+/**
+ * The color a picture's space holds while it downloads: the item's main
+ * color, or none, which leaves the neutral backdrop. It is drawn into a
+ * style, so only a six-digit hex color passes.
+ *
+ * @param media - The item, as the admin's media answers carry it
+ */
+export function mediaPlaceholderColor(media: {
+  mainColor?: string | null;
+}): string | undefined {
+  const color = media.mainColor;
+  return typeof color === "string" && MAIN_COLOR.test(color)
+    ? color
+    : undefined;
 }
 
 /**

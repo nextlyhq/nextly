@@ -1,9 +1,8 @@
 /**
  * `localized` survives the round trip out of the Direct API.
  *
- * The write half already worked — `fieldGroups.update()` forwards the flag — so a caller could
- * change the setting and then had no way to observe it. Three layers dropped it independently: the
- * public `FieldGroupDefinition`, the mapper's input shape, and the mapper itself.
+ * Three layers can each drop it: the public `FieldGroupDefinition`, the mapper's input shape, and
+ * the mapper itself.
  *
  * Asserted on what the NAMESPACE returns rather than on the mapper in isolation. The mapper is the
  * only place the field could be added and still not reach a caller, and a unit test of the mapper

@@ -1,7 +1,7 @@
 /**
  * The pages the builder's speed check measures: one page of 150 blocks shaped
  * like a real marketing page, and pages of 4, 20 and 38 blocks for the size
- * curve, all drawn inside one Layout whose header and footer carry images and
+ * curve, all drawn with one header and one footer that carry images and
  * buttons.
  *
  * ## What the large page holds
@@ -37,7 +37,6 @@ const INSTANCE = "nextly/component-instance";
 
 /** The slugs the fixture's rows are stored under. */
 export const SPEED_FIXTURE_SLUGS = {
-  layout: "speed-fixture-site",
   header: "speed-fixture-header",
   footer: "speed-fixture-footer",
   card: "speed-fixture-card",
@@ -164,7 +163,7 @@ function pictures(media: readonly string[]): (n: number) => string {
   return n => media[n % media.length];
 }
 
-/** The header the Layout draws: a logo, four links and an action. */
+/** The fixture's header: a logo, four links and an action. */
 export function speedHeaderDocument(media: readonly string[]): BlockDocument {
   const picture = pictures(media);
   return {
@@ -201,7 +200,7 @@ export function speedHeaderDocument(media: readonly string[]): BlockDocument {
   };
 }
 
-/** The footer the Layout draws: three columns of links, a picture and a line. */
+/** The fixture's footer: three columns of links, a picture and a line. */
 export function speedFooterDocument(media: readonly string[]): BlockDocument {
   const picture = pictures(media);
   return {

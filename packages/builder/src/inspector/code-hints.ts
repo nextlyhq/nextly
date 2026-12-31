@@ -137,7 +137,7 @@ export const BUILT_IN_WRITES = {
   anchor: "id",
   /** CSS classes: names added to the root element's `class`. */
   cssClasses: "class",
-  /** Keep out of search previews. */
+  /** Leave this text out of Google's search snippets. */
   searchPreviews: "data-nosnippet",
 } as const;
 

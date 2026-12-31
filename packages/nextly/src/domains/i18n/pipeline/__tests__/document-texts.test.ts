@@ -13,10 +13,11 @@ import {
   documentTexts,
   overlayTexts,
   readTexts,
+  shownTextUnits,
   type TranslatableFields,
 } from "../document-texts";
 import { unitProvenancePath } from "../unit-address";
-import { unitValueIn } from "../unit-value";
+import { unitValueIn, withUnitValue } from "../unit-value";
 
 const POINTS: SharedStructureShape = {
   kind: "repeater",
@@ -249,7 +250,98 @@ describe("the texts a language's own column holds for a container", () => {
     ]);
   });
 
+  // Broken by taking such a text for the container's whole value: the list's rows are then missed.
+  it("are a group's and its list's beside a name the group no longer has, and none of that name", () => {
+    const credits: SharedStructureShape = {
+      kind: "group",
+      texts: ["author"],
+      inner: { points: POINTS },
+    };
+    expect(
+      held(
+        "credits",
+        { author: "Ana", retired: "old", points: { p1: { text: "a" } } },
+        credits
+      )
+    ).toEqual([
+      ["credits#.author", "Ana"],
+      ["credits#.points#p1.text", "a"],
+    ]);
+    // Held whole, as an earlier release kept it, it lists the same.
+    expect(
+      held(
+        "credits",
+        { author: "Ana", weight: 5, points: [{ id: "p1", text: "a" }] },
+        credits
+      )
+    ).toEqual([
+      ["credits#.author", "Ana"],
+      ["credits#.points#p1.text", "a"],
+    ]);
+  });
+
   it.each([null, "", "{", []])("are none of %j", stored => {
     expect(held("sections", stored, SECTIONS)).toEqual([]);
+  });
+});
+
+// A field offering several field groups holds one: a read gives it in a list, the form sends it by
+// itself. Broken by looking for its texts in the second alone: the list then holds none, so no
+// translation of them is recorded, offered, or ever shown as out of date.
+describe("the texts of one field-group instance", () => {
+  const LEAD: SharedStructureShape = {
+    kind: "group",
+    texts: ["heading", "words"],
+    inner: {},
+    byType: {
+      hero: { kind: "group", texts: ["heading"], inner: {} },
+      quote: { kind: "group", texts: ["words"], inner: {} },
+    },
+  };
+  const of: TranslatableFields = {
+    names: ["lead"],
+    shapes: new Map([["lead", LEAD]]),
+  };
+  const hero = {
+    id: "i1",
+    [currentFieldGroupTypeKey]: "hero",
+    heading: "Hola",
+  };
+
+  it.each([
+    ["by itself", hero],
+    ["in the list a read gives", [hero]],
+  ])("are found, read and replaced %s", (_what, lead) => {
+    const [address, ...others] = documentTexts({ lead }, of);
+    expect(others).toEqual([]);
+    expect(unitProvenancePath(address!)).toBe("lead#.heading");
+    expect(unitValueIn({ lead }, address!)).toEqual({
+      found: true,
+      value: "Hola",
+    });
+    expect(withUnitValue({ lead }, address!, "Adiós")).toEqual({
+      field: "lead",
+      value: { ...hero, heading: "Adiós" },
+    });
+  });
+
+  // A review reads the text it lists: in either shape, or a listed text could not be reviewed.
+  it.each([
+    ["by itself", hero],
+    ["in the list a read gives", [hero]],
+  ])("are shown for a review %s", (_what, lead) => {
+    const shown = shownTextUnits("lead", lead, LEAD);
+    expect(shown.get("lead#.heading")?.value).toBe("Hola");
+  });
+
+  it("are none where the list holds no instance", () => {
+    expect(documentTexts({ lead: [] }, of)).toEqual([]);
+    expect(
+      withUnitValue(
+        { lead: [] },
+        [{ field: "lead" }, { field: "heading" }],
+        "a"
+      )
+    ).toBeUndefined();
   });
 });

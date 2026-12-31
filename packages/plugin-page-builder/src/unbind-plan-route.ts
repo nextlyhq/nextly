@@ -24,6 +24,7 @@ import {
   surveyDocument,
   type BlockRegistryReader,
   type DocumentLimits,
+  type NamedQuerySource,
 } from "@nextlyhq/blocks-engine";
 import { pageActionSchema } from "@nextlyhq/builder/ops";
 import {
@@ -94,6 +95,8 @@ export interface UnbindPlanReads {
   readonly templates: string;
   /** The site's block registry, whose blocks the page is drawn with. */
   readonly blocks: BlockRegistryReader;
+  /** The site's named queries, whose rows a list's item bindings read. */
+  readonly namedQueries?: NamedQuerySource;
 }
 
 /**
@@ -160,6 +163,9 @@ export async function answerUnbindPlan(
     ...(at.locale === undefined ? {} : { locale: at.locale }),
     ...(target === undefined ? {} : { templateTarget: target.collection }),
     blocks: reads.blocks,
+    ...(reads.namedQueries === undefined
+      ? {}
+      : { namedQueries: reads.namedQueries }),
   };
   const { nodeId, prop, keep } = request.action;
   return reads.plan(source, request.document, nodeId, prop, keep ?? "visitor");
@@ -168,7 +174,7 @@ export async function answerUnbindPlan(
 /** The reads the route binds: the page as the caller, and the one decision. */
 function directUnbindPlanReads(
   ctx: PluginRouteContext,
-  blocks: BlockRegistryReader
+  { blocks, namedQueries }: Pick<UnbindPlanReads, "blocks" | "namedQueries">
 ): UnbindPlanReads {
   return {
     readPage: async page => {
@@ -202,6 +208,7 @@ function directUnbindPlanReads(
       ),
     templates: ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
     blocks,
+    ...(namedQueries === undefined ? {} : { namedQueries }),
   };
 }
 
@@ -216,6 +223,8 @@ export function unbindPlanRoute(setup: {
   readonly limits?: () => DocumentLimits;
   /** The site's block registry, whose blocks the page is drawn with. */
   readonly blocks: BlockRegistryReader;
+  /** The site's named queries, as the page actions are given them. */
+  readonly namedQueries?: NamedQuerySource;
 }): {
   method: "POST";
   checksAccess: true;
@@ -233,7 +242,7 @@ export function unbindPlanRoute(setup: {
       return respondDoc(
         await answerUnbindPlan(
           unbindPlanRequestOf(raw, setup.limits?.() ?? DEFAULT_LIMITS),
-          directUnbindPlanReads(ctx, setup.blocks)
+          directUnbindPlanReads(ctx, setup)
         )
       );
     },

@@ -31,6 +31,8 @@ import { pageBuilder } from "../plugin";
 
 import { created, holding, person, post, unique } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Translated stories whose blocks field may not be changed in German. */
 const STORIES = "stories";
 
@@ -38,6 +40,7 @@ const STORIES = "stories";
 const PUBLISHER = [
   "read-stories",
   "update-stories",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-stories",
   "read-patterns",
 ];

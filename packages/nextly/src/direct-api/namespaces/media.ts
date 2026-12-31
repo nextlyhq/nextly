@@ -16,10 +16,7 @@
  * @packageDocumentation
  */
 
-import {
-  currentCallerScope,
-  runWithCallerScope,
-} from "../../auth/caller-scope";
+import { runWithCallerScope } from "../../auth/caller-scope";
 import { SYSTEM_WRITE_POLICY } from "../../domains/auth/system-write-policy";
 import type { MediaCopy } from "../../domains/media/copies/media-copies";
 import { NextlyError } from "../../errors/nextly-error";
@@ -48,8 +45,7 @@ import { MEDIA_IDS_PER_READ } from "../types/media";
 
 import type { NextlyContext } from "./context";
 import {
-  checkedCaller,
-  checkedScope,
+  callAccess,
   checkMediaRead,
   checkWrite,
   createRequestContext,
@@ -85,6 +81,24 @@ const MEDIA_COPIES_ARGS = z.union([
  * Media MIME type enum accepted by `MediaService.listMedia()`.
  */
 type MediaMimeType = "image" | "video" | "audio" | "document" | "other";
+
+/**
+ * A delete's arguments as core's own `nextly media delete` passes them: the
+ * published `DeleteMediaArgs`, and whether its files are kept on record.
+ *
+ * Not published. Neither this type nor its field is exported from the package.
+ *
+ * @internal
+ */
+export interface InternalDeleteMediaArgs extends DeleteMediaArgs {
+  /**
+   * Records the item's stored files with the delete, so one storage can't
+   * remove now is tried again by a background job until it is gone.
+   *
+   * @internal
+   */
+  durable?: boolean;
+}
 
 /**
  * Nested `media.folders` namespace.
@@ -158,24 +172,8 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
     args: Parameters<typeof createRequestContext>[0],
     work: () => Promise<T>
   ): Promise<T> => {
-    const scope = checkedScope(ctx.defaultConfig, args);
-    // A checked call that names a person and no key, made inside a request
-    // authenticated with a key, is ambiguous: judged as the person, its work
-    // would still run under the request's key, and either could be the
-    // broader. It is refused rather than resolved either way.
-    if (
-      scope === undefined &&
-      currentCallerScope()?.actorType === "apiKey" &&
-      checkedCaller(ctx.defaultConfig, args) !== null
-    ) {
-      throw new NextlyError({
-        code: "FORBIDDEN",
-        publicMessage:
-          "This request is authenticated with an API key. Pass the key's scope, or call trusted.",
-        logContext: { reason: "checked-media-call-names-user-inside-key" },
-      });
-    }
-    return runWithCallerScope(scope, work);
+    const { authenticatedScope, user } = callAccess(ctx.defaultConfig, args);
+    return runWithCallerScope(authenticatedScope, work, user?.id);
   };
 
   const folders: MediaFoldersNamespace = {
@@ -183,6 +181,19 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
       // A read is held to the key scope it is checked with, as a write is.
       return asChecked(args, async () => {
         await checkMediaRead(ctx.defaultConfig, args);
+        const { ids, idOrName } = args;
+        if (ids !== undefined || idOrName !== undefined) {
+          if (args.parent) {
+            throw NextlyError.invalidInput({
+              message:
+                "media.folders.list() takes `parent`, or `ids` and `idOrName`, not both.",
+            });
+          }
+          return await ctx.mediaService.findFolders(
+            { ids, idOrName },
+            createRequestContext(args)
+          );
+        }
         if (args.parent) {
           return await ctx.mediaService.listSubfolders(
             args.parent,
@@ -239,6 +250,9 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
             mimeType: args.file.mimetype,
             size: args.file.size,
             altText: args.altText,
+            // Stored in the same insert, under the upload's own permission.
+            caption: args.caption,
+            tags: args.tags,
             folderId: args.folder ?? null,
           },
           writeContext(args),
@@ -390,7 +404,7 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
     },
 
     async delete(
-      args: DeleteMediaArgs
+      args: InternalDeleteMediaArgs
     ): Promise<MutationResult<{ id: string }>> {
       return asChecked(args, async () => {
         await checkWrite(
@@ -406,11 +420,21 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
           });
         }
 
-        await ctx.mediaService.delete(
-          args.id,
-          writeContext(args),
-          writeActor(args)
-        );
+        // The same delete either way, checked above; `durable` also keeps the
+        // files left to remove on record, in the delete's own transaction.
+        if (args.durable === true) {
+          await ctx.mediaService.deleteDurably(
+            args.id,
+            writeContext(args),
+            writeActor(args)
+          );
+        } else {
+          await ctx.mediaService.delete(
+            args.id,
+            writeContext(args),
+            writeActor(args)
+          );
+        }
         return {
           message: "Media deleted.",
           item: { id: args.id },

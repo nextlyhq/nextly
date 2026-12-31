@@ -1,7 +1,8 @@
 /*
  * A colour's editor and the add editor, beyond the editor's own rules in
  * variables.css: the large swatch beside the name, contrast as a table by
- * Light and Dark, and the add editor's preview, switch and actions. Apart
+ * Light and Dark in a colour's editor and as one badge in the add editor,
+ * and the add editor's preview, switch and actions. Apart
  * from variables.css only for that file's length.
  */
 
@@ -17,9 +18,8 @@
   min-width: 0;
 }
 
-/* The editor's large swatch and the add editor's preview: one size. */
-.nx-vars-editor__swatch-large,
-.nx-colour-add__swatch {
+/* The editor's large swatch. */
+.nx-vars-editor__swatch-large {
   flex: none;
   width: 32px;
   height: 32px;
@@ -80,33 +80,139 @@
   color: var(--nx-danger-text);
 }
 
-/* The add editor: a preview of the colour, the switch, then its actions. */
-.nx-colour-add__preview {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.nx-colour-add__name {
-  overflow: hidden;
+/* An add form: its title, its fields, then Cancel and its "Add …", with "Add
+   another" on a line of its own, since the three don't fit one. */
+.nx-colour-add__title {
   font-size: var(--text-sm);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nx-colour-add__switch {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 24px;
-  font-size: var(--text-xs);
 }
 
 .nx-colour-add__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.5rem;
   padding-top: 0.5rem;
   border-top: 1px solid var(--nx-border);
+}
+
+.nx-colour-add__another {
+  flex: 1 0 100%;
+  text-align: end;
+}
+
+/* Under the form, what "Add another" last added. Always there, so it is
+   read out as it changes. */
+.nx-colour-add__said {
+  margin: 0;
+  color: var(--nx-muted-foreground);
+  font-size: var(--text-xs);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.nx-colour-add__said:not(:empty) {
+  padding-top: 0.5rem;
+}
+
+/* A colour field with something drawn inside its box at the right end, as
+   the Add color form's contrast badge is: the value keeps clear of it. */
+.nx-vars-editor__colour-value {
+  position: relative;
+  min-width: 0;
+}
+
+.nx-vars-editor__colour-value > input {
+  padding-inline-end: 7rem;
+}
+
+.nx-vars-editor__colour-end {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  transform: translateY(-50%);
+}
+
+/* The Add color form's popup, wide enough for its contrast badge to name the
+   pair it checked beside the color's value. */
+[data-slot="popover-content"].nx-vars-editor:has(> .nx-colour-add) {
+  width: 288px;
+}
+
+.nx-vars-editor__colour-value:has(.nx-colour-badge) > input {
+  padding-inline-end: 8.75rem;
+}
+
+/* The contrast badge: the pair it checked over its verdict in light and in
+   dark, each verdict in the admin's TEXT token for it, readable in both
+   themes. A button, so keyboard focus reaches its table. */
+.nx-colour-badge {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  padding: 2px 5px;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-sm);
+  background: var(--nx-card);
+  color: var(--nx-foreground);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.nx-colour-badge__pair {
+  font-weight: 500;
+}
+
+.nx-colour-badge__modes {
+  display: flex;
+  gap: 8px;
+}
+
+.nx-colour-badge__mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-weight: 600;
+}
+
+.nx-colour-badge__mode[data-band="Readable as text"] {
+  color: var(--nx-success-text);
+}
+
+.nx-colour-badge__mode[data-band="Large text only"] {
+  color: var(--nx-warning-text);
+}
+
+.nx-colour-badge__mode[data-band="Low contrast"] {
+  color: var(--nx-danger-text);
+}
+
+.nx-colour-badge:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+/* The badge's table, in a popup of its own with its × at the top corner:
+   the table's caption is its title, so it needs no rule above it. */
+[data-slot="popover-content"].nx-colour-badge__table {
+  position: relative;
+  width: 248px;
+  padding: 0.75rem;
+}
+
+.nx-colour-badge__table .nx-colour-contrast__caption {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.nx-colour-badge__close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
 }

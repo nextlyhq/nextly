@@ -29,14 +29,23 @@ export const JSON_HINT =
   "Running for an agent? Add --json for one JSON document on standard output.";
 
 /**
- * Whether `env` shows a known coding agent running the CLI. Loaded with the run, not with the
- * program, so `--help` and `--version` load nothing for it.
+ * The coding agent `env` shows running the CLI, by its environment's markers, or null where none
+ * does: "other" for one marked as an agent but not known by name. Loaded with the run, not with
+ * the program, so `--help` and `--version` load nothing for it.
  */
+export async function agentIn(
+  env: Readonly<Record<string, string | undefined>>
+): Promise<string | null> {
+  const { detectAgent } = await import("@nextlyhq/telemetry");
+  const found = detectAgent(env);
+  return found.run_by === "agent" ? (found.agent ?? "other") : null;
+}
+
+/** Whether `env` shows a known coding agent running the CLI (`agentIn`). */
 export async function agentDetectedIn(
   env: Readonly<Record<string, string | undefined>>
 ): Promise<boolean> {
-  const { detectAgent } = await import("@nextlyhq/telemetry");
-  return detectAgent(env).run_by === "agent";
+  return (await agentIn(env)) !== null;
 }
 
 /**

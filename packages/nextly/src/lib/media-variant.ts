@@ -53,14 +53,15 @@ export function toAbsoluteMediaUrl<T extends string | null | undefined>(
  * (`/uploads/...`) by default, which every page of the app resolves on
  * whatever host serves it. Here a relative URL is resolved against the public
  * origin Nextly uses for the absolute links it sends: `options.baseUrl` (an
- * email's settings, or a site's own base), else `NEXT_PUBLIC_APP_URL`. A URL
- * already absolute, as cloud adapters write them, is returned unchanged.
+ * email's settings, or a site's own base), else `NEXT_PUBLIC_APP_URL`, else
+ * the address the request came in on when the site has said it is its own
+ * (`getPublicOrigin`). A URL already absolute, as cloud adapters write them,
+ * is returned unchanged.
  *
- * With neither set, nothing is guessed: in development the relative URL is
- * returned with a warning naming both settings, and in production, which
- * refuses to start without `NEXT_PUBLIC_APP_URL`, the error is logged and
- * `null` returned, so the consumer leaves the medium out rather than send a
- * path that cannot resolve.
+ * With none of those, nothing is guessed: in development the relative URL is
+ * returned with a warning naming both settings, and in production the error
+ * is logged and `null` returned, so the consumer leaves the medium out rather
+ * than send a path that cannot resolve.
  *
  * @experimental
  */

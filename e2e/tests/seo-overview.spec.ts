@@ -8,7 +8,8 @@
  * and comes back when shown; each severity count links to Problems narrowed
  * to it, and the Problems menu item's badge is the errors and warnings the
  * Overview counts; an address not found is offered as a redirect from that
- * address, and the redirect it opens is saved from it.
+ * address, and the redirect it opens is saved from it; a connection's name
+ * keeps its words whole beside a long standing.
  */
 import { expect, type Page } from "@playwright/test";
 
@@ -239,4 +240,94 @@ test("an address not found is redirected from the Overview, the redirect saved f
     // Listed as visitors open it, in the playground's own language prefix.
     expect(items.some(item => item.from.endsWith(missing))).toBe(true);
   }).toPass({ timeout: 10_000 });
+});
+
+test("a connection's name keeps its words whole beside a long standing", async ({
+  page,
+}) => {
+  await settle(page, { setupStep: 3 });
+  // IndexNow switched on, its last notice answered with `result`; the rest of
+  // the answer is the site's own.
+  let result = "rate-limited";
+  await page.route(
+    url =>
+      decodeURIComponent(url.pathname).endsWith(
+        "/plugins/@nextlyhq/plugin-seo/connections"
+      ),
+    async route => {
+      const response = await route.fetch();
+      const body = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          indexNow: {
+            switchedOn: true,
+            last: { at: new Date().toISOString(), result },
+          },
+        },
+      });
+    }
+  );
+
+  // A slowed-down notice, and the longest standing a connection's line says.
+  for (const [answer, standing] of [
+    ["rate-limited", "Failing · slowed down"],
+    ["failed", "Failing · check the settings"],
+  ] as const) {
+    result = answer;
+    await gotoAdmin(page, `${SECTION}/overview`);
+    const row = page
+      .getByRole("region", { name: "Connections" })
+      .getByRole("listitem")
+      .filter({ hasText: "IndexNow" });
+    // The standing came from the answer above, so the row is the one meant.
+    await expect(row.getByRole("link", { name: standing })).toBeVisible();
+
+    const drawn = await row.evaluate(li => {
+      const [name, end] = [...li.children] as HTMLElement[];
+      // How wide each would draw on one line of its own.
+      const unwrapped = (el: HTMLElement) => {
+        const copy = el.cloneNode(true) as HTMLElement;
+        copy.style.cssText =
+          "position:absolute;visibility:hidden;white-space:nowrap;width:max-content";
+        li.append(copy);
+        const width = copy.getBoundingClientRect().width;
+        copy.remove();
+        return width;
+      };
+      const text = document.createRange();
+      text.selectNodeContents(name);
+      const box = li.getBoundingClientRect();
+      const nameBox = name.getBoundingClientRect();
+      const endBox = end.getBoundingClientRect();
+      return {
+        room: box.width,
+        // Both whole, and the gap the row keeps between them.
+        wanted:
+          unwrapped(name) +
+          unwrapped(end) +
+          (Number.parseFloat(getComputedStyle(li).columnGap) || 0),
+        // A word broken across two lines draws its text on two of them.
+        nameLines: new Set(
+          [...text.getClientRects()].map(rect => Math.round(rect.top))
+        ).size,
+        endBelowName: endBox.top >= nameBox.bottom - 1,
+        endFromRight: box.right - endBox.right,
+        // Fractional widths round apart by a pixel without any overflow.
+        overflow: Math.max(
+          li.scrollWidth - li.clientWidth,
+          nameBox.right - box.right,
+          endBox.right - box.right
+        ),
+      };
+    });
+    // The row has no room for both on one line, so the case is reached.
+    expect(drawn.wanted).toBeGreaterThan(drawn.room);
+    expect(drawn.nameLines).toBe(1);
+    // The standing moves under the name, still on the right.
+    expect(drawn.endBelowName).toBe(true);
+    expect(Math.abs(drawn.endFromRight)).toBeLessThanOrEqual(1);
+    expect(drawn.overflow).toBeLessThanOrEqual(1);
+  }
 });

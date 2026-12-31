@@ -440,7 +440,9 @@ describe("AuthService", () => {
         .insert(testDb.schema.users)
         .values(userFactory({ email }));
       // The send service as a held site answers it: taken, and held.
+      // A known address for the link, which the service settles first.
       const heldSend = {
+        linkOrigin: () => "https://site.test",
         sendPasswordResetEmail: async () => ({ success: true, held: true }),
       } as unknown as EmailService;
       const held = new AuthService(testDb.adapter, testLogger, heldSend);
@@ -449,6 +451,7 @@ describe("AuthService", () => {
       );
       // The control: a delivered email keeps the token off the response.
       const sent = {
+        linkOrigin: () => "https://site.test",
         sendPasswordResetEmail: async () => ({ success: true }),
       } as unknown as EmailService;
       const delivered = new AuthService(testDb.adapter, testLogger, sent);

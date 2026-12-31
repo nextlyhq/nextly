@@ -8,13 +8,15 @@
  * through either door. A trusted call (`overrideAccess: true`) takes a step as the system, which
  * may not approve or request changes, and no read check holds it back. A checked call (the
  * default) names who it is for, as a REST request is signed in, one naming nobody is refused,
- * and is held to the same read check and step rules as that request; one made for an API key
- * names the key, by `apiKeyId`.
+ * and is held to the same read check and step rules as that request. One made for an API key is
+ * made as the key its scope was made for, which an `apiKeyId` beside it has to name; beside a
+ * scope built by hand, the key is the one `apiKeyId` names.
  *
  * @module direct-api/namespaces/workflows
  */
 import type { PaginationMeta } from "../../api/response-shapes";
 import type { NamedRefusal } from "../../api/workflows";
+import { personOfScope } from "../../auth/authenticated-scope";
 import type { WorkflowFallback } from "../../domains/workflows/registry";
 import type {
   DocumentReview,
@@ -27,6 +29,7 @@ import type {
 } from "../../domains/workflows/steps";
 import type {
   WorkflowCandidateSummary,
+  WorkflowDefinition,
   WorkflowSettingsChange,
   WorkflowSettingsView,
   WorkflowSummary,
@@ -35,11 +38,22 @@ import { NextlyError } from "../../errors";
 import type { DirectAPIConfig, RunAsPrincipal } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { checkedCaller, runAsCaller } from "./helpers";
+import {
+  accessOptions,
+  checkedCaller,
+  checkedScope,
+  keyRecordedFor,
+  mergeConfig,
+  runAsCaller,
+} from "./helpers";
 
 /** Who a call is made for, beyond the Direct API's own options. */
 export interface WorkflowCallArgs extends DirectAPIConfig, RunAsPrincipal {
-  /** The API key a checked call is made for, by its id, where it is made for one. */
+  /**
+   * The API key a checked call is made for, by its id: needed beside a scope built by hand. A
+   * scope authentication made for a key says which key it is, so the id may be left out there,
+   * and one that names another key is refused (`AUTH_REQUIRED`).
+   */
   apiKeyId?: string;
 }
 
@@ -47,6 +61,9 @@ export interface WorkflowCallArgs extends DirectAPIConfig, RunAsPrincipal {
 export type WorkflowDocumentRef =
   | { collection: string; id: string }
   | { single: string };
+
+/** A collection or a Single, as a call names it. */
+export type WorkflowEntityRef = { collection: string } | { single: string };
 
 /** A part as the caller saw it: its review-state revision and the document's version. */
 export interface WorkflowSeenPart {
@@ -60,6 +77,14 @@ export interface WorkflowsNamespace {
   reviewState(
     args: WorkflowCallArgs & { document: WorkflowDocumentRef }
   ): Promise<DocumentReview>;
+  /**
+   * The stages and steps of the workflow attached to a collection or Single, as its code defines
+   * them; `workflow` is null where none is attached. A checked call for a caller who may not read
+   * the collection or Single is answered not found, as one naming none that exists is.
+   */
+  definitionOf(
+    args: WorkflowCallArgs & WorkflowEntityRef
+  ): Promise<{ workflow: WorkflowDefinition | null }>;
   /** Take one step on one document, as the caller saw its parts. */
   takeStep(
     args: WorkflowCallArgs & {
@@ -202,10 +227,22 @@ export function createWorkflowsNamespace(
   async function prepared(args: WorkflowCallArgs) {
     const operations = await import("../../api/workflows");
     const auth = checkedCaller(defaultConfig, args);
-    const asker =
-      auth === null
-        ? null
-        : await operations.workflowAskerOf(auth, args.apiKeyId);
+    if (auth === null) {
+      return { operations: operations.workflowOperations, asker: null };
+    }
+    // The trimmed caller answers the permission checks; the read checks are asked as the user the
+    // call names, whole, as `nextly.find` and `nextly.versions` read for it, so a read hook deciding
+    // on a claim, a name or an email gives one answer through every door.
+    const scope = checkedScope(defaultConfig, args);
+    const asker = await operations.workflowAskerOf(
+      auth,
+      keyRecordedFor(scope, args.apiKeyId, {
+        reason: "workflow-key-scope-not-from-named-key",
+        userId: auth.userId,
+      }),
+      accessOptions(mergeConfig(defaultConfig, args)).user,
+      personOfScope(scope)
+    );
     return { operations: operations.workflowOperations, asker };
   }
 
@@ -214,6 +251,15 @@ export function createWorkflowsNamespace(
       runAsCaller(defaultConfig, args, async a => {
         const { operations, asker } = await prepared(a);
         return operations.reviewState(asker, a.document);
+      }),
+    definitionOf: args =>
+      runAsCaller(defaultConfig, args, async a => {
+        const { operations, asker } = await prepared(a);
+        // Each name the call gives, so one giving both is refused as a request giving both is.
+        return operations.definitionOf(asker, {
+          ...("collection" in a ? { collection: a.collection } : {}),
+          ...("single" in a ? { single: a.single } : {}),
+        });
       }),
     takeStep: args =>
       runAsCaller(defaultConfig, args, async a => {

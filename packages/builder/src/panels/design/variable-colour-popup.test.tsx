@@ -28,14 +28,6 @@ import type {
   VariablesUsage,
 } from "./variable-usage";
 
-/** The last colour group's own add row, which adds at the end of its list. */
-function lastAddRow(): HTMLElement {
-  const rows = screen.getAllByRole("button", { name: /^Add color to / });
-  const row = rows[rows.length - 1];
-  if (row === undefined) throw new Error("no colour add row");
-  return row;
-}
-
 type HostedProps = Omit<TokensPanelProps, "currentTokens" | "onChange"> &
   Partial<Pick<TokensPanelProps, "onChange">>;
 
@@ -313,12 +305,22 @@ describe("a colour's popup", () => {
         <Hosted tokens={SITE} />
       </CssNamesContext.Provider>
     );
-    fireEvent.click(lastAddRow());
+    // A copy, which opens its editor at once; a colour added with the Add
+    // color form is named before it is made.
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "More actions for Brand" }),
+      { key: "Enter" }
+    );
+    fireEvent.click(
+      within(await screen.findByRole("menu")).getByRole("menuitem", {
+        name: "Duplicate",
+      })
+    );
     const editor = await screen.findByRole("dialog", {
-      name: "Edit New colour",
+      name: "Edit Brand copy",
     });
     const name = within(editor).getByLabelText("Name");
-    expect(within(editor).getByText("--site-color-new-colour")).toBeDefined();
+    expect(within(editor).getByText("--site-color-brand-copy")).toBeDefined();
     fireEvent.change(name, { target: { value: "S" } });
     expect(within(editor).getByText("--site-color-s")).toBeDefined();
     fireEvent.change(name, { target: { value: "Sea" } });

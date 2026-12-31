@@ -305,6 +305,7 @@
  * popover's own width and padding.
  */
 [data-slot="popover-content"].nx-style-inspector__picker {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 18rem;
@@ -920,6 +921,15 @@
   letter-spacing: 0;
 }
 
+/*
+ * A CSS name is code, not words: where its row's label gives way to its
+ * control, the name breaks where it must ("text-decoratio / n") rather than
+ * running under the control beside it.
+ */
+.nx-css-property .nx-style-inspector__field-label-text {
+  overflow-wrap: anywhere;
+}
+
 /* Quiet until reached for, and the size of a control so it lines up. */
 .nx-css-property__remove {
   display: inline-grid;
@@ -994,6 +1004,7 @@
 
 .nx-css-picker__list,
 .nx-css-picker__list {
+  position: relative;
   max-block-size: 16rem;
   overflow-y: auto;
 }

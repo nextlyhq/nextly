@@ -21,6 +21,7 @@ export {
 export {
   comparePluginPackageDeclaration,
   type PluginDeclarationDifference,
+  type PluginDeclarationDifferenceDirection,
   type PluginDeclarationDifferenceKind,
 } from "./compare";
 export {

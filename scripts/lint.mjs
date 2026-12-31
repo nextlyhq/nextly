@@ -26,7 +26,7 @@
  * a fourth pass under their own configuration, which runs only the guard that
  * reads call sites of the Tabs a scaffolded project depends on.
  *
- * After the passes, it runs the Page Builder's source size check
+ * After the passes, it runs the source size check
  * (scripts/check-source-size.mjs), which reads line counts rather than syntax
  * and so is not an oxlint rule.
  *

@@ -28,6 +28,7 @@ import {
 import { Check, ChevronDown, FileText } from "lucide-react";
 import * as React from "react";
 
+import { ENTRIES_UNTITLED } from "../../../entries-contract";
 import type { NewPageFacts } from "../../../pages-write-contract";
 import {
   useNewPageDialog,
@@ -56,8 +57,11 @@ export interface PageTitleSwitcherProps {
   userId: string | null;
   /** Whether the page on screen holds work not yet saved. */
   unsavedWork: boolean;
-  /** Opens the Pages panel. */
-  onAllPages: () => void;
+  /**
+   * Opens the Pages panel; absent where the editor draws no panels (a page
+   * the person may only look at), and the menu offers no "All pages…".
+   */
+  onAllPages?: (() => void) | undefined;
 }
 
 export function PageTitleSwitcher({
@@ -87,7 +91,7 @@ export function PageTitleSwitcher({
     rememberPage(store, { collection, id, field, title: pageTitle });
   }, [store, collection, id, field, pageTitle]);
 
-  const title = formTitle.trim() === "" ? "Untitled" : formTitle.trim();
+  const title = formTitle.trim() === "" ? ENTRIES_UNTITLED : formTitle.trim();
   const menu = (newPage: (() => void) | undefined) => (
     <SwitcherMenu
       title={title}
@@ -154,7 +158,7 @@ function SwitcherMenu({
   current: RecentPage | null;
   store: ReturnType<typeof recentPagesStore>;
   newPage: (() => void) | undefined;
-  onAllPages: () => void;
+  onAllPages: (() => void) | undefined;
 }): React.JSX.Element {
   // Read when the menu opens, not at mount, so another tab's history counts.
   const [recent, setRecent] = React.useState<RecentPage[]>([]);
@@ -184,7 +188,11 @@ function SwitcherMenu({
           className="nx-pb-title-switcher"
           aria-label={`${title}: switch page`}
         >
-          <span className="nx-pb-top-bar__truncate">{title}</span>
+          {/* Each title in its own writing direction, so an Urdu title
+              reads right to left beside English ones. */}
+          <span className="nx-pb-top-bar__truncate" dir="auto">
+            {title}
+          </span>
           <ChevronDown
             aria-hidden="true"
             className="nx-pb-setting__icon nx-pb-setting__icon--small nx-pb-setting__icon--fixed"
@@ -223,7 +231,9 @@ function SwitcherMenu({
           // The page on screen, where choosing it stays.
           <DropdownMenuItem aria-current="page">
             <Check aria-hidden="true" className="nx-pb-setting__icon" />
-            <span className="nx-pb-top-bar__truncate">{title}</span>
+            <span className="nx-pb-top-bar__truncate" dir="auto">
+              {title}
+            </span>
           </DropdownMenuItem>
         )}
         {recent.length === 0 ? null : (
@@ -240,19 +250,39 @@ function SwitcherMenu({
                   aria-hidden="true"
                   className="nx-pb-setting__icon nx-pb-setting__icon--muted"
                 />
-                <span className="nx-pb-top-bar__truncate">
-                  {page.title || "Untitled"}
+                <span className="nx-pb-top-bar__truncate" dir="auto">
+                  {/* A page saved before it was titled is "Untitled", a title of
+                      spaces too, as the top bar says for the page on screen. */}
+                  {page.title.trim() || ENTRIES_UNTITLED}
                 </span>
               </DropdownMenuItem>
             ))}
           </>
         )}
-        {current === null && recent.length === 0 ? null : (
-          <DropdownMenuSeparator />
+        {onAllPages === undefined ? null : (
+          <AllPages
+            above={current !== null || recent.length > 0}
+            open={onAllPages}
+          />
         )}
-        <DropdownMenuItem onSelect={onAllPages}>All pages…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** "All pages…", ruled off from the pages above it where there are some. */
+function AllPages({
+  above,
+  open,
+}: {
+  above: boolean;
+  open: () => void;
+}): React.JSX.Element {
+  return (
+    <>
+      {above ? <DropdownMenuSeparator /> : null}
+      <DropdownMenuItem onSelect={open}>All pages…</DropdownMenuItem>
+    </>
   );
 }
 

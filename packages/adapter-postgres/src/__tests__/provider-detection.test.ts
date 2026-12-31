@@ -1,84 +1,85 @@
 // Tests for PostgreSQL provider auto-detection.
-// Detects Neon, Supabase, or standard PG from DATABASE_URL pattern
-// and applies appropriate connection defaults.
+// Detects Neon, Supabase, or standard PG from the host the adapter connects
+// to and applies appropriate connection defaults. The adapter reads the host
+// from the connection string or the `host` option (`adapter.test.ts` covers
+// that end).
 import { describe, it, expect } from "vitest";
 
 import { detectPostgresProvider, getProviderDefaults } from "../provider";
 
 describe("detectPostgresProvider", () => {
   it("detects standard PostgreSQL for localhost", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://postgres:postgres@localhost:5432/nextly"
-      )
-    ).toBe("standard");
+    expect(detectPostgresProvider("localhost")).toBe("standard");
   });
 
   it("detects standard PostgreSQL for Docker", () => {
-    expect(
-      detectPostgresProvider("postgresql://postgres:postgres@127.0.0.1:5432/db")
-    ).toBe("standard");
+    expect(detectPostgresProvider("127.0.0.1")).toBe("standard");
   });
 
-  it("detects Neon from URL", () => {
+  it("detects Neon from its host", () => {
+    expect(
+      detectPostgresProvider("ep-cool-darkness-123.us-east-2.aws.neon.tech")
+    ).toBe("neon");
+  });
+
+  it("detects Neon's pooled host", () => {
     expect(
       detectPostgresProvider(
-        "postgresql://user:pass@ep-cool-darkness-123.us-east-2.aws.neon.tech/db"
+        "ep-cool-darkness-123-pooler.us-east-2.aws.neon.tech"
       )
     ).toBe("neon");
   });
 
-  it("detects Neon pooler URL", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://user:pass@ep-cool-darkness-123-pooler.us-east-2.aws.neon.tech/db"
-      )
-    ).toBe("neon");
+  it("detects Supabase's pooler host", () => {
+    expect(detectPostgresProvider("aws-0-us-east-1.pooler.supabase.com")).toBe(
+      "supabase"
+    );
   });
 
-  it("detects Supabase pooler URL", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://postgres.abcdef:pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres"
-      )
-    ).toBe("supabase");
+  it("detects Supabase's direct host", () => {
+    expect(detectPostgresProvider("db.abcdef.supabase.co")).toBe("supabase");
   });
 
-  it("detects Supabase direct connection", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://postgres:pass@db.abcdef.supabase.co:5432/postgres"
-      )
-    ).toBe("supabase");
-  });
-
-  it("returns standard for unknown hosts", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://user:pass@my-custom-db.example.com/db"
-      )
-    ).toBe("standard");
-  });
-
-  it("respects explicit provider override", () => {
-    expect(detectPostgresProvider("postgresql://localhost/db", "neon")).toBe(
+  it("reads a host in any case, and with the root's trailing dot", () => {
+    expect(detectPostgresProvider("EP-X.US-EAST-2.AWS.NEON.TECH.")).toBe(
       "neon"
     );
   });
 
+  it("returns standard for unknown hosts", () => {
+    expect(detectPostgresProvider("my-custom-db.example.com")).toBe("standard");
+  });
+
+  // A name that only contains a provider's domain, or ends with it without
+  // the dot, is someone else's host.
+  it("returns standard for a host that only mentions a provider's domain", () => {
+    for (const host of [
+      "neon.tech.example.com",
+      "myneon.tech",
+      "supabase.co.example.com",
+      "notsupabase.com",
+      "neon.internal",
+      "supabase.internal",
+    ]) {
+      expect(detectPostgresProvider(host), host).toBe("standard");
+    }
+  });
+
+  it("returns standard when no host is known", () => {
+    expect(detectPostgresProvider(undefined)).toBe("standard");
+    expect(detectPostgresProvider("")).toBe("standard");
+  });
+
+  it("respects explicit provider override", () => {
+    expect(detectPostgresProvider("localhost", "neon")).toBe("neon");
+  });
+
   it("respects explicit supabase override", () => {
-    expect(
-      detectPostgresProvider("postgresql://localhost/db", "supabase")
-    ).toBe("supabase");
+    expect(detectPostgresProvider("localhost", "supabase")).toBe("supabase");
   });
 
   it("ignores invalid override", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://user:pass@ep-test.neon.tech/db",
-        "invalid"
-      )
-    ).toBe("neon");
+    expect(detectPostgresProvider("ep-test.neon.tech", "invalid")).toBe("neon");
   });
 });
 

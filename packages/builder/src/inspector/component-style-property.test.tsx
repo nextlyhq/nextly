@@ -48,6 +48,7 @@ import type { SharedBlockVerbs } from "../shell/keyboard-actions";
 
 import { InspectorPanel } from "./inspector-panel";
 import { styleChoiceOf } from "./instance-inspector";
+import { blockStyleCards } from "./style-inspector/applied-style.fixture";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -291,14 +292,13 @@ describe("a copy's Style row", () => {
     // width as a colour's notes sit, not wrapped beside the label.
     const room = note?.parentElement;
     expect(room?.className).toBe("nx-style-inspector__colour-notes");
-    expect(room?.getAttribute("data-reserve")).toBe("1");
     expect(room?.getAttribute("role")).toBe("status");
     expect(room?.parentElement?.className).toContain(
       "nx-inspector__field--exposed"
     );
   });
 
-  it("keeps the room for its note while there is nothing to say", () => {
+  it("keeps its notes' place, empty and taking no room, while there is nothing to say", () => {
     mountCopy(CHIP);
     const select = screen.getByRole("combobox", { name: "Style" });
     expect(select.getAttribute("aria-describedby")).toBeNull();
@@ -306,7 +306,8 @@ describe("a copy's Style row", () => {
     const room = row?.querySelector(
       ":scope > .nx-style-inspector__colour-notes"
     );
-    expect(room?.getAttribute("data-reserve")).toBe("1");
+    expect(room).not.toBeNull();
+    expect(room?.hasAttribute("data-reserve")).toBe(false);
     expect(room?.childElementCount).toBe(0);
   });
 });
@@ -366,8 +367,8 @@ describe("inside the component", () => {
 
   it("lets each page change the block's Style, from its block style tiles", () => {
     const editor = mountOwnView({ ...CHIP, exposed: [] });
-    const section = screen.getByRole("tabpanel", { name: "Style" });
-    const toggle = within(section).getByRole("button", {
+    // With the block style cards, which the "Applied style" row opens.
+    const toggle = within(blockStyleCards()).getByRole("button", {
       name: "Let each page change Style",
     });
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
@@ -381,7 +382,7 @@ describe("inside the component", () => {
       }),
     ]);
     expect(
-      within(section)
+      within(blockStyleCards())
         .getByRole("button", { name: "Let each page change Style" })
         .getAttribute("aria-pressed")
     ).toBe("true");

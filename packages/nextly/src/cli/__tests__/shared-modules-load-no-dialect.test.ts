@@ -69,6 +69,12 @@ describe("a command that needs no dialect before it connects", () => {
   });
 });
 
+// Core's operations, which the program reads to declare every built command: each group loads its
+// domain modules only when a run starts.
+it("core's operation list loads none", async () => {
+  expect(await coresOf("operations/core/index.ts")).toEqual({});
+});
+
 it("finds the core of a module that is one dialect's own", async () => {
   expect(Object.keys(await coresOf("schemas/users/sqlite.ts"))).toEqual([
     "drizzle-orm/sqlite-core",

@@ -32,6 +32,7 @@ import { canvasRoot, clickBlock, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
+import { readSiteParts } from "./support/site-parts";
 import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
 
@@ -46,7 +47,6 @@ test.describe.configure({
 });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 
 type Row = Record<string, unknown>;
@@ -74,7 +74,7 @@ async function createPage(
   options: {
     status?: "draft" | "published";
     nodes?: unknown[];
-    layout?: string;
+    header?: string;
   } = {}
 ): Promise<string> {
   return idOf(
@@ -84,7 +84,7 @@ async function createPage(
         slug: `${name.toLowerCase().replaceAll(" ", "-")}-${STAMP}`,
         status: options.status ?? "published",
         content: { formatVersion: 1, kind: "page", nodes: options.nodes ?? [] },
-        ...(options.layout === undefined ? {} : { layout: options.layout }),
+        ...(options.header === undefined ? {} : { header: options.header }),
       },
     }),
     `creating ${name}`
@@ -105,22 +105,12 @@ function nodesOf(content: unknown): Row[] {
   return found;
 }
 
-/** The site default's header component, as stored. */
+/** The site's default header component, as stored. */
 async function starterHeader(page: Page): Promise<Row> {
   await gotoAdmin(page, "/");
-  const choices = (await (
-    await page.request.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as {
-    items: { id: string; regions: { area: string; componentId: string }[] }[];
-    meta: { defaultLayout: string | null };
-  };
-  const main = choices.items.find(
-    item => item.id === choices.meta.defaultLayout
-  );
-  const id = main?.regions.find(
-    region => region.area === "header"
-  )?.componentId;
-  expect(id, "the default set has a header").toBeDefined();
+  const { header } = await readSiteParts(page.request);
+  const id = header?.kind === "component" ? header.id : undefined;
+  expect(id, "the site has a default header").toBeDefined();
   const read = await page.request.get(
     `${API}/collections/components/entries/${String(id)}`
   );
@@ -395,18 +385,9 @@ async function menuCheckPath(page: Page): Promise<string> {
     }),
     "creating the header"
   );
-  const set = await idOf(
-    await page.request.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Starter menu ${STAMP}`,
-        slug: `starter-menu-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the set"
-  );
-  await createPage(page.request, "Menu check", { layout: set });
+  // The page chooses that header for itself, leaving the site's own default
+  // as every other spec finds it.
+  await createPage(page.request, "Menu check", { header });
   const path = `/menu-check-${STAMP}`;
   menuCheck = path;
   return path;

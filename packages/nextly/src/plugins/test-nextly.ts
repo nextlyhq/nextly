@@ -35,6 +35,7 @@ import {
 } from "../di/register";
 import { getService } from "../di/service-access";
 import { Nextly, resetNextlyInstance } from "../direct-api/nextly";
+import { clearConnectionSources } from "../domains/connected/plugin-sources";
 import { resetEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
 import { forgetSiteEnvironmentDecisions } from "../domains/environments/current";
 import { normalizeLocalization } from "../domains/i18n/config/normalize";
@@ -70,6 +71,7 @@ import {
 } from "../init/start-in-flight";
 import { companionReadinessWarmedForTests } from "../init/warm-companion-readiness";
 import { resetDispatcherForTests } from "../route-handler/auth-handler";
+import { resetEpochForTests } from "../services/lib/rbac-epoch";
 import type { Logger } from "../services/shared";
 import { _resetEnvCache } from "../shared/lib/env";
 import type {
@@ -374,12 +376,14 @@ export interface CreateTestNextlyOptions {
    * Absent, the defaults (`./ui-schema.json`, `./migrations`).
    */
   db?: {
-    migrationsDir: string;
-    uiSchemaFile: string;
+    migrationsDir?: string;
+    uiSchemaFile?: string;
     /** Apply pending migrations at a production start, as `db.runMigrationsOnBoot` does. */
     runMigrationsOnBoot?: boolean;
     /** The app's schema hooks, as `db.schema.extend` declares them. */
     schema?: { extend?: SchemaHook[] };
+    /** What transactions through REST and the Direct API are held to (`db.transactionBounds`). */
+    transactionBounds?: { idleMs?: number; lockWaitMs?: number };
   };
   /**
    * The configuration's `experimental.perLanguageStorage`, which chooses no layout any longer:
@@ -399,6 +403,8 @@ export interface CreateTestNextlyOptions {
   permissions?: PluginPermission[];
   /** An app's password hasher, as `getNextly()` takes it. */
   passwordHasher?: NextlyServiceConfig["passwordHasher"];
+  /** The app's `rateLimit` block, sanitized as `defineConfig` leaves it. */
+  rateLimit?: NextlyServiceConfig["rateLimit"];
   /**
    * Run the seeding a real boot runs once its services are registered, as
    * `getNextly()` runs it: every permission the config's collections, Singles
@@ -409,6 +415,14 @@ export interface CreateTestNextlyOptions {
    * own roles meets no preset of the same slug.
    */
   seedPublic?: boolean;
+  /**
+   * Boot as a command that starts the site only to run plugin hooks (`nextly migrate`,
+   * `nextly plugins install`) does, so plugins read `ctx.startPurpose` as `plugin-hooks`. Left
+   * out, the instance starts as a site that serves, or as `next build` inside one.
+   *
+   * @experimental
+   */
+  startPurpose?: "plugin-hooks";
   /**
    * The directory the instance writes generated files under, as
    * `registerServices` takes it: the Builder's migrations go to
@@ -468,6 +482,28 @@ interface ProvisionedDatabase {
 }
 
 /**
+ * The variables besides `DATABASE_URL` that name a database (`shared/lib/database-url`): the
+ * direct URL paired with it, and `POSTGRES_URL` and its own direct URL.
+ */
+const OTHER_DATABASE_URLS = [
+  "DATABASE_URL_UNPOOLED",
+  "POSTGRES_URL",
+  "POSTGRES_URL_NON_POOLING",
+] as const;
+
+/**
+ * Removes the other variables naming a database for an instance's life, after `snapshotEnv`
+ * recorded them: a direct URL left in the environment (from `vercel env pull`, say) is paired
+ * with the `DATABASE_URL` a boot sets, so work that connects directly would reach the developer's
+ * database rather than the test's.
+ */
+function withoutOtherDatabaseUrls(): void {
+  for (const name of OTHER_DATABASE_URLS) {
+    Reflect.deleteProperty(process.env, name);
+  }
+}
+
+/**
  * Capture the environment variables a boot is about to change, and return the
  * function that puts them back.
  *
@@ -482,6 +518,9 @@ function snapshotEnv(): () => void {
   const previousDialect = process.env.DB_DIALECT;
   const previousSecret = process.env.NEXTLY_SECRET;
   const previousEnvironment = process.env.NEXTLY_ENV;
+  const previousOtherUrls = OTHER_DATABASE_URLS.map(
+    name => [name, process.env[name]] as const
+  );
   // One-shot. `destroy()` may be called more than once, and a repeat must not
   // reapply a snapshot that has already been honoured — by then the values it
   // holds are stale, and whatever set the environment since (the next test's
@@ -499,6 +538,10 @@ function snapshotEnv(): () => void {
     else process.env.NEXTLY_SECRET = previousSecret;
     if (previousEnvironment === undefined) delete process.env.NEXTLY_ENV;
     else process.env.NEXTLY_ENV = previousEnvironment;
+    for (const [name, value] of previousOtherUrls) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else Object.assign(process.env, { [name]: value });
+    }
     _resetEnvCache();
   };
 }
@@ -678,6 +721,7 @@ async function provisionDatabase(
   let server: TestAdapter | undefined;
   let databaseExists = false;
   try {
+    withoutOtherDatabaseUrls();
     process.env.DATABASE_URL = serverUrl;
     process.env.DB_DIALECT = dialect;
     giveTestSecret();
@@ -809,6 +853,7 @@ export async function createTestNextly(
   resetEventBus();
   clearPluginSubscriptions();
   clearPluginServices();
+  clearConnectionSources();
   resetEmailProviderRegistry();
   clearFieldTypes();
   resetFilterRegistry();
@@ -825,6 +870,11 @@ export async function createTestNextly(
   // dispatcher would answer this instance's REST requests from a closed
   // database: dropped here, the first request builds one on this instance's.
   resetDispatcherForTests();
+  // The role version is kept for the process and answered from memory for a
+  // second after it is read. This boot's database has a version of its own:
+  // left from the previous one, an answer would be kept under a version this
+  // database never had, and be read again once that second has passed.
+  resetEpochForTests();
   // Each boot is a fresh, distinct in-memory database. The schema-snapshot
   // cache is a globalThis singleton scoped to a single live DB; if left
   // warm from a prior boot it makes the runtime auto-sync skip the push
@@ -948,6 +998,7 @@ async function defaultSqliteAdapter(
   // (env.DATABASE_URL access) passes without a configured database — SQLite
   // needs no DATABASE_URL, and production-only checks are skipped under test.
   process.env.DB_DIALECT = "sqlite";
+  withoutOtherDatabaseUrls();
   giveTestSecret();
   giveTestEnvironment();
   // Same reason as the provisioned path: a previous boot on another dialect
@@ -1059,63 +1110,67 @@ async function bootServices(
   // A consent refusal names the `pluginConsent` option to pass rather than
   // the `nextly.config.ts` line a test has no file to write.
   try {
-    await registerServices({
-      adapter,
-      // Every generated-file path (migrations, schemas) is derived from this;
-      // left out, it would be the working directory.
-      basePath: dirs.basePath,
-      imageProcessor: getImageProcessor(),
-      logger,
-      // Wire the (freshly reset) global hook registry into the collection
-      // services so the entry/query/mutation/bulk paths run hooks — without it
-      // those services get `hookRegistry: undefined` and any read/bulk-write
-      // through `ctx.services.collections` throws "executeBeforeOperation is not
-      // a function". Mirrors production boot (registerServices always gets one).
-      hookRegistry: getHookRegistry(),
-      plugins: opts.plugins,
-      pluginConsent: opts.pluginConsent,
-      ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
-      collections: opts.collections,
-      // A site's own widgets and environment reach boot where a site config
-      // puts them.
-      ...adminConfigOf(opts),
-      singles: opts.singles,
-      fieldGroups: opts.fieldGroups,
-      ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
-      ...(opts.db === undefined && opts.postgresSchema === undefined
-        ? {}
-        : {
-            db: {
-              migrationsDir: "./migrations",
-              uiSchemaFile: "./ui-schema.json",
-              ...opts.db,
-              ...(opts.postgresSchema === undefined
-                ? {}
-                : { postgres: { schema: opts.postgresSchema } }),
-            },
-          }),
-      localization: opts.localization
-        ? normalizeLocalization(opts.localization)
-        : undefined,
-      ...(opts.languageAddresses === undefined
-        ? {}
-        : { languageAddresses: opts.languageAddresses }),
-      security: opts.security,
-      ...(opts.permissions === undefined
-        ? {}
-        : { permissions: opts.permissions }),
-      passwordHasher: opts.passwordHasher,
-      // Record every event by default so machinery tests are independent of
-      // webhook endpoint setup; suites that exercise the endpoint gate turn this
-      // off. Passed through the config (not set after) so it is published before
-      // plugin init() runs, and boot-time plugin events are recorded too.
-      webhookAuditEnabled: true,
-      // Passed only where a test sets it: the setting chooses no layout, and a site that sets it
-      // is told it is deprecated, which a test of that warning reads.
-      ...(opts.perLanguageStorage === undefined
-        ? {}
-        : { perLanguageStorage: opts.perLanguageStorage }),
-    });
+    await registerServices(
+      {
+        adapter,
+        // Every generated-file path (migrations, schemas) is derived from this;
+        // left out, it would be the working directory.
+        basePath: dirs.basePath,
+        imageProcessor: getImageProcessor(),
+        logger,
+        // Wire the (freshly reset) global hook registry into the collection
+        // services so the entry/query/mutation/bulk paths run hooks — without it
+        // those services get `hookRegistry: undefined` and any read/bulk-write
+        // through `ctx.services.collections` throws "executeBeforeOperation is not
+        // a function". Mirrors production boot (registerServices always gets one).
+        hookRegistry: getHookRegistry(),
+        plugins: opts.plugins,
+        pluginConsent: opts.pluginConsent,
+        ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
+        collections: opts.collections,
+        // A site's own widgets and environment reach boot where a site config
+        // puts them.
+        ...adminConfigOf(opts),
+        singles: opts.singles,
+        fieldGroups: opts.fieldGroups,
+        ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
+        ...(opts.db === undefined && opts.postgresSchema === undefined
+          ? {}
+          : {
+              db: {
+                migrationsDir: "./migrations",
+                uiSchemaFile: "./ui-schema.json",
+                ...opts.db,
+                ...(opts.postgresSchema === undefined
+                  ? {}
+                  : { postgres: { schema: opts.postgresSchema } }),
+              },
+            }),
+        localization: opts.localization
+          ? normalizeLocalization(opts.localization)
+          : undefined,
+        ...(opts.languageAddresses === undefined
+          ? {}
+          : { languageAddresses: opts.languageAddresses }),
+        security: opts.security,
+        ...(opts.permissions === undefined
+          ? {}
+          : { permissions: opts.permissions }),
+        passwordHasher: opts.passwordHasher,
+        ...(opts.rateLimit === undefined ? {} : { rateLimit: opts.rateLimit }),
+        // Record every event by default so machinery tests are independent of
+        // webhook endpoint setup; suites that exercise the endpoint gate turn this
+        // off. Passed through the config (not set after) so it is published before
+        // plugin init() runs, and boot-time plugin events are recorded too.
+        webhookAuditEnabled: true,
+        // Passed only where a test sets it: the setting chooses no layout, and a site that sets it
+        // is told it is deprecated, which a test of that warning reads.
+        ...(opts.perLanguageStorage === undefined
+          ? {}
+          : { perLanguageStorage: opts.perLanguageStorage }),
+      },
+      opts.startPurpose === "plugin-hooks" ? { forPluginHooks: true } : {}
+    );
   } catch (error) {
     seeding?.settle(error);
     throw namingTestConsentOption(error, opts.pluginConsent);
@@ -1178,6 +1233,7 @@ async function bootServices(
       resetEventBus();
       clearPluginSubscriptions();
       clearPluginServices();
+      clearConnectionSources();
       resetEmailProviderRegistry();
       clearFieldTypes();
       resetFilterRegistry();

@@ -19,6 +19,7 @@
  */
 
 import { isProductionStart } from "../../init/production-start";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 
 import { safetyDefaultsFor, type SearchDefault } from "./defaults";
 import type { SiteEnvironment } from "./environments";
@@ -26,7 +27,8 @@ import { decideEnvironment, type EnvironmentRuleInput } from "./rule";
 
 /**
  * What the rule reads for this process: its variables, the database the
- * site's adapter is made from (`DATABASE_URL` and `DB_DIALECT`, a relative
+ * site's adapter is made from (the app's database URL, `DATABASE_URL` or
+ * `POSTGRES_URL`, and `DB_DIALECT`, a relative
  * SQLite file resolved against the process's folder, as the adapter opens it)
  * and whether this is a production start.
  *
@@ -36,7 +38,7 @@ export function ruleInputsOfThisProcess(): EnvironmentRuleInput {
   return {
     env: process.env,
     database: {
-      url: process.env.DATABASE_URL,
+      url: appDatabaseUrl(process.env)?.url,
       dialect: process.env.DB_DIALECT,
       env: process.env,
       folder: process.cwd(),

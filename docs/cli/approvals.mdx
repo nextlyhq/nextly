@@ -1,0 +1,51 @@
+---
+title: nextly approvals
+description: List, read and take back the approval requests your command-line sign-in and its agents made on a live site.
+---
+
+<Callout type="warn">
+  Experimental. `nextly approvals list`, `get` and `reject`, their output and
+  the `own-approval-requests` permission kind they declare may change in a later
+  release.
+</Callout>
+
+On a live site, a run that needs a person's approval is not refused: it waits there as an approval request, for one hour, until a person approves or refuses it on the site's approval page. `nextly approvals` reads and takes back those requests through the site's command door, so it always runs with `--site <name>` (or `NEXTLY_SITE` set); on this machine it is refused naming `--site`.
+
+```bash
+nextly approvals list --site live
+nextly approvals get <id> --site live
+nextly approvals reject <id> --site live
+```
+
+Agents reach the same three as the operations `approvals.list`, `approvals.get` and `approvals.reject`.
+
+## Whose requests
+
+Only the requests made through your own command-line sign-in to that site, and through the agent passes made from it. A request made through another person's sign-in, or through another of your own sign-ins (another machine, say), reads as one that does not exist, whatever you may do on the site and at any AI access level.
+
+An API key makes no approval request, so a call with one is refused with [`APPROVAL_REQUESTS_NEED_SIGN_IN`](/docs/cli/errors/approval-requests-need-sign-in) (exit code 2), rather than answered with an empty list.
+
+## `approvals list`
+
+Your requests, newest first, each with its state, its one-line summary, who asked (an agent by name, or your sign-in) and when. With `--json`, the document's `result` is `{ items, meta }`: `meta.total` is the true count, and `meta.next` is the cursor for the next page, or `null` on the last. The text output ends with the command that gets the next page.
+
+| Flag               | Meaning                                    |
+| ------------------ | ------------------------------------------ |
+| `--limit <n>`      | How many on one page, 1 to 50 (default 20) |
+| `--after <cursor>` | The page after the one that gave `cursor`  |
+
+A request's state is one of `waiting`, `approved` (approved, or running now), `ran`, `failed`, `out of date`, `refused`, `withdrawn` and `expired`.
+
+## `approvals get <id>`
+
+One request: what it asks to run (each operation, its level, steps and summary), its state, its approval page and how long it waits, who decided it and how, and, once it ran, how each operation ended. It never shows the input the request holds: you sent it, and it is cleared once the request ends. It is the same view the command door's `GET /api/command/approvals/<id>` answers.
+
+## `approvals reject <id>`
+
+Takes back a request that still waits, so it never runs; its approval page then says it was withdrawn. It decides nothing for anyone: only the approval page approves or refuses a request. `--dry-run` shows what it would do.
+
+A request that no longer waits is refused, naming its state, and nothing changes:
+
+```text
+The approval request is approved, so it can't be withdrawn.
+```

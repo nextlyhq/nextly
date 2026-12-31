@@ -10,10 +10,17 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationDefinition, OperationRun } from "../definition";
 import { levelForRun } from "../levels";
 import { assembleOperationList, type OperationListSources } from "../list";
+import { showsWhatTheSiteHolds } from "../start-up-checks";
 
 import { readOperation, settingsSetLike, writeOperation } from "./fixtures";
 
 const SEO_PLUGIN = "@nextlyhq/plugin-seo";
+
+/**
+ * What the SEO fixture plugin owns: the permission the fixtures declare, so a
+ * test about another rule meets no refusal of a permission it does not own.
+ */
+const SEO_OWNS = { collections: [], permissions: ["read-posts"] };
 
 /** The problems assembling `sources` is refused with; fails when it is not refused. */
 async function refusal(sources: OperationListSources): Promise<string[]> {
@@ -60,6 +67,7 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [fromPlugin(readOperation({ command: ["seo", "list"] }))],
         },
       ],
@@ -75,12 +83,15 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [fromPlugin(readOperation({ id: "seo.list" }))],
         },
       ],
     });
+    // Its noun is core's too, which is refused on its own (`plugin-claims`).
     expect(problems).toEqual([
       `Two operations claim the command words "nextly posts list": "posts.list" from core and "seo.list" from plugin "${SEO_PLUGIN}"`,
+      `Operation "seo.list" from plugin "${SEO_PLUGIN}": its command "nextly posts list" leads with "posts", one of core's nouns; a plugin's commands go under a noun of its own`,
     ]);
   });
 
@@ -121,6 +132,7 @@ describe("two operations claiming one name", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [
             fromPlugin(
               readOperation({ id: "seo.audit", command: ["seo", "audit"] })
@@ -304,6 +316,7 @@ describe("the doors an operation declares", () => {
       plugins: [
         {
           name: SEO_PLUGIN,
+          owns: SEO_OWNS,
           operations: [
             fromPlugin(
               readOperation({ id: "seo.audit", doors: ["local", "deploy"] })
@@ -325,6 +338,46 @@ describe("the doors an operation declares", () => {
       'Operation "posts.list" from core: it is marked as seen by chat apps but does not run on the chat door',
     ]);
   });
+
+  it("refuses a read of core's that does not say whether it shows what the site holds, and a mark that is no yes or no", async () => {
+    const { showsSiteData: _mark, ...silent } = readOperation();
+    expect(await refusal({ core: [silent] })).toEqual([
+      'Operation "posts.list" from core: it only reads and does not say whether its answer shows what the site holds (showsSiteData)',
+    ]);
+    expect(
+      await refusal({
+        core: [readOperation({ showsSiteData: "no" as never })],
+      })
+    ).toEqual([
+      'Operation "posts.list" from core: its mark for showing what the site holds is "no", not true or false',
+    ]);
+    // An operation that may write has nothing to say.
+    const { showsSiteData: _none, ...write } = writeOperation();
+    expect(
+      (await assembleOperationList({ core: [write] })).operations
+    ).toHaveLength(1);
+  });
+
+  it("takes a plugin's read that does not say it as one that shows it", async () => {
+    const { showsSiteData: _mark, ...silent } = fromPlugin(
+      readOperation({
+        id: "seo.audit",
+        command: ["seo", "audit"],
+        permission: { kind: "own-data", reason: "Reads only its own data." },
+      })
+    );
+    const { operations } = await assembleOperationList({
+      core: [],
+      plugins: [
+        {
+          name: SEO_PLUGIN,
+          owns: SEO_OWNS,
+          operations: [silent],
+        },
+      ],
+    });
+    expect(operations.map(showsWhatTheSiteHolds)).toEqual([true]);
+  });
 });
 
 describe("other rules of a declaration", () => {
@@ -345,11 +398,6 @@ describe("other rules of a declaration", () => {
         }),
       },
       "only a plugin's operation may read its own data without a permission",
-    ],
-    [
-      '"Always allow" refused below critical',
-      { op: writeOperation({ alwaysAllow: false }) },
-      'it refuses "Always allow" but its level is change, not critical',
     ],
     [
       "a read that destroys",
@@ -402,7 +450,7 @@ describe("other rules of a declaration", () => {
     ) => {
       const { name, op } = declared;
       const sources: OperationListSources = name
-        ? { core: [], plugins: [{ name, operations: [op] }] }
+        ? { core: [], plugins: [{ name, operations: [op], owns: SEO_OWNS }] }
         : { core: [op] };
       const problems = await refusal(sources);
       expect(problems).toHaveLength(1);
@@ -533,6 +581,154 @@ describe("the permission an operation needs", () => {
   });
 });
 
+describe("an operation judged on the background run it reads or steers", () => {
+  /** A read of one run, as core's jobs operations declare it. */
+  const followsRuns = {
+    kind: "background-run",
+    reason: "A person follows the runs of the operations they may run.",
+  } as const;
+
+  it("is refused to a plugin's operation, whatever its ID", async () => {
+    const problems = await refusal({
+      core: [],
+      plugins: [
+        {
+          name: SEO_PLUGIN,
+          owns: SEO_OWNS,
+          operations: [
+            fromPlugin(
+              readOperation({
+                id: "jobs.peek",
+                // Under a noun of the plugin's own, so this is the one refusal.
+                command: ["seo", "peek"],
+                permission: followsRuns,
+              })
+            ),
+          ],
+        },
+      ],
+    });
+    expect(problems).toEqual([
+      `Operation "jobs.peek" from plugin "${SEO_PLUGIN}": it is judged on the background run it reads or steers (background-run), which only core's own jobs.* operations may be`,
+    ]);
+  });
+
+  it("is refused to a core operation outside the jobs operations", async () => {
+    const problems = await refusal({
+      core: [readOperation({ permission: followsRuns })],
+    });
+    expect(problems).toEqual([
+      `Operation "posts.list" from core: it is judged on the background run it reads or steers (background-run), which only core's own jobs.* operations may be`,
+    ]);
+  });
+
+  it("is accepted for a core jobs operation (control)", async () => {
+    const list = await assembleOperationList({
+      core: [
+        readOperation({
+          id: "jobs.peek",
+          command: ["jobs", "peek"],
+          permission: followsRuns,
+        }),
+      ],
+    });
+    expect(list.byId("jobs.peek")?.permission).toEqual(followsRuns);
+  });
+});
+
+describe("an operation judged on the collection or Single its input names", () => {
+  /** A read of what the input names, as core's content operations declare it. */
+  const readsWhatItNames = {
+    kind: "entity",
+    action: "read",
+    reason: "Needs the permission on the collection or Single it names.",
+  } as const;
+  const ONLY_CORE =
+    "it is judged on the collection or Single its input names (entity), which only core's own content.* and trash.* operations may be";
+
+  it("is refused to a plugin's operation, whatever its ID", async () => {
+    const problems = await refusal({
+      core: [],
+      plugins: [
+        {
+          name: SEO_PLUGIN,
+          owns: SEO_OWNS,
+          operations: [
+            fromPlugin(
+              readOperation({
+                id: "content.peek",
+                // Under a noun of the plugin's own, so this is the one refusal.
+                command: ["seo", "peek"],
+                permission: readsWhatItNames,
+              })
+            ),
+          ],
+        },
+      ],
+    });
+    expect(problems).toEqual([
+      `Operation "content.peek" from plugin "${SEO_PLUGIN}": ${ONLY_CORE}`,
+    ]);
+  });
+
+  it.each(["posts.list", "contents.list"])(
+    "is refused to a core operation outside the content and trash operations: %s",
+    async id => {
+      const problems = await refusal({
+        core: [readOperation({ id, permission: readsWhatItNames })],
+      });
+      expect(problems).toEqual([`Operation "${id}" from core: ${ONLY_CORE}`]);
+    }
+  );
+
+  it("is refused for an action no stored permission names, and without its reason", async () => {
+    const problems = await refusal({
+      core: [
+        readOperation({
+          id: "content.list",
+          command: ["content", "list"],
+          permission: {
+            ...readsWhatItNames,
+            action: "manage",
+            reason: "",
+          } as unknown as OperationDefinition["permission"],
+        }),
+      ],
+    });
+    expect(problems).toEqual([
+      'Operation "content.list" from core: it needs no permission (entity) but gives no reason',
+      'Operation "content.list" from core: its permission\'s action is "manage", not one of read, create, update, delete, publish, unpublish, restore, empty',
+    ]);
+  });
+
+  it.each(["content.list", "trash.list"])(
+    "is accepted for core's own %s (control)",
+    async id => {
+      const list = await assembleOperationList({
+        core: [
+          readOperation({
+            id,
+            command: id.split("."),
+            permission: readsWhatItNames,
+          }),
+        ],
+      });
+      expect(list.byId(id)?.permission).toEqual(readsWhatItNames);
+    }
+  );
+});
+
+describe("a long operation", () => {
+  it("writes, since every run records a background run, so a read-level one must offer a dry run", async () => {
+    const problems = await refusal({
+      core: [readOperation({ long: true })],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.list" from core: it writes but offers no dry run',
+    ]);
+  });
+});
+
 describe("who registered an operation", () => {
   it("must be core or a plugin with a name", async () => {
     const problems = await refusal({
@@ -540,6 +736,7 @@ describe("who registered an operation", () => {
       plugins: [
         {
           name: "",
+          owns: SEO_OWNS,
           operations: [
             readOperation({ id: "seo.audit", command: ["seo", "audit"] }),
           ],
@@ -561,6 +758,7 @@ describe("a plugin whose operations are not a list", () => {
         plugins: [
           {
             name: SEO_PLUGIN,
+            owns: SEO_OWNS,
             operations: operations as unknown as OperationDefinition[],
           },
         ],
@@ -670,13 +868,13 @@ describe("plain JavaScript that a check could stumble on", () => {
       const problems = await refusal({
         core: [
           {
-            ...writeOperation({ level: "critical" }),
-            alwaysAllow: mark as unknown as false,
+            ...writeOperation(),
+            printsSecret: mark as unknown as true,
           },
         ],
       });
       expect(problems).toEqual([
-        `Operation "posts.publish" from core: its "Always allow" mark is ${shown}; it may only be false, or left out`,
+        `Operation "posts.publish" from core: its secret mark is ${shown}; it may only be true, or left out`,
       ]);
     }
   );
@@ -798,29 +996,6 @@ describe("a raise rule that answers later", () => {
     });
     expect(problems).toEqual([
       'Operation "posts.publish" from core: its raise rule "looked up" answers later; applies() must answer yes or no at once',
-    ]);
-  });
-});
-
-describe('a raise rule that refuses "Always allow"', () => {
-  it("is refused below critical", async () => {
-    const problems = await refusal({
-      core: [
-        writeOperation({
-          level: "draft",
-          raise: [
-            {
-              when: "many",
-              level: "change",
-              alwaysAllow: false,
-              applies: () => true,
-            },
-          ],
-        }),
-      ],
-    });
-    expect(problems).toEqual([
-      'Operation "posts.publish" from core: its raise rule "many" refuses "Always allow" at change, not critical',
     ]);
   });
 });
@@ -1245,5 +1420,93 @@ describe("values a declaration carries keep working once listed", () => {
     };
     expect(input.counts.get("a")).toBe(1);
     expect(input.bytes.length).toBe(2);
+  });
+});
+
+describe("the flags an operation keeps for work it no longer does", () => {
+  const refuses = () => Promise.resolve(new Error("that work moved"));
+
+  it("takes a list of flags as a command line declares them, with a refusal", async () => {
+    const list = await assembleOperationList({
+      core: [
+        {
+          ...writeOperation(),
+          retiredFlags: {
+            flags: ["--force-unlock", "-f, --force", "--target <name>"],
+            refusal: refuses,
+          },
+        },
+      ],
+    });
+    expect(list.operations.map(op => op.id)).toEqual(["posts.publish"]);
+  });
+
+  it.each([
+    [[], "[]"],
+    [["force"], '["force"]'],
+    [["--force", ""], '["--force",""]'],
+  ])("refuses the flags %j", async (flags, shown) => {
+    const problems = await refusal({
+      core: [
+        { ...writeOperation(), retiredFlags: { flags, refusal: refuses } },
+      ],
+    });
+    expect(problems).toEqual([
+      `Operation "posts.publish" from core: its retired flags are ${shown}, not a list of flags such as "--force-unlock"`,
+    ]);
+  });
+
+  it("refuses a flag named twice, and flags with no refusal", async () => {
+    const problems = await refusal({
+      core: [
+        {
+          ...writeOperation(),
+          retiredFlags: {
+            flags: ["--force", "--force"],
+            refusal: undefined as unknown as typeof refuses,
+          },
+        },
+      ],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.publish" from core: it names one retired flag twice',
+      'Operation "posts.publish" from core: its retired flags name no refusal to end a run with',
+    ]);
+  });
+});
+
+describe("a secret input on an operation with a dry run", () => {
+  /** A key-saving operation whose key field is `key`, with a dry run. */
+  const saving = (key: z.ZodString) =>
+    writeOperation({
+      id: "widgets.keys-save",
+      command: ["widgets", "keys-save"],
+      input: z.object({ provider: z.string(), key }),
+      examples: [
+        {
+          summary: "Save a key",
+          input: {
+            provider: "openai",
+            key: "EXAMPLE-VALUE-NOT-A-KEY-0000000000",
+          },
+        },
+      ],
+      dryRun: true,
+      secretInputs: [{ field: "key", env: "WIDGETS_KEY" }],
+    });
+
+  it("is refused where its schema refuses what a dry run sends in its place, which would refuse every dry run", async () => {
+    // The example's own key parses; only the dry run's placeholder (23 characters) is too short.
+    const problems = await refusal({ core: [saving(z.string().min(32))] });
+    expect(problems).toEqual([
+      'Operation "widgets.keys-save" from core: its secret inputs ("key") refuse "(not read on a dry run)", what a dry run sends in their place (checked with example "Save a key"), so every dry run of it would be refused',
+    ]);
+  });
+
+  it("is listed where its schema takes the placeholder", async () => {
+    const list = await assembleOperationList({
+      core: [saving(z.string().min(1).max(1_000))],
+    });
+    expect(list.byId("widgets.keys-save")).toBeDefined();
   });
 });

@@ -294,23 +294,50 @@ export function blockAddress(href: string, blockId: string): string {
   return `${path}?${params.toString()}`;
 }
 
+/**
+ * The query key naming a setting of the opened block whose field picker the
+ * builder opens on arrival: what the "Missing fields" page's "Pick another
+ * field" links by. Read only beside a block.
+ */
+const PICK_PARAM = "pick";
+
+/**
+ * The builder's address `href`, already opened at a block, asking for the
+ * field picker of that block's setting `setting` (a prop's name).
+ */
+export function pickAddress(href: string, setting: string): string {
+  const [path = "", query = ""] = href.split("?", 2);
+  const params = new URLSearchParams(query);
+  params.set(PICK_PARAM, setting);
+  return `${path}?${params.toString()}`;
+}
+
 /** Where an address opens the builder: a section of the page, or a block. */
 export interface OpenAt {
   /** A top-level block, as the entry screen links each section. */
   readonly sectionId?: string;
   /** A block at any depth, as the bindings report links each binding. */
   readonly blockId?: string;
+  /** The block's setting whose field picker opens, by the prop's name. */
+  readonly pick?: string;
 }
 
 /**
- * Where an address opens the builder: the section it names, else the block;
- * neither where it names neither.
+ * Where an address opens the builder: the section it names, else the block,
+ * with the setting whose field picker it asks for; neither where it names
+ * neither.
  */
 export function openAtFromSearch(search: string): OpenAt {
   const section = sectionFromSearch(search);
   if (section !== undefined) return { sectionId: section };
-  const block = new URLSearchParams(search).get(BLOCK_PARAM);
-  return block === null || block === "" ? {} : { blockId: block };
+  const params = new URLSearchParams(search);
+  const block = params.get(BLOCK_PARAM);
+  if (block === null || block === "") return {};
+  // A picker is asked for only beside the block it belongs to.
+  const pick = params.get(PICK_PARAM);
+  return pick === null || pick === ""
+    ? { blockId: block }
+    : { blockId: block, pick };
 }
 
 /**

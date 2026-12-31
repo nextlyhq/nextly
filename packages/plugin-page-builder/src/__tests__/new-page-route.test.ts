@@ -171,8 +171,29 @@ describe("the address rule the dialog shares with the route", () => {
     const long = pageSlugOfTitle("a".repeat(120));
     expect(long.length).toBeLessThanOrEqual(80);
     expect(pageSlugOfTyped("Docs / Install")).toBe("docs/install");
+    // A typed part is never cut at a title's 200 characters: only the
+    // address column bounds it.
+    expect(pageSlugOfTyped("a".repeat(201))).toBe("a".repeat(201));
     expect(pageSlugOfTyped("x".repeat(300)).length).toBeLessThanOrEqual(
       PAGE_SLUG_MAX
+    );
+  });
+
+  it("makes a title's address by the collection's own letters where it keeps Latin-only addresses", async () => {
+    const reads = readsOver({ slugLetters: () => "latin" });
+    const facts = await readNewPageFacts(
+      { collection: "pages", title: "Caf\u00E9 & Restaurant" },
+      reads
+    );
+    expect(facts.address?.slug).toBe("cafe-restaurant");
+    expect(
+      await stored(
+        { collection: "pages", title: "Caf\u00E9 & Restaurant" },
+        reads
+      )
+    ).toBe("cafe-restaurant");
+    expect(pageSlugOfTitle("Caf\u00E9 & Restaurant", "latin")).toBe(
+      "cafe-restaurant"
     );
   });
 

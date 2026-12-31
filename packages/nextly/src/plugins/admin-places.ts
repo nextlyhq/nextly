@@ -92,6 +92,16 @@ export const CORE_ADMIN_PLACES = Object.freeze({
       block: Object.freeze(["toolbar", "table"] as const),
     }),
   }),
+  // The actions beside a collection's list title. A block may stand beside
+  // the list's own New button or take its place, as a menu of several kinds
+  // of entry to create does.
+  "collection.list.actions": Object.freeze({
+    page: "the actions beside a collection's entry list title",
+    accepts: Object.freeze(["block"] as const),
+    builtIns: Object.freeze({
+      block: Object.freeze(["create"] as const),
+    }),
+  }),
   "collection.edit": Object.freeze({
     page: "a collection entry's edit page",
     accepts: Object.freeze(["block", "tab", "sidebarSection"] as const),
@@ -200,6 +210,10 @@ export type CoreAdminPlaceId = keyof typeof CORE_ADMIN_PLACES;
 export interface AdminPlaces {
   dashboard: { context: { userId: string } };
   "collection.list": { context: { userId: string; collection: string } };
+  /** Beside the list's title: the list's New button is its built-in part. */
+  "collection.list.actions": {
+    context: { userId: string; collection: string };
+  };
   /** `entryId` is null while a new entry is being created. */
   "collection.edit": {
     context: { userId: string; collection: string; entryId: string | null };

@@ -36,6 +36,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import { SCHEMA_OWNERS_TABLE } from "../../schemas/schema-owners/table-name";
 import type { OwnerRecord } from "../schema/ownership/owner-registry";
 import { queryLiveColumnTypes } from "../schema/pipeline/live-column-types";
+import { pgRelationOf } from "../schema/pipeline/pg-visible-relation";
 
 import {
   holdsStoredSizes,
@@ -526,9 +527,11 @@ async function foreignKeysToImageSizes(
 ): Promise<InboundForeignKey[]> {
   const table = sql.identifier("table");
   const name = sql.identifier("name");
+  // On PostgreSQL the table is resolved by its stored name as every catalog read resolves one
+  // (`pgRelationOf`).
   const statement =
     dialect === "postgresql"
-      ? sql`SELECT conrelid::regclass::text AS ${table}, conname AS ${name} FROM pg_constraint WHERE contype = 'f' AND confrelid = to_regclass(${RETIRED_IMAGE_SIZES_TABLE})`
+      ? sql`SELECT conrelid::regclass::text AS ${table}, conname AS ${name} FROM pg_constraint WHERE contype = 'f' AND confrelid = ${pgRelationOf(RETIRED_IMAGE_SIZES_TABLE)}`
       : dialect === "mysql"
         ? sql`SELECT DISTINCT TABLE_NAME AS ${table}, CONSTRAINT_NAME AS ${name} FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME = ${RETIRED_IMAGE_SIZES_TABLE}`
         : sql`SELECT m.name AS ${table}, 'on column ' || f."from" AS ${name} FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f."table" = ${RETIRED_IMAGE_SIZES_TABLE}`;

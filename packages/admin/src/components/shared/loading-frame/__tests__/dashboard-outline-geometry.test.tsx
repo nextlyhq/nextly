@@ -29,7 +29,7 @@ const STAND_IN_DEFAULT = vi.hoisted(
   () =>
     [
       { widget: "core/count", w: 3 },
-      { widget: "core/content-table", w: 8 },
+      { widget: "core/continue", w: 8 },
       { widget: "core/note", w: 4 },
     ] as const
 );

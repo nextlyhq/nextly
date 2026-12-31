@@ -46,13 +46,19 @@ export interface CollectionGrants {
 export interface PresetDeclarationSource {
   collections?: ReadonlyArray<{ slug: string; grants?: CollectionGrants }>;
   permissions?: ReadonlyArray<
-    Pick<PluginPermission, "action" | "resource" | "presets">
+    Pick<
+      PluginPermission,
+      "action" | "resource" | "presets" | "keepWhenPresetsDropIt"
+    >
   >;
   plugins?: ReadonlyArray<{
     contributes?: {
       collections?: ReadonlyArray<{ slug: string; grants?: CollectionGrants }>;
       permissions?: ReadonlyArray<
-        Pick<PluginPermission, "action" | "resource" | "presets">
+        Pick<
+          PluginPermission,
+          "action" | "resource" | "presets" | "keepWhenPresetsDropIt"
+        >
       >;
     };
   }>;
@@ -66,11 +72,66 @@ export interface PresetDeclarations {
   collections: ReadonlyMap<string, readonly string[]>;
   /** By declared permission, `action:resource` in lower case: the presets it names. */
   permissions: ReadonlyMap<string, readonly string[]>;
+  /**
+   * By declared permission, `action:resource` in lower case: the ones a
+   * preset role that holds it keeps when `presets` stops naming it
+   * (`keepWhenPresetsDropIt`), so the seeding that drops it from a preset
+   * takes nothing a role had away.
+   */
+  kept: ReadonlySet<string>;
 }
 
 /** The key a declared permission is matched by, as the seeder matches rows. */
 function permissionKey(action: string, resource: string): string {
   return `${action.toLowerCase()}:${resource.toLowerCase()}`;
+}
+
+/**
+ * The presets a collection is opened to: the configuration's word, else the
+ * grandfather record's, else none. The one read both the reach and the
+ * preset seeding's keep make for a collection's opening.
+ */
+function collectionOpenedPresets(
+  declarations: PresetDeclarations,
+  grandfathered: ReadonlyMap<string, readonly string[]>,
+  slug: string
+): readonly string[] {
+  return declarations.collections.get(slug) ?? grandfathered.get(slug) ?? [];
+}
+
+/**
+ * The collection the reach consults about `permission`, and the presets that
+ * opening names: undefined where the reach consults no collection — the app's
+ * own declaration, which keeps the presets it names, and a resource no
+ * collection has — and the one reading {@link collectionOpenedPresets} makes
+ * otherwise. The one question `presetReachOf` asks of a plugin's permission,
+ * exported so a caller that must ask the reach's question of one permission —
+ * the preset seeding's keep, which must not keep what the reach would not
+ * grant — asks the same reading rather than rebuilding it.
+ */
+export function collectionDeciding(
+  inputs: PresetReachInputs
+): (permission: {
+  resource: string;
+  owner: string | null;
+}) => readonly string[] | undefined {
+  // Each collection by its slug lower-cased, as permissions match resources,
+  // so a plugin's permission written as "Posts" is judged by posts' opening.
+  const collectionByLowerSlug = new Map(
+    [...new Set(inputs.collectionSlugs)].map(slug => [slug.toLowerCase(), slug])
+  );
+  return permission => {
+    if (permission.owner === APP_OWNER) return undefined;
+    const collection = collectionByLowerSlug.get(
+      permission.resource.toLowerCase()
+    );
+    if (collection === undefined) return undefined;
+    return collectionOpenedPresets(
+      inputs.declarations,
+      inputs.grandfathered,
+      collection
+    );
+  };
 }
 
 /**
@@ -83,6 +144,7 @@ export function presetDeclarationsOf(
 ): PresetDeclarations {
   const collections = new Map<string, readonly string[]>();
   const permissions = new Map<string, readonly string[]>();
+  const kept = new Set<string>();
   const fromCollection = (collection: {
     slug: string;
     grants?: CollectionGrants;
@@ -95,12 +157,15 @@ export function presetDeclarationsOf(
     }
   };
   const fromPermission = (
-    permission: Pick<PluginPermission, "action" | "resource" | "presets">
+    permission: Pick<
+      PluginPermission,
+      "action" | "resource" | "presets" | "keepWhenPresetsDropIt"
+    >
   ) => {
+    const key = permissionKey(permission.action, permission.resource);
+    if (permission.keepWhenPresetsDropIt === true) kept.add(key);
     if (permission.presets === undefined) return;
-    permissions.set(permissionKey(permission.action, permission.resource), [
-      ...permission.presets,
-    ]);
+    permissions.set(key, [...permission.presets]);
   };
   for (const collection of config.collections ?? []) fromCollection(collection);
   for (const permission of config.permissions ?? []) fromPermission(permission);
@@ -115,7 +180,7 @@ export function presetDeclarationsOf(
   for (const [slug, presets] of Object.entries(config.presetGrants ?? {})) {
     collections.set(slug, [...presets]);
   }
-  return { collections, permissions };
+  return { collections, permissions, kept };
 }
 
 /** Everything the reach is worked out from. */
@@ -151,11 +216,6 @@ export interface PresetReachInputs {
  */
 export function presetReachOf(inputs: PresetReachInputs): PresetReach {
   const collections = new Set(inputs.collectionSlugs);
-  // Each collection by its slug lower-cased, as permissions match resources,
-  // so a plugin's permission written as "Posts" is judged by posts' opening.
-  const collectionByLowerSlug = new Map(
-    [...collections].map(slug => [slug.toLowerCase(), slug])
-  );
   const { declarations, grandfathered } = inputs;
   const cache = new Map<string, ReadonlySet<string>>();
   const setOf = (key: string, presets: readonly string[]) => {
@@ -170,24 +230,23 @@ export function presetReachOf(inputs: PresetReachInputs): PresetReach {
   // grandfather record's, else none. Read the same way for the collection's
   // own permissions and for a declared one on its resource.
   const openedTo = (slug: string): readonly string[] =>
-    declarations.collections.get(slug) ?? grandfathered.get(slug) ?? [];
+    collectionOpenedPresets(declarations, grandfathered, slug);
+  // The one reading of a permission's collection restriction, shared with
+  // the preset seeding's keep (see {@link collectionDeciding}).
+  const deciding = collectionDeciding(inputs);
   return {
     presetsFor(permission: PresetPermission) {
       if (permission.owner !== null) {
         const key = permissionKey(permission.action, permission.resource);
         const declared = declarations.permissions.get(key);
         if (declared === undefined) return undefined;
-        const collection =
-          permission.owner === APP_OWNER
-            ? undefined
-            : collectionByLowerSlug.get(permission.resource.toLowerCase());
-        if (collection === undefined) {
+        const consulted = deciding(permission);
+        if (consulted === undefined) {
           return setOf(`permission:${key}`, declared);
         }
-        const opened = new Set(openedTo(collection));
         return setOf(
           `permission:${key}`,
-          declared.filter(preset => opened.has(preset))
+          declared.filter(preset => consulted.includes(preset))
         );
       }
       const slug = permission.resource;

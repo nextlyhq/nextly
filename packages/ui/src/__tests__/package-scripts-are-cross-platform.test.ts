@@ -126,15 +126,26 @@ function scannedManifests(): {
     });
 }
 
-/** Where a scaffolded project's `scripts` block is actually written. */
-const GENERATOR = join(
+/**
+ * Where a scaffolded project's `scripts` blocks are actually written: the template copier,
+ * `utils/template.ts`, and the modules it is split into under `utils/template/`. All of them
+ * are read, so a block moved from one of these files to another is still found. A missing
+ * folder throws rather than reading as no files.
+ */
+const GENERATOR_DIR = join(
   repoRoot,
   "packages",
   "create-nextly-app",
   "src",
-  "utils",
-  "template.ts"
+  "utils"
 );
+const GENERATORS = [
+  join(GENERATOR_DIR, "template.ts"),
+  ...readdirSync(join(GENERATOR_DIR, "template"))
+    .filter(name => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+    .sort()
+    .map(name => join(GENERATOR_DIR, "template", name)),
+];
 
 /** Every node the parser spells `Property`: in an object literal, a pattern or an assignment target. */
 type AnyProperty = Extract<Node, { type: "Property" }>;
@@ -193,12 +204,15 @@ function generatedScriptCommands(): {
   path: string;
   scripts: Record<string, string>;
 }[] {
-  const text = readFileSync(GENERATOR, "utf8");
   const blocks: Record<string, string>[] = [];
-  walk(parseSource(text, GENERATOR).program, node => {
-    const block = scriptsBlockOf(node, text);
-    if (block) blocks.push(block);
-  });
+  // Each file is parsed on its own, so every offset a block is read at is its own file's.
+  for (const generator of GENERATORS) {
+    const text = readFileSync(generator, "utf8");
+    walk(parseSource(text, generator).program, node => {
+      const block = scriptsBlockOf(node, text);
+      if (block) blocks.push(block);
+    });
+  }
 
   return blocks.map((scripts, index) => ({
     path: `create-nextly-app scripts block #${index + 1}`,

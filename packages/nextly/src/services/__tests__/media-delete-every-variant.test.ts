@@ -7,14 +7,15 @@
  * row's `sizes`, and its delete still removes them. Each file is under a key
  * of its own: on local disk and S3 `YYYY/MM/<uuid>-<name>`,
  * on Vercel Blob a URL with a random suffix, which is also the blob's path,
- * and on UploadThing a random file key, served at `.../f/<key>`.
+ * and on a custom storage that chooses every key itself (`own-keys`) a
+ * random key, served at `.../f/<key>`.
  * The record keeps the original's path and URL and each size's path, but
  * only the thumbnail's URL, so a delete that took the thumbnail's name from
  * the end of its URL removed a file that does not exist, and the thumbnail
  * stayed publicly served. Each case uploads through the real service with
  * real image processing, gives the item its stored sizes as such an earlier
  * upload stored them, deletes, and looks in the storage itself: a real
- * folder for local disk, and for S3, Vercel Blob and UploadThing a stand-in
+ * folder for local disk, and for S3, Vercel Blob and `own-keys` a stand-in
  * that stores and names files exactly as those adapters do.
  */
 import { randomUUID } from "node:crypto";
@@ -215,7 +216,7 @@ describe("deleting a media item", () => {
     expect(await onDisk()).toEqual([]);
   });
 
-  it.each(["s3", "vercel-blob", "uploadthing"] as const)(
+  it.each(["s3", "vercel-blob", "own-keys"] as const)(
     "leaves nothing of it on %s",
     async scheme => {
       const bucket = new Bucket(scheme);
@@ -223,7 +224,7 @@ describe("deleting a media item", () => {
         plugins: [
           {
             name: scheme,
-            type: scheme,
+            type: bucket.pluginType,
             collections: { media: true },
             adapter: bucket,
           },

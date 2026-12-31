@@ -30,7 +30,12 @@ import { noSocialCardRules } from "../../social/card";
 import { rulesFromOptions } from "../../structured-data/rules";
 import { siteActor } from "../actor";
 import { applyImport, planImport, type ImportEngine } from "../plan";
-import type { DryRunBody, ImportReportEntry, ImportSource } from "../contract";
+import {
+  IMPORT_PARTLY_APPLIED,
+  type DryRunBody,
+  type ImportReportEntry,
+  type ImportSource,
+} from "../contract";
 
 /** The old SEO group each type keeps, translated where `localized` is set. */
 function meta(localized: boolean) {
@@ -145,6 +150,11 @@ async function boot(
     domains?: boolean;
     titleUnread?: boolean;
     /**
+     * Whether the SEO title is one value in every language, where the
+     * languages are on: a field naming `localized: false` keeps it.
+     */
+    sharedTitle?: boolean;
+    /**
      * Whether the importer may publish the types that keep drafts: writing a
      * published version of one names its published state, which needs the
      * publish permission. Yes unless asked.
@@ -183,6 +193,14 @@ async function boot(
                 collections: ["articles", "pages"],
                 singles: ["home"],
                 sitemap: false,
+                ...(options.sharedTitle === true
+                  ? {
+                      fields: [
+                        text({ name: "metaTitle", localized: false }),
+                        textarea({ name: "metaDescription" }),
+                      ],
+                    }
+                  : {}),
               }
             : {
                 collections: ["notes"],
@@ -428,19 +446,33 @@ async function save(
   } as never);
 }
 
-/** The import engine as the site, for a step a route can't reach. */
-function engineOf(): ImportEngine {
+/** The content types of a site booted with languages, as the import names them. */
+const TRANSLATED_TYPES = {
+  collections: ["articles", "pages"],
+  singles: ["home"],
+};
+
+/**
+ * The import engine as the site, for a step a route can't reach, over
+ * `types`: the site booted with languages unless named.
+ */
+function engineOf(
+  types: { collections: string[]; singles: string[] } = TRANSLATED_TYPES
+): ImportEngine {
   const ctx = seen.ctx;
   if (ctx === undefined) throw new Error("the SEO plugin never started");
   return {
     ctx,
     actor: siteActor(ctx),
     setup: {
-      targets: ["articles", "pages", "single:home"],
+      targets: [
+        ...types.collections,
+        ...types.singles.map(slug => `single:${slug}`),
+      ],
       readRules: readSeoRules,
       checks: {
-        targets: ["articles", "pages"],
-        singles: ["home"],
+        targets: types.collections,
+        singles: types.singles,
         readers: {
           readRules: readSeoRules,
           readStructuredDataRules: structuredDataFromSettings(
@@ -450,6 +482,33 @@ function engineOf(): ImportEngine {
         },
       },
       pagePermissions: false,
+    },
+  };
+}
+
+/**
+ * The import engine as the site, with `between` run once the versions
+ * written as steps are written and before the import's transaction starts:
+ * a save someone makes while the import is under way. The services are
+ * frozen, so the engine is handed copies with that one method in its place;
+ * each method copied is the service's own, bound to it.
+ */
+function engineSavingBetween(between: () => Promise<void>): ImportEngine {
+  const engine = engineOf();
+  const { ctx } = engine;
+  const { collections } = ctx.services;
+  const withTransaction: typeof collections.withTransaction = async work => {
+    await between();
+    return collections.withTransaction(work);
+  };
+  return {
+    ...engine,
+    ctx: {
+      ...ctx,
+      services: {
+        ...ctx.services,
+        collections: { ...collections, withTransaction },
+      },
     },
   };
 }
@@ -1048,6 +1107,157 @@ describe.each(getConfiguredTestDialects())(
           .filter(entry => entry.set.length > 0)
           .map(entry => [entry.label, entry.locale, entry.version, entry.set]);
       expect(wanted(after)).toEqual(wanted(run));
+    });
+
+    it("keeps a save made after the import wrote a version when a later save fails, and puts back the rest", async () => {
+      const { t } = await boot(dialect, { languages: true });
+      const about = await create(
+        t,
+        "pages",
+        { title: "About", slug: "about", meta: { seoTitle: "About us" } },
+        "en"
+      );
+      await save(
+        t,
+        "pages",
+        about,
+        { title: "Über uns", meta: { seoTitle: "Wer wir sind" } },
+        "de"
+      );
+      for (const [locale, title, seoTitle] of [
+        ["en", "Home", "Welcome"],
+        ["de", "Start", "Willkommen"],
+      ]) {
+        await t.nextly.updateSingle({
+          slug: "home",
+          locale,
+          data: { _overwrite: true, title, meta: { seoTitle } },
+        } as never);
+      }
+      // An editor opens the German home page the import has just written,
+      // changes its title, and saves it back with the title it was given.
+      const editorSaves = async () => {
+        const counting = saves;
+        saves = undefined;
+        const read = await home(t, "de");
+        await t.nextly.updateSingle({
+          slug: "home",
+          locale: "de",
+          data: { _rev: read._rev, title: "Startseite", seo: read.seo },
+        } as never);
+        saves = counting;
+      };
+      const plan = await planImport(engineSavingBetween(editorSaves), {
+        source: SOURCE,
+      });
+      // Both languages of the home page and the German About page are
+      // written as steps; the English About page on the transaction.
+      const steps = plan.pages.filter(page => !page.inTransaction);
+      expect(steps.map(page => [page.type, page.locale]).sort()).toEqual([
+        ["pages", "de"],
+        ["single:home", "de"],
+        ["single:home", "en"],
+      ]);
+      expect(plan.pages.filter(page => page.inTransaction)).toHaveLength(1);
+      // The transaction's save fails, after the editor's save.
+      saves = 0;
+      failing = steps.length + 1;
+      const refusal: unknown = await applyImport(plan).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      failing = undefined;
+      saves = undefined;
+
+      // The editor's save is kept whole, the imported title it saved with it.
+      const german = await home(t, "de");
+      expect(german.title).toBe("Startseite");
+      expect(typedTitle(german)).toBe("Willkommen");
+      // Every version nobody saved since is put back.
+      expect(typedTitle(await home(t, "en"))).toBe("");
+      for (const locale of ["en", "de"]) {
+        expect(typedTitle(await version(t, "pages", about, { locale }))).toBe(
+          ""
+        );
+      }
+      // The refusal says part of the import is still in place.
+      expect(refusal).toMatchObject({ code: IMPORT_PARTLY_APPLIED });
+    });
+
+    it("puts back a working draft written as a step when nothing was saved since, as the refusal it was", async () => {
+      const { t } = await boot(dialect, { languages: false });
+      const pricing = await create(t, "notes", {
+        title: "Pricing",
+        slug: "pricing",
+        status: "published",
+        meta: { seoTitle: "Plans" },
+      });
+      await save(t, "notes", pricing, { title: "Pricing (new)" });
+      const plan = await planImport(
+        engineOf({ collections: ["notes"], singles: ["about"] }),
+        { source: SOURCE }
+      );
+      // The draft is written as a step, its published version on the
+      // transaction after it.
+      expect(
+        plan.pages.map(page => [page.write, page.inTransaction]).sort()
+      ).toEqual([
+        ["held", false],
+        ["live", true],
+      ]);
+      saves = 0;
+      failing = 2;
+      const refusal: unknown = await applyImport(plan).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      failing = undefined;
+      saves = undefined;
+
+      expect(
+        typedTitle(await version(t, "notes", pricing, { draft: true }))
+      ).toBe("");
+      expect(typedTitle(await version(t, "notes", pricing))).toBe("");
+      expect(refusal).toBeInstanceOf(Error);
+      expect(refusal).not.toMatchObject({ code: IMPORT_PARTLY_APPLIED });
+    });
+
+    it("refuses a page whose SEO title is one value in every language in a second language, putting the first back", async () => {
+      const { t } = await boot(dialect, { languages: true, sharedTitle: true });
+      for (const [locale, title, seoTitle] of [
+        ["en", "Home", "Welcome"],
+        ["de", "Start", "Willkommen"],
+      ]) {
+        await t.nextly.updateSingle({
+          slug: "home",
+          locale,
+          data: { _overwrite: true, title, meta: { seoTitle } },
+        } as never);
+      }
+      const plan = await planImport(engineOf(), { source: SOURCE });
+      // Both languages of the home page are written, each as a step.
+      expect(
+        plan.pages
+          .map(page => [page.type, page.locale, page.inTransaction])
+          .sort()
+      ).toEqual([
+        ["single:home", "de", false],
+        ["single:home", "en", false],
+      ]);
+      const refusal: unknown = await applyImport(plan).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      // A title kept once for every language is on the Single's own row, so
+      // the English write moved the revision the German one names, and the
+      // German one is refused before it stores anything. The English one is
+      // still the import's, and is put back.
+      expect(refusal).toMatchObject({ code: "CONFLICT" });
+      expect(refusal).not.toMatchObject({ code: IMPORT_PARTLY_APPLIED });
+      for (const locale of ["en", "de"]) {
+        expect(typedTitle(await home(t, locale))).toBe("");
+      }
     });
   }
 );

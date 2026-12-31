@@ -4,7 +4,7 @@
  * words its way out by them: a view the document opens in has no form to go
  * back to, so its way out is the place the click started. A collection's
  * entry comes from its list, named as the list names itself; a Single from
- * the Content screen, where Singles are found.
+ * Content, where Singles are found, never landing back on the Single left.
  *
  * @module lib/navigation/useDocumentOpensIn
  */
@@ -14,6 +14,7 @@ import { useDocumentIdentity } from "@admin/components/features/entries/EntryFor
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
 import { useEverySingle } from "@admin/hooks/queries/useSingles";
+import { contentLeaving } from "@admin/lib/content-address";
 import type { RegisteredDocumentView } from "@admin/lib/plugins/document-view-registry";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
@@ -42,10 +43,17 @@ export interface DocumentOpensIn {
 }
 
 /**
- * Where a Single is opened from: the Content screen, which lists every
- * Single, worded to follow "Back to" in a sentence.
+ * Where a Single is opened from: Content, worded to follow "Back to" in a
+ * sentence. Its address names the Single being left, so Content's own address
+ * never lands the person back on it, as it would where that Single is the list
+ * they last opened from the panel.
  */
-const SINGLES_COME_FROM = { label: "content", address: ROUTES.CONTENT };
+function singlesComeFrom(slug: string): DocumentOpensIn["list"] {
+  return {
+    label: "content",
+    address: contentLeaving(slug),
+  };
+}
 
 /** A collection's answer: where its entries open, and its list. */
 function collectionOpensIn(
@@ -70,7 +78,7 @@ function collectionOpensIn(
   };
 }
 
-/** A Single's answer: where it opens, and the Content screen. */
+/** A Single's answer: where it opens, and Content, which it is opened from. */
 function singleOpensIn(
   slug: string,
   single: ApiSingle,
@@ -80,7 +88,7 @@ function singleOpensIn(
     opensIn:
       documentOpeningView({ kind: "single", slug }, single, views)?.path ??
       "form",
-    list: SINGLES_COME_FROM,
+    list: singlesComeFrom(slug),
   };
 }
 

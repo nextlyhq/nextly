@@ -49,6 +49,8 @@ import { resolveFontOptions } from "../site-fonts/options";
 import { siteFontRoutes, type SiteFontsDirectApi } from "../site-fonts/routes";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -368,7 +370,12 @@ describe.each(getConfiguredTestDialects())(
     }
 
     const designer = (t: TestNextly) =>
-      holding(t, "read-site-style", "update-site-style");
+      holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        ...PAGE_EDITOR_PERMISSIONS
+      );
 
     it("downloads each file into the site's media and registers it at the site's own address", async () => {
       const t = await boot();

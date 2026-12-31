@@ -47,6 +47,7 @@ import {
   type BaseListOptions,
   type BaseListResult,
 } from "../../../shared/base-registry-service";
+import { isDuplicate } from "../../../shared/lib/unique-violation";
 import type { Logger } from "../../../shared/types";
 import type { SingleConfig } from "../../../singles/config/types";
 import {
@@ -56,6 +57,7 @@ import {
 } from "../../collections/services/collection-registry-service";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import {
+  assertRenameOnItsOwn,
   moveWebhookRecording,
   renameEntity,
 } from "../../entity-rename/rename-entity";
@@ -987,11 +989,14 @@ export class SingleRegistryService extends BaseRegistryService<
         data.webhooks !== undefined &&
         !isConfigOwnedSource(options?.source)
       ) {
-        setWebhookRecording(
-          "single",
-          targetSlug,
-          data.webhooks?.record !== false,
-          "db"
+        // Once the row's write commits: joined to a transaction that rolls back, it never happened.
+        await this.afterCommit(() =>
+          setWebhookRecording(
+            "single",
+            targetSlug,
+            data.webhooks?.record !== false,
+            "db"
+          )
         );
       }
 
@@ -1040,6 +1045,8 @@ export class SingleRegistryService extends BaseRegistryService<
     updateData: Record<string, unknown>
   ): Promise<DynamicSingleRecord[]> {
     const from = fetched.slug;
+    const move = { kind: "single" as const, from, to };
+    assertRenameOnItsOwn(this.adapter, move);
     // Asked before the transaction: on PostgreSQL a statement against a
     // missing table aborts the whole transaction. A Single whose table is not
     // created yet holds no document to move.
@@ -1052,7 +1059,7 @@ export class SingleRegistryService extends BaseRegistryService<
     // tries while the rename holds the lock is refused.
     const row = await renameEntity(this.adapter, {
       dialect: this.dialect,
-      move: { kind: "single", from, to },
+      move,
       judgeTarget: () =>
         assertGlobalResourceSlugAvailable(this.adapter, to, {
           currentResourceType: "single",
@@ -1788,12 +1795,8 @@ export class SingleRegistryService extends BaseRegistryService<
     | { status: "error"; error: string }
   > {
     const message = error instanceof Error ? error.message : String(error);
-    const isDuplicate =
-      message.toLowerCase().includes("already exists") ||
-      message.toLowerCase().includes("duplicate") ||
-      message.toLowerCase().includes("unique constraint");
 
-    if (!isDuplicate) {
+    if (!isDuplicate(error)) {
       return { status: "error", error: message };
     }
 

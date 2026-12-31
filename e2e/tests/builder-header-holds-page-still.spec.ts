@@ -9,7 +9,7 @@
  * on their way.
  *
  * Here a header whose links are such a list, as starter headers stored
- * before the header held a Menu are, is made the site default's, and the
+ * before the header held a Menu are, is made the site's default header, and the
  * editor is opened once, so the header is drawn whole in this
  * browser, then opened again with the list's read held back, and the page's
  * first block is watched on every frame from the moment the editor opens:
@@ -23,39 +23,26 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { canvasRoot, structure } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import {
+  component,
+  NONE,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { test } from "./support/test";
 
-// Changes the site's default header & footer set, and puts it back after.
+// Changes the site's default header and footer, and puts them back after.
 test.describe.configure({ lock: [LOCK.siteDefaultLayout] });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const PAGES = `${API}/collections/pages/entries`;
 const HERO = "00000000-0000-4000-8000-0000000cb601";
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 
-/** The default before this file changed it, put back at the end. */
-let previousDefault: string | null | undefined;
-
-/** A write to a plugin route, with the admin's CSRF token. */
-async function pluginPost(
-  page: Page,
-  path: string,
-  method: "post" | "patch" = "post",
-  data: unknown = {}
-) {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const written = await page.request[method](`${PLUGIN}${path}`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data,
-  });
-  expect(
-    written.ok(),
-    `${path}: ${written.status()} ${await written.text()}`
-  ).toBe(true);
-}
+/** The defaults before this file changed them, put back at the end. */
+let previousDefault: SiteParts | undefined;
 
 /** A header whose links to the site's pages are a Collection list. */
 const LIST_HEADER = {
@@ -149,56 +136,33 @@ const LIST_HEADER = {
 };
 
 /**
- * The site's default made a set whose header links to the site's pages
- * through a Collection list, as starter headers stored before the header
- * held a Menu do. Made here, not taken from the site: other specs edit the
- * seeded starter header in place, and a new site's starter holds a Menu.
+ * The site's default header made one that links to the site's pages through
+ * a Collection list, as starter headers stored before the header held a Menu
+ * do, with no footer. Made here, not taken from the site: other specs edit
+ * the seeded starter header in place, and a new site's starter holds a Menu.
  */
 async function listHeaderDefault(page: Page): Promise<void> {
   await gotoAdmin(page, "/");
-  const choices = (await (
-    await page.request.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
-  previousDefault = choices.meta.defaultLayout;
-  // The set is made the default BEFORE the header is published: a site's
-  // first published header fills a seeded default that still holds its
-  // untouched starter, and other specs read that starter.
-  const set = await page.request.post(`${API}/collections/layouts/entries`, {
-    data: {
-      title: `Header still ${STAMP}`,
-      slug: `header-still-${STAMP}`,
-      areas: [],
-      status: "published",
-    },
+  previousDefault = await readSiteParts(page.request);
+  // The site's header is chosen BEFORE the header is published: a site's
+  // first published header fills a default that still holds its untouched
+  // starter, and other specs read that starter.
+  await setSiteParts(page, { header: NONE, footer: NONE });
+  const header = await partComponent(page.request, {
+    title: `List header ${STAMP}`,
+    slug: `list-header-${STAMP}`,
+    area: "header",
+    nodes: LIST_HEADER.nodes,
   });
-  expect(set.ok(), `creating the set: ${set.status()}`).toBe(true);
-  const id = ((await set.json()) as { item: { id: string } }).item.id;
-  await pluginPost(page, `/layouts/${id}/make-default`);
-  const header = await page.request.post(
-    `${API}/collections/components/entries`,
-    {
-      data: {
-        title: `List header ${STAMP}`,
-        slug: `list-header-${STAMP}`,
-        area: "header",
-        content: LIST_HEADER,
-        status: "published",
-      },
-    }
-  );
-  expect(header.ok(), `creating the header: ${header.status()}`).toBe(true);
-  const headerId = ((await header.json()) as { item: { id: string } }).item.id;
-  await pluginPost(page, `/layouts/${id}/areas/header`, "patch", {
-    component: headerId,
-  });
+  await setSiteParts(page, { header: component(header) });
 }
 
 test.afterAll(async ({ browser }) => {
-  if (previousDefault === undefined || previousDefault === null) return;
+  if (previousDefault === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await pluginPost(page, `/layouts/${previousDefault}/make-default`);
+    await setSiteParts(page, previousDefault);
   } finally {
     await page.close();
   }

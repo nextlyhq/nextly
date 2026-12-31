@@ -11,6 +11,7 @@ import { expectTypeOf } from "vitest";
 
 import {
   DocumentLanguages,
+  EnvironmentBarMark,
   DocumentPrimaryAction,
   DocumentSaveAndPublish,
   DocumentSaveIndicator,
@@ -89,6 +90,10 @@ expectTypeOf(DocumentLanguages).parameter(0).toEqualTypeOf<{
   iconOnly?: boolean;
 }>();
 expectTypeOf(DocumentLanguages).returns.toEqualTypeOf<JSX.Element | null>();
+// The site's environment for the same bar: placed with nothing, and nothing
+// where the admin's strip carries the environment.
+expectTypeOf(EnvironmentBarMark).parameters.toEqualTypeOf<[]>();
+expectTypeOf(EnvironmentBarMark).returns.toEqualTypeOf<JSX.Element | null>();
 // The life stage beside it: one of three, its words, and when a scheduled
 // page goes live; null outside an editor or without a lifecycle.
 expectTypeOf(useDocumentLifeStage).returns.toEqualTypeOf<{

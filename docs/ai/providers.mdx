@@ -1,0 +1,78 @@
+---
+title: Providers and what they do with your data
+description: The AI providers @nextlyhq/plugin-ai can call, and what each one says it does with what you send it, from its own terms as read on 23 December 2026.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The list of provider kinds may change between alpha releases.
+
+Your site sends content only to the providers you name in `ai({ providers })`, and Nextly gets none of it: [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly). Once content reaches a provider, that provider's own terms decide what happens to it. This page sums up each provider's terms for its API, in our words, as they read on **23 December 2026**. Terms change, so read the provider's page before you send it your content. How to name each provider and set its key: [Providers](/docs/ai#providers) and [Keys](/docs/ai#keys).
+
+The AI settings show a warning beside a provider when something here matters for your content: a Google or Mistral key on a free plan, the Vercel AI Gateway's fallback to Vercel's keys, a model on your own machine, and an address that isn't HTTPS. See [AI settings in the admin](/docs/ai/settings#models).
+
+## OpenAI
+
+`kind: "openai"`, the OpenAI API (not ChatGPT).
+
+- **Training:** OpenAI says data sent to its API isn't used to train or improve its models unless you choose to share it with them, for example through its feedback tools.
+- **How long it keeps it:** inputs and outputs may be kept for up to 30 days to run the service and find abuse. Zero data retention is offered to customers OpenAI approves.
+- **Read:** [Data controls in the OpenAI platform](https://developers.openai.com/api/docs/guides/your-data) and [Enterprise privacy](https://openai.com/enterprise-privacy/) (updated 8 January 2026).
+
+## Anthropic
+
+`kind: "anthropic"`, the Claude API (not the Claude apps).
+
+- **Training:** Anthropic's commercial terms say it may not train models on what you send through the API. Feedback you choose to send, such as a thumbs up or down, can be kept and used.
+- **How long it keeps it:** inputs and outputs are deleted within 30 days by default. Ones flagged for breaking its usage policy can be kept for up to two years. Zero data retention is available by agreement.
+- **Read:** [Is my data used for model training?](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training) (18 August 2026), [How long do you store my organization's data?](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-personal-data) (1 July 2026) and the [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) (in effect from 17 June 2025).
+
+## Google
+
+`kind: "google"`, the Gemini API from Google AI Studio (not Vertex AI).
+
+- **Training, on a free plan:** Google uses what you send to improve its products and machine learning, and people may read and annotate it. Google asks you not to send sensitive, confidential or personal information on a free plan.
+- **Training, on a paid plan:** a key whose Google Cloud project has billing turned on is a paid plan. Google doesn't use what you send to improve its products, and keeps it for a limited time only to find misuse.
+- **Read:** [Gemini API Additional Terms of Service](https://aistudio.google.com/docs/terms) (in effect from 23 March 2026).
+
+Use a paid key for your site's content. The AI settings show a warning beside every Google provider.
+
+## Mistral
+
+`kind: "mistral"`, the Mistral API.
+
+- **Training:** on Mistral's free plan, Mistral says it may use what you send to the API to train its models. You can opt out at any time: in Mistral's Admin panel, under Privacy, turn off "Anonymous improvement data". Mistral's help pages offer the same switch for paid use without saying whether it starts on, so check it whatever your plan.
+- **How long it keeps it:** Mistral's pages give no number of days. Zero data retention is available on request for pay-as-you-go accounts, for calls that keep no state, such as chat completions and embeddings.
+- **Read:** [Do you use my user data to train your artificial intelligence models?](https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models), [Can I opt out of my input or output data being used for training?](https://help.mistral.ai/en/articles/455207-can-i-opt-out-of-my-input-or-output-data-being-used-for-training) and [Can I activate zero data retention?](https://help.mistral.ai/en/articles/347612-can-i-activate-zero-data-retention-zdr) (none gives a date), and the [Commercial Terms of Service](https://legal.mistral.ai/terms/commercial-terms-of-service) (in effect from 25 September 2026).
+
+The AI settings show a warning beside every Mistral provider.
+
+## Azure OpenAI
+
+`kind: "azure"`, OpenAI models sold by Microsoft in Azure.
+
+- **Training:** Microsoft says your prompts and completions aren't used to train its base models, and aren't available to OpenAI.
+- **How long it keeps it:** prompts and completions can be stored, and reviewed by people, to find abuse, unless Microsoft approves your application to change that. Microsoft says that option ends for models first released on or after 15 January 2027.
+- **Read:** [Data, privacy, and security for Foundry Models sold by Azure](https://learn.microsoft.com/en-us/legal/cognitive-services/openai/data-privacy) and [Abuse monitoring](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/abuse-monitoring) (both updated 15 December 2026).
+
+## Amazon Bedrock
+
+`kind: "bedrock"`, models on Amazon Bedrock.
+
+- **Training:** AWS says what you send isn't used to train models, and isn't shared with the companies whose models Bedrock runs.
+- **How long it keeps it:** by default AWS may keep inputs and outputs to find abuse. A mode that keeps nothing is available; for Anthropic's models, ask your AWS account manager.
+- **Read:** [Data protection](https://docs.aws.amazon.com/bedrock/latest/userguide/data-protection.html) and [Data retention](https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html) in the Bedrock user guide (no date given).
+
+## Vercel AI Gateway
+
+`kind: "gateway"`, the Vercel AI Gateway, which passes each request on to the model's own provider.
+
+- **Training and keeping:** Vercel says the gateway itself keeps neither prompts nor responses. The provider it passes a request to has terms of its own. A **Zero Data Retention** setting, on paid plans, sends requests only to providers that keep nothing.
+- **Your own provider keys:** when you give the gateway your own provider keys and a request with one fails, the gateway tries again with Vercel's keys, billed to your Vercel credits. To stop that, turn on **No Fallback to Vercel Keys** in the gateway's settings. The AI settings show a warning beside every gateway provider.
+- **Read:** [AI Gateway](https://vercel.com/docs/ai-gateway) (updated 16 December 2026), [Bring your own key](https://vercel.com/docs/ai-gateway/authentication-and-byok/byok) and [Zero data retention](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr) (both updated 17 December 2026).
+
+## A service that speaks OpenAI's API
+
+`kind: "openai-compatible"`: Ollama, LM Studio, OpenRouter and others, at the `baseURL` you give.
+
+- **A model you run yourself**, such as Ollama or LM Studio on your own machine, keeps your content on that machine. The AI settings say it follows the answer shape AI tasks need on a best-effort basis; [Test my key](/docs/ai/test) shows which roles work.
+- **A service someone else runs** has terms of its own: read them before you send it content.
+- **An address that isn't HTTPS** and isn't on your machine receives your content unencrypted, and the AI settings say so.

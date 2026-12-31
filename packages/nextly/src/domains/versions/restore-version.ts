@@ -25,6 +25,7 @@ import { errorFromServiceEnvelope } from "../../errors/from-service-envelope";
 import { originalErrorOf } from "../../errors/original-error";
 import { rethrowIfRuleCouldNotRun } from "../../errors/rule-could-not-run";
 import type { VersionScopeKind } from "../../schemas/versions/types";
+import { decimalTextAsNumbersIn } from "../../shared/lib/decimal-text";
 import {
   applyFieldReadAccess,
   applyFieldWriteAccess,
@@ -116,9 +117,10 @@ export type RestoreVersionResult = {
    */
   _rev?: string;
   /**
-   * Snapshot keys the current schema no longer has. Surfaced so a caller can
-   * tell the editor what could not come back, rather than reporting a restore
-   * that silently left parts behind.
+   * What of the version was left out: keys the current schema no longer has,
+   * fields the caller may not read or change, and those the version doesn't
+   * hold whole. Surfaced so a caller can tell the editor what could not come
+   * back, rather than reporting a restore that silently left parts behind.
    */
   droppedFields: string[];
 };
@@ -590,21 +592,26 @@ export async function restoreVersion(
   const localeUnknown = restoreLocaleIsUnknown(perLocaleContent, storedLocale);
   const declared = new Set(fields.map(f => f.name));
 
-  const { payload, droppedFields } = buildRestorePayload(
-    version.snapshot,
-    fields,
-    {
-      hasStatus,
-      // Synthesized for ordinary entities, but a plugin collection has these
-      // columns only when it declares them as fields — the same distinction the
-      // update path makes before it touches a slug.
-      hasSlug: isPlugin ? declared.has("slug") : true,
-      hasTitle: isPlugin ? declared.has("title") : true,
-      componentSchemas,
-      documentLocalized: localized,
-      localeUnknown,
-    }
-  );
+  const {
+    payload: built,
+    droppedFields,
+    withoutTexts,
+  } = buildRestorePayload(version.snapshot, fields, {
+    hasStatus,
+    // Synthesized for ordinary entities, but a plugin collection has these
+    // columns only when it declares them as fields — the same distinction the
+    // update path makes before it touches a slug.
+    hasSlug: isPlugin ? declared.has("slug") : true,
+    hasTitle: isPlugin ? declared.has("title") : true,
+    componentSchemas,
+    documentLocalized: localized,
+    localeUnknown,
+    recordsNoLanguage: version.locale === null,
+  });
+  // A version an entry's create captured holds its decimal columns as the database handed the
+  // inserted row back: as text on PostgreSQL and MySQL ("5.000"). Restored as the number it names,
+  // where that is exact, as any save of it is judged and held.
+  const payload = decimalTextAsNumbersIn(built, fields);
 
   // Field-level READ rules decide what of the snapshot this caller was ever
   // allowed to see. A field hidden from them must not be written back from a
@@ -631,13 +638,10 @@ export async function restoreVersion(
     );
   }
 
-  // Status is never restored: the restore is an edit held as a draft, and
-  // carrying a version's status would publish or retract with it.
-  delete payload.status;
-  // Nor is it reported as left behind when a read rule withheld it.
-  if (droppedFields.includes("status")) {
-    droppedFields.splice(droppedFields.indexOf("status"), 1);
-  }
+  // Taken out only now: the read rules above judged each field against these too, as a version read
+  // does.
+  leaveOutWithoutTexts(payload, withoutTexts, droppedFields);
+  leaveOutStatus(payload, droppedFields);
   // The fields chosen, narrowed only now: the read rules above judged each
   // field against the whole version, as a version read does, since a rule
   // may consult values the restore does not bring back. What is reported as
@@ -661,7 +665,8 @@ export async function restoreVersion(
     await dropFieldsTheWriterMayNotWrite(
       { ...args, user: args.user },
       payload,
-      droppedFields
+      droppedFields,
+      storedLocale ?? undefined
     );
   }
 
@@ -796,9 +801,12 @@ export async function restoreVersion(
 async function dropFieldsTheWriterMayNotWrite(
   args: RestoreVersionArgs & { user: UserContext },
   payload: Record<string, unknown>,
-  droppedFields: string[]
+  droppedFields: string[],
+  /** The language the restore writes, whose stored document the update reads it over. */
+  locale: string | undefined
 ): Promise<void> {
   const accessProbe: Record<string, unknown> = structuredClone(payload);
+  const entry = await storedForProbe(args, locale);
   try {
     await applyFieldWriteAccess({
       kind: args.scopeKind === "single" ? "single" : "collection",
@@ -813,6 +821,7 @@ async function dropFieldsTheWriterMayNotWrite(
       overrideAccess: false,
       // The id as stored, as the read probe is told.
       id: args.entryId,
+      ...(entry === null ? {} : { entry }),
     });
     dropFieldsTheProbeRejected(payload, accessProbe, droppedFields);
   } catch (error) {
@@ -821,6 +830,60 @@ async function dropFieldsTheWriterMayNotWrite(
     rethrowIfRuleCouldNotRun(error);
     // A failure here must not block a restore the update path would allow; the
     // update evaluates the same rules again and remains the authority.
+  }
+}
+
+/**
+ * The document as stored in the language the restore writes, which the update
+ * reads the restored values over, so a rule reading a field the restore leaves
+ * out reads its stored value in the probe as it will in the update. A read
+ * that fails ends the restore: the probe never judges the restored values
+ * without the document they are laid over.
+ *
+ * Loaded when asked: the translation pipeline's document access reaches back
+ * into this module through the Single services, so a static import would
+ * close a cycle.
+ */
+async function storedForProbe(
+  args: RestoreVersionArgs,
+  locale: string | undefined
+): Promise<Record<string, unknown> | null> {
+  const { storedForWriteRules } = await import(
+    "../i18n/pipeline/document-access"
+  );
+  return storedForWriteRules(
+    args.scopeKind === "single"
+      ? { kind: "single", slug: args.slug }
+      : { kind: "collection", slug: args.slug, id: args.entryId },
+    locale
+  );
+}
+
+/** Take the fields held without their texts out, and report each a read rule hasn't withheld already. */
+function leaveOutWithoutTexts(
+  payload: Record<string, unknown>,
+  withoutTexts: readonly string[],
+  droppedFields: string[]
+): void {
+  for (const name of withoutTexts) {
+    if (!Object.hasOwn(payload, name)) continue;
+    delete payload[name];
+    droppedFields.push(name);
+  }
+}
+
+/**
+ * Status is never restored: the restore is an edit held as a draft, and carrying a version's
+ * status would publish or retract with it. Nor is it reported as left behind when a read rule
+ * withheld it.
+ */
+function leaveOutStatus(
+  payload: Record<string, unknown>,
+  droppedFields: string[]
+): void {
+  delete payload.status;
+  if (droppedFields.includes("status")) {
+    droppedFields.splice(droppedFields.indexOf("status"), 1);
   }
 }
 

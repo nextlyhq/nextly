@@ -2,6 +2,7 @@
 
 import {
   CommandDialog,
+  commandDefaultFilter,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -15,29 +16,46 @@ import {
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type JSX,
+  type RefObject,
 } from "react";
 
 import type { PluginUserMenuEntry } from "@admin/components/layout/header/header-visibility";
+import { settingsNavAccess } from "@admin/components/layout/sidebar/lib/has-settings-section";
 import {
   PluginMenuActionDialog,
   usePluginMenuAction,
 } from "@admin/components/layout/sidebar/plugin-user-menu";
 import { ROUTES } from "@admin/constants/routes";
+import { useAdminSearch } from "@admin/hooks/queries/useAdminSearch";
+import {
+  recentTargetOf,
+  useRecentItems,
+  useRecordPick,
+} from "@admin/hooks/queries/useRecentItems";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { navigateTo } from "@admin/lib/navigation";
+import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 
+import { EntrySearchResults, isFoundRowValue } from "./EntrySearchResults";
 import { openableSettingsHrefs, type PaletteRow } from "./palette-results";
 import {
   adminPaletteMounted,
   isPaletteOpen,
+  paletteStartingText,
   registerAdminPalette,
   setPaletteOpen,
   subscribePalette,
   takeReturnFocus,
 } from "./palette-store";
+import {
+  RECENTLY_VISITED_IN_PALETTE,
+  recentlyVisitedRows,
+  recentRowId,
+} from "./recently-visited";
 import { usePaletteResults } from "./use-palette-results";
 import { UserSearchResults } from "./UserSearchResults";
 
@@ -56,7 +74,11 @@ import { UserSearchResults } from "./UserSearchResults";
  * @keyboard-shortcuts
  * - Cmd+K / Ctrl+K: toggle the palette, unless a workspace that owns the keys
  *   is open (the Page Builder's editor has its own)
- * - G then D / U / R / S: go to the dashboard, users, roles, settings
+ * - G then D / U / R / S: go to the dashboard, users, roles, settings; not
+ *   on an editing surface (the Page Builder's canvas and panels, a
+ *   `role="application"` widget), where they would run inside a word being
+ *   typed, as `background` holds G then R. The shortcut manager holds them
+ *   back there (`EDITING_SHORTCUT_SCOPE`); nothing here asks.
  */
 
 /**
@@ -105,6 +127,36 @@ export function AdminCommandPalette(): JSX.Element {
  */
 const PALETTE_KEY_PRIORITY = -1;
 
+/**
+ * The text the palette's box opens holding: what its opener handed over
+ * (`openCommandPalette`), and what is typed there while the palette is on its
+ * way joins it. Adjusted during render, so the frame that draws the box
+ * already holds it, with the caret after it however much arrived while it
+ * opened. Returns the ref the box is given.
+ */
+function useStartingText(
+  open: boolean,
+  setSearch: (text: string) => void
+): RefObject<HTMLInputElement | null> {
+  const startingText = useSyncExternalStore(
+    subscribePalette,
+    paletteStartingText,
+    () => ""
+  );
+  const [shown, setShown] = useState({ open, startingText });
+  const inputRef = useRef<HTMLInputElement>(null);
+  if (open !== shown.open || startingText !== shown.startingText) {
+    setShown({ open, startingText });
+    if (open) setSearch(startingText);
+  }
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!open || input === null || startingText === "") return;
+    input.setSelectionRange(startingText.length, startingText.length);
+  }, [open, startingText]);
+  return inputRef;
+}
+
 function PaletteDialog(): JSX.Element {
   const open = useSyncExternalStore(
     subscribePalette,
@@ -112,6 +164,7 @@ function PaletteDialog(): JSX.Element {
     () => false
   );
   const [search, setSearch] = useState("");
+  const inputRef = useStartingText(open, setSearch);
   // A plugin's menu item run from here runs as the person's menu runs it, and
   // what it opens is held here, where it outlives the palette closing.
   const pluginAction = usePluginMenuAction();
@@ -155,9 +208,11 @@ function PaletteDialog(): JSX.Element {
   // The go-to sequences lead only where the palette's own Settings rows
   // would: a reader who may not open Users, Roles or Settings is not sent to
   // a refusal by two keystrokes.
-  const { hasPermission } = useCurrentUserPermissions();
+  const { hasPermission, isSuperAdmin } = useCurrentUserPermissions();
   const mayGoTo = (href: string) =>
-    openableSettingsHrefs(hasPermission).has(href);
+    openableSettingsHrefs(settingsNavAccess(hasPermission, isSuperAdmin)).has(
+      href
+    );
 
   useShortcuts(
     [
@@ -194,10 +249,31 @@ function PaletteDialog(): JSX.Element {
       <CommandDialog
         open={open}
         onOpenChange={handleOpenChange}
+        commandProps={{
+          // Entries found by title keep the order the server answered: one
+          // score for all of them, so none is dropped, the palette's stable
+          // sort keeps them in turn, and their group sorts first. Every other
+          // row is scored by the palette's own matching.
+          filter: (value, search, keywords) =>
+            isFoundRowValue(value)
+              ? 1
+              : commandDefaultFilter(value, search, keywords),
+        }}
         // Read after the dialog's name ("Command palette", the kit's default),
         // so a screen reader hears what the palette offers before the field.
         description="Go to a collection, a Single, a page or a person, or run an action, and press Enter to choose it."
         contentProps={{
+          // Focus goes to the box with the caret after what it opened holding,
+          // so the next key adds to the text typed before it opened rather than
+          // replacing it, as a box focused with its text selected would.
+          onOpenAutoFocus: event => {
+            const input = inputRef.current;
+            if (!input) return;
+            event.preventDefault();
+            input.focus();
+            const end = input.value.length;
+            input.setSelectionRange(end, end);
+          },
           // Focus goes back to what had it when the palette opened (the
           // Search button, a field), not to the top of the page.
           onCloseAutoFocus: event => {
@@ -209,6 +285,7 @@ function PaletteDialog(): JSX.Element {
         }}
       >
         <CommandInput
+          ref={inputRef}
           placeholder="Search or jump to…"
           value={search}
           onValueChange={setSearch}
@@ -243,8 +320,33 @@ function PaletteResultsList({
 }): JSX.Element {
   const results = usePaletteResults();
   const { hasPermission } = useCurrentUserPermissions();
+  // Entries found by title, asked here once: their rows are drawn by
+  // `EntrySearchResults`, and while the search is out the list says nothing
+  // was found neither on screen nor to a screen reader.
+  const found = useAdminSearch(search);
+  // The person's recently visited items, for the empty box: read again each
+  // time the palette opens (this is drawn only while it is open), so an item
+  // deleted or retitled since shows as it is now; drawn only while nothing
+  // is typed.
+  const recent = useRecentItems({ readOnMount: true });
+  const addressOf = useDocumentAddress();
+  const recordPick = useRecordPick();
+  const recentItems =
+    search === ""
+      ? (recent.data ?? []).slice(0, RECENTLY_VISITED_IN_PALETTE)
+      : [];
+  const recentRows = recentlyVisitedRows(
+    recentItems,
+    addressOf,
+    slug =>
+      results.collections.find(row => row.id === `collection:${slug}`)?.label
+  );
   const pick = (row: PaletteRow) =>
     onSelect(() => {
+      // A recently visited item is recorded again as it is opened, whatever
+      // it opens in.
+      const picked = recentItems.find(item => recentRowId(item) === row.id);
+      if (picked !== undefined) recordPick(recentTargetOf(picked));
       if (row.pluginAction) {
         onPluginAction(row.pluginAction);
       } else if (row.external) {
@@ -254,9 +356,11 @@ function PaletteResultsList({
         navigateTo(row.href);
       }
     });
-  // Entries found by title get their own heading first, once the admin can
-  // search titles; recently visited items fill the empty box.
+  // Entries found by title are drawn above these, under their own heading
+  // (`EntrySearchResults`), once text is typed; recently visited items lead
+  // the empty box. The two never show together.
   const groups: { heading: string; rows: PaletteRow[] }[] = [
+    { heading: "Recently visited", rows: recentRows },
     { heading: "Collections", rows: results.collections },
     { heading: "Singles", rows: results.singles },
     { heading: "Pages", rows: results.pages },
@@ -267,15 +371,16 @@ function PaletteResultsList({
   return (
     <>
       <CommandList>
-        {/* "Nothing matched" only once every collection and Single is in: one
-          still arriving, or on a page that failed, may be the one searched. */}
-        <CommandEmpty>
-          {lists.failed
-            ? "No results among what loaded."
-            : lists.complete
-              ? "No results found."
-              : "Still loading collections and Singles…"}
-        </CommandEmpty>
+        <PaletteEmptyNotice lists={lists} searching={found.searching} />
+        {/* Entries and Singles found by title, first, once text is typed:
+          the server's search, as this reader. */}
+        {search.trim() !== "" && (
+          <EntrySearchResults
+            search={search}
+            rows={found.rows}
+            onSelect={onSelect}
+          />
+        )}
         {drawn.map((group, index) => (
           <PaletteGroup
             key={group.heading}
@@ -310,6 +415,32 @@ function PaletteResultsList({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * What the list says when nothing matches. Nothing at all while entries are
+ * still being searched for the text: it shows, and is said, once that search
+ * is answered or has failed. "Nothing matched" only once every collection and
+ * Single is in: one still arriving, or on a page that failed, may be the one
+ * searched.
+ */
+function PaletteEmptyNotice({
+  lists,
+  searching,
+}: {
+  lists: { complete: boolean; failed: boolean };
+  searching: boolean;
+}): JSX.Element | null {
+  if (searching) return null;
+  return (
+    <CommandEmpty>
+      {lists.failed
+        ? "No results among what loaded."
+        : lists.complete
+          ? "No results found."
+          : "Still loading collections and Singles…"}
+    </CommandEmpty>
   );
 }
 

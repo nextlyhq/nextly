@@ -46,6 +46,8 @@ const hoisted = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   fills: vi.fn(),
+  /** Whether the person may manage the site. */
+  mayManageSite: true,
   locale: null as null | { code: string | null },
   inline: undefined as
     | undefined
@@ -77,6 +79,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
     hoisted.beforeAction = handler;
   },
 }));
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({
+  useCan: (permission: string) =>
+    permission === "manage-page-builder-site" && hoisted.mayManageSite,
+}));
 vi.mock("@nextlyhq/ui", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/ui")>()),
   toast: { error: hoisted.toastError, success: hoisted.toastSuccess },
@@ -104,11 +110,7 @@ vi.mock("../../removal-hold-client", () => ({
   useRemovalQuestion: () => ({ hold: hoisted.hold, dialog: null }),
 }));
 
-import {
-  rememberMadeHeader,
-  setUnsavedPageChoice,
-  type RegionCardFacts,
-} from "../../page-layout";
+import { setUnsavedPageChoice, type RegionCardFacts } from "../../page-layout";
 
 import { offeredSelfOf } from "../components/offered-library";
 import {
@@ -140,6 +142,7 @@ beforeEach(() => {
   hoisted.toastError.mockReset();
   hoisted.toastSuccess.mockReset();
   hoisted.fills.mockReset();
+  hoisted.mayManageSite = true;
   hoisted.locale = null;
   hoisted.inline = undefined;
   hoisted.hold.mockReset();
@@ -154,6 +157,10 @@ afterEach(() => {
   clearBlocks();
   writeHeld = undefined;
 });
+
+/** Whether the fill, as it was asked for, may be told with the way to Settings. */
+const saidToManage = (): boolean =>
+  (hoisted.fills.mock.calls[0] as [() => boolean])[0]();
 
 /** The page's held component settings' write, where a test gives one. */
 let writeHeld: (() => true | Promise<boolean>) | undefined;
@@ -236,10 +243,6 @@ function Host(): React.JSX.Element {
     selection,
     canvas: null,
     requestLayers: () => undefined,
-    sets: {
-      requestPanel: () => undefined,
-      pages: { revealSets: () => undefined },
-    },
     page: {
       rereadRegions: () => undefined,
       // None held unless a test holds one.
@@ -292,65 +295,30 @@ function sentIds(store: ReturnType<typeof vi.fn>, call: number): string[] {
   return changes.content.nodes.map(node => node.id);
 }
 
-describe("editing a header made for the open page", () => {
+describe("editing the header the open page chose", () => {
   afterEach(() => {
     hoisted.reach = 11;
     hoisted.cards = undefined;
     act(() => setUnsavedPageChoice(null));
   });
 
-  it("names it for its header & footer and counts the open page, which no saved page names yet", async () => {
-    hoisted.reach = 0;
+  it("names it by its own title, as the page's Header row does", async () => {
     hoisted.cards = [
       {
         area: "header",
         componentId: "h1",
-        setId: "own",
-        setTitle: "Pricing",
+        setId: "h1",
+        setTitle: "Promo",
         isDefault: false,
+        from: "page",
         starter: false,
       },
     ];
-    rememberMadeHeader("own", "h1");
-    act(() =>
-      setUnsavedPageChoice({
-        saved: { layout: null, noHeaderFooter: false },
-        chosen: { layout: "own", noHeaderFooter: false },
-      })
-    );
     render(<Host />);
     await enterHeader();
     const target = current().editing.target;
     expect(target.kind === "region" ? target.words.bar : "").toBe(
-      "Editing the Pricing header · changes show on 1 page"
-    );
-  });
-
-  it("does not count the open page again for a part its saved header & footer shares", async () => {
-    // The made header & footer's footer is the site's own: its saved pages
-    // already hold the open page.
-    rememberMadeHeader("own", "h-made");
-    hoisted.cards = [
-      {
-        area: "header",
-        componentId: "h1",
-        setId: "own",
-        setTitle: "Pricing",
-        isDefault: false,
-        starter: false,
-      },
-    ];
-    act(() =>
-      setUnsavedPageChoice({
-        saved: { layout: null, noHeaderFooter: false },
-        chosen: { layout: "own", noHeaderFooter: false },
-      })
-    );
-    render(<Host />);
-    await enterHeader();
-    const target = current().editing.target;
-    expect(target.kind === "region" ? target.words.bar : "").toBe(
-      "Editing the Pricing header · changes show on 11 pages"
+      "Editing the Promo header · changes show on 11 pages"
     );
   });
 
@@ -831,6 +799,32 @@ describe("saving the header", () => {
       content: expect.objectContaining({ kind: "component" }),
     });
     await waitFor(() => expect(hoisted.fills).toHaveBeenCalledTimes(1));
+    // With the way to change it, for someone who may.
+    expect(saidToManage()).toBe(true);
+  });
+
+  it("says a fill without the way to change it to someone who may not manage the site", async () => {
+    hoisted.mayManageSite = false;
+    hoisted.session = sessionWith({
+      publish: vi.fn(() => Promise.resolve(STORED)),
+    });
+    const { rerender } = render(<Host />);
+    await enterHeader();
+    editHeader();
+
+    act(() => current().host.topBar?.publish());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish header" })
+    );
+
+    await waitFor(() => expect(hoisted.fills).toHaveBeenCalledTimes(1));
+    expect(saidToManage()).toBe(false);
+
+    // Asked as the fill's own answer comes: permission arriving by then counts.
+    hoisted.mayManageSite = true;
+    rerender(<Host />);
+    expect(saidToManage()).toBe(true);
+    expect(hoisted.fills).toHaveBeenCalledTimes(1);
   });
 
   it("holds the header's removed fields before publishing it", async () => {

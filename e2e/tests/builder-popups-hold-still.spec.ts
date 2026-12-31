@@ -13,7 +13,6 @@
  * - A colour variable (Design › Colours).
  * - A text style editor (Design › Type › Text styles).
  * - A block's colour picker (Style › Text › Colour).
- * - One side of a block's spacing (Style › Spacing).
  * - The add picker, from the "+" between two blocks.
  *
  * And the two things that may move a popup: scrolling what holds its anchor
@@ -585,41 +584,6 @@ test.describe("a builder popup holds still while its content changes", () => {
     await expect(hex).toBeInViewport();
   });
 
-  test("one side of a block's spacing, as a refusal is said in it", async ({
-    page,
-  }) => {
-    const inspector = await styleBox(page);
-    await expand(inspector.getByRole("button", { name: /^Spacing/ }));
-    const opener = page
-      .locator(".nx-spacing-box")
-      .getByRole("button", { name: /^Padding bottom / });
-    await lowered(page.locator(".nx-inspector"), opener);
-
-    await holdsThrough(page, {
-      opener,
-      popup: page.getByRole("dialog", { name: "Padding bottom" }),
-      using: async popup => {
-        const number = popup.getByLabel("Value for Padding bottom");
-        return {
-          pointer: number,
-          change: async () => {
-            await number.fill("twelve");
-            await number.press("Enter");
-            await expect(popup.getByRole("alert")).toBeVisible();
-          },
-        };
-      },
-    });
-    // Opened low, the popup is held to its room: the presets above the
-    // number kept their height, and the popup scrolls as a whole, so what
-    // the refusal pushed below its edge is reached by scrolling it.
-    const apply = page
-      .getByRole("dialog", { name: "Padding bottom" })
-      .getByRole("radio", { name: "All sides" });
-    await apply.scrollIntoViewIfNeeded();
-    await expect(apply).toBeInViewport();
-  });
-
   test("the add picker, as its search narrows the blocks", async ({ page }) => {
     const add = await pointAtAdd(page);
 
@@ -639,14 +603,18 @@ test.describe("what may move a builder popup", () => {
     page,
   }) => {
     const inspector = await styleBox(page);
-    await expand(inspector.getByRole("button", { name: /^Spacing/ }));
+    await expand(
+      inspector.getByRole("button", { name: /^Text(\s?has changes)?$/ })
+    );
     const scroller = page.locator(".nx-inspector");
-    const opener = page
-      .locator(".nx-spacing-box")
-      .getByRole("button", { name: /^Padding top / });
+    const opener = inspector.getByRole("button", {
+      name: /^Color for Color/,
+    });
     await lowered(scroller, opener);
     await opener.click();
-    const popup = page.getByRole("dialog", { name: "Padding top" });
+    const popup = page.locator(
+      '[data-slot="popover-content"].nx-style-inspector__picker'
+    );
     await expect(popup).toHaveAttribute("data-nx-popup", "held");
     await settled(page);
 

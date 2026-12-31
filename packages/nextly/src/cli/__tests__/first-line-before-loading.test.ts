@@ -10,6 +10,11 @@
  * command's code was imported. The real actions never load, so the test is
  * fast and touches no database.
  *
+ * It holds for the commands the program itself defines, which are all it runs
+ * here. A project's own (`nextly posts list`) is found only once the project's
+ * configuration has loaded, so its first line, the same database line, comes
+ * after that load and before the command's own code.
+ *
  * What would separate a correct program from a broken one:
  * - a command that declares no first line;
  * - a first line printed by the command's own code, after it loads;
@@ -196,6 +201,48 @@ describe("every command prints its first line before its code loads", () => {
         "Telemetry is off: NEXTLY_TELEMETRY_DISABLED is set."
       )
     ).toBeUndefined();
+  });
+
+  it("holds each telemetry command to its own answer, its dry run's and its document's first line", () => {
+    const program = createProgram();
+    const own = {
+      status: "Telemetry is on: no rule turns it off.",
+      enable: "Telemetry enabled. Thanks for helping improve Nextly.",
+      disable: "Telemetry disabled.",
+      reset: "Telemetry consent reset. The first-run notice will show again.",
+    };
+    for (const [verb, line] of Object.entries(own)) {
+      const path = ["telemetry", verb];
+      expect(wrongFirstLine(program, path, line)).toBeUndefined();
+      expect(
+        wrongFirstLine(program, path, `{"schema":"nextly.telemetry.${verb}/1",`)
+      ).toBeUndefined();
+      // Another command's answer, another document, or anything else is not its first line.
+      for (const [other, otherLine] of Object.entries(own)) {
+        if (other === verb) continue;
+        expect(wrongFirstLine(program, path, otherLine)).toBeDefined();
+        expect(
+          wrongFirstLine(
+            program,
+            path,
+            `{"schema":"nextly.telemetry.${other}/1",`
+          )
+        ).toBeDefined();
+      }
+      expect(
+        wrongFirstLine(program, path, "Loading the configuration...")
+      ).toBeDefined();
+    }
+    // The changes offer a dry run, which starts by saying nothing changed; the status has none.
+    for (const verb of ["enable", "disable", "reset"]) {
+      expect(
+        wrongFirstLine(
+          program,
+          ["telemetry", verb],
+          "Dry run: nothing was changed."
+        )
+      ).toBeUndefined();
+    }
   });
 
   it("prints nothing before the action under --quiet", async () => {

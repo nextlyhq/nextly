@@ -8,7 +8,7 @@
  * recorded in each. A card opens the workflow's own page. Above them, each Schema Builder
  * collection or Single whose workflow could not be used at this start.
  *
- * Collections and Singles are named as the Content menu names them (`useEntityNames`).
+ * Collections and Singles are named as the Content menu names them (`useContentNames`).
  */
 
 import { Badge } from "@nextlyhq/ui";
@@ -19,14 +19,14 @@ import { WorkflowFallbackNotice } from "@admin/components/features/schema-builde
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { useWorkflowFallbacks } from "@admin/hooks/queries/useWorkflows";
+import {
+  type ContentNamer,
+  useContentNames,
+} from "@admin/hooks/useContentNames";
 import { cn } from "@admin/lib/utils";
 import type { WorkflowSummary } from "@admin/types/workflows";
 
-import {
-  type EntityNamer,
-  useEntityNames,
-  workflowUsers,
-} from "./entity-names";
+import { workflowUsers } from "./entity-names";
 import { StagePill } from "./StagePill";
 
 export interface WorkflowListProps {
@@ -57,7 +57,7 @@ function UsedBy({
   nameOf,
 }: {
   workflow: WorkflowSummary;
-  nameOf: EntityNamer;
+  nameOf: ContentNamer;
 }): React.JSX.Element {
   const users = workflowUsers(workflow);
   if (users.length === 0) {
@@ -95,7 +95,7 @@ function UsedBy({
 function WorkflowFallbackAlerts({
   nameOf,
 }: {
-  nameOf: EntityNamer;
+  nameOf: ContentNamer;
 }): React.JSX.Element | null {
   const { data } = useWorkflowFallbacks();
   const fallbacks = data?.items ?? [];
@@ -117,7 +117,7 @@ function WorkflowFallbackAlerts({
 export function WorkflowList({
   workflows,
 }: WorkflowListProps): React.JSX.Element {
-  const nameOf = useEntityNames();
+  const nameOf = useContentNames();
   return (
     <div className="space-y-4">
       <WorkflowFallbackAlerts nameOf={nameOf} />

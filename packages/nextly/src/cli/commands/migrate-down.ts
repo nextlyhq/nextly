@@ -128,10 +128,11 @@ import {
 } from "../../domains/schema/schema-version";
 import { describeError } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
+import { lineOfLeftOut } from "../../plugins/part-states";
 import { busyTableNotices } from "../busy-table-options";
+import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
 import { runPersonRef } from "../local-owner/setup-only";
-import type { CommandContext } from "../program";
 import type { SupportedDialect } from "../utils/adapter";
 import { openMigrationCommand } from "../utils/command-prerequisites";
 import {
@@ -1850,6 +1851,12 @@ export async function runMigrateDown(
           filename,
           recordedSha: await recordedSha(filename),
           dialect,
+          until:
+            definition === undefined
+              ? undefined
+              : lineOfLeftOut(definition, [
+                  filename.slice(filename.lastIndexOf("/") + 1),
+                ]),
         });
       }
       const name = filename.endsWith(".sql") ? filename : `${filename}.sql`;
@@ -1954,5 +1961,3 @@ export async function migrateDownAction(
     exitWithError(context.logger, error, migrateExitCode(error));
   }
 }
-
-export { registerMigrateDownCommand } from "./migrate-down.command";

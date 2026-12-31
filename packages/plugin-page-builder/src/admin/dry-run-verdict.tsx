@@ -17,14 +17,18 @@
 import { Alert, AlertDescription } from "@nextlyhq/ui";
 import { useEffect, useState, type JSX } from "react";
 
-import type { TemplateAction } from "../templates/template-actions-contract";
+import type {
+  TemplateAction,
+  TemplateActionResult,
+} from "../templates/template-actions-contract";
 
 import { reasonOf, runTemplateAction } from "./entry-designs-client";
 
 /** The dry run's verdict, as the dialog acts on it. */
 export type DryRunVerdict =
   | { readonly kind: "judging" }
-  | { readonly kind: "allowed" }
+  /** Allowed, with the dry run's answer: what the action would do. */
+  | { readonly kind: "allowed"; readonly result: TemplateActionResult }
   | { readonly kind: "refused"; readonly refusals: readonly string[] }
   | { readonly kind: "failed"; readonly message: string };
 
@@ -67,7 +71,7 @@ export function useDryRunVerdict(
         } else if (result.refusals.length > 0) {
           settle({ kind: "refused", refusals: result.refusals });
         } else {
-          settle({ kind: "allowed" });
+          settle({ kind: "allowed", result });
         }
       },
       (error: unknown) =>

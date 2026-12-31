@@ -750,6 +750,21 @@ describe("emitTokenBlocks", () => {
     expect(css).toContain(":root{--site-color-text:#111;color-scheme:light}");
   });
 
+  it("writes the same CSS whatever a spacing value says it is for", () => {
+    const card: SiteToken = {
+      name: "space.card",
+      kind: "dimension",
+      values: { light: "24px" },
+    };
+    const css = emitTokenBlocks({ tokens: [card] }, ":root").css;
+    expect(css).toBe(":root{--site-space-card:24px}");
+    for (const purpose of ["padding", "margin", "gap", "any"] as const) {
+      expect(
+        emitTokenBlocks({ tokens: [{ ...card, purpose }] }, ":root").css
+      ).toBe(css);
+    }
+  });
+
   describe("the colour scheme native controls are drawn in", () => {
     // A checkbox, a radio, a select's list and a scrollbar are drawn by the
     // browser in the colour scheme the page states, not from the site's
@@ -1997,6 +2012,23 @@ describe("the built-in type sizes", () => {
     const siteText = { h2: { fontSize: "40px" } };
     expect(resolveSiteTokens({ tokens: [], siteText }).siteText).toEqual(
       siteText
+    );
+  });
+});
+
+describe("the built-in font variables' names", () => {
+  // As the Type tab names the two fonts. "Body" alone is a type size's name
+  // too, and two variables shown under one name are refused.
+  it("say Body font and Headings font", () => {
+    expect(tokenDisplayLabel({ name: "font.body" })).toBe("Body font");
+    expect(tokenDisplayLabel({ name: "font.heading" })).toBe("Headings font");
+    // A type size of the same words keeps the plain name.
+    expect(tokenDisplayLabel({ name: "font-size.body" })).toBe("Body");
+  });
+
+  it("CONTROL: leave a name the site gave a font variable itself", () => {
+    expect(tokenDisplayLabel({ name: "font.body", label: "Text" })).toBe(
+      "Text"
     );
   });
 });

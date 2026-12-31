@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * An empty page's starter tiles: each is a picture of a page beside the
- * button that starts the page from it.
+ * An empty page's start area: no word of ready-made pages while none is
+ * offered, and, once some are, its starter tiles: each is a picture of a
+ * page beside the button that starts the page from it.
  *
  * A starter's picture draws the page's own blocks, and a contact page's form
  * draws a submit button of its own. Drawn inside the tile's button, that is a
@@ -107,6 +108,50 @@ function accessibleNames(): Map<HTMLElement, string> {
 function visibleText(element: Element): string {
   return (element.textContent ?? "").replace(/\s+/g, " ").trim();
 }
+
+describe("an empty page with no starter page offered", () => {
+  it.each([
+    ["none passed", undefined],
+    ["an empty list", [] as readonly StarterPage[]],
+  ])(
+    "says nothing of ready-made pages (%s), and still offers Add a block",
+    (_case, starters) => {
+      render(
+        <StartArea
+          document={EMPTY}
+          title="Black Friday"
+          place={{ x: 0, y: 0 }}
+          dragging={false}
+          onStart={() => undefined}
+          starters={starters}
+          onStarter={vi.fn()}
+        />
+      );
+      expect(screen.getByRole("button", { name: "Add a block" })).toBeTruthy();
+      expect(screen.queryByText(/ready-made/i)).toBeNull();
+      expect(screen.queryByRole("button", { name: /ready-made/i })).toBeNull();
+      expect(document.querySelector(".nx-page-start__starters")).toBeNull();
+    }
+  );
+
+  it("offers the line once a starter page is offered, with how many there are", () => {
+    render(
+      <StartArea
+        document={EMPTY}
+        place={{ x: 0, y: 0 }}
+        dragging={false}
+        onStart={() => undefined}
+        starters={STARTERS}
+        onStarter={vi.fn()}
+      />
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "Or start from a ready-made page (2)",
+      })
+    ).toBeTruthy();
+  });
+});
 
 describe("a starter tile", () => {
   it("puts no button, link or field inside another, and React says nothing about nesting", () => {

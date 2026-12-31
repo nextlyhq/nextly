@@ -147,7 +147,6 @@ import {
   type AppMigrationInputsArgs,
   type HeldEntity,
 } from "../migrate-create/app-migration-inputs";
-import { declaredPermissionsOf } from "../migrate-create/declared-permissions";
 import {
   buildDesiredSnapshotFromConfig,
   generateMigration,
@@ -175,7 +174,6 @@ import {
   withoutOthersElements,
 } from "../ownership/removed-elements";
 import {
-  countEntriesWithoutDefaultLanguageValue,
   countRowsBreakingNotNull,
   querySqlRows,
 } from "../pipeline/classifier/count-helpers";
@@ -195,7 +193,6 @@ import {
   readUniqueIndexesByColumn,
   uniqueIndexNames,
 } from "../pipeline/live-table-facts";
-import { assertDeleteWithinThreshold } from "../pipeline/pre-cleanup/executor";
 import { validateDefaultValue } from "../pipeline/pre-cleanup/validate-default";
 import type { RenameCandidate } from "../pipeline/pushschema-pipeline-interfaces";
 import { builtByFor } from "../pipeline/registered-collections";
@@ -245,10 +242,12 @@ import {
 import { nextSteps, partlyAppliedChange } from "./landing-push";
 import {
   defaultLanguage,
+  entriesToSettleBeforeChange,
   keptPerLanguage,
   madeRequired,
   perLanguageColumn,
   fillValueOf,
+  refuseDeleteAtThreshold,
   sourceColumn,
 } from "./per-language-answers";
 import {
@@ -1936,9 +1935,13 @@ async function adoptionFor(
     return null;
   }
   const dialect = deps.adapter.getCapabilities().dialect;
-  const live = (
-    await introspectLiveSnapshot(deps.adapter.getDrizzle(), dialect, [table])
-  ).tables.find(t => t.name === table);
+  // Without what other owners built there (`liveTable`): a plugin's recorded column or index is
+  // not the app's to bring up to date, and read as part of the table it would be offered for
+  // removal as something an earlier version left. No snapshot describes this table, so none of
+  // those elements is one its history has.
+  const live = (await liveTable(deps, table)).tables.find(
+    t => t.name === table
+  );
   if (live === undefined) return null;
   const kind = kindOf(save);
   const inputs = await appMigrationInputs({
@@ -2017,6 +2020,8 @@ const WHAT_EACH_DOES: {
         ? `removes the default of ${op.columnName}`
         : `sets the default of ${op.columnName} to ${op.toDefault}`
     ),
+  change_column_collation: op =>
+    keeps(`makes ${op.columnName} compare letter for letter`),
   add_index: op =>
     keeps(
       `adds ${op.index.unique ? "a unique index" : "an index"} on ${indexedOn(op.index)}`
@@ -2154,13 +2159,15 @@ async function refuseRowFillsOutsideSingle(
     }
     // Judged by the entry validator every write of the Single answers to, as a Single's PATCH
     // judges the default it fills: a value its own rules refuse would be refused by every write.
-    const { validateEntryData } = await import(
+    const { validateEntryData, NOT_AN_ENTRY_WRITE } = await import(
       "../../../shared/lib/entry-validation"
     );
     const issues = await validateEntryData(
       { [fill.column]: fill.value },
       [field],
-      { mode: "create" }
+      // The schema's own default, judged as the schema is saved: no one writes
+      // a document, so no caller is judged.
+      { mode: "create", write: NOT_AN_ENTRY_WRITE }
     );
     if (issues.length > 0) {
       throw refusal(
@@ -2279,14 +2286,15 @@ async function settledRows(
           })
         : await settledPerLanguage(deps, save, {
             table,
-            exists,
-            live,
             perLanguage,
             resolution,
             source,
           });
     if (resolution.kind === "delete_nonconforming") {
-      assertDeleteWithinThreshold(rows);
+      refuseDeleteAtThreshold(rows, {
+        field: resolution.column,
+        ...(perLanguage === undefined ? {} : { locale: perLanguage.locale }),
+      });
     }
     settled.push({ column: resolution.column, rows, resolution });
   }
@@ -2400,9 +2408,8 @@ async function settledOnMainTable(
 }
 
 /**
- * How many entries an answer for a field kept per language settles: those with no value in the
- * default language (`countEntriesWithoutDefaultLanguageValue`), every entry where the translations
- * table has no column for the field yet. Refused where the save does not make the field required
+ * How many entries an answer for a field kept per language settles, as the tables stand before the
+ * save (`entriesToSettleBeforeChange`). Refused where the save does not make the field required
  * (`madeRequired`): its translations column is nullable whatever the field says, so whether the
  * answer is asked is read from the definition before and after the save.
  */
@@ -2411,8 +2418,6 @@ async function settledPerLanguage(
   save: CollectionSave,
   args: {
     table: string;
-    exists: boolean;
-    live: TableSpec | undefined;
     perLanguage: PerLanguageColumn;
     resolution: NonNullable<CollectionSave["resolutions"]>[number];
     /** The field's column as the database still names it (`sourceColumn`). */
@@ -2430,47 +2435,13 @@ async function settledPerLanguage(
   ) {
     throw answerNotAsked(name);
   }
-  if (!args.exists) return 0;
-  const { companionTable, locale } = args.perLanguage;
-  const db = deps.adapter.getDrizzle();
-  const { dialect } = deps.adapter.getCapabilities();
-  const column = await liveCompanionColumn(deps, companionTable, args.source);
-  // A field this save moves into the translations table still has its column on the main table,
-  // with the values the move copies over before the answer runs: the entries without one are those
-  // whose main column is empty.
-  const movesFromMain =
-    column === null && args.live?.columns.some(c => c.name === args.source);
-  if (movesFromMain === true) {
-    return (
-      await countRowsBreakingNotNull(db, dialect, {
-        table: args.table,
-        column: args.source,
-      })
-    ).total;
-  }
-  return countEntriesWithoutDefaultLanguageValue(db, dialect, {
-    table: args.table,
-    companionTable,
-    column,
-    locale,
-  });
-}
-
-/** `column` where translations table `companionTable` has it, else null. */
-async function liveCompanionColumn(
-  deps: CollectionSaveDeps,
-  companionTable: string,
-  column: string
-): Promise<string | null> {
-  if (!(await deps.adapter.tableExists(companionTable))) return null;
-  const live = (
-    await introspectLiveSnapshot(
-      deps.adapter.getDrizzle(),
-      deps.adapter.getCapabilities().dialect,
-      [companionTable]
-    )
-  ).tables[0];
-  return live?.columns.some(c => c.name === column) === true ? column : null;
+  return entriesToSettleBeforeChange(
+    {
+      db: deps.adapter.getDrizzle(),
+      dialect: deps.adapter.getCapabilities().dialect,
+    },
+    args
+  );
 }
 
 /** Whether field `name` of the saved collection keeps its value as JSON. */
@@ -2815,8 +2786,6 @@ function withEntity(
         type: "upsert",
         kind: kind.manifest,
         entity,
-        // The Builder's own save, which judged the workflow it names before writing it.
-        ownsWorkflowKeys: true,
       });
 }
 
@@ -3545,13 +3514,11 @@ async function generateFor(
     // on the other names is refused, naming the step between them, rather than planned across.
     fieldGroupNaming: inputs.fieldGroupNaming,
     // Every permission the config declares, by owner, from the same entities and by the same
-    // function `migrate:create` records them with. Left out, the snapshot carried the previous
-    // one's record forward, without the permissions of an entity this save made or removed, and
-    // the next `migrate:create` wrote a migration of that difference alone.
-    permissions: declaredPermissionsOf(deps.config, {
-      collections: inputs.collections,
-      singles: inputs.singles,
-    }),
+    // record `migrate:create` writes (`appMigrationInputs`), a departed plugin's kept. Left out,
+    // the snapshot carried the previous one's record forward, without the permissions of an
+    // entity this save made or removed, and the next `migrate:create` wrote a migration of that
+    // difference alone.
+    permissions: inputs.permissions,
     metadataUpserts: inputs.metadataUpserts,
     previousMetadataUpserts: inputs.previousMetadataUpserts,
     appStream: inputs.appStream,
@@ -3595,6 +3562,9 @@ async function generateFor(
       Promise.resolve(renamesOf(candidates, args.save.renamedFields ?? [])),
     // Every file's deletions, in run order, judged before any is written: a column or table the
     // save removes takes with it no element another owner built there (`removed-elements.ts`).
+    // An index of a plugin no longer in the configuration that stands on a removed column alone goes
+    // with it (`removed-elements.ts`), dropped first where the history does not hold it
+    // (`going-index-drops.ts`); the save's own review asked about the column.
     judgeDeletions: deletions =>
       refuseRemovingOthersElements({
         deletions,

@@ -115,6 +115,26 @@ export function scopedStream(
 }
 
 /**
+ * The owners record a scoped migration writes (`SnapshotFile.owners`): the latest file's entries for
+ * every table outside the scope, which the written snapshot holds as that file has them, and
+ * `computed`'s for the tables inside it, as the contributions are kept (`scopedStream`).
+ */
+export function scopedOwners<T>(
+  scope: GenerateScope | undefined,
+  latest: Readonly<Record<string, T>> | undefined,
+  computed: Readonly<Record<string, T>>
+): Record<string, T> {
+  if (scope === undefined) return { ...computed };
+  // `Object.fromEntries`, so a table named `__proto__` is an entry of its own.
+  return Object.fromEntries([
+    ...Object.entries(latest ?? {}).filter(
+      ([table]) => !scope.tables.has(table)
+    ),
+    ...Object.entries(computed).filter(([table]) => scope.tables.has(table)),
+  ]);
+}
+
+/**
  * The settings record a scoped migration writes: the latest snapshot's, with
  * the scoped entity's entry as `desired` has it, or removed where `desired`
  * has none. Undefined only where neither record exists.

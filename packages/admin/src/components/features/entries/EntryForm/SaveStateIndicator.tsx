@@ -37,6 +37,7 @@ import {
 import { cn } from "@admin/lib/utils";
 
 import { OLDER_VERSION_WARNING } from "./AutosaveRecoveryBanner";
+import { reofferedNotice } from "./keep-refusals";
 import { WORDS_IN_NARROW_BAR } from "./narrow-bar";
 import {
   useClaimRecoveryOffer,
@@ -349,10 +350,17 @@ function OfferChip({
           <button
             type="button"
             aria-label={`${label}: ${purpose}`}
+            // The words as a tooltip too, for where a bar draws the icon alone.
+            title={label}
             className="-mx-1.5 flex items-center gap-1.5 rounded-md px-1.5 py-1 text-foreground hover:bg-muted data-[state=open]:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className={cn("whitespace-nowrap", WORDS_IN_NARROW_BAR)}>
+            {/* Steps aside where the page editor's top bar is crowded
+                (`data-topbar-word`), leaving the icon and the name. */}
+            <span
+              data-topbar-word=""
+              className={cn("whitespace-nowrap", WORDS_IN_NARROW_BAR)}
+            >
               {label}
             </span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -450,6 +458,7 @@ export function LastVisitChip({
   save,
   trigger,
   openOnArrival = false,
+  reoffered = false,
 }: {
   label: string;
   offer: HostedRecoveryOffer;
@@ -463,13 +472,23 @@ export function LastVisitChip({
    * editor records nothing over these changes until they are answered.
    */
   openOnArrival?: boolean;
+  /**
+   * A Save just stored nothing because the changes had changed since they
+   * were offered, and this is the offer drawn again: it says why first, in
+   * place of the last visit's line.
+   */
+  reoffered?: boolean;
 }): JSX.Element {
   return (
     <OfferChip
       label={label}
       purpose="Save or Discard"
       offer={offer}
-      notice={LAST_VISIT_SENTENCE}
+      notice={
+        reoffered
+          ? reofferedNotice(offer.olderVersion === true)
+          : LAST_VISIT_SENTENCE
+      }
       {...(trigger === undefined ? {} : { trigger })}
       openOnArrival={openOnArrival}
       lead="You made them"
@@ -508,6 +527,8 @@ export interface SaveStateIndicatorProps {
    * chip says changes from the last visit wait and offers Save and Discard.
    */
   save?: OfferedSave;
+  /** The offer is drawn again after a Save stored nothing; see `LastVisitChip`. */
+  reoffered?: boolean;
   className?: string;
 }
 
@@ -519,15 +540,25 @@ function SaveIndicatorBody({
   view,
   offer,
   save,
+  reoffered,
 }: {
   view: NonNullable<SaveIndicatorView>;
   offer: HostedRecoveryOffer | null;
   save: OfferedSave | undefined;
+  reoffered: boolean;
 }): JSX.Element | null {
   if (view.tone === "failed") return <FailedSaveState view={view} />;
   if (view.tone === "offered") {
     return offer === null || save === undefined ? null : (
-      <LastVisitChip label={view.label} offer={offer} save={save} />
+      <LastVisitChip
+        label={view.label}
+        offer={offer}
+        save={save}
+        // Drawn again after a Save that stored nothing: open, so the reason
+        // and the newest copy are in front of the author.
+        openOnArrival={reoffered}
+        reoffered={reoffered}
+      />
     );
   }
   if (offer === null) return <SettledSaveState view={view} />;
@@ -550,6 +581,7 @@ export function SaveStateIndicator({
   stored = null,
   offer = null,
   save,
+  reoffered = false,
   className,
 }: SaveStateIndicatorProps): JSX.Element {
   const offerInChip = offer !== null && save !== undefined;
@@ -574,7 +606,12 @@ export function SaveStateIndicator({
       data-tone={view?.tone ?? "none"}
     >
       {view === null ? null : (
-        <SaveIndicatorBody view={view} offer={offer} save={save} />
+        <SaveIndicatorBody
+          view={view}
+          offer={offer}
+          save={save}
+          reoffered={reoffered}
+        />
       )}
     </div>
   );

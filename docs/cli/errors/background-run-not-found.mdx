@@ -1,0 +1,24 @@
+---
+title: BACKGROUND_RUN_NOT_FOUND
+description: "No background run has the ID given, or the person asking may not follow the one that has it, so nothing was read or changed."
+---
+
+## Cause
+
+No background run has the ID given, or the person asking may not follow the one that has it, so nothing was read or changed.
+
+`nextly jobs get`, `jobs cancel` and `jobs resume` act on one background run, named by its ID. You may follow a run that was started by an operation whose permission you hold, and any run if you hold `manage-background-jobs`. A run you may not follow reads the same as one that does not exist, so the answer never tells you that someone else's run is there. The run ends with exit code 2.
+
+## Fix
+
+- Run `nextly jobs list` to see the runs you may follow, and copy the ID from there.
+- If the run is one you need to follow but did not start, ask an administrator for `manage-background-jobs`, or for the permission of the operation that started it.
+
+## Example
+
+```text
+✗ `nextly jobs get` found no background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 that you may follow. Nothing was read or changed.
+  Why:  A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.
+  Next: Run `nextly jobs list` for the runs you may follow, and check the ID.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-not-found  (BACKGROUND_RUN_NOT_FOUND)
+```

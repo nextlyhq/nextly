@@ -22,6 +22,8 @@ import { describeSource, type OperationContribution } from "./start-up-checks";
 export const COMMAND_VERBS: readonly string[] = Object.freeze([
   "list",
   "get",
+  // what a collection or a Single is made of: `nextly posts describe`
+  "describe",
   "create",
   "update",
   "delete",
@@ -54,6 +56,8 @@ export const COMMAND_VERBS: readonly string[] = Object.freeze([
   "move",
   "abandon",
   "stranded",
+  // what waits for you: `nextly workflows waiting`
+  "waiting",
   "audit",
   "reindex",
   "orphans",
@@ -81,6 +85,8 @@ export const COMMAND_VERBS: readonly string[] = Object.freeze([
   "resume",
   "enable",
   "disable",
+  // an agent asking for what a person then makes: `nextly api-keys request`
+  "request",
 ]);
 
 const VERBS: ReadonlySet<string> = new Set(COMMAND_VERBS);

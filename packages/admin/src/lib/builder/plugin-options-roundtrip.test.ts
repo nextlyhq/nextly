@@ -4,16 +4,12 @@ import {
   convertToBuilderField,
   convertToFieldDefinition,
 } from "./field-transformers";
-import { mapBuilderFieldToManifest } from "./to-manifest-entity";
-
-import type { BuilderFieldInput } from "./to-manifest-entity";
 
 import type { BuilderField } from "@admin/components/features/schema-builder/types";
 
 /**
  * A plugin-contributed field type names its own options, so the builder cannot
- * model them. Every save rebuilds all fields through these serializers and
- * replaces the whole entity, so an option they drop is erased from storage by
+ * model them. Every save rebuilds all fields through these conversions, so an option they drop is erased from storage by
  * an edit somewhere else in the schema — and a type whose own checks require
  * that option would then refuse every save.
  *
@@ -74,15 +70,6 @@ describe("plugin field options round-trip through the builder", () => {
     expect(definition.pluginOptions).toEqual({ ratingScale: SCALE });
   });
 
-  it("writes the option back into the manifest field's container", () => {
-    const loaded = convertToBuilderField(STORED_LEGACY, 0);
-    const manifest = mapBuilderFieldToManifest(
-      loaded as unknown as BuilderFieldInput
-    ) as unknown as Record<string, unknown>;
-
-    expect(manifest.pluginOptions).toEqual({ ratingScale: SCALE });
-  });
-
   it("survives a field nested in a container type", () => {
     const stored = {
       name: "reviews",
@@ -90,10 +77,8 @@ describe("plugin field options round-trip through the builder", () => {
       fields: [STORED_LEGACY],
     } as unknown as Parameters<typeof convertToBuilderField>[0];
 
-    const manifest = mapBuilderFieldToManifest(
-      convertToBuilderField(stored, 0) as unknown as BuilderFieldInput
-    );
-    const nested = manifest.fields?.[0] as unknown as Record<string, unknown>;
+    const saved = convertToFieldDefinition(convertToBuilderField(stored, 0));
+    const nested = saved.fields?.[0] as unknown as Record<string, unknown>;
 
     expect(nested.pluginOptions).toEqual({ ratingScale: SCALE });
   });
@@ -119,11 +104,11 @@ describe("plugin field options round-trip through the builder", () => {
       pluginOptions: { options: { presets: ["a", "b"] } },
     } as unknown as Parameters<typeof convertToBuilderField>[0];
 
-    const manifest = mapBuilderFieldToManifest(
-      convertToBuilderField(stored, 0) as unknown as BuilderFieldInput
+    const saved = convertToFieldDefinition(
+      convertToBuilderField(stored, 0)
     ) as unknown as Record<string, unknown>;
 
-    expect(manifest.pluginOptions).toEqual({
+    expect(saved.pluginOptions).toEqual({
       options: { presets: ["a", "b"] },
     });
   });
@@ -174,9 +159,7 @@ describe("plugin field options round-trip through the builder", () => {
       label: "Title",
     } as unknown as BuilderField;
 
-    expect(
-      mapBuilderFieldToManifest(plain as unknown as BuilderFieldInput)
-    ).not.toHaveProperty("pluginOptions");
+    expect(convertToFieldDefinition(plain)).not.toHaveProperty("pluginOptions");
   });
 });
 

@@ -9,7 +9,13 @@
  *
  * @module blocks/library/list-pages
  */
-import type { ReactElement } from "react";
+import type { Key, ReactElement, ReactNode } from "react";
+
+import {
+  drawLink,
+  type LinkComponent,
+  type LinkComponentProps,
+} from "../link-element";
 
 /** The page numbers shown around the current one, on each side. */
 const AROUND_CURRENT = 1;
@@ -64,20 +70,36 @@ export function ListPages({
   pages,
   href,
   parts,
+  linkComponent,
 }: {
   readonly page: number;
   readonly pages: number;
   readonly href: (page: number) => string;
   readonly parts: ListPagesParts;
+  /** The route's link component, so a list's pages move without a reload (`link-element`). */
+  readonly linkComponent?: LinkComponent;
 }): ReactElement | null {
+  const a = (
+    attributes: LinkComponentProps & { readonly key?: Key },
+    children: ReactNode
+  ) => drawLink(linkComponent, attributes, children);
   if (pages <= 1) return null;
   return (
-    <nav className={parts.nav} aria-label="Pages">
-      {page > 1 ? (
-        <a className={parts.link} href={href(page - 1)} rel="prev">
-          <span aria-hidden="true">‹ </span>Previous
-        </a>
-      ) : null}
+    // Across the whole row of a list whose entries are laid in a grid, rather than in one cell
+    // beside them; anywhere else, `grid-column` does nothing.
+    <nav
+      className={parts.nav}
+      aria-label="Pages"
+      style={{ gridColumn: "1 / -1" }}
+    >
+      {page > 1
+        ? a(
+            { className: parts.link, href: href(page - 1), rel: "prev" },
+            <>
+              <span aria-hidden="true">‹ </span>Previous
+            </>
+          )
+        : null}
       {pageStops(page, pages).map(stop =>
         "gap" in stop ? (
           <span
@@ -88,31 +110,37 @@ export function ListPages({
             …
           </span>
         ) : stop.page === page ? (
-          <a
-            key={stop.page}
-            className={`${parts.link} ${parts.current}`}
-            href={href(stop.page)}
-            aria-current="page"
-            aria-label={`Page ${String(stop.page)}`}
-          >
-            {stop.page}
-          </a>
+          a(
+            {
+              key: stop.page,
+              // Its own part alone, with the link's look in it: a plain link's rules would win.
+              className: parts.current,
+              href: href(stop.page),
+              "aria-current": "page",
+              "aria-label": `Page ${String(stop.page)}`,
+            },
+            stop.page
+          )
         ) : (
-          <a
-            key={stop.page}
-            className={parts.link}
-            href={href(stop.page)}
-            aria-label={`Page ${String(stop.page)}`}
-          >
-            {stop.page}
-          </a>
+          a(
+            {
+              key: stop.page,
+              className: parts.link,
+              href: href(stop.page),
+              "aria-label": `Page ${String(stop.page)}`,
+            },
+            stop.page
+          )
         )
       )}
-      {page < pages ? (
-        <a className={parts.link} href={href(page + 1)} rel="next">
-          Next<span aria-hidden="true"> ›</span>
-        </a>
-      ) : null}
+      {page < pages
+        ? a(
+            { className: parts.link, href: href(page + 1), rel: "next" },
+            <>
+              Next<span aria-hidden="true"> ›</span>
+            </>
+          )
+        : null}
     </nav>
   );
 }

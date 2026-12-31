@@ -132,11 +132,12 @@ export async function templateUnderLock(
 
 /**
  * The designs that may draw a collection's entries, each read at most once
- * per write, on its transaction: an entry's own published design, and the
- * collection's template.
+ * per write, on its transaction: an entry's own published design, the
+ * published alternate it picked, and the collection's default template.
  */
 export interface DrawingDesigns {
   readonly own: (id: string) => Promise<OwnDesign | null>;
+  readonly picked: (id: string) => Promise<OwnDesign | null>;
   readonly templatePaginates: () => Promise<boolean>;
 }
 
@@ -148,36 +149,52 @@ export function once<T>(read: () => Promise<T>): () => Promise<T> {
 
 /**
  * The designs that may draw `collection`'s entries, read on `tx`: each
- * entry's own design read by itself, or, given `designs` (every published
- * one, read together for a walk), looked up there.
+ * entry's own design and pick read by itself, or, given `designs` and
+ * `picks` (every published one of each, read together for a walk), looked
+ * up there.
  */
 export function drawingDesigns(
   deps: EntryClaimsDeps,
   tx: Tx,
   collection: string,
-  designs?: ReadonlyMap<string, OwnDesign>
+  designs?: ReadonlyMap<string, OwnDesign>,
+  picks?: ReadonlyMap<string, OwnDesign>
 ): DrawingDesigns {
-  const own = new Map<string, () => Promise<OwnDesign | null>>();
   return {
-    own: id => {
-      if (designs !== undefined)
-        return Promise.resolve(designs.get(id) ?? null);
-      let read = own.get(id);
-      if (read === undefined) {
-        read = once(() => deps.publishedOwnDesign(collection, id, tx));
-        own.set(id, read);
-      }
-      return read();
-    },
+    own: perEntry(designs, id => deps.publishedOwnDesign(collection, id, tx)),
+    picked: perEntry(picks, id => deps.publishedPick(collection, id, tx)),
     templatePaginates: once(() => deps.templatePaginates(collection, tx)),
+  };
+}
+
+/**
+ * One entry's design: looked up in `read` where a walk read them all
+ * together, else read by itself, once.
+ */
+function perEntry(
+  readAll: ReadonlyMap<string, OwnDesign> | undefined,
+  readOne: (id: string) => Promise<OwnDesign | null>
+): (id: string) => Promise<OwnDesign | null> {
+  if (readAll !== undefined) {
+    return id => Promise.resolve(readAll.get(id) ?? null);
+  }
+  const reads = new Map<string, () => Promise<OwnDesign | null>>();
+  return id => {
+    let read = reads.get(id);
+    if (read === undefined) {
+      read = once(() => readOne(id));
+      reads.set(id, read);
+    }
+    return read();
   };
 }
 
 /**
  * The later pages an entry served at `addresses` holds: the same addresses,
  * as spaces, where the design drawing it (its own published design, else
- * its collection's template, as `drawingDesign` decides) splits a list into
- * pages, and none where it splits none or the entry is served nowhere.
+ * the published alternate it picked, else its collection's default, as
+ * `drawingDesign` decides) splits a list into pages, and none where it
+ * splits none or the entry is served nowhere.
  */
 export async function listSpaces(
   designs: DrawingDesigns,
@@ -185,9 +202,11 @@ export async function listSpaces(
   addresses: readonly ServedAddress[]
 ): Promise<readonly ServedAddress[]> {
   if (addresses.length === 0) return [];
-  const drawn = await drawingDesign(await designs.own(id), async () => ({
-    paginates: await designs.templatePaginates(),
-  }));
+  const drawn = await drawingDesign(
+    await designs.own(id),
+    () => designs.picked(id),
+    async () => ({ paginates: await designs.templatePaginates() })
+  );
   return drawn?.paginates === true ? addresses : [];
 }
 

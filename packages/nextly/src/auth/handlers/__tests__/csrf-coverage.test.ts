@@ -263,18 +263,33 @@ describe("CSRF coverage", () => {
       expect(res!.status).not.toBe(403);
     });
 
-    it("POST /auth/refresh: HttpOnly refresh cookie + rotation is the protection", async () => {
-      // Refresh relies on the opaque HttpOnly refresh-token cookie. A
-      // cross-origin attacker cannot read it, cannot forge a match for
-      // the body, and cannot replay after rotation. CSRF adds no
-      // defensive value and would break silent token refresh on page
-      // load, which is called without a CSRF fetch.
+    it("POST /auth/refresh: takes no token, so silent refresh from this site needs none", async () => {
+      // Refresh relies on the opaque HttpOnly refresh-token cookie, and the
+      // admin's silent refresh on page load has no CSRF token to send, so
+      // none is asked. Where it comes from is asked: see the next test.
       const deps = makeStubDeps();
       // No refresh cookie set, so we expect a non-CSRF auth failure.
       const req = makeRequest("POST", "refresh", {});
       const res = await routeAuthRequest(req, "refresh", deps);
       expect(res!.status).not.toBe(403);
     });
+  });
+
+  it("POST /auth/refresh: refused from an origin the app does not accept", async () => {
+    const deps = makeStubDeps();
+    const req = new Request("http://localhost:3000/admin/api/auth/refresh", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "http://localhost:3423",
+        Cookie: `${COOKIE_NAMES.refreshToken}=some-refresh-token`,
+      },
+      body: "{}",
+    });
+    const res = await routeAuthRequest(req, "refresh", deps);
+    expect(res!.status).toBe(403);
+    const body = (await res!.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("CSRF_FAILED");
   });
 });
 

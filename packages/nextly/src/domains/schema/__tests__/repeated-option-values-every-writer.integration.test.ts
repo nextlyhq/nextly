@@ -1,6 +1,6 @@
 /**
  * Two options sharing one value are refused by every write of an entity's fields, judged where
- * the dispatcher, the REST API, the root-exported services, plugins and the Direct API all meet:
+ * the dispatcher, the REST API, the root-exported services and plugins all meet:
  * the field-group and Single metadata services, and for a collection the fields its create and
  * update define (`DynamicCollectionService`). Refused with `DUPLICATE` and nothing stored; options
  * each with a value of their own are accepted.

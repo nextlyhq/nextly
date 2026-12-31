@@ -31,6 +31,8 @@ describe("siteCssPrefix", () => {
       current: "--brand-",
       code: "--acme-",
       stored: "--brand-",
+      // The saved one is in use over the code's: Settings says so.
+      changed: true,
     });
   });
 

@@ -10,7 +10,8 @@
  * **Sections fold on their own**, and stay as the author left them across
  * selections and visits (`panel-folds`), because an author working on spacing
  * selects one block after another and means to keep Spacing open; a section
- * nothing remembers opens when it holds a value or is the first.
+ * nothing remembers opens only when it is the first, and a closed one that
+ * holds values says how many.
  *
  * **Text commits on blur, discrete controls immediately**, the same rule the
  * content tab follows and for the same reason: undo is built from op inverses,
@@ -92,7 +93,6 @@ import {
   BlockFamilyContext,
   ParentArrangementContext,
 } from "./plain-parent-controls";
-import { SpacingApplyToProvider } from "./spacing-side";
 import {
   BLOCK_TARGET,
   StyleTargetContext,
@@ -421,15 +421,13 @@ export function StyleInspectorPanel(
       <TextStyleLibrary.Provider value={props.classLibrary}>
         {/* The panel's own folds where nothing above lends them. */}
         <PanelFoldsProvider>
-          <SpacingApplyToProvider>
-            <CssNamesProvider>
-              {props.tokenMode === undefined ? (
-                <StyleInspectorOwnMode {...props} />
-              ) : (
-                <StyleInspectorBody {...props} tokenMode={props.tokenMode} />
-              )}
-            </CssNamesProvider>
-          </SpacingApplyToProvider>
+          <CssNamesProvider>
+            {props.tokenMode === undefined ? (
+              <StyleInspectorOwnMode {...props} />
+            ) : (
+              <StyleInspectorBody {...props} tokenMode={props.tokenMode} />
+            )}
+          </CssNamesProvider>
         </PanelFoldsProvider>
       </TextStyleLibrary.Provider>
     </FontChoicesContext.Provider>

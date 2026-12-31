@@ -19,6 +19,7 @@ import { join } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { getDialectTables } from "../../database/index";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import type { Logger } from "../../shared/types";
 import type { StoragePlugin } from "../../storage/types";
 import { MetaService } from "../meta/services/meta-service";
@@ -107,7 +108,9 @@ export async function stampAtMigrate(
       meta,
       env: input.env,
       database: {
-        url: input.env.DATABASE_URL,
+        // The app's database, as the site's start reads it, not the direct URL this command
+        // connected with: both name one database, by its app URL.
+        url: appDatabaseUrl(input.env)?.url,
         dialect: input.env.DB_DIALECT,
         env: input.env,
         folder: input.cwd,
@@ -120,12 +123,11 @@ export async function stampAtMigrate(
       stampedBy: "migrate",
       siteId: () => siteIdAtMigrate(meta, input),
       storageLocation: () => location,
-      // Where `DATABASE_URL` leads, which this command connected with, as the
-      // site's start names it.
+      // Where the app's database URL leads, as the site's start names it.
       databaseFingerprint: () =>
         databaseFingerprint(
           input.adapter,
-          databaseIdentity(input.env.DATABASE_URL, input.postgresSchema)
+          databaseIdentity(appDatabaseUrl(input.env)?.url, input.postgresSchema)
         ),
       now: () => new Date(),
     });

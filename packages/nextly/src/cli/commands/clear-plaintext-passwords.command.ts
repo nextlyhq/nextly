@@ -9,11 +9,10 @@ import type { CommandContext, GlobalOptions } from "../context";
 import { DATABASE_LINE, declareFirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 
-export const CLEAR_PLAINTEXT_PASSWORDS_COMMAND =
-  "users:clear-plaintext-passwords";
-
-/** The flag `--apply` also needs: the operator's word on the hasher. */
-export const CONFIRM_DEFAULT_HASHER = "--confirm-default-hasher";
+import {
+  CLEAR_PLAINTEXT_PASSWORDS_COMMAND,
+  CONFIRM_DEFAULT_HASHER,
+} from "./command-words";
 
 export function registerClearPlaintextPasswordsCommand(
   program: Command,

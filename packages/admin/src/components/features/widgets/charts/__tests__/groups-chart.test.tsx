@@ -10,7 +10,7 @@
 import type { SizeTier } from "@nextlyhq/ui/format";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { CardTierContext } from "../../frame/tier";
 import { nameColumnWidth } from "../drawn/groups-drawing";
@@ -19,6 +19,7 @@ import { GroupsChart, type GroupsChartGroup } from "../groups-chart";
 import {
   CHART_WIDTH,
   prefersReducedMotion,
+  setCardHeight,
   sizeChartsInTests,
 } from "./chart-env";
 
@@ -87,13 +88,7 @@ describe("a bar's thickness", () => {
   });
 
   it("stops at 16 px however tall a card makes its rows", async () => {
-    const measured = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
-    const measure = measured.getMockImplementation();
-    measured.mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains("recharts-responsive-container")
-        ? DOMRect.fromRect({ width: CHART_WIDTH, height: 300 })
-        : (measure?.call(this) ?? DOMRect.fromRect());
-    });
+    setCardHeight(300);
     const drawing = await drawAt("medium", three());
     expect(thicknesses(drawing)).toEqual([16, 16, 16]);
   });

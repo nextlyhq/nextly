@@ -13,6 +13,7 @@ import {
 } from "./entry-designs-route";
 import type { TemplateGuardSetup } from "./template-guard";
 import { readTemplatesPanel } from "./templates-panel-route";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 const declared = new Map([["posts", "/blog"]]);
 const none = { declared, servedBySite: false, templated: false };
@@ -67,6 +68,9 @@ describe("the Design card and the Pages panel", () => {
       ownCollections: () => new Set(["templates", "pages"]),
       readCollection: async slug => records[slug] ?? null,
       holderOf: async () => null,
+      templatesOf: async () => [],
+      workingDraftTitleOf: async () => null,
+      picks: noPickServices(),
       entryExists: async () => true,
       holdEntry: async () => true,
       declaredAddresses,
@@ -77,6 +81,8 @@ describe("the Design card and the Pages panel", () => {
       template: async () => null,
       templates: async () => ({ rows: [], hasNext: false }),
       readableEntries: async () => new Set(),
+      picks: async () => new Map(),
+      mayPick: async () => false,
       typesWithoutAddress,
       entryAddress: async () => null,
     };

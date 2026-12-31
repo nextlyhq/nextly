@@ -8,7 +8,6 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  DEFAULT_SITE_URL,
   FIRST_ADMIN_LINK_LIFETIME_MS,
   FIRST_ADMIN_LINK_PURPOSE,
   firstAdminLinkUrl,
@@ -75,12 +74,22 @@ describe("firstAdminLinkUrl", () => {
     expect(url.searchParams.get("token")).toBe("a+b/c=");
   });
 
-  it("uses the address next dev serves on when the project names none", () => {
+  it("guesses no address when the project names none, giving the path to open on the site", () => {
+    // No address is guessed: with none configured, the link is the path to
+    // open on the site's address, never one on a port it may not serve.
     expect(firstAdminLinkUrl("tok", {})).toBe(
-      `${DEFAULT_SITE_URL}/admin/reset-password?for=first-admin&token=tok`
+      "/admin/reset-password?for=first-admin&token=tok"
     );
-    expect(firstAdminLinkUrl("tok", { NEXT_PUBLIC_APP_URL: "  " })).toContain(
-      DEFAULT_SITE_URL
+    expect(
+      firstAdminLinkUrl("tok", { NEXT_PUBLIC_APP_URL: "  " })
+    ).not.toContain("localhost");
+    // Vercel's production address, as every other link without a request uses.
+    expect(
+      firstAdminLinkUrl("tok", {
+        VERCEL_PROJECT_PRODUCTION_URL: "cms.example.app",
+      })
+    ).toBe(
+      "https://cms.example.app/admin/reset-password?for=first-admin&token=tok"
     );
   });
 });

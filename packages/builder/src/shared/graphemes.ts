@@ -5,13 +5,13 @@
  *
  * @module graphemes
  */
+import { charactersOf } from "@nextlyhq/blocks-engine";
 
 /**
- * A text's graphemes, as the platform segments them; by code point where it
- * has no segmenter, which at least never splits a character in two.
+ * A text's graphemes: the engine's one count of characters as people see
+ * them, so a name the builder shortens and a limit the server holds read
+ * the same characters.
  */
 export function graphemesOf(text: string): string[] {
-  if (typeof Intl.Segmenter !== "function") return Array.from(text);
-  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  return Array.from(segments.segment(text), part => part.segment);
+  return charactersOf(text);
 }

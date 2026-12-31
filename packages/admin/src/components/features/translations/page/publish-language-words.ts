@@ -169,6 +169,8 @@ function blockerMessage(
       return `${language}'s saved changes edit ${fields}, which you may not publish.`;
     case "pending-change-invalid":
       return `${language}'s saved changes to ${fields} don't pass validation.`;
+    case "restored-text-not-placed":
+      return `An earlier restore of ${fields} can't be published as it is. Restore the version again, or type the text in and save, then publish.`;
     case "shared-edits-unmergeable":
     case "shared-edits-unordered":
       return `Saved changes in different languages edit ${fields} differently, and can't be put together.`;

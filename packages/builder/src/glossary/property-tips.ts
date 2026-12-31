@@ -97,6 +97,7 @@ export const PROPERTY_TIPS: Readonly<Record<string, string>> = {
   filter: "Effects such as blur or brightness.",
   mixBlendMode: "How the block's colors mix with what's behind it.",
   transform: "Move, scale or turn the block without moving what's around it.",
+  cursor: "The pointer's shape over the block, such as a hand or a cross.",
   transition: "How smoothly a change animates.",
   appear: "An animation as the block comes into view or the page loads.",
 
@@ -124,9 +125,11 @@ export const PROPERTY_TIPS: Readonly<Record<string, string>> = {
     "The color behind the link to the page a visitor is on.",
   menuCurrentWeight: "How bold the link to the page a visitor is on looks.",
   menuAreaColor:
-    "The color of the link to the part of the site a visitor is in.",
+    "The color of the link to the section of the site a visitor is in, such as Blog while they read a post.",
   menuAreaBackground:
-    "The color behind the link to the part of the site a visitor is in.",
+    "The color behind the link to the section of the site a visitor is in, such as Blog while they read a post.",
+  menuAreaWeight:
+    "How bold the link to the section of the site a visitor is in looks, such as Blog while they read a post.",
   menuDropdownBackground: "The color behind a dropdown.",
   menuDropdownCorners: "The rounding of a dropdown's corners.",
   menuDropdownShadow: "The shadow under a dropdown.",

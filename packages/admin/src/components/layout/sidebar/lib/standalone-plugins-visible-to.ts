@@ -1,25 +1,29 @@
-import type { AdminCapabilities } from "@admin/types/permissions";
-
 /**
  * The standalone plugins the reader may see in the rail.
  *
- * A plugin naming collections is shown where the reader may read one of them,
- * as the server's answer about those collections decides: the same answer
- * their navigation and routes follow, so the rail never offers a section whose
- * every collection is refused, or hides one the answer allows. A plugin naming
- * none is a settings surface, shown with the settings.
+ * A plugin's own entry is shown exactly when it opens something for the
+ * reader (`standalonePluginDestination`): its main page where the page's own
+ * permission lets them in, a collection its panel lists that the server's
+ * answer lets them read, or an item of its own panel whose link opens for
+ * them. That is the same answer the entry's address and its panel are drawn
+ * from, so the rail never offers an entry that opens an empty panel, and
+ * never hides one that would open a page the reader may use. The place grants
+ * nothing: each page still refuses whoever its own permission refuses.
  *
  * @module components/layout/sidebar/lib/standalone-plugins-visible-to
  */
-export function standalonePluginsVisibleTo<
-  P extends { collections?: readonly string[] },
->(
+import type { PluginMetadata } from "@admin/types/branding";
+
+import {
+  type StandaloneLandingReader,
+  standalonePluginDestination,
+} from "./standalone-plugin-landing";
+
+export function standalonePluginsVisibleTo<P extends PluginMetadata>(
   plugins: readonly P[],
-  capabilities: Pick<AdminCapabilities, "collections" | "canViewSettings">
+  reader: StandaloneLandingReader
 ): P[] {
-  return plugins.filter(plugin => {
-    const named = plugin.collections ?? [];
-    if (named.length === 0) return capabilities.canViewSettings;
-    return named.some(slug => capabilities.collections[slug]?.canRead === true);
-  });
+  return plugins.filter(
+    plugin => standalonePluginDestination(plugin, reader) !== undefined
+  );
 }

@@ -4,6 +4,7 @@ import type {
   NoRailSection,
 } from "@admin/constants/nav-sections";
 
+import type { PluginMenuItemMeta } from "./branding";
 import type { ApiCollection } from "./entities";
 
 /**
@@ -14,7 +15,11 @@ import type { ApiCollection } from "./entities";
  */
 export interface StandalonePluginSummary {
   name: string;
+  /** The plugin's own place: only one placed in the main menu claims its collections. */
+  placement?: string;
   collections?: string[];
+  /** The plugin's menu items: its entry holds a collection one of them links to. */
+  menu?: readonly PluginMenuItemMeta[];
 }
 
 /**

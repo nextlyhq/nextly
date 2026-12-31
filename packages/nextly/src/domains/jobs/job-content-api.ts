@@ -51,8 +51,10 @@ import type {
   FindSingleArgs,
   FoundSingle,
   FindSinglesArgs,
+  CollectionReadRow,
   ListResult,
   MutationResult,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   SingleListResult,
@@ -72,9 +74,9 @@ import type { UserContext } from "../collections/services/collection-types";
  *
  * - `overrideAccess` turns enforcement off outright.
  * - `user` is the identity itself.
- * - `actor` is an `AuthenticatedScope`, and `apiKeyScopeAllows` reads its
- *   `permissions` array as AUTHORITATIVE rather than consulting the bound
- *   user's grants — so a handler could hand itself `["delete-posts"]`.
+ * - `actor` is an `AuthenticatedScope`, whose permission rows decide rather
+ *   than the bound user's grants — so a handler could hand itself `delete` on
+ *   `posts`.
  * - `trusted` widens which collections a populated relationship may reach.
  * - `enforceFieldAccess` / `fieldAccessUser` decide whether field rules run at
  *   all, and whose identity they run against.
@@ -234,12 +236,19 @@ type JobArgs<TArgs> = Omit<TArgs, JobOwnedAccessOption>;
  * only the method list is restated here — and that list already exists below.
  */
 export interface JobContentApi {
-  find: <TSlug extends CollectionSlug>(
-    args: JobArgs<FindArgs<TSlug>>
-  ) => Promise<ListResult<RowFromCollectionSlug<TSlug>>>;
-  findByID: <TSlug extends CollectionSlug>(
-    args: JobArgs<FindByIDArgs<TSlug>>
-  ) => Promise<RowFromCollectionSlug<TSlug> | null>;
+  find: <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+  >(
+    args: JobArgs<FindArgs<TSlug>> & { status?: TStatus }
+  ) => Promise<ListResult<CollectionReadRow<TSlug, TStatus>>>;
+  findByID: <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+    TDraft extends boolean | undefined = undefined,
+  >(
+    args: JobArgs<FindByIDArgs<TSlug>> & { status?: TStatus; draft?: TDraft }
+  ) => Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null>;
   create: <TSlug extends CollectionSlug>(
     args: JobArgs<CreateArgs<TSlug>>
   ) => Promise<MutationResult<RowFromCollectionSlug<TSlug>>>;

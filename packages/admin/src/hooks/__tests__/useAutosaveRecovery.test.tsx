@@ -841,8 +841,47 @@ describe("after a save", () => {
         );
       });
 
-      it("answers changed, writing nothing, when the point is gone", async () => {
+      it("answers gone, writing nothing, when the point is gone", async () => {
         getSpy.mockResolvedValueOnce(CURRENT).mockResolvedValueOnce(null);
+        const { result } = renderRecovery(SCOPE);
+        await waitFor(() =>
+          expect(result.current.recovery.offer).not.toBeNull()
+        );
+
+        let outcome: string | undefined;
+        await act(async () => {
+          outcome = await result.current.recovery.restoreChecked();
+        });
+
+        expect(outcome).toBe("gone");
+        expect(result.current.form.getValues()).toEqual(STORED);
+      });
+
+      it("answers gone when the point read again holds nothing to offer", async () => {
+        // Discarded in another tab: the point is emptied, not deleted.
+        getSpy
+          .mockResolvedValueOnce(CURRENT)
+          .mockResolvedValueOnce({ ...CURRENT, snapshot: {} });
+        const { result } = renderRecovery(SCOPE);
+        await waitFor(() =>
+          expect(result.current.recovery.offer).not.toBeNull()
+        );
+
+        let outcome: string | undefined;
+        await act(async () => {
+          outcome = await result.current.recovery.restoreChecked();
+        });
+
+        expect(outcome).toBe("gone");
+        await waitFor(() => expect(result.current.recovery.offer).toBeNull());
+      });
+
+      it("answers changed, the offer still standing, when the point was rewritten with newer work", async () => {
+        getSpy.mockResolvedValueOnce(CURRENT).mockResolvedValueOnce({
+          ...CURRENT,
+          snapshot: { title: "newer" },
+          updatedAt: "2026-08-17T10:05:00.000Z",
+        });
         const { result } = renderRecovery(SCOPE);
         await waitFor(() =>
           expect(result.current.recovery.offer).not.toBeNull()
@@ -855,6 +894,11 @@ describe("after a save", () => {
 
         expect(outcome).toBe("changed");
         expect(result.current.form.getValues()).toEqual(STORED);
+        await waitFor(() =>
+          expect(result.current.recovery.offer?.snapshot).toEqual({
+            title: "newer",
+          })
+        );
       });
 
       it("answers unchecked, writing nothing and keeping the offer, when the read fails", async () => {

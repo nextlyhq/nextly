@@ -120,9 +120,9 @@ void ctx.fetch;
 // which another plugin's provider could be reached.
 void ctx.services;
 
-// The content a task reads: three reads, made as the person, and no write.
+// The content a task reads: four reads, made as the person, and no write.
 expectTypeOf<keyof AITaskContentReader>().toEqualTypeOf<
-  "listEntries" | "findEntryById" | "count"
+  "listEntries" | "findEntryById" | "count" | "findSingle"
 >();
 expectTypeOf<AITaskPerson>().toHaveProperty("id");
 
@@ -151,6 +151,9 @@ expectTypeOf<
 >().toEqualTypeOf<2>();
 expectTypeOf<
   Parameters<AITaskContentReader["count"]>["length"]
+>().toEqualTypeOf<1 | 2>();
+expectTypeOf<
+  Parameters<AITaskContentReader["findSingle"]>["length"]
 >().toEqualTypeOf<1 | 2>();
 type ReadAsSystem = [string, {}, { as: "system" }];
 expectTypeOf<ReadAsSystem>().toExtend<

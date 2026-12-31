@@ -14,8 +14,9 @@
  */
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import type { FieldConfig } from "nextly/config";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
 
 import { adoptStoredValues } from "@admin/components/features/entries/EntryForm/adopt-stored";
@@ -29,9 +30,10 @@ import { sameFieldValue } from "@admin/components/features/versions/same-form-va
 import { useFormRestore } from "@admin/components/features/versions/useEditorRestoreSurface";
 import { toast } from "@admin/components/ui";
 import { drawnFieldPath } from "@admin/hooks/queries/drawn-field-path";
+import { reviewKeys } from "@admin/hooks/queries/useReviewState";
 import { useUpdateSingleDocument } from "@admin/hooks/queries/useSingles";
 import { useUpdateEntry } from "@admin/hooks/queries/useUpdateEntry";
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { failureWords } from "@admin/lib/api/no-answer";
 import { staleVersionOf } from "@admin/lib/document-version";
 import {
   parseServerErrors,
@@ -49,6 +51,7 @@ import {
 import type { TranslatedDocument } from "@admin/lib/navigation/translation-address";
 import { addressableFieldsWithin } from "@admin/lib/plugins/document-view-registry";
 import type { UpdateEntryPayload } from "@admin/services/entryApi";
+import type { ReleaseDocumentRef } from "@admin/types/releases";
 
 import {
   formValues,
@@ -140,6 +143,17 @@ function useSendTranslation(
   };
 }
 
+/** The document, as its review is kept for; a Single is named by its slug. */
+export function reviewedDocument(
+  document: TranslatedDocument
+): ReleaseDocumentRef {
+  return {
+    scopeKind: document.kind,
+    scopeSlug: document.slug,
+    entryId: document.kind === "collection" ? document.id : "",
+  };
+}
+
 /** Types whose saved row may leave out a link the reader cannot open. */
 const LINK_TYPES: ReadonlySet<string> = new Set(["relationship", "upload"]);
 
@@ -224,6 +238,22 @@ export function useTranslationForm({
     () => formValues(named, nested, written),
     [named, nested, written]
   );
+  const queryClient = useQueryClient();
+  // A save moves the language's review: its revision always, and its stage
+  // where approved content goes back to review. So a save is not done until
+  // the review state is read again — a step taken the moment the save ends is
+  // then sent with the state the save left, never with the one before it.
+  const [rereading, setRereading] = useState(false);
+  const rereadReview = async () => {
+    setRereading(true);
+    try {
+      await queryClient.invalidateQueries({
+        queryKey: reviewKeys.document(reviewedDocument(document)),
+      });
+    } finally {
+      setRereading(false);
+    }
+  };
   // A language other than the default may leave any field empty: its readers
   // are shown another language's. What a field does hold is still checked.
   // `field` marked not-required, at both the flat (`field.required`) and
@@ -254,7 +284,7 @@ export function useTranslationForm({
   });
   const { isDirty, isSubmitting } = form.formState;
   const restore = useFormRestore(form);
-  const version = useVersionConflict();
+  const version = useVersionConflict(() => form.getValues());
   const { send, isPending } = useSendTranslation(document, target.code);
 
   // A newer read replaces a form nobody has written in. One being written in
@@ -303,7 +333,7 @@ export function useTranslationForm({
     if (placed.handled) return;
     toast.error(
       placed.toastMessage ??
-        apiErrorMessage(error, `${target.label} couldn't be saved.`)
+        failureWords(error, `${target.label} couldn't be saved.`)
     );
   };
 
@@ -369,6 +399,7 @@ export function useTranslationForm({
         write.answered(item);
         write.released();
         toastMutationResult(`${target.label} saved`, warnings);
+        await rereadReview();
         return { item, stored: afterSave(rows, shown, item) };
       },
       onFailure: fail,
@@ -440,15 +471,14 @@ export function useTranslationForm({
       write.released();
       restore.saved();
       toastMutationResult(`${target.label} saved`, warnings);
+      await rereadReview();
       adoptStoredValues(
         form,
         { ...afterSave(rows, sent, item), ...containers },
         sent
       );
     } catch (error) {
-      version.failed(
-        apiErrorMessage(error, `${target.label} couldn't be saved.`)
-      );
+      version.failed(failureWords(error, `${target.label} couldn't be saved.`));
       throw error;
     }
   };
@@ -457,7 +487,7 @@ export function useTranslationForm({
     form,
     fields: named,
     isDirty,
-    isSaving: isSubmitting || isPending,
+    isSaving: isSubmitting || isPending || rereading,
     save,
     startedFrom: version.startedFrom,
     restore,

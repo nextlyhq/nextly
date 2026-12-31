@@ -8,6 +8,7 @@
  * @module cli/errors/areas/database
  */
 
+import { isDatabaseBusy } from "../../../database/errors";
 import { NextlyError } from "../../../errors/nextly-error";
 import type {
   DatabaseEnvValidation,
@@ -51,6 +52,14 @@ export const DATABASE_CODES = defineCodes({
   DATABASE_UNREACHABLE: {
     cause:
       "The command could not connect to the database `DATABASE_URL` names.",
+  },
+  DATABASE_FILE_BUSY: {
+    cause:
+      "The SQLite file `DATABASE_URL` names was held by another connection for as long as the command waited to open it.",
+  },
+  DATABASE_LOGIN_REFUSED_UNENCRYPTED: {
+    cause:
+      "The MySQL server refused the login over an unencrypted connection: a wrong user name or password, or a first login the server has not cached yet, which needs TLS or `allowPublicKeyRetrieval=true`.",
   },
 });
 
@@ -132,7 +141,7 @@ export function databaseEnvError(validation: DatabaseEnvValidation): CliError {
     default:
       return new CliError("DATABASE_URL_MISSING", {
         what: "`DATABASE_URL` is not set, so there is no database to use.",
-        why: "The command reads the database from `DATABASE_URL`, in the environment or the project's `.env` file.",
+        why: "The command reads the database from `DATABASE_URL` (on PostgreSQL, `POSTGRES_URL` where that is unset), in the environment or the project's `.env` file.",
         next: "Set `DATABASE_URL` in `.env`, for example `DATABASE_URL=postgres://user:password@localhost:5432/app`.",
       });
   }
@@ -155,6 +164,24 @@ function databaseUnreachable(
       what: `The command could not connect to the ${DIALECT_NAMES[dialect]} database.`,
       why: deepestMessage(error) ?? "The driver gave no reason.",
       next: "Check that the database is running and that `DATABASE_URL` names its host, port, database, user and password.",
+    },
+    error instanceof Error ? error : undefined
+  );
+}
+
+/**
+ * The error for a SQLite file another connection held for as long as the open waited for it: an
+ * exclusive lock, such as a write being committed, keeps every other connection from reading the
+ * file at all. The database answered, so nothing about where `DATABASE_URL` points needs checking.
+ */
+function databaseBusy(error: unknown): CliError {
+  return new CliError(
+    "DATABASE_FILE_BUSY",
+    {
+      what: "The SQLite database is busy: another connection holds the file, so the command could not open it.",
+      why:
+        deepestMessage(error) ?? "SQLite answered that the database is locked.",
+      next: "Let the other process using the file finish (a running app's write, or another `nextly` command), then run this command again.",
     },
     error instanceof Error ? error : undefined
   );
@@ -199,7 +226,8 @@ function unsupportedVersion(
  * Every command opens its database through `createCliAdapter`, so this one place tells apart the
  * what fails there: an error that already has its code (a PostgreSQL schema Nextly cannot use)
  * keeps it; a server older than Nextly supports; the adapter's package not being installed,
- * which the factory reports as "Failed to load database adapter"; and the connection itself.
+ * which the factory reports as "Failed to load database adapter"; a SQLite file another
+ * connection holds; and the connection itself.
  */
 export function connectionFailure(
   dialect: SupportedDialect,
@@ -233,5 +261,59 @@ export function connectionFailure(
       error
     );
   }
+  // Busy is read as the rest of Nextly reads it (`isDatabaseBusy`), and only for SQLite: the one
+  // dialect whose connect can meet another connection's lock on the database itself.
+  if (dialect === "sqlite" && isDatabaseBusy(error)) {
+    return databaseBusy(error);
+  }
+  // The server answered, so "unreachable" would send the reader to check that it is running. Read
+  // only for MySQL, the one driver that gives this code.
+  if (dialect === "mysql" && hasDriverCode(error, PUBLIC_KEY_NEEDED)) {
+    return loginRefusedUnencrypted(error);
+  }
   return databaseUnreachable(dialect, error);
+}
+
+/**
+ * mysql2's code for a login it will not finish over a plain connection: the server asked for a
+ * password it has not cached, which the driver sends only over TLS or with the server's public
+ * key. A wrong password is never cached, so over a plain connection it gets the same answer.
+ */
+const PUBLIC_KEY_NEEDED = "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED";
+
+/** How far a cause chain is followed for a driver's code, as `deepestMessage` follows messages. */
+const MAX_CAUSE_DEPTH = 5;
+
+/**
+ * Whether `error`, or an error it was caused by, carries the driver code `code`. An adapter wraps
+ * the driver's error, so the code is read along the cause chain, by shape.
+ */
+function hasDriverCode(error: unknown, code: string): boolean {
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < MAX_CAUSE_DEPTH && typeof current === "object" && current !== null;
+    depth += 1
+  ) {
+    if ((current as { code?: unknown }).code === code) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
+ * The error for a MySQL login refused over an unencrypted connection. It names both ways through
+ * (TLS, or `allowPublicKeyRetrieval=true` on a trusted network) and the wrong-password case, since
+ * the driver can't tell them apart, and never repeats the URL, which carries the password.
+ */
+function loginRefusedUnencrypted(error: unknown): CliError {
+  return new CliError(
+    "DATABASE_LOGIN_REFUSED_UNENCRYPTED",
+    {
+      what: "The MySQL server refused the login over an unencrypted connection.",
+      why: "Either the user name or password in `DATABASE_URL` is wrong, or this is the first login since the server started: MySQL 8's default `caching_sha2_password` login needs TLS, or the server's public key, until the server has cached it.",
+      next: "Check the user name and password. If they are right, connect with TLS (the `ssl` option), or, on a network you trust, add `allowPublicKeyRetrieval=true` to `DATABASE_URL`.",
+    },
+    error instanceof Error ? error : undefined
+  );
 }

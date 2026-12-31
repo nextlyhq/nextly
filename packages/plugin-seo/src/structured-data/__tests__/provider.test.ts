@@ -24,6 +24,7 @@ import {
   withStructuredData,
 } from "../provider";
 import { rulesFromOptions } from "../rules";
+import { siteView } from "../../__tests__/site-view";
 
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
@@ -60,6 +61,7 @@ const ctx = {
   },
   // The plugin's own Singles, none renamed by the host.
   self: { singles: {}, collections: {} },
+  site: siteView(),
 } as unknown as PluginContext;
 
 const input: PageMetadataInput = {
@@ -88,6 +90,24 @@ const head: PageMetadataResolver = {
 };
 
 describe("withStructuredData", () => {
+  it("asks for the entries the provider it wraps names, and hands them to it", async () => {
+    const wanted = [{ field: "writer", collection: "people", ids: ["sara"] }];
+    const wrapped = withStructuredData(ctx, {
+      related: async () => wanted,
+      resolve: async ({ related }) => ({
+        title: String(related?.writer?.people?.sara?.name),
+      }),
+    } as PageMetadataResolver);
+    expect(await wrapped.related?.(input)).toEqual(wanted);
+    const related = { writer: { people: { sara: { name: "Sara" } } } };
+    expect(await wrapped.resolve({ ...input, related })).toMatchObject({
+      title: "Sara",
+    });
+    // One that names none has no such method, so core reads nothing for it.
+    const plain = withStructuredData(ctx, { resolve: async () => ({}) });
+    expect(plain).not.toHaveProperty("related");
+  });
+
   it("adds the page's structured data to the answer its head is built from", async () => {
     const resolver = withStructuredData(
       ctx,

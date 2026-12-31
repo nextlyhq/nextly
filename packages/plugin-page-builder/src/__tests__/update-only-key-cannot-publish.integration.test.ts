@@ -34,6 +34,8 @@ import {
 } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** The Direct API calls this suite makes staff and content with. */
 interface Direct {
   users: {
@@ -85,6 +87,7 @@ const AUTHORING = [...HOSTS, PATTERNS_SLUG].flatMap(slug => [
   `create-${slug}`,
   `read-${slug}`,
   `update-${slug}`,
+  ...PAGE_EDITOR_PERMISSIONS,
 ]);
 
 /** The publish grants the author's key lacks and the publisher's holds. */
@@ -174,6 +177,8 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
         plugins: [pageBuilder()],
+        // Seeded as a start seeds, so the plugin's own permissions exist.
+        seedPublic: true,
       });
       direct = t.nextly as unknown as Direct;
 

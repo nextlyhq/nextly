@@ -11,13 +11,24 @@
  */
 
 import { isLinkableUrl } from "@nextlyhq/blocks-engine";
-import { List, ListOrdered, Quote } from "lucide-react";
+import {
+  Baseline,
+  Highlighter,
+  List,
+  ListOrdered,
+  Quote,
+  RemoveFormatting,
+} from "lucide-react";
 import type * as React from "react";
+
+import { WORD_COLOUR_WORDS } from "../glossary/words";
 
 import type {
   FormatBlockAction,
   FormatSelection,
   FormatSession,
+  FormatStyleProperty,
+  WordColourAction,
 } from "./format-bar-state";
 
 /** The words the bar and its notice say, in one place. */
@@ -28,6 +39,7 @@ export const FORMAT_BAR_WORDS = {
   italic: "I",
   italicName: "Italic",
   link: "Link",
+  clear: "Clear formatting",
   h2: "H2",
   h2Name: "Heading 2",
   h3: "H3",
@@ -42,11 +54,20 @@ export const FORMAT_BAR_WORDS = {
   apply: "Apply",
   removeLink: "Remove link",
   badAddress: "This address can't be used for a link.",
-  dropped:
-    "Text keeps words, bold, italic and links. Use Rich text for headings and lists",
   toRichText: "Turn into Rich text",
   dismiss: "Dismiss",
 } as const;
+
+/**
+ * What a change that lost formatting says a one-paragraph passage keeps. A
+ * paste keeps a colour that is not the site's only while the site allows them
+ * (`custom`), and then only one picked here: a document's own never stays.
+ */
+export function droppedNote(custom: boolean): string {
+  return custom
+    ? "Text keeps words, bold, italic, links and colors picked in the editor; use Rich text for headings and lists"
+    : "Text keeps words, bold, italic, links and site colors; use Rich text for headings and lists";
+}
 
 /**
  * Link the selected words to `address`, answering whether it was taken: an
@@ -93,6 +114,55 @@ export const BLOCK_BUTTON_FACES: Record<
     name: FORMAT_BAR_WORDS.quote,
   },
 };
+
+/**
+ * What Clear formatting shows: the mark editors draw it with (a T struck
+ * through), named in words, as the list and quote buttons are.
+ */
+export const CLEAR_BUTTON_FACE: React.ReactNode = (
+  <RemoveFormatting aria-hidden="true" size={14} />
+);
+
+/**
+ * What each colour button shows, is named, and sets on the words, with the
+ * words for the way back to none. Shared with the full editor, as
+ * {@link BLOCK_BUTTON_FACES} is.
+ */
+export const WORD_COLOUR_BUTTONS: Record<
+  WordColourAction,
+  {
+    readonly face: React.ReactNode;
+    readonly name: string;
+    readonly none: string;
+    readonly property: FormatStyleProperty;
+  }
+> = {
+  colour: {
+    face: <Baseline aria-hidden="true" size={14} />,
+    name: WORD_COLOUR_WORDS.textColour,
+    none: WORD_COLOUR_WORDS.ownColour,
+    property: "color",
+  },
+  highlight: {
+    face: <Highlighter aria-hidden="true" size={14} />,
+    name: WORD_COLOUR_WORDS.highlight,
+    none: WORD_COLOUR_WORDS.noHighlight,
+    property: "background-color",
+  },
+};
+
+/**
+ * Whether any of the selected words has the colour `action` sets, so its
+ * button is on: words holding two different ones do, as much as words all
+ * holding one.
+ */
+export function wordColourIsOn(
+  selection: FormatSelection | null | undefined,
+  action: WordColourAction
+): boolean {
+  const held = selection?.styles?.[WORD_COLOUR_BUTTONS[action].property];
+  return held !== undefined && held !== null;
+}
 
 /** Whether the caret's block is the one `action` makes, so its button is on. */
 export function blockIsOn(

@@ -29,6 +29,21 @@ async function bodyOf(request: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Reads a request's body and keeps the request with what it was sent. */
+async function received(
+  request: IncomingMessage,
+  requests: StubRequest[]
+): Promise<StubRequest["body"]> {
+  const text = await bodyOf(request);
+  const body = JSON.parse(text || "{}") as StubRequest["body"];
+  requests.push({
+    path: request.url ?? "",
+    authorization: request.headers.authorization,
+    body,
+  });
+  return body;
+}
+
 /** Starts `server` listening on `host`, at `port` (0 for any free one). */
 function listening(server: Server, host: string, port: number): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -61,13 +76,7 @@ export async function startStubModelServer(
     request: IncomingMessage,
     response: ServerResponse
   ) => {
-    void bodyOf(request).then(text => {
-      const body = JSON.parse(text || "{}") as StubRequest["body"];
-      requests.push({
-        path: request.url ?? "",
-        authorization: request.headers.authorization,
-        body,
-      });
+    void received(request, requests).then(body => {
       response.setHeader("content-type", "application/json");
       response.end(
         JSON.stringify({
@@ -87,26 +96,62 @@ export async function startStubModelServer(
       );
     });
   };
-  // Configured as `localhost`, the one name core's plugin transport sends plain
-  // http to, and only in development or a test. The name can resolve to either
-  // loopback address, and the transport tries no second address for a POST, so
-  // the stub answers on both: IPv4 at a free port, then IPv6 at the same one
-  // where this machine has it.
-  const servers = [createServer(answerRequest)];
+  return { requests, ...(await onLoopback(answerRequest)) };
+}
+
+/**
+ * Serves `handler` at `http://localhost:<port>/v1`. Configured as
+ * `localhost`, the one name core's plugin transport sends plain http to, and
+ * only in development or a test. The name can resolve to either loopback
+ * address, and the transport tries no second address for a POST, so the
+ * server answers on both: IPv4 at a free port, then IPv6 at the same one
+ * where this machine has it.
+ */
+async function onLoopback(
+  handler: (request: IncomingMessage, response: ServerResponse) => void
+): Promise<{ baseURL: string; close(): Promise<void> }> {
+  const servers = [createServer(handler)];
   await listening(servers[0], "127.0.0.1", 0);
   const { port } = servers[0].address() as AddressInfo;
-  const v6 = createServer(answerRequest);
+  const v6 = createServer(handler);
   await listening(v6, "::1", port).then(
     () => servers.push(v6),
     () => undefined
   );
   return {
     baseURL: `http://localhost:${port}/v1`,
-    requests,
     close: async () => {
       await Promise.all(servers.map(closed));
     },
   };
+}
+
+/**
+ * Starts a model server that fails every request with `status`, its body
+ * quoting back the key it was sent, as a provider's "incorrect API key"
+ * answer does. Kept with what it was sent, so a test can show the key was
+ * echoed before it looks for the key anywhere else.
+ */
+export async function startFailingModelServer(
+  status: number
+): Promise<StubModelServer & { answers: string[] }> {
+  const requests: StubRequest[] = [];
+  const answers: string[] = [];
+  const served = await onLoopback((request, response) => {
+    void received(request, requests).then(() => {
+      const answer = JSON.stringify({
+        error: {
+          message: `Incorrect API key provided: ${request.headers.authorization ?? ""}`,
+          type: "invalid_request_error",
+        },
+      });
+      answers.push(answer);
+      response.statusCode = status;
+      response.setHeader("content-type", "application/json");
+      response.end(answer);
+    });
+  });
+  return { requests, answers, ...served };
 }
 
 /** What a network guard saw, and the way to take it down. */

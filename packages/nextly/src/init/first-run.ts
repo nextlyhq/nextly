@@ -30,6 +30,7 @@ import {
   type ExtensionSchema,
   getActiveExtensionSchema,
 } from "../domains/schema/extension/build-extension-schema";
+import type { CoreUpdate } from "../domains/schema/migrate/core-in-development";
 import { classifyForMode } from "../domains/schema/pipeline/classifier/modes";
 import {
   canEmitWithoutDrizzleKit,
@@ -46,6 +47,9 @@ import type {
 import { NextlyError } from "../errors";
 
 import { runBoundedDiagnostic } from "./bounded-diagnostic";
+import { warnOfCodingToolsDriftAtStart } from "./coding-tools-drift";
+import type * as coreWords from "./core-schema-drift";
+import type { DeclaredSingle } from "./underscored-single-columns";
 
 interface AdapterLike {
   dialect: "postgresql" | "mysql" | "sqlite";
@@ -114,6 +118,22 @@ export interface EnsureFirstRunSetupArgs {
    * migration history's (`new-database-naming`). Absent, the current names.
    */
   newSiteFieldGroupNaming?: "legacy" | "current";
+  /**
+   * The Singles the configuration declares, the app's and its plugins', passed
+   * rather than read: this module takes no configuration. The start's bounded
+   * check compares their tables for a column an earlier release named with a
+   * leading underscore (`underscored-single-columns`).
+   *
+   * Optional: a caller with no configuration in hand compares no Single.
+   */
+  declaredSingles?: readonly DeclaredSingle[] | undefined;
+  /**
+   * Whether to bring the core tables of a database set up earlier up to date:
+   * a development start that may change the schema (`bootApplyEnabled`). Never
+   * a command's registration, which `NODE_ENV` cannot tell from one: a command
+   * runs in development mode against a live database too.
+   */
+  updateCoreTables?: boolean;
 }
 
 export type EnsureFirstRunSetupResult =
@@ -244,7 +264,8 @@ const DRIFT_CHECK_TIMEOUT_MS = 2_000;
  * Never throws, and never delays boot by more than
  * {@link DRIFT_CHECK_TIMEOUT_MS}: a database that cannot be introspected
  * promptly is a problem for whatever queries it next, not a reason to refuse
- * to start. Upgrades are an explicit step, so this reports and does not repair.
+ * to start. This reports and does not repair: `bringCoreTablesUpToDate` does,
+ * before it and outside its bound.
  */
 export async function warnIfCoreSchemaIsBehind(
   adapter: AdapterLike,
@@ -600,20 +621,58 @@ async function warnOfRetiredAccessRules(
 }
 
 /**
+ * Warns when a declared Single's table holds a column an earlier release named
+ * with a leading underscore, which every read of the Single misses. Reads the
+ * columns of only the tables it compares, in one read, and nothing when no
+ * declared Single has a column to compare. Reporting only, in every
+ * environment: nothing here renames a column.
+ */
+async function warnOfUnderscoredSingleColumns(
+  adapter: AdapterLike,
+  logger: LoggerLike,
+  singles: readonly DeclaredSingle[]
+): Promise<void> {
+  if (singles.length === 0) return;
+  const [
+    { findUnderscoredSingleColumns, formatUnderscoredSingleColumnsWarning },
+    { liveColumnNames },
+  ] = await Promise.all([
+    import("./underscored-single-columns"),
+    import("../domains/schema/pipeline/diff/introspect-live"),
+  ]);
+  const found = await findUnderscoredSingleColumns(
+    singles,
+    adapter.dialect,
+    tables => liveColumnNames(adapter.getDrizzle(), adapter.dialect, tables)
+  );
+  if (found.length > 0) {
+    logger.warn(formatUnderscoredSingleColumnsWarning(found));
+  }
+}
+
+/**
  * The check itself; bounded by its caller.
  *
  * A production start compares nothing of the core schema with the database:
  * `nextly migrate` brings the core tables up to date and names what it finds.
  * It reads only the two registry tables, for the rules left in their retired
  * `access_rules` column, which nothing else names and which look enforced
- * while they are not, and the translations tables of translated entities, for
+ * while they are not; the declared Singles' tables, for a column an earlier
+ * release named with a leading underscore, which no read of the Single finds;
+ * and the translations tables of translated entities, for
  * a date column an earlier release made with a time zone, which reads shifted
  * on a server not in UTC until `nextly i18n:convert-zoned-dates` converts it. Every other report
  * here is a development start's.
+ *
+ * `declaredSingles` defaults to none, so a caller passing only the adapter and
+ * the logger (`warnIfCoreSchemaIsBehind`'s default) compares no Single.
  */
 async function runCoreSchemaChecks(
   adapter: AdapterLike,
-  logger: LoggerLike
+  logger: LoggerLike,
+  declaredSingles: readonly DeclaredSingle[] = [],
+  /** Whether this start compared the core tables already, and said what it found. */
+  coreCompared = false
 ): Promise<void> {
   if (process.env.NODE_ENV !== "development") {
     const [{ introspectLiveColumns }, { RETIRED_ACCESS_RULES_TABLES }] =
@@ -629,6 +688,9 @@ async function runCoreSchemaChecks(
         ...RETIRED_ACCESS_RULES_TABLES,
       ])
     );
+    // Single columns an earlier release named with a leading underscore: named, never renamed,
+    // since a production start changes no column.
+    await warnOfUnderscoredSingleColumns(adapter, logger, declaredSingles);
     // Translated date columns an earlier release made with a time zone: named, never converted,
     // since a production start changes no column's type; `nextly i18n:convert-zoned-dates` converts
     // them.
@@ -681,17 +743,21 @@ async function runCoreSchemaChecks(
   // Tables missing outright, and tables behind by columns: two failures with
   // one remedy, each named in its own warning, read off one snapshot.
   const missingTables = findMissingCoreTables(live, desired);
-  if (missingTables.length > 0) {
+  if (!coreCompared && missingTables.length > 0) {
     logger.warn(formatMissingCoreTablesWarning(missingTables));
   }
   const drift = findCoreSchemaDrift(live, desired);
-  if (drift.length > 0) {
+  if (!coreCompared && drift.length > 0) {
     logger.warn(formatCoreSchemaDriftWarning(drift));
   }
 
   // The mirror case, read off the SAME snapshot: the two registry tables are
   // core tables, so their columns are already in hand.
   await warnOfRetiredAccessRules(adapter, logger, live);
+
+  // The Singles' tables are not core tables, so their columns are read on their own; the
+  // development push would offer the rename, but only as an unexplained rename question.
+  await warnOfUnderscoredSingleColumns(adapter, logger, declaredSingles);
 
   // Asked of the database directly rather than read off the snapshot above:
   // these tables are no longer core, so `getCoreTableNames` does not name them
@@ -743,10 +809,108 @@ async function runCoreSchemaChecks(
   }
 }
 
+/**
+ * Bring the core tables of an existing database up to date, where this start
+ * may (`updateCoreTables`), and say in one line what was added or in one
+ * warning what could not be done. Answers whether it compared the tables, so
+ * the check after it does not report them again, or that another session kept
+ * the database from answering: that check would only ask the same again, and
+ * keep one of the pool's connections waiting after it has given up itself.
+ *
+ * Compared again under the schema lock: another start may have added it
+ * meanwhile. Not cut off as that check is. Never throws: the start serves.
+ */
+async function bringCoreTablesUpToDate(
+  args: EnsureFirstRunSetupArgs
+): Promise<"compared" | "not-compared" | "kept-waiting"> {
+  if (args.updateCoreTables !== true) return "not-compared";
+  const { logger } = args;
+  // The start's own adapter, as every caller that asks for this passes it.
+  const adapter = args.adapter as unknown as DrizzleAdapter;
+  const [step, words, { describeError }] = await Promise.all([
+    import("../domains/schema/migrate/core-in-development"),
+    import("./core-schema-drift"),
+    import("../errors/describe-error"),
+  ]);
+  const notUpdated = (missing: coreWords.MissingCore, reason: unknown) =>
+    logger.warn(
+      words.formatCoreTablesNotUpdated(
+        missing,
+        describeError(reason, { context: false })
+      )
+    );
+  const bounds = step.startBusyTableBounds();
+  let missing: coreWords.MissingCore;
+  try {
+    missing = await step.readMissingCore(adapter, bounds.totalMs);
+  } catch (error) {
+    // Not compared: the bounded check asks the same and reports its failure.
+    if (!NextlyError.isCode(error, "NEXTLY_TABLE_BUSY")) return "not-compared";
+    notUpdated({ tables: [], columns: [], changes: [] }, error);
+    return "kept-waiting";
+  }
+  if (words.coreElementNames(missing).length === 0) return "compared";
+
+  const update = await updateCoreTablesAndSay(args, words, missing, () =>
+    step.updateCoreTables({
+      adapter,
+      contributions: args.extensionSchema,
+      bounds,
+      logger: {
+        debug: message => logger.debug?.(message),
+        warn: message => logger.warn(message),
+      },
+    })
+  );
+  if (update === "left-alone") return "compared";
+  if (
+    update.failure !== undefined ||
+    words.coreElementNames(update.missing).length > 0
+  ) {
+    notUpdated(
+      update.missing,
+      update.failure ?? "the push made no change for it"
+    );
+  }
+  return NextlyError.isCode(update.failure, "NEXTLY_TABLE_BUSY")
+    ? "kept-waiting"
+    : "compared";
+}
+
+/**
+ * Run `update` under the schema lock and say what it added, or that the
+ * tables were left alone. Answers what is still missing and why: after a
+ * failure, all that was `missing` before.
+ */
+async function updateCoreTablesAndSay(
+  { holdSchemaLock, logger }: EnsureFirstRunSetupArgs,
+  words: typeof coreWords,
+  missing: coreWords.MissingCore,
+  update: () => Promise<CoreUpdate>
+): Promise<"left-alone" | Pick<CoreUpdate, "missing" | "failure">> {
+  try {
+    const done = await holdSchemaLock(update);
+    const added = words.coreElementNames(done.added);
+    if (added.length > 0) {
+      logger.info(
+        `[nextly] Brought Nextly's own tables up to date with this version. Added: ${added.join(", ")}.`
+      );
+    }
+    if (done.leftAlone === undefined) return done;
+    logger.warn(words.formatCoreTablesLeftAlone(done.leftAlone, done.missing));
+    return "left-alone";
+  } catch (failure) {
+    return { missing, failure };
+  }
+}
+
 export async function ensureFirstRunSetup(
   args: EnsureFirstRunSetupArgs
 ): Promise<EnsureFirstRunSetupResult> {
   const { adapter, logger } = args;
+  // A development start says when the coding tools' Nextly server is set to another version than
+  // the project has. Started, never waited for: it reads one small file and swallows every error.
+  void warnOfCodingToolsDriftAtStart(logger);
   const deps = await resolveDeps(args.deps);
 
   // Probe step. tableExists failure is rare but possible (transient
@@ -766,15 +930,31 @@ export async function ensureFirstRunSetup(
   }
 
   if (probeExists) {
-    // The database has been set up before, so nothing here creates tables.
-    // Core tables never gain columns after first run, though, so a database
-    // created by an earlier release can be missing columns this one expects.
-    // Report that rather than let a downstream query fail far from the cause.
+    // The database has been set up before, by a release that may have declared
+    // less than this one. A development start adds what is missing; any other
+    // reports it rather than let a downstream query fail far from the cause.
+    const core = await bringCoreTablesUpToDate(args);
+    if (core === "kept-waiting") {
+      return { ranSetup: false, reason: "already_initialized" };
+    }
     // The same pass also reports the mirror case — something the database
     // still has that the running code no longer reads. Rules left in the
     // retired `access_rules` column look exactly as they did while they were
-    // enforced, so this is the only place they are named.
-    await warnIfCoreSchemaIsBehind(adapter, logger);
+    // enforced, so this is the only place they are named. The declared Singles
+    // ride along, for the columns an earlier release named with a leading
+    // underscore, which the same bounded pass compares.
+    await warnIfCoreSchemaIsBehind(
+      adapter,
+      logger,
+      DRIFT_CHECK_TIMEOUT_MS,
+      (a, l) =>
+        runCoreSchemaChecks(
+          a,
+          l,
+          args.declaredSingles ?? [],
+          core === "compared"
+        )
+    );
     return { ranSetup: false, reason: "already_initialized" };
   }
 

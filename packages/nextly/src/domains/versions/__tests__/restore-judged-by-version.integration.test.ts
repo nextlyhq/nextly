@@ -42,16 +42,23 @@ const ANA = { id: "user-rj-ana", name: "Ana", email: "ana@rj.test" };
 
 type Doc = Record<string, unknown>;
 
-async function boot(dialect: TestDialect): Promise<TestNextly> {
+async function boot(
+  dialect: TestDialect,
+  { translated = false } = {}
+): Promise<TestNextly> {
   current = await createTestNextly({
     dialect,
+    ...(translated
+      ? { localization: { locales: ["en", "es"], defaultLocale: "en" } }
+      : {}),
     collections: [
       defineCollection({
         slug: POSTS,
+        localized: translated,
         // Kept with working drafts, which a restore writes.
         status: true,
         versions: true,
-        fields: [text({ name: "title" })],
+        fields: [text({ name: "title", localized: translated })],
       }),
     ],
     singles: [
@@ -285,6 +292,127 @@ describe.each(getConfiguredTestDialects())(
       expect(single.status, JSON.stringify(single.json)).toBe(200);
       expect((await banner(t)).notice).toBe("first");
       expect(single.json._rev).toBe((await banner(t))._rev);
+    });
+
+    it.each([false, true])(
+      "answers the version the pending change is then read at, on a published post (translated: %s)",
+      async translated => {
+        // An editor tells the copy it reads back from anyone else's newer one
+        // by this version, so the two must be spelled alike.
+        const t = await boot(dialect, { translated });
+        const key = await adminKey(t);
+        const id = await postWithHistory(t);
+        const write = async (data: Doc) => {
+          const result = await handlerOf(t).updateEntry(
+            { collectionName: POSTS, entryId: id, overrideAccess: true },
+            { ...data, _overwrite: true }
+          );
+          expect(result.success, JSON.stringify(result)).toBe(true);
+        };
+        const pending = async (): Promise<Doc> =>
+          (await t.nextly.findByID({
+            collection: POSTS as never,
+            id,
+            draft: true,
+            overrideAccess: true,
+          } as never)) as Doc;
+        await write({ status: "published" });
+        await write({ title: "pending" });
+        const before = await pending();
+        expect(before).toMatchObject({
+          title: "pending",
+          _isWorkingDraft: true,
+        });
+
+        const restored = await rest(
+          "POST",
+          ["collections", POSTS, "entries", id, "versions", "1", "restore"],
+          key,
+          { _rev: String(before._rev) }
+        );
+        expect(restored.status, JSON.stringify(restored.json)).toBe(200);
+
+        const after = await pending();
+        expect(after).toMatchObject({ title: "first", _isWorkingDraft: true });
+        expect(after._rev).not.toBe(before._rev);
+        expect(restored.json._rev).toBe(after._rev);
+      }
+    );
+
+    it("refuses a save from the restore's version once someone saved in the same second, though the two copies share a time", async () => {
+      // A document's own time is kept to the second on SQLite and MySQL, so a
+      // restore and the next person's save can share it. Only the version
+      // tells them apart: named by the restorer's next save, it is refused.
+      const t = await boot(dialect);
+      const key = await adminKey(t);
+      const first = await bannerWithHistory(t);
+      const id = await postWithHistory(t);
+      const post = {
+        restore: async () =>
+          rest(
+            "POST",
+            ["collections", POSTS, "entries", id, "versions", "1", "restore"],
+            key,
+            { _overwrite: true }
+          ),
+        read: async () =>
+          (await t.nextly.findByID({
+            collection: POSTS as never,
+            id,
+            draft: true,
+            overrideAccess: true,
+          } as never)) as Doc,
+        save: (data: Doc) =>
+          handlerOf(t).updateEntry(
+            { collectionName: POSTS, entryId: id, overrideAccess: true },
+            data
+          ),
+        field: "title",
+      };
+      const single = {
+        restore: async () =>
+          rest(
+            "POST",
+            ["singles", BANNER, "versions", String(first), "restore"],
+            key,
+            { _overwrite: true }
+          ),
+        read: () => banner(t),
+        save: (data: Doc) =>
+          singlesOf(t).update(BANNER, data, { overrideAccess: true }),
+        field: "notice",
+      };
+      for (const { restore, read, save, field } of [post, single]) {
+        const round = async () => {
+          const restored = await restore();
+          expect(restored.status, JSON.stringify(restored.json)).toBe(200);
+          const mine = await read();
+          await save({ [field]: "Ana's", _overwrite: true });
+          const anas = await read();
+          return { made: restored.json._rev, mine, anas };
+        };
+        const time = (doc: Doc) => new Date(String(doc.updatedAt)).getTime();
+        let last = await round();
+        // Until a restore and the save after it land in one second.
+        if (dialect !== "postgresql") {
+          for (let n = 0; n < 5 && time(last.mine) !== time(last.anas); n++) {
+            last = await round();
+          }
+          expect(time(last.anas)).toBe(time(last.mine));
+        }
+
+        expect(last.mine._rev).toBe(last.made);
+        expect(last.anas._rev).not.toBe(last.made);
+        const refused = (await save({
+          [field]: "Mine",
+          _rev: String(last.made),
+        }).catch((error: unknown) => error)) as Doc;
+        expect(refused.success).not.toBe(true);
+        expect(String(refused.message)).toContain(
+          "This document changed since the version you gave"
+        );
+        expect((await read())[field]).toBe("Ana's");
+      }
     });
 
     it("refuses a restore with no version, restoring nothing", async () => {

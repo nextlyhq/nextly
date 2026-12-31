@@ -46,6 +46,9 @@ import {
   securityRows,
 } from "./security-rows-fixture";
 
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
+
 /**
  * Another request: a scope made outside the edit's transaction, so what runs
  * in it has that request's async context and not the edit's.
@@ -650,7 +653,7 @@ describe.each(getConfiguredTestDialects())(
         name: "Taker",
       });
       const token = String(
-        new URL(String(invited.invite?.link)).searchParams.get("token")
+        new URL(String(invited.invite?.link), SITE).searchParams.get("token")
       );
       const { userInviteTokens } = getDialectTables();
       // Another request uses the invite just before the account's lock.

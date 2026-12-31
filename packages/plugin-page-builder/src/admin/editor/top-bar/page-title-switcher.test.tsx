@@ -119,6 +119,29 @@ describe("the title switcher", () => {
     ).toBeTruthy();
   });
 
+  it('calls a page with an empty title "Untitled", here and in Recent', async () => {
+    visit(page("a", "  "));
+    render(
+      <PageTitleSwitcher
+        title=""
+        current={page("b", "")}
+        userId="u1"
+        unsavedWork={false}
+        onAllPages={() => {}}
+      />
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Untitled: switch page" })
+    );
+    const items = screen.getAllByRole("menuitem").map(item => item.textContent);
+    expect(items).toEqual([
+      "+ New page…",
+      "Untitled",
+      "Untitled",
+      "All pages…",
+    ]);
+  });
+
   it("offers the pages edited before this one, newest first, and opens one", async () => {
     visit(page("a", "Home"), page("b", "Pricing"));
     render(
@@ -165,6 +188,28 @@ describe("the title switcher", () => {
     expect(screen.queryByRole("menuitem", { name: "Home" })).toBeNull();
   });
 
+  it("keeps each page's title in its own writing direction", async () => {
+    visit(page("a", "ہمارے بارے میں"));
+    render(
+      <PageTitleSwitcher
+        title="About us"
+        current={page("c", "About us")}
+        userId="u1"
+        unsavedWork={false}
+        onAllPages={() => {}}
+      />
+    );
+    const trigger = screen.getByRole("button", {
+      name: "About us: switch page",
+    });
+    expect(trigger.querySelector("[dir]")?.getAttribute("dir")).toBe("auto");
+    await userEvent.click(trigger);
+    for (const title of ["About us", "ہمارے بارے میں"]) {
+      const item = screen.getByRole("menuitem", { name: title });
+      expect(item.querySelector("[dir]")?.getAttribute("dir")).toBe("auto");
+    }
+  });
+
   it("opens the Pages panel from All pages…", async () => {
     const onAllPages = vi.fn();
     render(
@@ -181,6 +226,24 @@ describe("the title switcher", () => {
     );
     await userEvent.click(screen.getByRole("menuitem", { name: "All pages…" }));
     expect(onAllPages).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no All pages… where the editor draws no panels", async () => {
+    // A page the person may only look at: the control is the test above,
+    // where the same menu offers it.
+    render(
+      <PageTitleSwitcher
+        title="About us"
+        current={page("c", "About us")}
+        userId="u1"
+        unsavedWork={false}
+      />
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "About us: switch page" })
+    );
+    expect(screen.getAllByRole("menuitem").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("menuitem", { name: "All pages…" })).toBeNull();
   });
 
   it("marks the page on screen, and stays on it when chosen", async () => {

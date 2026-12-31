@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  EDITING_SHORTCUT_SCOPE,
   PortalProvider,
   ShortcutProvider,
   TooltipProvider,
@@ -10,7 +11,7 @@ import * as React from "react";
 
 import { CanvasFrameShortcuts } from "../canvas/canvas-frame-context";
 import { CanvasInputsHost } from "../canvas/canvas-inputs";
-import { FIT_ZOOM, type CanvasZoom } from "../canvas/canvas-zoom";
+import type { CanvasZoom } from "../canvas/canvas-zoom";
 import { HoveredBlockProvider } from "../canvas/hovered-block";
 import { InsertionPreviewProvider } from "../canvas/insertion-preview";
 import { CssNamesContext, type CssNames } from "../inspector/css-names-context";
@@ -21,13 +22,12 @@ import {
 } from "../inspector/panel-folds-context";
 import type { DesignTab } from "../panels/design/tokens-studio";
 import { OpenDesignTabContext } from "../panels/design/variable-choice";
+import { EditorAllowedEditsContext } from "../rights/editor-rights";
 import {
   browserStore,
-  BUILDER_CHROME_CLASS,
   BUILDER_TOKENS_CLASS,
   DEFAULT_PREFERENCES,
   fitsFullShell,
-  MIN_SHELL_WIDTH,
   SHELL_PREFERENCES_KEY,
   type PreferenceStore,
   type ShellPreferences,
@@ -40,12 +40,12 @@ import {
   NoticeSinkProvider,
   useNoticeQueue,
 } from "./builder-notices";
+import { NarrowNotice } from "./narrow-notice";
 import { ShellActiveContext, useShellIsActive } from "./shell-active";
 import { usePreferences } from "./shell-preferences";
 import type { BuilderShellProps } from "./shell-props";
 import { SettingsRequestContext } from "./shell-rail-dialogs";
 import { ShellRegions } from "./shell-regions";
-import { DEFAULT_EXIT_LABEL } from "./shell-top-bar";
 
 export type {
   BuilderShellProps,
@@ -232,7 +232,9 @@ export function BuilderShell({
    */
   const handledPanelRequest = React.useRef<number | undefined>(undefined);
   React.useEffect(() => {
-    if (openPanelRequest === undefined) return;
+    // A read-only document's shell draws no panel, and a request leaves the
+    // author's own side preferences as they were.
+    if (openPanelRequest === undefined || props.readOnly === true) return;
     /*
      * Nothing is applied until THIS store's read has landed, and that ordering
      * is the whole of this guard.
@@ -269,7 +271,7 @@ export function BuilderShell({
     if (handledPanelRequest.current === openPanelRequest.count) return;
     handledPanelRequest.current = openPanelRequest.count;
     update(current => withPanelOpened(current, openPanelRequest));
-  }, [openPanelRequest, update, loadedFromCurrentStore]);
+  }, [openPanelRequest, update, loadedFromCurrentStore, props.readOnly]);
 
   // The style guide opens Design on an item's tab the way a request does.
   const showDesignTab = React.useCallback(
@@ -285,6 +287,10 @@ export function BuilderShell({
    * once this store's own preferences have loaded, for the reasons the panel
    * request above waits: applied earlier it would write the defaults, or
    * another store's record, over the author's own.
+   *
+   * Only the device changes. The zoom is the author's view of the page and
+   * stays as they left it: fitting goes on fitting, now the new width, and a
+   * chosen scale stays that scale, as a design tool's zoom does.
    */
   const handledDeviceRequest = React.useRef<number | undefined>(undefined);
   React.useEffect(() => {
@@ -296,7 +302,7 @@ export function BuilderShell({
     update(current =>
       current.editingBreakpoint === breakpoint
         ? current
-        : { ...current, editingBreakpoint: breakpoint, zoom: FIT_ZOOM }
+        : { ...current, editingBreakpoint: breakpoint }
     );
   }, [editingBreakpointRequest, update, loadedFromCurrentStore]);
 
@@ -474,59 +480,12 @@ export function BuilderShell({
             />
           </div>
           {!shellFits ? (
-            <div
-              // No caller `className` here: the wrapper above owns the host's
-              // positioning now, and repeating it would apply a grid area or a
-              // border twice.
-              className={cn(
-                BUILDER_CHROME_CLASS,
-                "flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
-              )}
-            >
-              {/*
-               * Worded as WIDTH rather than as a screen, because the shell
-               * measures the space it was given. An editor embedded in a narrow
-               * column on a large display is the case that named the wrong
-               * cause: the author's screen is fine and widening it changes
-               * nothing.
-               */}
-              <p className="text-sm font-medium">
-                The page editor needs more width
-              </p>
-              {/*
-               * The escape sentence and the button below it are ONE UNIT with the
-               * handler: all three present, or all three absent.
-               *
-               * Keeping the copy while dropping the control would instruct the
-               * author to go somewhere and then offer nothing to get there — and
-               * keeping a button with no handler is worse, because it looks
-               * operable. A host that supplies no `onExit` has no destination to
-               * offer, and an embedded one needs none: the author is already
-               * inside the surrounding form and can scroll to the rest of it.
-               */}
-              {props.onExit ? (
-                <>
-                  <p className="text-[color:var(--nx-builder-text-muted)] max-w-sm text-sm">
-                    The editor needs at least {MIN_SHELL_WIDTH}px of width. In a
-                    narrower space you can still edit this page&apos;s content
-                    from the admin.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={props.onExit}
-                    className="border-[color:var(--nx-builder-border)] focus-visible:ring-ring rounded-md border px-3 py-1.5 text-sm font-medium focus-visible:ring-2 focus-visible:outline-none"
-                  >
-                    {/* The same words as the top bar's arrow, so the two
-                        ways out say the same place. */}
-                    {props.exitLabel ?? DEFAULT_EXIT_LABEL}
-                  </button>
-                </>
-              ) : (
-                <p className="text-[color:var(--nx-builder-text-muted)] max-w-sm text-sm">
-                  The editor needs at least {MIN_SHELL_WIDTH}px of width.
-                </p>
-              )}
-            </div>
+            <NarrowNotice
+              onExit={props.onExit}
+              exitLabel={props.exitLabel}
+              readOnly={props.readOnly === true}
+              narrowAlternative={props.narrowAlternative}
+            />
           ) : null}
 
           {/* The editor stays MOUNTED while the notice is up, rather than being
@@ -559,102 +518,111 @@ export function BuilderShell({
               only reach what renders INSIDE this wrapper. Slot content that reads this answers for
               itself; content that PORTALS is contained by `overlayHost` below instead. */}
             <ShellActiveContext.Provider value={shellFits}>
-              {/*
-               * Overlays portal to a host INSIDE the inert wrapper, so `hidden`
-               * and `inert` reach them.
-               *
-               * A portalled dropdown is not a descendant of the region that
-               * opened it, so neither attribute could ever reach it: an open
-               * `Select` stayed visible and clickable on top of the notice
-               * saying the editor was unavailable. Redirecting the portal is a
-               * boundary rather than a rule each control has to remember, which
-               * matters because the set of portalling components is open ended
-               * and the next one added would not know to check.
-               *
-               * WHERE it sits is the whole design, and two placements are wrong
-               * for different reasons. Inside a region clips it: the panel, the
-               * canvas and the inspector are each `overflow-auto`, so a dropdown
-               * opened near a panel edge would be cut off — a silent visual
-               * failure, worse than the interactive one being fixed. Inside the
-               * shell ROOT is also wrong, because that root is
-               * `overflow-hidden`. Here it is a sibling of the shell root:
-               * within the element carrying `hidden`/`inert`, and outside every
-               * box that clips.
-               *
-               * Taken out of flow so it can never affect the layout it sits
-               * beside. It stays a DOM descendant of the inert wrapper, which is
-               * what `inert` follows, and nothing here creates a containing
-               * block, so the fixed-position content each overlay renders is
-               * still positioned against the viewport.
-               *
-               * It is also the editor's token scope for what it holds: outside
-               * the chrome, `var(--nx-builder-panel)` and the other editor
-               * tokens resolve to nothing, and a popup painted with them (the
-               * Add picker) is see-through over the page beneath it.
-               */}
-              <div
-                ref={setOverlayHost}
-                data-slot="builder-overlay-host"
-                className="nx-builder-tokens absolute h-0 w-0"
-              />
-              {/*
-               * `null` until the host mounts, which `usePortalContainer` reads
-               * as "use the default". That is one commit of the old behaviour
-               * rather than a crash, and no overlay can be open that early.
-               */}
-              <PortalProvider container={overlayHost}>
-                {/* Wraps the regions rather than sitting beside them: the
+              {/* The kinds of change the person may make, for every control
+                the shell or its slots draw: one answer, the host's. */}
+              <EditorAllowedEditsContext.Provider value={props.allowedEdits}>
+                {/*
+                 * Overlays portal to a host INSIDE the inert wrapper, so `hidden`
+                 * and `inert` reach them.
+                 *
+                 * A portalled dropdown is not a descendant of the region that
+                 * opened it, so neither attribute could ever reach it: an open
+                 * `Select` stayed visible and clickable on top of the notice
+                 * saying the editor was unavailable. Redirecting the portal is a
+                 * boundary rather than a rule each control has to remember, which
+                 * matters because the set of portalling components is open ended
+                 * and the next one added would not know to check.
+                 *
+                 * WHERE it sits is the whole design, and two placements are wrong
+                 * for different reasons. Inside a region clips it: the panel, the
+                 * canvas and the inspector are each `overflow-auto`, so a dropdown
+                 * opened near a panel edge would be cut off — a silent visual
+                 * failure, worse than the interactive one being fixed. Inside the
+                 * shell ROOT is also wrong, because that root is
+                 * `overflow-hidden`. Here it is a sibling of the shell root:
+                 * within the element carrying `hidden`/`inert`, and outside every
+                 * box that clips.
+                 *
+                 * Taken out of flow so it can never affect the layout it sits
+                 * beside. It stays a DOM descendant of the inert wrapper, which is
+                 * what `inert` follows, and nothing here creates a containing
+                 * block, so the fixed-position content each overlay renders is
+                 * still positioned against the viewport.
+                 *
+                 * It is also the editor's token scope for what it holds: outside
+                 * the chrome, `var(--nx-builder-panel)` and the other editor
+                 * tokens resolve to nothing, and a popup painted with them (the
+                 * Add picker) is see-through over the page beneath it.
+                 */}
+                <div
+                  ref={setOverlayHost}
+                  data-slot="builder-overlay-host"
+                  className="nx-builder-tokens absolute h-0 w-0"
+                  // An editing surface, as the panels that open what it holds
+                  // are: a popup a click left focus on without reaching its
+                  // field (a colour picker's search) takes a word typed there
+                  // as text, not as the editor's single-letter keys.
+                  {...EDITING_SHORTCUT_SCOPE}
+                />
+                {/*
+                 * `null` until the host mounts, which `usePortalContainer` reads
+                 * as "use the default". That is one commit of the old behaviour
+                 * rather than a crash, and no overlay can be open that early.
+                 */}
+                <PortalProvider container={overlayHost}>
+                  {/* Wraps the regions rather than sitting beside them: the
                     inspector and the panels are `ReactNode` props, so they
                     become descendants of this provider by being RENDERED here,
                     wherever the host created them. */}
-                <NoticeSinkProvider raise={notices.raise}>
-                  <SettingsRequestContext.Provider
-                    value={props.openSettingsRequest}
-                  >
-                    <PanelFoldsContext.Provider value={panelFolds}>
-                      {/* "Manage in Design › Spacing" under a field's saved
+                  <NoticeSinkProvider raise={notices.raise}>
+                    <SettingsRequestContext.Provider
+                      value={props.openSettingsRequest}
+                    >
+                      <PanelFoldsContext.Provider value={panelFolds}>
+                        {/* "Manage in Design › Spacing" under a field's saved
                           values opens Design at that tab, shown if hidden. */}
-                      <OpenDesignTabContext.Provider
-                        value={
-                          // Only where the host draws Design: elsewhere the
-                          // list has no Manage row to send an author nowhere.
-                          props.availablePanels === undefined ||
-                          props.availablePanels.includes("design")
-                            ? showDesignTab
-                            : undefined
-                        }
-                      >
-                        <CssNamesContext.Provider value={cssNames}>
-                          <StyleGuideHost showTab={showDesignTab}>
-                            <ShellRegions
-                              appliedScale={appliedScale}
-                              onZoomPick={onZoomPick}
-                              {...props}
-                              preferences={preferences}
-                              update={update}
-                              active={shellFits}
-                              loadCount={loadCount}
-                              /*
-                               * The caller's `className` stops here: the measuring wrapper
-                               * above carries it. Passing it on would apply the host's grid
-                               * area, height or border a second time, on a box nested inside
-                               * the one already carrying it.
-                               */
-                              className={undefined}
-                            >
-                              {/* The canvas, which the style guide takes the
+                        <OpenDesignTabContext.Provider
+                          value={
+                            // Only where the host draws Design: elsewhere the
+                            // list has no Manage row to send an author nowhere.
+                            props.availablePanels === undefined ||
+                            props.availablePanels.includes("design")
+                              ? showDesignTab
+                              : undefined
+                          }
+                        >
+                          <CssNamesContext.Provider value={cssNames}>
+                            <StyleGuideHost showTab={showDesignTab}>
+                              <ShellRegions
+                                appliedScale={appliedScale}
+                                onZoomPick={onZoomPick}
+                                {...props}
+                                preferences={preferences}
+                                update={update}
+                                active={shellFits}
+                                loadCount={loadCount}
+                                /*
+                                 * The caller's `className` stops here: the measuring wrapper
+                                 * above carries it. Passing it on would apply the host's grid
+                                 * area, height or border a second time, on a box nested inside
+                                 * the one already carrying it.
+                                 */
+                                className={undefined}
+                              >
+                                {/* The canvas, which the style guide takes the
                               place of while it is open. */}
-                              <StyleGuideStage>
-                                {props.children}
-                              </StyleGuideStage>
-                            </ShellRegions>
-                          </StyleGuideHost>
-                        </CssNamesContext.Provider>
-                      </OpenDesignTabContext.Provider>
-                    </PanelFoldsContext.Provider>
-                  </SettingsRequestContext.Provider>
-                </NoticeSinkProvider>
-              </PortalProvider>
+                                <StyleGuideStage>
+                                  {props.children}
+                                </StyleGuideStage>
+                              </ShellRegions>
+                            </StyleGuideHost>
+                          </CssNamesContext.Provider>
+                        </OpenDesignTabContext.Provider>
+                      </PanelFoldsContext.Provider>
+                    </SettingsRequestContext.Provider>
+                  </NoticeSinkProvider>
+                </PortalProvider>
+              </EditorAllowedEditsContext.Provider>
             </ShellActiveContext.Provider>
           </div>
         </div>

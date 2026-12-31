@@ -14,6 +14,7 @@ import {
   movedColumnNote,
   type PerLanguageMove,
 } from "../../i18n/per-language-move-guidance";
+import type { Deletion } from "../migrate/data-loss-consent";
 import {
   describePermissionChange,
   type PermissionChange,
@@ -129,7 +130,7 @@ export const SETTINGS_NOT_RECORDED_NOTICE =
   "its next migration; until then they are not compared.";
 
 /** A file beside the main migration as a line. */
-function besideLine(file: BesideFile): string {
+export function besideLine(file: BesideFile): string {
   return `~ ${file.kind} ${file.table}`;
 }
 
@@ -163,6 +164,21 @@ export function translationsNotRecordedNotice(
   ].join("\n");
 }
 
+/**
+ * The notice every surface gives of the collation moves a run would write for columns the newest
+ * snapshot records with no collation (`collationsNotRecorded`): a release now declares the column
+ * with one (MySQL's `slug`, compared exactly), the configuration is unchanged, and the column keeps
+ * comparing as it did until `nextly migrate:create` writes the move in its next migration.
+ */
+export function collationsNotRecordedNotice(ops: readonly Operation[]): string {
+  return [
+    "Column collations not recorded yet in a migration: the newest snapshot predates them, so these " +
+      "are not compared, and each column keeps comparing as it does now. " +
+      "`nextly migrate:create` writes the change in its next migration.",
+    ...ops.map(op => `  ${tableLine(op)}`),
+  ].join("\n");
+}
+
 /** Whether a run records settings or permissions an earlier snapshot never recorded. */
 export function recordsForTheFirstTime(changes: PendingChanges): boolean {
   return (
@@ -179,7 +195,7 @@ function isFirstRecording(change: EntitySettingsChange): boolean {
  * A table change as a line: `+` added, `-` removed, `~` changed. A column drop that is a field
  * moving to its per-language table says where it moves, so it does not read as data loss.
  */
-function tableLine(
+export function tableLine(
   op: Operation,
   moves: readonly PerLanguageMove[] = []
 ): string {
@@ -195,7 +211,50 @@ function tableLine(
   return `${sign} ${describeOp(op)}${note}`;
 }
 
-/** Every change as a line: tables first, then the files beside them, settings and permissions. */
+/**
+ * A field's values copied to its new place before its old column goes, as an accepted move does,
+ * as a line: why the column goes, in the words its migration's header names it with.
+ */
+export function valueMoveLine(move: {
+  table: string;
+  column: string;
+  reason: string;
+}): string {
+  return `~ values of ${move.table}.${move.column}: ${move.reason}`;
+}
+
+/**
+ * Something a file's own statements delete as a line: a table's or column's drop in the words
+ * `describeOp` has for one, with why it goes where the plan knows.
+ */
+export function deletionLine(deletion: Deletion): string {
+  if (deletion.kind === "unnamed") return `- ${deletion.description}`;
+  const why = deletion.reason === undefined ? "" : ` (${deletion.reason})`;
+  switch (deletion.kind) {
+    case "table":
+      return `- drop_table ${deletion.table}${why}`;
+    case "column":
+      return `- drop_column ${deletion.table}.${deletion.column}${why}`;
+    case "rows":
+      return `- rows of ${deletion.table}${why}`;
+  }
+}
+
+/** An entity's settings change as a line. */
+export function settingsLine(change: EntitySettingsChange): string {
+  return `~ settings ${describeSettingsChange(change)}`;
+}
+
+/** An app's or plugin's permissions change as a line. */
+export function permissionsLine(change: PermissionChange): string {
+  return `~ permissions ${describePermissionChange(change)}`;
+}
+
+/**
+ * Every change as a line: tables first, then the files beside them, settings and permissions.
+ * Each kind of line is written by the one function `migrate:create`'s report of the files it wrote
+ * also uses, so the two say a change in the same words.
+ */
 export function pendingChangeLines(
   changes: Pick<
     PendingChanges,
@@ -207,11 +266,7 @@ export function pendingChangeLines(
   return [
     ...changes.tables.map(op => tableLine(op, changes.perLanguageMoves)),
     ...changes.beside.map(besideLine),
-    ...changes.settings.map(
-      change => `~ settings ${describeSettingsChange(change)}`
-    ),
-    ...changes.permissions.map(
-      change => `~ permissions ${describePermissionChange(change)}`
-    ),
+    ...changes.settings.map(settingsLine),
+    ...changes.permissions.map(permissionsLine),
   ];
 }

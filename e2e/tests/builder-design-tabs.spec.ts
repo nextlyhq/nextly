@@ -11,6 +11,8 @@
  *   tooltip on screen.
  * - Switching through all four tabs leaves the rows' columns where they were,
  *   at the panel's default width and at its narrowest.
+ * - At the end of a long tab the title, the tabs and the search are where
+ *   they were, the heading of the group being read held under them.
  * - No word for the code underneath ("class", "Classes", "DTCG") is shown.
  * - F2 on a row opens its editor with the name ready to type over; Escape
  *   closes it back to the row, and neither press moves the canvas selection.
@@ -23,7 +25,11 @@
 import { expect, type Page } from "@playwright/test";
 
 import { clickBlock, openEditorWith, selection } from "./canvas/editor-driver";
-import { openDesignGroup, openTextTabGroup } from "./support/design-groups";
+import {
+  openDesignGroup,
+  openDesignGroups,
+  openTextTabGroup,
+} from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -101,7 +107,7 @@ function bodyWidths(page: Page): Promise<number[]> {
     .evaluateAll(bodies => bodies.map(body => body.clientWidth));
 }
 
-test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, screen sizes, then the values", async ({
+test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, word styles, screen sizes, then the values", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -123,15 +129,16 @@ test("lists Text top to bottom at the panel's narrowest: fonts, text styles, def
     .evaluateAll(sections =>
       sections.map(section => section.getAttribute("data-group"))
     );
-  expect(order.slice(0, 5)).toEqual([
+  expect(order.slice(0, 6)).toEqual([
     "font-roles",
     "text-styles",
     "site-text",
+    "word-styles",
     "fluid-range",
     "type",
   ]);
   // The font and weight values, where the site has some, come last.
-  expect(order.slice(5).every(group => group === "fonts")).toBe(true);
+  expect(order.slice(6).every(group => group === "fonts")).toBe(true);
   // Each link on its section's header row.
   const headOf = (name: string) =>
     panel.locator(".nx-vars__group-head").filter({
@@ -144,11 +151,7 @@ test("lists Text top to bottom at the panel's narrowest: fonts, text styles, def
     headOf("Default text").getByRole("link", { name: "How text works" })
   ).toBeVisible();
   // A first visit opens Fonts alone; the others say what they hold.
-  for (const name of [
-    "Text styles",
-    "Default text",
-    "Screen sizes for fluid text",
-  ]) {
+  for (const name of ["Text styles", "Default text", "Fluid text range"]) {
     await expect(
       panel.getByRole("button", { name: new RegExp(`^${name}, \\d+$`) })
     ).toHaveAttribute("aria-expanded", "false");
@@ -156,6 +159,72 @@ test("lists Text top to bottom at the panel's narrowest: fonts, text styles, def
   await expect(
     panel.getByRole("button", { name: /^Fonts, \d+$/ })
   ).toHaveAttribute("aria-expanded", "true");
+});
+
+test("keeps its title, tabs and search in reach at the end of a long tab, with one group's heading held under them", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openEditorWith(page, NODES, "tabs-text");
+  await openDesign(page);
+  await switchTo(page, "Text");
+  const panel = page.getByRole("region", { name: "Design panel" });
+  // Every part drawn, the text styles' read included, and every group open:
+  // the tab at its longest.
+  await expect(
+    panel.getByRole("button", { name: /^Text styles, \d+$/ })
+  ).toBeVisible();
+  await openDesignGroups(panel);
+  const head = panel.locator(".nx-pb-design__head");
+  const search = panel.getByRole("searchbox", { name: "Search Design" });
+  const before = await head.boundingBox();
+
+  // Part way down the type sizes: the heading drawn at the top of the list is
+  // theirs, held there over their rows, and no other group's is.
+  const list = panel.locator(".nx-pb-design__body:visible");
+  const held = await list.evaluate(element => {
+    const top = element.getBoundingClientRect().top;
+    const sizes = element.querySelector('section[data-group="type"]');
+    if (sizes === null) return null;
+    element.scrollTop += sizes.getBoundingClientRect().top - top + 60;
+    return [...element.querySelectorAll("[data-group]")]
+      .filter(group => {
+        const heading = group.querySelector(".nx-vars__group-head");
+        const at = heading?.getBoundingClientRect().top ?? top - 100;
+        return Math.abs(at - top) < 2;
+      })
+      .map(group => group.getAttribute("data-group"));
+  });
+  expect(held).toEqual(["type"]);
+
+  // Then on as an author scrolls, with the wheel over the rows, to the end.
+  await list.hover();
+  const left = () =>
+    list.evaluate(
+      element => element.scrollHeight - element.clientHeight - element.scrollTop
+    );
+  expect(
+    await list.evaluate(element => element.scrollHeight - element.clientHeight),
+    "the tab is longer than its room"
+  ).toBeGreaterThan(200);
+  await expect(async () => {
+    await page.mouse.wheel(0, 2_000);
+    expect(await left()).toBeLessThanOrEqual(1);
+  }).toPass();
+
+  // The head is where it was, whole, and over nothing.
+  expect(await head.boundingBox()).toEqual(before);
+  await expect(panel.getByRole("heading", { name: "Design" })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(search).toBeInViewport({ ratio: 1 });
+  // A click on another tab still lands.
+  await tab(page, "Colors").click();
+  await expect(tab(page, "Colors")).toHaveAttribute("aria-selected", "true");
+  await expect(
+    panel.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+  ).toBeVisible();
 });
 
 test("names its four tabs in order, each holding its own kind", async ({
@@ -183,10 +252,10 @@ test("names its four tabs in order, each holding its own kind", async ({
   await expect(
     panel.getByRole("button", { name: /^Type scale, \d+$/ })
   ).toBeVisible();
-  // Spacing: spacing, radius, shadows and the content width, each its own
+  // Spacing: spacing, radius, shadows and the widths, each its own
   // group.
   await switchTo(page, "Spacing");
-  for (const heading of ["Spacing", "Radius", "Shadows", "Content width"]) {
+  for (const heading of ["Spacing", "Radius", "Shadows", "Widths"]) {
     await expect(
       panel.getByRole("button", { name: new RegExp(`^${heading}, \\d+$`) })
     ).toBeVisible();

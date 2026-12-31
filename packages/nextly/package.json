@@ -1,6 +1,6 @@
 {
   "name": "nextly",
-  "version": "0.0.2-alpha.88",
+  "version": "0.0.2-alpha.106.10",
   "description": "Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.",
   "license": "MIT",
   "type": "module",
@@ -116,6 +116,10 @@
     "./slugify": {
       "types": "./dist/slugify.d.mts",
       "import": "./dist/slugify.mjs"
+    },
+    "./agent-tools": {
+      "types": "./dist/operations/agent-tools.d.mts",
+      "import": "./dist/operations/agent-tools.mjs"
     },
     "./field-label": {
       "types": "./dist/collections/fields/field-label.d.mts",
@@ -290,6 +294,10 @@
       "types": "./dist/api/dashboard-summary-types.d.mts",
       "import": "./dist/api/dashboard-summary-types.mjs"
     },
+    "./api/email-provider-descriptor-types": {
+      "types": "./dist/api/email-provider-descriptor-types.d.mts",
+      "import": "./dist/api/email-provider-descriptor-types.mjs"
+    },
     "./api/email-template-preview-types": {
       "types": "./dist/api/email-template-preview-types.d.mts",
       "import": "./dist/api/email-template-preview-types.mjs"
@@ -312,7 +320,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "schemas"
   ],
   "scripts": {
     "build": "rimraf dist .dts-tmp && tsc -p tsconfig.dts.json && tsdown && tsdown -c tsdown.dts.config.ts && node scripts/postbuild.cjs",
@@ -339,32 +348,42 @@
     "@nextlyhq/module-specifiers": "workspace:*",
     "@nextlyhq/telemetry": "workspace:*",
     "@nextlyhq/tsconfig": "workspace:*",
-    "@types/bcryptjs": "^2.4.6",
     "@types/better-sqlite3": "^7.6.13",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^22.20.5",
-    "@types/pg": "^8.15.5",
-    "@types/react": "19.3.0",
-    "@types/semver": "^7.5.8",
+    "@types/pg": "^8.23.1",
+    "@types/react": "19.3.3",
+    "@types/semver": "^7.8.0",
     "@types/tar-stream": "^2.2.3",
-    "@vitest/coverage-v8": "^5.0.5",
-    "@vitest/ui": "^5.0.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vitest/ui": "^5.1.2",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",
     "better-sqlite3": "^12.10.0",
     "esbuild": "^0.28.1",
+    "mdast-util-from-markdown": "2.0.3",
+    "mdast-util-gfm-autolink-literal": "2.1.2",
+    "mdast-util-gfm-strikethrough": "2.0.1",
+    "mdast-util-gfm-table": "2.0.1",
+    "mdast-util-gfm-task-list-item": "2.0.1",
+    "micromark-extension-gfm-autolink-literal": "2.1.0",
+    "micromark-extension-gfm-strikethrough": "2.1.0",
+    "micromark-extension-gfm-table": "2.1.2",
+    "micromark-extension-gfm-task-list-item": "2.1.0",
+    "micromark-util-types": "^2.0.2",
     "mysql2": "^3.26.5",
-    "nodemailer": "^10.2.1",
+    "nodemailer": "^10.6.6",
     "oxc-parser": "^0.155.0",
-    "pg": "^8.16.3",
+    "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "rimraf": "^6.1.5",
     "sharp": "^0.35.6",
     "tsdown": "^0.23.1",
-    "tsx": "^4.20.5",
+    "tsx": "^4.23.16",
     "typescript": "7.0.2",
     "vite-tsconfig-paths": "^5.1.4",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "@nextlyhq/adapter-mysql": "workspace:*",
@@ -402,12 +421,13 @@
   },
   "dependencies": {
     "@babel/parser": "^7.29.7",
-    "@clack/prompts": "^1.1.0",
+    "@clack/prompts": "^1.9.0",
+    "@napi-rs/keyring": "^2.1.2",
     "@next/env": "^16.5.1",
     "@nextlyhq/adapter-drizzle": "workspace:*",
     "@nextlyhq/blocks-engine": "workspace:*",
-    "@sanity/diff-match-patch": "^3.2.0",
-    "bcryptjs": "^3.0.2",
+    "@sanity/diff-match-patch": "^3.2.1",
+    "bcryptjs": "^3.0.3",
     "commander": "^14.0.2",
     "dequal": "^2.0.3",
     "dotenv": "^17.2.2",
@@ -415,14 +435,15 @@
     "drizzle-orm": "1.0.0-rc.4",
     "file-type": "^21",
     "isomorphic-dompurify": "^2",
-    "jose": "^6.2.2",
-    "liquidjs": "^10.30.0",
-    "parse5": "^8.0.0",
+    "jose": "^6.3.1",
+    "liquidjs": "^10.31.0",
+    "parse5": "^8.1.1",
     "picocolors": "^1.1.1",
-    "safe-regex2": "^5.1.1",
-    "semver": "^7.6.0",
+    "safe-regex2": "^5.1.2",
+    "semver": "^7.8.6",
     "server-only": "^0.0.1",
     "tar-stream": "^2.2.0",
+    "uqr": "^0.1.3",
     "zod": "^4.6.7"
   },
   "repository": {

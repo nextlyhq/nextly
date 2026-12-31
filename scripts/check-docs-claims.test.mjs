@@ -1376,6 +1376,63 @@ describe("meta-reachable", () => {
       })
     ).not.toContain("meta-reachable");
   });
+
+  // The menu is read from the root down, as the site builds it: a page listed in its own folder
+  // is still unreachable when no folder above lists that folder. Shaped on the page that broke
+  // every site build, docs/data/archive-format, whose folder the root meta.json never named.
+  it("fires when a page's own folder lists it but the root menu never names the folder", async () => {
+    expect(
+      await checksFor({
+        "docs/meta.json": JSON.stringify({ pages: ["index", "cli"] }),
+        "docs/index.mdx": "# i\n",
+        "docs/cli/meta.json": JSON.stringify({ pages: ["login"] }),
+        "docs/cli/login.mdx": "# l\n",
+        "docs/data/archive-format/meta.json": JSON.stringify({ pages: ["index"] }),
+        "docs/data/archive-format/index.mdx": "# a\n",
+      })
+    ).toContain("meta-reachable");
+  });
+
+  it("does not fire once the root menu lists the folder and the folder lists the page", async () => {
+    expect(
+      await checksFor({
+        "docs/meta.json": JSON.stringify({ pages: ["index", "cli", "data"] }),
+        "docs/index.mdx": "# i\n",
+        "docs/cli/meta.json": JSON.stringify({ pages: ["login"] }),
+        "docs/cli/login.mdx": "# l\n",
+        "docs/data/meta.json": JSON.stringify({ pages: ["archive-format"] }),
+        "docs/data/archive-format/meta.json": JSON.stringify({ pages: ["index"] }),
+        "docs/data/archive-format/index.mdx": "# a\n",
+      })
+    ).not.toContain("meta-reachable");
+  });
+
+  it("does not fire for a folder the root menu takes in with the rest marker", async () => {
+    expect(
+      await checksFor({
+        "docs/meta.json": JSON.stringify({ pages: ["index", "..."] }),
+        "docs/index.mdx": "# i\n",
+        "docs/data/archive-format/index.mdx": "# a\n",
+      })
+    ).not.toContain("meta-reachable");
+  });
+
+  it("names the unreachable page, not its folder", async () => {
+    const { root, files } = await fixture({
+      "docs/meta.json": JSON.stringify({ pages: ["index"] }),
+      "docs/index.mdx": "# i\n",
+      "docs/data/archive-format/index.mdx": "# a\n",
+    });
+    const { findings } = await runChecks({
+      repoRoot: root,
+      files,
+      remoteRefs: REFS,
+      hasLocalCommit: () => true,
+    });
+    expect(findings.filter(f => f.check === "meta-reachable").map(f => f.file)).toEqual([
+      "docs/data/archive-format/index.mdx",
+    ]);
+  });
 });
 
 describe("unreadable metadata", () => {
@@ -1452,7 +1509,7 @@ describe("enumeration comes from the injected file list, not the disk", () => {
 describe("meta.json is consulted only when tracked", () => {
   it("does not invent an orphan from a meta.json the clone will not have", async () => {
     // The file exists in this working tree but not in the index. A clone therefore has no
-    // meta.json for this directory, fumadocs auto-includes its pages, and nothing is orphaned.
+    // meta.json at all, fumadocs includes every page, and nothing is orphaned.
     // Reading the disk here would report a finding that cannot happen on the site.
     const { root } = await fixture({
       "docs/meta.json": JSON.stringify({ pages: ["index"] }),

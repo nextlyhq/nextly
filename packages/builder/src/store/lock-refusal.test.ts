@@ -24,7 +24,7 @@ const membership = (lock: "all" | "insert" | "contentOnly") =>
 
 describe("lockRefusalWording", () => {
   it("names the locked area by the block that holds it", () => {
-    expect(membership("all").headline).toBe("This area of Hero is locked.");
+    expect(membership("all").headline).toBe("This part of Hero is locked.");
   });
 
   it("says what each lock still allows", () => {
@@ -47,7 +47,7 @@ describe("lockRefusalWording", () => {
       childType: "acme/headline",
     });
     expect(refusalAnnouncement(wording)).toBe(
-      "This area of Hero is locked to its content. Headline's design and settings can't change here."
+      "This part of Hero is locked to its content. Headline's design and settings can't change here."
     );
   });
 });
@@ -84,7 +84,7 @@ describe("repairStepSentence", () => {
         },
         document
       )
-    ).toBe("Move Card out of Hero's locked area, to just after Hero.");
+    ).toBe("Move Card out of Hero's locked part, to just after Hero.");
   });
 
   it("says a block the placement rule moves isn't allowed where it was, not that it is locked", () => {
@@ -117,7 +117,7 @@ describe("repairStepSentence", () => {
         },
         document
       )
-    ).toBe("Add the Headline that Hero's locked area starts with.");
+    ).toBe("Add the Headline that Hero's locked part starts with.");
   });
 
   it("says whose area is put back in order", () => {
@@ -127,7 +127,7 @@ describe("repairStepSentence", () => {
         document
       )
     ).toBe(
-      "Put the blocks in Hero's locked area back in their starting order."
+      "Put the blocks in Hero's locked part back in their starting order."
     );
   });
 

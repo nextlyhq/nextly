@@ -26,6 +26,7 @@ function op(
 ): BuiltOperation {
   return {
     id: words.join("."),
+    version: 1,
     command: words,
     summary: `Run ${words.join(" ")}`,
     doors: ["local"],
@@ -60,7 +61,12 @@ const CREATE = op(
 );
 const LIST = op(
   ["widgets", "list"],
-  z.object({ limit: z.number().optional(), fields: z.array(z.string()) })
+  z.object({
+    limit: z.number().optional(),
+    after: z.string().optional(),
+    all: z.boolean().optional(),
+    fields: z.array(z.string()),
+  })
 );
 const SYNC = op(["widgets", "sync"], z.object({}));
 const IMPORT = op(["widgets", "import"], OPAQUE);
@@ -109,6 +115,17 @@ describe("a built command's input flags", () => {
       o => o.long === "--title"
     );
     expect(title?.description).toBe(INPUT_FLAG_HELP.field("title"));
+  });
+
+  it("are a list's own flags only where its input takes them", () => {
+    const { program } = built([
+      op(["widgets", "list"], z.object({ limit: z.number().optional() })),
+    ]);
+    expect(flagsOf(at(program, ["widgets", "list"]))).toEqual([
+      "--json",
+      "--limit",
+      "--data",
+    ]);
   });
 
   it("leave a shared flag its own meaning, the field taken from it", () => {
@@ -207,5 +224,77 @@ describe("the input a run was given", () => {
       { from: "user" }
     );
     expect(given).toEqual([{ anything: 1 }]);
+  });
+});
+
+describe("a built command's positional words", () => {
+  const SAVE = op(
+    ["places", "save"],
+    z.object({
+      placeName: z.string().describe("The name to save it under"),
+      url: z.string(),
+      note: z.string().optional(),
+    }),
+    { positional: ["placeName", "url"] }
+  );
+
+  it("are declared in order, each required and described by its field, taking no flag besides", () => {
+    const { program } = built([SAVE]);
+    const command = at(program, ["places", "save"]);
+    expect(
+      command.registeredArguments.map(argument => ({
+        name: argument.name(),
+        required: argument.required,
+        description: argument.description,
+      }))
+    ).toEqual([
+      {
+        name: "place-name",
+        required: true,
+        description: "The name to save it under",
+      },
+      {
+        name: "url",
+        required: true,
+        description: INPUT_FLAG_HELP.field("url"),
+      },
+    ]);
+    expect(flagsOf(command)).toEqual(["--json", "--data", "--note"]);
+  });
+
+  it("go into the input under their fields, beside the flags", async () => {
+    const { program, given } = built([SAVE]);
+    await program.parseAsync(
+      ["places", "save", "home", "https://example.com", "--note", "mine"],
+      { from: "user" }
+    );
+    expect(given).toEqual([
+      { placeName: "home", url: "https://example.com", note: "mine" },
+    ]);
+  });
+
+  it("are refused when one is missing, before the run", async () => {
+    const { program, given } = built([SAVE]);
+    await expect(
+      program.parseAsync(["places", "save", "home"], { from: "user" })
+    ).rejects.toMatchObject({ code: "commander.missingArgument" });
+    expect(given).toEqual([]);
+  });
+
+  it("are refused given in --data too, as any field given twice", async () => {
+    const { program } = built([SAVE]);
+    await expect(
+      program.parseAsync(
+        [
+          "places",
+          "save",
+          "home",
+          "https://example.com",
+          "--data",
+          '{"url":"x"}',
+        ],
+        { from: "user" }
+      )
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 });

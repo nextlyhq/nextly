@@ -22,6 +22,7 @@ import {
   type ArchiveDb,
   type Row,
 } from "./core-rows";
+import { labelledLine } from "./document-labels";
 import type { SnapshotRedaction } from "./documents";
 
 /** How many rows one read asks for. */
@@ -92,15 +93,26 @@ export async function writeVersionParts(args: {
     ) {
       continue;
     }
-    const line = versionLine(kept);
+    // What the reader may read is judged first, on the snapshot as stored:
+    // a field rule may read a sibling the labels would take out. Then the
+    // version is labelled as its document is, by the one labelling the
+    // entries go through: none of a document the labels keep home, and of
+    // the rest only the values they let leave.
+    const stored = versionLine(kept);
     const goes = args.redact
       ? await args.redact(
-          { ...line, entryId: String(kept.entry_id) },
+          { ...stored, entryId: String(kept.entry_id) },
           args.scopeKind,
           args.slug
         )
       : true;
-    if (goes) await lines.add(line);
+    if (!goes) continue;
+    const line = labelledLine(
+      args.filter,
+      { kind: args.scopeKind, slug: args.slug },
+      stored
+    );
+    if (line !== null) await lines.add(line);
   }
   await lines.end();
 }

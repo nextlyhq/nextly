@@ -13,12 +13,16 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  allBlocks,
   clearBlocks,
   registerBlocks,
+  registryBlockSource,
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
+import { catalogFrom, nodeForEntry, registrySlotSource } from "./inserter";
 import type { InsertEntry, SlotSource } from "./inserter-types";
 import {
   choiceOf,
@@ -42,6 +46,8 @@ const REGIONS: Record<string, Record<string, readonly string[] | undefined>> = {
   "core/gallery": { items: ["core/image"] },
   "core/accordion": { items: ["core/accordion-item"] },
   "core/accordion-item": { children: undefined },
+  // Repeats its first region per entry, and draws its second when none match.
+  "core/collection-loop": { children: undefined, empty: undefined },
 };
 
 /** Blocks that may sit only inside the named parent. */
@@ -468,6 +474,71 @@ describe("an empty container takes the new block inside", () => {
     expect(lands(lone, "s", "core/section", "band")).toMatchObject({
       kind: "after-selection",
       afterId: "s",
+    });
+  });
+});
+
+describe("a container with a region of its own for when it is empty", () => {
+  /** A list as it is added: nothing per entry, and words for no entries. */
+  const list = (children?: BlockNode[]): BlockDocument =>
+    page(
+      node("s", "core/section", {
+        children: [
+          node("list", "core/collection-loop", {
+            // The empty state's key comes first, as a list stores it that had
+            // one before its first entry block.
+            empty: [node("none", "core/text")],
+            ...(children === undefined ? {} : { children }),
+          }),
+        ],
+      })
+    );
+
+  it("takes a Box inside, in the entry, while the entry holds nothing", () => {
+    expect(lands(list(), "list", "core/box", "layout")).toEqual({
+      kind: "inside",
+      insideId: "list",
+      at: { parentId: "list", slot: "children", index: 0 },
+      target: {
+        kind: "slot",
+        parentType: "core/collection-loop",
+        slot: "children",
+      },
+    });
+  });
+
+  it("takes a Box inside a Collection list as the Add panel makes one", () => {
+    registerBlocks(coreBlocks as never, { source: "core" });
+    const entry = catalogFrom(allBlocks()).find(
+      each => each.blockName === "core/collection-loop"
+    );
+    if (entry === undefined) throw new Error("no Collection list on offer");
+    const made = nodeForEntry(entry, registryBlockSource());
+    // The premise: a new list is not empty everywhere, only in its entry.
+    expect(made.slots?.empty).toHaveLength(1);
+    expect(made.slots?.children ?? []).toEqual([]);
+    const [first] = insertionCandidates(page(made), made.id, {
+      slots: registrySlotSource(),
+      role: "layout",
+    });
+    expect(first).toMatchObject({
+      kind: "inside",
+      at: { parentId: made.id, slot: "children", index: 0 },
+    });
+  });
+
+  it("takes a Box after it once the entry holds a block", () => {
+    expect(
+      lands(list([node("h", "core/heading")]), "list", "core/box", "layout")
+    ).toMatchObject({ kind: "after-selection", afterId: "list" });
+  });
+
+  it("adds content at the end of a filled entry, not to the empty state stored before it", () => {
+    expect(
+      lands(list([node("h", "core/heading")]), "list", "core/text", "content")
+    ).toMatchObject({
+      kind: "inside",
+      at: { parentId: "list", slot: "children", index: 1 },
     });
   });
 });

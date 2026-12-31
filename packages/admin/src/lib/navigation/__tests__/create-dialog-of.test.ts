@@ -25,9 +25,9 @@ const title = { name: "title", type: "text" };
 const excerpt = { name: "excerpt", type: "textarea" };
 const blocks = { name: "content", type: "blocks" };
 
-/** Pages open in the builder: the blocks field is the main field. */
+/** Pages open in the builder: the blocks field comes right after the title. */
 const PAGES: OpenableCollection = { fields: [title, blocks] };
-/** Posts open as a form: an excerpt comes first. */
+/** Posts open in the builder too, though an excerpt comes first. */
 const POSTS: OpenableCollection = { fields: [title, excerpt, blocks] };
 
 const editor: OpenRequest = { canUpdate: true, defaultLocale: "en" };
@@ -56,8 +56,11 @@ describe("createDialogOf", () => {
     );
   });
 
+  it("is the view's dialog wherever the blocks field sits, so a post's \"+ New\" asks for a title too", () => {
+    expect(dialogFor(POSTS)).toBe("@acme/builder#NewPage");
+  });
+
   it("is none where the entries open as the form, though the view applies", () => {
-    expect(dialogFor(POSTS)).toBeUndefined();
     expect(dialogFor({ ...PAGES, admin: { opensIn: "form" } })).toBeUndefined();
   });
 

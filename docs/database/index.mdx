@@ -1,6 +1,6 @@
 ---
 title: Database
-description: Choose and configure a database for your Nextly application. PostgreSQL is the recommended production database; MySQL is supported; SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+description: Choose and configure a database for your Nextly application. PostgreSQL is the recommended production database; MySQL is supported; SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
 ---
 
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
@@ -13,13 +13,13 @@ Nextly stores data through a small set of dialect-specific adapter packages buil
 |----------|---------|--------|------------|
 | [PostgreSQL](/docs/database/postgres) | `@nextlyhq/adapter-postgres` | `pg` | **Recommended for production.** Full feature set: JSONB, arrays, full-text search, ILIKE, savepoints, RETURNING. |
 | [MySQL](/docs/database/mysql) | `@nextlyhq/adapter-mysql` | `mysql2` | Supported. Use it when you already run MySQL or a MySQL-compatible cloud database. Some features are emulated -- see the page. |
-| [SQLite](/docs/database/sqlite) | `@nextlyhq/adapter-sqlite` | `better-sqlite3` | **Great on your own machine and on a single server; on Vercel, choose PostgreSQL.** One file beside your app: one writer at a time, no SSL, no network access. |
+| [SQLite](/docs/database/sqlite) | `@nextlyhq/adapter-sqlite` | `better-sqlite3` | **Works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL.** One file beside your app: one writer at a time, no SSL, no network access. |
 
 For minimum versions, cloud-provider compatibility, and the policy on MySQL-compatible variants (MariaDB, TiDB, Aurora MySQL, PlanetScale, Vitess), see [database support](/docs/database/support).
 
 ## Quick recommendation
 
-> **Use PostgreSQL.** It is the recommended production database, the only adapter with the full feature set, and the easiest to run locally with Docker (see [Local development with Docker](/docs/database/postgres#local-development-with-docker)). Pick MySQL only if you already run it. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+> **Use PostgreSQL.** It is the recommended production database, the only adapter with the full feature set, and the easiest to run locally with Docker (see [Local development with Docker](/docs/database/postgres#local-development-with-docker)). Pick MySQL only if you already run it. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
 
 ## Installation
 
@@ -161,7 +161,7 @@ All four are for text columns. Matching through `LOWER()` cannot use an ordinary
 
 - [PostgreSQL setup](/docs/database/postgres) -- recommended for production
 - [MySQL setup](/docs/database/mysql) -- supported with caveats
-- [SQLite setup](/docs/database/sqlite) -- great on your own machine and on a single server; on Vercel, choose PostgreSQL
+- [SQLite setup](/docs/database/sqlite) -- works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL
 - [Database support](/docs/database/support) -- minimum versions, cloud providers, MySQL variant policy
 - [Repair old columns](/docs/database/repair-columns) -- columns an earlier release made with another type
 - [Environment variables](/docs/configuration/environment) -- canonical env var reference

@@ -1,7 +1,9 @@
 /**
- * A collection made at runtime, as the Schema Builder makes one, whose main
- * field is a blocks field opens in the builder as Pages do, with no restart:
- * on its first blocks field, asking nothing.
+ * A collection made at runtime, as the Schema Builder makes one, with blocks
+ * fields opens in the builder as Pages do, with no restart. With two, which
+ * the Schema Builder gives no way to name one of, the builder asks which
+ * field to edit rather than guess the first, and the answer goes into the
+ * address.
  *
  * Made through the Schema Builder's own calls, which a production build turns
  * off, so this runs on a development server only (`DEV_SPECS`). The rest of
@@ -38,7 +40,7 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
-test("a runtime collection whose main field is a blocks field opens on it, with two blocks fields and no question", async ({
+test("a runtime collection with two blocks fields opens in the builder, which asks which field", async ({
   page,
 }) => {
   // Made through the Schema Builder's own calls while the site runs: the
@@ -58,7 +60,14 @@ test("a runtime collection whose main field is a blocks field opens on it, with 
 
     await gotoAdmin(page, `/collections/${slug}`);
     await rowLink(page, "Two fields").click();
-    // On the first blocks field, by the address: no field is asked for.
+    // In the builder, with no field named: it asks which, never guessing.
+    await expect(page).toHaveURL(
+      new RegExp(`/admin/collections/${slug}/${id}/builder$`)
+    );
+    await expect(
+      page.getByRole("heading", { name: "Which field do you want to edit?" })
+    ).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: "Body", exact: true }).click();
     await expect(page).toHaveURL(
       new RegExp(`/admin/collections/${slug}/${id}/builder\\?field=body$`)
     );

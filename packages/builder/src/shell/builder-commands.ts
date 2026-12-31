@@ -232,7 +232,7 @@ const BLOCK_COMMAND_COPY: Record<
     keywords: ["duplicate", "copy", "component", "fork", "variant"],
   },
   "update-pattern": {
-    label: "Update a saved section from the selection",
+    label: "Update a section from the selection",
     keywords: [
       "update",
       "section",

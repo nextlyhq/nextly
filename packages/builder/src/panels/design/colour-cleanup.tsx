@@ -28,6 +28,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { COLOUR_SELECTION_WORDS } from "../../glossary/editor-words";
 import { USAGE_COUNT_WORDS } from "../../glossary/words";
 import { colourHexOf } from "../../styles/style-colour";
 
@@ -300,6 +301,9 @@ function CleanUpDialog({
     candidates,
     uncountedRead
   );
+  // The list may still grow, so nothing is removed from a part of it: one
+  // press on a list still being checked would not be the clean-up it names.
+  const checking = counting || readingUncounted;
   const chosen = listed
     .filter(colour => !unticked.has(colour.identity))
     .map(colour => colour.identity);
@@ -353,7 +357,7 @@ function CleanUpDialog({
           {settled === undefined ? (
             <CleanUpChoices
               listed={listed}
-              counting={counting || readingUncounted}
+              checking={checking}
               notListable={notListable}
               unticked={unticked}
               onTick={(identity, ticked) =>
@@ -377,11 +381,13 @@ function CleanUpDialog({
                 <Button
                   type="button"
                   variant="destructive"
-                  disabled={busy || chosen.length === 0}
+                  disabled={busy || checking || chosen.length === 0}
                   aria-busy={busy || undefined}
                   onClick={() => void remove()}
                 >
-                  {`Remove ${coloursWord(chosen.length)}`}
+                  {/* The selection bar's words for the same act, so none
+                      chosen reads "Remove colors", not "Remove 0 colors". */}
+                  {COLOUR_SELECTION_WORDS.removeGo(chosen.length)}
                 </Button>
               </>
             ) : (
@@ -411,14 +417,15 @@ function toggled(
 /** The colours to remove, each ticked, and what the dialog has to say. */
 function CleanUpChoices({
   listed,
-  counting,
+  checking,
   notListable,
   unticked,
   onTick,
   refusal,
 }: {
   listed: readonly Listed[];
-  counting: boolean;
+  /** Whether the list may still grow. */
+  checking: boolean;
   /** The pages no count covers could not be read: none can be called unused. */
   notListable: boolean;
   unticked: ReadonlySet<string>;
@@ -428,9 +435,9 @@ function CleanUpChoices({
   const id = React.useId();
   return (
     <div className="nx-colour-cleanup">
-      {counting ? (
+      {checking ? (
         <p className="nx-colour-cleanup__note" role="status">
-          Counting usage…
+          {USAGE_COUNT_WORDS.stillChecking}
         </p>
       ) : null}
       {notListable ? (
@@ -438,7 +445,7 @@ function CleanUpChoices({
           {USAGE_COUNT_WORDS.unusedNotListable}
         </p>
       ) : null}
-      {listed.length === 0 && !counting && !notListable ? (
+      {listed.length === 0 && !checking && !notListable ? (
         <p className="nx-colour-cleanup__note">
           Every color you made is in use.
         </p>

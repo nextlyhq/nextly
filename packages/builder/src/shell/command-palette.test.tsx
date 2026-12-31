@@ -185,11 +185,17 @@ describe("running a command", () => {
         // unchanged `animationName` as "not animating" and unmounts at once, so a stub
         // reporting one constant name suspends nothing — which is what the real stylesheet
         // avoids by keying `animate-in` and `animate-out` off `data-state`.
-        const name =
-          element.getAttribute("data-state") === "closed" ? "exit" : "enter";
+        //
+        // Read when asked, not when the style is taken: a computed style is
+        // live, and Presence keeps the one it took at mount and reads it again
+        // as the dialog closes.
         return new Proxy(styles, {
           get: (target, key) =>
-            key === "animationName" ? name : Reflect.get(target, key),
+            key === "animationName"
+              ? element.getAttribute("data-state") === "closed"
+                ? "exit"
+                : "enter"
+              : Reflect.get(target, key),
         });
       });
 

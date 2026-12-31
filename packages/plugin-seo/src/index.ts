@@ -101,6 +101,13 @@ export {
 } from "./structured-data/provider";
 export type { StructuredDataReaders } from "./structured-data/provider";
 export type {
+  SeoStructuredDataOptions,
+  SiteStructuredDataNode,
+  SiteStructuredDataNodes,
+  StructuredDataPage,
+  StructuredDataPageIds,
+} from "./structured-data/site-nodes";
+export type {
   PageStructuredData,
   StructuredDataChoice,
   StructuredDataNode,

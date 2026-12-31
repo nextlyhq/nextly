@@ -531,7 +531,9 @@ async function bootComponentOnlyList(dialect: TestDialect): Promise<void> {
 async function madeListed(status: "published" | "draft" = "published") {
   const created = await handler().createEntry(
     { collectionName: "clo_bare_list", overrideAccess: true, locale: "en" },
-    { code: "a-1", features: [{ label: "Fast" }], status }
+    // Titled, as publishing refuses an untitled entry. The title is not the
+    // entry's text in a language: its component's is all there is of that.
+    { title: "A feature", code: "a-1", features: [{ label: "Fast" }], status }
   );
   expect(created.success, JSON.stringify(created)).toBe(true);
   return {

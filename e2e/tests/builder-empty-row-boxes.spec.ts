@@ -15,7 +15,7 @@
  * - An empty Fill Box beside text wider than the row keeps its room in the
  *   editor. A minimum that yields to the Box's own (Fill stores 0) leaves it
  *   none.
- * - An empty page's start area keeps "＋ Add a block", "Add a saved section"
+ * - An empty page's start area keeps "＋ Add a block", "Add a section"
  *   and "or drag a block here", with the starter pages folded behind one
  *   line that says how many there are: the picker opened from "＋ Add a
  *   block" covers no starter tile, the line opens them in place and "Hide
@@ -309,8 +309,8 @@ test.describe("an empty page's starter pages", () => {
       area.getByRole("button", { name: "Add a block" })
     ).toBeVisible();
     await expect(
-      area.getByRole("button", { name: "Add a saved section" })
-    ).toHaveText("Add a saved section");
+      area.getByRole("button", { name: "Add a section" })
+    ).toHaveText("Add a section");
     await expect(area).toContainText("or drag a block here");
     const line = area.getByRole("button", {
       name: /^Or start from a ready-made page \(\d+\)$/,

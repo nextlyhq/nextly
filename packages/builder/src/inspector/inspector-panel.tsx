@@ -112,9 +112,10 @@ import { InstanceInspectorPanel } from "./instance-inspector-panel";
 import { LookInspector, sharedLookRow } from "./look-inspector";
 import { ManyBlocksPanel } from "./many-blocks-panel";
 import { PanelFoldsProvider } from "./panel-folds-context";
-import { PanelOptions } from "./panel-options";
+import { PanelOptionItems } from "./panel-options";
 import {
   advancedEntries,
+  arrangeEntries,
   contentEntries,
   styleEntries,
 } from "./settings-entries";
@@ -123,6 +124,7 @@ import {
   FilterNote,
   SettingsFilterProvider,
   SettingsMatchProvider,
+  SettingsSearchButton,
   SettingsSearchRow,
   settingsMatch,
   TabCount,
@@ -139,10 +141,12 @@ import {
   type SettingsFilter,
   type StoredStyles,
 } from "./settings-index";
+import { arrangeCssProperties } from "./style-inspector/css-properties";
 import { blockStyleEntries } from "./style-inspector/look-tiles-view";
 import { stateLabel } from "./style-inspector/state-switcher";
 import { inspectStyle } from "./style-inspector/style-inspector";
 import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
+import { textStyleEntries } from "./style-inspector/text-style-picker";
 import { placedDefinition } from "./variant-picker";
 
 // What the panel takes, the style state it edits, the Content and Style tabs,
@@ -437,14 +441,25 @@ function editedLook(
  * than on every render: a mount, or a render that reasserts the same tab, is
  * no leaving, and a host that restored a state deliberately keeps it.
  *
+ * A block just added from Add opens on Content too, once per add, the way a
+ * list's sort asked for from the canvas does: what a new block says is the
+ * first thing an author sets, and the tab used on the last block (Advanced,
+ * say) would greet it with settings that are not. A block with no Content
+ * tab opens on its first. That tab then stays the chosen one, so the next
+ * selection keeps it: the tab the author sees is the tab that is kept. Only
+ * an add after the panel mounted counts; a panel mounting again under the
+ * same count is no new add.
+ *
  * @param styleState - the state the host restored, and its setter
  * @param asked - the count of the latest ask to fix a list's sort, which is
  *   on the Content tab
+ * @param added - the count of blocks added from Add, the newest selected
  * @param inspection - the selected block, whose tabs decide the one shown
  */
 function useInspectorTab(
   styleState: StyleStateBinding | undefined,
   asked: number | undefined,
+  added: number | undefined,
   inspection: BlockInspection | null
 ): { readonly shown: string; readonly choose: (tab: string) => void } {
   // The tab the AUTHOR chose, kept whichever block is selected.
@@ -452,12 +467,22 @@ function useInspectorTab(
   // A list's sort asked for from its canvas note is on the Content tab, so
   // the author is taken there, once per ask, from wherever they were.
   // Each ask moves the tab once: a new style-state setter is no new ask.
-  const answeredAsk = React.useRef<number | undefined>(undefined);
-  React.useEffect(() => {
-    if (asked === undefined || asked === answeredAsk.current) return;
-    answeredAsk.current = asked;
+  useContentOnce(asked, () => {
     setTab("content");
-  }, [asked]);
+  });
+  // And a block just added from Add, once per add after the mount: Content,
+  // or the new block's first tab where it has none, kept as the chosen tab.
+  const tabsOfAdded =
+    inspection === null ? undefined : inspectorTabsOf(inspection);
+  useContentOnce(
+    added,
+    () => {
+      setTab(
+        tabsOfAdded === undefined ? "content" : shownTab("content", tabsOfAdded)
+      );
+    },
+    { fromMount: true }
+  );
 
   const shown =
     inspection === null ? tab : shownTab(tab, inspectorTabsOf(inspection));
@@ -471,17 +496,74 @@ function useInspectorTab(
   return { shown, choose: setTab };
 }
 
+/**
+ * Keep the panel's top's height on the panel as `--nx-inspector-head-size`,
+ * so the editing bar sticks right under it whatever the top holds (a lock
+ * line, the search row while open). Measured, since what the top holds
+ * changes with the block and the author's search; nothing where the browser
+ * cannot observe a size.
+ */
+function useHeadSize(
+  root: React.RefObject<HTMLDivElement | null>
+): (top: HTMLDivElement | null) => void {
+  const observer = React.useRef<ResizeObserver | null>(null);
+  return React.useCallback(
+    (top: HTMLDivElement | null) => {
+      observer.current?.disconnect();
+      observer.current = null;
+      if (top === null || typeof ResizeObserver === "undefined") return;
+      const watch = new ResizeObserver(() => {
+        // Its layout height: the panel is never transformed, so this is
+        // the room it takes at the top.
+        root.current?.style.setProperty(
+          "--nx-inspector-head-size",
+          `${String(top.offsetHeight)}px`
+        );
+      });
+      watch.observe(top);
+      observer.current = watch;
+    },
+    [root]
+  );
+}
+
+/**
+ * Answer each new count once; a count already answered moves nothing, so a
+ * re-render, or a new setter, is no new ask. Held per count rather than per
+ * event, so each host only has to count. `fromMount` takes the count the
+ * panel mounts with as answered, so only a later one moves the tab.
+ *
+ * The answer is read when the count changes, from the render that brought
+ * it, so it sees the block selected with it.
+ */
+function useContentOnce(
+  count: number | undefined,
+  answer: () => void,
+  { fromMount = false }: { readonly fromMount?: boolean } = {}
+): void {
+  const answered = React.useRef<number | undefined>(
+    fromMount ? count : undefined
+  );
+  const latest = React.useRef(answer);
+  latest.current = answer;
+  React.useEffect(() => {
+    if (count === undefined || count === answered.current) return;
+    answered.current = count;
+    latest.current();
+  }, [count]);
+}
+
 /** The tab list: one Tab stop, with arrows, Home and End between the tabs. */
 function InspectorTabList({
   tabs,
 }: {
   tabs: readonly InspectorTab[];
 }): React.JSX.Element {
-  // One segmented bar across the start of the panel, drawn unlike the value
-  // choices below it; the classes carry the inspector's own tab rules over
-  // the shared tabs'. The options menu is at
-  // the end of the search row below, after "Only changed", so the keyboard
-  // meets the panel's head in the order it reads.
+  // One segmented bar across the panel under the block's header, drawn unlike
+  // the value choices below it; the classes carry the inspector's own tab
+  // rules over the shared tabs'. The search and the panel's options are in
+  // the header above, so the keyboard meets the panel's top in the order it
+  // reads.
   return (
     <div className="nx-inspector__tabrow">
       <InspectorTabs tabs={tabs} />
@@ -554,7 +636,7 @@ function ContentTabPanel({
 
 /**
  * The selected block's card: its icon, type, name and lock, and the verbs
- * its menu offers.
+ * its menu offers, with the panel's search and its own menu items.
  */
 function SelectedBlockCard({
   block,
@@ -562,6 +644,8 @@ function SelectedBlockCard({
   verbs,
   reasonId,
   editingIn,
+  tools,
+  panelItems,
 }: {
   block: BlockInspection;
   editor: InspectorPanelProps["editor"];
@@ -569,6 +653,10 @@ function SelectedBlockCard({
   reasonId: string;
   /** The region edited in place, which the card's title names. */
   editingIn: string | undefined;
+  /** The panel's search button, at the end of the head. */
+  tools: React.ReactNode;
+  /** The panel's own items, in the card's menu. */
+  panelItems: React.ReactNode;
 }): React.JSX.Element {
   const lock = lockStatusOf(editor.document, block.nodeId, lockViewOf(editor));
   // A picture in a gallery reads by its place there, with a way back to it.
@@ -590,6 +678,10 @@ function SelectedBlockCard({
       type={block.label}
       name={block.identity.name}
       description={block.description}
+      // The head is kept to one line: the description waits behind the ⓘ.
+      // A placed component's card keeps its line on view instead, because
+      // "used on N pages" tells the author how far an edit reaches.
+      descriptionAsHelp={true}
       lock={lock}
       // Withheld while a Layers lock holds the block, its own or one around
       // it: renaming is a change like any other, and the op layer refuses it.
@@ -607,10 +699,12 @@ function SelectedBlockCard({
       lockHeld={
         layersLockChangeable(lock)
           ? undefined
-          : "The area it sits in fixes this."
+          : "The part it sits in fixes this."
       }
       verbs={verbs}
       reasonId={reasonId}
+      tools={tools}
+      panelItems={panelItems}
     />
   );
 }
@@ -630,6 +724,7 @@ function SelectionInspector({
   breakpointsStatus = "ready",
   documentSettings,
   customCss,
+  added,
   // What only the Style tab reads, carried to it whole.
   ...styleOnly
 }: Omit<
@@ -676,9 +771,10 @@ function SelectionInspector({
   const { shown, choose } = useInspectorTab(
     styleState,
     editor.sortFieldAsked?.seq,
+    added,
     inspection
   );
-  // "Find a setting" and "Only changed", kept across selections above this.
+  // "Find a setting" and "Set here", kept across selections above this.
   const filter = useFilterState();
   const find = useFindShortcut();
   // What the Style tab draws, while it is open, for the target it edits.
@@ -705,19 +801,20 @@ function SelectionInspector({
   const fields = React.useContext(ComponentFieldsContext);
   // Where the panel reads a block's settings from, for the filter and for a
   // setting asked for from outside the panel alike.
-  const reading: MatchReading = {
-    state: styleState?.state,
+  const reading = matchReadingOf({
+    styleState,
     breakpoint,
     breakpoints: styleOnly.breakpoints,
     reportedStyle,
     orientation: canvas.orientation,
     editor,
     library: styleOnly.classLibrary,
-    // Custom CSS is found and counted only where Advanced draws it.
-    offersCustomCss: customCss !== undefined,
-  };
+    customCss,
+  });
   // The panel's root, where a setting asked for from a page check is found.
   const root = React.useRef<HTMLDivElement>(null);
+  // The panel's top, whose height the Style tab's editing bar sticks under.
+  const head = useHeadSize(root);
   useAskedSetting({
     asked: editor.settingAsked,
     nodeId: inspection?.nodeId,
@@ -766,17 +863,6 @@ function SelectionInspector({
   return (
     // The "/" shortcut is the panel's: from anywhere in it but a text field.
     <div className="nx-inspector" onKeyDown={find.onKeyDown} ref={root}>
-      <SelectedBlockCard
-        // Keyed by node, so a rename half-typed for one block does not carry
-        // to the next.
-        key={`${block.nodeId}:card`}
-        block={block}
-        editor={editor}
-        verbs={verbs}
-        reasonId={reasonId}
-        editingIn={styleOnly.editingIn}
-      />
-
       {/*
         Held HERE, so the chosen tab survives a change of selection — an author
         styling one block after another means to stay on Style. This element's
@@ -792,13 +878,30 @@ function SelectionInspector({
             onValueChange={choose}
             className="nx-inspector__tabs"
           >
-            <InspectorTabList tabs={tabs} />
-            {/* Under the tabs, on every tab; before the panels in the page's
-            order, so a sticky header can hold the two together. */}
-            <SettingsSearchRow
-              field={find.field}
-              end={<PanelOptions tab={shown} />}
-            />
+            {/* The panel's top, in reading order and held together at the
+                top while a tab scrolls: the block's name with the panel's
+                search and its "⋯", the search row while it is open, then the
+                tabs. */}
+            <div
+              className="nx-inspector__head"
+              data-inspector-head=""
+              ref={head}
+            >
+              <SelectedBlockCard
+                // Keyed by node, so a rename half-typed for one block does
+                // not carry to the next.
+                key={`${block.nodeId}:card`}
+                block={block}
+                editor={editor}
+                verbs={verbs}
+                reasonId={reasonId}
+                editingIn={styleOnly.editingIn}
+                tools={<SettingsSearchButton opener={find.opener} />}
+                panelItems={<PanelOptionItems tab={shown} />}
+              />
+              <SettingsSearchRow field={find.field} opener={find.opener} />
+              <InspectorTabList tabs={tabs} />
+            </div>
 
             {/*
           FORCE-MOUNTED, Content and Advanced both: a field commits on blur
@@ -851,13 +954,7 @@ function SelectionInspector({
               />
               <FilterNote tab="style" onChoose={choose} />
               <StyleChangedElsewhere
-                styles={
-                  // The Style tab's target, a shared style's own values
-                  // while one is edited; the block's otherwise.
-                  reportedStyle?.nodeId === block.nodeId
-                    ? reportedStyle.styles
-                    : styleNode?.styles
-                }
+                styles={editedStyles(reportedStyle, block.nodeId, styleNode)}
                 state={styleState}
                 breakpoint={breakpoint}
                 breakpoints={styleOnly.breakpoints}
@@ -914,7 +1011,39 @@ function SelectionInspector({
 }
 
 /**
- * Where else the selected block holds styles, under Style while Only changed
+ * Where the panel reads a block's settings from, from what the panel holds:
+ * the state and device edited, what the Style tab reported drawing, and
+ * whether Advanced draws Custom CSS, where it alone is found and counted.
+ */
+function matchReadingOf({
+  styleState,
+  customCss,
+  ...held
+}: Omit<MatchReading, "state" | "offersCustomCss"> & {
+  readonly styleState: StyleStateBinding | undefined;
+  readonly customCss: InspectorPanelProps["customCss"];
+}): MatchReading {
+  return {
+    ...held,
+    state: styleState?.state,
+    offersCustomCss: customCss !== undefined,
+  };
+}
+
+/**
+ * The styles the Style tab edits for the block: a shared style's own values
+ * while one is edited, as the tab reported them; the block's otherwise.
+ */
+function editedStyles(
+  reported: ReportedStyle | undefined,
+  nodeId: string,
+  node: { readonly styles?: unknown } | null | undefined
+): unknown {
+  return reported?.nodeId === nodeId ? reported.styles : node?.styles;
+}
+
+/**
+ * Where else the selected block holds styles, under Style while Set here
  * is on: by device at the edited state, by state at the edited device.
  */
 function StyleChangedElsewhere({
@@ -996,27 +1125,62 @@ function blockEntries(
 ): SettingEntry[] {
   const { sections, parent, family } = styleOfBlock(document, block, at);
   const node = findNode(document.nodes, block.nodeId);
+  // What the open Style tab reported drawing, or nothing reported.
+  const reported: Partial<ReportedStyle> = at.reported ?? {};
+  const shared = reported.shared === true;
+  const drawn = drawnSections(sections, shared ? undefined : node, reported);
+  const style = styleEntries(
+    sections,
+    block,
+    shortcutsAt(node, at),
+    parent,
+    at.flow,
+    // Whether Arrange owns the space rows, as the open Style tab reads it.
+    reported.arranges,
+    // What the author added there, and what stays where it was drawn.
+    { added: reported.added, kept: reported.kept },
+    // Where the open Style tab draws the Width field.
+    reported.widthPlace,
+    family
+  );
   return [
     ...contentEntries(block, node, at.breakpoints),
-    ...styleEntries(
-      sections,
-      block,
-      shortcutsAt(node, at),
-      parent,
-      at.flow,
-      // Whether Arrange owns the space rows, as the open Style tab reads it.
-      at.reported?.arranges,
-      // What the author added there, and what stays where it was drawn.
-      { added: at.reported?.added, kept: at.reported?.kept },
-      // Where the open Style tab draws the Width field.
-      at.reported?.widthPlace,
-      family
+    // Arrange, drawn above Layout's rows.
+    ...arrangeEntries(drawn, sections, node?.type),
+    ...style,
+    // The Text section's "Text style", drawn above its rows.
+    ...textStyleEntries(
+      node,
+      at.library,
+      drawn.find(section => section.key === TEXT_SECTION),
+      shared
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
-    // The Block style section, drawn above the Style tab's bar.
+    // The "Applied style" row, drawn under the Style tab's bar.
     ...blockStyleEntries(at.editor, at.library),
   ];
 }
+
+/**
+ * The sections as the Style tab draws them, placed by the one rule it places
+ * them by: where Arrange and the Text style picker are drawn. `owner` is the
+ * block whose type places them, none while a shared style is edited.
+ */
+function drawnSections(
+  sections: Parameters<typeof arrangeCssProperties>[0],
+  owner: { readonly type: string } | undefined,
+  reported: Partial<ReportedStyle>
+): ReturnType<typeof arrangeCssProperties>["sections"] {
+  return arrangeCssProperties(sections, {
+    blockType: owner?.type,
+    arranges: reported.arranges,
+    added: reported.added,
+    kept: reported.kept,
+  }).sections;
+}
+
+/** The Style tab's Text section, whose lead is the Text style picker. */
+const TEXT_SECTION = "typography";
 
 /** Where the selected block is edited, for what the filter keeps of it. */
 /** What the panel holds that a block's settings are read against. */

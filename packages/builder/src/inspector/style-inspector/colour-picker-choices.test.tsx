@@ -235,6 +235,19 @@ describe("the picker's order", () => {
     ).toEqual(["Paper", "Ink"]);
   });
 
+  it("heads each colour group with its name as the author typed it", () => {
+    // The heading is the group's name, not the picker's own label: it takes
+    // the typed-name style (no capitals), as the Colors tab's heading does.
+    mountLive();
+    open(BACKGROUND);
+    const brand = within(list())
+      .getByRole("group", { name: "Brand" })
+      .closest("li")
+      ?.querySelector(".nx-vars__group-name");
+    expect(brand?.textContent).toBe("Brand");
+    expect(brand?.classList.contains("nx-vars__group-name--typed")).toBe(true);
+  });
+
   it("on a text colour: the same order without None", () => {
     mountLive();
     open(TEXT);

@@ -181,12 +181,18 @@ function marked(name: string, option: string): string | null {
 }
 
 /** The names of Arrange's rows, in order. */
+/** Each row's name: a style field's label words, or the row's label. */
 function rowNames(): string[] {
   return [
     ...arrange().querySelectorAll<HTMLElement>(
-      ".nx-inspector__field-name, .nx-style-inspector__field-label-text"
+      ":scope .nx-inspector__field > :is(label, .nx-inspector__field-name)"
     ),
-  ].map(each => each.textContent?.trim() ?? "");
+  ].map(
+    each =>
+      (
+        each.querySelector(".nx-style-inspector__field-label-text") ?? each
+      ).textContent?.trim() ?? ""
+  );
 }
 
 function cssLine(): string | null | undefined {
@@ -414,6 +420,62 @@ describe("the space between a container's blocks", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     return text;
   }
+
+  /** The Gap field's number box. */
+  function gapInput(): HTMLInputElement {
+    const label = [
+      ...arrange().querySelectorAll<HTMLElement>(
+        ".nx-style-inspector__field-label-text"
+      ),
+    ].find(each => each.textContent?.trim() === "Gap");
+    const input = label
+      ?.closest<HTMLElement>(".nx-inspector__field")
+      ?.querySelector<HTMLInputElement>("input");
+    if (input === null || input === undefined) throw new Error("no Gap box");
+    return input;
+  }
+
+  it("writes a Stack's gap alone, at every device, and it stays a Stack", () => {
+    cssNamesShown = true;
+    for (const device of [BASE_BREAKPOINT, "md", "sm"]) {
+      mount(undefined, device);
+      const input = gapInput();
+      act(() => input.focus());
+      fireEvent.change(input, { target: { value: "48" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      // The gap and nothing else: no display, no direction, at this device
+      // or any other.
+      expect(stored(device), device).toEqual({ gap: "48px" });
+      const node = findNode(editor().document.nodes, "box");
+      expect(JSON.stringify(node?.styles), device).not.toMatch(
+        /display|flexDirection/
+      );
+      expect(marked("Arrange", "Stack"), device).toBe("true");
+      expect(cssLine(), device).toBe("display: block");
+      // Nothing says the gap is unused: in block flow it spaces the blocks.
+      expect(arrange().querySelector(".nx-arrange__unused"), device).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("still lays out a Stack that spaces nothing in flow as a flex column for its gap", () => {
+    // An Accordion is a grid by default and has no gap of its own in block
+    // flow, so a gap set on it as a Stack would reach no block.
+    mount(
+      { base: { base: { display: "block" } } },
+      BASE_BREAKPOINT,
+      "core/accordion"
+    );
+    const input = gapInput();
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "24" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(stored()).toEqual({
+      display: "flex",
+      flexDirection: "column",
+      gap: "24px",
+    });
+  });
 
   it("is called Gap on a Stack, a Row and a Grid, with its hint", async () => {
     for (const mode of ["Stack", "Row", "Grid"]) {

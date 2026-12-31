@@ -4,10 +4,10 @@
  * unsaved, "Save header" once it is edited, "Saving…" while it saves, then
  * "✓ Saved" again; "Published" once the live header matches.
  *
- * Seeded through the admin API: a header and a footer component in a
- * published set made the site's default, and a page of its own per test,
- * so no test's open editor holds another's lock. The site's previous default
- * is put back afterwards.
+ * Seeded through the admin API: a header and a footer component made the
+ * site's default header and footer, and a page of its own per test, so no
+ * test's open editor holds another's lock. The site's previous default header
+ * and footer are put back afterwards.
  *
  * @module tests/builder-header-save-states.spec
  */
@@ -16,6 +16,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { canvasRoot, clickBlock } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { replaceWords } from "./support/rich-field";
+import {
+  component,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { test } from "./support/test";
 
 test.describe.configure({
@@ -25,11 +33,10 @@ test.describe.configure({
 });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 
-let previousDefault: string | null | undefined;
-let seededSet: string | undefined;
+/** The site's defaults before this file changed them, put back at the end. */
+let previousDefault: SiteParts | undefined;
 
 /** An entry's id from a create, failing loudly on a refusal. */
 async function idOf(
@@ -55,71 +62,34 @@ const heading = (id: string, text: string) => ({
   props: { text, level: "h2" },
 });
 
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
-  });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
-}
-
-/** A header and a footer in a published set, made the site's default once. */
+/** A header and a footer, made the site's defaults once. */
 async function seed(page: Page): Promise<void> {
-  if (seededSet !== undefined) return;
+  if (previousDefault !== undefined) return;
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as {
-    meta: { defaultLayout: string | null };
-  };
-  previousDefault = choices.meta.defaultLayout;
+  const before = await readSiteParts(api);
   const part = (area: "header" | "footer", nodes: readonly object[]) =>
-    api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `save-states-${area}`,
-        slug: `save-states-${area}-${STAMP}`,
-        area,
-        content: { formatVersion: 1, kind: "component", nodes },
-        status: "published",
-      },
+    partComponent(api, {
+      title: `save-states-${area}`,
+      slug: `save-states-${area}-${STAMP}`,
+      area,
+      nodes,
     });
-  const header = await idOf(
-    await part("header", [heading("brand", `Harbour ${STAMP}`)]),
-    "the header"
-  );
-  const footer = await idOf(
-    await part("footer", [heading("legal", `Quay ${STAMP}`)]),
-    "the footer"
-  );
-  seededSet = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Save states ${STAMP}`,
-        slug: `save-states-${STAMP}`,
-        areas: [
-          { area: "header", component: header },
-          { area: "footer", component: footer },
-        ],
-        status: "published",
-      },
-    }),
-    "the set"
-  );
-  await makeDefault(page, seededSet);
+  const header = await part("header", [heading("brand", `Harbour ${STAMP}`)]);
+  const footer = await part("footer", [heading("legal", `Quay ${STAMP}`)]);
+  previousDefault = before;
+  await setSiteParts(page, {
+    header: component(header),
+    footer: component(footer),
+  });
 }
 
 test.afterAll(async ({ browser }) => {
-  if (previousDefault == null) return;
+  if (previousDefault === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, previousDefault);
+    await setSiteParts(page, previousDefault);
   } finally {
     await page.close();
   }
@@ -183,7 +153,7 @@ async function rename(page: Page, id: string, to: string): Promise<void> {
   const text = page
     .getByRole("complementary")
     .getByRole("textbox", { name: "Text" });
-  await text.fill(to);
+  await replaceWords(text, to);
   await text.press("Tab");
 }
 

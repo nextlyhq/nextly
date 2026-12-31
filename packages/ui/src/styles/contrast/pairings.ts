@@ -108,6 +108,12 @@ const BASE_TEXT: Pairing[] = [
     label: "primary on-color",
   },
   {
+    fg: "--nx-primary-foreground",
+    bg: "--nx-primary-hover",
+    kind: "text",
+    label: "primary on-color (hovered fill)",
+  },
+  {
     fg: "--nx-secondary-foreground",
     bg: "--nx-secondary",
     kind: "text",
@@ -658,7 +664,54 @@ const STATUS_TOKEN_PAIRS: Pairing[] = STATUS_TOKENS.flatMap((s): Pairing[] => [
   },
 ]);
 
+// The environment mark: the environment's name in its own ink, and the site's
+// label and the address in the page's words, on the strip's tinted surface;
+// the strip's edge against the page it rules off; and HELD's words on its red.
+// A held strip is the danger surface, whose text pairs are held above. The
+// strip's hover is a ring, never a fill, so these hold hovered too.
+const ENVIRONMENT_MARK: Pairing[] = [
+  ...(["local", "staging"] as const).flatMap((environment): Pairing[] => [
+    {
+      fg: `--nx-environment-${environment}`,
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `${environment}'s name on its strip`,
+    },
+    {
+      fg: "--nx-foreground",
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `the site's label on the ${environment} strip`,
+    },
+    {
+      fg: "--nx-muted-foreground",
+      bg: `--nx-environment-${environment}-surface`,
+      kind: "text",
+      label: `the address on the ${environment} strip`,
+    },
+    {
+      fg: `--nx-environment-${environment}`,
+      bg: "--nx-background",
+      kind: "ui",
+      label: `the ${environment} strip's edge on the page`,
+    },
+  ]),
+  {
+    fg: "--nx-muted-foreground",
+    bg: "--nx-danger-surface",
+    kind: "text",
+    label: "the address on a held strip",
+  },
+  {
+    fg: "--nx-held-foreground",
+    bg: "--nx-held-solid",
+    kind: "text",
+    label: "HELD on its red",
+  },
+];
+
 export const PAIRINGS: Pairing[] = [
+  ...ENVIRONMENT_MARK,
   ...STATUS_TOKEN_PAIRS,
   ...CHART_MARKS,
   ...BASE_TEXT,
@@ -687,6 +740,11 @@ export interface Exclusion {
  * exact coverage boundary instead of inferring it from silence.
  */
 export const EXCLUSIONS: Exclusion[] = [
+  {
+    token: "--nx-tint-<name>-fg on --nx-tint-<name>-bg (plugin tiles)",
+    reason:
+      "Asserted, but not from this table: `plugin-tile-tints.test.ts` reads every tint the theme declares and holds each tile's glyph to the graphic minimum in both modes. Listing the tints here as well would be a second copy of the palette that could miss one the theme declares.",
+  },
   {
     token: "--nx-{success,warning,danger,info}-border",
     reason:

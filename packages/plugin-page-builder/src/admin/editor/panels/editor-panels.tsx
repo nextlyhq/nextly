@@ -10,6 +10,7 @@
 import {
   allBlocks,
   type AnyBlockDefinition,
+  type BlockDocument,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 import {
@@ -23,8 +24,6 @@ import type {
 } from "@nextlyhq/builder";
 import {
   type UseBuilderChecklistResult,
-  ComponentsPanel,
-  InsertPanel,
   InsertPicker,
   LayersPanel,
   useInsertPicker,
@@ -35,7 +34,6 @@ import {
   type InsertPickerTarget,
   type InsertPlace,
   type LayersRegionRow,
-  type LibraryTierState,
   type MiniatureSession,
   useMiniatureSession,
   blockStyleFoldId,
@@ -54,10 +52,7 @@ import type { Control, FieldValues } from "react-hook-form";
 import type { ComponentLibraryRead } from "../../component-library-client";
 import { lazyPart } from "../../lazy-part";
 import { usePageLayoutSettings, type RegionCardFacts } from "../../page-layout";
-import {
-  usePatternLibrary,
-  type LibraryReadState,
-} from "../../pattern-library-client";
+import { usePatternLibrary } from "../../pattern-library-client";
 import { usePictureContext } from "../canvas/canvas-page-context";
 import {
   useCanvasPreviewMode,
@@ -67,6 +62,7 @@ import type {
   CanvasInputs,
   SiteStyleInputs,
 } from "../canvas/use-render-inputs";
+import { ComponentsPanelWithActions } from "../components/component-row-actions";
 import {
   offeredSelfOf,
   withoutSelf,
@@ -97,33 +93,29 @@ import {
   type OpenPage,
 } from "../design/site-style-studios";
 import type { TextStylesTab as TextStylesTabPart } from "../design/site-text-styles-tab";
-import { readSiteHeaderFooter } from "../header-footer/double-header-notice";
-import {
-  useEmptyRegionBands,
-  type EmptyRegionBands,
-} from "../header-footer/empty-region-bands";
 import {
   usePageRegions,
   type SelectedRegion,
 } from "../header-footer/selected-region";
-import type { SetMode } from "../header-footer/set-regions";
 import {
   checklistStoreFor,
   designFoldsStoreFor,
 } from "../mount/editor-preference-stores";
 import type { EditorMount } from "../mount/use-editor-mount";
+import type { SettingsTabRequest } from "../page-settings/settings-tab-request";
 
+import { useAddedFromAdd, type AddedFromAdd } from "./added-from-add";
 import {
   admitsComponents,
   allowedPalette,
   patternsAdmitted,
   useFieldAllow,
 } from "./field-allow";
-import { usePagesPanel, type PagesPanelMount } from "./pages-panel";
 import {
-  useSectionPictures,
-  type SectionPictureInputs,
-} from "./section-pictures";
+  InsertPanelWithLibrary,
+  tierStateOf,
+} from "./insert-panel-with-library";
+import { usePagesPanel, type PagesPanelMount } from "./pages-panel";
 
 /**
  * The Fonts screen, fetched when it first opens over the Design panel rather
@@ -178,164 +170,16 @@ const AVAILABLE_PANELS = [
 ] as const;
 
 /**
- * The panels a header & footer set's own screen offers while neither its
- * header nor its footer is edited in place: the set has no page to add to,
- * so Add and Components wait until one of them is.
- */
-const SET_PANELS = ["layers", "pages", "design"] as const;
-
-/**
- * Whether the getting-started card is shown: not on a set's own screen,
- * which has no page to build; and not until the author is known, whose own
- * dismissal is the one to read. `checklist === false` is the only value that
- * turns it off: an absent config and a malformed one both leave it on.
+ * Whether the getting-started card is shown: not until the author is known,
+ * whose own dismissal is the one to read. `checklist === false` is the only
+ * value that turns it off: an absent config and a malformed one both leave
+ * it on.
  */
 function checklistOffered(
-  set: SetMode | undefined,
   clientConfig: EditorMount["clientConfig"],
   store: unknown
 ): boolean {
-  return (
-    set === undefined &&
-    clientConfig?.checklist !== false &&
-    store !== undefined
-  );
-}
-
-/**
- * Whether a page is open, one of the Pages panel's list: not a component or
- * a pattern, and not a set's own screen, whose page is a placeholder.
- */
-function editsAPage(
-  mount: Pick<EditorMount, "initialDocument">,
-  set: SetMode | undefined
-): boolean {
-  return mount.initialDocument.kind === "page" && set === undefined;
-}
-
-/** The left panels offered, by what is being edited. */
-function availablePanelsFor(
-  set: SetMode | undefined,
-  editingRegion: boolean
-): readonly (typeof AVAILABLE_PANELS)[number][] {
-  return set === undefined || editingRegion ? AVAILABLE_PANELS : SET_PANELS;
-}
-
-/**
- * The insert panel, with this site's saved patterns.
- *
- * A component of its own so the library is read WHEN THE PANEL OPENS. The shell
- * calls `renderPanel` only for the panel that is open and keys it by which one,
- * so this mounts on the way in and unmounts on the way out — where reading in
- * the editor's own body fetched every saved pattern on every editor mount, for
- * authors who never visit Insert.
- *
- * It also settles the freshness question at the right moment. Patterns are
- * created and published through the ordinary collection screens, which know
- * nothing about this route, so there is nothing to invalidate this cache on a
- * write; opening the panel is exactly when an author expects to see what they
- * just saved.
- *
- * The panel itself stays a pure surface over what it is given. It takes a
- * registry and a list, and asking for its own data would make every host that
- * renders it depend on this plugin's route.
- */
-function InsertPanelWithLibrary({
-  components,
-  offerablePatterns,
-  pictures,
-  ...props
-}: {
-  editor: React.ComponentProps<typeof InsertPanel>["editor"];
-  categoryOrder: React.ComponentProps<typeof InsertPanel>["categoryOrder"];
-  blockOrder: React.ComponentProps<typeof InsertPanel>["blockOrder"];
-  beginInsertDrag: React.ComponentProps<typeof InsertPanel>["beginInsertDrag"];
-  /** The container to add inside, when its "+" asked for it. */
-  inside?: string;
-  /** The block to add right after, when the "+" in the gap below it asked. */
-  after?: string;
-  /** Any other place chosen by position, carried from the in-place picker. */
-  at?: React.ComponentProps<typeof InsertPanel>["at"];
-  /** The blocks the field accepts, where it names them. */
-  definitions?: React.ComponentProps<typeof InsertPanel>["definitions"];
-  /** A canvas press still to answer, and where to say it was answered. */
-  summoned: React.ComponentProps<typeof InsertPanel>["summoned"];
-  onSummoned: React.ComponentProps<typeof InsertPanel>["onSummoned"];
-  /**
-   * The component tier, read by the EDITOR rather than here.
-   *
-   * The canvas needs the same definitions to draw an instance, and it needs
-   * them whether or not this panel is ever opened — so the editor makes that
-   * read once and hands it down WHOLE: the list the tiles are built from, the
-   * lookup the canvas resolves against — so a tile's roots are the roots the
-   * canvas will draw — and where the read stands, which the panel says.
-   */
-  components: ComponentLibraryRead;
-  /**
-   * The patterns this edit may offer, out of the rows read HERE.
-   *
-   * A pattern can place a component, so editing a component has to leave out
-   * the patterns that reach it — the same question the component tier is
-   * filtered by, and it needs the same graph. That graph and the facts it is
-   * asked against belong to the editor above, and the rows belong here, so
-   * the rule comes down and is applied where the rows are.
-   */
-  offerablePatterns: (
-    patterns: readonly SavedPattern[]
-  ) => readonly SavedPattern[];
-  /**
-   * What a saved section's picture is drawn with, beside the component
-   * definitions above: the site's style as the canvas draws with it, the mode
-   * the canvas is previewed in, and the editor's picture session.
-   */
-  pictures: Omit<SectionPictureInputs, "definitions">;
-}): React.JSX.Element {
-  const library = usePatternLibrary();
-  const renderPicture = useSectionPictures({
-    ...pictures,
-    definitions: components.definitions,
-  });
-  const patterns = useMemo(
-    () => offerablePatterns(library.patterns),
-    [offerablePatterns, library.patterns]
-  );
-  return (
-    <InsertPanel
-      {...props}
-      patterns={patterns}
-      renderPicture={renderPicture}
-      components={components.components}
-      componentDefinitions={components.definitions}
-      library={{
-        patterns: tierStateOf(library),
-        components: tierStateOf(components),
-        // Both reads asked again: the panel offers one retry, and a tier that
-        // was fine is refetched at no cost the author can see.
-        retry: () => {
-          library.retry();
-          components.retry();
-        },
-      }}
-    />
-  );
-}
-
-/**
- * One tier's state as the panel says it, from the two facts a read carries.
- *
- * `unavailable` first, for the reason both reads name it first; then cut; and
- * a read still in flight is `ready` — an empty tier that will fill in a moment
- * is not one to explain.
- */
-function tierStateOf(read: {
-  state: LibraryReadState;
-  truncated: boolean;
-}): LibraryTierState {
-  if (read.state === "unavailable") return "unavailable";
-  // A failed refresh before a cut: the answer the cut describes is the one
-  // the retry replaces, and a library reloaded whole is reported cut again.
-  if (read.state === "stale") return "stale";
-  return read.truncated ? "cut" : "ready";
+  return clientConfig?.checklist !== false && store !== undefined;
 }
 
 /** What `useOfferedLibrary` returns. */
@@ -458,8 +302,9 @@ type PanelRequests = {
   /** The tab the press Add has yet to answer asks for, if it names one. */
   addSummonTab: AddTab | undefined;
   /**
-   * Opens Add as the editor's own request, on an empty page: shown in the
-   * left side unless the author hid that side themselves.
+   * Opens Add as the editor's own request, on an empty component, saved
+   * section or template (`opensAddOnEmpty`): shown in the left side unless
+   * the author hid that side themselves.
    */
   openAddUnlessHidden: () => void;
   /** The container the last "+" chose to add inside, if any. */
@@ -486,6 +331,24 @@ type PanelRequests = {
   designReveal: DesignRevealRequest | undefined;
   /** Told by Design each reveal request it has answered. */
   onDesignRevealed: (count: number) => void;
+  /**
+   * Opens Components on a search: Add's "Open Components", beside the line
+   * saying how many components the search in Add matches. With the place
+   * Add's Inside / After switch chose, which Components then places at,
+   * as a "+" chooses one.
+   */
+  openComponentsOn: (
+    query: string,
+    place?: { readonly inside: string } | { readonly after: string }
+  ) => void;
+  /**
+   * The search Components is to open on, until it has: set by
+   * `openComponentsOn`, so Components opened later from the rail starts
+   * with an empty search.
+   */
+  componentsSearch: string | undefined;
+  /** Told by Components that it opened on `componentsSearch`. */
+  onComponentsSearchTaken: () => void;
 };
 
 /** A request to open a panel, counted so the same one twice is two. */
@@ -559,11 +422,36 @@ function useOpenPanelRequest(): Pick<
  * a request naming a tab Design does not have is refused when compiled
  * rather than opening the first tab.
  */
-interface RequestPanel {
+export interface RequestPanel {
   (panel: LeftPanel): void;
   // A tab, or the Fonts screen opened over the panel.
   (panel: "design", view?: DesignView | typeof FONTS_SCREEN_VIEW): void;
   (panel: Exclude<LeftPanel, "design">, view?: string): void;
+}
+
+/**
+ * "Manage fonts…", from Design's Font controls and the inspector's alike: the
+ * site's Settings on its Fonts tab, the one Fonts screen the admin's Settings
+ * shows too, wherever the editor draws Settings and the person may change the
+ * site's design, whom that tab is shown to. Otherwise the Fonts screen over
+ * the Design panel: read-only for someone who may only read the design, so
+ * they keep the view they have.
+ *
+ * @param requestPanel - The editor's panel request
+ * @param askSite - Opens the site's Settings on a tab; absent where the
+ *   editor draws no Settings
+ * @param mayChangeDesign - Whether the person may change the site's design
+ * @returns What "Manage fonts…" does
+ */
+export function manageFontsOf(
+  requestPanel: RequestPanel,
+  askSite: SettingsTabRequest["askSite"] | undefined,
+  mayChangeDesign: boolean
+): () => void {
+  if (askSite === undefined || !mayChangeDesign) {
+    return () => requestPanel("design", FONTS_SCREEN_VIEW);
+  }
+  return () => askSite("fonts");
 }
 
 /** A tab of the Add panel a press can ask for. */
@@ -604,8 +492,41 @@ function heldPlaces(
   };
 }
 
-/** Requests to open a panel from the canvas. */
-function usePanelRequests(selectedId: string | null): PanelRequests {
+/**
+ * Add's "Open Components": a request for the Components panel, with the
+ * search it is to open on held until Components says it has it.
+ */
+function useComponentsSearch(
+  requestPanel: RequestPanel,
+  setPlaceRequest: (place: InsertPlaceRequest) => void
+): Pick<
+  PanelRequests,
+  "openComponentsOn" | "componentsSearch" | "onComponentsSearchTaken"
+> {
+  const [componentsSearch, setComponentsSearch] = useState<string | undefined>(
+    undefined
+  );
+  const openComponentsOn = useCallback<PanelRequests["openComponentsOn"]>(
+    (query, place) => {
+      setComponentsSearch(query);
+      // Held while the block it is about stays selected, as a "+"'s is.
+      if (place !== undefined) setPlaceRequest(place);
+      requestPanel("components");
+    },
+    [requestPanel, setPlaceRequest]
+  );
+  const onComponentsSearchTaken = useCallback(
+    () => setComponentsSearch(undefined),
+    []
+  );
+  return { openComponentsOn, componentsSearch, onComponentsSearchTaken };
+}
+
+/**
+ * Requests to open a panel from the canvas, and from one panel to another.
+ * Exported for its own test.
+ */
+export function usePanelRequests(selectedId: string | null): PanelRequests {
   /*
    * Opens the insert panel from the canvas itself, for the empty-container
    * appender: pressing its "+" must select the container AND show the panel
@@ -632,6 +553,7 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
   const [answeredPress, setAnsweredPress] = useState(0);
   const [pressTab, setPressTab] = useState<AddTab | undefined>(undefined);
   const reveals = useDesignReveals(requestPanel);
+  const componentsSearch = useComponentsSearch(requestPanel, setPlaceRequest);
   const openInsertPanel = useCallback(
     (place?: InsertPlaceRequest, tab?: AddTab): void => {
       setPlaceRequest(place);
@@ -664,6 +586,7 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
     addSummonTab: addPresses > answeredPress ? pressTab : undefined,
     onAddSummoned: setAnsweredPress,
     openAddUnlessHidden,
+    ...componentsSearch,
     ...reveals,
   };
 }
@@ -737,8 +660,6 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     control: Control<TFieldValues>;
     canvasRoot: HTMLElement | null;
     siteTokens: SiteTokenSet | undefined;
-    /** The header & footer set whose own screen this is, if it is one. */
-    set?: SetMode | undefined;
   }
 ): EditorPanels {
   const { editor, clientConfig } = mount;
@@ -753,8 +674,7 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     page.control,
     page.canvasRoot,
     { page: mount.page, active: editor },
-    useLookEditing(editor),
-    page.set
+    useLookEditing(editor)
   );
 
   /*
@@ -780,17 +700,18 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     // Not until the author is known: their own dismissal is the one to read,
     // and a card drawn before it arrives would flash for an author who
     // dismissed it.
-    enabled: checklistOffered(page.set, clientConfig, checklistStore),
+    enabled: checklistOffered(clientConfig, checklistStore),
     ...(checklistStore === undefined ? {} : { store: checklistStore }),
   });
 
   const library = useOfferedLibrary(mount, layoutRegions.cards);
-  const requests = useEditorRequests(editor, page.set !== undefined);
+  const requests = useEditorRequests(editor);
   // Whether the editor's search is open: ⌘K opens it, and so does the top
   // bar's button, so the state sits above both.
   const [searchOpen, setSearchOpen] = useState(false);
   // The Pages panel, and the request its rows send to open Settings.
-  const pages = usePagesPanel(editsAPage(mount, page.set), page.set?.id);
+  // Whether a page is open, one of its list: not a component or a pattern.
+  const pages = usePagesPanel(mount.initialDocument.kind === "page");
   // Which look the inspector edits on its own: chosen in the Design panel,
   // left by selecting a block or a header or footer, by the bar's Back, or
   // by Esc. Choosing one leaves a selected header or footer.
@@ -806,25 +727,17 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
     designFolds,
     // Settings is a dialog, not a panel: the entry's fields are drawn in Page
     // settings' General and Fields tabs.
-    availablePanels: availablePanelsFor(
-      page.set,
-      mount.editing.target.kind === "region"
-    ),
+    availablePanels: AVAILABLE_PANELS,
     pageLayout,
     canvasRegions: layoutRegions.canvas,
-    // Where the site default shows no header or footer, the canvas's band
-    // saying so, with its ways to fill it.
-    emptyRegionBands: useEmptyRegionBands({
-      empty: layoutRegions.empty,
-      siteHeaderFooter: readSiteHeaderFooter(clientConfig),
-      followsDefault: layoutRegions.followsDefault,
-      reread: layoutRegions.reread,
-    }),
     siteTokens: page.siteTokens,
     layersRegions: layoutRegions.selectedRegion.layers,
     selectedRegion: layoutRegions.selectedRegion,
     regionCards: layoutRegions.cards,
     rereadRegions: layoutRegions.reread,
+    // A block added from a panel: revealed and outlined on the canvas, and
+    // shown on Content in the right panel.
+    ...useAddedFromAdd(page.canvasRoot),
     ...library,
     ...requests,
   };
@@ -835,23 +748,39 @@ export function useEditorPanels<TFieldValues extends FieldValues>(
  * opened by "/" and by the canvas's add controls, with its way on to Add.
  */
 function useEditorRequests(
-  editor: EditorMount["editor"],
-  /** Whether this is a set's own screen, whose empty page is a placeholder. */
-  pageless: boolean
+  editor: EditorMount["editor"]
 ): PanelRequests & Pick<EditorPanels, "insertPicker" | "browseAll"> {
   const requests = usePanelRequests(editor.selectedId);
   const picker = usePickerPanel(editor, requests.openInsertPanel);
   useAddOnEmptyOpen(
-    !pageless && editor.document.nodes.length === 0,
+    opensAddOnEmpty(editor.document),
     requests.openAddUnlessHidden
   );
   return { ...requests, ...picker };
 }
 
 /**
- * An editor that opens on a document holding no blocks opens Add, which is
- * what an empty page needs first, unless the author hid the left side; asked
- * once, when the editor opens, and never again as blocks come and go.
+ * Whether an editor opening on `document` opens Add by itself: an empty
+ * document that is not a page.
+ *
+ * @param document - the document the editor opens on
+ */
+export function opensAddOnEmpty(
+  document: Pick<BlockDocument, "kind" | "nodes">
+): boolean {
+  return document.kind !== "page" && document.nodes.length === 0;
+}
+
+/**
+ * An editor that opens on a component, a saved section or a template holding
+ * no blocks opens Add, which is what it needs first, unless the author hid
+ * the left side; asked once, when the editor opens, and never again as blocks
+ * come and go.
+ *
+ * An empty PAGE opens with the left side as the author left it: its start
+ * area on the canvas offers "Start typing" beside "＋ Add a block" and the
+ * saved section, so a page of words is typed straight onto the page with no
+ * panel open beside it, and Add is one press away for a designed page.
  */
 function useAddOnEmptyOpen(empty: boolean, openAdd: () => void): void {
   const openedEmpty = useRef(empty);
@@ -871,7 +800,7 @@ function usePickerPanel(
 }
 
 /**
- * "Browse all blocks and saved sections →": the Add panel opened with the picker's
+ * "Browse all blocks and sections →": the Add panel opened with the picker's
  * target, so a block clicked there lands where it would have in the picker.
  *
  * - By the rule ("/"), nothing is carried: the panel places each block from
@@ -983,7 +912,8 @@ function PickerPatternRead({
  * computes itself.
  */
 export type EditorPanels = OfferedLibrary &
-  PanelRequests & {
+  PanelRequests &
+  AddedFromAdd & {
     checklist: UseBuilderChecklistResult;
     /** Where the author's folded Design groups are kept, once they are known. */
     designFolds: PreferenceStore | undefined;
@@ -991,8 +921,6 @@ export type EditorPanels = OfferedLibrary &
     pageLayout: ReactNode | null;
     /** The regions of the page's Layout, drawn locked around the page. */
     canvasRegions: readonly CanvasRegion[];
-    /** The bands where the site default shows no header or footer. */
-    emptyRegionBands: EmptyRegionBands;
     /** The site's variables as the panels offer them, once they are read. */
     siteTokens: SiteTokenSet | undefined;
     /** The same regions, as rows in Layers that select them. */
@@ -1057,6 +985,9 @@ export function editorPanelRenderer({
   addSummon,
   addSummonTab,
   onAddSummoned,
+  openComponentsOn,
+  componentsSearch,
+  onComponentsSearchTaken,
   pages,
   canvasRender,
   editedBreakpoint,
@@ -1069,6 +1000,11 @@ export function editorPanelRenderer({
   designReveal,
   onDesignRevealed,
   pictureSession,
+  onAddedFromAdd,
+  manageFonts,
+  requestPanel,
+  openInsertPanel,
+  mayCreatePattern,
 }: Pick<
   EditorMount,
   | "editor"
@@ -1076,6 +1012,7 @@ export function editorPanelRenderer({
   | "componentLibrary"
   | "componentVerbs"
   | "documentLimits"
+  | "mayCreatePattern"
 > & {
   /** The look edited on its own, which the Design panel's Block looks choose. */
   lookEditing?: LookEditingState;
@@ -1097,6 +1034,8 @@ export function editorPanelRenderer({
   layerVerbs?: React.ComponentProps<typeof LayersPanel>["verbs"];
   /** "Edit component", which the Components panel offers on each row. */
   componentView: Pick<ComponentView, "onEditComponent">;
+  /** "Manage fonts…", from Design's Font controls ({@link manageFontsOf}). */
+  manageFonts: () => void;
 } & Pick<
     SiteStyleInputs,
     | "canvasSiteStyle"
@@ -1133,7 +1072,16 @@ export function editorPanelRenderer({
     | "canvasRegions"
   > &
   Partial<
-    Pick<EditorPanels, "designReveal" | "onDesignRevealed">
+    Pick<
+      EditorPanels,
+      "openComponentsOn" | "componentsSearch" | "onComponentsSearchTaken"
+    >
+  > &
+  Partial<
+    Pick<EditorPanels, "designReveal" | "onDesignRevealed" | "onAddedFromAdd">
+  > &
+  Partial<
+    Pick<EditorPanels, "requestPanel" | "openInsertPanel">
   >): React.ComponentProps<typeof BuilderShell>["renderPanel"] {
   return (panel, view) => {
     /*
@@ -1151,6 +1099,15 @@ export function editorPanelRenderer({
       regions: canvasRegions,
       limits: documentLimits,
     };
+    // What an empty panel's button needs for its first step: the block
+    // verbs, which act on the selection as the menus do, and Layers, where a
+    // block is chosen first.
+    const firstStep = {
+      ...(layerVerbs === undefined ? {} : { verbs: layerVerbs }),
+      ...(requestPanel === undefined
+        ? {}
+        : { openLayers: () => requestPanel("layers") }),
+    };
     const panels: Partial<Record<LeftPanel, () => React.ReactNode>> = {
       add: () => (
         <InsertPanelWithLibrary
@@ -1158,6 +1115,11 @@ export function editorPanelRenderer({
           categoryOrder={CORE_CATEGORIES}
           blockOrder={CORE_PALETTE_ORDER}
           beginInsertDrag={drag.beginInsertDrag}
+          // Each block added, by a click or a drop, is shown: in view and
+          // outlined on the canvas, and on Content in the right panel.
+          {...(onAddedFromAdd === undefined
+            ? {}
+            : { onInsert: onAddedFromAdd })}
           components={offered}
           offerablePatterns={offerablePatterns}
           {...(palette === undefined ? {} : { definitions: palette })}
@@ -1171,7 +1133,14 @@ export function editorPanelRenderer({
           // was already open.
           summoned={addSummon}
           {...(addSummonTab === undefined ? {} : { summonedTab: addSummonTab })}
+          // A search here that matches components says how many, with a
+          // link that opens Components on the same search.
+          {...(openComponentsOn === undefined
+            ? {}
+            : { onOpenComponents: openComponentsOn })}
           onSummoned={onAddSummoned}
+          firstStep={firstStep}
+          mayCreatePattern={mayCreatePattern}
           pictures={{
             siteStyle: canvasSiteStyle,
             mode: previewMode?.mode,
@@ -1180,8 +1149,8 @@ export function editorPanelRenderer({
         />
       ),
       /*
-              The site's components, from the SAME offered read Add's
-              "Your components" group and the editor's search are handed, so
+              The site's components, from the SAME offered read Add counts
+              its search's matches in and the editor's search is handed, so
               a component this author may not read is offered nowhere, and
               placed through Add's own path, so the two panels cannot place
               differently. The rows the read holds and the panel does not
@@ -1189,7 +1158,7 @@ export function editorPanelRenderer({
               component being edited, and those that place it.
             */
       components: () => (
-        <ComponentsPanel
+        <ComponentsPanelWithActions
           editor={editor}
           components={offered.components}
           componentDefinitions={offered.definitions}
@@ -1202,6 +1171,10 @@ export function editorPanelRenderer({
             componentLibrary.components.length - offered.components.length
           }
           beginInsertDrag={drag.beginInsertDrag}
+          // A component placed from here is shown as one added from Add.
+          {...(onAddedFromAdd === undefined
+            ? {}
+            : { onInsert: onAddedFromAdd })}
           {...(insertInside === undefined ? {} : { inside: insertInside })}
           {...(insertAfter === undefined ? {} : { after: insertAfter })}
           {...(insertAt === undefined ? {} : { at: insertAt })}
@@ -1211,6 +1184,18 @@ export function editorPanelRenderer({
             ? {}
             : { onEditComponent: componentView.onEditComponent })}
           mayCreate={componentVerbs.mayCreate}
+          firstStep={firstStep}
+          // Rename where the author may change a component (the host offers
+          // Edit only then), Duplicate where they may make one.
+          mayRename={componentView.onEditComponent !== undefined}
+          mayDuplicate={componentVerbs.mayCreate}
+          // On the search Add's "Open Components" sent, once.
+          {...(componentsSearch === undefined
+            ? {}
+            : {
+                initialQuery: componentsSearch,
+                onInitialQueryTaken: onComponentsSearchTaken,
+              })}
         />
       ),
       /*
@@ -1256,6 +1241,10 @@ export function editorPanelRenderer({
           // A row chosen there scrolls its block into view here.
           canvasRoot={canvasElement}
           {...(layerVerbs === undefined ? {} : { verbs: layerVerbs })}
+          // An empty page's first step: Add, opened as the rail would.
+          {...(openInsertPanel === undefined
+            ? {}
+            : { onAddBlock: () => openInsertPanel() })}
         />
       ),
       // Read when the panel is drawn, as every other entry reads its inputs,
@@ -1295,8 +1284,9 @@ export function editorPanelRenderer({
                   siteStyleError
                 )}
                 fromCode={configSiteStyle?.fonts ?? []}
-                // Every Font control's "Manage fonts…" opens the Fonts screen.
-                onManageFonts={() => view.choose(FONTS_SCREEN_VIEW)}
+                // Every Font control's "Manage fonts…" opens the Fonts screen,
+                // the inspector's too: one way there for both.
+                onManageFonts={manageFonts}
               >
                 <TokensStudio
                   merged={offerableTokens(
@@ -1304,7 +1294,8 @@ export function editorPanelRenderer({
                     siteStylePending,
                     siteStyleError
                   )}
-                  supplied={configSiteStyle?.tokens}
+                  // The site's code tier: its tokens, and what it locks.
+                  code={configSiteStyle}
                   pending={siteStylePending}
                   // The class surface's library, the one the Shared styles tab
                   // lists, so a style using a variable says what it sets.
@@ -1358,14 +1349,6 @@ export function editorPanelRenderer({
                   )}
                   absence={siteStyleError !== null ? "failed" : "pending"}
                   onClose={() => close()}
-                  // A font's "Body font" or "Headings font": back to Type,
-                  // onto that role's picker.
-                  onOpenRole={role => {
-                    // Opened first, as a folded Fonts section draws no
-                    // rows to land on.
-                    reveal("font-roles");
-                    close(`[data-font-role="${role}"]`);
-                  }}
                   // A font variable is changed in the Type tab's variables:
                   // the screen closes onto it, its group opened and in view.
                   onOpenTokens={() => {
@@ -1405,6 +1388,7 @@ export function editorPanelRenderer({
             spacing: () => <PageVariablesTab tab="spacing" page={openPage} />,
             styles: () => (
               <SharedStylesStudio
+                firstStep={firstStep}
                 {...(lookEditing === undefined
                   ? {}
                   : {

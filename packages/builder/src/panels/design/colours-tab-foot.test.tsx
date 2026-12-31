@@ -16,6 +16,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { addThrough } from "./add-form.fixture";
 import { TokensPanel } from "./tokens-panel";
 import type { VariableGroup } from "./tokens-studio";
 
@@ -103,8 +104,8 @@ describe("the Colours tab's foot", () => {
   });
 
   it.each(["Used on this page", "Unused"])(
-    "draws a group made with New group while %s lists no colour, so it can be named",
-    filterName => {
+    "draws a group made with New group while %s lists no colour",
+    async filterName => {
       render(
         <TokensPanel
           tokens={SITE}
@@ -119,9 +120,15 @@ describe("the Colours tab's foot", () => {
       expect(
         document.querySelectorAll(".nx-vars__row[data-variable-key]")
       ).toHaveLength(0);
-      expect(screen.queryByRole("textbox", { name: "Group name" })).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "New group" }));
-      expect(screen.getByRole("textbox", { name: "Group name" })).toBeDefined();
+      await addThrough(
+        screen.getByRole("button", { name: "New group" }),
+        "New group",
+        "Add group",
+        { Name: "Accents" }
+      );
+      expect(
+        document.querySelector('[data-colour-group="Accents"]')
+      ).not.toBeNull();
     }
   );
 });

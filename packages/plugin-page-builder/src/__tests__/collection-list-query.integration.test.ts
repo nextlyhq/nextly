@@ -243,7 +243,9 @@ describe.each(getConfiguredTestDialects())(
         });
       }
       for (const word of ["banana", "Apple", "cherry", "apple", "Banana"]) {
-        ids[`word:${word}`] = await make(WORDS, { word });
+        // A title too: the collection declares none, so its title is the
+        // required one Draft/Published refuses to publish empty.
+        ids[`word:${word}`] = await make(WORDS, { title: word, word });
       }
       for (const [title, heading] of [
         ["d1", "Beta"],

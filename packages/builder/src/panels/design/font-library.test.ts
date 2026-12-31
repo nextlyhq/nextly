@@ -16,14 +16,12 @@ import {
   specimenText,
   specimenWeight,
   cutName,
-  familyDescription,
   familyStack,
   siteFamilies,
   withoutFamily,
   fontTokenRows,
   readStack,
   rowsNeedingAttention,
-  tokenNotes,
 } from "./font-library";
 
 const face = (family: string): FontFaceDef => ({
@@ -273,66 +271,6 @@ describe("the rows a fonts panel draws", () => {
   });
 });
 
-describe("the note a font variable gets", () => {
-  const rowsFor = (stacks: readonly string[], faces: FontFaceDef[] = []) =>
-    fontTokenRows({ tokens: stacks.map((v, i) => token(`t${i}`, v)) }, faces);
-
-  it("never calls a family missing or unavailable", () => {
-    const rows = rowsFor(["Brand, serif"]);
-    const text = tokenNotes(rows[0]!)[0]?.text ?? "";
-    expect(text).toContain("this site has no file for it");
-    expect(text.toLowerCase()).not.toContain("missing");
-    expect(text.toLowerCase()).not.toContain("unavailable");
-  });
-
-  it("says a DIFFERENT thing for an unreadable value than an unprovided one", () => {
-    const unreadable = tokenNotes(rowsFor(["10px, serif"])[0]!)[0]?.text ?? "";
-    const unprovided = tokenNotes(rowsFor(["Brand, serif"])[0]!)[0]?.text ?? "";
-    expect(unreadable).toContain("applies nothing");
-    expect(unprovided).toContain("see the next font");
-    expect(unreadable).not.toBe(unprovided);
-  });
-
-  it("does not promise a next family when the stack has none", () => {
-    // `Brand` alone has no later entry, so telling the author readers see "the
-    // next family in the list" names something that is not there.
-    const single = tokenNotes(rowsFor(["Brand"])[0]!)[0]?.text ?? "";
-    expect(single).toContain("the browser\u2019s default font");
-    expect(single).not.toContain("next font in the list");
-  });
-
-  it("says nothing about a row that is working as written", () => {
-    expect(tokenNotes(rowsFor(["serif"])[0]!)).toEqual([]);
-    expect(tokenNotes(rowsFor(['"Brand"'], [face("Brand")])[0]!)).toEqual([]);
-    // A lone CSS-wide keyword is a deliberate working value, not a fault.
-    expect(tokenNotes(rowsFor(["inherit"])[0]!)).toEqual([]);
-    // And a var() stack is readable; reporting it would be the false claim.
-    expect(tokenNotes(rowsFor(["var(--x), serif"])[0]!)).toEqual([]);
-  });
-
-  it("reads the DARK value too, and names the mode when one is declared", () => {
-    // The emitter applies `values.dark` in dark mode, so a token sound in light
-    // and unprovided in dark would otherwise report an all-clear while every
-    // dark-mode reader gets a substitution.
-    const rows = fontTokenRows(
-      {
-        tokens: [
-          {
-            name: "brand.body",
-            kind: "fontFamily",
-            values: { light: '"Brand", serif', dark: "Ghost, serif" },
-          },
-        ],
-      },
-      [face("Brand")]
-    );
-    const notes = tokenNotes(rows[0]!);
-    expect(notes.map(n => n.mode)).toEqual(["dark"]);
-    expect(notes[0]?.text).toContain("Ghost");
-    expect(rowsNeedingAttention(rows)).toHaveLength(1);
-  });
-});
-
 describe("the site's families", () => {
   const file = (id: string) => [
     { url: `/api/media/${id}/raw`, format: "woff2" },
@@ -417,13 +355,6 @@ describe("the site's families", () => {
     };
     const [mixed] = siteFamilies([geist, geistBold], [geist]);
     expect([mixed?.origin, mixed?.removable]).toEqual(["code", true]);
-  });
-
-  it("describes a family in words for its row's name", () => {
-    const [inter] = siteFamilies([interRegular, interBold, interItalic], []);
-    expect(inter === undefined ? "" : familyDescription(inter)).toBe(
-      "Inter, 3 styles: Regular 400, Bold 700, Italic 400, from Google Fonts"
-    );
   });
 
   it.each([

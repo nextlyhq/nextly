@@ -220,9 +220,9 @@ describe("an empty page", () => {
     const add = screen.getByRole("button", { name: "Add a block" });
     fireEvent.click(add);
     expect(onStart).toHaveBeenCalledWith(add);
-    const saved = screen.getByRole("button", { name: "Add a saved section" });
+    const saved = screen.getByRole("button", { name: "Add a section" });
     // Its words are the ones it is named by: Add, never Insert.
-    expect(saved.textContent).toBe("Add a saved section");
+    expect(saved.textContent).toBe("Add a section");
     fireEvent.click(saved);
     expect(onSavedSection).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/Insert/)).toBeNull();
@@ -256,10 +256,10 @@ describe("an empty page", () => {
     }
   );
 
-  it("offers no saved section where the host offers none", async () => {
+  it("offers no section where the host offers none", async () => {
     mount({ formatVersion: 1, kind: "component", nodes: [] } as never);
     await act(async () => undefined);
-    expect(screen.queryByRole("button", { name: /saved section/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a section" })).toBeNull();
   });
 
   it("folds starter pages behind one line with their count, and draws none with none", async () => {
@@ -283,9 +283,7 @@ describe("an empty page", () => {
     // Folded: the start area's three ways in, then one line with the count,
     // and no tile drawn.
     expect(screen.getByRole("button", { name: "Add a block" })).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Add a saved section" })
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add a section" })).toBeTruthy();
     expect(screen.getByText("or drag a block here")).toBeTruthy();
     const line = screen.getByRole("button", {
       name: "Or start from a ready-made page (3)",

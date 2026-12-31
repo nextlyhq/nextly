@@ -31,10 +31,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => {
   return {
     ...(await importOriginal<Record<string, unknown>>()),
     useBeforeDocumentAction: (
-      handler: (
-        action: string,
-        store: Store
-      ) => Promise<void> | void
+      handler: (action: string, store: Store) => Promise<void> | void
     ) => {
       const latest = React.useRef(handler);
       React.useEffect(() => {

@@ -1,0 +1,25 @@
+---
+title: AI_ACCESS_OFF
+description: "The site's command door and its discovery document answered as not there: the site's AI access is Off, or the address is not a Nextly site."
+---
+
+## Cause
+
+The site's command door and its discovery document answered as not there: the site's AI access is Off, or the address is not a Nextly site.
+
+A Nextly site answers its command door and discovery document as not there (404) while its AI access is Off, or while `NEXTLY_AI=off` or `ai: "off"` holds it there. The command line can't reach the site until an owner turns AI access on. An address that is not a Nextly site answers the same way, so check the address too. The command line never falls back to anything else, such as a database it could reach.
+
+## Fix
+
+- Ask an owner of the site to turn AI access on in Settings › AI › Access.
+- Check the address is the site's own.
+- Run the command again.
+
+## Example
+
+```text
+✗ AI access is off on example.com: an owner turns it on in Settings › AI › Access.
+  Why:  The site answered that it has no command door, which is how a Nextly site answers while its AI access is Off. An address that is not a Nextly site answers the same way.
+  Next: Ask an owner of the site to turn AI access on, or check the address, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-access-off  (AI_ACCESS_OFF)
+```

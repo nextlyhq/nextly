@@ -3,8 +3,8 @@
 /**
  * The page data meter: what the page being edited reads when it is
  * published, against the site's page data limit, counted once and drawn in
- * two places. The top bar shows it only from 80% of the limit (or when the
- * count fails); Page settings shows it at every level.
+ * two places, the top bar and Page settings, each only from 80% of the limit
+ * (or when the count fails).
  *
  * The limit is the site's: `pageBuilder({ maxQueries })`, sent to the editor
  * in the admin's client config, which the page routes render under too where
@@ -578,9 +578,9 @@ export function usePageDataCount({
 }
 
 /**
- * The page data meter, drawing `count`: in the top bar (the default), shown
- * from 80% of the limit or when the count fails; in Page settings, at every
- * level. Nothing for a document that is not counted.
+ * The page data meter, drawing `count`, in the top bar (the default) or in
+ * Page settings: shown from 80% of the limit or when the count fails.
+ * Nothing for a document that is not counted.
  */
 export function PageReadMeter({
   count,

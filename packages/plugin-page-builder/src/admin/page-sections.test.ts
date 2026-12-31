@@ -156,6 +156,28 @@ describe("pageSections", () => {
     ]);
   });
 
+  it("reads a formatted heading's words, without their formatting, as its first line", () => {
+    const text = {
+      root: {
+        type: "root",
+        children: [
+          {
+            type: "paragraph",
+            children: [
+              { type: "text", text: "Business", format: 1 },
+              { type: "text", text: " Growth", format: 2 },
+            ],
+          },
+        ],
+      },
+    };
+    const sections = sectionsOf(page([block("a", "core/heading", { text })]));
+
+    expect(sections.map(({ firstLine }) => firstLine)).toEqual([
+      "Business Growth",
+    ]);
+  });
+
   it("lists only the sections the preview draws, numbered as drawn", () => {
     // A condition is decided per visitor at render time, so the preview, like
     // the published renderer, leaves the section out. Numbering it here would

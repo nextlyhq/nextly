@@ -18,7 +18,7 @@
  * @module domains/schema/migrate/core-retired-columns
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { getTableName, isTable, sql } from "drizzle-orm";
+import { getColumns, getTableName, isTable, sql } from "drizzle-orm";
 import {
   customType as mysqlCustomType,
   mysqlTable,
@@ -180,7 +180,14 @@ export function bundleCarryingRetiredColumns(
       continue;
     }
     const name = getTableName(table);
-    const own = retired.filter(entry => entry.table === name);
+    // A column the table already has, as one rebuilt with what the database holds may, is
+    // carried there already and is not added again.
+    const present = new Set(
+      Object.values(getColumns(table)).map(column => column.name)
+    );
+    const own = retired.filter(
+      entry => entry.table === name && !present.has(entry.column.name)
+    );
     out[key] =
       own.length === 0 ? table : tableWithColumns(table, name, own, dialect);
   }
@@ -221,10 +228,7 @@ function carriedColumns(
   columns: readonly ColumnSpec[],
   dialect: SupportedDialect
 ): Record<string, unknown> {
-  const builders: Record<string, unknown> = {};
-  for (const column of columns) {
-    builders[column.name] = carriedBuilder(column, dialect);
-  }
+  const builders = carriedColumnBuilders(columns, dialect);
   const built = (dialect === "postgresql"
     ? pgTable(table, builders as never)
     : dialect === "mysql"
@@ -234,6 +238,22 @@ function carriedColumns(
     Record<string, unknown>
   >;
   return { ...built[COLUMNS] };
+}
+
+/**
+ * A drizzle column builder for each of `columns`, keyed by its name, typed exactly as the live
+ * database reports it: for a table built afresh that must keep a live column no definition
+ * declares.
+ */
+export function carriedColumnBuilders(
+  columns: readonly ColumnSpec[],
+  dialect: SupportedDialect
+): Record<string, unknown> {
+  const builders: Record<string, unknown> = {};
+  for (const column of columns) {
+    builders[column.name] = carriedBuilder(column, dialect);
+  }
+  return builders;
 }
 
 /**

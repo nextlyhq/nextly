@@ -7,6 +7,7 @@
 // reverse order of the forward ops.
 
 import type {
+  ChangeColumnTypeOp,
   ColumnSpec,
   NextlySchemaSnapshot,
   Operation,
@@ -37,6 +38,17 @@ function findColumn(
     );
   }
   return col;
+}
+
+/** A column's nullability in the previous snapshot, or `fallback` where it does not hold the column. */
+function previousNullability(
+  snap: NextlySchemaSnapshot,
+  tableName: string,
+  columnName: string,
+  fallback: boolean
+): boolean {
+  const table = snap.tables.find(tbl => tbl.name === tableName);
+  return table?.columns.find(c => c.name === columnName)?.nullable ?? fallback;
 }
 
 function invertOne(op: Operation, prev: NextlySchemaSnapshot): Operation {
@@ -85,6 +97,8 @@ function invertOne(op: Operation, prev: NextlySchemaSnapshot): Operation {
         columnDefault: op.fromColumnDefault,
         fromNullable: op.nullable,
         fromColumnDefault: op.columnDefault,
+        // And the collation, for the same reason (`collationsBack`).
+        ...collationsBack(op),
         // A reference conversion is undone by its own way back (`INVERSE_CONVERSION`).
         ...(op.conversion === undefined
           ? {}
@@ -142,6 +156,28 @@ function invertOne(op: Operation, prev: NextlySchemaSnapshot): Operation {
         tableName: op.tableName,
         foreignKey: op.foreignKey,
       };
+    case "change_column_collation":
+      // Back to the collation it had. Moving from an exact collation to one
+      // that ignores accents or case can find two stored values equal, which
+      // a unique index then refuses: the DOWN fails rather than merging them.
+      //
+      // The forward change restated the column nullable where it was becoming
+      // so; the DOWN runs after the nullability is put back (inverses run in
+      // reverse), so it restates the nullability the column had.
+      return {
+        ...op,
+        column: {
+          ...op.column,
+          nullable: previousNullability(
+            prev,
+            op.tableName,
+            op.columnName,
+            op.column.nullable
+          ),
+        },
+        fromCollation: op.toCollation,
+        toCollation: op.fromCollation,
+      };
     default: {
       const _exhaustive: never = op;
       throw new Error(`down-generator: unhandled op ${String(_exhaustive)}`);
@@ -173,4 +209,18 @@ export function buildInverseOperations(
   const isGuard = (op: Operation) =>
     op.type === "change_column_type" && op.conversion === "requireEmpty";
   return [...inverse.filter(isGuard), ...inverse.filter(op => !isGuard(op))];
+}
+
+/**
+ * A type change's collations, swapped for its inverse: MODIFY resets a
+ * collation it does not restate, which would leave a slug comparing accent-
+ * and case-blind after the DOWN.
+ */
+function collationsBack(
+  op: Pick<ChangeColumnTypeOp, "collation" | "fromCollation">
+): Pick<ChangeColumnTypeOp, "collation" | "fromCollation"> {
+  return {
+    ...(op.fromCollation ? { collation: op.fromCollation } : {}),
+    ...(op.collation ? { fromCollation: op.collation } : {}),
+  };
 }

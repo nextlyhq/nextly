@@ -59,6 +59,8 @@ const NEXT_ONLY_IMPORTS = [
   "next",
   "next/cache",
   "next/headers",
+  // The soft links a route hands the blocks with `links: "soft"` (`next-link`).
+  "next/link",
   "next/navigation",
   // The CMS, for `createBlocksPage`. Promise 2 above says the renderer must not
   // import the CMS runtime, and this does not weaken it: that promise is about
@@ -149,6 +151,7 @@ function isInternal(specifier: string): boolean {
 const OWN_ENTRIES: Readonly<Record<string, string>> = {
   "@nextlyhq/blocks-react/form-state": "form-state.tsx",
   "@nextlyhq/blocks-react/form-send": "form-send.ts",
+  "@nextlyhq/blocks-react/soft-link": "soft-link.tsx",
 };
 
 /** Resolve a relative specifier to a file on disk, or null if it is not one. */

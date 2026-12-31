@@ -42,10 +42,10 @@ export const InheritedSource: React.Context<string | undefined> =
 
 /**
  * Where that inherited value comes from in the source tag's words, for a
- * field that draws the value in force in its own box and so the tag beside
- * it there (an empty size field): `undefined` where nothing reaches the
- * field, or where its row offers a jump to the source instead, which names
- * it.
+ * field whose box shows the value in force alone and so draws the tag after
+ * it there (a list, a font, a short plain number): `undefined` where nothing
+ * reaches the field, or where its row offers a jump to the source instead,
+ * which names it.
  */
 export const InheritedTag: React.Context<SourceTagWords | undefined> =
   React.createContext<SourceTagWords | undefined>(undefined);

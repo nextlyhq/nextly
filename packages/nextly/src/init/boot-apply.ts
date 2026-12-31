@@ -40,6 +40,7 @@ import type { SchemaRegistry } from "../database/schema-registry";
 import { emitHeldBuilderWarning } from "../di/builder-problems-at-start";
 import { perLanguageStorageEnabled } from "../domains/i18n/per-language-storage";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
+import type { reconcileCore } from "../domains/schema/migrate/core-reconcile";
 import type {
   PluginMigrationSet,
   pluginMigrationArgs,
@@ -70,9 +71,46 @@ export function bootApplyEnabled(): boolean {
   );
 }
 
+/**
+ * The development start's schema apply, then the plugins' `onReady` pass the
+ * start held for it (`readyAfterBootApply`), so an `onReady` reading a field
+ * this start adds finds its column. The pass runs whatever the apply did,
+ * applied, failed or turned off, since the plugins have not finished starting
+ * until it has; nothing is held where nothing passed the option.
+ */
 export async function runBootTimeApplyIfDev(opts?: {
   caller?: string;
 }): Promise<void> {
+  try {
+    await applyAtStartIfDev(opts);
+  } finally {
+    // What the start found its database to be is for this apply alone:
+    // forgotten once it has run, whatever it did (applied, skipped, turned
+    // off), so no later run in the process takes the database for a new one.
+    await forgetThisStartsNewDatabase();
+    // Loaded here, as the container is below: the registration imports this
+    // module.
+    const { readyPluginsAfterBootApply } = await import("../di/register");
+    await readyPluginsAfterBootApply();
+  }
+}
+
+/**
+ * Forget whether the start on the registered adapter found its database empty
+ * (`init/new-database-at-start`). Nothing where registration never got as far
+ * as registering one.
+ */
+async function forgetThisStartsNewDatabase(): Promise<void> {
+  const [{ container }, { forgetNewDatabaseAtStart }] = await Promise.all([
+    import("../di/container"),
+    import("./new-database-at-start"),
+  ]);
+  if (!container.has("adapter")) return;
+  forgetNewDatabaseAtStart(container.get<DrizzleAdapter>("adapter"));
+}
+
+/** The apply itself: development only, and not opted out. */
+async function applyAtStartIfDev(opts?: { caller?: string }): Promise<void> {
   if (!bootApplyEnabled()) return;
 
   const label = callerLabel(opts?.caller);
@@ -764,6 +802,8 @@ export interface DevBootMigrateDeps<TLogger> {
     tables?: ReadonlySet<string>;
   };
   allowDestructive: boolean;
+  /** The core reconcile, its wait for a busy table bounded, so the start never hangs on one. */
+  reconcileCoreFn: typeof reconcileCore;
   /** The default language a file's answers are judged against (`MigrateCoreDeps.defaultLanguage`). */
   defaultLanguage: () => Promise<string>;
   /** What the run does with the registry rows (`MigrateCoreDeps.registryRows`). */
@@ -819,6 +859,10 @@ export async function migrateAtDevBoot<
   const { siteDefaultLanguage } = await import(
     "../domains/i18n/migration/transition-recorder"
   );
+  const { startBusyTableBounds, startReconcileCore } = await import(
+    "../domains/schema/migrate/core-in-development"
+  );
+  const warn = (line: string) => consoleLogger.warn(`${label} ${line}`);
   return args.migrateCore({
     extensionSchema: args.extensionSchema,
     ...args.pluginMigrations,
@@ -834,8 +878,11 @@ export async function migrateAtDevBoot<
       junctions: args.junctionsByEntity,
       tables: args.declaredTables,
     },
-    // The development boot lets the core reconcile make destructive changes.
+    // The development boot lets the core reconcile make destructive changes,
+    // but none on a database stamped staging or production, whose rows it
+    // leaves too.
     allowDestructive: true,
+    reconcileCoreFn: startReconcileCore(adapter, startBusyTableBounds(), warn),
     defaultLanguage: () =>
       siteDefaultLanguage(adapter, { localization: args.localization }),
     // Its start keeps the registry rows in step with the code as it is
@@ -1156,13 +1203,13 @@ async function startRows(
     value: unknown;
   };
   // Typed loosely for the cross-dialect table, as `MetaService` holds it.
-  const db = adapter.getDrizzle() as {
+  const db = adapter.getDrizzle<{
     select(fields: Record<string, unknown>): {
       from(t: unknown): {
         where(c: unknown): Promise<Array<{ key: string; value: unknown }>>;
       };
     };
-  };
+  }>();
   const rows = await db
     .select({ key: table.key, value: table.value })
     .from(table)
@@ -1356,10 +1403,10 @@ export async function recordStartFingerprints(
       key: unknown;
     };
     // Typed loosely for the cross-dialect table, as `MetaService` holds it.
-    const db = adapter.getDrizzle() as {
+    const db = adapter.getDrizzle<{
       delete(t: unknown): { where(c: unknown): Promise<unknown> };
       insert(t: unknown): { values(v: unknown[]): Promise<unknown> };
-    };
+    }>();
     const stale = [...removed, ...written.map(([key]) => key)].map(
       key => `${START_ENTITY_PREFIX}${key}`
     );

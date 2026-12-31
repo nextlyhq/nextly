@@ -9,9 +9,11 @@
  *   and either wrapped by a service as a cause;
  * - a refusal, an answer of the wrong shape or a bug is not, nor a read that
  *   found nothing to start;
- * - the render fails only for production, `next build` included, and only
- *   for an unavailable Nextly; it fails with the error itself where that
- *   already says so, and as SERVICE_UNAVAILABLE carrying it otherwise.
+ * - the render fails only for production, `next build` included, only for
+ *   an unavailable Nextly, and only where Next.js may keep the render (not
+ *   one it draws for one visit); it fails with the error itself where that
+ *   already says so, and as SERVICE_UNAVAILABLE carrying it otherwise;
+ * - a kept render's own failure (`failKeptRender`) reads no wall clock.
  */
 import {
   createDatabaseError,
@@ -19,10 +21,26 @@ import {
 } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createRequire } from "node:module";
+
 import { DbError } from "../../database/errors";
 import { markStartFailure } from "../../init/start-failure";
 import { NextlyError } from "../nextly-error";
-import { failRenderWhenUnavailable, isNextlyUnavailable } from "../unavailable";
+import {
+  failKeptRender,
+  failRenderWhenUnavailable,
+  isNextlyUnavailable,
+  markedUnavailable,
+} from "../unavailable";
+
+/** Next.js's record of the render under way, as its server code sets it. */
+const { workUnitAsyncStorage } = createRequire(import.meta.url)(
+  "next/dist/server/app-render/work-unit-async-storage.external.js"
+) as { workUnitAsyncStorage: { run<T>(store: unknown, run: () => T): T } };
+
+/** `run` inside a render Next.js records as `type`. */
+const inRender = <T>(type: string, run: () => T): T =>
+  workUnitAsyncStorage.run({ type }, run);
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -35,6 +53,13 @@ const wrapped = (error: Error): NextlyError =>
     publicMessage: "A temporary database error occurred.",
     cause: error,
   });
+
+/** An error as it comes out of a `"use cache"` function in production. */
+const maskedCopy = (digest: string | undefined): Error =>
+  Object.assign(
+    new Error("An error occurred in the Server Components render."),
+    { digest }
+  );
 
 /** What `failRenderWhenUnavailable` threw, or undefined when it returned. */
 function thrownBy(error: unknown): unknown {
@@ -193,11 +218,114 @@ describe("isNextlyUnavailable", () => {
     );
   });
 
+  it("is true for a service's internal error over a connection the server ended", () => {
+    // The chain a read of a Single throws when PostgreSQL ends its connection.
+    const ended = createDatabaseError({
+      kind: "connection",
+      message: "terminating connection due to administrator command",
+      code: "57P01",
+    });
+    expect(isNextlyUnavailable(NextlyError.internal({ cause: ended }))).toBe(
+      true
+    );
+  });
+
+  // As measured on a site: what each outage looked like where a page caught it.
+  it.each([
+    [
+      "PostgreSQL ending the connection, one cause down",
+      NextlyError.internal({
+        cause: Object.assign(
+          new Error("terminating connection due to administrator command"),
+          { code: "57P01" }
+        ),
+      }),
+    ],
+    [
+      "PostgreSQL out of connections, two causes down",
+      wrapped(
+        wrapped(
+          Object.assign(new Error("too many clients already"), {
+            code: "53300",
+          })
+        )
+      ),
+    ],
+    [
+      "a refused connection, three causes down",
+      NextlyError.internal({
+        cause: NextlyError.internal({
+          cause: new Error("Failed query: select", {
+            cause: Object.assign(new Error("connect ECONNREFUSED"), {
+              code: "ECONNREFUSED",
+            }),
+          }),
+        }),
+      }),
+    ],
+  ])("is true for %s", (_name, error) => {
+    expect(isNextlyUnavailable(error)).toBe(true);
+  });
+
+  it("is false for a service's internal error over an ordinary bug", () => {
+    const bug = NextlyError.internal({
+      cause: new TypeError("cannot read properties of undefined"),
+    });
+    expect(isNextlyUnavailable(bug)).toBe(false);
+  });
+
+  it("is true for the copy of a marked error, which carries its digest and nothing else", () => {
+    const marked = markedUnavailable(
+      createDatabaseError({ kind: "connection", message: "lost" })
+    ) as {
+      digest?: string;
+    };
+    const copy = maskedCopy(marked.digest);
+    expect(isNextlyUnavailable(copy)).toBe(true);
+    expect(isNextlyUnavailable(wrapped(copy))).toBe(true);
+    expect(isNextlyUnavailable(maskedCopy("2320114632"))).toBe(false);
+  });
+
   it("ends on a cause chain that loops", () => {
     const first = new Error("first");
     const second = new Error("second", { cause: first });
     Object.assign(first, { cause: second });
     expect(isNextlyUnavailable(first)).toBe(false);
+  });
+});
+
+describe("markedUnavailable", () => {
+  const lost = () =>
+    createDatabaseError({ kind: "connection", message: "lost" });
+
+  it("is a new error over an outage, whatever digest the outage already had, and leaves it untouched", () => {
+    const outage = Object.freeze(Object.assign(lost(), { digest: "42" }));
+    const marked = markedUnavailable(outage) as Error & { digest: string };
+    expect(marked).not.toBe(outage);
+    expect(marked.cause).toBe(outage);
+    expect(marked.digest).toMatch(/^NEXTLY_UNAVAILABLE;./);
+    expect(outage.digest).toBe("42");
+  });
+
+  it("passes on an error that already carries the mark", () => {
+    const marked = markedUnavailable(lost());
+    expect(markedUnavailable(marked)).toBe(marked);
+  });
+
+  it("tells two different outages apart by their digest", () => {
+    const digest = (message: string) =>
+      (
+        markedUnavailable(
+          createDatabaseError({ kind: "connection", message })
+        ) as { digest?: string }
+      ).digest;
+    expect(digest("lost")).not.toBe(digest("too many clients"));
+  });
+
+  it("passes on every other failure as it is", () => {
+    const bug = new TypeError("bug");
+    expect(markedUnavailable(bug)).toBe(bug);
+    expect(markedUnavailable("a string")).toBe("a string");
   });
 });
 
@@ -238,4 +366,89 @@ describe("failRenderWhenUnavailable", () => {
       expect(thrownBy(lost)).toBeUndefined();
     }
   );
+
+  // Nothing of a render drawn for one visit is kept: that visit alone is shown the fallback.
+  it("returns in production in a render drawn for one visit", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(inRender("request", () => thrownBy(busy))).toBeUndefined();
+    expect(inRender("request", () => thrownBy(wrapped(lost)))).toBeUndefined();
+  });
+
+  // A kind of render Next.js adds later is taken as one that may be kept.
+  it.each(["prerender", "prerender-runtime", "cache", "unstable-cache", "new"])(
+    "throws in production in a render Next.js names %s, which may be kept",
+    type => {
+      vi.stubEnv("NODE_ENV", "production");
+      expect(inRender(type, () => thrownBy(busy))).toBe(busy);
+      const thrown = inRender(type, () => thrownBy(wrapped(lost)));
+      expect(NextlyError.isCode(thrown, "SERVICE_UNAVAILABLE")).toBe(true);
+    }
+  );
+});
+
+describe("failKeptRender", () => {
+  const late = new Error("The read did not answer in time.");
+  const thrownBy = (run: () => void): unknown => {
+    try {
+      run();
+      return undefined;
+    } catch (thrown) {
+      return thrown;
+    }
+  };
+
+  it("fails a production render that may be kept, saying why, over the failure", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const thrown = inRender("prerender", () =>
+      thrownBy(() => failKeptRender(late, "The list could not be read."))
+    );
+    expect(NextlyError.isCode(thrown, "SERVICE_UNAVAILABLE")).toBe(true);
+    expect((thrown as NextlyError).logMessage).toBe(
+      "The list could not be read."
+    );
+    expect((thrown as Error).cause).toBe(late);
+  });
+
+  it("fails while `next build` prerenders, whatever NODE_ENV the build kept", () => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+    expect(
+      inRender("prerender", () => thrownBy(() => failKeptRender(late, "why")))
+    ).toBeInstanceOf(NextlyError);
+  });
+
+  it("returns in a render drawn for one visit, and outside production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(
+      inRender("request", () => thrownBy(() => failKeptRender(late, "why")))
+    ).toBeUndefined();
+    vi.stubEnv("NODE_ENV", "development");
+    expect(
+      inRender("prerender", () => thrownBy(() => failKeptRender(late, "why")))
+    ).toBeUndefined();
+  });
+
+  // Next.js reads `new Date()` in a prerender as the page using the current time, and fails the
+  // render naming that instead of the error being made.
+  it("makes its error without reading the wall clock", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const RealDate = globalThis.Date;
+    const asked: string[] = [];
+    globalThis.Date = new Proxy(RealDate, {
+      construct(target, args: unknown[]) {
+        if (args.length === 0) asked.push("new Date()");
+        return Reflect.construct(target, args) as object;
+      },
+      get(target, name, receiver) {
+        if (name === "now") asked.push("Date.now()");
+        return Reflect.get(target, name, receiver) as unknown;
+      },
+    });
+    try {
+      inRender("prerender", () => thrownBy(() => failKeptRender(late, "why")));
+    } finally {
+      globalThis.Date = RealDate;
+    }
+    expect(asked).toEqual([]);
+  });
 });

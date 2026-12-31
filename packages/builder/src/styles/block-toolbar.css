@@ -172,6 +172,30 @@
   height: var(--nx-block-toolbar-gap, 0px);
 }
 
+/*
+ * The same strip over a bar drawn just below its block, as it is while it
+ * holds the text buttons and every place above or inside the block would
+ * cover the words being edited: a pointer moving down from the words reaches
+ * the bar without passing over the block below on the way.
+ */
+.nx-block-toolbar[data-side="below"]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 1px);
+  height: var(--nx-block-toolbar-gap, 0px);
+}
+
+/*
+ * While words are edited, the bar holds the text buttons (B, I, Link and the
+ * rest), whose faces are words: set in the builder's own size, on one line.
+ */
+.nx-block-toolbar[data-text] {
+  font-size: var(--nx-builder-font-size);
+  line-height: 1;
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nx-block-toolbar {
     transition: none;

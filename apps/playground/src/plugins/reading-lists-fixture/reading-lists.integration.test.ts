@@ -94,6 +94,26 @@ type Dialect = "sqlite" | "postgresql" | "mysql";
 /** The plugin's own tables, as the database names them. */
 const OWN_TABLES = ["reading__list_items", "reading__lists"];
 
+/**
+ * What the plugin adds to the app's posts table, as `nextly_schema_owners`
+ * records it: `[table, element kind, element name]`. `nextly migrate` records
+ * these as the plugin's, as a development push does, and an uninstall keeps
+ * the record, since the app's migrations carry them.
+ */
+const OWN_PARTS = [
+  ["dc_posts", "column", "last_saved_at"],
+  ["dc_posts", "index", "idx_dc_posts_last_saved_at"],
+];
+
+/** The plugin's own tables as owner records: a table row names no element. */
+const OWN_TABLE_RECORDS = OWN_TABLES.map(table => [table, "table", ""]);
+
+/** Owner records in one order, so two lists compare by what they hold. */
+function sortedRecords(records: string[][]): string[][] {
+  const key = (record: string[]) => record.join("\u0000");
+  return [...records].sort((a, b) => (key(a) < key(b) ? -1 : 1));
+}
+
 /** The posts collection the site declares, and the plugin adds a column to. */
 const Posts = defineCollection({
   slug: "posts",
@@ -464,9 +484,14 @@ describe.each(dialects())("the reading-lists fixture on %s", dialect => {
     return Number(row?.n ?? 0);
   }
 
-  const ownerRows = () =>
-    count(
-      `SELECT COUNT(*) AS n FROM nextly_schema_owners WHERE owner_id = '${READING_LISTS_PLUGIN}'`
+  /** The plugin's owner records, tables and elements alike, in one order. */
+  const ownerRecords = async () =>
+    sortedRecords(
+      (
+        await db.rows(
+          `SELECT table_name AS t, element_kind AS k, element_name AS e FROM nextly_schema_owners WHERE owner_id = '${READING_LISTS_PLUGIN}'`
+        )
+      ).map(row => [String(row.t), String(row.k), String(row.e)])
     );
   const moduleRows = () =>
     count(
@@ -534,6 +559,12 @@ describe.each(dialects())("the reading-lists fixture on %s", dialect => {
     expect(await ownTables()).toEqual(OWN_TABLES);
     expect(await db.columns("dc_posts")).toContain("last_saved_at");
     expect(await moduleRows()).toBe(1);
+    // What the plugin added to the app's table is recorded as the plugin's by
+    // the migration that made it, beside its own tables, so a database set up
+    // by migrations alone knows whose those parts are.
+    expect(await ownerRecords()).toEqual(
+      sortedRecords([...OWN_PARTS, ...OWN_TABLE_RECORDS])
+    );
     expect(await lifecycleEvents()).toBe(0);
     expect(codeOf(await boot())).toBe("PLUGIN_NOT_INSTALLED");
   });
@@ -545,7 +576,9 @@ describe.each(dialects())("the reading-lists fixture on %s", dialect => {
       READING_LISTS_PLUGIN
     );
     expect(outcome.code, outcome.output).toBe(0);
-    expect(await ownerRows()).toBe(OWN_TABLES.length);
+    expect(await ownerRecords()).toEqual(
+      sortedRecords([...OWN_PARTS, ...OWN_TABLE_RECORDS])
+    );
     expect(await lifecycleEvents()).toBe(1);
 
     const failure = await boot(async (ctx, t) => {
@@ -674,7 +707,7 @@ describe.each(dialects())("the reading-lists fixture on %s", dialect => {
     expect(codeOf(await boot())).toBeUndefined();
   });
 
-  it("a full uninstall with consent drops the tables and forgets the plugin, and leaves the app's column", async () => {
+  it("a full uninstall with consent drops the tables and forgets them, and leaves the app's column recorded as the plugin's", async () => {
     const outcome = await site.nextly(
       "plugins",
       "uninstall",
@@ -683,7 +716,14 @@ describe.each(dialects())("the reading-lists fixture on %s", dialect => {
     );
     expect(outcome.code, outcome.output).toBe(0);
     expect(await ownTables()).toEqual([]);
-    expect(await ownerRows()).toBe(0);
+    // The tables' records go with the tables. What the app's migrations carry
+    // stays, and so does the record that it is the plugin's: a development
+    // push and the core upgrade keep it by that record once the plugin leaves
+    // the config. The uninstall names what it leaves.
+    expect(await ownerRecords()).toEqual(sortedRecords(OWN_PARTS));
+    expect(outcome.output).toContain(
+      'Left in place, as the app\'s migrations carry them: column "last_saved_at" on dc_posts, index "idx_dc_posts_last_saved_at" on dc_posts.'
+    );
     expect(await moduleRows()).toBe(0);
     // The hidden column came with the app's migration, so it stays until the
     // app's own migrations remove it.
@@ -715,7 +755,7 @@ describe.each(dialects())("the reading-lists fixture on %s", dialect => {
     expect(codeOf(failure)).toBeUndefined();
   });
 
-  it("once the plugin is uninstalled and removed, the app's next migration drops its column", async () => {
+  it("once the plugin is uninstalled and removed, the app's next migration keeps its column, still recorded as the plugin's", async () => {
     const uninstall = await site.nextly(
       "plugins",
       "uninstall",
@@ -724,7 +764,12 @@ describe.each(dialects())("the reading-lists fixture on %s", dialect => {
     );
     expect(uninstall.code, uninstall.output).toBe(0);
     site.writeConfig(false);
+    const filesBefore = readdirSync(site.migrationsDir).sort();
 
+    // The app's change never takes a part a plugin no longer in the config
+    // added, even with a data-loss consent naming it: the migration history
+    // records whose the column and its index are, so the next migration keeps
+    // them. Removing a departed plugin's data is a step of its own.
     const create = await site.nextly(
       "migrate:create",
       "--name",
@@ -733,12 +778,14 @@ describe.each(dialects())("the reading-lists fixture on %s", dialect => {
       "--accept-data-loss=dc_posts.last_saved_at"
     );
     expect(create.code, create.output).toBe(0);
+    expect(readdirSync(site.migrationsDir).sort()).toEqual(filesBefore);
     const migrate = await site.nextly(
       "migrate",
       "--accept-data-loss=dc_posts.last_saved_at"
     );
     expect(migrate.code, migrate.output).toBe(0);
-    expect(await db.columns("dc_posts")).not.toContain("last_saved_at");
+    expect(await db.columns("dc_posts")).toContain("last_saved_at");
+    expect(await ownerRecords()).toEqual(sortedRecords(OWN_PARTS));
     expect(codeOf(await boot(undefined, []))).toBeUndefined();
   });
 });

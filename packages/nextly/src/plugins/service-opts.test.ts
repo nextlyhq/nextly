@@ -10,6 +10,7 @@ import {
   resolveServiceOpts as resolve,
   type ServiceOpts,
 } from "./service-opts";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 // Both resolvers, so a case can tell WHICH one the facade's own defaults use.
 // They ask the identical question of the identical rows and differ only in what
@@ -263,6 +264,7 @@ describe("resolveServiceOpts — the caller's own scope", () => {
   const KEY_SCOPE = {
     actorType: "apiKey" as const,
     permissions: ["read-posts"],
+    grants: grantsNamed(["read-posts"]),
   };
 
   it("forwards an API key's grants alongside the account", async () => {
@@ -330,7 +332,7 @@ describe("resolveServiceOpts — the caller's own scope", () => {
 
   it("falls back to the account's roles for a scope that carries none", async () => {
     // `roles` is omitted, not emptied, when authentication resolved none;
-    // `apiKeyWriteAllowed` reads `scope.roles ?? user.roles` for the same
+    // `actorForScope` reads `scope.roles ?? user.roles` for the same
     // reason, and this is the `user.roles` it falls back to.
     expect(
       await resolveServiceOpts({

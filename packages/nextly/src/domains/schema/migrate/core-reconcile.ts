@@ -22,18 +22,16 @@ import {
   findCoreSchemaDrift,
   findMissingCoreTables,
 } from "../../../init/core-schema-drift";
-import { getCoreSchema, getCoreTableNames } from "../../../schemas/core-schema";
 import {
-  bindIssuedTokens,
-  type BindIssuedTokensResult,
-} from "../../auth/services/token-account-binding";
+  declaredUniquesOf,
+  type DeclaredUnique,
+} from "../../../schemas/_internal/drizzle-to-tablespec";
+import { getCoreSchema, getCoreTableNames } from "../../../schemas/core-schema";
+import type { BindIssuedTokensResult } from "../../auth/services/token-account-binding";
 import {
   RETAINED_SIZES_COLUMN,
   RETIRED_SIZES_COLUMN,
 } from "../../media/retired-image-sizes-constants";
-import { fillExistingNotices } from "../../notices/fill-existing-notices";
-import { markUnrecordedVerifications } from "../../users/services/email-verification-write";
-import { sealStoredWebhookUrls } from "../../webhooks/seal-stored-urls";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import {
   coreContributions,
@@ -44,7 +42,12 @@ import {
 import { isDestructive, reasonFor } from "../pipeline/classifier/modes";
 import { diffSnapshots } from "../pipeline/diff/diff";
 import { introspectLiveSnapshot } from "../pipeline/diff/introspect-live";
-import type { NextlySchemaSnapshot, Operation } from "../pipeline/diff/types";
+import type {
+  ContributedElements,
+  NextlySchemaSnapshot,
+  Operation,
+  TableSpec,
+} from "../pipeline/diff/types";
 import {
   freshPushSchema,
   planFreshPush,
@@ -57,8 +60,10 @@ import {
 } from "../pipeline/schema-lock";
 import { coreTableWithLiveContributions } from "../services/core-table-contributions";
 
+import { fillCoreData } from "./core-data-steps";
 import {
   bundleCarryingRetiredColumns,
+  carriedColumnBuilders,
   CORE_UPGRADE_STEPPING_STONE,
   coreDeletionOf,
   isCoreDrop,
@@ -107,6 +112,32 @@ export interface ReconcileCoreDeps {
    */
   consent?: DataLossConsent;
   /**
+   * Given, no row is filled in, sealed or removed, and it is told what would have been, one line
+   * each with its count: for a database a site running an earlier version may still read.
+   */
+  leaveRows?: (found: readonly string[]) => void;
+  /**
+   * Runs each step that fills in rows, or the count of them for `leaveRows`, in a transaction whose
+   * handle it gives it, for a caller that bounds how long that work waits for another session. Absent, it
+   * runs on `db`.
+   */
+  inDataTransaction?: <T>(work: (db: unknown) => Promise<T>) => Promise<T>;
+  /**
+   * Runs each reading of the catalog, given the handle to read on, for a caller that bounds how
+   * long one may take. Absent, it runs on `db`.
+   */
+  inCatalogRead?: <T>(read: (db: unknown) => Promise<T>) => Promise<T>;
+  /**
+   * Records one change in the schema ledger, given the handle to write on, for a caller that bounds
+   * how long that waits. The change stands by then, so a record it cannot write is told to it
+   * (`notRecorded`) and fails nothing. Absent, a record is written on `db`, and one that fails is
+   * the run's failure.
+   */
+  ledger?: {
+    write<T>(record: (db: unknown) => Promise<T>): Promise<T>;
+    notRecorded(error: unknown): void;
+  };
+  /**
    * NEXTLY_DROP_RETIRED_AUTH_TABLES=1: drop the retired `accounts`,
    * `sessions` and `user_permission_cache` tables. Its own flag rather than `allowDestructive`, which
    * accepts destructive changes to the core schema — a different decision,
@@ -134,6 +165,14 @@ export interface ReconcileCoreDeps {
    * been asserted held, marked with the run's claim.
    */
   executeSql?: (sql: string) => Promise<unknown>;
+  /**
+   * `planCoreReconcile` only: plan the push even where the snapshot diff finds nothing. The core
+   * snapshot does not model every element the push makes (a column's unique constraint, a partial
+   * index), so a diff that finds nothing does not prove the tables stand as declared; the push
+   * reads the database itself. A run gates on the diff, so its push runs only for a change it can
+   * name; a read-only comparison asks the push every time.
+   */
+  planWithoutDiff?: boolean;
   /** Injectable for tests. Default: introspectLiveSnapshot. */
   introspect?: (
     db: unknown,
@@ -161,6 +200,14 @@ export interface ReconcileCoreDeps {
    * of the state the push reaches.
    */
   contributions?: EntityContributionSource;
+  /**
+   * The elements on core tables an owner row records for a plugin the configuration no longer
+   * lists (`keptCoreElements`). No configuration declares them any more, and no road drops what a
+   * plugin taken out of the config added: they are set aside from the comparison, as a configured
+   * plugin's contributions are, and each such column is carried in the state the push reaches as
+   * the live table has it, so no push drops it and a SQLite rebuild copies its values.
+   */
+  keptElements?: readonly KeptCoreElement[];
   /**
    * Injectable for tests. Default: freshPushSchema over `schema` — the dialect
    * bundle, with each core table's live contributions composed in.
@@ -289,7 +336,6 @@ export async function reconcileCore(
   const pushOps = ops.filter(op => !isCoreDrop(op));
 
   if (pushOps.length > 0) {
-    const repo = new SchemaEventsRepository(db, dialect);
     try {
       // 1. Apply the core schema first (drizzle-kit pushSchema over
       //    getDialectTables). The ledger is NOT in that set, so pushSchema sees
@@ -302,18 +348,9 @@ export async function reconcileCore(
       const result = await applyCore(dialect, db, bundle);
 
       // 2. Bootstrap the ledger out-of-band, after applyCore and before
-      //    recording, so recordStart has a table to write to.
-      await deps.ensureLedger?.();
-
-      // 3. Record the core_apply event.
-      const id = await repo.recordStart({
-        eventType: "core_apply",
-        source: "cli-migrate",
-        scopeKind: "core",
-      });
-      await repo.markApplied(id, {
-        statementsExecuted: result.statementsExecuted.length,
-      });
+      //    recording, so the record has a table to go to, and record the
+      //    core_apply event.
+      await recordCoreApply(deps, result.statementsExecuted.length);
       logger?.info?.(
         `Core schema reconciled (${result.statementsExecuted.length} statements).`
       );
@@ -394,6 +431,111 @@ async function coreDeletionsAmong(
 }
 
 /**
+ * Each column of `live` the reconcile gives another type or makes required, in words. JSON kept as
+ * `longtext`, as a server that has no JSON type reports it, is what was declared, and no change.
+ */
+export function columnChangesBetween(
+  live: NextlySchemaSnapshot,
+  desired: NextlySchemaSnapshot
+): string[] {
+  return diffSnapshots(live, desired).flatMap(op => {
+    if (op.type === "change_column_type") {
+      return op.fromType === "longtext" && op.toType === "json"
+        ? []
+        : [
+            `${op.tableName}.${op.columnName} (type changes from ${op.fromType} to ${op.toType})`,
+          ];
+    }
+    return op.type === "change_column_nullable" && !op.toNullable
+      ? [`${op.tableName}.${op.columnName} (becomes required)`]
+      : [];
+  });
+}
+
+/**
+ * What bringing `live` to `desired` could break for a site that still runs an earlier version on
+ * the same database, in words: each column change (`columnChangesBetween`), a new column a write
+ * must fill, and a new unique index that can refuse a row that version writes. An index over a new
+ * column that starts empty refuses none: empty values never meet in it.
+ *
+ * `live` holds everything unique on each table, a constraint's own index included. `declared` is everything each table
+ * declares unique, by table, read from the declarations the push is given: `desired` leaves out a
+ * partial index and a column's own `.unique()`, which the push adds all the same.
+ */
+export function riskyChangesBetween(
+  live: NextlySchemaSnapshot,
+  desired: NextlySchemaSnapshot,
+  declared: ReadonlyMap<string, readonly DeclaredUnique[]>
+): string[] {
+  const ops = diffSnapshots(live, desired);
+  const startsEmpty = new Set<string>();
+  const risky: string[] = [];
+  for (const op of ops) {
+    if (op.type !== "add_column") continue;
+    const { name, nullable, default: value, autoIncrement } = op.column;
+    if (nullable && value === undefined) {
+      startsEmpty.add(`${op.tableName}.${name}`);
+    } else if (!nullable && value === undefined && autoIncrement !== true) {
+      risky.push(
+        `${op.tableName}.${name} (new, and required without a default)`
+      );
+    }
+  }
+  for (const table of live.tables) {
+    for (const unique of declared.get(table.name) ?? []) {
+      if (heldUnique(table, unique)) continue;
+      if (unique.columns.some(c => startsEmpty.has(`${table.name}.${c}`))) {
+        continue;
+      }
+      risky.push(
+        `${table.name} (${unique.columns.join(", ") || unique.name} becomes unique)`
+      );
+    }
+  }
+  return [...columnChangesBetween(live, desired), ...risky];
+}
+
+/**
+ * Whether `table` holds `unique` already: a unique index over the same columns that covers every
+ * row, or only some, as `unique` does. One over some rows also has to carry its name, which tells
+ * two over the same columns apart; its condition is not compared, since each database spells it
+ * its own way. The name alone is never enough: under it may stand an index over other columns,
+ * which the push replaces.
+ */
+function heldUnique(table: TableSpec, unique: DeclaredUnique): boolean {
+  const same = (columns: readonly string[]) =>
+    [...columns].sort().join("\u0000");
+  return (table.indexes ?? []).some(
+    index =>
+      index.unique &&
+      (index.where !== undefined) === unique.partial &&
+      (!unique.partial || index.name === unique.name) &&
+      (unique.columns.length === 0
+        ? index.name === unique.name
+        : same(index.columns) === same(unique.columns))
+  );
+}
+
+/** Everything each core table declares unique, from the declarations the core push is given. */
+export function declaredCoreUniques(
+  dialect: Dialect,
+  options: { fieldGroupRegistryTable?: string }
+): ReadonlyMap<string, readonly DeclaredUnique[]> {
+  return new Map(
+    Object.values(getDialectTablesForPush(dialect, options)).flatMap(table =>
+      isTable(table)
+        ? [
+            [
+              getTableName(table),
+              declaredUniquesOf(table, dialect)?.uniques ?? [],
+            ] as const,
+          ]
+        : []
+    )
+  );
+}
+
+/**
  * A column made required is described by the rows it would fail on, those
  * holding NULL, in its reason: the listing's count of a column is its
  * non-empty values, which are not what is at risk here, so none is shown.
@@ -450,22 +592,24 @@ async function decideDeletions(
   deps: ReconcileCoreDeps,
   ops: Operation[]
 ): Promise<Operation[]> {
-  const { destructive, deletions } = await coreDeletionsAmong(deps, ops);
-  if (destructive.length === 0) return [];
-  const drops = destructive.filter(isCoreDrop);
-
+  const drops = ops.filter(isCoreDrop);
   const judge =
     deps.judgeDeletions ??
     (deps.consent === undefined
       ? undefined
       : (list: readonly Deletion[]) => judgeWithoutAsking(deps, list));
+  if (judge === undefined && deps.allowDestructive === true) {
+    // Nobody is shown the deletions, so none of the site's rows is counted for them.
+    if (drops.length > 0) deps.logger?.warn?.(leftInPlaceMessage(drops));
+    return [];
+  }
+  const { destructive, deletions } = await coreDeletionsAmong(deps, ops);
+  if (destructive.length === 0) return [];
   if (judge !== undefined) {
     await judge(deletions);
     return drops;
   }
-  if (!deps.allowDestructive) throw coreDestructiveRefused(deletions);
-  if (drops.length > 0) deps.logger?.warn?.(leftInPlaceMessage(drops));
-  return [];
+  throw coreDestructiveRefused(deletions);
 }
 
 /** The consent of `deps`, judged with nobody to ask. */
@@ -564,10 +708,8 @@ async function assertCoreComplete(deps: ReconcileCoreDeps): Promise<void> {
   };
   const desired = getCoreSchema(deps.dialect, coreOptions);
   const introspect = deps.introspect ?? introspectLiveSnapshot;
-  const live = await introspect(
-    deps.db,
-    deps.dialect,
-    getCoreTableNames(coreOptions)
+  const live = await readingCatalog(deps, db =>
+    introspect(db, deps.dialect, getCoreTableNames(coreOptions))
   );
   const missingTables = findMissingCoreTables(live, desired);
   const missingColumns = findCoreSchemaDrift(live, desired);
@@ -640,6 +782,16 @@ async function runCoreStatement(
   );
 }
 
+/** `read` on the handle `inCatalogRead` gives, or on `deps.db`. */
+function readingCatalog<T>(
+  deps: Pick<ReconcileCoreDeps, "db" | "inCatalogRead">,
+  read: (db: unknown) => Promise<T>
+): Promise<T> {
+  return deps.inCatalogRead === undefined
+    ? read(deps.db)
+    : deps.inCatalogRead(read);
+}
+
 /**
  * The core tables as the database has them, set against the core schema this
  * version declares, and the operations that bring the one to the other. Reads
@@ -647,7 +799,7 @@ async function runCoreStatement(
  * them.
  */
 async function diffCore(deps: ReconcileCoreDeps) {
-  const { db, dialect } = deps;
+  const { dialect } = deps;
   const introspect = deps.introspect ?? introspectLiveSnapshot;
   // The registry name travels with every one of the three: the shape to compare
   // against, the list of tables to ask the database about, and the bundle the
@@ -662,10 +814,8 @@ async function diffCore(deps: ReconcileCoreDeps) {
   // core tables on Nextly's own elements only: a contributed column is not a
   // column the core declaration lost, and reading it as one proposed dropping
   // it on every run after the app's migration added it.
-  const introspected = await introspect(
-    db,
-    dialect,
-    getCoreTableNames(coreOptions)
+  const introspected = await readingCatalog(deps, db =>
+    introspect(db, dialect, getCoreTableNames(coreOptions))
   );
   // The retired `sizes` column, while the database has it, is carried as if
   // contributed to the media table: set aside from the comparison, so the
@@ -680,11 +830,13 @@ async function diffCore(deps: ReconcileCoreDeps) {
     introspected
   );
   const contributed = coreContributions(desired.tables, contributions, dialect);
+  const kept = keptNamesByTable(deps.keptElements ?? []);
   const live: NextlySchemaSnapshot = {
     ...introspected,
     tables: introspected.tables.map(table => {
       const own = contributed.get(table.name);
-      return own === undefined ? table : withoutElements(table, own.names);
+      const setAside = withKeptNames(own?.names, kept.get(table.name));
+      return setAside === undefined ? table : withoutElements(table, setAside);
     }),
   };
   const ops = diffSnapshots(live, desired);
@@ -696,15 +848,25 @@ async function diffCore(deps: ReconcileCoreDeps) {
   // no drop of it and pairs nothing against a column this table gains, which
   // is what made drizzle-kit crash or add nothing (#387). Nextly drops it
   // itself, under consent (`executeCoreDrops`).
+  // A plugin taken out of the config keeps what it added the same way: each core table it added to
+  // is built with those elements as the database holds them, indexes and checks included, so the
+  // push neither drops one nor leaves one out of a SQLite rebuild.
+  const keptLive = keptLiveElements(kept, introspected);
   const bundle = bundleCarryingRetiredColumns(
     pushBundleWithLiveContributions(
       getDialectTablesForPush(dialect, coreOptions),
       contributed,
       introspected,
       contributions,
-      dialect
+      dialect,
+      keptLive
     ),
-    retiredCoreColumns(ops, live),
+    [
+      ...retiredCoreColumns(ops, live),
+      ...[...keptLive].flatMap(([table, spec]) =>
+        spec.columns.map(column => ({ table, column }))
+      ),
+    ],
     dialect
   );
   return { ops, bundle };
@@ -759,6 +921,12 @@ export interface CoreReconcilePlan {
   /** The retired auth tables the run would drop, when that was asked for. */
   retiredDrops: readonly string[];
   /**
+   * Each column or table the database holds that the core schema no longer declares, from the
+   * reconcile's own diff (`isCoreDrop`): what the push never drops and only a consent lets the run
+   * drop itself. Among `deletions` too, which also name the changes the push makes.
+   */
+  drops: Deletion[];
+  /**
    * The refusal a run would make before its first statement, when drizzle-kit
    * cannot plan the push (`NEXTLY_CORE_UPGRADE_UNSUPPORTED`); no statements
    * are planned then.
@@ -779,8 +947,12 @@ export async function planCoreReconcile(
   const { ops, bundle } = await diffCore(deps);
   const retiredDrops = await decideRetiredDrops(deps);
   const { deletions } = await coreDeletionsAmong(deps, ops);
-  if (ops.filter(op => !isCoreDrop(op)).length === 0) {
-    return { statements: [], degraded: false, deletions, retiredDrops };
+  const drops = ops.filter(isCoreDrop).map(coreDeletionOf);
+  if (
+    deps.planWithoutDiff !== true &&
+    ops.filter(op => !isCoreDrop(op)).length === 0
+  ) {
+    return { statements: [], degraded: false, deletions, retiredDrops, drops };
   }
   let push: Awaited<ReturnType<typeof planFreshPush>>;
   try {
@@ -793,6 +965,7 @@ export async function planCoreReconcile(
       degraded: false,
       deletions,
       retiredDrops,
+      drops,
       unsupported: coreUpgradeUnsupported(
         ops.filter(op => !isCoreDrop(op)),
         err
@@ -804,6 +977,7 @@ export async function planCoreReconcile(
     degraded: push.degraded,
     deletions,
     retiredDrops,
+    drops,
   };
 }
 
@@ -837,88 +1011,6 @@ function withRetainedSizesColumn(
     entityColumns,
     entityIndexes: source?.entityIndexes ?? new Map(),
   };
-}
-
-/**
- * Fill in the core rows a column added to the core schema leaves without a
- * value it can state, and report whether any row changed.
- *
- * Run on every reconcile rather than only when the diff adds the column: a dev
- * push or `db:sync` can add a column without coming through here, and each
- * step only touches rows still missing their value, so a second run changes
- * nothing.
- *
- * Four steps:
- * - `users.email_verified_via` for addresses verified before that column
- *   existed, marked `"legacy"` so a later decision keyed on how an address was
- *   verified can tell an unknown origin from a known one;
- * - the `user_id` of reset and verification tokens issued before that column
- *   existed: each is bound to the account it was issued for, or removed when
- *   that cannot be established (`domains/auth/services/token-account-binding`);
- * - the notices written before the Inbox had tabs: release notices become
- *   alerts, and each notice's place in the list starts at when it was written
- *   (`domains/notices/fill-existing-notices`).
- * - the webhook addresses stored before addresses were sealed: each is sealed
- *   with the site's main secret and given its prefix
- *   (`domains/webhooks/seal-stored-urls`).
- */
-async function fillCoreData(deps: ReconcileCoreDeps): Promise<boolean> {
-  let changed = false;
-  // In order, each to the end: a step's line is what it changed, or null when
-  // it found nothing to do.
-  for (const step of coreDataSteps(deps)) {
-    const line = await step();
-    if (line === null) continue;
-    deps.logger?.info?.(line);
-    changed = true;
-  }
-  return changed;
-}
-
-/** `fillCoreData`'s steps, each answering with its log line or null. */
-function coreDataSteps(
-  deps: ReconcileCoreDeps
-): Array<() => Promise<string | null>> {
-  const { db, dialect } = deps;
-  const plural = (n: number, one: string, many: string) =>
-    n === 1 ? one : many;
-  return [
-    async () => {
-      const mark =
-        deps.markUnrecordedVerifications ?? markUnrecordedVerifications;
-      const marked = await mark(db, dialect);
-      return marked === 0
-        ? null
-        : `Marked ${marked} previously verified email ${plural(marked, "address", "addresses")} as verified by "legacy" (no record of how).`;
-    },
-    async () => {
-      const bind = deps.bindIssuedTokens ?? bindIssuedTokens;
-      const { bound, removed } = await bind(db, dialect);
-      return bound + removed === 0
-        ? null
-        : `Bound ${bound} outstanding password-reset or email-verification ${plural(bound, "link", "links")} to ${plural(bound, "its account", "their accounts")}; removed ${removed} that could not be tied to one safely.`;
-    },
-    async () => {
-      const fill = deps.fillExistingNotices ?? fillExistingNotices;
-      const notices = await fill(db, dialect);
-      return notices === 0
-        ? null
-        : `Carried ${notices} existing Inbox ${plural(notices, "item", "items")} over to the Inbox's tabs.`;
-    },
-    async () => {
-      const seal = deps.sealStoredWebhookUrls ?? sealStoredWebhookUrls;
-      // The environment the command loaded (`cli/environment`), read here
-      // rather than through `lib/env`, whose validation is the running site's.
-      const sealed = await seal(
-        db,
-        dialect,
-        deps.mainSecret ?? process.env.NEXTLY_SECRET
-      );
-      return sealed === 0
-        ? null
-        : `Sealed ${sealed} webhook ${plural(sealed, "address", "addresses")} with NEXTLY_SECRET; screens and logs now show only the start of each.`;
-    },
-  ];
 }
 
 /**
@@ -1032,19 +1124,50 @@ async function recordRetiredDrop(
 ): Promise<void> {
   try {
     await deps.ensureLedger?.();
-    const repo = new SchemaEventsRepository(deps.db, deps.dialect);
-    const id = await repo.recordStart({
-      eventType: "core_apply",
-      source: "cli-migrate",
-      scopeKind: "core",
-      scopeSlug: table,
-    });
-    await repo.markApplied(id, { statementsExecuted: 1 });
+    await writeCoreApply(deps, 1, table);
   } catch (error) {
     deps.logger?.warn?.(
       `Dropped retired ${table}, but could not record it in the schema ledger: ${error instanceof Error ? error.message : String(error)}`
     );
   }
+}
+
+/** Record the push that just went through, as `ledger` says where it is given. */
+async function recordCoreApply(
+  deps: ReconcileCoreDeps,
+  statementsExecuted: number
+): Promise<void> {
+  try {
+    await deps.ensureLedger?.();
+    await writeCoreApply(deps, statementsExecuted);
+  } catch (error) {
+    if (deps.ledger === undefined) throw error;
+    deps.ledger.notRecorded(error);
+  }
+}
+
+/**
+ * Write one core change to the ledger, begun and applied: it is recorded once it stands. On
+ * `ledger`'s transaction both go in together, so no record is left saying it is still under way.
+ */
+async function writeCoreApply(
+  deps: ReconcileCoreDeps,
+  statementsExecuted: number,
+  scopeSlug?: string
+): Promise<void> {
+  const record = async (db: unknown) => {
+    const repo = new SchemaEventsRepository(db, deps.dialect);
+    const id = await repo.recordStart({
+      eventType: "core_apply",
+      source: "cli-migrate",
+      scopeKind: "core",
+      ...(scopeSlug === undefined ? {} : { scopeSlug }),
+    });
+    await repo.markApplied(id, { statementsExecuted });
+  };
+  await (deps.ledger === undefined
+    ? record(deps.db)
+    : deps.ledger.write(record));
 }
 
 /** One table's contributions, as `coreContributions` reports them. */
@@ -1090,22 +1213,55 @@ function bundleTableWithLiveContributions(
   table: unknown,
   contributed: ReturnType<typeof coreContributions>,
   liveByName: ReadonlyMap<string, NextlySchemaSnapshot["tables"][number]>,
-  source: EntityContributionSource,
-  dialect: Dialect
+  source: EntityContributionSource | undefined,
+  dialect: Dialect,
+  kept: ReadonlyMap<string, TableSpec>
 ): unknown {
   if (!isTable(table)) return table;
   const name = getTableName(table);
-  const entry = contributed.get(name);
+  const entry = source === undefined ? undefined : contributed.get(name);
+  const keptHere = kept.get(name);
   const liveTable = liveByName.get(name);
-  if (entry === undefined || liveTable === undefined) return table;
+  if (liveTable === undefined) return table;
+  if (entry === undefined && keptHere === undefined) return table;
+  const elements = withKeptElements(
+    entry === undefined ? undefined : liveContributedElements(entry, liveTable),
+    keptHere,
+    name
+  );
   return (
     coreTableWithLiveContributions(
       name,
-      liveContributedElements(entry, liveTable),
-      source.entityColumns.get(name) ?? [],
-      dialect
+      elements,
+      entry === undefined ? [] : (source?.entityColumns.get(name) ?? []),
+      dialect,
+      carriedColumnBuilders(keptHere?.columns ?? [], dialect)
     ) ?? table
   );
+}
+
+/** A table's live contributed elements and its kept ones, as one table to build. */
+function withKeptElements(
+  contributed: TableSpec | undefined,
+  kept: TableSpec | undefined,
+  name: string
+): TableSpec {
+  const empty: TableSpec = {
+    name,
+    columns: [],
+    indexes: [],
+    foreignKeys: [],
+    checks: [],
+  };
+  const a = contributed ?? empty;
+  const b = kept ?? empty;
+  return {
+    name,
+    columns: [...a.columns, ...b.columns],
+    indexes: [...(a.indexes ?? []), ...(b.indexes ?? [])],
+    foreignKeys: [],
+    checks: [...(a.checks ?? []), ...(b.checks ?? [])],
+  };
 }
 
 /**
@@ -1121,9 +1277,11 @@ function pushBundleWithLiveContributions(
   contributed: ReturnType<typeof coreContributions>,
   live: NextlySchemaSnapshot,
   source: EntityContributionSource | undefined,
-  dialect: Dialect
+  dialect: Dialect,
+  kept: ReadonlyMap<string, TableSpec>
 ): Record<string, unknown> {
-  if (contributed.size === 0 || source === undefined) return bundle;
+  const anyContributed = contributed.size > 0 && source !== undefined;
+  if (!anyContributed && kept.size === 0) return bundle;
   const liveByName = new Map(live.tables.map(table => [table.name, table]));
   const out: Record<string, unknown> = {};
   for (const [key, table] of Object.entries(bundle)) {
@@ -1132,8 +1290,72 @@ function pushBundleWithLiveContributions(
       contributed,
       liveByName,
       source,
-      dialect
+      dialect,
+      kept
     );
+  }
+  return out;
+}
+
+/** An element on a core table that an owner row records for a plugin no longer configured. */
+export interface KeptCoreElement {
+  table: string;
+  elementKind: "column" | "index" | "fk" | "check";
+  elementName: string;
+}
+
+/** The kept elements' names by table, in the shape the comparison sets contributions aside in. */
+function keptNamesByTable(
+  kept: readonly KeptCoreElement[]
+): Map<string, ContributedElements> {
+  const out = new Map<string, ContributedElements>();
+  const dimension = {
+    column: "columns",
+    index: "indexes",
+    fk: "foreignKeys",
+    check: "checks",
+  } as const;
+  for (const element of kept) {
+    const names = out.get(element.table) ?? {
+      columns: [],
+      indexes: [],
+      foreignKeys: [],
+      checks: [],
+    };
+    names[dimension[element.elementKind]].push(element.elementName);
+    out.set(element.table, names);
+  }
+  return out;
+}
+
+/** The names to set aside on one table: its configured contributions and its kept elements. */
+function withKeptNames(
+  contributed: ContributedElements | undefined,
+  kept: ContributedElements | undefined
+): ContributedElements | undefined {
+  if (kept === undefined) return contributed;
+  if (contributed === undefined) return kept;
+  return {
+    columns: [...contributed.columns, ...kept.columns],
+    indexes: [...contributed.indexes, ...kept.indexes],
+    foreignKeys: [...contributed.foreignKeys, ...kept.foreignKeys],
+    checks: [...contributed.checks, ...kept.checks],
+  };
+}
+
+/**
+ * The kept elements the database has, by table, as the live table has them (`onlyElements`):
+ * columns, indexes and checks, for the push to carry.
+ */
+function keptLiveElements(
+  kept: ReadonlyMap<string, ContributedElements>,
+  introspected: NextlySchemaSnapshot
+): Map<string, TableSpec> {
+  const out = new Map<string, TableSpec>();
+  for (const table of introspected.tables) {
+    const names = kept.get(table.name);
+    if (names === undefined) continue;
+    out.set(table.name, onlyElements(table, { ...names, foreignKeys: [] }));
   }
   return out;
 }

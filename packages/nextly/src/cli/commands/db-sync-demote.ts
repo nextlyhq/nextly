@@ -33,6 +33,7 @@ import type { FieldDefinition } from "../../schemas/dynamic-collections";
 import type { DynamicCollectionInsert } from "../../schemas/dynamic-collections/types";
 import type { UpdateCollectionOptions } from "../../services/collections";
 import type { CollectionRegistryService } from "../../services/collections/collection-registry-service";
+import type { CommandContext } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
 import { CliError, exitWithError } from "../errors";
 import {
@@ -41,7 +42,6 @@ import {
   demotePluginCollection,
   syncConfirmationRequired,
 } from "../errors/areas/sync";
-import type { CommandContext } from "../program";
 // F1 PR 4: switched from the deleted wrapper/config-loader (jiti-based,
 // took a positional cwd arg) to the canonical cli/utils/config-loader
 // (bundle-require-based, takes an options object). The wrapper helper

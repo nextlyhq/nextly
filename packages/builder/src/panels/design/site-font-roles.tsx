@@ -29,6 +29,7 @@ import * as React from "react";
 
 import {
   EDITOR_WORDS,
+  FONT_JOB_WORDS,
   FONT_PICK_WORDS,
   FONT_ROLE_WORDS,
   fontRoleNamed,
@@ -49,6 +50,7 @@ import {
   fontRoleWrites,
   roleFamilies,
   withFontRole,
+  unsetRoleWords,
   type FontRole,
   type RoleFamily,
 } from "./site-font-roles-model";
@@ -107,11 +109,6 @@ const GROUPS: ReadonlyArray<{ group: RoleChoice["group"]; heading: string }> = [
   { group: "system", heading: FONT_PICK_WORDS.system },
 ];
 
-/** What a role says while it writes nothing. */
-function unsetWords(role: FontRole): string {
-  return role === "body" ? FONT_ROLE_WORDS.ownFont : FONT_ROLE_WORDS.sameAsBody;
-}
-
 /** Every entry a role's list offers, in the order it lists them. */
 function choicesFor(
   role: FontRole,
@@ -121,7 +118,7 @@ function choicesFor(
     {
       key: "start",
       group: "start",
-      label: unsetWords(role),
+      label: unsetRoleWords(role),
       stack: undefined,
       drawn: undefined,
     },
@@ -190,10 +187,18 @@ function shownOf(
 ): RoleShown {
   const setting = fontRoleSetting(tokens, role);
   if (setting.kind === "unset") {
-    return { current: choices[0], words: unsetWords(role), drawn: undefined };
+    return {
+      current: choices[0],
+      words: unsetRoleWords(role),
+      drawn: undefined,
+    };
   }
   if (setting.kind === "mixed") {
-    return { current: undefined, words: "Set per heading", drawn: undefined };
+    return {
+      current: undefined,
+      words: FONT_ROLE_WORDS.mixed,
+      drawn: undefined,
+    };
   }
   const current = choiceOf(setting.stack, choices);
   return {
@@ -297,12 +302,9 @@ function FontRoleRow({
   onPick: (stack: string | undefined) => void;
   onManageFonts: (() => void) | undefined;
 }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
   const namesId = React.useId();
   const label = FONT_ROLE_WORDS[role];
   const shown = shownOf(tokens, role, choices);
-  // The role named with its font, as every font picker names it.
-  const named = fontRoleNamed(role, shown.words);
   // The specimen in the font itself, through its preview-only name.
   const family = usePanelFont(shown.drawn, faces);
   const face = (
@@ -323,7 +325,7 @@ function FontRoleRow({
       {/* The row's name, in one element: the role with the font it shows,
           "Body font (Inter)". Text rather than an aria-label, which would
           have to hold every drawn word, the "Aa" included. */}
-      <span className="nx-sr-only">{named}</span>
+      <span className="nx-sr-only">{fontRoleNamed(role, shown.words)}</span>
     </>
   );
   if (readOnly) {
@@ -335,50 +337,201 @@ function FontRoleRow({
   }
   return (
     <div className="nx-font-roles__item">
-      <Popover open={open} onOpenChange={setOpen} modal={false}>
-        <CssHint writes={fontRoleWrites(tokens, role)}>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="nx-font-roles__row"
-              data-font-role={role}
-              aria-haspopup="listbox"
-              aria-expanded={open}
-            >
-              {face}
-              <ChevronDown aria-hidden="true" size={14} />
-            </button>
-          </PopoverTrigger>
-        </CssHint>
-        <CssNamesLine id={namesId} names={["font-family"]} />
-        <BuilderPopoverContent
-          align="start"
-          sideOffset={4}
-          collisionPadding={8}
-          className="nx-font-pick__popover nx-font-roles__popover"
-          onOpenAutoFocus={event => event.preventDefault()}
-        >
-          <FontChoiceList
-            choices={choices}
-            currentKey={shown.current?.key}
-            onPick={choice => {
-              setOpen(false);
-              onPick(choice.stack);
-            }}
-            label={named}
-            groups={GROUPS}
-            faces={faces}
-            onManageFonts={
-              onManageFonts === undefined
-                ? undefined
-                : () => {
-                    setOpen(false);
-                    onManageFonts();
-                  }
-            }
-          />
-        </BuilderPopoverContent>
-      </Popover>
+      <RolePicker
+        role={role}
+        shown={shown}
+        choices={choices}
+        faces={faces}
+        onPick={onPick}
+        onManageFonts={onManageFonts}
+        trigger={open => (
+          <CssHint writes={fontRoleWrites(tokens, role)}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="nx-font-roles__row"
+                data-font-role={role}
+                aria-haspopup="listbox"
+                aria-expanded={open}
+              >
+                {face}
+                <ChevronDown aria-hidden="true" size={14} />
+              </button>
+            </PopoverTrigger>
+          </CssHint>
+        )}
+        below={<CssNamesLine id={namesId} names={["font-family"]} />}
+      />
     </div>
+  );
+}
+
+/**
+ * A role's list of fonts, opened from what `trigger` draws: Design → Type's
+ * row and the Fonts screen's "Change" open this one list, so both offer the
+ * same fonts and write the same way.
+ */
+function RolePicker({
+  role,
+  shown,
+  choices,
+  faces,
+  onPick,
+  onManageFonts,
+  trigger,
+  below = null,
+}: {
+  role: FontRole;
+  shown: RoleShown;
+  choices: readonly RoleChoice[];
+  faces: readonly FontFaceDef[];
+  onPick: (stack: string | undefined) => void;
+  onManageFonts: (() => void) | undefined;
+  /** What opens the list, given whether it is open. */
+  trigger: (open: boolean) => React.ReactNode;
+  /** What is drawn between the trigger and the list. */
+  below?: React.ReactNode;
+}): React.JSX.Element {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen} modal={false}>
+      {trigger(open)}
+      {below}
+      <BuilderPopoverContent
+        align="start"
+        sideOffset={4}
+        collisionPadding={8}
+        className="nx-font-pick__popover nx-font-roles__popover"
+        onOpenAutoFocus={event => event.preventDefault()}
+      >
+        <FontChoiceList
+          choices={choices}
+          currentKey={shown.current?.key}
+          onPick={choice => {
+            setOpen(false);
+            onPick(choice.stack);
+          }}
+          // The role named with its font, as every font picker names it.
+          label={fontRoleNamed(role, shown.words)}
+          groups={GROUPS}
+          faces={faces}
+          onManageFonts={
+            onManageFonts === undefined
+              ? undefined
+              : () => {
+                  setOpen(false);
+                  onManageFonts();
+                }
+          }
+        />
+      </BuilderPopoverContent>
+    </Popover>
+  );
+}
+
+export interface FontJobsProps {
+  /** The site's variables, or `undefined` while they are being read. */
+  readonly tokens: SiteTokenSet | undefined;
+  /** Writes a job's font. Absent, the jobs are shown and not changed. */
+  readonly onChange?: ((tokens: SiteTokenSet) => void) | undefined;
+  /** The Site text rows the site's code supplies. */
+  readonly supplied?: SiteTextMap | undefined;
+  /** The faces the page loads. */
+  readonly faces: readonly FontFaceDef[];
+  /** The faces the site's code supplies. */
+  readonly fromCode: readonly FontFaceDef[];
+}
+
+/**
+ * The top of the Fonts screen: the font each job uses, "Headings" and "Body
+ * text", each with "Change". The same answer Design → Type's rows give, read
+ * from the same setting, and changed through the same list.
+ */
+export function FontJobs({
+  tokens,
+  onChange,
+  supplied,
+  faces,
+  fromCode,
+}: FontJobsProps): React.JSX.Element | null {
+  const families = React.useMemo(
+    () => roleFamilies(faces, fromCode),
+    [faces, fromCode]
+  );
+  const known = React.useMemo(() => [...faces, ...fromCode], [faces, fromCode]);
+  if (tokens === undefined) return null;
+  return (
+    <ul className="nx-font-jobs" aria-label={FONT_JOB_WORDS.jobs}>
+      {(["heading", "body"] as const).map(role => (
+        <FontJobRow
+          key={role}
+          role={role}
+          tokens={tokens}
+          choices={choicesFor(role, families)}
+          faces={known}
+          onPick={
+            onChange === undefined
+              ? undefined
+              : stack => onChange(withFontRole(tokens, role, stack, supplied))
+          }
+        />
+      ))}
+    </ul>
+  );
+}
+
+/** One job: its name, its font drawn in itself, and "Change". */
+function FontJobRow({
+  role,
+  tokens,
+  choices,
+  faces,
+  onPick,
+}: {
+  role: FontRole;
+  tokens: SiteTokenSet;
+  choices: readonly RoleChoice[];
+  faces: readonly FontFaceDef[];
+  onPick: ((stack: string | undefined) => void) | undefined;
+}): React.JSX.Element {
+  const shown = shownOf(tokens, role, choices);
+  const family = usePanelFont(shown.drawn, faces);
+  const job = FONT_JOB_WORDS[role];
+  return (
+    <li className="nx-font-jobs__row" data-font-job={role}>
+      <span className="nx-font-jobs__name">{job}</span>
+      <span
+        className="nx-font-jobs__font"
+        style={family === undefined ? undefined : { fontFamily: family }}
+        title={shown.words}
+      >
+        {shown.words}
+      </span>
+      {onPick === undefined ? null : (
+        <RolePicker
+          role={role}
+          shown={shown}
+          choices={choices}
+          faces={faces}
+          onPick={onPick}
+          // This is the Fonts screen: nowhere further to manage them.
+          onManageFonts={undefined}
+          trigger={open => (
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="nx-vars__link nx-font-jobs__change"
+                aria-haspopup="listbox"
+                aria-expanded={open}
+                // "Change Headings": each button names its job.
+                aria-label={`${FONT_JOB_WORDS.change} ${job}`}
+              >
+                {FONT_JOB_WORDS.change}
+              </button>
+            </PopoverTrigger>
+          )}
+        />
+      )}
+    </li>
   );
 }

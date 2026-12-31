@@ -29,6 +29,7 @@
 import { NextlyError } from "../../../errors/nextly-error";
 import {
   MIGRATE_STEP_COLUMN_NAMES,
+  slugCollationMysql,
   SYSTEM_COLUMNS,
   systemColumnDefaultSql,
   systemColumnDialectType,
@@ -386,6 +387,26 @@ export function getComponentRowColumnDescriptor(
   // Nullable whether or not the field is required, as every relationship column is: `required` is
   // enforced when the entry is saved, and both creating routes leave this column nullable.
   return descriptor ? { ...descriptor, nullable: true } : null;
+}
+
+/**
+ * The field as the table of a collection with Draft/Published stores it: its column accepts NULL
+ * whatever `required` says.
+ *
+ * A draft is saved with its required fields still empty and is held to `required` when it is
+ * published, so the rule cannot live in the column: a NOT NULL column would refuse the draft the
+ * validation lets through. A collection without drafts keeps `required` on the column, as every
+ * entry it holds is live. Only the column's nullability changes; the field, its validation and the
+ * registry keep their `required`. A Single's table is not described here: its one entry starts
+ * from its fields' defaults (`asSingleRowColumnField`).
+ */
+export function asDraftRowColumnField<F extends { required?: boolean }>(
+  field: F,
+  keepsDrafts: boolean
+): F {
+  return keepsDrafts && field.required === true
+    ? { ...field, required: false }
+    : field;
 }
 
 /**
@@ -1061,6 +1082,8 @@ export interface SystemColumnDescriptor {
   default?: string;
   /** The same default, before it was rendered as DDL, for callers that need the value itself. */
   defaultValue?: SystemColumnDefault;
+  /** The collation the column compares by, where it must not be the table's default (MySQL). */
+  collation?: string;
 }
 
 /**
@@ -1146,6 +1169,9 @@ export function getSystemColumnDescriptors(
       primaryKey: shape.primaryKey === true,
       ...(defaultSql !== undefined ? { default: defaultSql } : {}),
       ...(shape.default !== undefined ? { defaultValue: shape.default } : {}),
+      // Read when asked, not from the declaration: the connected server names
+      // its exact collation (`slugCollationMysql`).
+      ...(shape.comparesExactly ? { collation: slugCollationMysql() } : {}),
     };
   });
 }
@@ -1198,6 +1224,9 @@ export function renderSystemColumnSql(
       : `${column.dialectType}(${column.length})`;
 
   const clauses = [quoteIdentifier(column.name), type];
+  // MySQL's column syntax puts the collation right after the type.
+  if (column.collation !== undefined)
+    clauses.push(`COLLATE ${column.collation}`);
   if (column.default !== undefined) clauses.push(`DEFAULT ${column.default}`);
   if (column.primaryKey) clauses.push("PRIMARY KEY");
   // A primary key is already NOT NULL on every dialect, and the generators spelled it out. Kept

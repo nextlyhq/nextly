@@ -26,7 +26,11 @@ process.env.NEXTLY_SECRET =
 import { markWriteIntegrityFailure } from "../../../shared/write-integrity";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { apiKeyScope } from "../../../auth/authenticated-scope";
+import {
+  apiKeyScope,
+  apiKeyScopeFrom,
+} from "../../../auth/authenticated-scope";
+import { runWithCallerScope } from "../../../auth/caller-scope";
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
 import { defineCollection, defineSingle, text } from "../../../config";
@@ -1862,6 +1866,45 @@ describe.each(getConfiguredTestDialects())(
             actor: apiKeyScope(grants),
             withoutReview: { reason: "Embargo lifted early" },
           } as never)
+        );
+
+        expect(refused).toBe(true);
+        expect(await visitorRead(PAGES, id)).toBeNull();
+      });
+
+      it("is refused to an API key in its own request, whose owner holds it", async () => {
+        await boot(dialect);
+        await una();
+        const id = await draftOf(PAGES);
+        const grants = [
+          "read",
+          "update",
+          "publish",
+          "publish-without-review",
+        ].map(action => ({
+          slug: `${action}-${PAGES}`,
+          action,
+          resource: PAGES,
+        }));
+
+        // The call names the owner and leaves the key to the request.
+        const key = apiKeyScopeFrom({
+          grants,
+          userId: "una",
+          apiKeyId: "unas-key",
+        });
+        const refused = await refusedBy(() =>
+          runWithCallerScope(key, () =>
+            app().nextly.publish({
+              collection: PAGES as never,
+              id,
+              locales: "all",
+              data: { _overwrite: true },
+              overrideAccess: false,
+              user: { id: "una" },
+              withoutReview: { reason: "Embargo lifted early" },
+            } as never)
+          )
         );
 
         expect(refused).toBe(true);

@@ -47,7 +47,7 @@ const REFUSAL: Readonly<Record<ExposureEditProblem, string>> = {
   "unknown-prop": "That block no longer has this value.",
   "not-exposable": "Pages have no control for this value.",
   "content-only":
-    "This block is in an area locked to its content, and this isn’t content, so pages couldn’t change it.",
+    "This block is in a part locked to its content, and this isn’t content, so pages couldn’t change it.",
   "invalid-label": "Give the property a name.",
   "invalid-exposure": "This value can’t be changed per use.",
   "exceeds-limits": "This selection is too large to offer more values.",

@@ -30,6 +30,8 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { FieldRow } from "../field-row";
+
 import type { ContentServices, FormSource } from "./content-services";
 import {
   FORM_BLOCK,
@@ -285,12 +287,13 @@ export function FormSourceControl({
     picked !== undefined && listed?.form !== undefined
       ? formChoiceValue(picked)
       : "";
+  // One row: the picker beside its label, where the form comes from as its
+  // help line, and the ways on (edit the form, or a simple form instead)
+  // under it in the same column, so nothing here sits apart from the row.
+  const comesFromId = `${id}-from`;
   return (
     <div className="nx-form-source" data-content-control="form-source">
-      <div className="nx-inspector__field nx-inspector__field--stacked">
-        <label className="nx-inspector__field-name" htmlFor={id}>
-          {FORM_WORDS.pickLabel}
-        </label>
+      <FieldRow label={FORM_WORDS.pickLabel} htmlFor={id}>
         <Select
           value={value}
           disabled={disabled}
@@ -299,30 +302,36 @@ export function FormSourceControl({
             if (form !== undefined) onCommit(form);
           }}
         >
-          <SelectTrigger id={id}>
+          <SelectTrigger
+            id={id}
+            {...(listed === undefined
+              ? {}
+              : { "aria-describedby": comesFromId })}
+          >
             <SelectValue placeholder={FORM_WORDS.pickPlaceholder} />
           </SelectTrigger>
           <SelectContent>
             <FormChoiceItems sources={sources.sources} />
           </SelectContent>
         </Select>
-      </div>
-      {listed === undefined ? null : (
-        <p className="nx-inspector__hint">
-          {FORM_WORDS.comesFrom(listed.source.label)}
-        </p>
-      )}
-      {listed?.form?.editHref === undefined ? null : (
-        <a
-          className="nx-form-source__edit"
-          href={listed.form.editHref}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {FORM_WORDS.edit}
-        </a>
-      )}
-      {useSimple}
+        {/* The row's help line, before the links that follow from it. */}
+        {listed === undefined ? null : (
+          <p className="nx-inspector__note" id={comesFromId}>
+            {FORM_WORDS.comesFrom(listed.source.label)}
+          </p>
+        )}
+        {listed?.form?.editHref === undefined ? null : (
+          <a
+            className="nx-form-source__edit"
+            href={listed.form.editHref}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {FORM_WORDS.edit}
+          </a>
+        )}
+        {useSimple}
+      </FieldRow>
     </div>
   );
 }

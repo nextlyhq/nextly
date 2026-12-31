@@ -59,6 +59,8 @@ describe("the industry words", () => {
       "template → Collection templates",
       "token → Variables",
       "insert → Add",
+      "nosnippet → Leave this text out of Google's search snippets",
+      "search preview → Leave this text out of Google's search snippets",
     ]);
   });
 

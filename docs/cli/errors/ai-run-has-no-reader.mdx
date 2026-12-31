@@ -1,0 +1,23 @@
+---
+title: AI_RUN_HAS_NO_READER
+description: "An AI task that reads content was run as trusted server code, which names no one to read the content as, so nothing was read or sent to a model."
+---
+
+## Cause
+
+An AI task that reads content was run as trusted server code, which names no one to read the content as, so nothing was read or sent to a model.
+
+A run reads content as its caller: the person it acts for, with their API key's own scope when it came on one, judged as their own read of the same content would be. A run started as trusted server code names no caller, so `@nextlyhq/plugin-ai` has no one to read a task's fields as, and refuses the run before anything is read or sent. A task that reads no content still runs, on its input alone.
+
+## Fix
+
+- Run the task as the person it is for, or with an API key that may read the content it reads.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" reads content, and this run names no one to read it as: it was started as trusted server code. Run it as a person or with an API key. Nothing was read or sent to a model.
+  Why:  A run reads content as its caller, judged as that person's or API key's own read would be. Trusted server code names no caller, so a task that reads content has no one to read it as.
+  Next: Run the task as a person, or with an API key, that may read what it reads.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-run-has-no-reader  (AI_RUN_HAS_NO_READER)
+```

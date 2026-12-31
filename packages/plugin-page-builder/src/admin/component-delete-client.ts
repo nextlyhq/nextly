@@ -5,10 +5,11 @@
  * (`component-delete/contract.ts`), and the reading of their answers that
  * every face of the dialog shares.
  *
- * Two calls: a dry run, which writes nothing, and a step, which starts the
- * caller's delete or carries it on by one bounded step. The dialog calls the
- * step again while the answer says the delete is under way, so it is the
- * dialog staying open that runs the delete.
+ * Two calls: a dry run, which writes nothing and says where the component is
+ * used, and a step, which starts the caller's delete or carries it on by one
+ * bounded step. The dialog calls the step again while the answer says the
+ * delete is still checking, so it is the dialog staying open that runs the
+ * delete.
  *
  * @module admin/component-delete-client
  */
@@ -24,10 +25,10 @@ import {
   COMPONENT_DELETE_ROUTE_PATH,
   DELETE_BUSY_REASON,
   type ComponentDeleteResult,
-  type DeleteProgress,
   type DocumentList,
   type LeftDocument,
   type NamedDocument,
+  type PageReach,
 } from "../component-delete/contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
@@ -60,7 +61,7 @@ function pathOf(componentId: string): string {
 const UNEXPLAINED = "The component could not be deleted. Try again.";
 
 /** Said when the dry run could not be read. */
-export const UNCHECKED = "Where the component is used could not be checked.";
+const UNCHECKED = "Where the component is used could not be checked.";
 
 /** One call: a slice of the dry run, or one step of the delete. */
 async function call(
@@ -121,23 +122,25 @@ export function stepComponentDelete(componentId: string): Promise<DeleteCall> {
 
 /** Whether an answer says the delete is still under way. */
 export function underWay(result: ComponentDeleteResult): boolean {
-  return result.status === "preflight" || result.status === "running";
+  return result.status === "preflight";
 }
 
 /**
  * The dry run's slices, added up. Each slice answers only its own documents,
- * so the dialog's account of what the delete would do is the sum of the
+ * so the dialog's account of where the component is used is the sum of the
  * slices read so far, and whole once a slice says it reached the last
  * document.
  */
 export interface DeleteTally {
-  readonly convert: DocumentList;
-  readonly drafts: DocumentList;
+  /** The documents that use it. */
+  readonly using: DocumentList;
   readonly layouts: DocumentList;
-  /** The documents that stop it, as each slice listed them (each capped). */
+  /** The documents that stop it otherwise, as each slice listed them. */
   readonly left: readonly LeftDocument[];
   /** How many more stop it than the slices listed. */
   readonly leftMore: number;
+  /** How many pages it reaches, from the slice that counted them. */
+  readonly pages?: PageReach;
   /** Whether every document has been read. */
   readonly complete: boolean;
 }
@@ -146,8 +149,7 @@ const NO_DOCUMENTS: DocumentList = { named: [], unreadable: 0, more: 0 };
 
 /** Nothing read yet. */
 export const EMPTY_TALLY: DeleteTally = {
-  convert: NO_DOCUMENTS,
-  drafts: NO_DOCUMENTS,
+  using: NO_DOCUMENTS,
   layouts: NO_DOCUMENTS,
   left: [],
   leftMore: 0,
@@ -179,18 +181,22 @@ export function addSlice(
   result: ComponentDeleteResult
 ): DeleteTally {
   const plan = result.plan;
+  const pages = tally.pages ?? result.pages;
   return {
-    convert: joined(tally.convert, plan?.convert),
-    drafts: joined(tally.drafts, plan?.drafts),
+    using: joined(tally.using, plan?.using),
     layouts: joined(tally.layouts, result.layouts),
     left: [...tally.left, ...(result.left ?? [])],
     leftMore: tally.leftMore + (result.leftMore ?? 0),
+    ...(pages === undefined ? {} : { pages }),
     // A dry run that answers no plan has nothing more to read.
     complete: plan === undefined || plan.complete,
   };
 }
 
-/** Whether what was read so far stops the delete: it cannot be undone by more. */
+/**
+ * Whether what was read so far stops the delete other than by a use: reading
+ * more cannot undo it.
+ */
 export function tallyRefuses(tally: DeleteTally): boolean {
   return (
     tally.left.length > 0 ||
@@ -199,56 +205,15 @@ export function tallyRefuses(tally: DeleteTally): boolean {
   );
 }
 
-/**
- * The documents that use it, as read so far: those whose copies are turned
- * into plain blocks and those holding unpublished changes, as one list. A
- * document in both is named once. The ones only counted (unreadable, or past
- * what a list names) cannot be matched across the two lists, so where both
- * count some, the larger count stands and the total is only a floor.
- */
-export function usingDocuments(tally: DeleteTally): {
-  readonly list: DocumentList;
-  /** Whether the count may be short of the true one. */
-  readonly floor: boolean;
-} {
-  const { convert, drafts } = tally;
-  const seen = new Set(convert.named.map(keyOf));
-  const unnamed = (a: number, b: number): number =>
-    a > 0 && b > 0 ? Math.max(a, b) : a + b;
-  return {
-    list: {
-      named: [
-        ...convert.named,
-        ...drafts.named.filter(document => !seen.has(keyOf(document))),
-      ],
-      unreadable: unnamed(convert.unreadable, drafts.unreadable),
-      more: unnamed(convert.more, drafts.more),
-    },
-    floor:
-      (convert.unreadable > 0 && drafts.unreadable > 0) ||
-      (convert.more > 0 && drafts.more > 0),
-  };
-}
-
-/** How many documents use it, as read so far: {@link usingDocuments} counted. */
+/** How many documents use it, as read so far. */
 export function tallyUses(tally: DeleteTally): number {
-  return documentCount(usingDocuments(tally).list);
+  return documentCount(tally.using);
 }
 
 /** How many documents a list stands for: named, unreadable and beyond it. */
 export function documentCount(list: DocumentList | undefined): number {
   if (list === undefined) return 0;
   return list.named.length + list.unreadable + list.more;
-}
-
-/** How many documents the delete has finished with, of how many. */
-export function progressOf(progress: DeleteProgress | undefined): {
-  readonly finished: number;
-  readonly total: number;
-} {
-  if (progress === undefined) return { finished: 0, total: 0 };
-  const finished = progress.converted + progress.unchanged + progress.left;
-  return { finished, total: finished + progress.pending };
 }
 
 /** Where a named document opens in the admin. */

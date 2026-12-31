@@ -74,6 +74,22 @@ export async function createRuntimeCollection(
     }),
     "creating the collection"
   );
+  await applyFields(api, slug, fields);
+}
+
+/**
+ * Make `fields` the whole of the collection's own fields, as a save in the
+ * Schema Builder does. `removing` names each field they leave out on purpose,
+ * as the Schema Builder's own confirmation does: the server refuses to delete
+ * a field's values unless the save names it, so a field left out by mistake
+ * still fails the test.
+ */
+export async function applyFields(
+  api: APIRequestContext,
+  slug: string,
+  fields: readonly Record<string, unknown>[],
+  removing: readonly string[] = []
+): Promise<void> {
   const schema = await api.get(`/admin/api/collections/schema/${slug}`);
   await expectOk(schema, "reading its schema");
   const { schemaVersion } = (await schema.json()) as {
@@ -88,9 +104,16 @@ export async function createRuntimeCollection(
         // The Schema Builder's confirmation, which an apply requires.
         confirmed: true,
         schemaVersion,
+        ...(removing.length === 0
+          ? {}
+          : {
+              resolutions: Object.fromEntries(
+                removing.map(name => [name, { action: "confirm_drop" }])
+              ),
+            }),
       },
     }),
-    "adding its fields"
+    "applying its fields"
   );
 }
 

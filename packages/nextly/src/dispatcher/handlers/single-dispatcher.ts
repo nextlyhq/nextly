@@ -71,7 +71,11 @@ import {
   landingPush,
   nextSteps,
 } from "../../domains/schema/builder-save/landing-push";
-import { settleKeptPerLanguage } from "../../domains/schema/builder-save/per-language-answers";
+import {
+  type PushAnswers,
+  refusePerLanguageDeletes,
+  settleKeptPerLanguage,
+} from "../../domains/schema/builder-save/per-language-answers";
 import { pushCarriesValues } from "../../domains/schema/builder-save/push-carries-values";
 import {
   renamedFieldsOf,
@@ -83,6 +87,7 @@ import {
   reviewWithRowFillsSettled,
 } from "../../domains/schema/builder-save/single-row-fills";
 import { singleEntity } from "../../domains/schema/builder-save/stored-entity";
+import { adminAfterUpdate } from "../../domains/schema/builder-save/update-save";
 import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
 import {
   parseFieldRenameAnswers,
@@ -128,6 +133,7 @@ import type { DynamicSingleRecord } from "../../schemas/dynamic-singles/types";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
 import { assertGlobalResourceSlugAvailable } from "../../services/lib/resource-slug-guard";
 import { assertAddressAllowed } from "../../shared/address-rule";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import { SKIP_TIMEZONE_FORMAT_HEADER } from "../../shared/lib/date-formatting";
 import { consoleLogger } from "../../shared/types";
 import {
@@ -222,6 +228,7 @@ import {
 import {
   assertLabelRequestValid,
   autosaveForDocument,
+  discardSharedChangesForDocument,
   discardWorkingDraftForDocument,
   takeLiveSharedValuesForDocument,
   getAutosaveForDocument,
@@ -620,6 +627,25 @@ export const SINGLE_VERSION_METHODS: Record<
         version: versionInputOfQuery(p),
       });
       return respondMutation("Working draft discarded.", item);
+    },
+  },
+  discardSingleSharedChanges: {
+    execute: async (_svc, p) => {
+      const slug = String(p.slug ?? "");
+      // The document id comes from the live row, as for a discard: it is what the authorization
+      // checks are made against.
+      const entryId = await requireLiveSingleId(slug);
+      const item = await discardSharedChangesForDocument({
+        scopeKind: "single",
+        slug,
+        entryId,
+        user: requireAuthenticatedUser(),
+        // `?locale=` names the language whose pending work it is; empty is the default language.
+        locale: typeof p.locale === "string" && p.locale ? p.locale : null,
+        // The version the pending work was read at, from the query: a DELETE carries no body.
+        version: versionInputOfQuery(p),
+      });
+      return respondMutation("Shared changes discarded.", item);
     },
   },
   takeLiveSingleSharedValues: {
@@ -1381,8 +1407,9 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             // the existing value untouched. Persists to dynamic_singles.versions.
             versions?: boolean;
             // Retention: durable versions kept per document (`false` = unlimited,
-            // a number = keep that many, undefined = the default 50).
-            versionsMaxPerDoc?: number | false;
+            // a number = keep that many, null = the default 50, undefined leaves
+            // the existing value untouched).
+            versionsMaxPerDoc?: number | false | null;
             // Cache-revalidation toggle; honoured when defined, undefined leaves
             // the existing value untouched. Persists to dynamic_singles.revalidate.
             revalidate?: boolean;
@@ -1412,7 +1439,6 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       const updateData: Record<string, unknown> = {};
       if (b.label !== undefined) updateData.label = b.label;
       if (b.description !== undefined) updateData.description = b.description;
-      if (b.admin !== undefined) updateData.admin = b.admin;
       if (b.status !== undefined) updateData.status = b.status;
       // i18n: persist the Internationalization toggle. `wasLocalized`/`isLocalized` drive the
       // companion provisioning below. `alterOmitLocalized` keeps translatable columns out of the
@@ -1439,7 +1465,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
 
       let schemaFields: FieldDefinition[] | undefined;
       if (b.fields !== undefined) {
-        // Same rules as the ui-schema.json mirror (see api/fields-payload). A field name the
+        // Same rules as ui-schema.json has (see api/fields-payload). A field name the
         // Single already holds keeps working whatever its case.
         // A new field may not take a name the lifecycle declares, judged as the Single will be
         // once this save lands.
@@ -1469,7 +1495,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
               existing,
               updateData,
               fields: schemaFields,
-              // Its history and workflow, settled from the row re-read under the schema lock.
+              // Its history, workflow and admin options, settled from the row re-read under the
+              // schema lock.
               settle: current =>
                 settleSingleUnderLock(slug, b, schemaFields, current),
               isLocalized,
@@ -1506,6 +1533,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         body,
         builtBy: "collection",
         layout: { perLanguage: storesPerLanguage(single), fileRetypes: false },
+        // Named as its save names it, for the refusals of a container's rules the answer repeats.
+        entity: { kind: "single", slug },
       });
     },
   },
@@ -1518,7 +1547,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
 
       const { fields: sentFields } = body as { fields: unknown[] };
       if (!sentFields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // A field name the Single already holds keeps working whatever its case.
@@ -1706,7 +1735,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       // The counts of removed fields' values the review showed and the person confirmed, compared
       // by the save just before it deletes them; refused here where malformed.
       const confirmedDeletions = readConfirmedDeletions(body);
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // The lifecycle the Builder's pending settings ask for, read (and a malformed value refused)
@@ -1949,7 +1978,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           const db = adapter.getDrizzle();
           const databaseName =
             dialect === "mysql"
-              ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+              ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
               : undefined;
 
           // A Required or Unique field leaving translation is pushed without its setting first, and
@@ -2123,7 +2152,24 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           // settled as the save's file settles them (`settleKeptPerLanguage`): each new field's
           // stated default in the document's default-language row, and the person's answer for a
           // field made required.
+          // A delete of too many rows among those answers is refused before the push, so nothing of
+          // the save is applied.
+          const answers: PushAnswers = {
+            tableName,
+            localized: isLocalized,
+            oldFields: single.fields,
+            newFields: fields as unknown as FieldDefinition[],
+            eventResolutions,
+            legacy: legacyBundle,
+            fills: undefined,
+            rowFills: fileAnswers.rowFills,
+            renameResolutions,
+          };
           const pushThenSettle = async () => {
+            await refusePerLanguageDeletes(
+              { db: adapter.getDrizzle(), dialect },
+              answers
+            );
             const pushed = await pushAndReconcileCompanion(
               push,
               desired,
@@ -2132,17 +2178,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             );
             await settleKeptPerLanguage(
               { db: adapter.getDrizzle(), dialect, entity: "single" },
-              {
-                tableName,
-                localized: isLocalized,
-                oldFields: single.fields,
-                newFields: fields as unknown as FieldDefinition[],
-                eventResolutions,
-                legacy: legacyBundle,
-                fills: undefined,
-                rowFills: fileAnswers.rowFills,
-                renameResolutions,
-              }
+              answers
             );
             return pushed;
           };
@@ -2332,18 +2368,20 @@ export function dispatchSingles(
 }
 
 /**
- * A Single update's version history and workflow judgement, settled from `current`, the row the
- * Single service re-read under the schema lock (`settleBuilderSave`, as every schema update settles
- * them): answers the history to write, where the update changes it.
+ * A Single update's version history, workflow judgement and admin options, settled from `current`,
+ * the row the Single service re-read under the schema lock (`settleBuilderSave`, as every schema
+ * update settles the first two; `adminAfterUpdate`): answers the history and the options to write,
+ * where the update changes them.
  */
 async function settleSingleUnderLock(
   slug: string,
   b: {
     versions?: boolean;
-    versionsMaxPerDoc?: number | false;
+    versionsMaxPerDoc?: number | false | null;
     workflow?: string | null;
     status?: boolean;
     localized?: boolean;
+    admin?: Record<string, unknown>;
   },
   fields: readonly unknown[] | undefined,
   current: DynamicSingleRecord
@@ -2370,5 +2408,10 @@ async function settleSingleUnderLock(
       workflow: current.workflow,
     }
   );
-  return versions === undefined ? {} : { versions };
+  return {
+    ...(versions === undefined ? {} : { versions }),
+    ...(b.admin == null
+      ? {}
+      : { admin: adminAfterUpdate(current.admin, b.admin) }),
+  };
 }

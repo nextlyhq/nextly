@@ -1,0 +1,25 @@
+---
+title: SITE_OPERATION_NOT_OFFERED
+description: "The saved site's command door does not offer the operation the command runs, as its discovery document says, so nothing was sent to it."
+---
+
+## Cause
+
+The saved site's command door does not offer the operation the command runs, as its discovery document says, so nothing was sent to it.
+
+Before it sends a run, the command line reads the site's discovery document, which lists every operation the site's command door offers. This one is not listed: the site runs an earlier version of Nextly than this command line, or the plugin that adds the operation is not installed on the site. Nothing was sent for the command.
+
+## Fix
+
+- Upgrade Nextly on the site to the version the message names, or later, and deploy it.
+- Where a plugin adds the command, install that plugin on the site.
+- Or use a command line of the site's own Nextly version.
+
+## Example
+
+```text
+✗ `nextly sites list` needs Nextly 0.0.2-alpha.95 or later on example.com. Nothing was sent to it.
+  Why:  The site's discovery document lists the operations its command door offers, and this one is not among them: the site runs an earlier Nextly, or a plugin that adds it is not installed there.
+  Next: Upgrade Nextly on example.com, or install the plugin there, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-operation-not-offered  (SITE_OPERATION_NOT_OFFERED)
+```

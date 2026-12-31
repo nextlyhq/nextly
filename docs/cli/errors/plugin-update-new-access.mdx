@@ -1,0 +1,25 @@
+---
+title: PLUGIN_UPDATE_NEW_ACCESS
+description: "`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing."
+---
+
+## Cause
+
+`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing.
+
+When a plugin is added, `nextly.plugins.json` records what it was approved to access. An update compares the newer version's declaration with that record. Anything the record does not hold, such as a new outside host, a new secret, direct database access or deciding who is signed in, is shown in the plan as new access and needs the person to approve it again at a terminal. `--yes` answers routine questions only and never approves access, and with `--json` or without a terminal nothing can be asked, so the run was refused before anything was installed or changed, and ended with exit code 2.
+
+## Fix
+
+- Read the new access in the plan (`nextly plugins update <name> --plan`).
+- If you accept it, run `nextly plugins update <name>` at a terminal and answer the question.
+- If you don't, stay on the version you have.
+
+## Example
+
+```text
+✗ @acme/notes 2.0.0 asks for access that was not approved before: it calls api.notes.example.
+  Why:  There is no terminal to ask at. An update never widens what a plugin may do without the person approving it again, and `--yes` does not approve access. Nothing was changed.
+  Next: Run `nextly plugins update @acme/notes` at a terminal and answer the question, or stay on the version you have.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-new-access  (PLUGIN_UPDATE_NEW_ACCESS)
+```

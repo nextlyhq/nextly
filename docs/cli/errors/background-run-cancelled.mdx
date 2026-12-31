@@ -1,0 +1,24 @@
+---
+title: BACKGROUND_RUN_CANCELLED
+description: "A background run the command was waiting for was cancelled before it ended; what it had done is kept."
+---
+
+## Cause
+
+A background run the command was waiting for was cancelled before it ended; what it had done is kept.
+
+Someone ran `nextly jobs cancel`, or cancelled the run on its page in the admin, while this command was waiting for it. A cancelled run stops at the end of its current step, keeps what it did, and never goes on. The command that was waiting ends with exit code 1. Pressing Ctrl+C in the waiting command does not cancel the run: it only stops waiting.
+
+## Fix
+
+- Run `nextly jobs get <id>` to see how far the run got before it stopped.
+- If the work is still wanted, run the operation again: it starts a new run.
+
+## Example
+
+```text
+✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 was cancelled before it ended. What it had done is kept.
+  Why:  Someone cancelled the run while this command was waiting for it; a cancelled run stops at the end of its current step and never goes on.
+  Next: Run `nextly jobs get 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10` to see how far it got, and start the operation again if it is still wanted.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-cancelled  (BACKGROUND_RUN_CANCELLED)
+```

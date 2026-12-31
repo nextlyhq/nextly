@@ -37,8 +37,12 @@ export {
 } from "../plugin-events/sqlite";
 export { nextlyLimitStore } from "../limit-store/sqlite";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/sqlite";
+export { nextlyCacheTagStaleMarks } from "../cache-tag-stale-marks/sqlite";
 export { nextlyCliCredentialsSqlite as nextlyCliCredentials } from "../cli-credentials/sqlite";
+export { nextlyCliSignInRequestsSqlite as nextlyCliSignInRequests } from "../cli-sign-in-requests/sqlite";
 export { nextlyDataRunsSqlite as nextlyDataRuns } from "../data-runs/sqlite";
+export { nextlyApprovalRequestsSqlite as nextlyApprovalRequests } from "../approval-requests/sqlite";
+export { nextlyHeldWritesSqlite as nextlyHeldWrites } from "../held-writes/sqlite";
 export { nextlySpentChallenges } from "../spent-challenges/sqlite";
 export { nextlySchemaOwners } from "../schema-owners/sqlite";
 export { nextlyWidgetLayout } from "../widget-layout/sqlite";
@@ -124,6 +128,10 @@ export { nextlyNoticeSettingsSqlite as nextlyNoticeSettings } from "../notice-se
 // creates.
 export { nextlyDashboardPinsSqlite as nextlyDashboardPins } from "../dashboard-pins/sqlite";
 export { nextlyDashboardPreferencesSqlite as nextlyDashboardPreferences } from "../dashboard-preferences/sqlite";
+// The entries and Singles each person opened in their editor; in the bundle
+// for the reason the releases note above gives — this map is what the push
+// creates.
+export { nextlyRecentItemsSqlite as nextlyRecentItems } from "../recent-items/sqlite";
 // Which media items each document uses; in the bundle for the reason the
 // releases note above gives — this map is what the push creates.
 export { nextlyMediaUsageSqlite as nextlyMediaUsage } from "../media-usage/sqlite";
@@ -155,3 +163,5 @@ export {
 // a fresh database, for the reason the release tables above give.
 export { nextlyPreviewLinksSqlite as nextlyPreviewLinks } from "../preview-links/sqlite";
 export { nextlyLanguagesSqlite as nextlyLanguages } from "../languages/sqlite";
+// Deleted items, kept until restored or removed for good.
+export { nextlyTrashSqlite as nextlyTrash } from "../trash/sqlite";

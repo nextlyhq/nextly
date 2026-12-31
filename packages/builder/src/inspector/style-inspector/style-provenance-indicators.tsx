@@ -260,12 +260,20 @@ export function ProvenanceDot({
 /** What the tag says of a block default reading one of the site's settings. */
 const SITE_DEFAULT_TAG = "site default";
 
+/** What the tag says of any value the site's own settings give. */
+const SITE_TAG = "site";
+
 /**
  * An inherited value's source in the tag's words and in full, with the site
  * variable it reads named first where it reads one: "Surface · Hero style",
- * "Comes from Hero block style, as the Surface variable". One of the site's
- * own settings reading one says "site" after it, to keep to three words
- * ("Section padding · site", "Body font · site").
+ * "Comes from Hero block style, as the Surface variable".
+ *
+ * A value the site's own settings give says so in one word, "from site",
+ * as the agreed design draws it: which of the site's settings, and the
+ * variable it reads, are in the whole source, which the tooltip shows and
+ * the field's name says ("Comes from Site text: Heading 1"). Only a style
+ * or another block, device or state keeps its name in the tag, where the
+ * name is the answer.
  *
  * The variable is named once: a control that names it itself, as a colour
  * field does ("Surface", grayed, its swatch painted), leaves the tag saying
@@ -279,23 +287,15 @@ export function sourceWords(
   variable: string | undefined,
   namedInField = false
 ): SourceTagWords {
-  if (variable === undefined) {
-    return { tag: described.source, full: described.full };
+  const full =
+    variable === undefined
+      ? described.full
+      : `${described.full}, as the ${variable} variable`;
+  if (described.fromSite) return { tag: SITE_TAG, full };
+  if (variable === undefined || namedInField) {
+    return { tag: described.source, full };
   }
-  // Named in the field, the variable carries the site's part, so the tag
-  // says where the value comes from as it does for a value reading none
-  // ("Block defaults", "Primary style", "H1 · site text").
-  if (namedInField) {
-    return {
-      tag: described.source,
-      full: `${described.full}, as the ${variable} variable`,
-    };
-  }
-  const where = described.fromSite ? "site" : described.source;
-  return {
-    tag: `${variable} · ${where}`,
-    full: `${described.full}, as the ${variable} variable`,
-  };
+  return { tag: `${variable} · ${described.source}`, full };
 }
 
 /**
@@ -370,7 +370,7 @@ export function describeProvenance(
     full: `Comes from ${place}`,
     // A block's defaults reading one of the site's variables whole hand on
     // the site's value: a Divider's line is the site's border color, which
-    // the site sets in Design, so its tag says "Border · site".
+    // the site sets in Design, so its tag says "from site".
     fromSite:
       from.kind === "blockType" && readsSiteVariable(entry, tokenPrefix),
   };

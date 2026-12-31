@@ -347,7 +347,7 @@ function patternItem(
   const content = row.content;
   if (!isDocument(content)) {
     throw refusal(
-      "The saved section holds no content, so it cannot be exported.",
+      "The section holds no content, so it cannot be exported.",
       "transfer-export-pattern-empty"
     );
   }

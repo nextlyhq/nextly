@@ -35,7 +35,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { NextlyError } from "../../../errors/nextly-error";
 import { parseUiSchema } from "../../../schemas/_zod/ui-schema";
 import type { AddressKind } from "../../../shared/address-rule";
-import { underNaming } from "../../field-groups/services/field-group-storage-names";
+import { retargetName } from "../../field-groups/migration/manifest";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
 import { unresolvedAttempts } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
@@ -1026,7 +1026,11 @@ function relatedTables(record: LeftSave): string[] {
     if (entity === null) continue;
     try {
       const minimal = uiToMinimal(entity as never, prefix);
-      for (const main of definedTables(record.kind, minimal.tableName)) {
+      for (const main of definedTables(
+        record.kind,
+        record.slug,
+        minimal.tableName
+      )) {
         for (const table of collectionOwnTables(main, minimal.fields)) {
           tables.add(table.toLowerCase());
         }
@@ -1040,12 +1044,18 @@ function relatedTables(record: LeftSave): string[] {
 
 /**
  * The main tables a definition can name: a field group's under either naming, since a save's
- * record does not say which the site is on, and only one of them is there.
+ * record does not say which the site is on, and only one of them is there. The current name is the
+ * storage migration's own (`retargetName`): a table it moves, and only that one, so a name it
+ * keeps has no second spelling here.
  */
-function definedTables(kind: AddressKind, derived: string): string[] {
-  return kind === "fieldGroup"
-    ? [derived, underNaming("current", derived)]
-    : [derived];
+function definedTables(
+  kind: AddressKind,
+  slug: string,
+  derived: string
+): string[] {
+  if (kind !== "fieldGroup") return [derived];
+  const current = retargetName({ slug, tableName: derived });
+  return current === null ? [derived] : [derived, current];
 }
 
 /** The entity's main table, from the definition before the save or after it. */
@@ -1057,6 +1067,7 @@ function entityTables(record: LeftSave): string[] {
     try {
       return definedTables(
         record.kind,
+        record.slug,
         uiToMinimal(entity as never, prefix).tableName
       );
     } catch {

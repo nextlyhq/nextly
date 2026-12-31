@@ -9,7 +9,7 @@ This guide walks you through building a blog with posts and categories. You will
 
 ## 1. Define Your Collections
 
-<Tabs items={["Code-First", "Visual Schema Builder"]}>
+<Tabs items={["Code-First", "Schema Builder"]}>
 <Tab value="Code-First">
 
 Open `nextly.config.ts` and define a `posts` collection and a `categories` collection:
@@ -75,7 +75,7 @@ After you save `nextly.config.ts` and reload the admin, a **Collections** entry 
 </YouShouldSee>
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
 1. Open the admin panel at [http://localhost:3000/admin](http://localhost:3000/admin)
 2. Navigate to **Collections** in the sidebar
@@ -92,7 +92,7 @@ After you save `nextly.config.ts` and reload the admin, a **Collections** entry 
    - `name` -- Text, required
    - `slug` -- Text, required, unique
 
-The Visual Schema Builder creates the database tables automatically. No migration step needed in development.
+The Schema Builder creates the database tables automatically. No migration step needed in development.
 
 </Tab>
 </Tabs>
@@ -113,6 +113,8 @@ Open the admin panel at [http://localhost:3000/admin](http://localhost:3000/admi
 
 Use the Direct API to fetch posts in a Server Component. The Direct API runs on the server -- no HTTP requests, no REST endpoints needed. Get the instance with `getNextly({ config })`: it starts Nextly in this process if nothing has yet, so the page works on a cold server too.
 
+A Direct API read is checked by your access rules unless it asks for trust, and one that names no `user` is judged as a signed-out visitor. These pages show published content to anyone, so they read with `overrideAccess: true`. A trusted read returns drafts too, which is why the post reads pass `status: "published"`, which keeps draft translations off the page too. To have the reads checked as a visitor's instead, let visitors read the collection and leave `overrideAccess` out: see [Build your front end in code](/docs/guides/build-your-front-end-in-code#a-list-page).
+
 ```typescript title="src/app/blog/page.tsx"
 import nextlyConfig from "../../../nextly.config";
 import { getNextly } from "nextly";
@@ -121,9 +123,9 @@ export default async function BlogPage() {
   const nextly = await getNextly({ config: nextlyConfig });
   const { items: posts } = await nextly.find({
     collection: "posts",
-    where: {
-      status: { equals: "published" },
-    },
+    // A trusted read: the page shows published posts to anyone.
+    overrideAccess: true,
+    status: "published",
     sort: "-publishedAt",
     limit: 10,
   });
@@ -159,9 +161,10 @@ export default async function PostPage({
   const nextly = await getNextly({ config: nextlyConfig });
   const { items } = await nextly.find({
     collection: "posts",
+    overrideAccess: true,
+    status: "published",
     where: {
       slug: { equals: slug },
-      status: { equals: "published" },
     },
     // Rich text is stored as JSON; ask for HTML to render it directly.
     richTextFormat: "html",
@@ -184,7 +187,7 @@ export default async function PostPage({
 
 Singles are perfect for site-wide settings. Add a blog settings single to your config:
 
-<Tabs items={["Code-First", "Visual Schema Builder"]}>
+<Tabs items={["Code-First", "Schema Builder"]}>
 <Tab value="Code-First">
 
 ```typescript title="nextly.config.ts"
@@ -210,7 +213,7 @@ export default defineConfig({
 In development, save `nextly.config.ts` and the schema syncs automatically. For production, run `pnpm nextly migrate:create <name>`, commit the file, then run `pnpm nextly migrate` where you deploy.
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
 1. In the admin panel, go to **Singles**
 2. Click **Create Single**
@@ -235,6 +238,7 @@ export default async function BlogLayout({
   const nextly = await getNextly({ config: nextlyConfig });
   const settings = await nextly.findSingle({
     slug: "blog-settings",
+    overrideAccess: true,
   });
 
   return (

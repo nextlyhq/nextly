@@ -7,7 +7,10 @@
  * @module domains/schema/value-conversion/type-change/judge-stored
  */
 import type { FieldDefinition } from "../../../../schemas/dynamic-collections";
-import { validateEntryData } from "../../../../shared/lib/entry-validation";
+import {
+  NOT_AN_ENTRY_WRITE,
+  validateEntryData,
+} from "../../../../shared/lib/entry-validation";
 import type { SupportedDialect } from "../../services/field-column-descriptor";
 import { reasonClass } from "../judge-column";
 import type { KeyedBy } from "../read-values";
@@ -170,8 +173,9 @@ export async function collectNestedTypeChange(
  * How a value held inside JSON compares with what `to` reads: as its JSON writing stands, since no
  * conversion rewrites it, compared as JSON (`sameJson`): an object's key order is no difference, a
  * text is never a number. A stored empty list is an empty value where the new type keeps a list.
+ * The type picker marks a change of such a field by it too (`pairOutcomeHeldInJson`).
  */
-function heldInJson(
+export function heldInJson(
   from: FieldTypeOnDialect,
   to: FieldTypeOnDialect
 ): StoredAsRead {
@@ -421,7 +425,9 @@ export function fieldAccepts(
     const issues = await validateEntryData(
       { [field.name]: valueOf(to, readsAs) },
       [field],
-      { mode: "update" }
+      // A stored value judged as the field's new type reads it, before a type
+      // change: what is stored already, which no one is writing now.
+      { mode: "update", write: NOT_AN_ENTRY_WRITE }
     );
     return issues.length === 0;
   };

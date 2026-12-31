@@ -93,7 +93,7 @@ describe("the page builder's own starter pages", () => {
         config: { plugins: [] } as never,
         logger: { info: (line: string) => lines.push(line) } as never,
       },
-      {},
+      { builtInStarterPages: true },
       FIRST_PARTY_STARTER_PAGES,
       {
         blocks,
@@ -140,7 +140,7 @@ describe("the page builder's own starter pages", () => {
         config: { plugins: [] } as never,
         logger: { info: () => undefined } as never,
       },
-      {},
+      { builtInStarterPages: true },
       FIRST_PARTY_STARTER_PAGES,
       { blocks, breakpoints: siteBreakpoints() }
     );
@@ -152,6 +152,22 @@ describe("the page builder's own starter pages", () => {
       "coming-soon",
     ]);
     expect(registered.every(entry => entry.builtIn)).toBe(true);
+  });
+
+  it("are offered only where the site turns them on: a site that says nothing gets none of them", () => {
+    const boot = (options: { builtInStarterPages?: boolean }) =>
+      registerStarterPagesAtBoot(
+        {
+          config: { plugins: [] } as never,
+          logger: { info: () => undefined } as never,
+        },
+        options,
+        FIRST_PARTY_STARTER_PAGES,
+        { blocks, breakpoints: siteBreakpoints() }
+      ).map(entry => entry.starter.id);
+    expect(boot({})).toEqual([]);
+    expect(boot({ builtInStarterPages: false })).toEqual([]);
+    expect(boot({ builtInStarterPages: true })).toHaveLength(5);
   });
 
   it("are named Landing, About, Contact, Pricing and Coming soon, each with a description", () => {

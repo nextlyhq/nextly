@@ -141,6 +141,18 @@ what your rules let them.
 In a plugin's own tests, `createTestNextly`'s `t.nextly` stays trusted, as your test's own setup
 code. The code under test is checked: `getNextly()`, `requireNextly()` and a hook's `req.nextly`.
 
+### The Direct API no longer changes field groups
+
+This applies whatever release your site runs now. `nextly.fieldGroups.create()`,
+`nextly.fieldGroups.update()` and `nextly.fieldGroups.delete()` are removed, with their argument
+types `CreateFieldGroupArgs`, `UpdateFieldGroupArgs` and `DeleteFieldGroupArgs`. This is a breaking
+change: code that calls them no longer compiles, and in JavaScript throws a `TypeError`.
+
+A field group's definition is schema, and the Direct API never changed a collection's or a Single's.
+Define the field group in `nextly.config.ts` with `defineFieldGroup`, or change it in the Schema
+Builder. `nextly.fieldGroups.find()` and `nextly.fieldGroups.findBySlug()` are unchanged, and so are
+the field groups you already have.
+
 ### From 0.0.2-alpha.78 or earlier
 
 Since 0.0.2-alpha.79, every site keeps its translatable fields per language, including a site with
@@ -243,6 +255,35 @@ Several of the SEO plugin's keys are required and unique: `claim_key`, `source_k
 can take the setting before it moves anything. On a site with one language they always can.
 Otherwise it refuses, names the field and how many entries are in the way, and changes nothing.
 
+### Nextly's own tables
+
+A new version can add tables and columns to the ones Nextly keeps for itself, such as
+`nextly_jobs`. How a database gets them depends on where it is:
+
+- **On a development database they are added for you.** The next start of `next dev` adds what is
+  missing and says so in one line, and so does `npx nextly db:sync`, whether or not your project
+  has migration files. Your content stays as it is, and no column is removed. Where the new version changes a column's type
+  or makes it required, a line names the column before the change. Where the database refuses,
+  the start warns once and goes on, and `db:sync` stops with
+  [`CORE_TABLES_NOT_RECONCILED`](/docs/cli/errors/core-tables-not-reconciled).
+- **A database [stamped](/docs/environments#the-stamp) `production` or `staging` gets additions
+  only.** A start and `db:sync` add missing tables and columns there, and leave stored rows as they
+  are: a site that still runs the earlier version on that database may read them. A line says how
+  many were left. Where the new version also changes a column's type, makes one required or makes a
+  value unique, they change nothing at all and name each change. A hosted development database
+  usually carries the stamp `production`: there, `npx nextly db:sync --production-database` does the
+  rest. On a live site, `nextly migrate` does.
+
+  The new version works with rows left as they are: it uses a webhook address stored readable, for
+  example. But it refuses a password-reset or email-verification link sent before the upgrade until
+  the rows are brought up to date.
+
+- **On a production database, run `nextly migrate`**, as step 4 does. A production start adds
+  nothing itself, unless your configuration runs migrations at start (`db.runMigrationsOnBoot`).
+
+A development start leaves them alone when you turn its schema changes off with
+`NEXTLY_DISABLE_BOOT_APPLY=1`. It then names what is missing, and `npx nextly db:sync` adds it.
+
 ## 1. Back up the database
 
 Take a backup of the production database before you start, and check that you can restore it.
@@ -257,6 +298,10 @@ a copy of the database file for SQLite, taken while the site is not writing to i
 
 Move `nextly` and every `@nextlyhq/*` package to the new release together, as
 [Upgrading Nextly](/docs/guides/production-migrations#upgrading-nextly) describes.
+
+From 0.0.2-alpha.93 or earlier, run `npx nextly upgrade` once more afterwards. The command that
+moved the packages was your old release's own, which left Next.js and React as they were. The new
+release's moves them into the range it supports. Add `--dry-run` to see first what it would move.
 
 ## 3. Write the upgrade's migration
 
@@ -383,13 +428,14 @@ with another type. See [Repair old columns](/docs/database/repair-columns).
 Every refusal says what it found, changes nothing, and names its fix. The ones an upgrade may
 meet:
 
-| Code                                                                                  | What it means here                                                                                                 | What to do                                                                                                                                                                                    |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`DATA_LOSS_CONSENT_REQUIRED`](/docs/cli/errors/data-loss-consent-required)           | A command would remove the columns whose values move, and nobody could be asked.                                   | Read the list, then run the command again with the `--accept-data-loss=` its `Next:` line gives, or at a terminal.                                                                            |
-| [`DATA_STEPS_BACKUP_NOT_CONFIRMED`](/docs/cli/errors/data-steps-backup-not-confirmed) | `nextly migrate` would rewrite stored data and no backup was confirmed.                                            | Back up, then run it again with `--backup-confirmed`.                                                                                                                                         |
-| [`SCHEMA_DRIFT`](/docs/cli/errors/schema-drift)                                       | `nextly migrate` found configuration changes that no migration records yet.                                        | Run step 3 first, commit the files, then `nextly migrate`. Where the changes are columns moving to `_locales`, see [A site with no `localization` block](#a-site-with-no-localization-block). |
-| [`INPUT_REFUSED`](/docs/cli/errors/input-refused)                                     | `nextly migrate:create` would move text into per-language tables, and the config declares no `localization` block. | Choose one of the two ways in [A site with no `localization` block](#a-site-with-no-localization-block), then run it again.                                                                   |
-| [`MIGRATION_APPLY_FAILED`](/docs/cli/errors/migration-apply-failed)                   | A migration failed while it ran. The files before it stay applied.                                                 | Stop and read the message. Restore the backup from step 1, or follow [Recovering from a failed migration](/docs/guides/production-migrations#recovering-from-a-failed-migration).             |
+| Code                                                                                  | What it means here                                                                                                 | What to do                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`UPGRADE_INSTALL_FAILED`](/docs/cli/errors/upgrade-install-failed)                   | The package manager failed while step 2 moved the packages, and the project was put back as it was.                | Fix what it reported and run `nextly upgrade` again. If npm says `ERESOLVE` from 0.0.2-alpha.90 or earlier, follow [its page](/docs/cli/errors/upgrade-install-failed#npm-says-eresolve-from-002-alpha90-or-earlier). |
+| [`DATA_LOSS_CONSENT_REQUIRED`](/docs/cli/errors/data-loss-consent-required)           | A command would remove the columns whose values move, and nobody could be asked.                                   | Read the list, then run the command again with the `--accept-data-loss=` its `Next:` line gives, or at a terminal.                                                                                                    |
+| [`DATA_STEPS_BACKUP_NOT_CONFIRMED`](/docs/cli/errors/data-steps-backup-not-confirmed) | `nextly migrate` would rewrite stored data and no backup was confirmed.                                            | Back up, then run it again with `--backup-confirmed`.                                                                                                                                                                 |
+| [`SCHEMA_DRIFT`](/docs/cli/errors/schema-drift)                                       | `nextly migrate` found configuration changes that no migration records yet.                                        | Run step 3 first, commit the files, then `nextly migrate`. Where the changes are columns moving to `_locales`, see [A site with no `localization` block](#a-site-with-no-localization-block).                         |
+| [`INPUT_REFUSED`](/docs/cli/errors/input-refused)                                     | `nextly migrate:create` would move text into per-language tables, and the config declares no `localization` block. | Choose one of the two ways in [A site with no `localization` block](#a-site-with-no-localization-block), then run it again.                                                                                           |
+| [`MIGRATION_APPLY_FAILED`](/docs/cli/errors/migration-apply-failed)                   | A migration failed while it ran. The files before it stay applied.                                                 | Stop and read the message. Restore the backup from step 1, or follow [Recovering from a failed migration](/docs/guides/production-migrations#recovering-from-a-failed-migration).                                     |
 
 If anything looks wrong after the upgrade, restore the backup from step 1. Then report what you
 saw, with the command's output.

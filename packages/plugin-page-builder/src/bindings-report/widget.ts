@@ -45,7 +45,7 @@ export function bindingsToFixAttention(
 ): AttentionItem {
   return defineAttentionItem({
     id: BINDINGS_TO_FIX_ATTENTION_ID,
-    label: "Connected fields to fix",
+    label: "Missing fields",
     reason: "Connections whose field or block changed after they were saved",
     permission: EDIT_PAGES_PERMISSION,
     link: BINDINGS_TO_FIX_ADMIN_PATH,
@@ -57,7 +57,7 @@ export function bindingsToFixAttention(
 export function bindingsToFixWidget(visible: VisibleBindings): AnyWidget {
   return defineWidget({
     id: "page-builder/bindings-to-fix",
-    title: "Connected fields to fix",
+    title: "Missing fields",
     description:
       "Connections whose field or block changed after they were saved, each showing its fallback until it is fixed.",
     category: "Content",

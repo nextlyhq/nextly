@@ -37,7 +37,7 @@ import type { RegistrationMode } from "../../di/registration-mode";
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginConsent } from "../../plugins/plugin-consent";
 import type { PluginContext } from "../../plugins/plugin-context";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 
 /**
  * How long a command waits, after a plugin's hook, for the event handlers it
@@ -147,8 +147,9 @@ export async function withBootedPlugins<T>(
           }),
           appRoot: inputs.projectRoot,
         },
-        // `full` unless the command asks for a start that writes nothing of its own.
-        { mode: inputs.mode ?? "full" }
+        // `full` unless the command asks for a start that writes nothing of its own. Started
+        // only for the hooks, so a plugin leaves out work only a serving start can finish.
+        { mode: inputs.mode ?? "full", forPluginHooks: true }
       );
     };
     await (inputs.wrapBoot === undefined ? boot() : inputs.wrapBoot(boot));

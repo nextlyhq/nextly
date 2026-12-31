@@ -93,12 +93,12 @@ async function openAdd(page: Page): Promise<void> {
   await expect(page.getByRole("tab", { name: "Blocks" })).toBeVisible();
 }
 
-/** Switch the open Add panel to Saved sections. */
+/** Switch the open Add panel to Sections. */
 async function openSavedSections(page: Page): Promise<void> {
-  await page.getByRole("tab", { name: "Saved sections" }).click();
+  await page.getByRole("tab", { name: "Sections" }).click();
   // The Saved sections tab names its search for what it adds.
   await expect(
-    page.getByRole("combobox", { name: "Add a saved section" })
+    page.getByRole("combobox", { name: "Add a section" })
   ).toBeVisible();
 }
 

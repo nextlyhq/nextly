@@ -27,6 +27,8 @@ describe("who may set a template's address", () => {
         "Someone with the “Manage template routing” permission can set the address.",
       theyCanSetIt:
         "Someone with the “Manage template routing” permission can set it.",
+      alternateHasNoAddress:
+        "This template has no address of its own: entries that pick it are served at the address of their collection's default template.",
     });
   });
 });

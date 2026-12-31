@@ -168,7 +168,10 @@ function readServicesSuite(label: string, boot: () => Promise<TestNextly>) {
       ] as const) {
         const created = await handle.nextly.create({
           collection: NOTES as never,
-          data: { run: RUN, kind, status } as never,
+          // A title too: the collection declares none, so publishing the
+          // memo is refused by the title's required rule since an untitled
+          // draft stays untitled (#6010).
+          data: { run: RUN, title: kind, kind, status } as never,
         });
         written.push({ collection: NOTES, id: String(created.item.id) });
       }

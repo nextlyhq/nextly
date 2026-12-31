@@ -26,7 +26,9 @@ import { expect, type Page, type Request } from "@playwright/test";
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { publishDesignChanges } from "./support/design-changes";
 import { openTextTabGroup } from "./support/design-groups";
+import { manageFonts } from "./support/fonts-settings";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -170,6 +172,8 @@ test("two catalogue fonts in use load only from the site, on the canvas and on t
     });
     const added = await stored(page);
     await writeStyle(page, { tokens: ROLE_TOKENS, fonts: added.fonts });
+    // The fonts and their jobs wait for Publish, and this reads a published page.
+    await publishDesignChanges(page.request);
 
     const slug = `fonts-network-${STAMP}`;
     const created = await page.request.post(PAGES, {
@@ -297,49 +301,10 @@ test("two catalogue fonts in use load only from the site, on the canvas and on t
   }
 });
 
-/**
- * The Fonts screen over the Design panel, from Type's "Manage fonts…". A
- * reload may bring the panel back on the screen it was left on, a moment
- * after drawing its tabs, or not: so the way there is retried until the
- * screen is open, from whichever state the panel is in.
- */
-async function openFonts(page: Page) {
-  const panel = page.getByRole("region", { name: "Design panel" });
-  const back = panel.getByRole("button", { name: "Back to Design" });
-  await page.getByRole("navigation", { name: "Editor panels" }).waitFor();
-  await expect(async () => {
-    if (await back.isVisible()) return;
-    if (!(await panel.isVisible())) {
-      await page
-        .getByRole("navigation", { name: "Editor panels" })
-        .getByRole("button", { name: "Design", exact: true })
-        .click({ timeout: 2_000 });
-    }
-    await panel.getByRole("tab", { name: "Text" }).click({ timeout: 2_000 });
-    await panel
-      .getByRole("button", { name: "Manage fonts…" })
-      .click({ timeout: 2_000 });
-    await expect(back).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 30_000 });
-  return panel;
-}
-
-/** The Google Fonts catalogue, opened from the Fonts screen's add menu. */
+/** The Google Fonts catalogue, opened from Settings' Fonts add menu. */
 async function openCatalogue(page: Page) {
-  // A reload may bring the catalogue itself back.
-  const panel = page.getByRole("region", { name: "Design panel" });
-  const search = panel.getByRole("searchbox", { name: "Search Google Fonts" });
-  await page.getByRole("navigation", { name: "Editor panels" }).waitFor();
-  if (
-    await search
-      .waitFor({ timeout: 3_000 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    return panel;
-  }
-  const fonts = await openFonts(page);
-  await fonts.getByRole("button", { name: "Add a font" }).click();
+  const fonts = await manageFonts(page);
+  await fonts.getByRole("button", { name: "Add font" }).click();
   await page.getByRole("menuitem", { name: "From Google Fonts" }).click();
   await expect(
     fonts.getByRole("searchbox", { name: "Search Google Fonts" })
@@ -605,7 +570,7 @@ test("at 240px every Site text sample is whole, in the site's Headings font, and
 
     await expect(
       section.getByRole("button", { name: /^Default text: Heading 1,/ })
-    ).toContainText("H1 · 32 → 48 / 1.17");
+    ).toContainText("H1 · 32 → 48 px / 1.17");
     const samples = section.locator(".nx-site-text__preview");
     await expect(samples).toHaveCount(10);
     // Whole: no sample is cut or scrolls.

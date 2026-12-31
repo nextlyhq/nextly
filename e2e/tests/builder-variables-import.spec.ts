@@ -9,6 +9,10 @@
  * message about the skipped value stays in the panel until dismissed, and
  * one Undo takes the whole import back. Checked at the panel's narrowest and
  * at a wide window, in light and dark.
+ *
+ * And a file from another Nextly site, with a text style and the Site text
+ * following it: stored in three writes, it is still one Undo, and it waits as
+ * design changes.
  */
 import { expect, type Page } from "@playwright/test";
 
@@ -21,6 +25,7 @@ import { countEveryPage } from "./support/usage-count";
 test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
 
 const SITE_STYLE = "/admin/api/singles/site-style";
+const PLUGIN = "/admin/api/plugins/@nextlyhq/plugin-page-builder";
 const NODES = [
   {
     id: "import-text",
@@ -67,14 +72,45 @@ const NAMED = new Set(["Ink", "Sun", "Yellow 50", "Deep Blue", "Accent Pink"]);
 const SKIPPED =
   "bad one: “not a color” isn't a color. Use a name like Brand blue and a value like #1E40AF.";
 
-async function storedTokens(page: Page): Promise<unknown> {
+/**
+ * A file another Nextly site exported: a color, a text style in that color,
+ * and Heading 3 following the style.
+ */
+const FROM_A_SITE = {
+  Kit: { "Yellow 50": { $type: "color", $value: "#FFFBE0" } },
+  $extensions: {
+    "com.nextlyhq.nextly": {
+      site: { siteText: { h3: { textStyle: "e2e-import-lead" } } },
+      textStyles: [
+        {
+          id: "e2e-import-lead",
+          slug: "e2e-import-lead",
+          label: "Imported lead",
+          orderIndex: 900,
+          styles: { base: { base: { fontSize: "2.731rem" } } },
+        },
+      ],
+    },
+  },
+};
+
+/** A stored section, parsed where the database hands it back as text. */
+function section<T>(raw: unknown): T | null {
+  return ((typeof raw === "string" ? JSON.parse(raw) : raw) ??
+    null) as T | null;
+}
+
+async function storedStyle(page: Page): Promise<Record<string, unknown>> {
   const response = await page.request.get(SITE_STYLE);
   expect(response.ok(), `reading the site style: ${response.status()}`).toBe(
     true
   );
   const body = (await response.json()) as Record<string, unknown>;
-  const item = (body.item ?? body) as Record<string, unknown>;
-  return item.tokens ?? null;
+  return (body.item ?? body) as Record<string, unknown>;
+}
+
+async function storedTokens(page: Page): Promise<unknown> {
+  return (await storedStyle(page)).tokens ?? null;
 }
 
 async function seed(page: Page, tokens: unknown): Promise<void> {
@@ -97,8 +133,8 @@ async function openDesign(page: Page): Promise<void> {
   await expect(panel).toBeVisible();
 }
 
-/** Choose the kit through the Design ⋯ menu's import. */
-async function importKit(page: Page): Promise<void> {
+/** Choose a file, the kit unless given, through the Design ⋯ menu's import. */
+async function importKit(page: Page, file: unknown = KIT): Promise<void> {
   const chooser = page.waitForEvent("filechooser");
   await page
     .getByRole("region", { name: "Design panel" })
@@ -110,7 +146,7 @@ async function importKit(page: Page): Promise<void> {
   ).setFiles({
     name: "kit.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(KIT)),
+    buffer: Buffer.from(JSON.stringify(file)),
   });
 }
 
@@ -300,5 +336,71 @@ test("a new import clears the last one's message", async ({ page }) => {
     await preview.getByRole("button", { name: "Cancel" }).click();
   } finally {
     await seed(page, before);
+  }
+});
+
+test("a file with a text style and Site text is undone in one step, and waits as design changes", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const before = await storedStyle(page);
+  /** What the import brings, as the site holds it now. */
+  const held = async () => {
+    const style = await storedStyle(page);
+    const tokens = section<{
+      tokens?: { label?: string }[];
+      siteText?: Record<string, unknown>;
+    }>(style.tokens);
+    return {
+      color: tokens?.tokens?.some(each => each.label === "Yellow 50") ?? false,
+      textStyle:
+        section<{ id: string }[]>(style.classes)?.some(
+          each => each.id === "e2e-import-lead"
+        ) ?? false,
+      row: JSON.stringify(tokens?.siteText?.h3 ?? null).includes(
+        "e2e-import-lead"
+      ),
+    };
+  };
+  const nothing = { color: false, textStyle: false, row: false };
+  try {
+    await seed(page, SITE);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openEditorWith(page, NODES, "import-text");
+    await openDesign(page);
+    await importKit(page, FROM_A_SITE);
+    const preview = page.getByRole("dialog", { name: "Import variables" });
+    await expect(
+      preview.getByRole("heading", { name: "Text styles" }).locator("..")
+    ).toContainText("Imported lead");
+    // Looking at the summary stores nothing.
+    expect(await held()).toEqual(nothing);
+
+    await preview.getByRole("button", { name: "Import", exact: true }).click();
+    await expect
+      .poll(held, { timeout: 20_000 })
+      .toEqual({ color: true, textStyle: true, row: true });
+    // Waiting for "Publish design changes", not on the site's pages yet.
+    const read = await page.request.get(`${PLUGIN}/site/style`);
+    const { designChanges } = (await read.json()) as {
+      designChanges?: { pending?: Record<string, unknown> };
+    };
+    expect(Object.keys(designChanges?.pending ?? {})).toEqual(
+      expect.arrayContaining(["style:e2e-import-lead", "text:h3"])
+    );
+
+    // One press, all three writes.
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect.poll(held, { timeout: 20_000 }).toEqual(nothing);
+  } finally {
+    await countEveryPage(page.request);
+    const written = await page.request.patch(SITE_STYLE, {
+      data: {
+        tokens: section(before.tokens),
+        classes: section(before.classes) ?? [],
+        _overwrite: true,
+      },
+    });
+    expect(written.ok(), `restoring the style: ${written.status()}`).toBe(true);
   }
 });

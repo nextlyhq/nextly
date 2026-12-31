@@ -39,6 +39,7 @@ import {
   // styles, each list reading its own), which a design token file's is read
   // by too.
   isColourOrder,
+  isTokenPurpose,
   ownLooksRead,
   namedClassesRead,
   newStyleIssueBudget,
@@ -51,8 +52,10 @@ import {
   tokenIdentity,
   tokenLabelIssue,
   usableNamedClasses,
+  usableWordStyles,
   validateFontFace,
   validateStyleValues,
+  wordStylesIssues,
   type BreakpointDef,
   type BreakpointSet,
   type FontFaceDef,
@@ -73,8 +76,10 @@ import {
   configuredClassesAt,
   isFormerBuiltInLabel,
   resolveSiteStyle,
+  SITE_SETTING_KEYS,
   siteStyleOf,
   withBuiltInNames,
+  type SiteSettingKey,
   type SiteStyleData,
 } from "./site-style";
 import { readStoredJson } from "./stored-json";
@@ -159,6 +164,8 @@ interface StoredTokenShape {
   label?: string;
   /** Judged by the label rule, which refuses one that is no name. */
   group?: unknown;
+  /** Judged apart: one this version does not know costs no value. */
+  purpose?: unknown;
   kind: string;
   values: { light: string; dark?: string };
   description?: string;
@@ -209,22 +216,33 @@ function isFluidSizes(
 }
 
 /**
- * One stored token, read and checked: the token as it is kept, or why it is
- * refused. Display text (a label, a colour's group) is judged here too.
+ * One stored token, read and checked: the token as it is kept, and why a save
+ * of it is refused. Display text (a label, a colour's group) is judged here
+ * too.
+ *
+ * Both at once for a purpose this version does not know, as one a newer
+ * version stored: a read keeps the value without it, so no page loses a
+ * variable over what an editor's list offers it by, and a save is refused,
+ * so a mistyped one is never dropped from a write that reports success.
  */
 function readStoredToken(
   entry: unknown,
   index: number
-): { readonly token: SiteToken } | { readonly issue: string } {
+): { readonly token?: SiteToken; readonly issue?: string } {
   if (!isStoredTokenShape(entry)) {
     return {
       issue: `tokens[${index}] is not a token: it needs a string name, a kind (${TOKEN_KINDS.join(", ")}), and values with a light string (dark optional). An id, when present, must be a string, extensions must be an object, and a fluid size's two sizes must be positive numbers of px.`,
     };
   }
   const textIssue = displayTextIssue(entry, index);
-  return textIssue === undefined
-    ? { token: storedTokenOf(entry) }
-    : { issue: textIssue };
+  if (textIssue !== undefined) return { issue: textIssue };
+  const token = storedTokenOf(entry);
+  return entry.purpose === undefined || isTokenPurpose(entry.purpose)
+    ? { token }
+    : {
+        token,
+        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap, any or width.`,
+      };
 }
 
 /**
@@ -274,6 +292,7 @@ function storedTokenOf(entry: StoredTokenShape): SiteToken {
   }
   return {
     ...kept,
+    ...(isTokenPurpose(entry.purpose) ? { purpose: entry.purpose } : {}),
     name: entry.name,
     kind: entry.kind as TokenKind,
     values: {
@@ -356,6 +375,20 @@ const SETTING_READERS: readonly ((
       issues: read.issues,
     };
   },
+  // Style by style, by the engine's own rule: a refused style is left out
+  // and the others are kept, so one bad style never takes the rest off a
+  // page; a save is refused on any.
+  ({ wordStyles }) => {
+    if (wordStyles === undefined) return NOTHING;
+    return {
+      kept: Array.isArray(wordStyles)
+        ? { wordStyles: usableWordStyles(wordStyles) }
+        : {},
+      issues: wordStylesIssues(wordStyles).map(
+        issue => `Word styles: ${issue.message}`
+      ),
+    };
+  },
 ];
 
 /** The token set's site-wide settings, as stored, and why any is refused. */
@@ -368,7 +401,9 @@ function storedSettingsOf(raw: Record<string, unknown>): {
   for (const read of SETTING_READERS.map(reader => reader(raw))) {
     Object.assign(value, read.kept);
     if (read.issue !== undefined) issues.push(read.issue);
-    issues.push(...(read.issues ?? []));
+    // One at a time: a reader's report is site data's, of any length, and a
+    // spread of a long one overflows the call stack.
+    for (const issue of read.issues ?? []) issues.push(issue);
   }
   return { value, issues };
 }
@@ -399,12 +434,12 @@ export function checkStoredTokens(
   const tokens: SiteToken[] = [];
   raw.tokens.forEach((entry: unknown, index) => {
     const read = readStoredToken(entry, index);
-    if ("issue" in read) issues.push(read.issue);
-    else tokens.push(read.token);
+    if (read.issue !== undefined) issues.push(read.issue);
+    if (read.token !== undefined) tokens.push(read.token);
   });
 
   const settings = storedSettingsOf(raw);
-  issues.push(...settings.issues);
+  for (const issue of settings.issues) issues.push(issue);
   const set: SiteTokenSet = { tokens, ...settings.value };
   issues.push(...tokenEmissionIssues(set, policy));
   return { value: set, issues };
@@ -1243,6 +1278,18 @@ function builtInRenameIssues(
 }
 
 /**
+ * The block type `entry` is the default ★ of, as the Single counts the mark:
+ * a block style marked `starred: true`; none for any other class. The one
+ * reading the Single's own check (`secondStarIssues`) and the page's Publish,
+ * which sends the change taking ★ from the live default with a style taking
+ * it over, both make, so the publish never sends what the check refuses.
+ */
+export function starredBlockType(entry: NamedClass): string | undefined {
+  // `isLook` has read `blockType` as a block type's name.
+  return entry.starred === true && isLook(entry) ? entry.blockType : undefined;
+}
+
+/**
  * Each block type holding more than one default ★ once the stored classes
  * are merged with the config tier: one style per type carries it.
  */
@@ -1253,8 +1300,9 @@ function secondStarIssues(
   const merged = resolveSiteStyle(policy.defaults, { classes }).classes ?? [];
   const counts = new Map<string, number>();
   for (const entry of merged) {
-    if (entry.starred !== true || !isLook(entry)) continue;
-    const type = entry.blockType as string;
+    // Read by `starredBlockType`, as the page's Publish reads the mark.
+    const type = starredBlockType(entry);
+    if (type === undefined) continue;
     counts.set(type, (counts.get(type) ?? 0) + 1);
   }
   return [...counts]
@@ -1365,6 +1413,10 @@ export function configuredClassesOver(
  * Reading posture: keep what the checkers could type, drop what they could
  * not, and say nothing — the engine reports and skips value-level problems at
  * compile, so re-reporting them per render would say the same thing twice.
+ *
+ * Also how the editor reads the code tier the admin's `clientConfig` sends,
+ * so the settings it locks are kept: only the known ones. A stored record
+ * holds none, and its own would lock nothing: only the code tier's are read.
  */
 export function readSiteStyleRecord(doc: unknown): SiteStyleData {
   if (!isPlainRecord(doc)) return {};
@@ -1373,5 +1425,16 @@ export function readSiteStyleRecord(doc: unknown): SiteStyleData {
     fonts: checkStoredFonts(doc.fonts).value,
     classes: checkStoredClasses(doc.classes).value,
     breakpoints: checkStoredBreakpoints(doc.breakpoints).value,
+    ...lockedIn(doc.locked),
   });
+}
+
+/** The known settings a `locked` list names, or nothing. */
+function lockedIn(raw: unknown): Pick<SiteStyleData, "locked"> {
+  if (!Array.isArray(raw)) return {};
+  const known = new Set<string>(SITE_SETTING_KEYS);
+  const locked = raw.filter(
+    (key): key is SiteSettingKey => typeof key === "string" && known.has(key)
+  );
+  return locked.length === 0 ? {} : { locked };
 }

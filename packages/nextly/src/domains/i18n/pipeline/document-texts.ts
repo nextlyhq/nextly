@@ -13,11 +13,11 @@
 
 import { parsedValue } from "../../../shared/lib/json-column-value";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
+import { instanceHeld } from "../../field-groups/one-instance";
 import {
-  isWholeValue,
+  overlayOf,
   rowKeys,
   shapeOfRow,
-  splitSharedStructure,
   type SharedStructureShape,
 } from "../shared-structure";
 
@@ -205,8 +205,10 @@ export function shownTextUnits(
     atShape: SharedStructureShape
   ): void => {
     if (atShape.kind === "group") {
-      if (!isPlainObject(at)) return;
-      walkLevel(prefix, at, shapeOfRow(at, atShape));
+      // The one instance of several field groups may stand in a list, as it is listed.
+      const held = instanceHeld(at);
+      if (!isPlainObject(held)) return;
+      walkLevel(prefix, held, shapeOfRow(held, atShape));
       return;
     }
     if (!Array.isArray(at)) return;
@@ -272,7 +274,10 @@ function textsOfContainer(
   prefix: Prefix,
   listed: Listed
 ): UnitAddress[] {
-  const value = parsedValue(stored);
+  const parsed = parsedValue(stored);
+  // The one instance of several field groups may stand in a list; an empty one holds no text.
+  const value =
+    shape.kind === "group" ? (instanceHeld(parsed) ?? parsed) : parsed;
   if (shape.kind === "group") {
     // A group holds its texts whether or not anything was written in it yet.
     if (value === null || value === undefined) {
@@ -349,12 +354,13 @@ function textsOfOverlayLevel(
   ];
 }
 
-/** The texts an overlay holds, each row's by the id it is kept under. */
+/** The texts an overlay holds, each row's by the id it is kept under, read as {@link overlayOf} does. */
 function textsOfOverlay(
-  overlay: unknown,
+  stored: unknown,
   shape: SharedStructureShape,
   prefix: Prefix
 ): AddressedText[] {
+  const overlay = overlayOf(stored, shape);
   if (!isPlainObject(overlay)) return [];
   if (shape.kind === "group") {
     return textsOfOverlayLevel(overlay, shape, prefix);
@@ -376,10 +382,5 @@ export function overlayTexts(
   stored: unknown,
   shape: SharedStructureShape
 ): AddressedText[] {
-  const value = parsedValue(stored);
-  // A container copied over from before it kept its text apart.
-  const overlay = isWholeValue(value, shape)
-    ? splitSharedStructure(value, shape).overlay
-    : value;
-  return textsOfOverlay(overlay, shape, [{ field }]);
+  return textsOfOverlay(stored, shape, [{ field }]);
 }

@@ -96,10 +96,14 @@ import {
   superAdminRoleHeld,
 } from "../../domains/users/services/last-super-admin";
 import { NextlyError } from "../../errors/nextly-error";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import {
   consoleLogger,
   type Logger as ServiceLogger,
 } from "../../shared/types";
+// Types only: the program hands this module its context factory, so this
+// module adds no runtime import of the program that registers it.
+import type { CommandContext, GlobalOptions } from "../context";
 import {
   databaseTarget,
   databaseText,
@@ -119,9 +123,6 @@ import {
   userRoleUnsupported,
 } from "../errors/areas/commands";
 import { heldOnThisMachine } from "../local-owner/choice-store";
-// Types only: the program hands this module its context factory, so this
-// module adds no runtime import of the program that registers it.
-import type { CommandContext, GlobalOptions } from "../program";
 import {
   createCliAdapter,
   openDryRunAdapter,
@@ -131,16 +132,8 @@ import { databaseEnvOrThrow } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
-import {
-  ADMIN_PASSWORD_ENV,
-  CREATE_ADMIN_COMMAND,
-} from "./create-admin.command";
-
-export {
-  ADMIN_PASSWORD_ENV,
-  CREATE_ADMIN_COMMAND,
-  registerCreateAdminCommand,
-} from "./create-admin.command";
+// The words only, never the registration: see `command-words`.
+import { ADMIN_PASSWORD_ENV, CREATE_ADMIN_COMMAND } from "./command-words";
 
 /**
  * The first administrator's details, the password among them: `null` for an
@@ -840,10 +833,16 @@ function printSignInLink(
       : `${email} has no password yet: here is a new sign-in link. The one printed before no longer works.`
   );
   if (created) logger.info(usageDataLine(details.shareUsageData));
+  const url = firstAdminLinkUrl(link.token, env);
+  // With no address configured the link is a path: say where to open it
+  // rather than guess the address the site is served on.
+  const where = url.startsWith("/")
+    ? "open this path on the address the site is served on, the one `next dev` or your host shows,"
+    : "open this link";
   logger.info(
-    `Start the site, then open this link before ${link.expiresAt.toISOString()} to set the password, then sign in with it. It works once.`
+    `Start the site, then ${where} before ${link.expiresAt.toISOString()} to set the password, then sign in with it. It works once.`
   );
-  console.log(firstAdminLinkUrl(link.token, env));
+  console.log(url);
 }
 
 /**
@@ -932,12 +931,13 @@ function processIo(context: CommandContext): CreateAdminIo {
     database: () =>
       runDatabaseTarget() ??
       databaseTarget({
-        url: process.env.DATABASE_URL,
+        url: schemaDatabaseUrl(process.env)?.url,
         dialect: process.env.DB_DIALECT,
         env: process.env,
         folder: process.cwd(),
       }),
-    databaseUrl: process.env.DATABASE_URL,
+    // The URL the command connects with, as the run's line names it.
+    databaseUrl: schemaDatabaseUrl(process.env)?.url,
   };
 }
 

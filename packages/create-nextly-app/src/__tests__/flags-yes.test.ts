@@ -102,7 +102,7 @@ describe("--yes alone", () => {
     expect(`${result.shown}\n${result.stderr}`).not.toContain("later release");
   });
 
-  it("with --git says the repository is not made yet; left out, says nothing", async () => {
+  it("with --git says nothing is left to set up later: the repository is made", async () => {
     await installFakeManagers(dir);
     const flags = ["--start", "blank", "--package-manager", "pnpm"];
     const withGit = await run(
@@ -110,13 +110,7 @@ describe("--yes alone", () => {
       { cwd: work }
     );
     expect(withGit.code).toBe(0);
-    expect(withGit.stderr).toContain("a git repository");
-    const without = await run(
-      ["other-app", "--yes", ...flags, "--skip-install", ...HERMETIC],
-      { cwd: work }
-    );
-    expect(without.code).toBe(0);
-    expect(without.stderr).not.toContain("git repository");
+    expect(withGit.stderr).not.toContain("a git repository");
   });
 
   it("with --agents naming some tools says the skills go to every tool's folder", async () => {

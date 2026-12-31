@@ -130,6 +130,9 @@ export function generateSqliteSQL(op: Operation): string {
         op.type,
         RECREATE_TABLE_HINTS[op.type]
       );
+    case "change_column_collation":
+      // Only MySQL columns state a collation, so only MySQL plans this.
+      return unsupportedOperation("generateSqliteSQL", op);
     case "add_index":
       return createIndexSql(op.tableName, op.index, "sqlite", q);
     case "drop_index":

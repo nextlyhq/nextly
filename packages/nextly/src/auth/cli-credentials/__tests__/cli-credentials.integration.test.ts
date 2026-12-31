@@ -121,6 +121,78 @@ describeEachDialect("CLI credentials", dialect => {
     });
   });
 
+  describe("ending credentials with their record", () => {
+    it("ends nothing when the record cannot be written", async () => {
+      const signIn = await signedIn(service, {
+        userId: PERSON.id,
+        machine: null,
+      });
+      await expect(
+        service.end([signIn.credentialId], "revoked", async () => {
+          throw new Error("no record");
+        })
+      ).rejects.toThrow("no record");
+      expect((await storedRow(signIn.credentialId))?.revokedAt).toBeNull();
+      expect((await service.verify(signIn.accessToken, "command")).ok).toBe(
+        true
+      );
+    });
+
+    it("of two ends of one sign-in at once, one ends and records it", async () => {
+      const signIn = await signedIn(service, {
+        userId: PERSON.id,
+        machine: null,
+      });
+      const recorded: string[] = [];
+      const end = () =>
+        service.end([signIn.credentialId], "revoked", async ended => {
+          recorded.push(...ended.map(row => row.id));
+        });
+      const both = await Promise.all([end(), end()]);
+      expect(both.flat().map(row => row.id)).toEqual([signIn.credentialId]);
+      expect(recorded).toEqual([signIn.credentialId]);
+    });
+
+    // SQLite writes one transaction at a time, so there no renewal can stand
+    // between an end's lock and its commit.
+    it.skipIf(dialect === "sqlite")(
+      "makes a renewal at the same moment lose",
+      async () => {
+        const signIn = await signedIn(service, {
+          userId: PERSON.id,
+          machine: null,
+        });
+        const locked = Promise.withResolvers<void>();
+        const commit = Promise.withResolvers<void>();
+        const ending = service.end(
+          [signIn.credentialId],
+          "revoked",
+          async () => {
+            locked.resolve();
+            await commit.promise;
+          }
+        );
+        await locked.promise;
+        // The renewal reads the row as it stood, then waits for its lock.
+        let answered = false;
+        const renewing = service.renew(signIn.refreshToken).finally(() => {
+          answered = true;
+        });
+        await new Promise(resolve => setTimeout(resolve, 300));
+        expect(answered).toBe(false);
+        commit.resolve();
+        await ending;
+
+        expect((await renewing).ok).toBe(false);
+        expect(await storedRow(signIn.credentialId)).toMatchObject({
+          revokedReason: "revoked",
+          refreshTokenHash: hashRefreshToken(signIn.refreshToken),
+        });
+        expect((await service.renew(signIn.refreshToken)).ok).toBe(false);
+      }
+    );
+  });
+
   describe("a renewal racing a sign-out", () => {
     it("does not replace the token of a sign-in revoked after it was read", async () => {
       const store = cliCredentialStore(current.adapter);
@@ -245,6 +317,74 @@ describeEachDialect("CLI credentials", dialect => {
       await current.adapter.delete("users", {
         and: [{ column: "id", op: "=", value: other.id }],
       });
+    });
+  });
+
+  describe("a person's list, a page at a time", () => {
+    it("leaves ended credentials out in the database, newest first, and counts what stands", async () => {
+      const store = cliCredentialStore(current.adapter);
+      const pause = () => new Promise(resolve => setTimeout(resolve, 5));
+      const live: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        live.push(
+          (await signedIn(service, { userId: PERSON.id, machine: `m${i}` }))
+            .credentialId
+        );
+        await pause();
+      }
+      const ended = async (data: Record<string, unknown>) => {
+        const made = await signedIn(service, {
+          userId: PERSON.id,
+          machine: "ended",
+        });
+        await current.adapter.update(CLI_CREDENTIALS_TABLE, data, {
+          and: [{ column: "id", op: "=", value: made.credentialId }],
+        });
+        await pause();
+      };
+      const now = Date.now();
+      await ended({ revokedAt: now, revokedReason: "revoked" });
+      await ended({ endsAt: now - 1 });
+      await ended({ idleEndsAt: now - 1 });
+      await ended({ sessionEpoch: 99 });
+      const query = {
+        person: PERSON.id,
+        now: Date.now(),
+        // The command line's own list, as the service asks for it.
+        door: "command" as const,
+      };
+
+      const first = await store.findStanding(query, { limit: 2, offset: 0 });
+      const second = await store.findStanding(query, { limit: 2, offset: 2 });
+
+      expect(first.total).toBe(3);
+      expect(first.rows.map(row => row.id)).toEqual([live[2], live[1]]);
+      expect(second.rows.map(row => row.id)).toEqual([live[0]]);
+    });
+
+    it("neither lists nor counts a pass whose sign-in has ended, though its own row has not", async () => {
+      const signIn = await signedIn(service, {
+        userId: PERSON.id,
+        machine: "gone",
+      });
+      const pass = await service.issueAgentPass({
+        from: await credentialOf(service, signIn.accessToken),
+        agentName: "Agent",
+        machine: "gone",
+      });
+      if (!pass.ok) throw new Error(pass.reason);
+      const listed = () =>
+        service.listPageFor(PERSON.id, { page: 1, limit: 10 });
+      expect(await listed()).toMatchObject({ total: 2 });
+
+      // The sign-in's own row alone, as one that passed its idle end.
+      await current.adapter.update(
+        CLI_CREDENTIALS_TABLE,
+        { idleEndsAt: Date.now() - 1 },
+        { and: [{ column: "id", op: "=", value: signIn.credentialId }] }
+      );
+
+      expect(await listed()).toEqual({ items: [], total: 0 });
     });
   });
 

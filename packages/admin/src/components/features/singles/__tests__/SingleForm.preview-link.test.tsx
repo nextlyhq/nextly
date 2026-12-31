@@ -24,8 +24,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import { render } from "@admin/__tests__/utils";
 
-const { headerProps, localization, reader } = vi.hoisted(() => ({
+const { headerProps, contextProps, localization, reader } = vi.hoisted(() => ({
   headerProps: vi.fn(),
+  /** What the form hands the context a document view reads. */
+  contextProps: vi.fn(),
   localization: { current: { defaultLocale: "en" } },
   /** Whether the signed-in user may only read the Single. */
   reader: { current: false },
@@ -42,6 +44,25 @@ vi.mock("@admin/components/features/entries/EntryForm/DocumentBar", () => ({
     return null;
   },
 }));
+
+vi.mock(
+  "@admin/components/features/entries/EntryForm/EntryFormContext",
+  async importOriginal => {
+    const real =
+      await importOriginal<
+        typeof import("@admin/components/features/entries/EntryForm/EntryFormContext")
+      >();
+    return {
+      ...real,
+      EntryFormContextProvider: (
+        props: Parameters<typeof real.EntryFormContextProvider>[0]
+      ) => {
+        contextProps(props);
+        return real.EntryFormContextProvider(props);
+      },
+    };
+  }
+);
 
 vi.mock("@admin/hooks/useLocalization", () => ({
   useLocalization: () => ({
@@ -110,6 +131,23 @@ describe("SingleForm wires the shareable link into its header", () => {
     expect(lastHeaderProps().isLinkAvailable).toBe(true);
     expect(lastHeaderProps().onTogglePreviewPane).toEqual(expect.any(Function));
     expect(lastHeaderProps()).toHaveProperty("shareDocument");
+  });
+
+  it("hands a document view the same document to share, as its header has", () => {
+    renderForm();
+    const calls = contextProps.mock.calls;
+    const handed = calls[calls.length - 1]?.[0] as { share?: unknown };
+    expect(handed.share).toEqual(lastHeaderProps().shareDocument);
+    expect(handed.share).toEqual({ single: "landing-page", locale: "en" });
+  });
+
+  it("withholds the document from a view for a user who may only read the Single, as from its header", () => {
+    reader.current = true;
+    renderForm();
+    const calls = contextProps.mock.calls;
+    const handed = calls[calls.length - 1]?.[0] as { share?: unknown };
+    expect(handed.share).toBeUndefined();
+    expect(lastHeaderProps()).not.toHaveProperty("shareDocument");
   });
 
   it("offers the link once the language resolves", () => {

@@ -20,6 +20,8 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { heightClass, variantOf } from "../../shared/button-pair.fixture";
+
 import { colourGroups } from "./colour-groups";
 import { usePasteColours } from "./paste-colours";
 
@@ -272,13 +274,31 @@ describe("Paste colors", () => {
     expect(screen.getByTestId("last").textContent).toBe("Fresh");
   });
 
-  it("has nothing to add for lines it can't read", async () => {
+  it("has nothing to add for lines it can't read: Add colors, disabled", async () => {
     render(<Host />);
     const box = await openBox();
     type(box, "nothing here");
     expect(
-      within(box).getByRole("button", { name: "Add 0 colors" })
+      within(box).getByRole("button", { name: "Add colors" })
     ).toHaveProperty("disabled", true);
+    expect(within(box).queryByRole("button", { name: /Add 0/ })).toBeNull();
+  });
+
+  it("with nothing pasted, reads Add colors, disabled, beside a Cancel of its height and the outline style", async () => {
+    render(<Host />);
+    const box = await openBox();
+    const add = within(box).getByRole("button", { name: "Add colors" });
+    expect(add).toHaveProperty("disabled", true);
+    const cancel = within(box).getByRole("button", { name: "Cancel" });
+    expect(variantOf(cancel)).toBe("outline");
+    expect(variantOf(add)).toBe("default");
+    expect(heightClass(add)).not.toBe("");
+    expect(heightClass(cancel)).toBe(heightClass(add));
+    // Once there is something to add, it counts it.
+    type(box, "A #000001");
+    expect(
+      within(box).getByRole("button", { name: "Add 1 color" })
+    ).toHaveProperty("disabled", false);
   });
 
   it("closes on Cancel, adding nothing", async () => {

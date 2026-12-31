@@ -37,7 +37,7 @@
  *
  * @module tests/dashboard-layout-shift.spec
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
@@ -237,37 +237,75 @@ async function waitForSettled(page: Page): Promise<void> {
   await expect(shellPending).toHaveCount(0);
 }
 
-/** Follows the link at `href` the way the app does, without it counting as a reader's input. */
-/**
- * Follow the first VISIBLE link to `href` with a real click, as a reader would.
- * On a phone the rail's own links sit in the closed drawer, so the first match
- * in document order can be one no reader could press.
- */
-async function clickLink(page: Page, href: string): Promise<void> {
-  await page.locator(`a[href="${href}"]:visible`).first().click();
+/** Opens the phone's menu drawer, as a reader does. */
+async function openDrawer(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Open the navigation menu" }).click();
+  return page.getByRole("dialog", { name: "Navigation menu" });
 }
 
 /**
- * The first collection's list the dashboard links to (`/admin/collections/<slug>`), whichever the
- * Content card happens to list first: which collections it lists depends on what the site has
- * seeded and edited last, so no one slug is certain to be among them.
+ * To the dashboard the way a reader goes: the menu's Dashboard link, a real
+ * click. On a phone the menu is in the drawer, which opens on the page's own
+ * section, so the reader goes back to the menu first; it closes once the link
+ * is followed.
  */
-async function firstCollectionLink(page: Page): Promise<string> {
+async function openTheDashboardFromTheMenu(
+  page: Page,
+  wide: boolean
+): Promise<void> {
+  const menu = wide ? page.getByRole("navigation") : await openDrawer(page);
+  if (!wide)
+    await menu.getByRole("button", { name: "Back to the menu" }).click();
+  await menu.getByRole("link", { name: "Dashboard", exact: true }).click();
+  if (!wide) await expect(menu).toBeHidden();
+}
+
+/**
+ * From the dashboard to the Posts list the way a reader goes: the Content menu, then its Posts
+ * link, each a real click. On the wide layout the rail's Content link opens the panel beside the
+ * column; on a phone the drawer's Content entry opens the panel inside the drawer, over the
+ * column, which closes once Posts is followed.
+ */
+async function openPostsFromTheContentMenu(
+  page: Page,
+  wide: boolean
+): Promise<void> {
+  if (wide) {
+    await page
+      .getByRole("navigation")
+      .getByRole("link", { name: "Content", exact: true })
+      .click();
+    await page
+      .getByTestId("sub-sidebar")
+      .getByRole("link", { name: "Posts", exact: true })
+      .click();
+    return;
+  }
+  const drawer = await openDrawer(page);
+  await drawer.getByRole("button", { name: "Content" }).click();
+  await drawer
+    .getByTestId("sub-sidebar")
+    .getByRole("link", { name: "Posts", exact: true })
+    .click();
+  await expect(drawer).toBeHidden();
+}
+
+/**
+ * Where the rail's Content link goes from the dashboard: a page away from it that every reader
+ * with content has, whatever the site seeded. Read from the rail's own link, which is in the page
+ * at every width (hidden on a phone, behind the drawer), so following it is an in-app visit.
+ */
+async function contentLink(page: Page): Promise<string> {
   return page.evaluate(() => {
-    const link = [
-      ...document.querySelectorAll<HTMLAnchorElement>(
-        'main a[href^="/admin/collections/"]'
-      ),
-    ].find(anchor =>
-      /^\/admin\/collections\/[^/]+$/.test(anchor.getAttribute("href") ?? "")
-    );
-    const href = link?.getAttribute("href");
-    if (!href)
-      throw new Error("no link to a collection's list on the dashboard");
+    const href = document
+      .querySelector<HTMLAnchorElement>('a[aria-label="Content"]')
+      ?.getAttribute("href");
+    if (!href) throw new Error("no Content link in the rail");
     return href;
   });
 }
 
+/** Follows the link at `href` the way the app does, without it counting as a reader's input. */
 async function followLink(page: Page, href: string): Promise<void> {
   await page.evaluate(target => {
     const link = document.querySelector<HTMLAnchorElement>(
@@ -357,9 +395,9 @@ for (const site of SITES) {
         await gotoAdmin(page, "/");
         await waitForSettled(page);
         // Away and back within the session: the arrangement and the answers are cached.
-        const collection = await firstCollectionLink(page);
-        await followLink(page, collection);
-        await page.waitForURL(url => url.pathname === collection);
+        const content = await contentLink(page);
+        await followLink(page, content);
+        await page.waitForURL(url => url.pathname === content);
         await forgetShifts(page);
         await followLink(page, "/admin");
         await page.waitForURL(/\/admin\/?$/);
@@ -396,10 +434,10 @@ for (const size of WIDTHS) {
     await forgetShifts(page);
     await measureLeavingTheDashboard(page);
 
-    // Followed with a real click, as a reader does: the column moving with a
-    // navigation the reader started is not a layout shift, and the browser
-    // records it as following input.
-    await clickLink(page, "/admin/collections/posts");
+    // Followed with real clicks, as a reader does, through the Content menu:
+    // the column moving with a navigation the reader started is not a layout
+    // shift, and the browser records it as following input.
+    await openPostsFromTheContentMenu(page, wide);
     await page.waitForURL(/\/admin\/collections\/posts/);
     await waitForShellAnswers(page);
     if (wide) {
@@ -413,7 +451,7 @@ for (const size of WIDTHS) {
     await page.waitForTimeout(1_000);
     const open = await mainColumnBox(page);
 
-    await clickLink(page, "/admin");
+    await openTheDashboardFromTheMenu(page, wide);
     await page.waitForURL(/\/admin\/?$/);
     await waitForSettled(page);
     const after = await mainColumnBox(page);

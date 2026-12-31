@@ -722,6 +722,7 @@ type ValidationErrors = ReadonlyArray<{
   path: string;
   code: string;
   message: string;
+  startsAnyway?: boolean;
 }>;
 
 /** The refusals a direct definition of the entity would meet. */
@@ -785,6 +786,10 @@ function assertStillValid(
     errorIdentity(error, before)
   );
   const introduced = definitionErrors(kind, after).filter(error => {
+    // One a site starts with all the same is not refused here, which would
+    // stop the start: the start warns of it and every command refuses it,
+    // with the configuration's other problems (`configurationProblems`).
+    if (error.startsAnyway === true) return false;
     const index = existing.indexOf(errorIdentity(error, after));
     if (index === -1) return true;
     existing.splice(index, 1);

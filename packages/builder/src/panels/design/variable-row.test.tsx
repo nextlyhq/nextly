@@ -22,6 +22,8 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
+import { variableGroups, type VariableEntry } from "./tokens-studio";
+import { tailWords } from "./variable-row";
 import type {
   VariableReach,
   VariablesAccess,
@@ -572,7 +574,7 @@ describe("the row's tooltip", () => {
     return said;
   }
 
-  it("says the row's whole name before its usage: used, not used, or not counted yet", async () => {
+  it("says the row's whole name before its usage: used, not used, or still checking", async () => {
     const usage = host({
       "color.brand": reach(14),
       "color.text": reach(0),
@@ -583,16 +585,16 @@ describe("the row's tooltip", () => {
       `${LONG}Used in 14 places`
     );
     expect(await tipOf(/^Text.*Not used$/)).toBe("TextNot used");
-    expect(await tipOf(/^Line.*Not counted yet$/)).toBe("LineNot counted yet");
+    expect(await tipOf(/^Line.*Still checking$/)).toBe("LineStill checking");
   });
 
-  it("says Not counted yet while the count is still being read, and the name alone where nothing is counted", async () => {
+  it("says Still checking while the count is still being read, and the name alone where nothing is counted", async () => {
     const never: VariablesAccess = {
       usage: () => new Promise<VariablesUsage>(() => undefined),
       uses: async () => ({ items: [], page: 1, total: 0, hasMore: false }),
     } as unknown as VariablesAccess;
     render(<Hosted tokens={LONG_SITE} usage={never} />);
-    expect(await tipOf(/^Brand blue/)).toBe(`${LONG}Not counted yet`);
+    expect(await tipOf(/^Brand blue/)).toBe(`${LONG}Still checking`);
     cleanup();
     render(<Hosted tokens={LONG_SITE} />);
     expect(await tipOf(/^Brand blue/)).toBe(LONG);
@@ -622,7 +624,7 @@ describe("the row's tooltip", () => {
 });
 
 describe("the row's tooltip, as before", () => {
-  it("says how widely it is used, that it is not used, or that it is not counted yet", async () => {
+  it("says how widely it is used, that it is not used, or that it is still being checked", async () => {
     const usage = host({
       "color.brand": reach(14),
       "color.text": reach(0),
@@ -645,6 +647,179 @@ describe("the row's tooltip, as before", () => {
       "Used in 14 places"
     );
     expect(await tip(/^Text.*Not used$/)).toContain("Not used");
-    expect(await tip(/^Line.*Not counted yet$/)).toContain("Not counted yet");
+    expect(await tip(/^Line.*Still checking$/)).toContain("Still checking");
+  });
+});
+
+describe("a type size's chip", () => {
+  /** The Type group's row for `font-size.h1`, with a line height or none. */
+  function h1(size: string, line?: string): VariableEntry {
+    const tokens: SiteTokenSet = {
+      tokens: [
+        { name: "font-size.h1", kind: "dimension", values: { light: size } },
+        ...(line === undefined
+          ? []
+          : [
+              {
+                name: "line-height.h1",
+                kind: "dimension" as const,
+                values: { light: line },
+              },
+            ]),
+      ],
+    };
+    const entry = variableGroups(tokens)
+      .find(group => group.group === "type")
+      ?.entries.find(each => each.row.name === "font-size.h1");
+    if (entry === undefined) throw new Error("no type size");
+    return entry;
+  }
+  const words = (size: string, line?: string): string =>
+    tailWords(h1(size, line), size);
+
+  it("says a fixed size in px, whether written in rem, em or px", () => {
+    expect(words("2.25rem", "1.2")).toBe("36 / 1.2");
+    expect(words("1.5em", "1.3")).toBe("24 / 1.3");
+    expect(words("18px", "1.5")).toBe("18 / 1.5");
+    expect(words("0.875rem")).toBe("14px");
+    expect(words("1.5em")).toBe("24px");
+    expect(words("18px")).toBe("18px");
+  });
+
+  it("says a fluid size by its two ends in px, beside its line height or alone", () => {
+    const fluid = "clamp(2rem, 1.5rem + 2vw, 3rem)";
+    expect(words(fluid, "1.17")).toBe("32 → 48 px / 1.17");
+    expect(words("clamp(20px, 1rem + 1vw, 1.75em)", "1.4")).toBe(
+      "20 → 28 px / 1.4"
+    );
+    expect(words(fluid)).toBe("Fluid · 32–48px");
+  });
+
+  it("says where a fluid size actually goes, not its clamp's bounds", () => {
+    // Shrinks: 48px on small screens down to 16px, though written min first.
+    expect(words("clamp(1rem, 4rem - 2vw, 3rem)", "1.2")).toBe(
+      "48 → 16 px / 1.2"
+    );
+    // Never below 32px at any width, whatever its lower bound says.
+    expect(words("clamp(1rem, 2rem + 1vw, 3rem)", "1.2")).toBe(
+      "32 → 48 px / 1.2"
+    );
+  });
+
+  it("keeps a size it cannot read in px as written", () => {
+    expect(words("var(--x)", "1.2")).toBe("var(--x) / 1.2");
+    expect(words("5vw")).toBe("5vw");
+  });
+
+  it("puts the value as written in the chip's tooltip where the chip says it in px", () => {
+    const site = (body: string): SiteTokenSet => ({
+      tokens: [
+        { name: "font-size.body", kind: "dimension", values: { light: body } },
+        {
+          name: "line-height.body",
+          kind: "dimension",
+          values: { light: "1.5" },
+        },
+      ],
+    });
+    render(<Hosted tokens={site("1.125rem")} />);
+    const chip = row(/^Body/).querySelector(".nx-vars__chip");
+    expect(chip?.textContent).toBe("18 / 1.5");
+    expect(chip?.getAttribute("title")).toBe("1.125rem");
+    cleanup();
+    // Written in px already, the chip says it as written: no tooltip to add.
+    render(<Hosted tokens={site("18px")} />);
+    const same = row(/^Body/).querySelector(".nx-vars__chip");
+    expect(same?.textContent).toBe("18 / 1.5");
+    expect(same?.getAttribute("title")).toBeNull();
+  });
+});
+
+describe("the Body and Headings fonts' own variables", () => {
+  const headings = (siteText?: SiteTokenSet["siteText"]): SiteTokenSet => ({
+    tokens: [
+      {
+        name: "font.heading",
+        label: "Headings font",
+        kind: "fontFamily",
+        values: { light: '"Bebas Neue", sans-serif' },
+      },
+    ],
+    ...(siteText === undefined ? {} : { siteText }),
+  });
+
+  it("says Headings take the body's font while no heading row points at the variable, its value on hover", () => {
+    render(<Hosted tokens={headings()} />);
+    const chip = row(/^Headings font/).querySelector(".nx-vars__chip");
+    expect(chip?.textContent).toBe("Same as body");
+    expect(chip?.getAttribute("title")).toBe('"Bebas Neue", sans-serif');
+  });
+
+  it("says the variable's own font once the heading rows point at it", () => {
+    const ref = { fontFamily: { $token: "font.heading" } };
+    render(
+      <Hosted
+        tokens={headings({
+          h1: ref,
+          h2: ref,
+          h3: ref,
+          h4: ref,
+          h5: ref,
+          h6: ref,
+        })}
+      />
+    );
+    const chip = row(/^Headings font/).querySelector(".nx-vars__chip");
+    expect(chip?.textContent).not.toBe("Same as body");
+    expect(chip?.textContent).toContain("Bebas Neue");
+  });
+});
+
+describe("a width", () => {
+  const WIDTHS: SiteTokenSet = {
+    tokens: [
+      {
+        name: "content.reading-width",
+        label: "Reading width",
+        kind: "dimension",
+        values: { light: "720px" },
+      },
+      { name: "content.width", kind: "dimension", values: { light: "72rem" } },
+      // A width by what it says it is for, not by its code name.
+      {
+        name: "size.article",
+        label: "Article",
+        kind: "dimension",
+        purpose: "width",
+        values: { light: "60rem" },
+      },
+    ],
+  };
+
+  it("marks Content width alone as the site default, on the row and to a screen reader", () => {
+    render(<Hosted tokens={WIDTHS} />);
+    const content = row(/^Content width, site default,/);
+    expect(within(content).getByText("Site default")).not.toBeNull();
+    const reading = row(/^Reading width,/);
+    expect(within(reading).queryByText("Site default")).toBeNull();
+    expect(nameOf(reading)).not.toContain("site default");
+    // Content width is listed first, though the site stores it last.
+    expect(
+      content.compareDocumentPosition(reading) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0);
+  });
+
+  it("draws every width as its share of the screen, with its size in px", () => {
+    render(<Hosted tokens={WIDTHS} />);
+    for (const [name, size] of [
+      [/^Content width,/, "1152px"],
+      [/^Reading width,/, "720px"],
+      [/^Article,/, "960px"],
+    ] as const) {
+      const width = row(name);
+      expect(width.querySelector(".nx-vars__width-content")).not.toBeNull();
+      expect(width.querySelector(".nx-vars__chip")?.textContent).toBe(size);
+    }
   });
 });

@@ -20,8 +20,12 @@ import type {
   ApiKeyService,
 } from "../domains/auth/services/api-key-service";
 
-/** Whether a request's destination has an auth limit of its own. */
-export type RestLimitTarget = "core" | "auth";
+/**
+ * What limits a request's destination has of its own: none (`core`), an auth
+ * limit (`auth`), or a plugin route's handler that counts its signed-in callers
+ * itself (`handler`).
+ */
+export type RestLimitTarget = "core" | "auth" | "handler";
 
 /** What a key lookup answered: the key, or `null` when it does not resolve. */
 export type ResolvedApiKey = Awaited<
@@ -45,6 +49,15 @@ export interface PersonResolution<T> {
   personOf: (resolved: T) => { kind: string; id: string } | null;
 }
 
+/** A request that presents an AI app's pass, as the limit needs to see it. */
+export interface PassRequest {
+  /** The plugin whose route takes the pass. */
+  readonly plugin: string;
+  readonly target: RestLimitTarget;
+  /** The pass's own id, from its token alone; `null` for one that is no pass. */
+  readonly identify: () => Promise<string | null>;
+}
+
 /** The decisions a gate delegates to. */
 export interface RestLimitDecider {
   admit(
@@ -57,6 +70,13 @@ export interface RestLimitDecider {
     plugin: string,
     person: PersonResolution<T>
   ): Promise<{ refused: Response } | { resolved: T }>;
+  /**
+   * Count a request with an AI app's pass by that pass, never as an API key's.
+   * The pass is told first, which reads no database, so tokens that are none
+   * spend a bound of the plugin's own and never one a good pass is held to. A
+   * good one is counted whatever becomes of it, before it is looked up.
+   */
+  admitPass(request: Request, pass: PassRequest): Promise<Response | null>;
   /**
    * The refusal a plugin person's request would meet because its plugin's
    * failed-resolution bound is already spent, recording nothing: asked before
@@ -106,6 +126,13 @@ export class RestLimitGate implements ApiKeyMemory {
     if (this.settled) return { resolved: await person.resolve() };
     this.settled = true;
     return this.decider.admitPerson(this.request, plugin, person);
+  }
+
+  /** Decide the limit for a request with an AI app's pass; `null` once anything has decided. */
+  async settlePass(pass: PassRequest): Promise<Response | null> {
+    if (this.settled) return null;
+    this.settled = true;
+    return this.decider.admitPass(this.request, pass);
   }
 
   /**

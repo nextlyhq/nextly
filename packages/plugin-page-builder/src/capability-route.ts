@@ -35,10 +35,13 @@
  */
 
 import { COMPONENT_DOCUMENT_FIELD } from "@nextlyhq/blocks-react";
+import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
 import { COMPONENTS_SLUG } from "./collections/components";
 import { PATTERNS_SLUG } from "./collections/patterns";
 import { isHostStore } from "./composition-route-kit";
+import { readCustomWordColours } from "./custom-word-colours";
+import { ROLE_RIGHTS } from "./fields/role-rights";
 import {
   CAPABILITY_ROUTE_PATH,
   type PatternCapabilityResponse,
@@ -183,6 +186,34 @@ export async function mayUpdatePattern(
   );
 }
 
+/** A request to this route, with what the site's own setting is read by. */
+type CapabilityRequestContext = CapabilityRouteContext &
+  Pick<PluginRouteContext, "db" | "logger">;
+
+/**
+ * Whether this caller may give words a colour that is not the site's: one whose
+ * role may use custom values, once the site allows it. The page's own write is
+ * refused to a role without that right (`role-rights-judgement`), so it is
+ * offered no color its save would lose. A setting that cannot be read is a no,
+ * said in the log, so the rest of the answer still reaches the editor.
+ */
+export async function mayUseCustomWordColours(
+  ctx: Pick<CapabilityRequestContext, "caller" | "db" | "logger">
+): Promise<boolean> {
+  if (ctx.caller === null) return false;
+  const { action, resource } = ROLE_RIGHTS.customValues;
+  if (!(await ctx.caller.can(action, resource))) return false;
+  try {
+    return await readCustomWordColours(ctx.db);
+  } catch (error) {
+    ctx.logger.warn(
+      "[page-builder] whether words may have custom colors could not be read; the editor offers none.",
+      { error }
+    );
+    return false;
+  }
+}
+
 /**
  * The route declaration.
  *
@@ -196,7 +227,7 @@ export function patternCapabilityRoute(store: ComponentEditingStore = {}): {
   method: "GET";
   siteWide: false;
   path: string;
-  handler: (req: Request, ctx: CapabilityRouteContext) => Promise<Response>;
+  handler: (req: Request, ctx: CapabilityRequestContext) => Promise<Response>;
 } {
   return {
     method: "GET",
@@ -207,6 +238,7 @@ export function patternCapabilityRoute(store: ComponentEditingStore = {}): {
         ...(await readEditorCapability(ctx, store)),
         mayCreateComponent: await mayCreateComponent(ctx, store),
         mayUpdatePattern: await mayUpdatePattern(ctx),
+        mayUseCustomWordColours: await mayUseCustomWordColours(ctx),
       } satisfies PatternCapabilityResponse),
   };
 }

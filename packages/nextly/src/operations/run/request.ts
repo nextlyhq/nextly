@@ -7,16 +7,39 @@
  * @module operations/run/request
  * @experimental
  */
+import type { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import type {
   Door,
+  EntityPermissionAction,
   OperationAccess,
+  OperationApiKeysContext,
+  OperationHandOver,
   OperationPlan,
   OperationSite,
   RunPerson,
 } from "../definition";
+import type { OperationJob } from "../long/job";
+import type { OperationRunsDependency } from "../long/runs";
 
 import type { OperationRunActivity } from "./activity";
 import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
+
+/** What a slug names on a site. */
+export type EntityKind = "collection" | "single";
+
+/**
+ * Whether a person may take an action on a collection or Single:
+ * - `may`: they hold the permission, and the site has it.
+ * - `lacks-permission`: they don't. Never says whether the site has it.
+ * - `not-found`: they hold the permission, and the site has nothing of that
+ *   name (`found: null`), or has one of the other kind.
+ *
+ * @experimental
+ */
+export type EntityAnswer =
+  | { readonly kind: "may" }
+  | { readonly kind: "lacks-permission" }
+  | { readonly kind: "not-found"; readonly found: EntityKind | null };
 
 /**
  * Who asks for a run, as the door that took the request names them. The door
@@ -32,6 +55,19 @@ export type RunCaller =
       holds(permission: string): Promise<boolean>;
       /** Whether they hold the super-admin role. */
       isSuperAdmin(): Promise<boolean>;
+      /**
+       * Whether they may take `action` on the collection or Single their
+       * input names. A door reached over the network asks for the permission
+       * before it looks the name up, so neither its answer nor the time it
+       * takes tells someone without it which names exist. A door that leaves
+       * this out can't run an operation judged on a collection (`entity`).
+       *
+       * @experimental
+       */
+      mayOnEntity?(
+        action: EntityPermissionAction,
+        entity: { readonly kind: EntityKind; readonly slug: string }
+      ): Promise<EntityAnswer>;
     }
   /** A deploy pipeline acting as itself, holding no person's permissions. */
   | { readonly kind: "deployment"; readonly name: string }
@@ -62,6 +98,24 @@ export interface OperationRunRequest {
    * plan's fingerprint differs, the run changes nothing.
    */
   readonly boundTo?: { readonly planId: string; readonly fingerprint: string };
+  /**
+   * The approved request this run is the server's run of, and how it runs:
+   * while the person's decision on the approval page is answered
+   * (`page-decision`), or as a step of a long plan's data run (`data-run`).
+   * Only a `page-decision` run may run a page-only operation. Set only by the
+   * server's runner of an approved request, never from a caller's input.
+   *
+   * @experimental
+   */
+  readonly approvedRun?: {
+    readonly requestId: string;
+    readonly via: "page-decision" | "data-run";
+  };
+  /**
+   * The configuration file the caller named (`--config`), handed to project
+   * work only (`OperationContext.configPath`).
+   */
+  readonly configPath?: string;
 }
 
 /**
@@ -83,6 +137,49 @@ export interface OperationRunDependencies {
    * work. Left out by a door that gives an operation's code no data.
    */
   readonly site?: SiteHandles;
+  /**
+   * The site's background runs, and the door's operations among which each
+   * run's long operation: where a long operation's run is recorded, and what
+   * the jobs operations read and steer. Left out by a door that keeps no
+   * runs, where a long operation can't start and a jobs operation is
+   * followed only with `manage-background-jobs`.
+   */
+  readonly runs?: OperationRunsDependency;
+  /**
+   * The approval requests of the caller's own command-line sign-in, held to
+   * it by the door that resolved the caller's credential: what an operation
+   * that declares `own-approval-requests` is handed. Left out by every door
+   * that knows no such sign-in (an API key's call, this machine), where such
+   * an operation is refused.
+   *
+   * @experimental
+   */
+  readonly approvals?: OperationApprovalsDependency;
+  /**
+   * The API keys of the person the door's caller acts for, held to them by
+   * the door: what an operation that hands a secret over is handed. Left out
+   * by a door that makes no keys.
+   *
+   * @experimental
+   */
+  readonly apiKeys?: OperationApiKeysContext;
+}
+
+/**
+ * What a door hands the run path for the caller's own approval requests: the
+ * site's requests, the sign-in family the door's credential belongs to, and
+ * the site's own origin, which a request's approval page link is made on.
+ * The family comes from the credential the door resolved, never from input.
+ *
+ * @experimental
+ */
+export interface OperationApprovalsDependency {
+  readonly requests: Pick<
+    ApprovalRequests,
+    "listForFamily" | "getForFamily" | "peekForFamily" | "withdraw"
+  >;
+  readonly familyId: string;
+  readonly origin: string;
 }
 
 /**
@@ -99,6 +196,8 @@ export interface SiteHandles {
 /**
  * How a run ended:
  * - `done`: it ran.
+ * - `started`: a long operation's background run was recorded, and its
+ *   `job` comes back at once; its result comes later, through `jobs get`.
  * - `planned`: a dry run, which returns the plan.
  * - `invalid`: what was asked for could not be run as asked (bad input).
  * - `refused`: refused until something named is fixed or allowed (the
@@ -110,6 +209,7 @@ export interface SiteHandles {
  */
 export type OperationRunStatus =
   | "done"
+  | "started"
   | "planned"
   | "invalid"
   | "refused"
@@ -124,6 +224,7 @@ export type OperationRunStatus =
 export const RUN_EXIT_CODES: Readonly<Record<OperationRunStatus, number>> =
   Object.freeze({
     done: 0,
+    started: 0,
     planned: 0,
     invalid: 1,
     failed: 1,
@@ -151,4 +252,35 @@ export interface OperationRunOutcome {
   readonly approval?: ApprovalRequestRef;
   /** Why it did not run: a refusal names what to fix. */
   readonly error?: unknown;
+  /**
+   * The background run this outcome is about: the one a long operation
+   * started (`started`), or the one `jobs get`, `jobs cancel` or `jobs resume`
+   * read or steered.
+   */
+  readonly job?: OperationJob;
+  /** For a list: where its page ended, from the `meta` of its `{ items, meta }` result. */
+  readonly page?: OperationRunPage;
+  /**
+   * The secret a done run of an operation that hands one over handed over
+   * (`OperationRunContext.handOver`): never part of `result`, so only a
+   * caller that reads this field on purpose (the approval page's decision)
+   * passes it on. Absent from every other outcome, a failed one included.
+   *
+   * @experimental
+   */
+  readonly handOver?: OperationHandOver;
+}
+
+/**
+ * Where a list's page ended: the most it holds, the cursor for the next page
+ * (null on the last), the whole list's size where it was counted, and whether
+ * a byte cap cut the page short.
+ *
+ * @experimental
+ */
+export interface OperationRunPage {
+  readonly limit: number;
+  readonly next: string | null;
+  readonly total: number | null;
+  readonly truncated: boolean;
 }

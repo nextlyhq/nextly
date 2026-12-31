@@ -17,6 +17,13 @@ import type * as React from "react";
 import { FormProvider, useForm } from "react-hook-form";
 import { describe, expect, it, vi } from "vitest";
 
+import { useFieldElementId } from "../fields/field-id-scope";
+
+/** The element id a field's control is given where it is drawn. */
+function ElementId({ name }: { name: string }): React.JSX.Element {
+  return <span data-testid="element-id">{useFieldElementId(name)}</span>;
+}
+
 /*
  * The field renderer is replaced, not rendered. What is under test is which
  * fields reach it and how they are grouped; drawing fifteen real input types
@@ -31,6 +38,7 @@ vi.mock("./EntryFormContent", () => ({
     readOnly?: boolean;
   }) => (
     <>
+      <ElementId name={fields[0]?.name ?? ""} />
       <span>{fields.map(f => f.name).join(",")}</span>
       <span data-testid="labels">
         {fields
@@ -462,6 +470,46 @@ describe("a part of the entry's fields, for a surface that frames them", () => {
       })
     ).toBeNull();
     expect(fieldsBesidePanel(minimal, "body", { group: "content" })).toBeNull();
+  });
+
+  it("draws only the fields named, in the form's order and by its rules", () => {
+    const fields = [
+      ...page,
+      field("secret", "text", { hidden: true }),
+      field("author"),
+    ];
+    render(
+      <div data-testid="host">
+        {fieldsBesidePanel(fields, "body", {
+          presentation: "dialog",
+          group: "content",
+          only: ["author", "secret", "summary"],
+        })}
+      </div>
+    );
+    const text = screen.getByTestId("host").textContent ?? "";
+    expect(text).toContain("summary,author");
+    expect(text).not.toContain("sidebar");
+    expect(text).not.toContain("secret");
+    // None named draws none, rather than every field.
+    expect(
+      fieldsBesidePanel(fields, "body", { group: "content", only: [] })
+    ).toBeNull();
+  });
+
+  it("keeps its fields' element ids apart from another drawing of them, where asked", () => {
+    const ids = () =>
+      screen.getAllByTestId("element-id").map(found => found.textContent);
+    render(
+      <>
+        {fieldsBesidePanel(page, "body", { group: "content" })}
+        {fieldsBesidePanel(page, "body", {
+          group: "content",
+          idScope: "aside",
+        })}
+      </>
+    );
+    expect(ids()).toEqual(["summary", "aside-summary"]);
   });
 
   it("draws the slug as the entry's full address, labelled Address, beside the title field", () => {

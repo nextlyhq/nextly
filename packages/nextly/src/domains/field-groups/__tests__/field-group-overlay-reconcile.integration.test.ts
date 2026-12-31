@@ -19,6 +19,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -68,18 +69,20 @@ for (const dialect of getConfiguredTestDialects()) {
         localization: { locales: ["en", "es"], defaultLocale: "en" },
       });
       const registry = current.getService("fieldGroupRegistryService");
-      const created = await current.nextly.fieldGroups.create({
-        slug,
-        label: "Overlay subject",
-        localized: true,
-        fields: FIELDS,
-      } as never);
-      // Its translations table made whole by the create's own migration, the overlay column among
-      // it, and not added again after: a second ADD would record the create as failed.
-      expect((created as { message: string }).message).toBe(
-        "Field group created."
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug,
+          label: "Overlay subject",
+          localized: true,
+          fields: FIELDS,
+        }
       );
       const row = await registry.getComponent(slug);
+      // Its translations table made whole by the create's own migration, the overlay column among
+      // it, and not added again after: a second ADD would record the create as failed.
+      expect(row.migrationStatus).toBe("applied");
       return { registry, table: row.tableName };
     }
 
@@ -174,20 +177,21 @@ for (const dialect of getConfiguredTestDialects()) {
         localization: { locales: ["en", "es"], defaultLocale: "en" },
       });
       const registry = current.getService("fieldGroupRegistryService");
-      await current.nextly.fieldGroups.create({
-        slug,
-        label: "Overlay subject",
-        localized: true,
-        fields: [FIELDS[0]],
-      } as never);
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug,
+          label: "Overlay subject",
+          localized: true,
+          fields: [FIELDS[0]],
+        }
+      );
       const { tableName: table } = await registry.getComponent(slug);
 
       // As the Schema Builder applies a change: its fields, confirmed, at the version it read.
       const apply = async (fields: unknown[]) => {
         const { schemaVersion } = await registry.getComponent(slug);
-        const { dispatchComponents } = await import(
-          "../../../dispatcher/handlers/component-dispatcher"
-        );
         await dispatchComponents(
           "applyComponentSchemaChanges",
           { slug },

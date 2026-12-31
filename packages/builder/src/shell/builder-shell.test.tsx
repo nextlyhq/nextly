@@ -26,7 +26,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SLOTS_ATTRIBUTE } from "@nextlyhq/blocks-react";
-import { useShortcuts } from "@nextlyhq/ui";
+import { EDITING_SHORTCUT_SCOPE, useShortcuts } from "@nextlyhq/ui";
 
 import { useNoticeQueue, useNoticeSink } from "./builder-notices";
 import { BuilderShell, type SettingsDialogState } from "./builder-shell";
@@ -335,13 +335,17 @@ describe("the rail's panel keys", () => {
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("acts while focus is in the canvas's frame", () => {
-    // That the keys are heard in the frame's own document is shown below
-    // ("the shell's keys inside the canvas's frame"); this is whether they
-    // act while focus is there, which the editor's document reads as the
-    // frame being focused.
-    const frame = document.createElement("iframe");
+  it("passes the key on while focus is in the canvas's frame, an editing surface", () => {
+    // A key typed with focus in the frame is dispatched in the frame's own
+    // document, inside the canvas's region, which declares itself an editing
+    // surface: the shortcut manager holds a letter there, so a word typed at
+    // the page opens no panel. They still act from the rail (above), and with
+    // nothing focused.
     stubContainerFits(true);
+    // Handed in from the first render, then placed in the canvas's region and
+    // loaded, as the editor draws its frame there: the load is what hands the
+    // shell the frame's document to listen in.
+    const frame = document.createElement("iframe");
     render(
       <CanvasFrameProvider frame={frame}>
         <BuilderShell
@@ -354,15 +358,27 @@ describe("the rail's panel keys", () => {
       </CanvasFrameProvider>
     );
     screen.getByRole("region", { name: "Canvas" }).append(frame);
-    act(() => frame.focus());
-    expect(document.activeElement).toBe(frame);
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    const inner = frame.contentDocument;
+    if (inner === null) throw new Error("no frame document");
 
-    fireEvent.keyDown(document, { key: "l" });
+    fireEvent.keyDown(inner.body, { key: "l" });
+    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
 
+    // The control: the same key on the same path, with the region's
+    // declaration taken off, opens the panel, so the declaration is what
+    // held it and the frame's keys do reach the editor.
+    const region = screen.getByRole("region", { name: "Canvas" });
+    for (const name of Object.keys(EDITING_SHORTCUT_SCOPE)) {
+      region.removeAttribute(name);
+    }
+    fireEvent.keyDown(inner.body, { key: "l" });
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("acts from the canvas's region, which keeps focus while the page is zoomed past it", () => {
+  it("passes the key on from the canvas's region, which keeps focus while the page is zoomed past it", () => {
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(2000);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
     const frame = document.createElement("iframe");
@@ -385,27 +401,70 @@ describe("the rail's panel keys", () => {
       expect(document.activeElement).toBe(region);
 
       fireEvent.keyDown(region, { key: "p" });
+      expect(railItem("Pages").getAttribute("aria-pressed")).toBe("false");
 
+      // The control: with the region's declaration taken off, the same key
+      // opens Pages from the same place.
+      for (const name of Object.keys(EDITING_SHORTCUT_SCOPE)) {
+        region.removeAttribute(name);
+      }
+      fireEvent.keyDown(region, { key: "p" });
       expect(railItem("Pages").getAttribute("aria-pressed")).toBe("true");
     } finally {
       vi.restoreAllMocks();
     }
   });
 
-  it("can be turned off in Help, and then none answers or is offered", async () => {
-    // A key with no modifier can be set off by speech input; WCAG 2.1.4 asks
-    // for a way to turn it off.
+  it("keeps the switch in Help where the host draws no Settings to hold it", async () => {
     const store = memoryStore();
     renderShell({ store, renderPanel: panel => <p>{panel} panel</p> });
     fireEvent.click(railItem("Help"));
     const keys = await screen.findByRole("switch", {
       name: "Single-letter shortcuts",
     });
+    fireEvent.click(keys);
+    await waitFor(() => expect(readPreferences(store).panelKeys).toBe(false));
+  });
+
+  it("can be turned off in Settings, not in Help, and then none answers or is offered", async () => {
+    // A key with no modifier can be set off by speech input; WCAG 2.1.4 asks
+    // for a way to turn it off. It is a setting, so it is in Settings: the
+    // shell hands its switch to the host's Settings among the editor's
+    // preferences, and Help only lists the keys.
+    const store = memoryStore();
+    renderShell({
+      store,
+      renderPanel: panel => <p>{panel} panel</p>,
+      renderSettings: dialog =>
+        dialog.open ? (
+          <section aria-label="Host settings">
+            {dialog.editorPreferences}
+          </section>
+        ) : null,
+    });
+    fireEvent.click(railItem("Help"));
+    await screen.findByRole("dialog");
+    expect(
+      screen.queryByRole("switch", { name: "Single-letter shortcuts" })
+    ).toBeNull();
+    // It says where the switch is.
+    expect(
+      screen.getByText("Turn single-letter shortcuts on or off in Settings.")
+    ).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(railItem("Settings"));
+    const keys = within(
+      screen.getByRole("region", { name: "Host settings" })
+    ).getByRole("switch", { name: "Single-letter shortcuts" });
     expect(keys.getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(keys);
-    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(keys.getAttribute("aria-checked")).toBe("false")
+    );
+    act(() => keys.blur());
 
     fireEvent.keyDown(document.body, { key: "l" });
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
@@ -789,7 +848,7 @@ describe("Help", () => {
     const dialog = await screen.findByRole("dialog", { name: "Help" });
     // The shell's own region binding, read from the live registry rather than
     // from a list written for Help.
-    expect(dialog.textContent).toContain("Move to the next area of the editor");
+    expect(dialog.textContent).toContain("Move to the next part of the editor");
 
     fireEvent.keyDown(document.activeElement ?? document.body, {
       key: "Escape",
@@ -852,6 +911,24 @@ describe("Settings, as the host's dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
     expect(item.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("tells the host whether the rail's item or its own request opened it", () => {
+    const { handed, renderSettings } = settingsHost();
+    renderShell({ renderSettings, openSettingsRequest: { count: 1 } });
+    expect(handed.at(-1)).toMatchObject({ open: true, openedBy: "request" });
+    // The item opened nothing, so it is not shown pressed.
+    expect(
+      screen
+        .getByRole("button", { name: "Settings" })
+        .getAttribute("aria-pressed")
+    ).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    // Closing keeps what opened it, so the host closes the same dialog.
+    expect(handed.at(-1)).toMatchObject({ open: false, openedBy: "request" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(handed.at(-1)).toMatchObject({ open: true, openedBy: "rail" });
   });
 
   it("hands the dialog the rail's item to return focus to", () => {
@@ -2661,11 +2738,26 @@ describe("the device being edited", () => {
     );
   });
 
-  it("goes back to fitting the canvas when the device changes", () => {
-    const { zooms, view, shell } = deviceShell(
+  it("keeps a chosen zoom when the device changes", () => {
+    // The zoom is the author's view of the page, changed only when they
+    // change it: 150% on Desktop is still 150% on Tablet.
+    const { store, devices, zooms, view, shell } = deviceShell(
       memoryStore(JSON.stringify({ ...DEFAULT_PREFERENCES, zoom: 1.5 }))
     );
     view.rerender(shell({ breakpoint: "tablet", count: 1 }));
+    // The control: the device did change, so this is a change of device.
+    expect(devices.at(-1)).toBe("tablet");
+    expect(zooms.at(-1)).toEqual({ kind: "fixed", scale: 1.5 });
+    expect(JSON.parse(store.value ?? "{}").zoom).toBe(1.5);
+  });
+
+  it("keeps fitting when the device changes, for the frame to fit the new width", () => {
+    const { devices, zooms, view, shell } = deviceShell(
+      memoryStore(JSON.stringify({ ...DEFAULT_PREFERENCES, zoom: "fit" }))
+    );
+    view.rerender(shell({ breakpoint: "tablet", count: 1 }));
+    view.rerender(shell({ breakpoint: null, count: 2 }));
+    expect(devices.slice(-2)).toEqual(["tablet", null]);
     expect(zooms.at(-1)).toEqual({ kind: "fit" });
   });
 
@@ -2829,32 +2921,38 @@ describe("hiding the side panels", () => {
     expect(stored(store).inspectorHidden).toBe(true);
   });
 
-  it("shows a hidden inspector for a control in the top bar that asks", () => {
-    stubContainerFits(true);
-    const store = memoryStore(
-      JSON.stringify({ ...DEFAULT_PREFERENCES, inspectorHidden: true })
-    );
-    function AsksForInspector(): React.JSX.Element {
-      const show = React.useContext(ShowInspectorContext);
-      return (
-        <button type="button" onClick={() => show?.()}>
-          Go to a setting
-        </button>
+  it.each([
+    ["in the top bar", "topBarEnd"],
+    ["above the canvas", "canvasStrip"],
+  ] as const)(
+    "shows a hidden inspector for a control %s that asks",
+    (_, slot) => {
+      stubContainerFits(true);
+      const store = memoryStore(
+        JSON.stringify({ ...DEFAULT_PREFERENCES, inspectorHidden: true })
       );
+      function AsksForInspector(): React.JSX.Element {
+        const show = React.useContext(ShowInspectorContext);
+        return (
+          <button type="button" onClick={() => show?.()}>
+            Go to a setting
+          </button>
+        );
+      }
+      render(
+        <BuilderShell
+          onExit={vi.fn()}
+          store={store}
+          inspector={<p>inspector body</p>}
+          {...{ [slot]: <AsksForInspector /> }}
+        />
+      );
+      expect(screen.queryByText("inspector body")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Go to a setting" }));
+      expect(screen.getByText("inspector body")).toBeTruthy();
+      expect(stored(store).inspectorHidden).toBe(false);
     }
-    render(
-      <BuilderShell
-        onExit={vi.fn()}
-        store={store}
-        inspector={<p>inspector body</p>}
-        topBarEnd={<AsksForInspector />}
-      />
-    );
-    expect(screen.queryByText("inspector body")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Go to a setting" }));
-    expect(screen.getByText("inspector body")).toBeTruthy();
-    expect(stored(store).inspectorHidden).toBe(false);
-  });
+  );
 
   it("restores a hidden inspector when nothing else differs from the defaults", () => {
     sidesShell({ inspectorHidden: true });

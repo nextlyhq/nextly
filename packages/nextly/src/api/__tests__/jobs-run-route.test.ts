@@ -80,7 +80,11 @@ vi.mock("../../shared/lib/env", () => ({
   env: { NEXTLY_ALLOWED_ORIGINS_PARSED: [] },
 }));
 
-vi.mock("../../auth/csrf/validate", () => ({ validateOrigin: () => true }));
+// The origin answer alone is given; which methods are writes is the module's own.
+vi.mock("../../auth/csrf/validate", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../auth/csrf/validate")>()),
+  validateOrigin: () => true,
+}));
 
 vi.mock("../../dispatcher/helpers/di", () => ({
   getLoggerFromDI: () => undefined,

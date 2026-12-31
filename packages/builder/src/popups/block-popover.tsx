@@ -22,6 +22,13 @@
  *   it closes (`store/joined-steps`), where the editor provides
  *   {@link BlockPopupSteps}. Each write is still a step of its own while the
  *   popup is open, so an undo pressed inside it works as anywhere.
+ * - **A press outside ends the popup's change before the control pressed
+ *   writes.** The popup closes on the click that ends a press outside it,
+ *   and the control pressed runs its own click before that close. So the
+ *   change is finished, and its steps joined, as that click begins: the
+ *   control's write is the author's next step, after the popup's, and the
+ *   first undo takes it back alone. A press the popup does not close for
+ *   (let go elsewhere, or stopped above the page) ends nothing.
  *
  * Such a popup offers no Save, Apply or Cancel: there is nothing to confirm
  * and nothing to discard (`block-popover.source.test.ts` holds every popup
@@ -43,13 +50,25 @@ import {
 /**
  * The editor's history steps, for the popups drawn over it: provided where
  * the block's settings are drawn. Without it a popup's writes stay a step
- * each, and everything else here holds.
+ * each, and everything else here holds. @experimental
  */
 export const BlockPopupSteps: React.Context<JoinedSteps | undefined> =
   React.createContext<JoinedSteps | undefined>(undefined);
 
-/** The props of the builder's popup content, for a popup that edits a block. */
-export type BlockPopoverContentProps = BuilderPopoverContentProps;
+/**
+ * The props of the builder's popup content, for a popup that edits a block.
+ * @experimental
+ */
+export type BlockPopoverContentProps = BuilderPopoverContentProps & {
+  /**
+   * A press outside the popup is ending in the click it closes on, handed
+   * that press's pointerdown: called before the control pressed runs its
+   * click, and before the popup closes. For an edit the popup holds that no
+   * field's blur finishes, such as a picker's gesture, to be ended here in
+   * the order the author made it.
+   */
+  readonly onPressOutside?: (event: PointerEvent) => void;
+};
 
 /**
  * Finish a value still being typed in a field of `root`: focus off the
@@ -103,8 +122,9 @@ function typeInto(field: HTMLInputElement, text: string): void {
 }
 
 /**
- * The typing of the popup's text fields: `follow` goes on the content, and
- * `putBack` answers whether Escape in `target` put typed text back.
+ * The typing of the popup's text fields: `follow` goes on the content,
+ * `putBack` answers whether Escape in `target` put typed text back, and
+ * `forget` drops the typing a field's own edit has just put back.
  */
 function useTypedText(): {
   readonly follow: {
@@ -113,6 +133,7 @@ function useTypedText(): {
     readonly onKeyDown: React.KeyboardEventHandler<HTMLDivElement>;
   };
   readonly putBack: (target: EventTarget | null) => boolean;
+  readonly forget: (target: EventTarget | null) => void;
 } {
   const fields = React.useRef(new WeakMap<HTMLInputElement, Typing>());
   const begin = (field: HTMLInputElement): void => {
@@ -132,8 +153,11 @@ function useTypedText(): {
       },
       // Enter finishes what was typed: Escape after it has nothing to put
       // back. Heard as the key bubbles, after the field's own Enter has run.
+      // An Enter that only confirms an input method's letters finishes
+      // nothing, so what was there before stays what Escape puts back.
       onKeyDown: event => {
         const field = event.target;
+        if (event.nativeEvent.isComposing) return;
         if (event.key === "Enter" && isTextField(field)) begin(field);
       },
     },
@@ -150,7 +174,120 @@ function useTypedText(): {
       fields.current.set(target, { before, typed: undefined });
       return true;
     },
+    forget: target => {
+      if (!isTextField(target)) return;
+      const typing = fields.current.get(target);
+      if (typing !== undefined) typing.typed = undefined;
+    },
   };
+}
+
+/** One opening's steps, as a press outside reaches them. */
+interface OpeningSteps {
+  /** Join what this opening wrote into one step, now. */
+  readonly join: () => void;
+  /** Mark the history again, where a join left the popup open. */
+  readonly resume: () => void;
+}
+
+/**
+ * A press outside the popup that ends in its click, heard as that click
+ * begins: before the control pressed runs its own, and before the popup
+ * closes, which it does once the click has reached the page.
+ *
+ * Only what the popup itself would close for. The press began outside the
+ * popup's React tree, so a press in a menu or list it draws in a layer of its
+ * own is inside, and a press while such a layer is open only closes the
+ * layer. It ended in a click, so a press let go elsewhere, a touch that
+ * scrolled, or a context menu is none. And no part of it was stopped on its
+ * way up the page, which is how the popup tells an overlay above the page (a
+ * browser extension's) from the page itself. A press the popup does not close
+ * for is not heard here either.
+ *
+ * Armed on the next turn, as the popup's own outside press is, so the press
+ * that opened it is not one.
+ */
+function usePressOutside(
+  content: HTMLDivElement | null,
+  inside: React.RefObject<boolean>,
+  pressed: (event: PointerEvent) => void
+): void {
+  const latest = React.useRef(pressed);
+  React.useEffect(() => {
+    latest.current = pressed;
+  });
+  React.useEffect(() => {
+    const owner = content?.ownerDocument;
+    const view = owner?.defaultView;
+    if (owner === undefined || view === null || view === undefined) return;
+    // The press under way, when it began outside, and the parts of it seen
+    // going down the page and not yet coming back up.
+    let press: PointerEvent | null = null;
+    const unreturned = new Set<string>();
+    const begins = (): void => {
+      inside.current = false;
+      press = null;
+      unreturned.clear();
+    };
+    const began = (event: PointerEvent): void => {
+      // Not while a layer above the popup (a list it drew, open) takes the
+      // page's presses: that press closes the layer, and the popup stays.
+      // The popup is then drawn with no pointer events of its own, which is
+      // how its dismissal tells the same thing.
+      const below = content?.style.pointerEvents === "none";
+      if (!inside.current && !below && event.button === 0) press = event;
+      inside.current = false;
+    };
+    // A press that ends without its click (a touch that scrolls, a context
+    // menu) is over, so a later click from the keyboard is not its end.
+    const abandoned = (): void => {
+      press = null;
+    };
+    const down = (event: Event): void => {
+      if (press !== null) unreturned.add(event.type);
+    };
+    const up = (event: Event): void => {
+      unreturned.delete(event.type);
+    };
+    const clicks = (): void => {
+      const outside = press;
+      press = null;
+      if (outside !== null && unreturned.size === 0) latest.current(outside);
+    };
+    const parts = [
+      "pointerup",
+      "mousedown",
+      "mouseup",
+      "touchstart",
+      "touchend",
+    ] as const;
+    const endings = ["pointercancel", "contextmenu", "keydown"] as const;
+    const armed = view.setTimeout(() => {
+      owner.addEventListener("pointerdown", begins, true);
+      owner.addEventListener("pointerdown", began);
+      for (const part of parts) {
+        owner.addEventListener(part, down, true);
+        owner.addEventListener(part, up);
+      }
+      for (const ending of endings) {
+        owner.addEventListener(ending, abandoned, true);
+      }
+      owner.addEventListener("click", clicks, true);
+    }, 0);
+    return () => {
+      view.clearTimeout(armed);
+      owner.removeEventListener("pointerdown", begins, true);
+      owner.removeEventListener("pointerdown", began);
+      for (const part of parts) {
+        owner.removeEventListener(part, down, true);
+        owner.removeEventListener(part, up);
+      }
+      for (const ending of endings) {
+        owner.removeEventListener(ending, abandoned, true);
+      }
+      owner.removeEventListener("click", clicks, true);
+    };
+  }, [content, inside]);
 }
 
 /**
@@ -163,8 +300,11 @@ function useTypedText(): {
  */
 function OneStep({
   content,
+  steps: handle,
 }: {
   content: React.RefObject<HTMLDivElement | null>;
+  /** Where the popup reaches this opening's steps from a press outside. */
+  steps: React.RefObject<OpeningSteps | null>;
 }): null {
   const steps = React.useContext(BlockPopupSteps);
   const latest = React.useRef(steps);
@@ -180,6 +320,19 @@ function OneStep({
     mark.current = latest.current?.mark() ?? null;
     return join;
   }, [join]);
+  // A press outside joins at once; a popup still open after it (a press
+  // that ended in no click) marks again at the next thing done inside it.
+  React.useLayoutEffect(() => {
+    handle.current = {
+      join,
+      resume: () => {
+        mark.current ??= latest.current?.mark() ?? null;
+      },
+    };
+    return () => {
+      handle.current = null;
+    };
+  }, [handle, join]);
   // The content's own element is attached after this, so it is watched from
   // a passive effect.
   React.useEffect(() => {
@@ -187,8 +340,14 @@ function OneStep({
     const view = node?.ownerDocument.defaultView;
     if (node === null || node === undefined) return;
     if (view === null || view === undefined) return;
+    // Closing joins; opening again before the closing animation ends keeps
+    // the same element, so it is marked again here rather than on mount.
     const watch = new view.MutationObserver(() => {
-      if (node.getAttribute("data-state") === "closed") join();
+      const state = node.getAttribute("data-state");
+      if (state === "closed") join();
+      else if (state === "open" && mark.current === null) {
+        mark.current = latest.current?.mark() ?? null;
+      }
     });
     watch.observe(node, { attributes: true, attributeFilter: ["data-state"] });
     return () => watch.disconnect();
@@ -212,18 +371,36 @@ export const BlockPopoverContent: React.ForwardRefExoticComponent<
       onFocusCapture,
       onInputCapture,
       onKeyDown,
+      onKeyDownCapture,
+      onPointerDownCapture,
+      onPressOutside,
       children,
       ...props
     },
     forwardedRef
   ) {
     const content = React.useRef<HTMLDivElement | null>(null);
+    // The element as well, so the outside press is heard once it is there:
+    // the content attaches after this renders.
+    const [element, setElement] = React.useState<HTMLDivElement | null>(null);
     const typed = useTypedText();
+    const steps = React.useRef<OpeningSteps | null>(null);
+    // Set as a press inside the popup's React tree passes through it, and
+    // read as the press reaches the document.
+    const inside = React.useRef(false);
+    usePressOutside(element, inside, event => {
+      // The popup's own edit first, then whatever its fields still hold,
+      // then its steps joined: all before the control pressed writes.
+      onPressOutside?.(event);
+      finishTyping(content.current);
+      steps.current?.join();
+    });
     const ref = React.useCallback(
-      (element: HTMLDivElement | null): void => {
-        content.current = element;
-        if (typeof forwardedRef === "function") forwardedRef(element);
-        else if (forwardedRef !== null) forwardedRef.current = element;
+      (node: HTMLDivElement | null): void => {
+        content.current = node;
+        setElement(node);
+        if (typeof forwardedRef === "function") forwardedRef(node);
+        else if (forwardedRef !== null) forwardedRef.current = node;
       },
       [forwardedRef]
     );
@@ -231,9 +408,19 @@ export const BlockPopoverContent: React.ForwardRefExoticComponent<
       <BuilderPopoverContent
         {...props}
         ref={ref}
+        onPointerDownCapture={event => {
+          inside.current = true;
+          steps.current?.resume();
+          onPointerDownCapture?.(event);
+        }}
         onFocusCapture={event => {
+          steps.current?.resume();
           typed.follow.onFocusCapture(event);
           onFocusCapture?.(event);
+        }}
+        onKeyDownCapture={event => {
+          steps.current?.resume();
+          onKeyDownCapture?.(event);
         }}
         onInputCapture={event => {
           typed.follow.onInputCapture(event);
@@ -251,7 +438,11 @@ export const BlockPopoverContent: React.ForwardRefExoticComponent<
           }
           const origin = isElement(event.target) ? event.target : null;
           // The innermost thing first: typing put back, the popup still open.
-          if (escapeFieldEdit(origin) === "put-back" || typed.putBack(origin)) {
+          // A field with an edit of its own answers for itself; only a field
+          // without one has its typing put back here.
+          const own = escapeFieldEdit(origin);
+          if (own === "put-back") typed.forget(origin);
+          if (own === "put-back" || (own === "none" && typed.putBack(origin))) {
             event.preventDefault();
             return;
           }
@@ -260,8 +451,9 @@ export const BlockPopoverContent: React.ForwardRefExoticComponent<
         }}
         onPointerDownOutside={event => {
           onPointerDownOutside?.(event);
-          // Finished before the popup goes, which a press outside does at
-          // once, before the focus move that would have blurred the field.
+          // Finished before the popup goes. The press's click has finished
+          // it already (`usePressOutside`); a press that ended in none, which
+          // closes the popup at once, has not.
           if (!event.defaultPrevented) finishTyping(content.current);
         }}
         onFocusOutside={event => {
@@ -270,7 +462,7 @@ export const BlockPopoverContent: React.ForwardRefExoticComponent<
         }}
       >
         {children}
-        <OneStep content={content} />
+        <OneStep content={content} steps={steps} />
       </BuilderPopoverContent>
     );
   }

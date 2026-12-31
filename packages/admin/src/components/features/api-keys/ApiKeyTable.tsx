@@ -27,6 +27,8 @@ import { PAGINATION } from "@admin/constants/pagination";
 import { usePagination } from "@admin/hooks/usePagination";
 import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
 
+import { AGENT_KEY_LABEL } from "./AgentKeyField";
+
 // ============================================================
 // Types
 // ============================================================
@@ -164,11 +166,22 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
         cell: ({ row }) => {
           const { label, hasWarning } = getTypeBadge(row);
           return (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {hasWarning && (
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               )}
-              <Badge variant="default">{label}</Badge>
+              {/* Each badge keeps its words on one line, so two of them in
+                  the narrow column stack as badges rather than as broken
+                  words. */}
+              <Badge variant="default" className="whitespace-nowrap">
+                {label}
+              </Badge>
+              {/* A key marked as an agent's says so beside its type. */}
+              {row.forAgent && (
+                <Badge variant="outline" className="whitespace-nowrap">
+                  {AGENT_KEY_LABEL}
+                </Badge>
+              )}
             </div>
           );
         },

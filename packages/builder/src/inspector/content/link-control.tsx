@@ -50,6 +50,7 @@ import * as React from "react";
 import { LINK_WORDS, offerAsTheLink } from "../../glossary/words";
 import { BlockPopoverContent } from "../../popups/block-popover";
 import type { EditorState } from "../../store/editor-state";
+import { FieldRow } from "../field-row";
 import { HeldByLock } from "../held-by-lock";
 import {
   lockViewOf,
@@ -70,7 +71,8 @@ import {
   relOthers,
   relTokens,
   relWith,
-  typedAddress,
+  keepTyped,
+  newTabValue,
   withChanges,
   type LinkChanges,
   type LinkGroup,
@@ -78,21 +80,19 @@ import {
   type LinkPick,
   type LinkValue,
 } from "./link-group";
+import {
+  linkKey,
+  useStoredTarget,
+  useTargets,
+  type FindLinkTargets,
+  type StoredLookup,
+  type Targets,
+} from "./link-targets";
 import type { BindableOptions, BindableWrapper } from "./prop-groups";
 
-/** How long typing pauses before the host is asked again. */
-const SEARCH_PAUSE_MS = 150;
-
-/** How many pages and entries one search lists. */
-const TARGETS_SHOWN = 10;
-
-/**
- * How many a lookup of the stored link reads: the host's most, so a page
- * named by its address is found among as many as one read can return.
- */
-const LOOKUP_LIMIT = 20;
-
-type FindLinkTargets = NonNullable<ContentServices["findLinkTargets"]>;
+// The host reads live in their own module; `useStoredTarget` is exported
+// from here too, where its callers have always found it.
+export { useStoredTarget } from "./link-targets";
 
 /**
  * Write the props `changes` names on one block, as one edit, or none of them.
@@ -125,154 +125,6 @@ export function commitLinkChanges(
     id: nodeId,
     patch: { props: withChanges(node.props, changes) },
   });
-}
-
-/** The pages and entries for what is typed, while the list is open. */
-type Targets =
-  | { readonly kind: "idle" }
-  | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly targets: readonly LinkTarget[] }
-  | { readonly kind: "failed" };
-
-/**
- * Read the targets for `search` while `active`, a pause after the last key,
- * cancelling a read a newer one replaces so a slow answer cannot overwrite a
- * later one.
- */
-function useTargets(
-  find: FindLinkTargets | undefined,
-  search: string,
-  active: boolean
-): Targets {
-  const [targets, setTargets] = React.useState<Targets>({ kind: "idle" });
-  React.useEffect(() => {
-    if (!active || find === undefined) return;
-    const controller = new AbortController();
-    setTargets({ kind: "loading" });
-    const timer = setTimeout(() => {
-      find({
-        search: search.trim(),
-        limit: TARGETS_SHOWN,
-        signal: controller.signal,
-      }).then(
-        found => {
-          if (!controller.signal.aborted) {
-            setTargets({ kind: "found", targets: found });
-          }
-        },
-        () => {
-          if (!controller.signal.aborted) setTargets({ kind: "failed" });
-        }
-      );
-    }, SEARCH_PAUSE_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [find, search, active]);
-  return targets;
-}
-
-/** The words a path's last part reads as: `/blog/spring-sale` is "spring sale". */
-function searchWordsOf(path: string): string {
-  const last = path.split(/[?#]/)[0]?.split("/").filter(Boolean).pop() ?? "";
-  return last.replace(/[-_]+/g, " ").trim();
-}
-
-/** A key naming one stored link, so a lookup is made once per link. */
-function linkKey(value: LinkValue): string | undefined {
-  if (value.kind === "entry") return `entry:${value.collection}:${value.id}`;
-  if (value.kind === "address" && linkKindOf(value.href) === "path") {
-    return `path:${value.href}`;
-  }
-  return undefined;
-}
-
-/**
- * What is known of the page or entry a stored link names.
- *
- * - `none`: nothing can be looked up, because the link is a typed address,
- *   or because the host lends no search to look it up with.
- * - `loading`, then `found` or `missing`: the lookup ran, and either named it
- *   or found nothing the author can open.
- * - `failed`: the lookup itself failed, which says nothing about the entry,
- *   so it is kept apart from `missing` and tried again.
- */
-type StoredLookup =
-  | { readonly kind: "none" }
-  | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly target: LinkTarget }
-  | { readonly kind: "missing" }
-  | { readonly kind: "failed" };
-
-/**
- * The page or entry the stored link names, looked up once per link: an entry
- * by its collection and id, and a path by its address, first among the pages
- * whose title reads like its last part, then among the first pages listed,
- * since a slug need not read like its page's title.
- *
- * A failed lookup is not repeated on its own, so a host that is down is not
- * asked again on every render. `retry` asks again, once, after a failure: the
- * control calls it when the author comes back to the link.
- */
-export function useStoredTarget(
-  find: FindLinkTargets | undefined,
-  value: LinkValue
-): { lookup: StoredLookup; retry: () => void } {
-  const key = linkKey(value);
-  const [found, setFound] = React.useState<{
-    key: string;
-    lookup: StoredLookup;
-  }>();
-  // Bumped by `retry`, so the effect below runs again for the same link.
-  const [attempt, setAttempt] = React.useState(0);
-  React.useEffect(() => {
-    if (key === undefined || find === undefined) return;
-    const controller = new AbortController();
-    const [kind, ...rest] = key.split(":");
-    const matches = (target: LinkTarget): boolean =>
-      kind === "entry"
-        ? `${target.collection}:${target.id}` === rest.join(":")
-        : target.path === rest.join(":");
-    const settle = (lookup: StoredLookup): void => {
-      if (!controller.signal.aborted) setFound({ key, lookup });
-    };
-    const words = kind === "entry" ? "" : searchWordsOf(rest.join(":"));
-    const searches = words === "" ? [""] : [words, ""];
-    const lookUp = async (): Promise<LinkTarget | null> => {
-      for (const search of searches) {
-        const targets = await find({
-          search,
-          limit: LOOKUP_LIMIT,
-          signal: controller.signal,
-        });
-        const match = targets.find(matches);
-        if (match !== undefined) return match;
-      }
-      return null;
-    };
-    lookUp().then(
-      target =>
-        settle(
-          target === null ? { kind: "missing" } : { kind: "found", target }
-        ),
-      () => settle({ kind: "failed" })
-    );
-    return () => controller.abort();
-  }, [find, key, attempt]);
-  const lookup: StoredLookup =
-    key === undefined || find === undefined
-      ? { kind: "none" }
-      : found === undefined || found.key !== key
-        ? { kind: "loading" }
-        : found.lookup;
-  const retry = (): void => {
-    if (lookup.kind !== "failed") return;
-    // Shown as loading while it is asked again, and read again only once.
-    setFound(undefined);
-    setAttempt(at => at + 1);
-  };
-  return { lookup, retry };
 }
 
 /** One row of the open list. */
@@ -554,16 +406,19 @@ function LinkControl({
   const [typed, setTyped] = React.useState("");
   const { words, remember, retry } = useChipWords(find, value, known);
 
+  // The text the field started from as it opened, so leaving it untouched
+  // keeps nothing, even where the stored address would be spelled otherwise.
+  const seed = React.useRef("");
   const openWith = (next: boolean): void => {
     // Opened on a typed address, the field starts from it, so a typo is
     // fixed rather than typed again; on a page or an entry it starts empty.
     // A lookup of the stored link that failed is tried again as it opens.
     if (next) {
       retry();
-      setTyped(
-        value.kind === "address" && words?.page !== true ? value.href : ""
-      );
-    } else {
+      seed.current =
+        value.kind === "address" && words?.page !== true ? value.href : "";
+      setTyped(seed.current);
+    } else if (typed !== seed.current) {
       // Closed with an address typed and nothing chosen (a click outside,
       // Escape, focus leaving): the address is kept, as a choice of it
       // would. A choice closes through `choose`, not here.
@@ -649,22 +504,6 @@ function LinkControl({
       </BlockPopoverContent>
     </Popover>
   );
-}
-
-/**
- * Keep the address `typed` holds as the picker closes with nothing chosen:
- * picked, where it is an address by its shape (`typedAddress`) and not the
- * link already stored. Words are a search, and keep nothing.
- */
-function keepTyped(
-  typed: string,
-  value: LinkValue,
-  onPick: (pick: LinkPick) => void
-): void {
-  const href = typedAddress(typed);
-  if (href === undefined) return;
-  if (value.kind === "address" && value.href === href) return;
-  onPick({ kind: "address", href });
 }
 
 /**
@@ -772,6 +611,15 @@ export function LinkPicker({
   readonly children: React.ReactElement;
 }): React.JSX.Element {
   const [typed, setTyped] = React.useState("");
+  // Whether it was open at the last render. It is opened and closed from
+  // outside too (a row's menu, an ask, a choice), never through `openWith`,
+  // so its text is forgotten as it closes by any way: a later opening that
+  // is left untouched then keeps nothing from the one before.
+  const [wasOpen, setWasOpen] = React.useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) setTyped("");
+  }
   const openWith = (next: boolean): void => {
     if (next) setTyped("");
     // An address typed and left is added, as choosing it would.
@@ -1086,7 +934,12 @@ function OptionGroupList({
 }): React.JSX.Element {
   return (
     <li role="presentation">
-      <span id={id} className="nx-vars__group-name nx-link-pick__heading">
+      {/* The collection's name as the site named it, never set in the
+          capitals of the picker's own labels. */}
+      <span
+        id={id}
+        className="nx-vars__group-name nx-vars__group-name--typed nx-link-pick__heading"
+      >
         {group.name}
       </span>
       <ul role="group" aria-labelledby={id} className="nx-link-pick__group">
@@ -1218,23 +1071,6 @@ function RelFlag({
       </p>
     </div>
   );
-}
-
-/**
- * What the new-tab switch stores. Off clears the target rather than storing
- * `_self`: the same tab is what a link does with none. Unless the block's
- * own default is a new tab, which a cleared target falls back to: then off
- * is stored as `_self`, or it would not stay off.
- */
-function newTabValue(
-  on: boolean,
-  target: string,
-  props: readonly EditableProp[]
-): string | undefined {
-  if (on) return "_blank";
-  const fallsBackToNewTab =
-    props.find(prop => prop.name === target)?.defaultValue === "_blank";
-  return fallsBackToNewTab ? "_self" : undefined;
 }
 
 /** A field drawn as it is, where the inspector offers no binding controls. */
@@ -1423,8 +1259,14 @@ export function LinkGroupField({
       {(bindable ?? asDrawn)(
         group.link,
         <HeldByLock reasonId={destinationWritable ? undefined : reasonId}>
-          <div className="nx-inspector__field" data-content-control="link">
-            <Label htmlFor={id}>{label}</Label>
+          {/* A link is a wide value: its label above, the field the row's
+              width under it. */}
+          <FieldRow
+            type="above"
+            label={label}
+            htmlFor={id}
+            data-content-control="link"
+          >
             <LinkControl
               id={id}
               label={label}
@@ -1458,14 +1300,17 @@ export function LinkGroupField({
               }}
             />
             <LinkHint id={hintId} hint={hint} />
-          </div>
+          </FieldRow>
         </HeldByLock>,
         bindOptions(group, destination, writable, bound)
       )}
       {!linked || group.target === undefined ? null : (
         <HeldByLock reasonId={held(group.target)}>
-          <div className="nx-inspector__field" data-content-control="checkbox">
-            <Label htmlFor={tabId}>Open in a new tab</Label>
+          <FieldRow
+            label="Open in a new tab"
+            htmlFor={tabId}
+            data-content-control="checkbox"
+          >
             <Switch
               id={tabId}
               disabled={!writable(group.target)}
@@ -1477,7 +1322,7 @@ export function LinkGroupField({
                 onCommitMany({ [target]: newTabValue(on, target, props) });
               }}
             />
-          </div>
+          </FieldRow>
         </HeldByLock>
       )}
       {!linked || group.rel === undefined ? null : (

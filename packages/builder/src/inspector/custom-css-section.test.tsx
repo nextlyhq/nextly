@@ -5,7 +5,7 @@
  * (`useEditorState`), for a person given the access (a manager) and one
  * without it (an editor): where the section sits and how it folds, what
  * leaving the box or Apply stores, the Style tab's line and its Edit link,
- * and what "Find a setting" and "Only changed" make of it.
+ * and what "Find a setting" and "Set here" make of it.
  *
  * The checker here is a stand-in that refuses by line as the page builder's
  * does; the plugin's own test runs the real one through the same access.
@@ -35,6 +35,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { BlockCustomCssAccess } from "./custom-css";
 import { useEditorState, type EditorState } from "../store/editor-state";
+import { findSettingField, setHereButton } from "./find-a-setting.fixture";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -342,29 +343,26 @@ describe("the Style tab", () => {
   });
 });
 
-describe("Find a setting and Only changed", () => {
+describe("Find a setting and Set here", () => {
   it('finds Custom CSS by "code" for a manager', () => {
     mount(MANAGER);
-    fireEvent.change(
-      screen.getByRole("searchbox", { name: "Find a setting" }),
-      {
-        target: { value: "code" },
-      }
-    );
+    fireEvent.change(findSettingField(), {
+      target: { value: "code" },
+    });
     choose("Advanced");
     expect(section()?.hidden).toBe(false);
   });
 
-  it("counts a block's custom CSS under Only changed, and not a block without", () => {
+  it("counts a block's custom CSS under Set here, and not a block without", () => {
     mount(MANAGER, STORED);
-    fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+    fireEvent.click(setHereButton());
     choose("Advanced");
     expect(section()?.hidden).toBe(false);
     cleanup();
     clearBlocks();
     registerBlocks(coreBlocks as never, { source: "core" });
     mount(MANAGER);
-    fireEvent.click(screen.getByRole("button", { name: "Only changed" }));
+    fireEvent.click(setHereButton());
     choose("Advanced");
     expect(section()?.hidden).toBe(true);
   });

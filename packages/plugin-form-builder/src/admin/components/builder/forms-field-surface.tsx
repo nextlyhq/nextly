@@ -12,7 +12,8 @@
  *   dropdown's placeholder and whether it starts empty;
  * - a checkbox as one yes or no, with no list of choices;
  * - a text area's rows, a file's accepted types and several files, a date's
- *   bounds, a number's step and a hidden field's value;
+ *   bounds, a number's step and a hidden field's value and where it comes
+ *   from (`HiddenValueSettings`);
  * - a file's size limit, which a form stores on the field;
  * - the form's own show-or-hide logic on several conditions, as its own tab;
  * - only the validation rules the form's checks enforce for the type;
@@ -64,6 +65,7 @@ import { useFormBuilder } from "../../context/FormBuilderContext";
 import { UploadsStatusAlert } from "../uploads-status-alert";
 
 import { ConditionalLogicEditor } from "./ConditionalLogicEditor";
+import { HiddenValueSettings } from "./HiddenValueSettings";
 import { fromPanelField, toPanelField, withFormOnly } from "./panel-field";
 
 /**
@@ -600,7 +602,7 @@ function FormTypeSettings(
     case "number":
       return <NumberStep {...props} />;
     case "hidden":
-      return <HiddenValue {...props} />;
+      return <HiddenValueSettings {...props} />;
     case "email":
       return <OneResponseUse {...props} />;
     default:
@@ -738,27 +740,6 @@ function NumberStep(props: FieldSettingsSurfaceControlProps): JSX.Element {
           })
         }
         className="w-24"
-      />
-    </Setting>
-  );
-}
-
-/** The value a hidden field sends. */
-function HiddenValue(props: FieldSettingsSurfaceControlProps): JSX.Element {
-  const { form, update } = useFormField(props);
-  const id = `${props.field.id}-hidden-value`;
-  return (
-    <Setting
-      id={id}
-      label="Value"
-      help="Sent with every submission, without the visitor seeing it."
-    >
-      <Input
-        id={id}
-        type="text"
-        disabled={props.readOnly}
-        value={typeof form.defaultValue === "string" ? form.defaultValue : ""}
-        onChange={e => update({ defaultValue: e.target.value || undefined })}
       />
     </Setting>
   );

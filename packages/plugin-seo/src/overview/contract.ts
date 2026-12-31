@@ -76,6 +76,12 @@ export const INSPECT_PAGE_HREF: string = `${SECTION_BASE}/${INSPECT_PAGE.path}`;
 /** Where the checklist is read, and hidden or shown, under the plugin's routes. */
 export const CHECKLIST_ROUTE_PATH = "/overview/checklist";
 
+/**
+ * Where the plugin reports how many of the checklist's items are done and how
+ * many apply, `{ done, total }`, for the Plugins screen's "Finish setup".
+ */
+export const SETUP_PROGRESS_ROUTE_PATH = "/overview/setup-progress";
+
 /** The checklist's items, in the order the Overview lists them. */
 export const CHECKLIST_ITEMS = [
   "site",

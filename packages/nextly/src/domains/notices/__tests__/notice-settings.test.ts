@@ -220,6 +220,75 @@ describe("a critical kind on a site that cannot send email", () => {
   });
 });
 
+/**
+ * A critical alert whose email the site can turn off, as the scheduled work
+ * alert's follows "Email system alerts": `site` is what its switch reads.
+ */
+function switchedKind(site: "on" | "off") {
+  return defineNoticeKind({
+    key: "test.switched",
+    intent: "operational",
+    critical: true,
+    label: "Switched",
+    subjectType: "thing",
+    data: z.object({ title: z.string() }),
+    render: data => ({ title: data.title }),
+    channels: { inApp: true, email: true, emailTiming: "immediate" },
+    siteEmail: async () => site,
+  });
+}
+
+describe("a critical kind whose site switch over its email is off", () => {
+  it("reads In the app on and locked over a stored off, and lists it in the Inbox; read as stored while the switch is on", async () => {
+    const turnedOff = (): Row[] => [
+      { kind: "test.switched", inApp: false, email: null },
+    ];
+    // The site sends email: only the kind's own switch differs.
+    registerNoticeKind(switchedKind("off"));
+    const off = registeredNoticeKind("test.switched")!;
+    const held = settingsOn(true, turnedOff());
+    const [row] = await held.settings.list("alice", [off]);
+    expect([row?.inApp, row?.locked.inApp, row?.siteEmail]).toEqual([
+      true,
+      true,
+      "off",
+    ]);
+    expect(
+      (await held.settings.shownInApp("alice", [off])).map(each => each.key)
+    ).toEqual(["test.switched"]);
+
+    // The control: the same stored row with the switch on, her off stands.
+    clearNoticeKindsForTests();
+    registerNoticeKind(switchedKind("on"));
+    const on = registeredNoticeKind("test.switched")!;
+    const stands = settingsOn(true, turnedOff());
+    const [standing] = await stands.settings.list("alice", [on]);
+    expect([standing?.inApp, standing?.locked.inApp]).toEqual([false, false]);
+    expect(await stands.settings.shownInApp("alice", [on])).toEqual([]);
+  });
+
+  it("refuses In the app off, writing nothing; accepted while the switch is on", async () => {
+    registerNoticeKind(switchedKind("off"));
+    const off = registeredNoticeKind("test.switched")!;
+    const held = settingsOn(true);
+    await expect(
+      held.settings.update("alice", off, { inApp: false })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message:
+        "A critical alert always reaches your Inbox while its email is turned off for this site.",
+    });
+    expect(held.writes).toEqual([]);
+
+    clearNoticeKindsForTests();
+    registerNoticeKind(switchedKind("on"));
+    const on = registeredNoticeKind("test.switched")!;
+    const free = settingsOn(true);
+    const saved = await free.settings.update("alice", on, { inApp: false });
+    expect(saved.inApp).toBe(false);
+  });
+});
+
 /** The error the adapter throws for a statement MySQL ended as a deadlock. */
 function deadlock() {
   return createDatabaseError({

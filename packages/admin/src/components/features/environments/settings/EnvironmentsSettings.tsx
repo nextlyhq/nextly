@@ -15,9 +15,9 @@
  * - **Held newsletters and scheduled sends,** off production, to release or
  *   discard.
  *
- * A reader who may not change settings sees the same page read-only. Colours
- * are tokens only, in light and dark: the environment's tag uses the info
- * (local) and warning (staging) tokens, and red is only ever "Held".
+ * A reader who may not change settings sees the same page read-only. Colors
+ * are tokens only, in light and dark: the environment's tag is the one the
+ * mark's details and System health draw, and red is only ever "Held".
  *
  * @module components/features/environments/settings/EnvironmentsSettings
  */
@@ -37,15 +37,15 @@ import {
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import { UPDATE_SETTINGS } from "@admin/lib/permissions/system-policy";
-import { cn } from "@admin/lib/utils";
 
-import type { HeldEnvironment } from "../held-words";
+import { EnvironmentTag } from "../EnvironmentTag";
+// A sentence with the settings it names shown as code, as the banner says it.
+import { Words as Said } from "../Words";
 
 import {
   adoptedFromRow,
   defaultRows,
   defaultsNote,
-  environmentName,
   heldSendRows,
   releaseNote,
   sourceWords,
@@ -53,31 +53,12 @@ import {
   testInboxNote,
   whoMayRow,
   type EnvironmentSettings,
-  type Words,
 } from "./environments-settings-model";
 import {
   useChangeTestInbox,
   useDecideHeldSend,
   useEnvironmentsSettings,
 } from "./useEnvironmentsSettings";
-
-/** A sentence, with each setting or command it names shown as code. */
-function Said({ words }: { words: Words }): React.JSX.Element {
-  return (
-    <>
-      {words.map((part, index) =>
-        typeof part === "string" ? (
-          part
-        ) : (
-          // The parts never reorder, so their place is their key.
-          <code key={index} className="font-mono text-[0.92em]">
-            {part.code}
-          </code>
-        )
-      )}
-    </>
-  );
-}
 
 /** A quiet line under a value: where it came from, what it means. */
 function Hint({ children }: { children: React.ReactNode }): React.JSX.Element {
@@ -131,57 +112,26 @@ function Fact({
   );
 }
 
-/** The tag's colours by environment: local blue, staging amber, live plain. */
-const TAG_TONE: Readonly<Record<HeldEnvironment, string>> = {
-  local: "border-info-border bg-info-surface text-info-text",
-  staging: "border-warning-border bg-warning-surface text-warning-text",
-  production: "border-border bg-card text-foreground",
-};
-
-/** The tag's dot, for the tinted environments. */
-const TAG_DOT: Readonly<Record<HeldEnvironment, string | null>> = {
-  local: "bg-info-solid",
-  staging: "bg-warning-solid",
-  production: null,
-};
-
 /**
- * The environment's tag: its name in its colour, and "HELD" beside it while
- * the site is held. Red is held's alone. A bad `NEXTLY_ENV` has no
- * environment, so its tag is plain.
+ * The environment's tag, as every other place draws it (`EnvironmentTag`):
+ * its name in its colour, and "HELD" beside it while the site is held. A bad
+ * `NEXTLY_ENV` has no environment, so its tag is plain.
  */
-function EnvironmentTag({
+function SettingsEnvironmentTag({
   settings,
 }: {
   settings: EnvironmentSettings;
 }): React.JSX.Element {
-  const none = settings.unknownValue !== null;
-  const name = none ? "No environment" : environmentName(settings.environment);
-  const held = settings.held !== null;
-  const tone = none ? TAG_TONE.production : TAG_TONE[settings.environment];
-  const dot = none ? null : TAG_DOT[settings.environment];
   return (
-    <span
-      role="img"
-      aria-label={`Environment: ${name}${held ? ", held" : ""}`}
-      className={cn(
-        "inline-flex h-[22px] max-w-full min-w-0 items-center gap-1.5 rounded-md border px-[7px] text-xs font-semibold whitespace-nowrap",
-        tone
-      )}
-    >
-      {dot !== null && (
-        <i
-          aria-hidden="true"
-          className={cn("size-[7px] flex-none rounded-full", dot)}
-        />
-      )}
-      <span>{name}</span>
-      {held && (
-        <span className="inline-flex h-4 flex-none items-center rounded-[3px] bg-destructive-solid px-[5px] text-[10px] font-bold tracking-[0.08em] text-destructive-foreground">
-          HELD
-        </span>
-      )}
-    </span>
+    <EnvironmentTag
+      withLabel={false}
+      mark={{
+        environment:
+          settings.unknownValue === null ? settings.environment : null,
+        label: settings.label,
+        held: settings.held !== null,
+      }}
+    />
   );
 }
 
@@ -198,7 +148,7 @@ function ThisSite({
     <Section title="This site">
       <dl className="m-0">
         <Fact label="Environment">
-          <EnvironmentTag settings={settings} />
+          <SettingsEnvironmentTag settings={settings} />
           <Hint>
             <Said words={sourceWords(settings)} />
           </Hint>
@@ -214,7 +164,7 @@ function ThisSite({
             <code className="font-mono text-[0.92em]">
               admin.environment.label
             </code>{" "}
-            in the config. The colour always comes from the environment.
+            in the config. The color always comes from the environment.
           </Hint>
         </Fact>
         <Fact label="Stamp">

@@ -119,7 +119,7 @@ export function ContentWidthFields({
   if (contained === undefined) return null;
   const own = rows.find(row => row.name === OWN_WIDTH_PROP);
   const boxed = (contained.value ?? contained.defaultValue) === true;
-  const locked = contained.readOnly ? "Held by a lock on this area" : undefined;
+  const locked = contained.readOnly ? "Held by a lock on this part" : undefined;
   const held = locked ?? contentWidthHeld(target, state);
   // Refused here as well as disabled there: a control that reaches a write
   // while held must still not change the block.

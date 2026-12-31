@@ -58,6 +58,13 @@ export function registerMigrateCreateCommand(program: Command): void {
       )
       // A migration that deletes data is written only with this consent, or a yes at a terminal.
       .option("--accept-data-loss [targets]", ACCEPT_DATA_LOSS_HELP)
+      // Said before a script relies on it: a run with nothing to capture is
+      // not a failure. The exit codes, added once every command is
+      // registered, follow it.
+      .addHelpText(
+        "after",
+        "\nWith no pending schema changes it says so, writes nothing and exits 0."
+      )
       .action(
         lazyAction(
           async () => (await import("./migrate-create")).migrateCreateAction

@@ -222,6 +222,29 @@ export const DASHBOARD_PINS_INDEXES = [
   },
 ] as const satisfies readonly CoreIndex<string>[];
 
+export const RECENT_ITEMS_INDEXES = [
+  // One record per person per item: opening it again moves it to the top
+  // rather than adding a second. A Single's `entryId` is "", as a pin's is,
+  // so this holds on every dialect.
+  {
+    name: "nextly_recent_items_target_uidx",
+    columns: ["userId", "targetType", "targetSlug", "entryId"],
+    unique: true,
+  },
+  // A person's records newest first: the order they are listed in, and the
+  // order the oldest beyond their last 20 are trimmed in.
+  {
+    name: "nextly_recent_items_user_idx",
+    columns: ["userId", "openedAt"],
+  },
+  // The records of an item, so deleting an entry or a Single removes every
+  // person's record of it.
+  {
+    name: "nextly_recent_items_target_idx",
+    columns: ["targetType", "targetSlug", "entryId"],
+  },
+] as const satisfies readonly CoreIndex<string>[];
+
 export const MEDIA_USAGE_INDEXES = [
   // One row per item per field per language of a document. It also serves
   // replacing a document's rows, which reads them by its leading columns.
@@ -338,4 +361,17 @@ export const NEXTLY_RELEASES_INDEXES = [
   // needs an index that leads with it.
   { name: "nextly_releases_scheduled_idx", columns: ["scheduledAt"] },
   { name: "nextly_releases_published_idx", columns: ["publishedAt"] },
+] as const satisfies readonly CoreIndex<string>[];
+
+export const TRASH_INDEXES = [
+  // A trashed item found by its collection and its own id, as a restore by
+  // id and a list of one collection's trash read it.
+  { name: "nextly_trash_item_idx", columns: ["scopeSlug", "itemId"] },
+  // The items past their purge date, which the daily clean-up removes.
+  { name: "nextly_trash_purge_idx", columns: ["purgeAt"] },
+  // The list, newest first.
+  { name: "nextly_trash_trashed_at_idx", columns: ["trashedAt"] },
+  // Whether a deletion's history is still held by an entry in the trash,
+  // which the history's retention asks before removing it.
+  { name: "nextly_trash_deleted_event_idx", columns: ["deletedEventId"] },
 ] as const satisfies readonly CoreIndex<string>[];

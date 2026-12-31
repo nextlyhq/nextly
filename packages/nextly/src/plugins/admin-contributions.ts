@@ -152,25 +152,29 @@ export type PluginHeaderContributions =
   | PluginHeaderUserMenuContributions;
 
 /**
- * @experimental Where a plugin's admin surfaces appear in the sidebar.
+ * @experimental Where one of a plugin's menu items, or one of its pages,
+ * appears in the admin menu: `"standalone"` in the main menu, as the plugin's
+ * own item and panel (drawn with the icon it declares in
+ * `contributes.admin.appearance`); inside `"collections"`, `"singles"`,
+ * `"users"` (the Users group of the Settings menu) or `"settings"`; or
+ * `"none"`, in no menu, by choice.
  *
  * A closed vocabulary rather than a free string, so a typo is a compile error
- * instead of a page that quietly appears nowhere. `"standalone"` gives the
- * plugin its own top-level entry, drawn with the icon it declares in
- * `contributes.admin.appearance`.
+ * instead of a page that quietly appears nowhere. There is no Plugins place.
  *
  * Omitting it is the common case and is not the same as choosing a default:
  * an absent value defers to the plugin's own `placement`, so a plugin that has
- * already said where it lives does not repeat itself per page.
+ * already said where it lives does not repeat itself per item. An item whose
+ * plugin names no place either gets no menu link, and a development start
+ * warns about its page.
  */
 export type PluginNavSection =
-  | "dashboard"
+  | "standalone"
   | "collections"
   | "singles"
-  | "media"
-  | "plugins"
+  | "users"
   | "settings"
-  | "standalone";
+  | "none";
 
 /**
  * @experimental A heading in a standalone plugin's own panel, which the items
@@ -240,6 +244,7 @@ type PluginMenuItemNumber =
        */
       count?: PluginItemCount;
       badge?: never;
+      hidesAtZero?: never;
     }
   | {
       /**
@@ -248,6 +253,15 @@ type PluginMenuItemNumber =
        * standalone panel, on a top-level item.
        */
       badge?: PluginItemCount;
+      /**
+       * @experimental Leave the whole item out of the panel while its badge
+       * reads 0: an item that is only worth a visit while something needs
+       * doing, such as a list of problems to fix. Shown while the number is
+       * still being read, or could not be read, so a slow or failed count
+       * never hides a way in. Absent, the item is always shown, as before.
+       * Taken only with `badge`.
+       */
+      hidesAtZero?: boolean;
       count?: never;
     };
 
@@ -301,11 +315,19 @@ export interface PluginMenuItemFields {
   icon?: string;
   /** Sort order within the plugin's items; lower = higher. Default 100. */
   order?: number;
-  /** Hide the item unless the current user holds this permission (client-gated, D36). */
-  requiredPermission?: PermissionSlug;
   /**
-   * @experimental Which sidebar section lists this item. Defers to the
-   * plugin's own `placement` when omitted.
+   * Hide the item unless the current user holds this permission, or any one
+   * of them where a list is given (client-gated, D36). An empty list or an
+   * empty text stops the start: leave the field out for an item everyone may
+   * see.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
+  /**
+   * @experimental The place this item is drawn in (`PluginNavSection`),
+   * chosen per item. Defers to the plugin's own `placement` when omitted. A
+   * site can move it in `admin.pluginOverrides[<plugin>].items[<to>]`. A
+   * place never grants access: `requiredPermission` and the page's own
+   * permission decide who sees it.
    */
   section?: PluginNavSection;
   /**
@@ -328,17 +350,46 @@ export interface PluginAdminPage {
   path: string;
   /** Component rendered for this page. */
   component: ComponentPath;
-  /** Required permission to view the page (route-level RBAC, D36). */
-  requiredPermission?: PermissionSlug;
+  /**
+   * Required permission to view the page (route-level RBAC, D36): one, or a
+   * list of which any one opens it. An empty list or an empty text stops the
+   * start: leave the field out for a page every signed-in user may open.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
   /**
    * @experimental Which sidebar section is selected while this page is open.
-   * Defers to the plugin's own `placement` when omitted.
+   * When omitted, the page takes the place of a menu item linking to it, and
+   * without one, the plugin's own `placement`. A page that lands in no place
+   * this way, and does not name `"none"`, is warned about at a development
+   * start: it opens only by its address, from links inside the plugin's own
+   * pages, and, as the plugin's main page, from its "Open".
    *
    * The page's URL is namespaced under the plugin, so without this the rail
    * could only ever say "Plugins" — a plugin that lives under Settings would
    * have its collections there and its pages elsewhere.
    */
   section?: PluginNavSection;
+  /**
+   * @experimental `"solo"` draws the page on its own, signed in but outside
+   * the admin's frame: no rail, panel, top bar or phone menu. For a page a
+   * person reaches from a link to answer one thing, which must read well on a
+   * phone. The page then draws its own bar and way back, as `ApprovalFrame`
+   * from `@nextlyhq/plugin-sdk/admin` does. Omitted, the page is drawn inside
+   * the admin's frame.
+   */
+  frame?: "solo";
+  /**
+   * @experimental Set where no other site, and no page of this one, may show
+   * the page in a frame: a page whose one button hands something over, which
+   * a page laid over it could have a person press unseen. The page is then
+   * served at `/admin/alone/<slug>/<path>` rather than under
+   * `/admin/plugins/`, the address `nextly/next` sends
+   * `frame-ancestors 'none'` and `X-Frame-Options: DENY` for.
+   *
+   * For a page under `pages` alone: one hosted in Settings that declares it
+   * stops the start, as its address carries no such headers.
+   */
+  forbidsFraming?: true;
   /**
    * @experimental The reads of this plugin's own routes the page makes as it
    * opens, each named as the page's `usePluginRoute` names it (`path`, and
@@ -372,6 +423,79 @@ export interface PluginPageStartupRead {
   path: string;
   /** Where the route answers: its plugin's namespace (the default) or the root. */
   mount?: PluginRouteMount;
+}
+
+/**
+ * @experimental A group of the admin's Settings menu that a plugin hosts pages
+ * in (`contributes.admin.settingsGroups`): a heading in the menu, and the
+ * segment after `/admin/settings/` in each of its pages' addresses.
+ *
+ * Groups are joined by `id`. Where core's Settings menu already has a group
+ * of that id, the plugin's pages are listed after core's own destinations in
+ * it, under core's heading and in core's place; where another plugin declared
+ * the same id first, its heading and place are used. So a plugin declares
+ * every group it hosts pages in, and keeps working, unchanged, when core or
+ * another plugin later adds a group of the same id.
+ *
+ * An id the admin's own Settings addresses already use, such as `email`, is
+ * not hosted: its pages would sit at the address of a core page.
+ */
+export interface PluginSettingsGroup {
+  /**
+   * Lower-case letters, digits and single dashes, starting with a letter, as
+   * `"ai"`: the address segment, and what a page's `group` names.
+   */
+  id: string;
+  /** The heading drawn above the group's pages in the Settings menu. */
+  label: string;
+  /**
+   * The id of the Settings group this one follows: one of core's (`"site"`,
+   * `"people"`, `"developers"`) or another hosted group. Absent, or naming a
+   * group the menu does not have, it follows the last of core's groups.
+   */
+  after?: string;
+}
+
+/**
+ * @experimental A page a plugin hosts in the admin's Settings
+ * (`contributes.admin.settingsPages`), at `/admin/settings/<group>/<path>`.
+ *
+ * It is drawn as core's settings pages are: listed in the Settings menu under
+ * its group, in the trail as Settings, then the group, then the page's
+ * `label`, inside the Settings panel, the rail's Settings entry and the phone
+ * menu alike. The host draws the trail, so the page draws none of its own: it
+ * draws its title and content, inside a `PageFrame` of its own or, with none,
+ * the one the host gives it.
+ *
+ * The menu link and the page are one declaration, so a reader is offered the
+ * link exactly when `requiredPermission` lets them open the page.
+ */
+export interface PluginSettingsPage {
+  /** The `id` of one of this plugin's own `settingsGroups`. */
+  group: string;
+  /**
+   * The page's segment after its group, in the same form as a group's `id`:
+   * `"models"` is `/admin/settings/<group>/models`. No two pages, of this
+   * plugin or any other, may share an address.
+   */
+  path: string;
+  /** The page's name in the Settings menu and the last step of its trail. */
+  label: string;
+  /** Component rendered for this page. */
+  component: ComponentPath;
+  /** Lucide icon name beside the menu item (resolved client-side). */
+  icon?: string;
+  /**
+   * Sort order among the group's plugin pages; lower comes first. Default
+   * 100. Core's own destinations in a group always come first.
+   */
+  order?: number;
+  /**
+   * The permission needed to see the menu item and open the page: one, or a
+   * list of which any one is enough. An empty list or an empty text stops the
+   * start: leave the field out for a page every signed-in user may open.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
 }
 
 /**
@@ -562,6 +686,17 @@ export interface PluginDocumentView {
    * else. Refused at boot when it names no component.
    */
   createDialog?: ComponentPath;
+  /**
+   * @experimental `true`: the view draws a document read-only for someone who
+   * may read it but not change it, so the admin opens it for them as it
+   * does for everyone else, rather than the form. The view is then handed
+   * `readOnly` with `readOnlyBecause: "access"` for as long as it is open, and
+   * no lock is claimed for them. Without it, such a reader opens the form.
+   * Who may change the document is still decided on the server, which refuses
+   * a reader's write whatever a view draws. Refused at boot when it is not
+   * `true` or `false`.
+   */
+  opensForReaders?: boolean;
 }
 
 /**
@@ -585,15 +720,20 @@ export interface PluginFieldTypeDocumentView extends PluginDocumentView {
   fieldType: string;
   /**
    * @experimental `"mainField"`: open a collection's entries, or a Single, in
-   * this view when its main field is of this view's field type, unless it
-   * says where it opens (`admin.opensIn`). The main field
-   * is the first top-level field, reading into unnamed groups as the form lays
-   * them out, that is not hidden, not the title and not `slug`.
+   * this view, on its main field, unless it says where it opens
+   * (`admin.opensIn`). The main field is its one shown top-level field
+   * (reading into unnamed groups as the form lays them out) of a type such a
+   * view opens first for, wherever that field sits, first, last or in
+   * between; or, where it has several, the one it names
+   * (`admin.mainField`). Boot refuses a collection or Single with several
+   * that names none; one made in the Schema Builder after boot opens in this
+   * view with no field named, which asks the author which one.
    *
    * Allowed only on a view scoped to a field type, and on one such view per
    * field type; boot refuses anything else. The admin still opens the form
-   * for a reader who may not update the entry, and for an entry opened in a
-   * language other than the default.
+   * for a reader who may not update the entry, unless the view also declares
+   * `opensForReaders`, and for an entry opened in a language other than the
+   * default.
    */
   opensFirst?: "mainField";
 }
@@ -886,6 +1026,16 @@ export interface PluginAdminContributions {
   pages?: PluginAdminPage[];
   /** Plugin settings UI rendered at `/admin/plugins/<slug>`. */
   settings?: { component: ComponentPath };
+  /**
+   * @experimental Groups of the admin's Settings menu this plugin hosts pages
+   * in. See `PluginSettingsGroup`.
+   */
+  settingsGroups?: PluginSettingsGroup[];
+  /**
+   * @experimental Pages this plugin hosts in the admin's Settings, each in one
+   * of its own `settingsGroups`. See `PluginSettingsPage`.
+   */
+  settingsPages?: PluginSettingsPage[];
   /** Per-collection view overrides + injection points, keyed by slug. */
   views?: Record<string, PluginCollectionView>;
   /**

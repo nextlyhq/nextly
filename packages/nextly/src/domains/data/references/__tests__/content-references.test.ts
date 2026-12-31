@@ -7,13 +7,17 @@ import { describe, expect, it } from "vitest";
 import type { FieldConfig } from "../../../../collections/fields/types";
 import { ALL_FIELD_TYPES } from "../../../../collections/fields/types";
 import { currentFieldGroupTypeKey } from "../../../field-groups/storage/field-group-type-key";
+import { UNPLACED } from "../../../i18n/shared-structure";
 import type { FieldGroupSchemas } from "../../../media/usage/media-references";
 import {
   listContentReferences,
   rewriteContentReferences,
 } from "../content-references";
 import { FIELD_REFERENCE_KINDS } from "../field-reference-kinds";
-import type { PluginReferenceShapes } from "../plugin-reference-shapes";
+import type {
+  PluginReferenceShapes,
+  PreparedReferenceShape,
+} from "../plugin-reference-shapes";
 import type { ReferenceMap } from "../reference-map";
 
 const A = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a01";
@@ -534,6 +538,159 @@ describe("plugin field types", () => {
   });
 });
 
+describe("a plugin field type holding a block document", () => {
+  // The plugin's shape names what only the plugin can tell: the component a
+  // placement places. Everything else in the document is core's to read.
+  const placed: PluginReferenceShapes = new Map([
+    [
+      "blocks",
+      {
+        visit: (value, at) => {
+          const document = value as {
+            nodes: Array<{ props: Record<string, unknown> }>;
+          };
+          let moved = false;
+          const nodes = document.nodes.map(node => {
+            const id = node.props.componentId;
+            if (typeof id !== "string") return node;
+            const next = at({ collection: "components", id });
+            if (next === undefined) return node;
+            moved = true;
+            return { ...node, props: { ...node.props, componentId: next } };
+          });
+          return moved ? { ...document, nodes } : value;
+        },
+      },
+    ],
+  ]);
+  const fields = [f({ type: "blocks", name: "content" })];
+  const content = {
+    formatVersion: 1,
+    assets: { mediaIds: [A] },
+    nodes: [
+      {
+        id: NODE_ID,
+        type: "image",
+        props: { src: "/uploads/b.png", image: A },
+        bindings: { image: { $bind: "cover", fallback: "/uploads/fall.jpg" } },
+      },
+      {
+        id: "n2",
+        type: "button",
+        props: { entryCollection: "posts", entryId: C },
+      },
+      { id: "n3", type: "component-instance", props: { componentId: B } },
+    ],
+    settings: {
+      seo: { image: { $bind: "cover", fallback: "/uploads/share.png" } },
+      styles: { base: { base: { background: { url: "/uploads/bg.jpg" } } } },
+    },
+  };
+
+  it("lists what core reads in a block document, then the shape's own, each once", () => {
+    expect(
+      listContentReferences(fields, { content }, { pluginShapes: placed })
+    ).toEqual([
+      { kind: "link", fieldPath: "content", collection: "media", id: A },
+      { kind: "address", fieldPath: "content", url: "/uploads/b.png" },
+      { kind: "link", fieldPath: "content", collection: "media", id: A },
+      { kind: "address", fieldPath: "content", url: "/uploads/fall.jpg" },
+      { kind: "link", fieldPath: "content", collection: "posts", id: C },
+      { kind: "address", fieldPath: "content", url: "/uploads/bg.jpg" },
+      { kind: "address", fieldPath: "content", url: "/uploads/share.png" },
+      { kind: "link", fieldPath: "content", collection: "components", id: B },
+    ]);
+  });
+
+  it("rewrites both: an image's address and media, a button's entry, the fallbacks and styles, and the component", () => {
+    const next = rewriteContentReferences(
+      fields,
+      { content },
+      mapOf(["media", "posts", "components"], {
+        "/uploads/b.png": "/files/b.png",
+        "/uploads/fall.jpg": "/files/fall.jpg",
+        "/uploads/share.png": "/files/share.png",
+        "/uploads/bg.jpg": "/files/bg.jpg",
+      }),
+      { pluginShapes: placed }
+    );
+    expect(next.content).toEqual({
+      formatVersion: 1,
+      assets: { mediaIds: [NEW_A] },
+      nodes: [
+        {
+          id: NODE_ID,
+          type: "image",
+          props: { src: "/files/b.png", image: NEW_A },
+          bindings: {
+            image: { $bind: "cover", fallback: "/files/fall.jpg" },
+          },
+        },
+        {
+          id: "n2",
+          type: "button",
+          props: { entryCollection: "posts", entryId: NEW_C },
+        },
+        {
+          id: "n3",
+          type: "component-instance",
+          props: { componentId: NEW_B },
+        },
+      ],
+      settings: {
+        seo: { image: { $bind: "cover", fallback: "/files/share.png" } },
+        styles: { base: { base: { background: { url: "/files/bg.jpg" } } } },
+      },
+    });
+  });
+
+  it("leaves a value that is no block document to the shape alone", () => {
+    // An address-looking string under `url` is the plugin's to call one.
+    const value = { nodes: [{ props: { url: "/uploads/x.png" } }] };
+    expect(
+      listContentReferences(
+        fields,
+        { content: value },
+        { pluginShapes: placed }
+      )
+    ).toEqual([]);
+  });
+});
+
+describe("a document's own field declared to hold ids", () => {
+  const formId: PreparedReferenceShape = {
+    visit: (value, at) =>
+      typeof value === "string"
+        ? (at({ collection: "forms", id: value }) ?? value)
+        : value,
+  };
+  // The same name inside a group is another field, and stays plain text.
+  const fields = [
+    f({ type: "text", name: "form" }),
+    f({
+      type: "group",
+      name: "meta",
+      fields: [f({ type: "text", name: "form" })],
+    }),
+  ];
+  const values = { form: A, meta: { form: A } };
+  const context = { fieldShapes: new Map([["form", formId]]) };
+
+  it("lists the id a top-level text field holds, and nothing in a nested one of the same name", () => {
+    expect(listContentReferences(fields, values, context)).toEqual([
+      { kind: "link", fieldPath: "form", collection: "forms", id: A },
+    ]);
+    // Without the declaration the text field holds nothing.
+    expect(listContentReferences(fields, values)).toEqual([]);
+  });
+
+  it("rewrites that id by the map", () => {
+    expect(
+      rewriteContentReferences(fields, values, mapOf(["forms"]), context)
+    ).toEqual({ form: NEW_A, meta: { form: A } });
+  });
+});
+
 describe("what is not a reference", () => {
   it("reads nothing in a plain field, however id-like its value", () => {
     const fields = [
@@ -933,5 +1090,115 @@ describe("review cases, round six", () => {
         },
       },
     });
+  });
+});
+
+describe("text laid on nothing", () => {
+  const link = (name: string, relationTo: string) =>
+    f({ type: "relationship", name, relationTo });
+  const box = (...fields: FieldConfig[]) =>
+    f({ type: "group", name: "box", fields });
+  const body = f({ type: "richText", name: "body" });
+  const lead = f({ type: "component", name: "lead", components: ["group-0"] });
+  // The map moves what a value becomes on again, so a second move would show.
+  const onward = new Map([
+    [A, NEW_A],
+    [NEW_A, NEW_C],
+  ]);
+  const moves = {
+    ids: new Map([
+      ["pages", onward],
+      ["people", new Map([[A, NEW_B]])],
+      ["teams", onward],
+      ["files", new Map([[B, NEW_B]])],
+    ]),
+    addresses: new Map([
+      ["/uploads/a.png", "/uploads/b.png"],
+      ["/uploads/b.png", "/uploads/c.png"],
+    ]),
+  };
+  /** As a value under a name no field has is read: each string moved, wherever it is. */
+  const unnamedKeys = (value: unknown): unknown =>
+    JSON.parse(JSON.stringify(value), (_key, each: unknown) =>
+      typeof each === "string"
+        ? (moves.addresses.get(each) ?? onward.get(each) ?? each)
+        : each
+    );
+  /** `kept` once moved, read by a field group for each of `groups`, in turn. */
+  const moved = (groups: FieldConfig[][], kept: Record<string, unknown>) => {
+    const fieldGroupSchemas: FieldGroupSchemas = new Map(
+      groups.map((fields, index) => [`group-${index}`, { fields }])
+    );
+    const next = rewriteContentReferences(
+      [lead],
+      { lead: { [C]: { [UNPLACED]: kept } } },
+      moves,
+      { translationOverlay: true, fieldGroupSchemas, unnamedKeys }
+    ) as { lead: Record<string, Record<string, unknown>> };
+    return next.lead[C][UNPLACED];
+  };
+
+  it.each<[string, FieldConfig[], string]>([
+    [
+      "stays where two targets move it differently",
+      [link("at", "pages"), link("at", "people")],
+      A,
+    ],
+    [
+      "moves where two targets move it alike",
+      [link("at", "pages"), link("at", "teams")],
+      NEW_A,
+    ],
+    [
+      "moves where one target alone moves it",
+      [link("at", "files"), link("at", "pages")],
+      NEW_A,
+    ],
+    [
+      "moves by the target alone where the other has a plain text there",
+      [link("at", "pages"), f({ type: "text", name: "at" })],
+      NEW_A,
+    ],
+    [
+      "stays where no target moves it",
+      [link("at", "files"), link("at", "files")],
+      A,
+    ],
+  ])("%s, whichever field group is read first", (_what, fields, at) => {
+    for (const order of [fields, [...fields].reverse()]) {
+      const groups = order.map(field => [field]);
+      expect(moved(groups, { at: A })).toEqual({ at });
+      // Beside it, in a list or in a container's JSON text, each part is judged by itself.
+      const inside = order.map(field => [box(field, link("own", "files"))]);
+      expect(moved(inside, { box: JSON.stringify({ at: A, own: B }) })).toEqual(
+        {
+          box: JSON.stringify({ at, own: NEW_B }),
+        }
+      );
+    }
+  });
+
+  it("moves an address once, its query kept, whatever a target beside it does", () => {
+    const text = (src: string) => ({ root: { children: [{ src }] } });
+    const groups = ["pages", "people"].map(to => [box(link("at", to), body)]);
+    for (const query of ["", "?v=1", "#page=2"]) {
+      expect(
+        moved(groups, { box: { at: A, body: text(`/uploads/a.png${query}`) } })
+      ).toEqual({ box: { at: A, body: text(`/uploads/b.png${query}`) } });
+    }
+  });
+
+  it("moves once under a name no field group has a field for", () => {
+    const groups = [[link("at", "pages")], [body]];
+    expect(moved(groups, { gone: "/uploads/a.png", at: A })).toEqual({
+      gone: "/uploads/b.png",
+      at: NEW_A,
+    });
+  });
+
+  it("is kept as it is stored where nothing in it moves", () => {
+    const kept = { box: '{ "at" :  "' + A + '" }' };
+    const groups = ["pages", "people"].map(to => [box(link("at", to))]);
+    expect(moved(groups, kept)).toEqual(kept);
   });
 });

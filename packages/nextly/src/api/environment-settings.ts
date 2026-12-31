@@ -53,7 +53,7 @@ import {
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { isProductionStart } from "../init/production-start";
-import { getHandlerConfig } from "../route-handler/handler-config";
+import { siteEnvironmentLabel } from "../route-handler/environment-label";
 
 import { PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
 import { readJsonBody } from "./read-json-body";
@@ -93,12 +93,6 @@ async function personWhoMayChange(
   return auth;
 }
 
-/** The site's own name for its environment, as System health reads it. */
-function environmentLabel(): string | null {
-  const label = getHandlerConfig()?.admin?.environment?.label;
-  return typeof label === "string" && label.trim() !== "" ? label : null;
-}
-
 /** One transaction on the site's adapter, run again where it loses a deadlock. */
 function siteTransaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
   return getService("adapter").transaction(tx => work(tx.getDrizzle()), {
@@ -134,7 +128,7 @@ export const getEnvironmentSettings = withErrorHandler(async (req: Request) => {
     held,
     sendsNow: sendsNowIn(state, mode),
     meta: getService("metaService"),
-    label: environmentLabel(),
+    label: siteEnvironmentLabel(),
     productionStart: isProductionStart(),
   });
   // What waits and what is held change with every send: never cached.

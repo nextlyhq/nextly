@@ -99,7 +99,7 @@ const WEBSITE_DEFAULTS = {
 /** A flow on a fake terminal, recording what each question started on. */
 function setup(
   steps: Parameters<typeof scripted>[2],
-  options: { columns?: number; questions?: FlowQuestion[] } = {}
+  options: { columns?: number | null; questions?: FlowQuestion[] } = {}
 ) {
   const term = terminal(options);
   const contexts: AskContext[] = [];
@@ -462,6 +462,38 @@ describe("after Back and Skip", () => {
     // The long one is cut, not dropped.
     expect(lines[3]).toMatch(/^◇ Features · Blog, .*…$/);
     expect(afterBack).not.toContain("Languages\n◆");
+  });
+
+  it("fits an answered line in the 80 columns clack draws to where the output reports no width", async () => {
+    let atDatabase = "";
+    let afterBack = "";
+    const { term, flow } = setup(
+      [
+        enter,
+        ["x".repeat(90), KEYS.enter], // Project name: my-site and 90 x's
+        () => {
+          atDatabase = term.screen();
+          return [KEYS.esc]; // Database → back to Project name
+        },
+        () => {
+          afterBack = term.screen();
+          return [KEYS.ctrlC];
+        },
+      ],
+      { columns: null }
+    );
+    await flow.run();
+    const answered = atDatabase
+      .split("\n")
+      .filter(line => line.startsWith("◇"));
+    expect(answered).toHaveLength(2);
+    expect(answered[1]).toMatch(/^◇ Project name · my-sitex+…$/);
+    for (const line of answered) expect(line.length).toBeLessThanOrEqual(79);
+    // Back erased the answered line whole: nothing of it is left above the
+    // question it reopened.
+    const reopened = afterBack.split("\n");
+    const start = reopened.findIndex(line => line.startsWith("◇ Start from"));
+    expect(reopened[start + 1]).not.toMatch(/^x+…?$/);
   });
 
   it("clears only what it drew when it starts part-way", async () => {

@@ -15,7 +15,11 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+  type LimitedUser,
+} from "./support/limited-user";
 import { fileAccount, test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
@@ -143,6 +147,7 @@ test.describe("the canvas's real data", () => {
       author = await signInAsLimitedUser(browser, admin, baseURL, [
         "read-pages",
         "update-pages",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-components",
       ]);
     });

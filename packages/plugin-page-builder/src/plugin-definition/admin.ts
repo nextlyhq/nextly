@@ -5,31 +5,32 @@
  * a Single's "Shown on (from the builder)" section, Delete component on the
  * component store, and the menu.
  */
-import type { PluginAdminContributions } from "@nextlyhq/plugin-sdk";
+import type {
+  PluginAdminContributions,
+  PluginRoutePermissionResolver,
+} from "@nextlyhq/plugin-sdk";
 
 import {
   BUILDER_VIEW_COMPONENT,
   BUILDER_VIEW_PATH,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
-  COPY_MARK_CELL_COMPONENT,
+  COMPONENT_USE_AS_TABS_COMPONENT,
+  COMPONENT_USED_ON_CELL_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   HOMEPAGE_BADGE_CELL_COMPONENT,
-  LINKED_MARK_CELL_COMPONENT,
+  NEW_COMPONENT_MENU_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   OPEN_IN_BUILDER,
-  REMOVE_LAYOUT_ACTION_COMPONENT,
   SET_HOMEPAGE_ROW_ACTION_COMPONENT,
-  SET_BUILDER_VIEW_COMPONENT,
-  SET_BUILDER_VIEW_PATH,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
+  SITE_DEFAULT_MARK_CELL_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
+  TEMPLATE_USED_ON_CELL_COMPONENT,
 } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
-import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { HOME_PAGE_HOLDS_PATH } from "../home-page/contract";
@@ -48,15 +49,25 @@ import {
   componentStoreOf,
   deleteComponentViews,
   hostStoreOf,
+  storeIsOwn,
 } from "./options";
 import type { Definition } from "./state";
 
 /**
- * The libraries' lists' column of family marks. The builder glossary's
- * `REUSE_FAMILY_WORDS.reuse`, kept here because this module is read on the
- * server, where the editor is not loaded; its test holds the two together.
+ * The Components and Collection templates lists' column saying how many pages
+ * use each component and how many entries each template draws. Kept here
+ * because this module is read on the server, where the admin's words are not
+ * loaded; the cells' own module names it too, and its test holds the two
+ * together.
  */
-export const REUSE_COLUMN_LABEL = "Reuse";
+export const USED_ON_COLUMN_LABEL = "Used on";
+
+/**
+ * The Components list's mark on the site's default header and footer, and
+ * its column's name: the builder glossary's `PAGE_PART_WORDS.siteDefault`,
+ * kept here for the same reason; its test holds the two together.
+ */
+export const SITE_DEFAULT_MARK_LABEL = "Site default";
 
 /** One contribution to an admin place, as the contributions list holds it. */
 type AdminContribution = NonNullable<
@@ -116,13 +127,15 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     // blocks field is used — including collections the Schema Builder adds
     // later — and opened by the field's card at that address.
     //
-    // It opens first wherever a collection's main field is a blocks field
-    // (Pages, and any collection laid out the same way, the Schema Builder's
+    // It opens first on every collection and Single with a blocks field,
+    // wherever the field sits among the fields (first, last or inside an
+    // unnamed group; Pages, Posts-like collections and the Schema Builder's
     // included): a click on such an entry lands in the builder, on that
     // field, and the form is "Open as form" in the builder's menu and "Edit
-    // details" in the row's. A collection that says `opensIn: "form"` keeps
-    // the form. Where an entry opens elsewhere, the admin offers this view as
-    // "Open in builder".
+    // details" in the row's. One with several blocks fields names the one it
+    // opens on (`admin.mainField`), which boot holds it to. A collection that
+    // says `opensIn: "form"` keeps the form. Where an entry opens elsewhere,
+    // the admin offers this view as "Open in builder".
     documentViews: [
       {
         path: BUILDER_VIEW_PATH,
@@ -130,19 +143,19 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         component: BUILDER_VIEW_COMPONENT,
         label: "Page Builder",
         opensFirst: "mainField",
+        // Someone who may read a page but not change it opens it here too,
+        // as everyone else does, in the editor marked "View only": the same
+        // screen with no tool that edits, rather than a different one.
+        opensForReaders: true,
         openLabel: OPEN_IN_BUILDER,
-        // "+ New" on such a list opens the New page dialog: a title, an
-        // address made from it, the header & footer, then straight into the
-        // builder on the saved draft. A collection whose field holds no pages
-        // (only components or patterns) is handed to its create form.
+        // "+ New" on such a list opens the New page dialog: only a title,
+        // then straight into the builder on the saved draft, with no form to
+        // fill or save first, on every collection whose entries open here. A
+        // collection whose field holds no pages (only components or patterns)
+        // is handed to its create form.
         createDialog: NEW_PAGE_DIALOG_COMPONENT,
       },
     ],
-    // "Remove Layout…" in a Layout's document bar, beside History: the one
-    // way an author deletes or unpublishes a Layout, since the form's own
-    // delete and unpublish are refused. The slot is offered to every entry
-    // form; the component draws only on a saved Layout's own.
-    entryFormToolbarSlot: REMOVE_LAYOUT_ACTION_COMPONENT,
     // The editor's Settings dialog, where other plugins may add a tab
     // beside the page's or the design's own settings, and a block drawn
     // where the builder shows the page's search result.
@@ -191,30 +204,71 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         label: SHOWN_ON_TITLE,
         component: SINGLE_SHOWN_ON_SECTION_COMPONENT,
       },
-      // Every row of the libraries' lists says its family, in a "Reuse"
-      // column: Linked on Components (the host's own store where it names
-      // one), Header & footer and Collection templates; Copy on Saved
-      // sections. Named by the slugs the plugin declares, which core
-      // serves under the host's renames; no sort is offered on it.
+      // How many pages use each component, and how many entries each
+      // collection template draws, in a "Used on" column, read as the list
+      // opens. Named by the slugs the plugin declares, which core serves
+      // under the host's renames; no sort is offered on it. Sections have
+      // none: a section is copied into a page, so no count says what
+      // editing it changes.
       {
-        id: "nextlyhq-plugin-page-builder.reuse-linked",
+        id: "nextlyhq-plugin-page-builder.component-used-on",
         kind: "column",
         place: "collection.list",
-        collections: [
-          hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG,
-          LAYOUTS_SLUG,
-          TEMPLATES_SLUG,
-        ],
-        label: REUSE_COLUMN_LABEL,
-        component: LINKED_MARK_CELL_COMPONENT,
+        collections: [hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG],
+        label: USED_ON_COLUMN_LABEL,
+        component: COMPONENT_USED_ON_CELL_COMPONENT,
       },
       {
-        id: "nextlyhq-plugin-page-builder.reuse-copy",
+        id: "nextlyhq-plugin-page-builder.template-used-on",
         kind: "column",
         place: "collection.list",
-        collections: [PATTERNS_SLUG],
-        label: REUSE_COLUMN_LABEL,
-        component: COPY_MARK_CELL_COMPONENT,
+        collections: [TEMPLATES_SLUG],
+        label: USED_ON_COLUMN_LABEL,
+        component: TEMPLATE_USED_ON_CELL_COMPONENT,
+      },
+      // The Components list holds the site's headers and footers too:
+      // tabs above it filter it by "Use as" (All, Headers, Footers, Other,
+      // each with its count), and the site's default header and footer are
+      // marked "Site default" beside their names, on the component store
+      // wherever it is, as Delete component is. The tabs only on the
+      // plugin's own collection, the one that declares "Use as": a host's
+      // own store has no such field to filter by.
+      ...(storeIsOwn(componentStoreOf(opts))
+        ? [
+            {
+              id: "nextlyhq-plugin-page-builder.component-use-as-tabs",
+              kind: "block" as const,
+              place: "collection.list" as const,
+              collections: [COMPONENTS_SLUG],
+              component: COMPONENT_USE_AS_TABS_COMPONENT,
+              // Under the list's own header, above the list.
+              after: "toolbar",
+            },
+            // "New ▾" in the list's New button's place: New component, New
+            // header and New footer, each opening the create form with its
+            // "Use as" set. Sent only to a reader who may create components.
+            {
+              id: "nextlyhq-plugin-page-builder.new-component-menu",
+              kind: "block" as const,
+              place: "collection.list.actions" as const,
+              collections: [COMPONENTS_SLUG],
+              component: NEW_COMPONENT_MENU_COMPONENT,
+              replaces: "create",
+              requiredPermission: ({
+                collection,
+              }: Parameters<PluginRoutePermissionResolver>[0]) =>
+                collection(COMPONENTS_SLUG, "create"),
+            },
+          ]
+        : []),
+      {
+        id: "nextlyhq-plugin-page-builder.site-default-mark",
+        kind: "column",
+        place: "collection.list",
+        collections: [hostStoreOf(componentStoreOf(opts)) ?? COMPONENTS_SLUG],
+        label: SITE_DEFAULT_MARK_LABEL,
+        component: SITE_DEFAULT_MARK_CELL_COMPONENT,
+        beside: "title",
       },
       // The homepage on the Pages list: its badge, and "Set as homepage…"
       // on every row. None on a site whose code serves `/`.
@@ -234,21 +288,6 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     // template, or an own design, does to the site before it happens.
     views: {
       ...deleteComponentViews(componentStoreOf(opts)),
-      // A header & footer set in the builder: its header and footer around
-      // a placeholder for the page, with its settings beside them, under the
-      // admin's own form, lock, recovery and leave guard for the set. Its
-      // list and its form offer it as "Open in builder"; the builder's Pages
-      // panel opens it from a set's row.
-      [LAYOUTS_SLUG]: {
-        documentViews: [
-          {
-            path: SET_BUILDER_VIEW_PATH,
-            component: SET_BUILDER_VIEW_COMPONENT,
-            label: "Page Builder",
-            openLabel: OPEN_IN_BUILDER,
-          },
-        ],
-      },
       [TEMPLATES_SLUG]: {
         documentActions: {
           delete: { component: TEMPLATE_DELETE_COMPONENT },

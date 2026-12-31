@@ -158,6 +158,24 @@ describe("the media picker's tiles, picking several", () => {
 });
 
 describe("the media picker's pictures", () => {
+  it("draws each tile from the admin's 320 px thumbnail, as the library's grid does", () => {
+    shown.items = [
+      {
+        ...media("m1", "coast.png"),
+        thumbnailUrl: "/uploads/thumb_coast.png",
+        thumbnail96Url: "/uploads/coast-96.webp",
+        thumbnail320Url: "/uploads/coast-320.webp",
+      },
+    ];
+    open("single");
+
+    expect(
+      within(screen.getByRole("dialog")).getByRole("img", {
+        name: "Described",
+      })
+    ).toHaveAttribute("src", "/admin/api/media/file/uploads/coast-320.webp");
+  });
+
   it("loads the first 12 at once and the rest of its page of 20 lazily", () => {
     // A site without image processing: no thumbnails, every picture the original.
     shown.items = Array.from({ length: 20 }, (_, i) =>

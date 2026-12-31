@@ -3,15 +3,47 @@ title: AI
 description: Add AI to a site with the @nextlyhq/plugin-ai package, choose the providers it may call, and decide who may use it.
 ---
 
-# AI
-
 > **Alpha (`0.x`) — `@experimental`.** `@nextlyhq/plugin-ai` is new, and its options and exports may change between alpha releases.
 
 A Nextly site has no AI until you add the `@nextlyhq/plugin-ai` package. The package holds the providers your site may call, which of their models serves each kind of work, and the permissions that decide who may use AI. Plugins that offer AI features, such as alt text or a summary, declare [AI tasks](/docs/plugins/ai-tasks) and leave the calling to this package, so your keys and your spending stay in one place.
 
-In this version, the package can't run an AI task yet: a task's run is refused, saying the task pipeline isn't in place, and no model is asked. The pipeline that gives a model the task's instructions and handles its result comes in a later version.
+Every task's run goes through one pipeline in the package, which sends the model the task's instructions and the site's content as data, never what the site holds back: [How an AI run works](/docs/ai/runs). A run hands its answer back to the caller, [saves it as a draft](/docs/plugins/ai-tasks#keep-a-result-as-a-draft), or keeps it as [a suggestion](/docs/ai/suggestions) for a person to decide on.
+
+AI needs your own key from a provider and nothing from Nextly: no account, no license, and nothing sent to Nextly. See [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly).
+
+## This guide
+
+1. [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly): what you need, and where your content goes.
+2. This page: adding the package, the providers, roles, keys, and who may use AI.
+3. Setting AI up, [from the command line](/docs/ai/setup) with `nextly ai setup`, or [in the admin](/docs/ai/settings#set-ai-up-in-the-admin).
+4. [Providers and what they do with your data](/docs/ai/providers): each provider's terms, as read on 23 December 2026.
+5. [Test my key](/docs/ai/test): checking every key and every role's model.
+6. [How an AI run works](/docs/ai/runs): what a model is sent, the never-send list, time limits and errors.
+7. [Brand voice, protected terms and instructions](/docs/ai/instructions): what every run is told about your site.
+8. [Reused AI answers](/docs/ai/cache).
+9. [AI usage, budgets and prices](/docs/ai/usage): the usage ledger and monthly budgets.
+
+For plugin authors, [AI tasks](/docs/plugins/ai-tasks) shows how to write an AI feature of your own.
 
 ## Add the package
+
+The quickest way is `nextly plugins add`, which installs the package, adds it to your Nextly config, creates its tables and checks that the site still starts:
+
+```bash
+nextly plugins add @nextlyhq/plugin-ai
+```
+
+It writes `ai()` into `plugins`, with no provider yet, so the package is added but not set up. Then name your providers in `ai(...)` as the next section shows, and set each one's key.
+
+To name one provider as you add it, give its kind as the install option:
+
+```bash
+nextly plugins add @nextlyhq/plugin-ai --option provider=openai
+```
+
+That writes `ai({ provider: "openai" })`, a short way to write `ai({ providers: [{ kind: "openai" }] })`. The option takes the kinds named by their kind alone: `openai`, `anthropic`, `google`, `mistral` and `gateway`. Azure, Bedrock and an OpenAI-compatible service also need an address or a name, so list them in `providers`. Give `provider` or `providers`, not both. [`nextly ai setup`](/docs/ai/setup) does the add, the key and a test in one command.
+
+To add it by hand instead:
 
 ```bash
 pnpm add @nextlyhq/plugin-ai
@@ -36,14 +68,25 @@ export default defineConfig({
       ],
       roles: {
         fast: { provider: "ollama", model: "llama3.2" },
-        writer: { provider: "openai", model: "gpt-5" },
+        writer: { provider: "openai", model: "gpt-6.2-sol" },
       },
     }),
   ],
 });
 ```
 
-Run `nextly migrate` to create the package's tables. Only one package may provide AI to a site: a second one stops the start, naming both.
+Run `nextly migrate:create --name ai_instructions`, then `nextly migrate`. The first writes your app's migration for the table of the collection your [instructions for AI](/docs/ai/instructions) are kept in; the second applies it along with the package's own tables. Run on its own, `nextly migrate` stops while that table has no migration, and changes nothing. Only one package may provide AI to a site: a second one stops the start, naming both.
+
+### Added but not set up
+
+`ai()` with no `providers` is the package added but not set up. The site starts as usual, and AI stays off until you name a provider:
+
+- No role can have a model, since a role names a configured provider. Every AI run and embedding is refused with a message saying no model is set for its role, before anything is sent anywhere.
+- The AI settings say a provider is needed, list no providers, and refuse a role's model.
+- The package declares no outbound host, so it can't call out at all.
+- Each start logs a warning saying the package isn't set up and what to add.
+
+Its tables and permissions are there all the same, so naming a provider later is the only change. An empty list, `providers: []`, is refused as a mistake: leave `providers` out until you have one.
 
 ## Providers
 
@@ -60,30 +103,110 @@ Run `nextly migrate` to create the package's tables. Only one package may provid
 
 A provider's `id` defaults to its `kind`. Two providers of the same kind need different ids, so give at least one of them its own `id`.
 
+What each provider does with what you send it, such as whether it trains on it and how long it keeps it, is up to its own terms: [Providers and what they do with your data](/docs/ai/providers).
+
 Your site's requests go only to the providers you list. The package declares their hosts as its outbound hosts, and every request goes through Nextly's [plugin transport](/docs/plugins/security#outbound-requests), which reaches no other host, follows a redirect only to one of them, and refuses an address inside your network. A request it refuses fails with an error naming the provider and its address. Give each address by its host name, not an IP address, with no user name, password or query in it.
 
-A `baseURL` you give a cloud provider (every kind but `openai-compatible`) must be `https`, since the provider's key goes with every request. A model you run on the same machine, such as Ollama or LM Studio, works while the site runs in development, at `http://localhost:<port>/v1`. Bedrock regions outside AWS's standard partition, such as `cn-north-1`, aren't supported.
+A `baseURL` you give a cloud provider (every kind but `openai-compatible`) must be `https`, since the provider's key goes with every request. A model you run yourself, such as Ollama or LM Studio, works while the site runs in development, at `http://localhost:<port>/v1`. In production it's an address inside your network, so the transport refuses it until you name that host and port for `@nextlyhq/plugin-ai` under [`security.pluginPrivateHosts`](/docs/plugins/security#private-hosts-the-site-names) in your config. Bedrock regions outside AWS's standard partition, such as `cn-north-1`, aren't supported.
 
 ## Roles
 
-A role is a kind of work: `fast`, `writer`, `vision`, `embedding` and `image`. Each role you set names one configured provider and the model to use there. An AI task asks for a role, not a model, so you can change models without changing any plugin. A role you leave out isn't configured, and a task that asks for it is refused with a message saying no model is set for that role.
+A role is a kind of work: `fast`, `writer`, `vision`, `embedding` and `image`. An AI task asks for a role, never a model, so you can change models without changing any plugin. Each role names one configured provider and the model to use there, set in one of two places:
+
+- **In the config**, under `roles`. A role set here wins, and the AI settings show it as "set in config" and don't let it be changed there.
+- **In the AI settings**, by someone with "Manage AI settings", for any role the config leaves out.
+
+A role set in neither place isn't configured, and a task that asks for it is refused with a message saying no model is set for that role.
+
+Each role needs a model that can do its work:
+
+| Role        | Its model must                    |
+| ----------- | --------------------------------- |
+| `fast`      | answer in text                    |
+| `writer`    | answer in text                    |
+| `vision`    | answer in text and take images in |
+| `embedding` | turn text into vectors            |
+| `image`     | make images                       |
+
+The package ships a dated list of each provider's models, read from the provider's own documentation, and proposes a model for each role when a provider is set up. You can change any proposal before saving. A model the list knows can't do a role's work (an image-making model for `vision`, a chat model for `embedding`) is refused with the reason, in the config at start and in the AI settings when saved. A model the list doesn't know is allowed and shown as untested until [Test my key](/docs/ai/test) passes it.
+
+| `kind`              | Proposed (list read 14 December 2026)                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `openai`            | fast `gpt-6-luna`, writer `gpt-6.2-sol`, vision `gpt-6.1-terra`, embedding `text-embedding-3-small`, image `gpt-image-2.6-flare`                                                     |
+| `anthropic`         | fast `claude-haiku-5-5`, writer `claude-sonnet-5-5`, vision `claude-haiku-5-5` (Anthropic has no embedding or image model)                                                           |
+| `google`            | fast `gemini-3.5-flash-lite`, writer `gemini-3.8-flash`, vision `gemini-3.5-flash-lite`, embedding `gemini-embedding-2`, image `gemini-3.1-flash-image`                              |
+| `mistral`           | fast `mistral-small-latest`, writer `mistral-large-latest`, vision `mistral-small-latest`, embedding `mistral-embed`                                                                 |
+| `bedrock`           | fast and vision `global.anthropic.claude-haiku-5-5`, writer `global.anthropic.claude-sonnet-5-5`, embedding `amazon.titan-embed-text-v2:0`                                           |
+| `gateway`           | fast `openai/gpt-6-luna`, writer `anthropic/claude-sonnet-5.5`, vision `google/gemini-3.5-flash-lite`, embedding `openai/text-embedding-3-small`, image `openai/gpt-image-2.6-flare` |
+| `azure`             | nothing: you call your own deployments by name                                                                                                                                       |
+| `openai-compatible` | nothing: the service runs whatever models it has                                                                                                                                     |
+
+### A fallback for a role
+
+A role may name a second provider's model to use when its first provider fails or can't be reached:
+
+```ts
+roles: {
+  writer: {
+    provider: "openai",
+    model: "gpt-6.2-sol",
+    fallback: { provider: "anthropic", model: "claude-sonnet-5-5" },
+  },
+},
+```
+
+There is no fallback unless you set one, because the content then goes to a second provider. The fallback is used only when the first provider can't be reached or fails in a way worth trying again elsewhere (a timeout, a conflict, too many requests or a server error: status 408, 409, 429 or 5xx). It is never used when the provider refuses the key (401 or 403: the key needs replacing, and the error says so), refuses the request (any other 4xx), or when a key is missing or can't be read. It must be on another provider. The run records the model that answered, and the log says the fallback was asked.
 
 ## Keys
 
-Each provider reads its key from its usual environment variable:
+A provider's key comes from the server first: its usual environment variable, or the one you name with `apiKeyEnv`.
 
-| `kind`              | Variable                                       |
-| ------------------- | ---------------------------------------------- |
-| `openai`            | `OPENAI_API_KEY`                               |
-| `anthropic`         | `ANTHROPIC_API_KEY`                            |
-| `google`            | `GOOGLE_GENERATIVE_AI_API_KEY`                 |
-| `mistral`           | `MISTRAL_API_KEY`                              |
-| `azure`             | `AZURE_API_KEY`                                |
-| `gateway`           | `AI_GATEWAY_API_KEY`                           |
+| `kind`              | Variable                                                                                                                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`            | `OPENAI_API_KEY`                                                                                                                                                                    |
+| `anthropic`         | `ANTHROPIC_API_KEY`                                                                                                                                                                 |
+| `google`            | `GOOGLE_GENERATIVE_AI_API_KEY`                                                                                                                                                      |
+| `mistral`           | `MISTRAL_API_KEY`                                                                                                                                                                   |
+| `azure`             | `AZURE_API_KEY`                                                                                                                                                                     |
+| `gateway`           | `AI_GATEWAY_API_KEY`                                                                                                                                                                |
 | `bedrock`           | `AWS_BEARER_TOKEN_BEDROCK`, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary ones); `AWS_REGION` when you give a `baseURL` and no `region` |
-| `openai-compatible` | none, unless you name one with `apiKeyEnv`     |
+| `openai-compatible` | none, unless you name one with `apiKeyEnv`                                                                                                                                          |
 
-To read a key from another variable, name it with `apiKeyEnv`, for example `{ kind: "openai", apiKeyEnv: "OPENAI_KEY_FOR_SITE_A" }`. It can't be one of the site's own secrets (`NEXTLY_SECRET`, `NEXTLY_SECRET_PREVIOUS`, `DATABASE_URL`). If a provider's variable, usual or named, isn't set or is empty, the run is refused before any request: the provider never looks for a key anywhere else. Never write a key in the config.
+`apiKeyEnv` can't name one of the site's own secrets (`NEXTLY_SECRET`, `NEXTLY_SECRET_PREVIOUS`, or the database's address in `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `POSTGRES_URL` or `POSTGRES_URL_NON_POOLING`). Never write a key in the config.
+
+When you add a provider, the AI settings ask **Where is the key?**
+
+- **On the server (recommended)**: the provider's variable, set where the site runs.
+- **Saved here, encrypted**: the key is stored in the site's database, encrypted under the site's secret, `NEXTLY_SECRET`. Saving is refused, naming `NEXTLY_SECRET`, when the site has none. For Bedrock, a saved key is a Bedrock API key.
+
+When a provider has both, the server's key is used, and the AI settings say so. A saved key is bound to its provider: the provider's id, its kind and the address it is called at. It opens for no other provider, so if `NEXTLY_SECRET` changes, or the config points the provider at another kind or address, a saved key can no longer be read: the AI settings say so and ask for the key again, and runs on that provider are refused until it is entered. A key saved here belongs to this site alone: no export, backup or copy to another site carries it, so a restored or copied site asks for its keys again.
+
+To keep every key on the server, turn saving off in the config:
+
+```ts
+ai({ providers: [{ kind: "openai" }], storedKeys: false });
+```
+
+The AI settings then offer only "On the server", and a key sent to be saved, from the AI settings or the API, is refused, saying the configuration turned saving off. A command-line way to save a key, when it comes, goes through the same service and is refused the same way. A key saved before is no longer used, and isn't opened.
+
+A key is never shown again once saved, nor returned by any route, page, command or error: only where it comes from ("from environment", or "stored") and its last four characters. It is never written to a log or the activity log, and never handed to an AI task or another plugin. Adding, replacing or removing a saved key is recorded in the activity log with who did it and when, without the key.
+
+### The AI settings routes
+
+Each route asks for "Manage AI settings", and answers under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project:
+
+| Route                    | Does                                                                                                                                                                                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /settings`          | each provider's key (where it comes from, its last four characters), the proposed models, each role's model, keys left by providers the config no longer lists, and `providerNeeded`: what to add while no provider is named, otherwise `null` |
+| `PUT /keys/:provider`    | saves a key, sent as `{ "key": "..." }`; answers the provider's key as `GET /settings` shows it                                                                                                                                                |
+| `DELETE /keys/:provider` | removes the saved key, also one left by a provider the config no longer lists                                                                                                                                                                  |
+| `PUT /roles/:role`       | sets a role's model, sent as `{ "provider": "...", "model": "...", "fallback"?: { ... } }`                                                                                                                                                     |
+| `DELETE /roles/:role`    | clears a role's model set in the AI settings                                                                                                                                                                                                   |
+| `GET /never-send`        | the [never-send list](/docs/ai/runs#what-is-never-sent): fields of your collections never sent to a model                                                                                                                                      |
+| `PUT /never-send`        | replaces the never-send list, sent as `{ "fields": [{ "collection": "...", "field": "..." }] }`                                                                                                                                                |
+| `POST /test`             | [Test my key](/docs/ai/test): checks each provider's key and each role's model, and answers `{ message, report }`                                                                                                                              |
+
+The usage ledger, monthly budgets and model prices have routes of their own, under the same prefix: [AI usage, budgets and prices](/docs/ai/usage).
 
 ## Who may use AI
 
@@ -101,7 +224,7 @@ If your site has a collection of its own with the slug `ai`, "Use AI" shares tha
 
 ## Turn AI off
 
-Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` still starts, and the package stays quiet: none of its start-up or request code runs, so it makes no request, and its settings and tables are kept for when you turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
+Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` still starts, and the package stays quiet: none of its start-up or request code runs, so it makes no request, and its settings and tables are kept for when you turn AI back on. The build script stays the same: `nextly migrate` and `nextly plugins install @nextlyhq/plugin-ai` run with AI off too, and keep those tables up to date. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
 
 ## Remove the package
 

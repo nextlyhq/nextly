@@ -16,6 +16,7 @@ import {
   type BlockDocument,
   type DefinitionsById,
   type LayoutRegion,
+  type StoredPageParts,
 } from "@nextlyhq/blocks-engine";
 import {
   cachedFind,
@@ -50,7 +51,7 @@ import { readerFor } from "./next-readers";
 import { effectiveLimits } from "./page-read-stages";
 
 /** An empty page, for a field that exists and holds no document yet. */
-function emptyDocument(): BlockDocument {
+export function emptyDocument(): BlockDocument {
   return { formatVersion: DOCUMENT_FORMAT_VERSION, kind: "page", nodes: [] };
 }
 
@@ -474,23 +475,30 @@ async function allowedIds(
 }
 
 /**
- * The route's Layout read: the rows for some ids, at the posture the route
- * reads what its page embeds, tagged per id and never with the collection.
+ * The route's reads for a page's header and footer: the rows for some ids of
+ * one collection, at the posture the route reads what its page embeds, tagged
+ * per id and never with the collection. Read once for the header & footer
+ * sets (`id` and `areas`, all a region needs) and once for the components a
+ * page or the site names for a part (`id` alone: whether it is there to draw
+ * at this posture).
  *
  * The component read's machinery, not a copy of it: the same batched, cached,
  * release-bounded read on a published route, and the same uncached per-id
- * draft read on a route that overlays drafts. Only `id` and `areas` are
- * selected, which is all a region needs.
+ * draft read on a route that overlays drafts.
  */
-function layoutRowReader(
+function regionRowReader(
   config: BlocksPageConfig,
-  provider: BlocksLayoutsProvider,
+  read: {
+    readonly collection: string;
+    readonly keyName: string;
+    readonly select: Record<string, boolean>;
+  },
   reader: NextlyContentReader,
   budget: QueryBudget,
   locale: string | undefined,
   drafts: () => Promise<EmbeddedDrafts>
 ): LayoutRowReader {
-  const collection = provider.collection ?? DEFAULT_LAYOUTS_COLLECTION;
+  const { collection, keyName, select } = read;
   const status = embeddedStatus(config);
   return async (ids, options) => {
     const wanted = usableIds(ids);
@@ -517,9 +525,9 @@ function layoutRowReader(
       // whose answer it gives.
       keyName:
         options?.maxLifetime === undefined
-          ? "nextly-layouts"
-          : `nextly-layouts:${String(options.maxLifetime)}`,
-      select: { id: true, areas: true },
+          ? keyName
+          : `${keyName}:${String(options.maxLifetime)}`,
+      select,
       // Depth zero: a region needs only the component ids `areas` stores, and
       // the components are read once more, at the route's posture, by the
       // component read. A populated read would load them, and whatever they
@@ -530,8 +538,8 @@ function layoutRowReader(
         : { maxLifetime: options.maxLifetime }),
     });
     if (embedded.kind !== "granted") return found.items;
-    // The Layout drafts the preview may show, in place of their published
-    // rows; every other row stays as published.
+    // The drafts the preview may show, in place of their published rows;
+    // every other row stays as published.
     const allowed = await allowedIds(
       wanted,
       collection,
@@ -550,7 +558,7 @@ function layoutRowReader(
     const byId = new Map(drafted.map(row => [row.id, row]));
     return [
       ...found.items.map(row => byId.get(row.id) ?? row),
-      // A Layout with a draft and no published row yet.
+      // A row with a draft and no published row yet.
       ...drafted.filter(
         row => !found.items.some(published => published.id === row.id)
       ),
@@ -775,6 +783,15 @@ async function readRowsChunk(
   );
 }
 
+/**
+ * A host's component source as the rows a part's availability read returns:
+ * one per id it supplies a definition for. Its own lifetime rules apply, so a
+ * bounded read's lifetime is not handed to it.
+ */
+function hostComponentRows(source: ComponentSource): LayoutRowReader {
+  return async ids => [...(await source(ids)).keys()].map(id => ({ id }));
+}
+
 /** The rows a batched read returned, keyed by id, with the block field taken. */
 function definitionsById(
   items: readonly Record<string, unknown>[],
@@ -808,6 +825,8 @@ export async function layoutRegions(args: {
   budget: QueryBudget;
   /** As for {@link componentSource}: the embedded drafts this render may draw. */
   drafts?: () => Promise<EmbeddedDrafts>;
+  /** The site frame's own choice of parts, in place of the entry's (`regionsFor`). */
+  parts?: StoredPageParts;
 }): Promise<{
   regions: readonly LayoutRegion[];
   regionDefinitions: DefinitionsById;
@@ -821,14 +840,42 @@ export async function layoutRegions(args: {
   const regions = await regionsFor({
     provider,
     entry,
-    readRows: layoutRowReader(
+    ...(args.parts === undefined ? {} : { parts: args.parts }),
+    readRows: regionRowReader(
       config,
-      provider,
+      {
+        collection: provider.collection ?? DEFAULT_LAYOUTS_COLLECTION,
+        keyName: "nextly-layouts",
+        select: { id: true, areas: true },
+      },
       readerFor(config),
       budget,
       locale,
       drafts
     ),
+    // The components a page or the site names for its header or footer, so
+    // one that is not there to draw at this posture falls back as the rule
+    // says. Asked of the same source the regions are drawn from: a host's own
+    // `resolveComponents`, which owns its posture and tags and is never
+    // bypassed for the collection, or else the collection, reading ids only.
+    readComponents:
+      config.resolveComponents === undefined
+        ? regionRowReader(
+            config,
+            {
+              collection:
+                config.componentCollection ?? COMPONENT_TAG_COLLECTION,
+              keyName: "nextly-part-components",
+              select: { id: true },
+            },
+            readerFor(config),
+            budget,
+            locale,
+            drafts
+          )
+        : hostComponentRows(
+            componentSource(config, readerFor(config), budget, locale, drafts)
+          ),
     budget,
     cacheScope: config.cacheScope,
   });

@@ -349,3 +349,32 @@ describe("forms writes, with a choice kept in place", () => {
     ]);
   });
 });
+
+describe("forms writes, with a hidden field filled from the page", () => {
+  const withPrefill = (prefill: unknown) => ({
+    fields: [{ type: "hidden", name: "campaign", label: "Campaign", prefill }],
+  });
+
+  it("stores a prefill the page can fill", () => {
+    const data = withPrefill({ source: "query", param: "utm_campaign" });
+    expect(() => run(data, "update")).not.toThrow();
+  });
+
+  it("refuses one it can't, naming the field", () => {
+    const error = rejectionFrom(
+      withPrefill({ source: "query", param: "a b" }),
+      "create"
+    );
+    expect(NextlyError.is(error)).toBe(true);
+    expect(
+      (error as { publicData?: { errors?: unknown[] } }).publicData?.errors
+    ).toEqual([
+      {
+        path: "fields.0.prefill.param",
+        code: "PREFILL_PARAM_INVALID",
+        message:
+          "An address parameter's name holds 1 to 100 letters, digits or _ - . [ ]",
+      },
+    ]);
+  });
+});

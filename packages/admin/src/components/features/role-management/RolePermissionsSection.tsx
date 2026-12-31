@@ -9,6 +9,7 @@ import {
 } from "@admin/components/ui/form";
 import type { RoleFormValuesType } from "@admin/hooks/useRoleForm";
 import type { LevelRow, PluginGroup } from "@admin/lib/permissions/level-rows";
+import { withTurnedOn } from "@admin/lib/permissions/turns-on-with";
 import { offeredSwitches } from "@admin/lib/roles/role-screen-mode";
 import type { Permission } from "@admin/types/ui/form";
 
@@ -34,6 +35,11 @@ interface RolePermissionsSectionProps {
   readOnly?: boolean;
   /** The Public role's rows: see `PermissionLevelRow`'s `visitors`. */
   visitors?: boolean;
+  /**
+   * Every permission, so a permission given turns on the ones that turn on
+   * with it (`withTurnedOn`).
+   */
+  allPermissions?: readonly Permission[];
 }
 
 /**
@@ -51,6 +57,7 @@ export function RolePermissionsSection({
   isLoading,
   readOnly = false,
   visitors = false,
+  allPermissions = [],
 }: RolePermissionsSectionProps): JSX.Element {
   return (
     <FormField
@@ -60,6 +67,9 @@ export function RolePermissionsSection({
         // The Public role's table offers what its rows offer: a visitor
         // never publishes.
         const offered = offeredSwitches(otherPermissions, visitors);
+        // One change, from a level or a switch, and what turns on with it.
+        const change = (next: string[]) =>
+          field.onChange(withTurnedOn(allPermissions, field.value || [], next));
         return (
           <FormItem>
             <FormControl>
@@ -69,7 +79,7 @@ export function RolePermissionsSection({
                   groups={pluginGroups}
                   pluginNames={pluginNames}
                   value={field.value || []}
-                  onChange={field.onChange}
+                  onChange={change}
                   lockedIds={lockedPermissionIds}
                   bases={bases}
                   disabled={isLoading}
@@ -97,7 +107,7 @@ export function RolePermissionsSection({
                   <PermissionMatrix
                     permissions={[...offered]}
                     value={field.value || []}
-                    onChange={field.onChange}
+                    onChange={change}
                     disabled={isLoading}
                     readOnly={readOnly}
                     lockedIds={lockedPermissionIds}

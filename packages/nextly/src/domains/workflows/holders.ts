@@ -28,6 +28,7 @@ import {
   RETIRED_MANAGE_PLAIN_ACTIONS,
   isRetiredManage,
 } from "../../auth/access/retired-manage-permissions";
+import type { PersonBehind } from "../../auth/authenticated-scope";
 import {
   comparesIdsWithoutCase,
   rowsByRequestedId,
@@ -159,12 +160,17 @@ export function holderKey(holder: ReviewAssignee): string {
  * at once: the roles holding it are walked once, and the people, their roles and the roles named
  * are each read a statement per 500, however many there are. A person who does not exist, or is
  * deactivated, holds nothing, and says which; a role that does not exist says so.
+ *
+ * `known` hands in the roles holding an action the caller has just walked
+ * ({@link rolesHolding} of the same action and resource), so they are not
+ * walked again: a notice's audience is found from those very roles.
  */
 export async function holderAnswers(
   adapter: DrizzleAdapter,
   holders: readonly ReviewAssignee[],
   action: string,
-  resource: string
+  resource: string,
+  known: ReadonlyMap<string, readonly string[]> = new Map()
 ): Promise<Map<string, HolderAnswer>> {
   const users = holders
     .filter(each => each.kind === "user")
@@ -178,7 +184,8 @@ export async function holderAnswers(
       adapter,
       users,
       action,
-      resource
+      resource,
+      known
     )) {
       answers.set(holderKey({ kind: "user", id }), answer);
     }
@@ -211,7 +218,8 @@ async function peopleAnswers(
   adapter: DrizzleAdapter,
   userIds: readonly string[],
   action: string,
-  resource: string
+  resource: string,
+  known: ReadonlyMap<string, readonly string[]>
 ): Promise<Map<string, HolderAnswer>> {
   const people = await readPersons(adapter, userIds);
   const assigned = await rolesInForceOf(
@@ -222,7 +230,10 @@ async function peopleAnswers(
     : [action];
   const holding = new Map<string, ReadonlySet<string>>();
   for (const each of asked) {
-    holding.set(each, new Set(await rolesHolding(adapter, each, resource)));
+    holding.set(
+      each,
+      new Set(known.get(each) ?? (await rolesHolding(adapter, each, resource)))
+    );
   }
   const answers = new Map<string, HolderAnswer>();
   for (const id of new Set(userIds)) {
@@ -324,13 +335,20 @@ export async function roleIdsOfSlugs(
  * hold now (inherited ones included). A key, full-access or scoped, as its roles alone, never as
  * its owner in person: work assigned to the owner by name is the owner's to see, as an approval is
  * a person's to give. Its roles are those its scope names, or, where it names none, its owner's,
- * as its permissions are judged. The waiting list and a list's "assigned to me" filter both ask it.
+ * as its permissions are judged. A key's scope that holds a person to less than they may do
+ * (`person`) stands for that person too: what is given to them by name is theirs. The waiting list
+ * and a list's "assigned to me" filter both ask it.
  */
 export async function holdersOf(
   adapter: DrizzleAdapter,
   caller:
     | { kind: "user"; userId: string }
-    | { kind: "key"; userId: string; scope: { roles?: readonly string[] } }
+    | {
+        kind: "key";
+        userId: string;
+        scope: { roles?: readonly string[] };
+        person?: PersonBehind;
+      }
 ): Promise<ReviewAssignee[]> {
   if (caller.kind === "key") {
     // A scope names its roles by slug; work is assigned to a role by id.
@@ -338,7 +356,10 @@ export async function holdersOf(
       caller.scope.roles !== undefined
         ? await roleIdsOfSlugs(adapter, caller.scope.roles)
         : [...(await resolveUserRoles(caller.userId)).roleIds];
-    return ids.map(id => ({ kind: "role" as const, id }));
+    const roles = ids.map(id => ({ kind: "role" as const, id }));
+    return caller.person === undefined
+      ? roles
+      : [{ kind: "user", id: caller.userId }, ...roles];
   }
   const { roleIds } = await resolveUserRoles(caller.userId);
   return [

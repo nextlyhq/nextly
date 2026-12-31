@@ -275,7 +275,7 @@ describe.each(getConfiguredTestDialects())(
           collection,
           data: { title: slug, slug, status: "published" },
         });
-        const id = (made as { item: { id: string } }).item.id;
+        const id = (made as unknown as { item: { id: string } }).item.id;
         await saveForm(harness, `to-${collection}`, {
           confirmationType: "relationship",
           redirectPage: { relationTo: collection, value: id },

@@ -455,6 +455,21 @@ describe("a text style the site's code makes fluid, across the site's range", ()
     expect(merged.classes?.[0]?.locked).toBe(true);
   });
 
+  it("stays on the code's range where the code locks it, a stored range ignored", () => {
+    const defaults = {
+      tokens: { tokens: [], fluidRange: DEFAULT_FLUID_RANGE },
+      classes: [codeLead()],
+      locked: ["fluidRange" as const],
+    };
+    // Read with the stored tier's own tokens, as a write's checks read it.
+    expect(configuredClassesAt(defaults, storedRange(NEW).tokens)).toBe(
+      defaults.classes
+    );
+    expect(resolveSiteStyle(defaults, storedRange(NEW)).classes?.[0]).toBe(
+      defaults.classes[0]
+    );
+  });
+
   it("is the code tier configuredClassesAt answers for the merged tokens", () => {
     const defaults = { classes: [codeLead()] };
     const merged = resolveSiteStyle(defaults, storedRange(NEW));

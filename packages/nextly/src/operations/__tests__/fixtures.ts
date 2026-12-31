@@ -27,6 +27,8 @@ export function readOperation(
       input: z.object({ limit: z.number().int().min(1).max(100).optional() }),
       output: z.object({ items: z.array(z.object({ id: z.string() })) }),
       level: "read",
+      // The posts it lists are what the site holds.
+      showsSiteData: true,
       effects: {
         destroys: false,
         idempotent: true,
@@ -123,7 +125,9 @@ export const contentUpdateLike = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  plan: () => Promise.resolve(UNCHANGED_PLAN),
+  // A draft write keeps the entry's earlier version, so it removes nothing
+  // for good, as the content update's plan will say.
+  plan: () => Promise.resolve({ ...UNCHANGED_PLAN, removesForGood: false }),
   run: () => Promise.resolve({ updated: 1 }),
 });
 
@@ -134,8 +138,8 @@ const SECURITY_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Shaped like the settings change: a `change`, raised to a `critical` that
- * "Always allow" never covers when the key guards sign-in or security.
+ * Shaped like the settings change: a `change`, raised to `critical` when the
+ * key guards sign-in or security.
  */
 export const settingsSetLike = defineOperation({
   id: "settings.set",
@@ -152,7 +156,6 @@ export const settingsSetLike = defineOperation({
     {
       when: "the key is a security or sign-in setting",
       level: "critical",
-      alwaysAllow: false,
       applies: ({ input }) => SECURITY_KEYS.has(input.key),
     },
   ],
@@ -180,8 +183,7 @@ export const settingsSetLike = defineOperation({
 });
 
 /**
- * Shaped like deleting the activity log: `critical` whatever its input, and
- * never covered by "Always allow".
+ * Shaped like deleting the activity log: `critical` whatever its input.
  */
 export const activityDeleteLike = defineOperation({
   id: "activity.delete",
@@ -193,7 +195,6 @@ export const activityDeleteLike = defineOperation({
   input: z.object({ before: z.string() }),
   output: z.object({ deleted: z.number() }),
   level: "critical",
-  alwaysAllow: false,
   effects: {
     destroys: true,
     idempotent: true,

@@ -312,7 +312,7 @@ function PluginSettingsLink({ plugin }: { plugin: PluginMetadata }) {
       href={buildRoute(ROUTES.PLUGIN_SETTINGS, {
         slug: pluginSlug(plugin.name),
       })}
-      className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+      className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary-hover"
     >
       <SettingsIcon className="h-3.5 w-3.5" />
       Open settings
@@ -565,7 +565,7 @@ function Contributions({ plugin }: { plugin: PluginMetadata }) {
       items: (plugin.pages ?? []).map(page => ({
         primary: page.path,
         secondary: page.requiredPermission
-          ? `requires ${page.requiredPermission}`
+          ? `requires ${[page.requiredPermission].flat().join(" or ")}`
           : undefined,
       })),
     },

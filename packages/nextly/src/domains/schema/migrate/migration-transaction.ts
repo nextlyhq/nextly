@@ -9,6 +9,7 @@ import type {
   SqlParam,
   StatementSession,
   SupportedDialect,
+  TransactionIsolationLevel,
 } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
@@ -26,6 +27,10 @@ import {
 } from "../busy-table/ended-waiting";
 import { boundSqliteWait } from "../busy-table/sqlite-wait";
 import { isPluginLedgerRow } from "../events/ledger-scope";
+import {
+  indexDropCheckpoint,
+  type IndexDropTarget,
+} from "../ownership/index-drop-targets";
 import { querySqlRows } from "../pipeline/classifier/count-helpers";
 import {
   assertSchemaLockHeld,
@@ -33,6 +38,7 @@ import {
 } from "../pipeline/schema-lock";
 
 import { commitsOnMysql } from "./mysql-implicit-commit";
+import { startMysqlTransaction } from "./mysql-transaction-start";
 import { requiredColumnCheckpoint } from "./required-column-guard";
 import {
   retirementCheckpoint,
@@ -393,6 +399,11 @@ export interface MigrationUnit {
    * own.
    */
   retirements?: RetirementContext;
+  /**
+   * The indexes the unit drops by a name the history does not record: each is looked up again just
+   * before its drop runs (`indexDropCheckpoint`), as it was before the run's first file.
+   */
+  indexDrops?: readonly IndexDropTarget[];
 }
 
 /**
@@ -619,18 +630,23 @@ async function commitBeforeLedgerOnlyTry(
  * statements, committed already, left it. Opened again here, the two would commit together at the
  * end, and a stop between them would lose the rollback row over a DOWN that ran. Returns whether
  * the session is left outside the unit's transaction: only after its last statement.
+ *
+ * Opened again at `level`, the level the adapter opened the unit's transaction at
+ * (`startMysqlTransaction`): a bare `START TRANSACTION` would run the statements after the commit
+ * at the session's own level.
  */
 async function reopenAfterMysqlImplicitCommit(
   tx: MigrationTransaction,
   dialect: SupportedDialect,
   bound: StatementTryBound | undefined,
-  at: { statement: string; index: number; total: number }
+  at: { statement: string; index: number; total: number },
+  level: TransactionIsolationLevel | undefined
 ): Promise<boolean> {
   if (dialect !== "mysql" || !commitsOnMysql(at.statement)) return false;
   bound?.onStatement?.(at.index + 1);
   await bound?.beforeStatement?.();
   if (at.index === at.total - 1) return true;
-  await tx.execute("START TRANSACTION");
+  await startMysqlTransaction(level, statement => tx.execute(statement));
   // The commit let go of every row lock the transaction held, so what must be locked before the
   // statements still to run is locked again here, first in the new transaction.
   await bound?.reopened?.(tx.db);
@@ -872,6 +888,9 @@ async function runUnitStatements(
   const held = heldTry(boundGiven);
   const { bound } = held;
   const dialect = adapter.getCapabilities().dialect;
+  // The level the adapter opens the unit's transaction at, for a MySQL transaction this unit
+  // opens again by a statement of its own (`startMysqlTransaction`).
+  const level = adapter.getCapabilities().transactionIsolation?.level;
   // A column made required after an earlier statement of the unit filled its rows is counted at
   // its statement, after the fill, through the handle the statements run on; undefined when the
   // unit has no such column, so this costs nothing.
@@ -879,6 +898,8 @@ async function runUnitStatements(
   // way (`uniqueIndexCheckpoint`).
   const required = requiredColumnCheckpoint(statements, dialect, unit);
   const unique = uniqueIndexCheckpoint(statements, dialect, unit);
+  // A drop by name is looked up once more just before it, where the name can mean another index.
+  const named = indexDropCheckpoint(statements, dialect, unit);
   // The documents of each entity the unit retires are named just before the statement that drops
   // its table, after whatever the unit's own statements wrote there (`retirementCheckpoint`).
   const retirement = retirementCheckpoint(
@@ -887,14 +908,19 @@ async function runUnitStatements(
     unit,
     unit.transaction,
     // Made here, before the unit's transaction opens (`tableHold`).
-    tableHold(adapter, dialect)
+    tableHold(adapter, dialect),
+    level
   );
   const checkpoint =
-    required === undefined && unique === undefined && !retirement.retires
+    required === undefined &&
+    unique === undefined &&
+    named === undefined &&
+    !retirement.retires
       ? undefined
       : async (db: unknown, index: number) => {
           await required?.(db, index);
           await unique?.(db, index);
+          await named?.(db, index);
           await retirement.before(db, index);
         };
   // Each statement is marked with the lock's claim on the servers, where a run taking over a
@@ -977,11 +1003,13 @@ async function runUnitStatements(
             () =>
               executeTolerated(tx, sent(statement), statement, dialect, bound)
           );
-          outside = await reopenAfterMysqlImplicitCommit(tx, dialect, bound, {
-            statement,
-            index,
-            total: statements.length,
-          });
+          outside = await reopenAfterMysqlImplicitCommit(
+            tx,
+            dialect,
+            bound,
+            { statement, index, total: statements.length },
+            level
+          );
           await retirement.after(tx.db, index);
           await reachStopPoint(`${unit.source}: after statement ${index + 1}`);
         }

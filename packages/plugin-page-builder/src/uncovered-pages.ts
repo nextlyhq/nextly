@@ -8,9 +8,9 @@
  * an unused variable from a used one and refused every one. The index answers
  * exactly for every page it does cover. For the pages it does not, this reads
  * their stored documents and looks for the variable's reference as written
- * (`tokenRefText`), and for a `var()` of the custom property it is written
- * under in any string the page holds (`propertyKeysAnywhere`): no walk of the
- * blocks, so neither the walk bound that made a page undetermined nor a field
+ * (`tokenRefText`, and `siteColourReference` for a colour on words), and for a
+ * `var()` of the custom property it is written under in any string the page
+ * holds (`propertyKeysAnywhere`): no walk of the blocks, so neither the walk bound that made a page undetermined nor a field
  * the walk cannot address hides one.
  *
  * Which pages those are is the index's own record, never a scan of the site:
@@ -23,7 +23,7 @@
  *
  * @module uncovered-pages
  */
-import { tokenRefText } from "@nextlyhq/blocks-engine";
+import { siteColourReference, tokenRefText } from "@nextlyhq/blocks-engine";
 
 import {
   isIdentityKey,
@@ -70,7 +70,8 @@ export type UncoveredOutcome =
 /**
  * Whether any of the variables `asked` is used on a page the index does not
  * cover, reading each such page until `deadline`: by a `$token` naming its
- * identity, or a `var()` of the property it is written under.
+ * identity, a colour on words naming it, or a `var()` of the property it is
+ * written under.
  *
  * Every read is held to the time left, not only checked between pages: a read
  * that stalls (a slow hook on a page, a listing that does not return) would
@@ -88,7 +89,7 @@ export async function variablesOnUncoveredPages(args: {
   const left = () => args.deadline - now();
   const needles = args.asked.keys
     .filter(isIdentityKey)
-    .map(identity => [identity, tokenRefText(identity)] as const);
+    .map(identity => [identity, spellingsOf(identity)] as const);
   const uses = new Map<string, UncoveredPage[]>();
   const listing = args.pages.list()[Symbol.asyncIterator]();
   try {
@@ -113,21 +114,34 @@ export async function variablesOnUncoveredPages(args: {
 }
 
 /**
- * The variables asked about that a page's stored forms use: a `$token`
- * naming one, found in the forms' text as the reference is spelled (each
- * identity's `needle`), or a `var()` of its property in any string.
+ * How a stored page spells a use of the variable `identity`: the `$token` of a
+ * block's style, and the reference a colour on words holds in their own style,
+ * for an identity a colour can have. Neither holds a character that JSON
+ * escapes, so each is in the page's text as it is here.
+ */
+function spellingsOf(identity: string): readonly string[] {
+  const onWords = siteColourReference(identity);
+  const token = tokenRefText(identity);
+  return onWords === undefined ? [token] : [token, onWords];
+}
+
+/**
+ * The variables asked about that a page's stored forms use: one named in the
+ * forms' text as a reference is spelled (each identity's {@link spellingsOf}),
+ * or a `var()` of its property in any string.
  */
 function variablesIn(
   forms: readonly unknown[],
-  needles: readonly (readonly [string, string])[],
+  needles: readonly (readonly [string, readonly string[]])[],
   asked: VariablesAsked
 ): Set<string> {
   // The stored forms as the database holds them, serialized as the
   // reference's spelling is derived: JSON.stringify, no whitespace.
   const text = JSON.stringify(forms);
   const found = propertyKeysAnywhere(forms);
-  for (const [identity, needle] of needles) {
-    if (text.includes(needle)) found.add(identity);
+  for (const [identity, spellings] of needles) {
+    if (spellings.some(spelling => text.includes(spelling)))
+      found.add(identity);
   }
   return asked.identitiesIn(found);
 }

@@ -511,6 +511,16 @@ describe.each(getConfiguredTestDialects())(
                   overrideAccess: true,
                 }),
             ],
+            [
+              "an update by query",
+              where =>
+                nextly.update({
+                  collection: "posts",
+                  where,
+                  data: { title: "changed", _overwrite: true },
+                  overrideAccess: true,
+                }),
+            ],
           ];
         for (const key of ["seo.searchVector", "seo.search_vector"]) {
           const wheres: WhereFilter[] = [

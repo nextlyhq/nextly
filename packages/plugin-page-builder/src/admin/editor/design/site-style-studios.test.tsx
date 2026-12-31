@@ -17,9 +17,17 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const can = vi.hoisted(() => ({ update: true }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) =>
-    permission === "update-site-style" ? can.update : false,
+    permission === "update-site-style" ||
+    permission === "edit-page-builder-design-system"
+      ? can.update
+      : false,
 }));
 
 vi.mock("../../site-style-client", async () => ({
@@ -114,7 +122,7 @@ function Studio({
       frame={tabs => (
         <TokensStudio
           merged={tokens}
-          supplied={undefined}
+          code={undefined}
           pending={false}
           {...(mode === undefined ? {} : { mode })}
         >
@@ -170,6 +178,28 @@ describe("the Variables studio", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add color" })).toBeNull();
   });
+
+  it.each([
+    ["colours", ["Add color", "New group"]],
+    ["type", ["Add type size", "Add font", "Add font weight"]],
+    ["spacing", ["Add spacing", "Add radius", "Add shadow"]],
+  ])(
+    "offers the adds of the %s tab only to a role that may update the site style",
+    async (tab, adds) => {
+      for (const update of [true, false]) {
+        can.update = update;
+        renderStudio(tab);
+        await openFoldedGroups();
+        for (const name of adds) {
+          expect(
+            screen.queryAllByRole("button", { name }),
+            `${name}, ${update ? "may" : "may not"}`
+          ).toHaveLength(update ? 1 : 0);
+        }
+        cleanup();
+      }
+    }
+  );
 
   it("can be changed by a role that may", async () => {
     can.update = true;
@@ -427,7 +457,7 @@ describe("the Fonts tab", () => {
         "You can view the site\u2019s fonts but not change them."
       )
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Add a font" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add font" })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Add from Google Fonts" })
     ).toBeNull();
@@ -436,7 +466,7 @@ describe("the Fonts tab", () => {
   it("offers both ways to add a font to a role that may", () => {
     can.update = true;
     renderFonts();
-    expect(screen.getByRole("button", { name: "Add a font" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add font" })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Add from Google Fonts" })
     ).toBeTruthy();

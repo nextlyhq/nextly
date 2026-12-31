@@ -6,13 +6,13 @@ import {
 
 import { HOUR, MINUTE, type FlowDeps } from "./deps";
 import { PURPOSES } from "./purposes";
-import { secretFields } from "./secret-fields";
+import { secretFields, type MintedSecret } from "./secret-fields";
 
-/** A verification email's secrets, each with the ref its queued email is sent by. */
+/** A verification email's secrets, as core minted each. */
 export interface MintedVerification {
-  link: { token: string; ref: string };
-  code: { code: string; ref: string };
-  notMe: { token: string; ref: string };
+  link: MintedSecret;
+  code: MintedSecret;
+  notMe: MintedSecret;
 }
 
 /** A verification email's secrets: its link, its code (voiding any earlier code) and its "this wasn't me" link. */

@@ -22,6 +22,10 @@ let answer: () => Promise<PagesSearchResponse> = async () => ({
 });
 const navigateTo = vi.fn();
 const revealNode = vi.fn();
+/** The page's Details, where a case shows it. */
+const details: { current: { shown: boolean; show: () => void } | null } = {
+  current: null,
+};
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   readPluginRoute: (read: { path: string; signal?: AbortSignal }) => {
@@ -34,6 +38,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     slug: "pages",
     documentId: "about",
   }),
+  useDocumentDetails: () => details.current,
 }));
 
 vi.mock("@nextlyhq/builder", () => ({
@@ -82,6 +87,7 @@ beforeEach(() => {
   reads.length = 0;
   navigateTo.mockClear();
   revealNode.mockClear();
+  details.current = null;
   answer = async () => ({
     items: [
       {
@@ -217,6 +223,22 @@ describe("the editor's page search", () => {
     mount(canvas);
     (palette.revealBlock as (id: string) => void)("welcome");
     expect(revealNode).toHaveBeenCalledWith(canvas, "welcome");
+  });
+
+  it("shows the canvas for a found block while the page's Details shows, the block already selected or not", () => {
+    const show = vi.fn();
+    details.current = { shown: true, show };
+    mount(document.createElement("div"));
+    (palette.revealBlock as (id: string) => void)("welcome");
+    expect(show).toHaveBeenCalledWith(false);
+  });
+
+  it("leaves the view alone for a found block while the canvas shows", () => {
+    const show = vi.fn();
+    details.current = { shown: false, show };
+    mount(document.createElement("div"));
+    (palette.revealBlock as (id: string) => void)("welcome");
+    expect(show).not.toHaveBeenCalled();
   });
 });
 

@@ -4,7 +4,7 @@
  * One opening of the in-place picker: a non-modal dialog named "Add a
  * block", described by the line that says where a block goes, holding a
  * search, the six blocks the author adds most and "Browse all blocks and
- * saved sections →".
+ * sections →".
  *
  * **What it offers and where each goes is the Add panel's answer.** The
  * catalogue, the placement rule, the locks and the search's words all come

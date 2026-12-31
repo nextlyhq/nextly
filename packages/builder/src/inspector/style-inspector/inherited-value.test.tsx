@@ -169,8 +169,7 @@ function fieldElement(label: string, nth: number): HTMLElement {
   const [section, own] = label.includes(" › ")
     ? (label.split(" › ") as [string, string])
     : [undefined, label];
-  const within =
-    section === undefined ? "" : `[data-section="${section}"] `;
+  const within = section === undefined ? "" : `[data-section="${section}"] `;
   const fields = [
     ...document.querySelectorAll<HTMLElement>(`${within}.nx-inspector__field`),
   ].filter(
@@ -180,6 +179,27 @@ function fieldElement(label: string, nth: number): HTMLElement {
   const shown = fields[nth];
   if (shown === undefined) throw new Error(`no field ${label} #${nth}`);
   return shown;
+}
+
+/**
+ * What a spacing row shows, by its property and its name ("Padding",
+ * "Top"): a side's own row once split, where the name is a side's.
+ */
+function spacingRow(property: string, name: string): string {
+  const group = screen.getByRole("group", { name: property });
+  const find = () =>
+    [...group.querySelectorAll(".nx-spacing-row__label")].find(
+      label => label.textContent === name
+    );
+  if (find() === undefined) {
+    const split = group.querySelector<HTMLElement>(".nx-spacing-group__link");
+    if (split?.textContent === "Set each side") fireEvent.click(split);
+  }
+  const value = find()?.parentElement?.querySelector(".nx-spacing-row__value");
+  if (value === null || value === undefined) {
+    throw new Error(`no ${name} row in ${property}`);
+  }
+  return value.textContent ?? "";
 }
 
 /** An attribute's value, or `null` where the element or the value is absent. */
@@ -264,13 +284,13 @@ describe("a placed Button's empty fields in a state", () => {
       expect(background.painted).toBe("#2563eb");
       expect(background.swatchInherited).toBe(true);
       // The tier alone: the field names the variable already.
-      expect(background.tag).toBe("Block defaults");
+      expect(background.tag).toBe("from site");
       expect(background.whole).toBe(
         "Comes from this block's defaults in its base state, as the Primary variable"
       );
       const text = field("Color");
       expect(text.placeholder).toBe("Background");
-      expect(text.tag).toBe("Block defaults");
+      expect(text.tag).toBe("from site");
     });
 
     it(`says Normal in ${state} for a value the block sets in Normal`, () => {
@@ -282,14 +302,14 @@ describe("a placed Button's empty fields in a state", () => {
       const background = field("background › Color");
       expect(background.placeholder).toBe("#ff0000");
       expect(background.painted).toBe("#ff0000");
-      expect(background.tag).toBe("Normal");
+      expect(background.tag).toBe("from Normal");
     });
 
     it(`names the block style the value comes from in ${state}`, () => {
       placedButton(state, { classes: ["look:core/button:secondary"] });
       const background = field("background › Color");
       expect(background.placeholder).toBe("Surface");
-      expect(background.tag).toBe("Secondary style");
+      expect(background.tag).toBe("from Secondary style");
       expect(background.whole).toBe(
         "Comes from Secondary block style in its base state, as the Surface variable"
       );
@@ -384,9 +404,9 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     expect(background.value).toBe("");
     expect(background.placeholder).toBe("Primary");
     expect(background.painted).toBe("#2563eb");
-    expect(background.tag).toBe("Block defaults");
+    expect(background.tag).toBe("from site");
     expect(field("Color").placeholder).toBe("Background");
-    expect(field("Color").tag).toBe("Block defaults");
+    expect(field("Color").tag).toBe("from site");
   });
 
   for (const state of ["Hover", "Disabled"]) {
@@ -402,11 +422,11 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
       const background = field("background › Color");
       expect(background.value).toBe("");
       expect(background.placeholder).toBe("#123456");
-      expect(background.tag).toBe("Normal");
+      expect(background.tag).toBe("from Normal");
       expect(background.whole).toBe("Comes from this style in its base state");
       const text = field("Color");
       expect(text.placeholder).toBe("Background");
-      expect(text.tag).toBe("Block defaults");
+      expect(text.tag).toBe("from site");
     });
   }
 
@@ -415,7 +435,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     await chooseState("Hover");
     const background = field("background › Color");
     expect(background.placeholder).toBe("Surface");
-    expect(background.tag).toBe("Normal");
+    expect(background.tag).toBe("from Normal");
   });
 
   it("never shows the type's starred style under the style edited, which a block wearing it never gets", async () => {
@@ -428,10 +448,10 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
         : look
     );
     styleEditor(PRIMARY, library);
-    expect(field("background › Color").tag).toBe("Block defaults");
+    expect(field("background › Color").tag).toBe("from site");
     expect(field("background › Color").placeholder).toBe("Primary");
     await chooseState("Hover");
-    expect(field("Color").tag).toBe("Block defaults");
+    expect(field("Color").tag).toBe("from site");
     expect(field("Color").placeholder).toBe("Background");
   });
 
@@ -443,7 +463,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     await chooseState("Hover");
     const radius = field("Border radius");
     expect(radius.placeholder).toBe("20");
-    expect(radius.tag).toBe("Block defaults");
+    expect(radius.tag).toBe("from Block defaults");
   });
 
   it("keeps a block's own style in its defaults' tier, where the defaults' Hover wins over its Normal", async () => {
@@ -478,7 +498,7 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
     await chooseState("Hover");
     const background = field("background › Color");
     expect(background.placeholder).toBe("#0000ff");
-    expect(background.tag).toBe("Block defaults");
+    expect(background.tag).toBe("from Block defaults");
     // And the page agrees: a block of the type, hovered, draws blue.
     const page = pageOf({ id: "p", type: "acme/push", props: {} });
     const placed = traceOf(page, library, blocks);
@@ -497,11 +517,11 @@ describe("the Button's style editor (Design › Styles › Button › Primary)",
         base: { [BASE_BREAKPOINT]: { padding: { blockStart: "20px" } } },
       })
     );
-    expect(field("Padding top").tag).toBeNull();
-    expect(field("Padding right").tag).toMatch(/Block defaults$/);
+    expect(spacingRow("Padding", "Top")).toBe("Custom · 20 px");
+    expect(spacingRow("Padding", "Right")).toMatch(/ · Block defaults$/);
     await chooseState("Hover");
-    expect(field("Padding top").tag).toBe("Normal");
-    expect(field("Padding right").tag).toMatch(/Block defaults$/);
+    expect(spacingRow("Padding", "Top")).toBe("20 px · Normal");
+    expect(spacingRow("Padding", "Right")).toMatch(/ · Block defaults$/);
   });
 
   it("draws no inherited value while the host lends no render inputs", () => {
@@ -539,7 +559,6 @@ describe("what the style editor claims agrees with a block wearing the style on 
   const FIELDS = [
     "background › Color",
     "Color",
-    "Padding top",
     "Font size",
     "Border radius",
   ] as const;
@@ -549,11 +568,20 @@ describe("what the style editor claims agrees with a block wearing the style on 
       styleEditor(SECONDARY, looks());
       await chooseState(state);
       const inEditor = FIELDS.map(name => field(name));
+      const paddingInEditor = spacingRow("Padding", "Top & bottom");
       cleanup();
       placedButton(state === "Hover" ? "hover" : "disabled", {
         classes: [SECONDARY],
       });
       const onBlock = FIELDS.map(name => field(name));
+      // The padding row: the same value from the same tier, the style
+      // itself "Normal" in its own editor.
+      expect(paddingInEditor).toBe(
+        spacingRow("Padding", "Top & bottom").replace(
+          "Secondary style",
+          "Normal"
+        )
+      );
       FIELDS.forEach((name, index) => {
         const shown = inEditor[index];
         const placed = onBlock[index];
@@ -645,7 +673,7 @@ describe("a shared style in its editor", () => {
       frame.dispatchEvent(new Event("load"));
     });
     openEveryGroup();
-    await waitFor(() => expect(field("Font size").tag ?? "").toMatch(/^H2 · /));
+    await waitFor(() => expect(field("Font size").tag).toBe("from site"));
     expect(field("Font size").placeholder).toBe("30");
   });
 

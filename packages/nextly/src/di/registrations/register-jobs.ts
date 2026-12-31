@@ -20,8 +20,21 @@
  */
 
 import { nextly } from "../../direct-api/nextly";
+import { APPROVAL_WAITING_NOTICE } from "../../domains/agent-access/approvals/approval-notice";
+import { approvalRunKind } from "../../domains/agent-access/approvals/approval-run-kind";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
+import { ApiKeyService } from "../../domains/auth/services/api-key-service";
+import type { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
+import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
+import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
 import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
+import { DataRuns } from "../../domains/data/runs/data-runs";
+import {
+  liveRunAsReads,
+  runAsResolver,
+  type RunAsSite,
+} from "../../domains/data/runs/run-as";
+import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   createDocumentLockSweepJob,
   type DocumentLockService,
@@ -43,6 +56,7 @@ import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
 import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
+import { MetaService } from "../../domains/meta";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { createNoticeSummaryEmailJob } from "../../domains/notices/notice-summary-email";
 import type { NoticesService } from "../../domains/notices/notices-service";
@@ -59,6 +73,7 @@ import { createReleasePublisherAlertsJob } from "../../domains/releases/release-
 import { createReleasesDrainJob } from "../../domains/releases/releases-drain-job";
 import { collectSchedules } from "../../domains/schedules/collect-schedules";
 import { scheduleWindows } from "../../domains/schedules/schedule-windows";
+import { createTrashPurgeJob } from "../../domains/trash/trash-purge-job";
 import {
   IN_PASS_DRAIN_BOUNDS,
   type RunWebhookDrainOptions,
@@ -71,6 +86,8 @@ import { createWebhookDrainJob } from "../../domains/webhooks/webhook-drain-job"
 import { createWorkflowNoticeEmailJob } from "../../domains/workflows/workflow-notices";
 import { env } from "../../lib/env";
 import { collectJobs } from "../../plugins/jobs/collect-jobs";
+import { registerPluginRunKinds } from "../../plugins/runs/collect-run-kinds";
+import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { Logger } from "../../services/shared";
 import { container } from "../container";
@@ -192,6 +209,8 @@ export function registerJobServices(ctx: RegistrationContext): void {
   // And the one the durable events dispatch job raises when it gives up on
   // a delivery to a plugin.
   registerNoticeKind(PLUGIN_EVENT_ABANDONED_NOTICE);
+  // The For-you item a person gets while a run waits for their approval.
+  registerNoticeKind(APPROVAL_WAITING_NOTICE);
 
   // Collected EAGERLY, here, rather than inside the registry factory below.
   // `registerSingleton` stores a factory and runs it on first `get`, and the
@@ -220,6 +239,55 @@ export function registerJobServices(ctx: RegistrationContext): void {
   container.registerSingleton<JobsRepository>(
     "jobsRepository",
     () => new JobsRepository(adapter)
+  );
+
+  // The run kinds and the run record, one of each per site: the pass job that
+  // takes a run's steps reads this registry, and every door that starts,
+  // reads or steers a run uses this record, so a kind registered once runs
+  // everywhere and a cancel from any door releases the run's held side
+  // effects the same way.
+  //
+  // Built EAGERLY, here, like the job list above: a plugin's kind outside its
+  // namespace, or under a taken name, is a configuration error, and it stops
+  // the start that introduced it rather than every pass that meets the run.
+  // Core's kinds are registered first, so no plugin can take one's name.
+  const dataRunKinds = coreRunKinds();
+  // A long approved plan's run, one item a step. Its steps reach the
+  // command door's operations and callers, loaded when a step runs.
+  dataRunKinds.register(
+    approvalRunKind(async () =>
+      (await import("../../api/approvals/live")).liveApprovedRunDeps()
+    )
+  );
+  registerPluginRunKinds(dataRunKinds, ctx.config.plugins ?? []);
+  container.registerSingleton<RunKindRegistry>(
+    "dataRunKinds",
+    () => dataRunKinds
+  );
+  // A run's starter, and the key they started it on, are judged by this
+  // registration: its key service and its AI access setting, on the database
+  // the run is kept in, and the rules its collections declare. Bound here
+  // rather than read from the container when the run record is built, which a
+  // plugin's context left from this registration may first ask for once the
+  // container holds another's services.
+  const runAsSite: RunAsSite = {
+    keys: {
+      keyStandingById: (keyId, own) =>
+        new ApiKeyService(adapter, logger).keyStandingById(keyId, own),
+    },
+    meta: new MetaService(adapter, logger),
+    rules: container.get<RBACAccessControlService>("rbacAccessControlService"),
+  };
+  const runAs = () => runAsResolver(liveRunAsReads(adapter, runAsSite));
+  container.registerSingleton<DataRuns>(
+    "dataRuns",
+    () =>
+      new DataRuns({
+        adapter,
+        kinds: dataRunKinds,
+        heldEffects: heldRunEffects,
+        runAs: runAs(),
+      })
   );
 
   container.registerSingleton<JobRegistry>("jobRegistry", () => {
@@ -311,6 +379,11 @@ export function registerJobServices(ctx: RegistrationContext): void {
 
     // A deleted private file's bytes storage refused at first, retried.
     registry.register(createDeleteObjectsJob());
+
+    // Trashed entries past their thirty days, removed for good.
+    registry.register(
+      createTrashPurgeJob({ adapter: () => container.get("adapter") })
+    );
 
     // Uploads of private files never confirmed: kept queued like the lock
     // sweep, so every pass of the job runner rejects those past their wait.
@@ -416,10 +489,26 @@ export function registerJobServices(ctx: RegistrationContext): void {
 
     // A long data run's passes: each takes the run's steps until the pass's
     // deadline nears, then queues the next, so a run finishes across passes.
+    // A cancel hands on what the run's writes held back (`heldRunEffects`),
+    // in the transaction that marks it cancelled.
     registry.register(
       createDataRunJob({
         db: () => adapter,
-        kinds: coreRunKinds(),
+        kinds: dataRunKinds,
+        heldEffects: heldRunEffects,
+        runAs: runAs(),
+      })
+    );
+    // What a data run's writes held back, done once its run ends: every
+    // cached read they made stale expired in one flush, then `data.imported`
+    // announced. Queued by the run's end, in the transaction that marks it.
+    registry.register(
+      createHeldReleaseJob({
+        db: () => adapter,
+        revalidator: () =>
+          container.has("cacheRevalidator")
+            ? container.get<CacheRevalidator>("cacheRevalidator")
+            : undefined,
       })
     );
 

@@ -92,7 +92,13 @@ function groupsOf(tokens: SiteTokenSet | undefined): {
         group.identities.map(identity => [identity, group.name] as const)
       )
     ),
-    groups: grouped.map(group => ({ group: group.name, heading: group.name })),
+    // A group's heading is its name as the author typed it, never set in
+    // the capitals of the picker's own labels.
+    groups: grouped.map(group => ({
+      group: group.name,
+      heading: group.name,
+      typed: true,
+    })),
   };
 }
 

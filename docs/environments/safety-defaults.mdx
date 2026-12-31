@@ -12,11 +12,11 @@ description: What each environment does by default with email, webhooks and sear
 Each [environment](/docs/environments) comes with defaults for what the site sends, so a copy of a
 site can't email real customers, call production's webhooks or appear in search by accident.
 
-| Environment  | Email                                                                                                  | Webhooks                          | Search                | Newsletters and scheduled sends  |
-| ------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------- | --------------------- | -------------------------------- |
-| `local`      | Written to the log                                                                                     | Off                               | `noindex`             | Held until released or discarded |
-| `staging`    | Sent to the test inbox (the catch-all address), staff's included; written to the log while none is set | Off until switched on, one by one | `noindex`, no sitemap | Held until released or discarded |
-| `production` | Sent as addressed                                                                                      | Sent                              | Indexed as normal     | Sent                             |
+| Environment  | Email                                                                                                  | Webhooks                          | Search                                 | Newsletters and scheduled sends  |
+| ------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------- | -------------------------------------- | -------------------------------- |
+| `local`      | Written to the log                                                                                     | Off                               | `noindex`, no search pings             | Held until released or discarded |
+| `staging`    | Sent to the test inbox (the catch-all address), staff's included; written to the log while none is set | Off until switched on, one by one | `noindex`, no sitemap, no search pings | Held until released or discarded |
+| `production` | Sent as addressed                                                                                      | Sent                              | Indexed as normal                      | Sent                             |
 
 **Settings › Environments** shows which of these is in effect on the site you are on, with where its
 environment came from, its stamp and whether it is held. People who may change settings set the test
@@ -25,14 +25,14 @@ is recorded in the activity log.
 
 ## Where each row stands
 
-| Feature  | Status                                                                                   |
-| -------- | ---------------------------------------------------------------------------------------- |
-| Email    | Applied: see [Email by environment](/docs/guides/email#email-by-environment)             |
-| Webhooks | Applied: see [Webhooks by environment](/docs/webhooks#by-environment)                    |
-| Search   | Applied: see [Search by environment](/docs/guides/routing-and-seo#search-by-environment) |
+| Feature  | Status                                                                                                                                                                                                                      |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Email    | Applied: see [Email by environment](/docs/guides/email#email-by-environment)                                                                                                                                                |
+| Webhooks | Applied: see [Webhooks by environment](/docs/webhooks#by-environment)                                                                                                                                                       |
+| Search   | Applied: see [Search by environment](/docs/guides/routing-and-seo#search-by-environment); the SEO plugin's sitemap and search pings too, see [Keeping copies out of search](/docs/plugins/seo#keeping-copies-out-of-search) |
 
 A [held](/docs/environments/held-mode) site keeps its email, webhook deliveries and newsletters
-waiting, whatever its environment.
+waiting, whatever its environment, and the SEO plugin keeps its search pings waiting too.
 
 ## Changing a default
 

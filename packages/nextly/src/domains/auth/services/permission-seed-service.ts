@@ -10,6 +10,7 @@ import type {
 } from "@nextly/types/rbac-operations";
 
 import { NEW_ENTITY_PERMISSION_ROLE } from "../../../auth/new-entity-access-policy";
+import { NextlyError } from "../../../errors/nextly-error";
 import type { CollectedPermission } from "../../../plugins/permissions/collect-permissions";
 import { ADOPTED_LIFECYCLE_ACTIONS } from "../../../plugins/permissions/collect-permissions";
 import { SYSTEM_RESOURCES, permissionSlug } from "../../../schemas/_zod/rbac";
@@ -22,6 +23,7 @@ import type { Logger } from "../../../services/shared";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import { isMissingTable } from "../../field-groups/migration/session";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
+import { isTrashSeededRow, TRASH_ACTIONS } from "../../trash/trash-actions";
 
 import {
   builtInEntityPermissions,
@@ -30,6 +32,13 @@ import {
   SINGLE_SEEDED_ACTIONS,
   workflowEntityPermissions,
 } from "./entity-permission-spelling";
+import {
+  heldPermissionsOf,
+  type CreationGrantedPermission,
+  type EntityFields,
+  type EntitySchemas,
+  type HeldPermission,
+} from "./permission-holdings";
 import {
   permissionKey,
   PermissionService,
@@ -52,6 +61,32 @@ export interface SeedResult {
   total: number;
   /** IDs of newly created permissions (for super_admin assignment) */
   newPermissionIds: string[];
+  /**
+   * Of the errors, each permission another one's slug kept from being written:
+   * a slug is the action and the resource joined, so `read-internal` on
+   * `documents` and `read` on `internal-documents` have one between them.
+   * Absent where there is none.
+   */
+  slugTaken?: PermissionName[];
+}
+
+/** A permission by what identifies it, and the slug it is named by. */
+export interface PermissionName {
+  action: string;
+  resource: string;
+  slug: string;
+}
+
+/** A permission that could not be written, and the one its slug belongs to. */
+export interface PermissionClash extends PermissionName {
+  heldBy: {
+    action: string;
+    resource: string;
+    /** The plugin or app that declared it, or null for Nextly's own. */
+    owner: string | null;
+    /** Whether anything still declares it: where not, it is left from before. */
+    declared: boolean;
+  };
 }
 
 /**
@@ -559,6 +594,36 @@ const SYSTEM_PERMISSIONS: SystemPermissionDef[] = [
     description:
       "Permission to open the Activity log; each row is still shown only to a reader who may read what it is about",
   },
+  // The AI access setting. ONE permission: changing how far AI agents may
+  // reach into the site, from Off to Full. Owners only by default: super
+  // admins hold it by their bypass and receive it with every new permission,
+  // and no preset role takes it (`auth/role-presets`), so an Admin role made
+  // before or after it existed gains it only when someone gives it.
+  {
+    name: "Manage AI access",
+    slug: "manage-ai-access",
+    action: "manage",
+    resource: "ai-access",
+    description:
+      "Permission to change the site's AI access setting, which decides how far AI agents may reach into the site",
+  },
+  // System alerts. ONE permission: receiving them, in the Inbox and by
+  // email (a background job that failed for good, scheduled work that isn't
+  // running, email that isn't sending). Owners only by default, as Manage AI
+  // access is: super admins hold it by their bypass and receive it with every
+  // new permission, and no preset role takes it (`auth/role-presets`), so an
+  // Admin role made before or after it existed gains it only when someone
+  // gives it. Deliberately not granted on creation to the holders of
+  // `manage-background-jobs`: that would hand it to every Admin role, which
+  // is who it exists to leave out.
+  {
+    name: "Receive system alerts",
+    slug: "receive-system-alerts",
+    action: "receive",
+    resource: "system-alerts",
+    description:
+      "Get alerts and emails when background work fails or stops. Super admins have this by default",
+  },
 ];
 
 /**
@@ -655,10 +720,9 @@ export class PermissionSeedService extends BaseService {
         // and throws NextlyError on failure instead of the legacy
         // `{success, statusCode, data}` shape.
         const ensureResult = perm.grantOnCreationToHoldersOf
-          ? await this.ensureWithCreationGrants(
-              perm,
-              perm.grantOnCreationToHoldersOf
-            )
+          ? await this.ensureWithCreationGrants(perm, [
+              perm.grantOnCreationToHoldersOf,
+            ])
           : await this.permissionService.ensurePermission(
               perm.action,
               perm.resource,
@@ -673,8 +737,8 @@ export class PermissionSeedService extends BaseService {
         } else {
           result.skipped++;
         }
-      } catch {
-        result.errors++;
+      } catch (error) {
+        countFailure(result, perm, error);
       }
     }
 
@@ -699,46 +763,46 @@ export class PermissionSeedService extends BaseService {
    * permission as existing.
    */
   private async ensureWithCreationGrants(
-    perm: SystemPermissionDef,
-    source: { action: string; resource: string }
+    perm: CreationGrantedPermission,
+    sources: readonly HeldPermission[]
   ): Promise<{ id: string; created: boolean }> {
-    const existing = await (
-      this.db as RBACDatabaseInstance
-    ).query.permissions.findFirst({
-      where: { action: perm.action, resource: perm.resource },
-      columns: { id: true },
-    });
-    if (existing) {
-      return this.permissionService.ensurePermission(
+    // Matched as every ensure matches a permission, without regard to case,
+    // so a declaration spelled differently from its row finds that row.
+    const existing = await this.permissionService.permissionIdIn(
+      this.db,
+      perm.action,
+      perm.resource
+    );
+    const ensureExisting = () =>
+      this.permissionService.ensurePermission(
         perm.action,
         perm.resource,
         perm.name,
         perm.slug,
-        perm.description
+        perm.description,
+        perm.meta
       );
-    }
+    if (existing) return ensureExisting();
 
     const id = randomUUID();
     try {
-      await this.createWithGrants(id, perm, source);
+      await this.createWithGrants(id, perm, sources);
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
-      return this.permissionService.ensurePermission(
-        perm.action,
-        perm.resource,
-        perm.name,
-        perm.slug,
-        perm.description
-      );
+      return ensureExisting();
     }
     return { id, created: true };
   }
 
-  /** Insert the permission and its creation grants in one transaction. */
+  /**
+   * Insert the permission and its creation grants in one transaction: to
+   * every role holding any of `sources`, each role once however many of them
+   * it holds.
+   */
   private async createWithGrants(
     id: string,
-    perm: SystemPermissionDef,
-    source: { action: string; resource: string }
+    perm: CreationGrantedPermission,
+    sources: readonly HeldPermission[]
   ): Promise<void> {
     const { rolePermissions } = this.tables;
     // The gate retires the permission caches once the transaction has
@@ -752,28 +816,31 @@ export class PermissionSeedService extends BaseService {
           slug: perm.slug,
           action: perm.action,
           resource: perm.resource,
-          description: perm.description,
-          owner: null,
-          permissionGroup: null,
-          danger: false,
+          description: perm.description ?? null,
+          owner: perm.meta?.owner ?? null,
+          permissionGroup: perm.meta?.group ?? null,
+          danger: perm.meta?.danger === true,
         };
         await tx.insert(permissions).values(row);
-        const held = await tx
-          .select({ id: permissions.id })
-          .from(permissions)
-          .where(
-            and(
-              eq(permissions.action, source.action),
-              eq(permissions.resource, source.resource)
-            )
+        const granted = new Set<string>();
+        for (const source of sources) {
+          // The same identity, read on the creating transaction.
+          const heldId = await this.permissionService.permissionIdIn(
+            tx,
+            source.action,
+            source.resource
           );
-        if (held.length === 0) return;
-        const holders = await tx
-          .select({ roleId: rolePermissions.roleId })
-          .from(rolePermissions)
-          .where(eq(rolePermissions.permissionId, String(held[0].id)));
-        for (const { roleId } of holders) {
-          await this.writeGrant(tx, String(roleId), id);
+          if (heldId === null) continue;
+          const holders = await tx
+            .select({ roleId: rolePermissions.roleId })
+            .from(rolePermissions)
+            .where(eq(rolePermissions.permissionId, heldId));
+          for (const { roleId } of holders) {
+            const role = String(roleId);
+            if (granted.has(role)) continue;
+            granted.add(role);
+            await this.writeGrant(tx, role, id);
+          }
         }
       })
     );
@@ -796,7 +863,8 @@ export class PermissionSeedService extends BaseService {
   /**
    * Seed CRUD permissions for a single collection.
    *
-   * Creates 6 permissions: create, read, update, delete, publish, unpublish.
+   * Creates 8 permissions: create, read, update, delete, publish, unpublish,
+   * and the trash's restore and empty.
    *
    * Publishing is seeded for every collection, not only those with the
    * draft/published lifecycle enabled. A collection can gain `status: true`
@@ -876,6 +944,7 @@ export class PermissionSeedService extends BaseService {
     const declared = await this.entityDeclarations(kind, slugs, stored, result);
     tallyEnsured(
       result,
+      declared,
       await this.permissionService.ensurePermissions(declared, stored)
     );
   }
@@ -895,6 +964,23 @@ export class PermissionSeedService extends BaseService {
     const held = new Set(
       stored.map(row => permissionKey(String(row.action), String(row.resource)))
     );
+    // A trash permission's name a row the trash did not make holds already
+    // (one made by hand through the permissions API, or by a review
+    // workflow's step before the trash existed): that row is not adopted, so
+    // it keeps its grants, and the trash refuses to act on that collection
+    // until it is renamed or deleted (`trash-service`).
+    const heldByAnother = new Set(
+      stored
+        .filter(
+          row =>
+            TRASH_ACTIONS.has(String(row.action).toLowerCase()) &&
+            !isTrashSeededRow({
+              owner: (row.owner ?? null) as string | null,
+              group: (row.permissionGroup ?? null) as string | null,
+            })
+        )
+        .map(row => permissionKey(String(row.action), String(row.resource)))
+    );
     const { workflowAttachedTo } = await import("../../workflows/registry");
     const declared: PermissionDeclaration[] = [];
     // Spelled and grouped by the helpers a migration snapshot records them by.
@@ -913,6 +999,14 @@ export class PermissionSeedService extends BaseService {
     };
     for (const entitySlug of slugs) {
       for (const permission of builtInEntityPermissions(kind, entitySlug)) {
+        if (
+          TRASH_ACTIONS.has(permission.action) &&
+          heldByAnother.has(permissionKey(permission.action, entitySlug))
+        ) {
+          result.total++;
+          result.skipped++;
+          continue;
+        }
         declare(permission);
       }
       const attached = workflowAttachedTo(kind, entitySlug);
@@ -1117,27 +1211,42 @@ export class PermissionSeedService extends BaseService {
         continue;
       }
       try {
-        const ensured = await this.permissionService.ensurePermission(
-          perm.action,
-          perm.resource,
-          perm.name,
-          perm.slug,
-          perm.description,
-          // Everything the declaration said about the permission that is not
-          // its identity. Provenance was collected and thrown away, so a
-          // plugin's permission arrived indistinguishable from a collection's
-          // and the admin drew a content type that does not exist; `group` was
-          // documented, set by the canonical example, and read by nothing.
-          { owner: perm.owner, group: perm.group, danger: perm.danger }
-        );
+        // Everything the declaration said about the permission that is not
+        // its identity. Provenance was collected and thrown away, so a
+        // plugin's permission arrived indistinguishable from a collection's
+        // and the admin drew a content type that does not exist; `group` was
+        // documented, set by the canonical example, and read by nothing.
+        const meta = {
+          owner: perm.owner,
+          group: perm.group,
+          danger: perm.danger,
+        };
+        // A permission that narrows a power others carried is granted, on the
+        // boot that creates it, to the roles holding those, as the framework's
+        // own are (`SystemPermissionDef.grantOnCreationToHoldersOf`).
+        const ensured = perm.grantOnCreationToHoldersOf
+          ? await this.ensureWithCreationGrants(
+              { ...perm, meta },
+              await heldPermissionsOf(perm.grantOnCreationToHoldersOf, () =>
+                this.entitySchemas()
+              )
+            )
+          : await this.permissionService.ensurePermission(
+              perm.action,
+              perm.resource,
+              perm.name,
+              perm.slug,
+              perm.description,
+              meta
+            );
         if (ensured.created) {
           result.created++;
           result.newPermissionIds.push(ensured.id);
         } else {
           result.skipped++;
         }
-      } catch {
-        result.errors++;
+      } catch (error) {
+        countFailure(result, perm, error);
       }
     }
 
@@ -1542,9 +1651,8 @@ export class PermissionSeedService extends BaseService {
       if (row.slug !== reversed) continue;
 
       try {
-        // The stored slug is what a coarse grant check and a key's copied
-        // grants compare against, so a repaired one makes every copy of the
-        // old spelling wrong.
+        // A key's copied grants carry the stored slug, which its rules are
+        // handed, so a repaired one makes every copy of the old spelling wrong.
         await writingPermissions(permissions, table =>
           (this.db as RBACDatabaseInstance)
             .update(table)
@@ -1654,6 +1762,56 @@ export class PermissionSeedService extends BaseService {
   }
 
   /**
+   * Who holds the slug of each of `taken`, and whether anything still declares
+   * that permission: core's own, an entity's built-in one, one a workflow
+   * attached now seeds, or one of `custom`, the app's and the plugins'. One no
+   * row holds any longer is left out: the next run writes it.
+   */
+  async slugClashes(
+    taken: readonly PermissionName[],
+    custom: ReadonlyArray<{ action: string; resource: string }>
+  ): Promise<PermissionClash[]> {
+    const bySlug = new Map(
+      (await this.permissionService.permissionRows()).map(row => [
+        String(row.slug),
+        row,
+      ])
+    );
+    const builtIn = await this.builtInOwnedPermissions();
+    const customKeys = new Set(
+      [...custom, ...SYSTEM_PERMISSIONS].map(({ action, resource }) =>
+        permissionKey(action, resource)
+      )
+    );
+    // Loaded for a clash alone, not with this module.
+    const [{ registeredWorkflows }, { workflowSeededPermissions }] =
+      await Promise.all([
+        import("../../workflows/registry"),
+        import("../../workflows/permissions"),
+      ]);
+    const attached = workflowSeededPermissions(registeredWorkflows());
+    return taken.flatMap(name => {
+      const row = bySlug.get(name.slug);
+      if (row === undefined) return [];
+      const action = String(row.action);
+      const resource = String(row.resource);
+      // The very permission: another process wrote it since, so no clash.
+      if (
+        permissionKey(action, resource) ===
+        permissionKey(name.action, name.resource)
+      ) {
+        return [];
+      }
+      const owner = typeof row.owner === "string" ? row.owner : null;
+      const declared =
+        customKeys.has(permissionKey(action, resource)) ||
+        builtIn.has(`${action.toLowerCase()}:${resource.toLowerCase()}`) ||
+        attached({ action, resource });
+      return [{ ...name, heldBy: { action, resource, owner, declared } }];
+    });
+  }
+
+  /**
    * The `${action}:${resource}` pairs the built-in seeders own.
    *
    * Read from the same slug sources the seeding passes read — which include entities that exist
@@ -1683,6 +1841,45 @@ export class PermissionSeedService extends BaseService {
       );
     }
     return owned;
+  }
+
+  /**
+   * Every collection's and Single's slug with its stored fields, and the field
+   * groups their fields may reference, for a field-type holding. A read that
+   * fails throws, so the permission is not created this boot and the next one
+   * grants it whole, rather than creating it granted to nobody for good.
+   */
+  private async entitySchemas(): Promise<EntitySchemas> {
+    const entities: EntityFields[] = [];
+    for (const table of [
+      this.tables?.dynamicCollections,
+      this.tables?.dynamicSingles,
+    ]) {
+      if (!table) continue;
+      const rows: Array<{ slug: unknown; fields: unknown }> = await this.db
+        .select({ slug: table.slug, fields: table.fields })
+        .from(table);
+      for (const row of rows) {
+        entities.push({ slug: String(row.slug), fields: row.fields });
+      }
+    }
+    const fieldGroups = new Map<string, unknown>();
+    if (this.tables?.dynamicFieldGroups) {
+      const registryTable = await resolveRegistryTableName(this.adapter);
+      try {
+        const rows = await this.adapter.queryStatement<{
+          slug: string;
+          fields: unknown;
+        }>(
+          sql`SELECT ${sql.identifier("slug")}, ${sql.identifier("fields")} FROM ${sql.identifier(registryTable)}`
+        );
+        for (const row of rows) fieldGroups.set(String(row.slug), row.fields);
+      } catch (error) {
+        // A site with no field-group registry yet holds no field group.
+        if (!isMissingTable(error, this.dialect)) throw error;
+      }
+    }
+    return { entities, fieldGroups };
   }
 
   private async getAllCollectionSlugs(): Promise<string[]> {
@@ -1742,14 +1939,31 @@ export class PermissionSeedService extends BaseService {
   }
 }
 
-/** Into `result`, what each ensuring of one declaration came to. */
+/**
+ * Into `result`, the failure to write `permission`: named as well where the
+ * database refused it as a duplicate, which with no row for its action and
+ * resource (`ensurePermission` looks) is its slug, held by another one.
+ */
+function countFailure(
+  result: SeedResult,
+  { action, resource, slug }: PermissionName,
+  error: unknown
+): void {
+  result.errors++;
+  if (NextlyError.is(error) && error.code === "DUPLICATE") {
+    (result.slugTaken ??= []).push({ action, resource, slug });
+  }
+}
+
+/** Into `result`, what each ensuring of one of `declared` came to, in its order. */
 function tallyEnsured(
   result: SeedResult,
+  declared: readonly PermissionDeclaration[],
   outcomes: ReadonlyArray<{ id: string; created: boolean } | { error: unknown }>
 ): void {
-  for (const outcome of outcomes) {
+  for (const [at, outcome] of outcomes.entries()) {
     result.total++;
-    if ("error" in outcome) result.errors++;
+    if ("error" in outcome) countFailure(result, declared[at], outcome.error);
     else if (outcome.created) {
       result.created++;
       result.newPermissionIds.push(outcome.id);

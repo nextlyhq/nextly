@@ -8,10 +8,11 @@
  * - placed on it directly, which the component usage index records;
  * - placed inside another component that reaches it, followed up through the
  *   same index, since a component's own document is indexed like any other;
- * - named by a Layout that wraps it, the site's default Layout included,
- *   which no index records: Layouts name their components in a relationship,
- *   not in a blocks tree, so they are read live, as the delete guard reads
- *   them.
+ * - drawn as a page's header or footer, by the per-part rule: named by
+ *   the page for that part, named as the site's default for it, or drawn by
+ *   the Layout the page or the site still names. No index records these:
+ *   they are relationships, not blocks trees, so they are read live, as the
+ *   delete guard reads them.
  *
  * The direct count beside it (documents placing the component, which the
  * removal dialog says) is not derived from this, nor this from it: they
@@ -35,8 +36,25 @@
  *
  * @module component-page-reach
  */
-import { MAX_COMPOSED_DEPTH, resolvePageLayout } from "@nextlyhq/blocks-engine";
+import {
+  MAX_COMPOSED_DEPTH,
+  PAGE_PARTS,
+  pagePartChoices,
+  partComponentIds,
+  regionsOf,
+  resolvePageParts,
+  sitePartDefaults,
+  type LayoutRegion,
+  type PagePart,
+  type PartChoice,
+  type StoredSiteParts,
+} from "@nextlyhq/blocks-engine";
 
+import {
+  publishedComponentIds,
+  storedPagePartsOf,
+} from "./default-layout/effective-parts";
+import { PAGE_PART_NONE_FIELDS } from "./default-layout/part-fields";
 import {
   readLayoutSettings,
   relationId,
@@ -53,12 +71,17 @@ import type { DocumentsUsing, UsageCount } from "./usage-count";
  */
 const MAX_REACH_COMPONENTS = 500;
 
-/** One stored page's Layout choice, as the rule reads it. */
+/** One stored page's header and footer choices, as the rule reads them. */
 export interface PageLayoutRow {
   readonly id: string;
   /** The Layout it names, by id, or `null` for the site default. */
   readonly layout: string | null;
   readonly noHeaderFooter: boolean | null;
+  /** The component it names for each part, and its None for each part. */
+  readonly header?: string | null;
+  readonly noHeader?: boolean | null;
+  readonly footer?: string | null;
+  readonly noFooter?: boolean | null;
 }
 
 /** What answering needs, injected so a test can supply each part. */
@@ -85,25 +108,55 @@ export interface PageReachSources {
     readonly layouts: readonly {
       readonly id: string;
       readonly components: readonly string[];
+      /** Which component the Layout draws in each part. */
+      readonly regions: readonly LayoutRegion[];
     }[];
     readonly complete: boolean;
   }>;
   /** The Layout the site's default names, or `null` where none is set. */
   readonly defaultLayout: () => Promise<string | null>;
+  /** The site's own default for each part, as the settings store it. */
+  readonly siteParts: () => Promise<StoredSiteParts>;
+  /** Which of `ids` name a component published now. */
+  readonly publishedComponents: (
+    ids: readonly string[]
+  ) => Promise<ReadonlySet<string>>;
   /** The collection the plugin's pages, the ones a Layout wraps, live in. */
   readonly pagesCollection: string;
   /**
-   * The stored pages whose Layout choice could put them inside one of
-   * `layoutIds`, with that choice; `includeDefault` asks for the pages that
-   * fall back to the default as well. Bounded, and says when it stopped.
+   * The stored pages whose choices could draw one of `components`, with
+   * those choices: the pages naming one of `layoutIds`, or naming one of the
+   * components for a part; `includeDefault` asks for every page, since a page
+   * that follows the site or falls back to it draws the default. Bounded, and
+   * says when it stopped.
    */
   readonly pagesChoosing: (
     layoutIds: readonly string[],
-    includeDefault: boolean
+    includeDefault: boolean,
+    components: readonly string[]
   ) => Promise<{
     readonly pages: readonly PageLayoutRow[];
     readonly complete: boolean;
   }>;
+}
+
+/**
+ * `sources` with the reads that do not depend on the component asked about
+ * (the published Layouts, the default Layout and the site's own parts) made
+ * once and shared, for counting several components in one request: each
+ * count is still its own, over the same site.
+ */
+export function readOnceEach(sources: PageReachSources): PageReachSources {
+  const once = <T>(read: () => Promise<T>): (() => Promise<T>) => {
+    let answer: Promise<T> | undefined;
+    return () => (answer ??= read());
+  };
+  return {
+    ...sources,
+    publishedLayouts: once(() => sources.publishedLayouts()),
+    defaultLayout: once(() => sources.defaultLayout()),
+    siteParts: once(() => sources.siteParts()),
+  };
 }
 
 /** The pages reached so far, as distinct documents, and whether that is all. */
@@ -125,7 +178,7 @@ export async function componentPageReach(
 ): Promise<UsageCount> {
   const reached: Reached = { pages: new Set(), anonymous: 0, complete: true };
   const components = await walkPlacements(componentId, sources, reached);
-  await addLayoutPages(components, sources, reached);
+  await addPartPages(components, sources, reached);
   return {
     documents: reached.pages.size + reached.anonymous,
     complete: reached.complete,
@@ -222,37 +275,80 @@ function foldListing(
 }
 
 /**
- * The pages wrapped by a published Layout naming any of `components`, by the
- * engine's own rule for which Layout a page is drawn inside.
+ * The pages that draw any of `components` as their header or footer, by the
+ * engine's per-part rule: one answer per page and part, never a second count.
  */
-async function addLayoutPages(
+async function addPartPages(
   components: ReadonlySet<string>,
   sources: PageReachSources,
   reached: Reached
 ): Promise<void> {
   const published = await sources.publishedLayouts();
   if (!published.complete) reached.complete = false;
+  const sets = new Map(published.layouts.map(set => [set.id, set.regions]));
   const naming = published.layouts
     .filter(layout => layout.components.some(id => components.has(id)))
     .map(layout => layout.id);
-  if (naming.length === 0) return;
 
-  const defaultLayout = await sources.defaultLayout();
-  const publishedIds = new Set(published.layouts.map(layout => layout.id));
-  // A page falls back to the default when it names none, or names a Layout
-  // that is not published now; both are asked for only when the default is
-  // one of the Layouts reaching the component.
-  const includeDefault =
-    defaultLayout !== null && naming.includes(defaultLayout);
-  const read = await sources.pagesChoosing(naming, includeDefault);
+  // Asked together: both come from the settings, which one read answers.
+  const [defaultLayout, siteParts] = await Promise.all([
+    sources.defaultLayout(),
+    sources.siteParts(),
+  ]);
+  const defaults = sitePartDefaults(
+    siteParts,
+    defaultLayout !== null && sets.has(defaultLayout)
+      ? { id: defaultLayout, regions: sets.get(defaultLayout) ?? [] }
+      : null
+  );
+  // A page that follows the site, or falls back to it, draws the default:
+  // every page is asked about once a default draws one of the components.
+  const includeDefault = PAGE_PARTS.some(part => {
+    const fallback = defaults[part];
+    return fallback?.kind === "component" && components.has(fallback.id);
+  });
+  const read = await sources.pagesChoosing(naming, includeDefault, [
+    ...components,
+  ]);
   if (!read.complete) reached.complete = false;
-  const wrapping = new Set(naming);
-  for (const page of read.pages) {
-    const resolved = resolvePageLayout(
-      { layout: page.layout, noHeaderFooter: page.noHeaderFooter },
-      { defaultLayout, isPublished: id => publishedIds.has(id) }
+
+  const choicesOf = (page: PageLayoutRow): Record<PagePart, PartChoice> =>
+    pagePartChoices(
+      page,
+      page.noHeaderFooter === true
+        ? { switchedOff: true }
+        : page.layout !== null && sets.has(page.layout)
+          ? { set: { id: page.layout, regions: sets.get(page.layout) ?? [] } }
+          : null
     );
-    if (resolved.kind === "layout" && wrapping.has(resolved.id)) {
+  const choices = read.pages.map(page => ({ page, parts: choicesOf(page) }));
+  // The components to ask about are the ones the page route and the binding
+  // report ask about, from the engine's one projection, so none can disagree.
+  const asked = new Set<string>();
+  for (const { parts } of choices) {
+    for (const id of partComponentIds(parts, defaults)) asked.add(id);
+  }
+  const live = await sources.publishedComponents([...asked]);
+  for (const { page, parts } of choices) {
+    const drawn = resolvePageParts(parts, {
+      defaults,
+      isPublished: id => live.has(id),
+    });
+    // A set the Layout read stopped before may still be published and draw
+    // these parts itself, so a part the page left to it is not known and is
+    // not counted: the count stays a floor. Parts the page chose are.
+    const setUnread =
+      !published.complete &&
+      page.noHeaderFooter !== true &&
+      page.layout !== null &&
+      !sets.has(page.layout);
+    if (
+      PAGE_PARTS.some(part => {
+        if (setUnread && parts[part].kind === "default") return false;
+        const answer = drawn[part];
+        return answer.kind === "component" && components.has(answer.id);
+      })
+    ) {
       reached.pages.add(pageKey(sources.pagesCollection, page.id));
     }
   }
@@ -299,6 +395,19 @@ export function sitePageReachSources(
   args: SitePageReachArgs
 ): PageReachSources {
   const { nextly, slugs } = args;
+  // The default Layout and each part's default come from the same settings
+  // document, asked for together: one read answers both. Shared within that
+  // turn only, so a later count reads the settings afresh.
+  let settingsRead: ReturnType<typeof readLayoutSettings> | undefined;
+  const settings = (): ReturnType<typeof readLayoutSettings> => {
+    if (settingsRead !== undefined) return settingsRead;
+    const started = readLayoutSettings(nextly, slugs);
+    settingsRead = started;
+    queueMicrotask(() => {
+      if (settingsRead === started) settingsRead = undefined;
+    });
+    return started;
+  };
   return {
     documentsUsingEach: args.documentsUsingEach,
     componentsCollection: args.componentsCollection,
@@ -322,19 +431,64 @@ export function sitePageReachSources(
       );
       const layouts = read.rows.flatMap(row => {
         const id = relationId(row);
-        return id === null ? [] : [{ id, components: componentsNamedBy(row) }];
+        return id === null
+          ? []
+          : [
+              {
+                id,
+                components: componentsNamedBy(row),
+                // The row is read as untrusted data: only its areas count.
+                regions: regionsOf(
+                  typeof row === "object" && row !== null && "areas" in row
+                    ? { areas: row.areas }
+                    : undefined
+                ),
+              },
+            ];
       });
       return { layouts, complete: read.complete };
     },
-    defaultLayout: async () =>
-      (await readLayoutSettings(nextly, slugs)).defaultLayout,
-    pagesChoosing: (layoutIds, includeDefault) =>
+    defaultLayout: async () => (await settings()).defaultLayout,
+    siteParts: async () => (await settings()).parts,
+    publishedComponents: ids =>
+      publishedComponentIds(nextly, args.componentsCollection, ids),
+    pagesChoosing: async (layoutIds, includeDefault, components) => {
       // A page that falls back to the default may name no Layout or one that
       // is not published, so only without the default can the database
-      // narrow the read to the Layouts asked about.
-      readPageLayoutRows(nextly, args.pagesCollection, {
-        naming: includeDefault ? null : layoutIds,
-      }),
+      // narrow the read: to the pages naming one of the Layouts, and the
+      // pages naming one of the components for either part. One read each,
+      // since a where clause here holds no "or"; a page two reads return is
+      // one page.
+      if (includeDefault) {
+        return readPageLayoutRows(nextly, args.pagesCollection, {
+          naming: null,
+        });
+      }
+      const reads = await Promise.all(
+        (
+          [
+            ["layout", layoutIds],
+            ["header", components],
+            ["footer", components],
+          ] as const
+        )
+          .filter(([, ids]) => ids.length > 0)
+          .map(([field, ids]) =>
+            readPageLayoutRows(nextly, args.pagesCollection, {
+              naming: ids,
+              field,
+            })
+          )
+      );
+      const pages = new Map<string, PageLayoutRow>();
+      for (const read of reads) {
+        for (const page of read.pages) pages.set(page.id, page);
+      }
+      return {
+        pages: [...pages.values()],
+        complete: reads.every(read => read.complete),
+      };
+    },
   };
 }
 
@@ -351,22 +505,33 @@ export async function readPageLayoutRows(
   pagesCollection: string,
   options: {
     readonly naming: readonly string[] | null;
+    /** The field `naming` narrows by: the Layout, or a part's component. */
+    readonly field?: "layout" | PagePart;
     readonly bound?: ReadBound;
   }
 ): Promise<{ readonly pages: PageLayoutRow[]; readonly complete: boolean }> {
   const { naming } = options;
+  const field = options.field ?? "layout";
   const read = await boundedRows(
     (page, limit) =>
       nextly.find({
         collection: pagesCollection,
-        ...(naming === null ? {} : { where: { layout: { in: [...naming] } } }),
+        ...(naming === null ? {} : { where: { [field]: { in: [...naming] } } }),
         // Every stored page, drafts too: a change reaches a page that is
         // published later, as the direct count counts it.
         status: "all",
         // A deterministic order, so paging neither skips nor repeats a row.
         sort: "id",
         depth: 0,
-        select: { id: true, layout: true, noHeaderFooter: true },
+        select: {
+          id: true,
+          layout: true,
+          noHeaderFooter: true,
+          header: true,
+          [PAGE_PART_NONE_FIELDS.header]: true,
+          footer: true,
+          [PAGE_PART_NONE_FIELDS.footer]: true,
+        },
         limit,
         page,
         overrideAccess: true,
@@ -376,7 +541,7 @@ export async function readPageLayoutRows(
   const pages = read.rows.flatMap((row): PageLayoutRow[] => {
     const id = relationId(row);
     if (id === null) return [];
-    const stored = row as { layout?: unknown; noHeaderFooter?: unknown };
+    const stored = row as Record<string, unknown>;
     return [
       {
         id,
@@ -385,6 +550,7 @@ export async function readPageLayoutRows(
           typeof stored.noHeaderFooter === "boolean"
             ? stored.noHeaderFooter
             : null,
+        ...storedPagePartsOf(stored),
       },
     ];
   });

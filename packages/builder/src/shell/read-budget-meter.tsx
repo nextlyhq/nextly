@@ -1,17 +1,16 @@
 "use client";
 
 /**
- * The page's data against its limit: in the top bar once it matters, and in
- * Page settings always.
+ * The page's data against its limit, in the top bar and in Page settings,
+ * once it matters.
  *
  * A published page loads every piece of data its blocks show (a list's
- * entries, an image, a link to an entry) under one limit per visit. The top
- * bar stays quiet on a page far from it: the meter appears only from 80% of
- * the limit, amber, saying "Page data: 430 of 500 · what's this?", and red
- * once the limit is spent or passed ("· over the limit"). A count that could
- * not be made shows too, since a hidden failure could hide a page over its
- * limit. Page settings draws the same meter as a line at every level, so the
- * count can always be found.
+ * entries, an image, a link to an entry) under one limit per visit. Both
+ * places stay quiet on a page far from it: the meter appears only from 80%
+ * of the limit, amber, saying "Content this page loads: 430 of 500 · what's
+ * this?", and red once the limit is spent or passed ("· over the limit"). A
+ * count that could not be made shows too, since a hidden failure could hide
+ * a page over its limit. Page settings draws the same meter as a line.
  *
  * Each is one button; "what's this?" is drawn as a link inside it, not a
  * second control. Pressed, it opens a panel saying what the page loads and,
@@ -29,7 +28,6 @@ import {
   CircleCheck,
   FileText,
   Image,
-  Info,
   Link,
   List,
   LoaderCircle,
@@ -55,7 +53,7 @@ import {
   readBudgetName,
   readBudgetStanding,
   readCount,
-  shownInTopBar,
+  meterShown,
   unreadBlocks,
   readShare,
   warningAt,
@@ -84,9 +82,8 @@ export interface ReadBudgetMeterProps {
    */
   failed?: { readonly retry: () => void } | undefined;
   /**
-   * Where it is drawn: the top bar (the default), which shows it only from
-   * 80% of the limit or when the count failed, or Page settings, which shows
-   * the count at every level, counting included.
+   * Where it is drawn: the top bar (the default) or Page settings. Either
+   * shows it only from 80% of the limit, or when the count failed.
    */
   place?: "bar" | "settings";
 }
@@ -136,7 +133,7 @@ export function ReadBudgetMeter({
 }: ReadBudgetMeterProps): React.JSX.Element | null {
   const [open, setOpen] = React.useState(false);
   const standing = readBudgetStanding(report);
-  const shown = place === "settings" || shownInTopBar(standing);
+  const shown = meterShown(standing);
   // Closed on failing, or on leaving the bar, so neither a retry, a late
   // answer nor the page nearing its limit again opens the panel by itself:
   // it was opened on a count that has since been replaced. Set while
@@ -145,7 +142,8 @@ export function ReadBudgetMeter({
   if (failed !== undefined) {
     return <ReadCountFailed retry={failed.retry} place={place} />;
   }
-  if (!shown) return null;
+  // Shown only near or over the limit, which a count has always answered.
+  if (!shown || report === undefined) return null;
   const name = readBudgetName(report);
 
   return (
@@ -160,10 +158,12 @@ export function ReadBudgetMeter({
           // The same words as a tooltip, for the shorter form a crowded bar
           // draws.
           title={name}
-          // Busy while counting, so a reader is not told a stale number.
-          aria-busy={standing === "counting" ? true : undefined}
         >
-          <MeterWords report={report} standing={standing} place={place} />
+          <MeterWords
+            report={report}
+            over={standing === "over"}
+            place={place}
+          />
         </button>
       </PopoverTrigger>
       <BuilderPopoverContent
@@ -223,23 +223,17 @@ function ReadCountFailed({
 
 /**
  * The meter's words: the count, then near the limit a "what's this?" drawn
- * as a link (which a crowded bar drops first), over it "over the limit",
- * and within it, in Page settings, a quiet mark that it explains itself.
+ * as a link (which a crowded bar drops first), and over it "over the limit".
  */
 function MeterWords({
   report,
-  standing,
+  over,
   place,
 }: {
-  report: PageReadReport | undefined;
-  standing: ReadBudgetStanding;
+  report: PageReadReport;
+  over: boolean;
   place: "bar" | "settings";
 }): React.JSX.Element {
-  if (report === undefined) {
-    return (
-      <span className="nx-read-meter__label">{PAGE_LOADS_WORDS.counting}</span>
-    );
-  }
   // In the top bar, "Content this page loads: " steps aside where the bar
   // is crowded (`top-bar-room`), leaving the count; the button's name and
   // tooltip keep the whole words. Page settings always draws them whole.
@@ -253,7 +247,7 @@ function MeterWords({
     ) : (
       <span className="nx-read-meter__label">{pageDataCount(report)}</span>
     );
-  if (standing === "over") {
+  if (over) {
     return (
       <>
         {count}
@@ -261,22 +255,18 @@ function MeterWords({
       </>
     );
   }
-  if (standing === "near") {
-    return (
-      <>
-        {count}
-        {/* Steps aside where the top bar is crowded (`top-bar-room`). */}
-        <span className="nx-read-meter__more" data-topbar-word="">
-          {" · "}
-          <span className="nx-read-meter__link">what&apos;s this?</span>
-        </span>
-      </>
-    );
-  }
   return (
     <>
       {count}
-      <Info className="nx-read-meter__info" aria-hidden={true} />
+      {/* Steps aside where the top bar is crowded (`top-bar-room`); Page
+          settings draws it whole. */}
+      <span
+        className="nx-read-meter__more"
+        data-topbar-word={place === "bar" ? "" : undefined}
+      >
+        {" · "}
+        <span className="nx-read-meter__link">what&apos;s this?</span>
+      </span>
     </>
   );
 }

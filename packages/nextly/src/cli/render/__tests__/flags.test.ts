@@ -8,7 +8,8 @@
  * command, so a command whose operation never reads it accepts it and ignores it (`--reveal` on a
  * command with no secret is the case that matters); a flag keyed on the old name's words rather
  * than the operation's; a flag spelled or described differently on two commands; `--limit`
- * accepting what is not a whole number from 1; and `--sudo`, `--accept` or `--force` on a built
+ * accepting what is not a whole number from 1; `--yes` on a command with nothing to answer on a
+ * live site; and `--sudo`, `--accept` or `--force` on a built
  * command. No core operation declares content today, so `--locale` is shown on a fixture.
  */
 import { Command, CommanderError, type Option } from "commander";
@@ -20,6 +21,7 @@ import {
   type BuiltOperation,
   type OperationRunner,
 } from "../build";
+import { mayRefuseForProductionStamp } from "../../../domains/agent-access/policy/policy";
 import { FLAG_HELP } from "../flags";
 import { SITE_HELP } from "../site-flag";
 
@@ -30,6 +32,7 @@ function op(
 ): BuiltOperation {
   return {
     id: words.join("."),
+    version: 1,
     command: words,
     summary: `Run ${words.join(" ")}`,
     doors: ["local"],
@@ -56,7 +59,39 @@ const TOKEN = op(["setup", "token"], {
   ],
 });
 const ENTRIES = op(["entries", "list"], { content: "read" });
-const EVERY = [LIST, GET, PLAIN, PRUNE, IMPORT, TOKEN, ENTRIES];
+/** A critical run on this machine, which a database stamped production refuses without leave. */
+const PURGE = op(["widgets", "purge"], { level: "critical" });
+/** A run that removes data, which a database stamped production refuses without leave. */
+const WIPE = op(["widgets", "wipe"], {
+  level: "change",
+  effects: {
+    destroys: true,
+    idempotent: true,
+    outside: false,
+    spendsAi: false,
+  },
+});
+/** A change a rule can raise to critical. */
+const RAISED = op(["widgets", "rename"], {
+  level: "change",
+  raise: [{ when: "always", level: "critical", applies: () => true }],
+});
+/** A critical run reached only through a site's command door, which reads no stamp. */
+const SITE_PURGE = op(["widgets", "erase"], {
+  level: "critical",
+  doors: ["site"],
+});
+const EVERY = [
+  LIST,
+  GET,
+  PLAIN,
+  PRUNE,
+  IMPORT,
+  TOKEN,
+  ENTRIES,
+  PURGE,
+  SITE_PURGE,
+];
 
 /** A program that throws rather than exits, its output kept from the test's. */
 function bareProgram(): Command {
@@ -137,6 +172,40 @@ describe("a built command's flags", () => {
     ]);
   });
 
+  it("include --no-wait where a short run can be held for a person's approval on a live site", () => {
+    const SITE_READ = op(["widgets", "peek"], {
+      level: "read",
+      doors: ["site"],
+    });
+    const SITE_CHANGE = op(["widgets", "tidy"], {
+      level: "change",
+      doors: ["local", "site"],
+    });
+    // A read a rule can raise: the level its input reaches is what the site weighs.
+    const SITE_RAISED = op(["widgets", "export"], {
+      level: "read",
+      doors: ["site"],
+      raise: [{ when: "always", level: "critical", applies: () => true }],
+    });
+    const { program } = built([
+      SITE_PURGE,
+      SITE_CHANGE,
+      SITE_RAISED,
+      SITE_READ,
+      PURGE,
+    ]);
+    expect(flagsOf(at(program, ["widgets", "erase"]))).toContain("--no-wait");
+    expect(flagsOf(at(program, ["widgets", "tidy"]))).toContain("--no-wait");
+    expect(flagsOf(at(program, ["widgets", "export"]))).toContain("--no-wait");
+    // A read is never held, and a run only on this machine never reaches the approval page.
+    expect(flagsOf(at(program, ["widgets", "peek"]))).not.toContain(
+      "--no-wait"
+    );
+    expect(flagsOf(at(program, ["widgets", "purge"]))).not.toContain(
+      "--no-wait"
+    );
+  });
+
   it("include --locale where the operation declares content", () => {
     const { program } = built([ENTRIES, LIST]);
     expect(flagsOf(at(program, ["entries", "list"]))).toContain("--locale");
@@ -153,6 +222,80 @@ describe("a built command's flags", () => {
       "--json",
       "--reveal",
     ]);
+  });
+});
+
+describe("--production-database", () => {
+  it("is on a run this machine's door can refuse for a production stamp, and on no other", () => {
+    const { program } = built([PURGE, WIPE, RAISED, SITE_PURGE, PLAIN, LIST]);
+    const has = (words: string[]) =>
+      flagsOf(at(program, words)).includes("--production-database");
+    expect(has(["widgets", "purge"])).toBe(true);
+    expect(has(["widgets", "wipe"])).toBe(true);
+    expect(has(["widgets", "rename"])).toBe(true);
+    expect(has(["widgets", "erase"])).toBe(false);
+    expect(has(["widgets", "sync"])).toBe(false);
+    expect(has(["widgets", "list"])).toBe(false);
+  });
+
+  it("is offered exactly where the approval policy says a run may be refused for the stamp", () => {
+    const every = [PURGE, WIPE, RAISED, SITE_PURGE, PLAIN, LIST];
+    const { program } = built(every);
+    const offered = every.map(operation =>
+      flagsOf(at(program, operation.command)).includes("--production-database")
+    );
+    expect(offered).toEqual(every.map(mayRefuseForProductionStamp));
+    // The critical and the destroying command are offered it, the plain write isn't.
+    expect(offered).toEqual([true, true, true, false, false, false]);
+  });
+
+  it("reaches the run as this one run's leave", async () => {
+    const { program, given } = built([PURGE]);
+    await program.parseAsync(["widgets", "purge", "--production-database"], {
+      from: "user",
+    });
+    await program.parseAsync(["widgets", "purge"], { from: "user" });
+    expect(given).toEqual([{ productionDatabase: true }, {}]);
+  });
+});
+
+describe("--yes", () => {
+  /** A change through a live site's door: a person's run of it is asked about at their terminal. */
+  const SITE_CHANGE = op(["widgets", "tidy"], {
+    level: "change",
+    doors: ["local", "site"],
+  });
+  /** A read through a live site's door: nothing is asked, so nothing is answered. */
+  const SITE_READ = op(["widgets", "peek"], { level: "read", doors: ["site"] });
+
+  it("is on a command whose run may write on a live site, and on no other", () => {
+    const { program } = built([
+      SITE_CHANGE,
+      SITE_PURGE,
+      SITE_READ,
+      PURGE,
+      LIST,
+    ]);
+    const has = (words: string[]) =>
+      flagsOf(at(program, words)).includes("--yes");
+    expect(has(["widgets", "tidy"])).toBe(true);
+    expect(has(["widgets", "erase"])).toBe(true);
+    // A read on a site, a write only on this machine, and a plain list ask nothing on a site.
+    expect(has(["widgets", "peek"])).toBe(false);
+    expect(has(["widgets", "purge"])).toBe(false);
+    expect(has(["widgets", "list"])).toBe(false);
+  });
+
+  it("is refused as unknown on a command that can't write, not taken and ignored", async () => {
+    const { program, given } = built([SITE_CHANGE, SITE_READ]);
+    await expect(
+      program.parseAsync(["widgets", "peek", "--yes"], { from: "user" })
+    ).rejects.toMatchObject({ code: "commander.unknownOption" });
+    expect(given).toEqual([]);
+
+    // The control: the same flag reaches the run of a command that can write on a site.
+    await program.parseAsync(["widgets", "tidy", "--yes"], { from: "user" });
+    expect(given).toEqual([{ wait: true, yes: true }]);
   });
 });
 
@@ -226,6 +369,8 @@ describe("the vocabulary over every built command", () => {
       "--no-wait": [FLAG_HELP.noWait],
       "--reveal": [FLAG_HELP.reveal],
       "--locale": [FLAG_HELP.locale],
+      "--production-database": [FLAG_HELP.productionDatabase],
+      "--yes": [FLAG_HELP.yes],
       "--site": [SITE_HELP],
     });
   });

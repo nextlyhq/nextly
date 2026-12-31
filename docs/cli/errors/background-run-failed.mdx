@@ -1,0 +1,25 @@
+---
+title: BACKGROUND_RUN_FAILED
+description: "A background run the command was waiting for failed at a step; what its earlier steps did is kept, and it can be resumed from where it stopped."
+---
+
+## Cause
+
+A background run the command was waiting for failed at a step; what its earlier steps did is kept, and it can be resumed from where it stopped.
+
+A long operation, such as a backup or an import, does its work as a background run in steps, and each step saves where it got to. When a step fails, the run stops there as `failed`: the steps before it stay done, and the failed step changed nothing. The command that was waiting for it ends with exit code 1.
+
+## Fix
+
+- Read the failure in the message, and fix what it names.
+- Run `nextly jobs resume <id>` to go on from the step that failed. Nothing done before it is done again.
+- Run `nextly jobs get <id>` to see how far the run got.
+
+## Example
+
+```text
+✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 failed: The storage bucket refused the upload.
+  Why:  A step of the run failed. What its earlier steps did is kept, and the run is kept at the step that failed.
+  Next: Fix what the failure names, then run `nextly jobs resume 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10` to go on from where it stopped.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-failed  (BACKGROUND_RUN_FAILED)
+```

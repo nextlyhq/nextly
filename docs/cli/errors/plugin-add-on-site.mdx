@@ -1,0 +1,24 @@
+---
+title: PLUGIN_ADD_ON_SITE
+description: "`nextly plugins add` was aimed at a saved site with `--site`. Plugins are added in code, on your machine, and reach a site when it is deployed."
+---
+
+## Cause
+
+`nextly plugins add` was aimed at a saved site with `--site`. Plugins are added in code, on your machine, and reach a site when it is deployed.
+
+`nextly plugins add` was run with `--site <name>`, aimed at a saved site. Plugins are added in code: the package, the lockfile, `nextly.config.ts` and the build change together on your machine, and a site gets them when that change is deployed. So a run aimed at a site is refused before anything is read or changed.
+
+## Fix
+
+- Run `nextly plugins add <name>` without `--site` in your project, on your machine.
+- Commit the change, and deploy it. The deploy's build applies the plugin to the site's database.
+
+## Example
+
+```text
+✗ A plugin can't be added on the site "production".
+  Why:  Plugins are added in code: the package, the configuration and the build change together, and a site gets them when it is deployed. Nothing was changed.
+  Next: Run `nextly plugins add` without `--site` on your machine, commit the change, and deploy it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-on-site  (PLUGIN_ADD_ON_SITE)
+```

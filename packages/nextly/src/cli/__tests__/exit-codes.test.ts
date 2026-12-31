@@ -17,7 +17,10 @@ import { COMPONENT_MAP_CHECK_EXIT } from "../commands/component-map-check-comman
 import { COMMAND_EXIT_CODES } from "../exit-codes";
 import { createProgram } from "../program";
 
-import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
+import {
+  commandAt,
+  handRegisteredPaths,
+} from "./helpers/answer-only-invocations";
 
 const SHARED =
   "0 done or nothing to do · 1 failed or refused · 4 stopped by the start-up probe (NEXTLY_STARTUP_PROBE is set) · 130 interrupted";
@@ -32,8 +35,26 @@ const OWN: Record<string, string[]> = {
   "generate:types": [
     "with --check: 2 the component map is out of step with the config, 1 it could not be checked",
   ],
+  "migrate:check": [
+    "2 out of step: a finding in the migrations, their snapshots or the config",
+  ],
   whoami: [
     "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",
+  ],
+  "agents setup": [
+    "2 refused before anything changed: nobody to approve the plan without --yes, a coding tool Nextly doesn't set up, or no nextly installed",
+  ],
+  "ai test": [
+    "2 a check failed: a key, a model or a budget, each named with what to do",
+    "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+  ],
+  "ai setup": [
+    "2 Test my key found a failure, or refused until something named is fixed: a key given as an argument, an answer with no flag, an env file git keeps, a provider the config must name",
+    "5 with --site: a change waits for a person's approval on the site",
+    "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+  ],
+  "ai status": [
+    "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
   ],
   ...Object.fromEntries(
     [
@@ -44,12 +65,21 @@ const OWN: Record<string, string[]> = {
       "media orphans",
       "media reindex-usage",
       "media remove-sizes",
+      "trash empty",
+      "trash list",
+      "trash restore",
       "webhooks:prune",
       "workflow:move-stranded",
       "workflow:stranded",
     ].map(name => [
       name,
       [
+        // The trash commands' own refusal, before the local owner rule's.
+        ...(name.startsWith("trash ")
+          ? [
+              "2 refused: a database not on this machine, or --cwd naming another project",
+            ]
+          : []),
         "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
       ],
     ])
@@ -69,14 +99,22 @@ const OWN: Record<string, string[]> = {
       "plugins add",
       "plugins install",
       "plugins uninstall",
+      "plugins update",
       "repair-columns",
+      "setup token",
       "setup-token",
       "users create",
       "users create-admin",
       "users:create-admin",
+      "mcp",
     ].map(name => [
       name,
       [
+        ...(name === "mcp"
+          ? [
+              "2 refused before serving: AI turned off, a database not on this machine, or a saved site that can't be reached as an agent (AI access Off, or not signed in)",
+            ]
+          : []),
         ...(name === "users create"
           ? [
               "2 refused: a database not on this machine, or a role other than admin",
@@ -91,7 +129,11 @@ const OWN: Record<string, string[]> = {
             ]
           : name === "migrate"
             ? ["2 an applied migration file was edited since it ran"]
-            : []),
+            : name === "migrate:status"
+              ? [
+                  "with --check: 2 the database and the migrations folder are out of step, 1 it could not tell (a migration in progress, a lock it cannot read, settings that name two databases)",
+                ]
+              : []),
         "2 refused on a database on this machine with an administrator: the person chosen can no longer act",
       ],
     ])
@@ -121,6 +163,10 @@ const OWN: Record<string, string[]> = {
  */
 const MAY_CONNECT = new Set([
   "add",
+  "mcp",
+  "ai setup",
+  "ai status",
+  "ai test",
   "build",
   "db:sync",
   "events abandon",
@@ -143,9 +189,14 @@ const MAY_CONNECT = new Set([
   "plugins add",
   "plugins install",
   "plugins uninstall",
+  "plugins update",
   "prune",
   "repair-columns",
+  "setup token",
   "setup-token",
+  "trash empty",
+  "trash list",
+  "trash restore",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",
@@ -184,7 +235,9 @@ function printedHelp(command: Command): string {
 }
 
 const program = createProgram();
-const paths = commandPaths(program).map(path => path.join(" "));
+// A command built from the operation list ends its help with its operation's codes, which
+// `render/__tests__/exit-codes.test.ts` holds.
+const paths = handRegisteredPaths(program).map(path => path.join(" "));
 
 describe("every command's help ends with its exit codes", () => {
   it("reads a command list that is there", () => {
@@ -240,7 +293,9 @@ describe("every command's help ends with its exit codes", () => {
           OWN[name]?.every(line => !line.includes("with an administrator"))
         )
         .concat([
+          "mcp",
           "migrate",
+          "migrate:status",
           "repair-columns",
           "users create",
           "users create-admin",

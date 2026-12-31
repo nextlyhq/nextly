@@ -13,7 +13,7 @@ const ctx = (user: { id: string } | null) =>
   }) as never;
 
 describe("the fills told to their publisher", () => {
-  it("names each fill the caller is owed by its component's title, with where the sets are", async () => {
+  it("names each fill the caller is owed by its component's title", async () => {
     const take = vi.fn(async () => [
       { area: "header" as const, component: "c1" },
     ]);
@@ -26,7 +26,6 @@ describe("the fills told to their publisher", () => {
       fills: [
         { area: "header", component: { id: "c1", title: "Acme header" } },
       ],
-      setsAddress: "/admin/collections/site_layouts",
     });
     expect(take).toHaveBeenCalledWith("u1");
   });

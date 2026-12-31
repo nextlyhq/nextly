@@ -1,23 +1,52 @@
-// Auto-detects PostgreSQL provider from DATABASE_URL pattern
+// Auto-detects the PostgreSQL provider from the host the adapter connects to
 // and returns appropriate connection defaults.
 // Standard pg driver works with all providers - only config changes.
 import { poolDefaultsFor } from "@nextlyhq/adapter-drizzle/serverless";
 
 export type PostgresProvider = "standard" | "neon" | "supabase";
 
+/**
+ * A provider's connection defaults.
+ *
+ * No statement timeout among them: one the adapter chose would have to be sent
+ * as a startup parameter, and a transaction-mode pooler (PgBouncer, Supavisor,
+ * Neon's pooled host) refuses a startup parameter it does not track, or drops
+ * it unseen. A statement timeout is the database role's to set
+ * (`ALTER ROLE … SET statement_timeout`), or the `statementTimeout` option's,
+ * where the operator has made sure the pooler passes it on.
+ */
 export interface ProviderDefaults {
   ssl: boolean;
   poolMax: number;
   poolMin: number;
   idleTimeoutMs: number;
   connectionTimeoutMs: number;
-  statementTimeoutMs: number;
   retryAttempts: number;
 }
 
-// Detect provider from URL pattern or explicit override
+/** The domains each provider's hosts are under, as their connection strings name them. */
+const PROVIDER_DOMAINS: ReadonlyArray<[PostgresProvider, readonly string[]]> = [
+  // Direct and pooled hosts alike: `ep-…[-pooler].<region>.aws.neon.tech`.
+  ["neon", ["neon.tech"]],
+  // `db.<ref>.supabase.co` directly, `<region>.pooler.supabase.com` through
+  // Supavisor.
+  ["supabase", ["supabase.co", "supabase.com"]],
+];
+
+/**
+ * The provider of the database at `host`: `explicitProvider` (`DB_PROVIDER`)
+ * when it names one, else the provider whose domain `host` is under.
+ *
+ * Judged from the host name alone, never from the whole connection string,
+ * whose user, password and database name are the operator's to choose: a
+ * database named `neon_archive` on a server of one's own is not Neon.
+ *
+ * @param host - The host the adapter connects to, as configured or read from
+ *   the connection string (`undefined` when neither names one)
+ * @param explicitProvider - `DB_PROVIDER`, which wins when it is valid
+ */
 export function detectPostgresProvider(
-  url: string,
+  host: string | undefined,
   explicitProvider?: string
 ): PostgresProvider {
   // Explicit override takes priority (if valid)
@@ -32,14 +61,15 @@ export function detectPostgresProvider(
     }
   }
 
-  // Auto-detect from URL hostname
-  if (url.includes(".neon.tech") || url.includes("neon.")) {
-    return "neon";
+  // A fully qualified name may end in a dot; a name is case-insensitive.
+  const name = (host ?? "").trim().toLowerCase().replace(/\.$/, "");
+  for (const [provider, domains] of PROVIDER_DOMAINS) {
+    if (
+      domains.some(domain => name === domain || name.endsWith(`.${domain}`))
+    ) {
+      return provider;
+    }
   }
-  if (url.includes(".supabase.") || url.includes("supabase.")) {
-    return "supabase";
-  }
-
   return "standard";
 }
 
@@ -53,8 +83,8 @@ export interface ProviderDefaultsOptions {
    * connection as surely as any other. So does the wait for a connection,
    * except on Neon: pg bounds opening a connection with the same setting, and
    * a Neon compute waking from suspend needs longer than the serverless wait
-   * to accept one. The provider keeps every other setting: SSL, the statement
-   * timeout, the connect retries.
+   * to accept one. The provider keeps every other setting: SSL and the connect
+   * retries.
    */
   serverless?: boolean;
   /**
@@ -105,7 +135,6 @@ function providerOwnDefaults(provider: PostgresProvider): ProviderDefaults {
         poolMin: 0,
         idleTimeoutMs: 10000,
         connectionTimeoutMs: 20000,
-        statementTimeoutMs: 30000,
         retryAttempts: 5,
       };
     case "supabase":
@@ -116,7 +145,6 @@ function providerOwnDefaults(provider: PostgresProvider): ProviderDefaults {
         poolMin: 0,
         idleTimeoutMs: 30000,
         connectionTimeoutMs: 15000,
-        statementTimeoutMs: 15000,
         retryAttempts: 3,
       };
     case "standard":
@@ -128,7 +156,6 @@ function providerOwnDefaults(provider: PostgresProvider): ProviderDefaults {
         poolMin: 0,
         idleTimeoutMs: 30000,
         connectionTimeoutMs: 15000,
-        statementTimeoutMs: 15000,
         retryAttempts: 3,
       };
   }

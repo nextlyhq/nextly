@@ -107,8 +107,9 @@ import {
 } from "./page-read-meter";
 
 /**
- * The page counted, as Page settings shows it: at every level, counting
- * included, so each step of the count can be read off it.
+ * The page counted, as Page settings shows it: once it nears its limit, or
+ * when the count fails, and not while it is counted, so each step of the
+ * count can be read off it. The page counted here is near its limit.
  */
 function Counted(
   props: Omit<PageDataCountInputs, "counts">
@@ -119,9 +120,9 @@ function Counted(
 
 const counted: PageReadReport = {
   cap: 500,
-  used: 3,
+  used: 400,
   refused: 0,
-  byKind: { entries: 3 },
+  byKind: { entries: 400 },
   unread: [],
 };
 
@@ -180,9 +181,8 @@ describe("a count that could not be made", () => {
     render(
       <Counted editor={editor} drawnWith={drawnWith} regions={NO_REGIONS} />
     );
-    expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: counting. What's this?"
-    );
+    // Not shown while the page is counted.
+    expect(screen.queryByRole("button")).toBeNull();
     await wait(2000);
     await settle();
     expect(countWithStages).toHaveBeenCalledTimes(1);
@@ -200,15 +200,14 @@ describe("a count that could not be made", () => {
     expect(meter().getAttribute("data-standing")).toBe("failed");
 
     fireEvent.click(meter());
-    expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: counting. What's this?"
-    );
+    // Not shown while the page is counted.
+    expect(screen.queryByRole("button")).toBeNull();
     // At once, not after the moment the page is given to settle.
     await wait(0);
     await settle();
     expect(countWithStages).toHaveBeenCalledTimes(2);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
   });
 });
@@ -225,9 +224,8 @@ describe("a count that never answers", () => {
     expect(countWithStages).toHaveBeenCalledTimes(1);
     // Still counting well into its while: a slow count is not a failed one.
     await wait(15_000);
-    expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: counting. What's this?"
-    );
+    // Not shown while the page is counted.
+    expect(screen.queryByRole("button")).toBeNull();
     await wait(5_000);
     expect(meter().getAttribute("aria-label")).toBe(
       "Content this page loads: couldn’t count. Retry"
@@ -236,7 +234,7 @@ describe("a count that never answers", () => {
     await wait(0);
     await settle();
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
   });
 });
@@ -259,7 +257,7 @@ describe("an editor that renders more often than the count waits", () => {
     // Two seconds after the page was drawn, once.
     expect(countWithStages).toHaveBeenCalledTimes(1);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
   });
 
@@ -283,7 +281,7 @@ describe("an editor that renders more often than the count waits", () => {
     await settle();
     expect(countWithStages).toHaveBeenCalledTimes(1);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
   });
 
@@ -341,15 +339,14 @@ describe("a page changing all the while its counts are slow", () => {
     countWithStages.mockResolvedValue(counted);
     await changingMeter()(20_000);
     expect(countWithStages).not.toHaveBeenCalled();
-    expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: counting. What's this?"
-    );
+    // Not shown while the page is counted.
+    expect(screen.queryByRole("button")).toBeNull();
     // Once it rests, the count is made.
     await wait(2000);
     await settle();
     expect(countWithStages).toHaveBeenCalledTimes(1);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
   });
 
@@ -379,7 +376,7 @@ describe("a page changing all the while its counts are slow", () => {
     expect(draws[1]?.signal?.aborted).toBe(false);
     await wait(5000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
   });
 
@@ -393,9 +390,8 @@ describe("a page changing all the while its counts are slow", () => {
     await wait(2000);
     expect(countWithStages).toHaveBeenCalledTimes(1);
     await wait(19_900);
-    expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: counting. What's this?"
-    );
+    // Not shown while the page is counted.
+    expect(screen.queryByRole("button")).toBeNull();
     await wait(100);
     expect(meter().getAttribute("aria-label")).toBe(
       "Content this page loads: couldn’t count. Retry"
@@ -493,7 +489,7 @@ describe("a count given up on that answers after all", () => {
     // It answers at twenty-seven, the page unchanged since it began.
     await wait(5000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
   });
 
@@ -505,7 +501,7 @@ describe("a count given up on that answers after all", () => {
     );
     await wait(27_000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
     view.rerender(
       <Counted editor={editor} drawnWith={fresh()} regions={NO_REGIONS} />
@@ -632,17 +628,15 @@ describe("a count stopped by a change that then fails", () => {
       <Counted editor={editor} drawnWith={fresh()} regions={NO_REGIONS} />
     );
     await settle();
-    expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: counting. What's this?"
-    );
+    // Not shown while the page is counted.
+    expect(screen.queryByRole("button")).toBeNull();
     await wait(2000);
     expect(countWithStages).toHaveBeenCalledTimes(2);
-    expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: counting. What's this?"
-    );
+    // Not shown while the page is counted.
+    expect(screen.queryByRole("button")).toBeNull();
     await wait(1000);
     expect(meter().getAttribute("aria-label")).toBe(
-      "Content this page loads: 3 of 500, within the limit. What's this?"
+      "Content this page loads: 400 of 500, near the limit. What's this?"
     );
   });
 });

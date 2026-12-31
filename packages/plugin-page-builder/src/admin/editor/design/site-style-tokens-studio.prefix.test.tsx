@@ -28,6 +28,11 @@ const panels = vi.hoisted(() => ({
       },
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => true }));
 
 vi.mock("../../site-style-client", async () => {
@@ -84,7 +89,7 @@ const accent = {
 
 function studio(merged: { prefix?: string; tokens: (typeof brand)[] }) {
   return (
-    <TokensStudio merged={merged} supplied={undefined} pending={false}>
+    <TokensStudio merged={merged} code={undefined} pending={false}>
       <VariablesTab />
     </TokensStudio>
   );

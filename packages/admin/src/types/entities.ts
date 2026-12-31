@@ -297,6 +297,11 @@ export interface SingleAdminOptions {
    */
   opensIn?: string;
   /**
+   * The field it opens on, where several fields have a document view that
+   * asks to open first; boot holds it to one of them.
+   */
+  mainField?: string;
+  /**
    * This Single's preview, as much of it as SURVIVES being stored.
    *
    * Derived from the core config type by NAMING the fields that survive, rather
@@ -462,8 +467,9 @@ export type UpdateSinglePayload = Omit<
 > & {
   versions?: boolean;
   /** Durable versions kept per document. `false` = unlimited, a number = keep
-   *  that many, undefined = the default (50). Ignored when `versions` is off. */
-  versionsMaxPerDoc?: number | false;
+   *  that many, null = the default (50); undefined leaves it as it is. Ignored
+   *  when `versions` is off. */
+  versionsMaxPerDoc?: number | false | null;
   revalidate?: boolean;
   webhooks?: boolean;
   /** The review workflow it names, by slug; null removes it. */

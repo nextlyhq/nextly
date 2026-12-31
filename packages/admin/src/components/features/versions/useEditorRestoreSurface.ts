@@ -19,7 +19,7 @@ import { viewFieldRefusal } from "../entries/EntryForm/document-view-field-refus
 
 import type { EditorRestoreSurface } from "./document-history-context";
 import { createEditorRestore, type EditorRestore } from "./editor-restore";
-import { formFieldsWithin } from "./snapshot-to-form-values";
+import { namedLayoutOf } from "./snapshot-to-form-values";
 
 /**
  * The restore a form's values go back through: one per form, shared by the
@@ -34,6 +34,9 @@ export function useFormRestore<T extends FieldValues>(
         getValues: () => form.getValues(),
         setValue: (name, value, options) =>
           form.setValue(name as Path<T>, value as T[Path<T>], options),
+        control: form.control,
+        watch: listener =>
+          form.subscribe({ formState: { values: true }, callback: listener }),
       }),
     [form]
   );
@@ -96,11 +99,7 @@ export function useEditorRestoreSurface<T extends FieldValues>({
   }, [readOnly]);
 
   return useMemo(() => {
-    const placed = formFieldsWithin(fields);
-    const named = new Map(placed.map(({ field }) => [field.name, field]));
-    const around = new Map(
-      placed.map(({ field, within }) => [field.name, within])
-    );
+    const { named, around } = namedLayoutOf(fields);
     const translatable = localized
       ? new Set(
           [...named.values()]

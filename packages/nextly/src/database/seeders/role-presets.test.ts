@@ -260,6 +260,35 @@ describe("the View activity log permission", () => {
   });
 });
 
+// Manage AI access decides how far AI agents reach into the site, which is
+// an owner's decision: owners hold it by the super-admin bypass, and no
+// preset takes it, Admin included, so a role reaches it only when given it.
+describe("the Manage AI access permission", () => {
+  const manageAIAccess = perm("manage", "ai-access");
+
+  it("is held by no preset, Admin included", () => {
+    const holders = ROLE_PRESETS.filter(
+      p => resolvePreset(p, [manageAIAccess], EVERY_PRESET).length > 0
+    ).map(p => p.slug);
+    expect(holders).toEqual([]);
+  });
+
+  it("is withheld from an admin that still takes every other system permission", () => {
+    // The control: the same list with the permission in it still gives an
+    // admin its settings and the activity log, so the refusal is of this one.
+    const granted = slugs(
+      resolvePreset(
+        preset("admin"),
+        [...PERMISSIONS, manageAIAccess, perm("read", "activity-log")],
+        EVERY_PRESET
+      )
+    );
+    expect(granted).not.toContain("manage-ai-access");
+    expect(granted).toContain("manage-settings");
+    expect(granted).toContain("read-activity-log");
+  });
+});
+
 describe("the presets against each other", () => {
   const of = (slug: string) =>
     new Set(slugs(resolvePreset(preset(slug), PERMISSIONS, EVERY_PRESET)));

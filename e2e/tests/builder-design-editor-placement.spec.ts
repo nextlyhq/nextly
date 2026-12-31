@@ -8,8 +8,8 @@
  * measured, edited five times and measured again. It must open just outside
  * the panel's outer edge, level with its row (or raised just enough to fit
  * in the window, never over the panel), leave its row uncovered, and not
- * move while it is edited. Each add row is pressed too: its new row's editor
- * must open in the same place beside the new row.
+ * move while it is edited. Each add row is pressed too: the form it opens
+ * must open in the same place beside the add row, and add nothing on Escape.
  *
  * All of it runs at 1440×900 and again in a short 1280×720 window, where the
  * last rows' editors have to be raised to fit.
@@ -289,6 +289,24 @@ const typed =
   };
 
 /**
+ * Types a type size: one that grows with the screen, as a new site's first
+ * headings do, in its "On large screens" field, and any other in its one Size.
+ */
+const typeSizeTyped = async (
+  page: Page,
+  editor: Locator,
+  round: number
+): Promise<void> => {
+  const fluid = editor.getByRole("textbox", { name: "On large screens" });
+  const fixed = editor.getByRole("textbox", { name: "Size, light" });
+  await expect(fluid.or(fixed).first()).toBeVisible();
+  const edit = (await fluid.isVisible())
+    ? typed("On large screens", ["40", "42", "44", "46", "50"])
+    : typed("Size, light", ["1", "1.25", "1.5", "1.75", "2"]);
+  await edit(page, editor, round);
+};
+
+/**
  * Renames the variable, a name no other variable has: two variables may not
  * share a name, and both the first and the last row are renamed.
  */
@@ -323,7 +341,7 @@ const KINDS: readonly Kind[] = [
     name: "a type size",
     tab: /^(Type|Text)$/,
     rows: variableRows(/^Type scale, \d+$/),
-    edit: typed("Size, light", ["1", "1.25", "1.5", "1.75", "2"]),
+    edit: typeSizeTyped,
   },
   {
     name: "a font",
@@ -414,28 +432,78 @@ const KINDS: readonly Kind[] = [
   {
     name: "the content width",
     tab: /^Spacing$/,
-    rows: variableRows(/^Content width, \d+$/),
+    rows: variableRows(/^Widths, \d+$/),
     edit: typed("Light", ["60", "62", "64", "66", "68"]),
   },
 ];
 
-/** Each add row, the tab it is in, and how its new row's editor is edited. */
+/**
+ * Types into a field and leaves it, as Tab does: Enter in an add form's field
+ * adds, which would close it.
+ */
+const filled =
+  (field: (form: Locator) => Locator, value: (round: number) => string) =>
+  async (_page: Page, form: Locator, round: number): Promise<void> => {
+    const into = field(form);
+    await into.fill(value(round));
+    await into.press("Tab");
+    await expect(into).toHaveValue(value(round));
+  };
+
+/** The size typed on each round. */
+const sizeOf = (round: number): string => SIZES[round] ?? "";
+
+const textbox =
+  (name: string) =>
+  (form: Locator): Locator =>
+    form.getByRole("textbox", { name, exact: true });
+
+/**
+ * Each add row, the tab it is in, and how the form it opens is edited. The
+ * Add color form has a spec of its own (builder-colour-add.spec.ts).
+ */
 const ADDS: readonly { add: string; tab: RegExp; edit: Kind["edit"] }[] = [
   {
-    add: "Add color to Text and surfaces",
-    tab: /^Colou?rs$/,
-    edit: KINDS[0]!.edit,
+    add: "Add type size",
+    tab: /^(Type|Text)$/,
+    edit: filled(textbox("Size"), sizeOf),
   },
-  { add: "Add type size", tab: /^(Type|Text)$/, edit: KINDS[1]!.edit },
-  { add: "Add font", tab: /^(Type|Text)$/, edit: KINDS[2]!.edit },
+  {
+    add: "Add font",
+    tab: /^(Type|Text)$/,
+    // It has one field, the font to pick: pressing "Add font" without one
+    // says so, which makes the form taller.
+    edit: async (_page, form) => {
+      await form.getByRole("button", { name: "Add font", exact: true }).click();
+      await expect(form.getByText("Choose a font first.")).toBeVisible();
+    },
+  },
   {
     add: "Add font weight",
     tab: /^(Type|Text)$/,
-    edit: renamed("Weight"),
+    edit: filled(textbox("Name"), round => `Weight ${round}`),
   },
-  { add: "Add spacing", tab: /^Spacing$/, edit: KINDS[5]!.edit },
-  { add: "Add radius", tab: /^Spacing$/, edit: KINDS[6]!.edit },
-  { add: "Add shadow", tab: /^Spacing$/, edit: KINDS[7]!.edit },
+  {
+    add: "Add spacing",
+    tab: /^Spacing$/,
+    edit: filled(textbox("Value"), sizeOf),
+  },
+  {
+    add: "Add radius",
+    tab: /^Spacing$/,
+    edit: filled(textbox("Value"), sizeOf),
+  },
+  {
+    add: "Add shadow",
+    tab: /^Spacing$/,
+    edit: filled(
+      form =>
+        form
+          .getByRole("group", { name: "Layer 1" })
+          .getByLabel("Blur", { exact: true }),
+      sizeOf
+    ),
+  },
 ];
 
 /**
@@ -565,7 +633,7 @@ for (const window of [
     });
   });
 
-  test(`each add row opens its new row's editor beside it and holds there, at ${size}`, async ({
+  test(`each add row opens its form beside it and holds there, at ${size}`, async ({
     page,
   }) => {
     test.setTimeout(300_000);
@@ -577,17 +645,16 @@ for (const window of [
         await openTab(panel, tab);
         const button = panel.getByRole("button", { name: add, exact: true });
         await button.scrollIntoViewIfNeeded();
+        // The line the add row is on, held before its form opens and hides
+        // the panel from role queries: the form is level with it.
+        const row = await button.locator("xpath=..").elementHandle();
+        if (row === null) throw new Error(`[e2e] ${add}: no row`);
+        const listed = await panel.locator(".nx-vars__row").count();
         await button.click();
         const editor = openEditor(page);
         await expect(editor).toBeVisible();
         await expect(editor).toHaveAttribute("data-nx-popup", "held");
         await settled(page);
-        // The new row is the one drawn as open.
-        // By its label rather than its role: the open editor hides the
-        // panel from role queries.
-        const row = page.locator(
-          'section[aria-label="Design panel"] .nx-vars__row[data-open]'
-        );
         const before = await expectBesideRow(page, editor, row, add);
         for (let round = 0; round < 5; round += 1) {
           await edit(page, editor, round);
@@ -600,6 +667,9 @@ for (const window of [
         }
         await page.keyboard.press("Escape");
         await expect(editor).toHaveCount(0);
+        await expect(button).toBeFocused();
+        await expect(panel.locator(".nx-vars__row")).toHaveCount(listed);
+        await row.dispose();
       }
     });
   });

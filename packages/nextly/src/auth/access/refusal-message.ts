@@ -48,6 +48,8 @@ const SYSTEM_NAMES: Readonly<Record<SystemResource, string>> = {
   "content-releases": "content releases",
   "background-jobs": "background jobs",
   "activity-log": "the activity log",
+  "ai-access": "AI access",
+  "system-alerts": "system alerts",
 };
 
 const NOTHING_NAMED = "You can't do that.";

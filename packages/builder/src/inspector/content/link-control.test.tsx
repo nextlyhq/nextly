@@ -46,6 +46,7 @@ import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { commitLinkChanges } from "./link-control";
+import { pressOutside } from "../../shared/press-outside.fixture";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -310,6 +311,22 @@ describe("the link group", () => {
     expect(screen.getByLabelText("Label")).toBeDefined();
   });
 
+  it("heads each collection's pages with the collection's name as it was typed", async () => {
+    // A collection's name is the site's, not the picker's own label: it takes
+    // the typed-name style (no capitals), as a colour group's heading does.
+    mount("acme/heading", {}, { findLinkTargets: targetsService() });
+    await typeInto("pric");
+    const heading = document.getElementById(
+      within(screen.getByRole("listbox"))
+        .getByRole("group", { name: "Landing pages" })
+        .getAttribute("aria-labelledby") ?? ""
+    );
+    expect(heading?.textContent).toBe("Landing pages");
+    expect(heading?.classList.contains("nx-vars__group-name--typed")).toBe(
+      true
+    );
+  });
+
   it("chooses with the keyboard: arrows move, Enter writes the page's path", async () => {
     const editor = mount(
       "acme/heading",
@@ -547,9 +564,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     const editor = mount("acme/heading", {}, undefined);
     await openAndSettle();
     typeAddress("https://example.com/about");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(written(editor)).toEqual({ href: "https://example.com/about" });
   });
@@ -558,10 +573,18 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     const editor = mount("acme/heading", {}, undefined);
     await openAndSettle();
     typeAddress("example.com");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(written(editor)).toEqual({ href: "https://example.com" });
+  });
+
+  it("writes nothing when a stored address is opened and left untouched, even one it would spell otherwise", async () => {
+    // A bare domain stored before addresses were completed: opening the
+    // popup and leaving it must not rewrite it as "https://example.com".
+    const editor = mount("acme/heading", { href: "example.com" }, undefined);
+    await openAndSettle();
+    await act(async () => pressOutside());
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(editor.apply).not.toHaveBeenCalled();
   });
 
   it("writes nothing for words left in the search: a search, not an address", async () => {
@@ -574,9 +597,7 @@ describe("the link's popup, which keeps what is typed however it closes", () => 
     );
     await openAndSettle();
     typeAddress("pricing");
-    act(() => {
-      fireEvent.pointerDown(document.body);
-    });
+    await act(async () => pressOutside());
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(editor.apply).not.toHaveBeenCalled();
   });
@@ -931,5 +952,65 @@ describe("typing that starts on the link before its search has focus", () => {
     fireEvent.keyDown(trigger(), { key: " " });
     fireEvent.keyDown(trigger(), { key: "a", ctrlKey: true });
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});
+
+describe("typing in the search without a pause", () => {
+  it("keeps every key of a long address typed faster than React can draw between keys", () => {
+    // Keys arriving faster than the scheduler gets a turn: each one is drawn
+    // at once, and nothing the search schedules for later may pile up across
+    // them. Work left waiting after each key's drawing counted, to React, as
+    // an update nested in the one before; past fifty in a row it refused the
+    // next key's update ("Maximum update depth exceeded") and the field put
+    // the previous text back, so a long address typed without a pause lost a
+    // letter every fifty or so.
+    mount("acme/heading", {}, { findLinkTargets: targetsService() });
+    fireEvent.click(trigger());
+    const field = search() as HTMLInputElement;
+    const typed =
+      "https://shop.example.com/collections/summer-2026/products/item-12345678901234567890";
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )?.set;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reported: unknown[] = [];
+    const consoleLines: string[] = [];
+    const onError = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    const actEnvironment = (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT;
+    // Outside `act`, as a browser delivers keys: each event is handled and
+    // drawn on its own, and nothing scheduled for later runs in between.
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      for (let at = 1; at <= typed.length; at += 1) {
+        setValue?.call(field, typed.slice(0, at));
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } finally {
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+      window.removeEventListener("error", onError);
+      // Read before the spy is restored, which forgets its calls.
+      consoleLines.push(
+        ...errors.mock.calls.map(call => call.map(String).join(" "))
+      );
+      errors.mockRestore();
+    }
+    // A refused update reported anywhere fails this, the console included:
+    // React may report the error rather than let it reach the page.
+    expect(
+      consoleLines.filter(line => /Maximum update depth|#185/.test(line))
+    ).toEqual([]);
+    expect(reported.map(String)).toEqual([]);
+    expect(field.value).toBe(typed);
   });
 });

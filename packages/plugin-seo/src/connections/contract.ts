@@ -80,8 +80,47 @@ export interface SearchConsoleState {
   failed?: ConnectionAttempt & { message: string };
 }
 
+/**
+ * Whether this site sends search pings (IndexNow's notices): only a
+ * production site does, and not while it is held. `local` and `staging` send
+ * none, and the changes they note are dropped; a held site's wait, unsent,
+ * and are told once it isn't.
+ */
+export type SearchPings = "sent" | "local" | "staging" | "held";
+
+/**
+ * Whether a site with `site`'s environment and held state sends search
+ * pings: the one rule IndexNow's notices and the Overview both read.
+ */
+export function searchPingsOf(site: {
+  readonly environment: "local" | "staging" | "production";
+  readonly held: boolean;
+}): SearchPings {
+  if (site.environment !== "production") return site.environment;
+  return site.held ? "held" : "sent";
+}
+
+/**
+ * What the Overview says about search pings on a site that sends none, in
+ * plain words; nothing where they are sent.
+ */
+export function searchPingsLine(pings: SearchPings): string | undefined {
+  switch (pings) {
+    case "sent":
+      return undefined;
+    case "held":
+      return "This site is held, so its search pings wait until it isn't.";
+    case "local":
+      return "This is a local site, so no search pings are sent from it.";
+    case "staging":
+      return "This is a staging site, so no search pings are sent from it.";
+  }
+}
+
 /** What the connections route answers. */
 export interface ConnectionsBody {
+  /** Whether this site sends search pings, by its environment and held state. */
+  searchPings: SearchPings;
   searchConsole: SearchConsoleState;
   /**
    * IndexNow: whether the settings switch it on, its last attempt to tell

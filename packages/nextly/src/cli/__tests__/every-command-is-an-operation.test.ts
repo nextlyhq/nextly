@@ -32,6 +32,18 @@ import { addOperationCommands, builtOperationOf } from "../render/build";
  */
 const REGISTERED_BY_HAND: readonly string[] = [
   "add",
+  // Writes the coding tools' project files and adds a package on this machine, and reaches no
+  // database, so it runs no operation's run path; its ID is `agents.setup`. Its group answers
+  // to its singular too.
+  "agent setup",
+  "agents setup",
+  // Moves onto the list once an operation's run can end with its result and
+  // exit 2, as a test whose checks failed does; it keeps the ID `ai.test`.
+  "ai test",
+  // Each runs more than one operation, or reads core's AI status beside the AI package's
+  // settings, so neither is one operation; their IDs are `ai.setup` and `ai.status`.
+  "ai setup",
+  "ai status",
   "build",
   "codemods run",
   "db:sync",
@@ -44,6 +56,10 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "login",
+  "logout",
+  // A server for coding tools that serves many operations over one connection, so not one.
+  "mcp",
   "media make-thumbnails",
   "media move-uploads",
   "media orphans",
@@ -59,20 +75,23 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "migrate:resolve",
   "migrate:status",
   "permissions:cleanup",
+  // Sends several operations in one call, so not one operation itself.
+  "plan run",
   "plugins add",
-  "plugins info",
   "plugins install",
-  "plugins list",
   "plugins uninstall",
+  // Moves onto the list with `plugins add`, whose plan and apply it runs.
+  "plugins update",
   "prune",
   "repair-columns",
+  "setup token",
   "setup-token",
   "sync",
-  "telemetry disable",
-  "telemetry enable",
-  "telemetry reset",
-  "telemetry status",
-  "upgrade",
+  // Judged per collection by the trash, which needs a permission named from the collection each
+  // run reaches; they move onto the list with the per-collection operations.
+  "trash empty",
+  "trash list",
+  "trash restore",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",
@@ -160,6 +179,7 @@ describe("the walk", () => {
       [
         {
           id: "widgets.new",
+          version: 1,
           command: ["widgets", "new"],
           summary: "New widget",
           doors: ["local"],

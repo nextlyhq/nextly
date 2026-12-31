@@ -14,6 +14,7 @@ import type {
   PluginProxyHandler,
   ProxyAnswer,
 } from "../../plugins/proxy/proxy-types";
+import { setNextlyLogger } from "../../observability/logger";
 import { REWRITE_HEADER } from "../../plugins/proxy/rewritten-request";
 import { createNextlyProxy, type NextlyProxyDeps } from "../proxy";
 
@@ -419,5 +420,109 @@ describe("a handler's rewrite", () => {
     expect(await response?.text()).toBe("from handle");
     expect(early).not.toHaveBeenCalled();
     expect(rewrites).toEqual([]);
+  });
+});
+
+/**
+ * A deployment whose environment the start refuses, such as a preview built
+ * without a database, never starts Nextly. A rewrite to a route behind
+ * Nextly would meet a Nextly that cannot answer, where the site's own page
+ * at that address can.
+ */
+describe("an environment Nextly cannot start with", () => {
+  /** A logger whose warnings the test reads. */
+  function watchedLogger() {
+    const warn = vi.fn();
+    setNextlyLogger({ warn, error: vi.fn(), info: vi.fn(), debug: vi.fn() });
+    return warn;
+  }
+
+  afterEach(() => {
+    setNextlyLogger(undefined);
+  });
+
+  it("lets an address an early answer would rewrite through to the page, starting nothing", async () => {
+    const warn = watchedLogger();
+    const { deps, calls, rewrites } = fakeNext();
+    const start = vi.fn(async () => undefined);
+    deps.start = start;
+    const environmentProblems = vi.fn(async () => ["DATABASE_URL"]);
+    deps.environmentProblems = environmentProblems;
+    const proxy = createNextlyProxy(configWith(rewritingHandler), deps);
+
+    for (let asked = 0; asked < 2; asked += 1) {
+      expect(
+        await proxy(new Request("https://example.com/blog/hello.md"))
+      ).toBeUndefined();
+    }
+
+    // Served as the page, never rewritten into Nextly.
+    expect(rewrites).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(start).not.toHaveBeenCalled();
+    // Checked once, and said once, by the variable's name.
+    expect(environmentProblems).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "proxy-environment-cannot-start",
+        variables: ["DATABASE_URL"],
+      })
+    );
+  });
+
+  it("holds no request a handler claims, which would only wait for a start that cannot come", async () => {
+    watchedLogger();
+    const { deps } = fakeNext();
+    // A start that never settles: a request waiting for it would hang.
+    const start = vi.fn(() => new Promise<never>(() => {}));
+    deps.start = start;
+    deps.environmentProblems = async () => ["DATABASE_URL"];
+
+    expect(
+      await createNextlyProxy(
+        configWith(copyHandler),
+        deps
+      )(new Request("https://example.com/blog/hello.md"))
+    ).toBeUndefined();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("still answers early, and starts, where the environment can start Nextly", async () => {
+    // The control: the same address and handler with nothing missing is
+    // rewritten at once as before, so the case above is the check's doing.
+    const warn = watchedLogger();
+    const { deps, rewrites } = fakeNext();
+    const start = vi.fn(() => new Promise<never>(() => {}));
+    deps.start = start;
+    deps.environmentProblems = async () => [];
+
+    await createNextlyProxy(
+      configWith(rewritingHandler),
+      deps
+    )(new Request("https://example.com/blog/hello.md"));
+
+    expect(rewrites.map(each => each.url)).toEqual([
+      "https://example.com/admin/api/copies?path=/blog/hello.md",
+    ]);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("leaves the start to decide where the check itself fails", async () => {
+    const { deps, rewrites } = fakeNext();
+    deps.start = () => new Promise<never>(() => {});
+    deps.environmentProblems = async () => {
+      throw new Error("check unavailable");
+    };
+
+    await createNextlyProxy(
+      configWith(rewritingHandler),
+      deps
+    )(new Request("https://example.com/blog/hello.md"));
+
+    expect(rewrites.map(each => each.url)).toEqual([
+      "https://example.com/admin/api/copies?path=/blog/hello.md",
+    ]);
   });
 });

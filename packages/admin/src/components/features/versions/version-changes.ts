@@ -19,6 +19,12 @@ export interface VersionChanges {
   byField: ReadonlyMap<string, FieldDiff>;
   /** How many fields the comparison covers, changed or not. */
   total: number;
+  /**
+   * The fields the comparison covers that this reader can read, by their
+   * top-level names, changed or not: the one membership `total` counts and
+   * any narrower count (a tab's share of the fields) partitions.
+   */
+  readable: readonly string[];
   /** Fields this reader may not read were left out, so a count is a floor. */
   incomplete: boolean;
   /** What to say when no authored field changed; see {@link NoChanges}. */
@@ -59,11 +65,15 @@ export function versionChangesOf(diff: VersionDiff): VersionChanges {
   for (const node of authored) {
     if (isFieldChange(node)) byField.set(node.name, node);
   }
+  // Only the fields this reader may read: a withheld field is not one of
+  // "the fields you can read".
+  const readable = authored
+    .filter(node => node.kind !== "hidden")
+    .map(node => node.name);
   return {
     byField,
-    // Only the fields this reader may read: a withheld field is not one of
-    // "the fields you can read".
-    total: authored.filter(node => node.kind !== "hidden").length,
+    total: readable.length,
+    readable,
     incomplete: diff.incomplete === true,
     whenNone: diff.fields.some(
       node => isSystemField(node) && isFieldChange(node)

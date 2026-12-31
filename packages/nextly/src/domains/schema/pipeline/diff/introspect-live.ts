@@ -17,10 +17,12 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
 
+import { parsePgTextArray } from "../../../../shared/lib/pg-text-array";
 import { foreignKeyNameForColumns } from "../../services/index-name";
 import {
   PG_CLASS_IS_THE_RELATION_THE_WRITES_HIT,
   PG_RELATION_THE_WRITES_HIT,
+  pgRelationOfStored,
 } from "../pg-visible-relation";
 
 import { sizeFromDeclaration } from "./declared-size";
@@ -109,7 +111,7 @@ const MYSQL_FK_ACTION: Record<string, ForeignKeySpec["onDelete"]> = {
  * The rows of a MySQL `execute` result. The mysql2 driver answers
  * `[rows, fields]`; a double may answer the rows alone. Null reads as none.
  */
-function mysqlResultRows<Row>(raw: unknown): Row[] {
+export function mysqlResultRows<Row>(raw: unknown): Row[] {
   const rows = (
     Array.isArray(raw) && Array.isArray((raw as unknown[])[0])
       ? (raw as [Row[], unknown])[0]
@@ -244,62 +246,6 @@ async function readMysqlConstraints(
     fks: groupMysqlForeignKeys(mysqlResultRows<MysqlForeignKeyRow>(fkRaw)),
     checks: groupMysqlChecks(mysqlResultRows<MysqlCheckRow>(checkRaw)),
   };
-}
-
-/**
- * The column names in an `array_agg` result.
- *
- * The `pg` driver hands back the raw PostgreSQL array LITERAL — the string
- * `{owner_id}` — rather than a JS array, because the subquery's result type
- * carries no registered parser. Spreading that string yielded one entry per
- * CHARACTER, so every introspected foreign key named columns like `{`, `o`,
- * `w`; the diff then compared those against real names and proposed dropping
- * and recreating the constraint on every single comparison.
- *
- * An array is still accepted, because a driver or a double may hand one over
- * already parsed, and anything else reads as "no columns" rather than as
- * characters.
- *
- * The literal's own rules: members are comma-separated, and a member is
- * double-quoted when it contains a comma, a brace, whitespace or a quote,
- * with backslash escapes inside the quotes. Identifiers rarely need that, but
- * a quoted column name is legal and this is what reads it back.
- */
-export function parsePgTextArray(value: unknown): string[] | null {
-  if (Array.isArray(value)) return value.map(String);
-  if (typeof value !== "string") return null;
-  const body = value.trim();
-  if (!body.startsWith("{") || !body.endsWith("}")) return null;
-  const inner = body.slice(1, -1);
-  return inner === "" ? [] : splitPgArrayMembers(inner);
-}
-
-/**
- * The members of an array literal's body, split at commas outside double
- * quotes, with the quotes removed and backslash escapes applied.
- */
-function splitPgArrayMembers(inner: string): string[] {
-  const out: string[] = [];
-  let current = "";
-  let quoted = false;
-  let escaped = false;
-  for (const ch of inner) {
-    if (escaped) {
-      current += ch;
-      escaped = false;
-    } else if (ch === "\\") {
-      escaped = true;
-    } else if (ch === '"') {
-      quoted = !quoted;
-    } else if (ch === "," && !quoted) {
-      out.push(current);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  out.push(current);
-  return out;
 }
 
 /**
@@ -607,6 +553,8 @@ interface MysqlRow {
   COLUMN_DEFAULT: string | null;
   DATA_TYPE: string;
   EXTRA: string;
+  /** The collation a text column compares by; null for a column holding no text. */
+  COLLATION_NAME?: string | null;
 }
 
 interface MysqlPrimaryKeyRow {
@@ -745,7 +693,7 @@ export async function introspectLiveColumns(
     const readColumns = () =>
       dbTyped.execute(
         sql`SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT,
-                 DATA_TYPE, EXTRA
+                 DATA_TYPE, EXTRA, COLLATION_NAME
           FROM information_schema.columns
           WHERE TABLE_SCHEMA = DATABASE()
             AND TABLE_NAME IN (${tableNamesIn})
@@ -898,12 +846,13 @@ export async function introspectIndexTables(
   );
   let rows: Array<{ index: string; table: string }>;
   if (dialect === "postgresql") {
+    // The index a bare name reaches, its stored name quoted before it is resolved.
     const result = (await (db as PgMysqlExecute).execute(
       sql`SELECT i.relname AS index, t.relname AS table
           FROM pg_class i
           JOIN pg_index ix ON ix.indexrelid = i.oid
           JOIN pg_class t ON t.oid = ix.indrelid
-          WHERE i.oid = to_regclass(quote_ident(i.relname))
+          WHERE i.oid = ${pgRelationOfStored(sql`i.relname`)}
             AND lower(i.relname) IN (${namesIn})`
     )) as { rows: Array<{ index: string; table: string }> };
     rows = result.rows;
@@ -2035,6 +1984,12 @@ function buildSnapshotFromMysqlRows(
     }
     const myModifier = modifierFromDeclaredType(r.COLUMN_TYPE);
     if (myModifier !== undefined) column.typeModifier = myModifier;
+    // The collation a text column compares by, so a column that must compare
+    // exactly (`slug`) and does not can be moved. The diff reads it only
+    // where the desired side states one too.
+    if (typeof r.COLLATION_NAME === "string" && r.COLLATION_NAME !== "") {
+      column.collation = r.COLLATION_NAME;
+    }
     cols.push(column);
   }
   return {

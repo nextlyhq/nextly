@@ -28,12 +28,13 @@ export const DATABASE_CONFIGS: Record<
 };
 
 /**
- * How the installer describes SQLite, wherever it asks for the database: it
- * keeps data well on one machine or one server, and not on Vercel, where the
- * project's files don't last between deploys.
+ * How the installer describes SQLite, wherever it asks for the database, in
+ * the docs' own wording: it keeps data well on one computer or one server, and
+ * not on Vercel and similar hosts, where the project's files don't last
+ * between deploys.
  */
 export const SQLITE_HINT =
-  "great on your own machine and on a single server; on Vercel, choose PostgreSQL";
+  "works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL";
 
 /**
  * Labels shown in the CLI select prompt for each database type.

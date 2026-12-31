@@ -16,7 +16,6 @@ import {
   type PlacementTarget,
 } from "@nextlyhq/blocks-engine";
 
-import { emptySlotOf } from "../../canvas/empty-slot";
 import { positionOf, type OpPosition } from "../../op-vocabulary";
 import { SECTION_BLOCK } from "../../styles/block-shortcuts";
 
@@ -203,7 +202,7 @@ function selectionPlaces(
   if (options.place === "inside") return inside;
   if (options.place === "after") return band ?? after;
   if (band !== undefined) return band;
-  return insideFirst(document, selectedId, inside, options.role)
+  return insideFirst(inside, options.role)
     ? [...inside, ...after]
     : [...after, ...inside];
 }
@@ -227,25 +226,19 @@ function bandPlaces(
 
 /**
  * Whether the places inside the selection are tried first: always for a
- * content block, and for any other block but a band when the selection holds
- * blocks and has none in it yet, so an empty container takes it inside where
- * it accepts it. A band keeps its own rule, so a Section beside an empty one
- * stays a sibling.
+ * content block, and for any other block but a band when the region it would
+ * go to holds nothing yet, so an empty container takes it inside where it
+ * accepts it. That region alone is asked: a new collection list has a block
+ * in its empty state, and is still empty where an entry is designed. A band
+ * keeps its own rule, so a Section beside an empty one stays a sibling.
  */
 function insideFirst(
-  document: BlockDocument,
-  selectedId: string,
   inside: readonly InsertionCandidate[],
   role: EntryRole | undefined
 ): boolean {
   if ((role ?? "content") === "content") return true;
-  if (role === "band" || inside.length === 0) return false;
-  return holdsNothing(findNode(document.nodes, selectedId));
-}
-
-/** Whether a block holds no blocks in any of its regions. */
-function holdsNothing(node: BlockNode | undefined): boolean {
-  return Object.values(node?.slots ?? {}).every(held => held.length === 0);
+  // Added at the end of its region, so the region is empty at index 0.
+  return role !== "band" && inside[0]?.at.index === 0;
 }
 
 /**
@@ -342,9 +335,12 @@ function insideCandidates(
 ): InsertionCandidate[] {
   const container = findNode(document.nodes, insideId);
   if (container === undefined) return [];
+  // The region the canvas draws, else the first the block DECLARES. The order
+  // a block's regions are stored in says nothing: a collection list is stored
+  // with its empty state ahead of its entry, and a database may reorder keys.
   const slot =
-    emptySlotOf(container, slots) ??
     slots?.shownSlotOf?.(container) ??
+    slots?.slotsOf(container.type)?.[0] ??
     Object.keys(container.slots ?? {})[0];
   if (slot === undefined) return [];
   const held = container.slots?.[slot] ?? [];

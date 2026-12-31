@@ -1,8 +1,8 @@
 /**
- * The site's screen sizes for fluid text in the browser: "Change range" in a
- * spacing's editor opens them beside it, and changing them makes every size
- * made fluid again across the new range, on the canvas too, and leaves a
- * fluid value written by hand, the built-in spacing's, as it is.
+ * The site's fluid text range in the browser: "Change range" in a
+ * spacing's editor opens it beside the editor, and changing its widths makes
+ * every size made fluid again across the new range, on the canvas too, and
+ * leaves a fluid value written by hand, the built-in spacing's, as it is.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -78,13 +78,13 @@ async function openTab(panel: Locator, tab: RegExp): Promise<void> {
   await openDesignGroups(panel);
 }
 
-/** The Type tab's "Screen sizes for fluid text". */
+/** The Type tab's "Fluid text range". */
 async function textTabRange(page: Page): Promise<Locator> {
   const panel = await openDesign(page);
   await openTab(panel, /^Text/);
   return panel
-    .getByRole("region", { name: "Screen sizes for fluid text" })
-    .getByRole("group", { name: "Screen sizes for fluid text" });
+    .getByRole("region", { name: "Fluid text range" })
+    .getByRole("group", { name: "Fluid text range" });
 }
 
 /** What a variable comes to on the canvas, read from the page's own sheet. */
@@ -101,7 +101,7 @@ async function onCanvas(page: Page, property: string): Promise<string> {
 const valueOf = (set: StoredSet | null, name: string) =>
   set?.tokens?.find(token => token.name === name)?.values.light;
 
-test("Change range in a spacing's editor opens the screen sizes beside it, and remakes the sizes made fluid", async ({
+test("Change range in a spacing's editor opens the fluid text range beside it, and remakes the sizes made fluid", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -138,7 +138,7 @@ test("Change range in a spacing's editor opens the screen sizes beside it, and r
     await editor.first().getByRole("button", { name: "Change range" }).click();
 
     const range = page.getByRole("dialog", {
-      name: "Screen sizes for fluid text",
+      name: "Fluid text range",
     });
     await expect(range).toBeVisible();
     // Beside the editor, not over it.

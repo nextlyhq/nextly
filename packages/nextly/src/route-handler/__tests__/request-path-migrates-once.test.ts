@@ -38,6 +38,8 @@ const anything: unknown = new Proxy(function anyService() {}, {
 });
 
 vi.mock("../../di/register", () => ({
+  // Nothing is held for a development apply here, so nothing waits to run.
+  readyPluginsAfterBootApply: vi.fn(async () => {}),
   registerServices: (config: unknown) => {
     registerServices(config);
     registered = true;
@@ -58,6 +60,8 @@ vi.mock("../../init/prod-migrations", () => ({
 }));
 vi.mock("../../init/boot-apply", () => ({
   runBootTimeApplyIfDev: vi.fn(),
+  // No apply follows the registration, so the plugins are ready inside it.
+  bootApplyEnabled: () => false,
   // A development start's fingerprints: none read, so nothing is unchanged.
   recordStartFingerprints: vi.fn(),
   markNotInLine: vi.fn(),

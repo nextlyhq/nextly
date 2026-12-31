@@ -109,10 +109,10 @@ describe("git", () => {
     vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
   });
 
-  it("plans a repository outside one, saying it is set up in a later release", async () => {
+  it("plans a repository with a first commit outside one", async () => {
     const { screens } = await guidedRun(["my-app"], [toReview, create]);
     expect(reviewOf(screens[1] ?? "")).toMatch(
-      /Git repository +Yes \(set up in a later release\) +Change/
+      /Git repository +Yes, with a first commit +Change/
     );
   });
 

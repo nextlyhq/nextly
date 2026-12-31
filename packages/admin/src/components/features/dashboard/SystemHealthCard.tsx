@@ -26,6 +26,7 @@ import { Link } from "@admin/components/ui/link";
 import { useNowTick } from "@admin/hooks/useNowTick";
 import { cn } from "@admin/lib/utils";
 
+import { EnvironmentTag } from "../environments/EnvironmentTag";
 import { useToastAboveFooter } from "../widgets/edit/useToastAboveFooter";
 import {
   CARD_FOOTER_LINK_CLASS,
@@ -210,15 +211,23 @@ function FactRow({ fact }: { fact: HealthFact }) {
         className="m-0 flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 py-[7px] pl-4 text-right"
         data-testid={`system-health-${fact.id}`}
       >
-        <span
-          data-testid="system-health-value"
-          className={cn(
-            "min-w-0 break-words",
-            fact.unread ? "text-muted-foreground" : "text-foreground"
-          )}
-        >
-          {fact.value}
-        </span>
+        {fact.environment !== undefined ? (
+          // The environment as the mark names it, in its tag; its value is
+          // the tag's words, for the report a copy takes.
+          <span data-testid="system-health-value" className="min-w-0">
+            <EnvironmentTag mark={fact.environment} withLabel />
+          </span>
+        ) : (
+          <span
+            data-testid="system-health-value"
+            className={cn(
+              "min-w-0 break-words",
+              fact.unread ? "text-muted-foreground" : "text-foreground"
+            )}
+          >
+            {fact.value}
+          </span>
+        )}
         {fact.note !== undefined && (
           <span className="text-xs text-muted-foreground">{fact.note}</span>
         )}

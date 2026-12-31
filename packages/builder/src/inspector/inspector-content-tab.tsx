@@ -21,10 +21,13 @@ import * as React from "react";
 
 import { EMBED_BLOCK_TYPE, embedLinkOp } from "../canvas/embed-states-model";
 import { applyOps, type BuilderOp } from "../op-vocabulary";
+import { HELD_KINDS } from "../rights/held-kinds";
+import { declaredPropKinds } from "../rights/prop-edit-kind";
 import {
   useVisitorUnreadable,
   VisitorUnreadableNote,
 } from "../shell/visitor-unreadable-context";
+import type { AskedSetting } from "../store/editor-asks";
 import type { EditorState } from "../store/editor-state";
 
 import {
@@ -34,7 +37,10 @@ import {
 import { offersFoldIcon } from "./content/accordion-icon";
 import { accordionContentSections } from "./content/accordion-icon-field";
 import { columnsContentSection } from "./content/columns-layout-field";
-import type { ContentServices } from "./content/content-controls";
+import {
+  AskSettingContext,
+  type ContentServices,
+} from "./content/content-controls";
 import { embedSectionBodies } from "./content/embed-sections";
 import { FORM_BLOCK } from "./content/form-picked";
 import { formSectionBodies, formSourceSections } from "./content/form-sections";
@@ -43,6 +49,7 @@ import { galleryContentSections } from "./content/gallery-fields";
 import { commitLinkChanges } from "./content/link-control";
 import { MenuPanelContext } from "./content/menu-phone-control";
 import { PropRefusalContext, type PropRefusal } from "./content/prop-refusal";
+import { HeldForRole } from "./held-for-role";
 import {
   blockIsReadOnly,
   builderContentSectionsOf,
@@ -107,24 +114,36 @@ function DrawnContentTab({
     () => ({ nodeId: block.nodeId, sizes: around?.breakpoints }),
     [block.nodeId, around?.breakpoints]
   );
+  // The way a control takes the author to one of this block's settings on
+  // another tab (an Icon's size, in Style), where the editor can take them.
+  const askSetting = editor.askSetting;
+  const askHere = React.useMemo(
+    () =>
+      askSetting === undefined
+        ? undefined
+        : (setting: AskedSetting) => askSetting(block.nodeId, setting),
+    [askSetting, block.nodeId]
+  );
   return (
-    <MenuPanelContext.Provider value={menuPanel}>
-      <PropRefusalContext.Provider value={refusal}>
-        <ContentSurface
-          // Keyed by node, so a custom inspector holding local state does not
-          // carry one block's draft to the next, as the generated fields do not.
-          key={`${block.nodeId}:content`}
-          inspection={block}
-          editor={editor}
-          onCommit={commit}
-          inspectors={inspectors}
-          services={services}
-          reasonId={reasonId}
-          fields={fields}
-          around={around}
-        />
-      </PropRefusalContext.Provider>
-    </MenuPanelContext.Provider>
+    <AskSettingContext.Provider value={askHere}>
+      <MenuPanelContext.Provider value={menuPanel}>
+        <PropRefusalContext.Provider value={refusal}>
+          <ContentSurface
+            // Keyed by node, so a custom inspector holding local state does not
+            // carry one block's draft to the next, as the generated fields do not.
+            key={`${block.nodeId}:content`}
+            inspection={block}
+            editor={editor}
+            onCommit={commit}
+            inspectors={inspectors}
+            services={services}
+            reasonId={reasonId}
+            fields={fields}
+            around={around}
+          />
+        </PropRefusalContext.Provider>
+      </MenuPanelContext.Provider>
+    </AskSettingContext.Provider>
   );
 }
 
@@ -326,6 +345,20 @@ function joinedSections(
 }
 
 /**
+ * A Content section whose every control writes one of the block's props, held
+ * for a person whose role can't change words and images: a change to a prop
+ * on the Content tab is words, as the server reads it (`pageEditKinds`).
+ */
+function heldAsContent(section: PanelSection): PanelSection {
+  return {
+    ...section,
+    body: (
+      <HeldForRole kind={HELD_KINDS.contentProps}>{section.body}</HeldForRole>
+    ),
+  };
+}
+
+/**
  * The Content tab: the block's own inspector where it names one the host
  * loaded, and the generated fields otherwise.
  *
@@ -434,6 +467,8 @@ function ContentSurface({
   const sections = [
     ...joinedSections(
       [
+        // Which form a Form sends is one of its props: words, as the
+        // server reads a change to it.
         ...formSourceSections({
           inspection,
           stored,
@@ -442,7 +477,7 @@ function ContentSurface({
           onCommit: (name, value) => {
             onCommit(name, value);
           },
-        }),
+        }).map(heldAsContent),
         ...builderSectionsOf(inspection, editor, around, reasonId, services),
       ],
       // A section the builder draws as `null` is one the block has no use
@@ -455,12 +490,12 @@ function ContentSurface({
         return body === null || body === undefined
           ? []
           : [
-              {
+              heldAsContent({
                 key: section.label,
                 label: section.label,
                 holdsValue: rowsHoldValue(section.rows),
                 body,
-              },
+              }),
             ];
       })
     ),
@@ -487,7 +522,9 @@ function ContentSurface({
   ];
   const generated =
     sections.length === 0 ? (
-      fieldsFor(contentRowsOf(inspection))
+      <HeldForRole kind={HELD_KINDS.contentProps}>
+        {fieldsFor(contentRowsOf(inspection))}
+      </HeldForRole>
     ) : (
       <PanelSections tab="content" sections={sections} />
     );
@@ -507,11 +544,16 @@ function ContentSurface({
         services={services}
       />
       <CustomInspectorBoundary fallback={generated}>
-        <CustomInspector
-          Inspector={Custom}
-          nodeId={inspection.nodeId}
-          editor={editor}
-        />
+        {/* A block's own inspector may write any prop its block declares,
+            each the kind the server reads it as: held only where the person
+            may make none of them, and each write judged as it is made. */}
+        <HeldForRole kind={declaredPropKinds(inspection.blockName)}>
+          <CustomInspector
+            Inspector={Custom}
+            nodeId={inspection.nodeId}
+            editor={editor}
+          />
+        </HeldForRole>
         {/*
           A block's own inspector draws its own controls and knows nothing of
           exposing them, so in a component's view its props are listed again

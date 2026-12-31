@@ -7,6 +7,8 @@
  * throws — which can take the sign-in screen with it, so the operator meets a
  * configuration mistake as an outage rather than as a failed start.
  */
+import { inspect } from "node:util";
+
 import { describe, expect, it } from "vitest";
 
 import type { PluginDefinition } from "./plugin-context";
@@ -82,4 +84,111 @@ describe("validatePluginMenus", () => {
     }
     expect(reasonOf(caught)).toBe("menu-item-unowned-collection");
   });
+
+  /** A plugin whose item, nested item or page asks for `required`. */
+  function asking(
+    where: "item" | "child" | "page",
+    required: string | readonly string[] | undefined
+  ) {
+    const item = {
+      label: "Reports",
+      to: "/admin/plugins/acme-p/reports",
+      requiredPermission: required,
+    };
+    return definePlugin({
+      ...base,
+      contributes: {
+        admin:
+          where === "page"
+            ? {
+                pages: [
+                  {
+                    path: "reports",
+                    component: "@acme/p/admin#Reports",
+                    requiredPermission: required,
+                  },
+                ],
+              }
+            : {
+                menu:
+                  where === "item"
+                    ? [item]
+                    : [{ label: "All", to: "/admin/all", children: [item] }],
+              },
+      },
+    });
+  }
+
+  it.each(
+    (["item", "child", "page"] as const).flatMap(where =>
+      // What a config written in JavaScript can hold, alone or in a list: a
+      // misspelled constant is `undefined`, a list can have a hole, and no
+      // type stops either.
+      [
+        ...["", " ", null, 7, 0, false, true, { anyOf: ["read-x"] }],
+        ...[[], [undefined], ["read-x", null], [7], [""], [" "], [["read-x"]]],
+        ...[Array(1), Object.assign(Array(2), { 1: "read-x" })],
+      ].map(required => ({ where, required, shown: inspect(required) }))
+    )
+  )(
+    "refuses a permission, or a list of them, that names none or something else ($where, $shown)",
+    ({ where, required }) => {
+      // The controls: one slug, a list of them and none at all all start.
+      for (const fine of ["read-x", ["read-x", "read-y"], undefined]) {
+        expect(() => validatePluginMenus([asking(where, fine)])).not.toThrow();
+      }
+      let caught: unknown;
+      try {
+        validatePluginMenus([asking(where, required as string[])]);
+      } catch (error) {
+        caught = error;
+      }
+      expect(reasonOf(caught)).toBe("admin-permission-list-invalid");
+      const logMessage = (caught as { logMessage?: string })?.logMessage ?? "";
+      expect(logMessage).toContain(where === "page" ? "reports" : "Reports");
+    }
+  );
+});
+
+describe("a page nobody may frame", () => {
+  const plugin = (admin: unknown) =>
+    ({ ...base, contributes: { admin } }) as unknown as PluginDefinition;
+  const allow = { path: "allow", component: "@acme/p/admin#Allow" };
+
+  /** What a refused start says, as its operator reads it. */
+  function refusal(admin: unknown): string {
+    try {
+      validatePluginMenus([plugin(admin)]);
+    } catch (error) {
+      return inspect(error);
+    }
+    return "";
+  }
+
+  it("is accepted among a plugin's own pages", () => {
+    expect(
+      refusal({ pages: [{ ...allow, forbidsFraming: true }, allow] })
+    ).toBe("");
+  });
+
+  it("is refused among the pages hosted in Settings, where the headers aren't sent, naming both", () => {
+    const said = refusal({
+      settingsGroups: [{ id: "acme", label: "Acme" }],
+      settingsPages: [
+        { ...allow, group: "acme", label: "Allow", forbidsFraming: true },
+      ],
+    });
+    expect(said).toContain("admin-page-framing-unkept");
+    expect(said).toContain("@acme/p");
+    expect(said).toContain('a settings page ("allow")');
+  });
+
+  it.each([false, "yes", 1, null])(
+    "is refused where it is declared as %j, which would promise nothing",
+    forbidsFraming => {
+      expect(refusal({ pages: [{ ...allow, forbidsFraming }] })).toContain(
+        "admin-page-framing-unkept"
+      );
+    }
+  );
 });

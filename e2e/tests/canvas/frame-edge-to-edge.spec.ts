@@ -1,12 +1,14 @@
 /**
- * The page on the canvas, edge to edge.
+ * The page on the canvas, all but edge to edge.
  *
  * The frame is laid out at the edited device's width and scaled to fit the
- * canvas region, with no gutter and no shadow: at its fitted width it meets
- * the panels' dividers on both sides. A frame narrower than the region, as a
- * phone is, is centred in the well with a 1px hairline edge. A selected block
- * that touches the frame's edge keeps all four sides of its ring on screen,
- * since the region cuts off anything drawn past the page.
+ * canvas region inside a 4px well, with no shadow: at its fitted width it
+ * stops 4px short of the panels' dividers on both sides, and of the region's
+ * top and bottom. The well is as wide as a selection ring stands outside its
+ * block, so a selected block that touches the frame's edge has its ring drawn
+ * in the well, outside the block, on all four sides and all on screen. A
+ * frame narrower than the region, as a phone is, is centred in the well with
+ * a 1px hairline edge.
  *
  * @module canvas/frame-edge-to-edge.spec
  */
@@ -56,6 +58,9 @@ async function boxOf(locator: Locator): Promise<Box> {
   return box;
 }
 
+/** How far a selection ring stands outside its block, and the well's width. */
+const WELL = 4;
+
 /** The canvas region, whose edges are the panels' dividers. */
 function region(page: Page): Locator {
   return page.getByRole("region", { name: "Canvas" });
@@ -66,18 +71,25 @@ function frame(page: Page): Locator {
   return page.locator("[data-nx-canvas-frame-box]");
 }
 
-/** How far the frame's left and right edges sit in from the region's. */
-async function sideGaps(page: Page): Promise<{ left: number; right: number }> {
+/** How far each of the frame's edges sits in from the region's. */
+async function sideGaps(page: Page): Promise<{
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}> {
   const around = await boxOf(region(page));
   const drawn = await boxOf(frame(page));
   return {
     left: drawn.x - around.x,
     right: around.x + around.width - (drawn.x + drawn.width),
+    top: drawn.y - around.y,
+    bottom: around.y + around.height - (drawn.y + drawn.height),
   };
 }
 
 for (const width of [1440, 1280]) {
-  test(`the Desktop frame meets the panels' dividers at a ${width}px window`, async ({
+  test(`the Desktop frame sits in a 4px well at a ${width}px window`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -86,15 +98,18 @@ for (const width of [1440, 1280]) {
       page
         .getByRole("radiogroup", { name: "Device" })
         .getByRole("radio", { checked: true })
-    ).toHaveAccessibleName(/^Desktop · 1280px · /);
-    // Scaled to fit, edge to edge: no gutter on either side.
+    ).toHaveAccessibleName("Desktop · 1025px and wider · previewed at 1280px");
+    // Scaled to fit inside the well: 4px from the region on every side.
     await expect
       .poll(async () => {
-        const { left, right } = await sideGaps(page);
-        return Math.max(Math.abs(left), Math.abs(right));
+        const gaps = await sideGaps(page);
+        return Math.max(
+          ...Object.values(gaps).map(gap => Math.abs(gap - WELL))
+        );
       })
       .toBeLessThanOrEqual(1);
-    // Nothing past the region to scroll to: the frame fills it exactly.
+    // Nothing past the region to scroll to: the frame and the well fill it
+    // exactly.
     const overflow = await region(page).evaluate(element => ({
       across: element.scrollWidth - element.clientWidth,
       down: element.scrollHeight - element.clientHeight,
@@ -137,7 +152,7 @@ test("a frame narrower than the region is centred with a 1px hairline edge", asy
   }
 });
 
-test("a selected full-width Section shows all four sides of its ring", async ({
+test("a selected full-width Section shows all four sides of its ring, outside it", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -163,7 +178,16 @@ test("a selected full-width Section shows all four sides of its ring", async ({
   expect(marked.y + marked.height).toBeLessThanOrEqual(
     around.y + around.height + 0.5
   );
-  // And it rings the section: as wide as the page it spans.
+  // And it rings the section from outside, in the well: the section spans
+  // the page, and the ring stands 4px past it on both sides.
   const pageBox = await boxOf(frame(page));
-  expect(Math.abs(marked.width - pageBox.width)).toBeLessThanOrEqual(1);
+  const section = await boxOf(band);
+  expect(Math.abs(section.width - pageBox.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(section.x - marked.x - WELL)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(marked.x + marked.width - (section.x + section.width) - WELL)
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(marked.width - (pageBox.width + 2 * WELL))
+  ).toBeLessThanOrEqual(1);
 });

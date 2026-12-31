@@ -11,18 +11,24 @@
  * @module operations/start-up-checks
  * @experimental
  */
-// Each function on its own: semver's root loads every one it has.
-import compareVersions from "semver/functions/compare.js";
-import incrementVersion from "semver/functions/inc.js";
-import parseVersion from "semver/functions/parse.js";
-import validVersion from "semver/functions/valid.js";
-
 import { SLUG_PATTERN } from "../shared/slug-pattern";
 
 import {
+  areWords,
+  commandProblems,
+  isNonEmptyText,
+  OLD_WORD_PATTERN,
+  quoted,
+  WORD_PATTERN,
+  type DefinitionCheck,
+} from "./declaration-words";
+import {
   DOORS,
+  ENTITY_PERMISSION_ACTIONS,
   RISK_LEVELS,
+  SECRET_NOT_READ,
   SHARED_EXIT_CODES,
+  type EntityPermissionAction,
   type OperationDefinition,
   type OperationEffects,
   type OperationExitCode,
@@ -31,6 +37,11 @@ import {
   type Door,
 } from "./definition";
 import { levelRank } from "./levels";
+import {
+  aliasesProblems,
+  toolNameAliasesProblems,
+  versionProblems,
+} from "./release-checks";
 
 /** One contributor's operations: core's, or one plugin's. */
 export interface OperationContribution {
@@ -41,15 +52,6 @@ export interface OperationContribution {
 /** `<noun>.<verb>`, or one word for a top-level verb; lower case, hyphens inside a word. */
 const ID_PATTERN =
   /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*$/;
-
-/** One command word: lower case, hyphens inside a word. */
-const WORD_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-
-/**
- * One word of an old name, which may also hold the colons today's commands
- * were named with (`migrate:status`, `db:sync`), so those names keep working.
- */
-const OLD_WORD_PATTERN = /^[a-z][a-z0-9]*(?:[-:][a-z0-9]+)*$/;
 
 /**
  * The doors on which an operation that needs no permission may run. The run
@@ -105,11 +107,33 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "repair.plaintext-passwords": "maintenance",
   "repair.zoned-dates": "maintenance",
   "schema.prune": "maintenance",
+  // The discovery commands: they read the project's configuration and Nextly's own declarations,
+  // never a site's data, and write nothing.
+  "commands.list": "project",
+  info: "project",
+  // Prints a shell's completion script made from Nextly's own command list; reads no project file.
+  completion: "project",
   "migrations.create": "project",
   "plugins.add": "project",
+  // The plugins the project's configuration registers, and one plugin's details: no site data.
+  "plugins.info": "project",
+  "plugins.list": "project",
+  // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
+  "plugins.search": "project",
   "schema.pull": "project",
+  // The project's saved-sites file: read or changed with no site data reached.
+  "sites.add": "project",
+  "sites.list": "project",
+  "sites.remove": "project",
+  // This machine's own usage-data setting: read or changed with no site data reached.
+  "telemetry.disable": "project",
+  "telemetry.enable": "project",
+  "telemetry.reset": "project",
+  "telemetry.status": "project",
   "types.check": "project",
   "types.generate": "project",
+  // Moves the project's packages with its own package manager: project files, no site data.
+  upgrade: "project",
   "widgets.new": "project",
 });
 
@@ -135,44 +159,12 @@ const MAX_PERMISSION_NAME_LENGTH = 100;
 /** The effects every declaration states, each a yes or a no. */
 const EFFECTS = ["destroys", "idempotent", "outside", "spendsAi"] as const;
 
-/** One rule a declaration must keep, answering the clauses it breaks. */
-type DefinitionCheck = (
-  op: OperationDefinition,
-  contributor: OperationSource
-) => string[];
-
 /**
  * How a refusal names where an operation came from. Exported so the agent tool
  * names' refusals (`tool-names.ts`) name a source the same way.
  */
 export function describeSource(source: OperationSource): string {
   return source.kind === "core" ? "core" : `plugin "${source.name}"`;
-}
-
-function isNonEmptyText(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-/**
- * `value` as a refusal quotes it. Never throws: a value JSON can't write (a
- * bigint, a circular object) is described instead.
- */
-function quoted(value: unknown): string {
-  if (typeof value === "bigint") return `${value}n`;
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return Object.prototype.toString.call(value);
-  }
-}
-
-/**
- * Whether an "Always allow" mark is one the list reads as declared: left out,
- * or `false`. Anything else (`"false"`, `true`) would be read as allowing it,
- * which is not what a declarer who wrote it meant to say.
- */
-function isAbsentOrFalse(value: unknown): boolean {
-  return value === undefined || value === false;
 }
 
 /**
@@ -196,9 +188,121 @@ function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
 }
 
-/** Whether `op` declares any rule that raises its level. */
-function raises(op: OperationDefinition): boolean {
-  return Array.isArray(op.raise) && op.raise.some(isObject);
+/**
+ * Whether a run of `op` may change anything: a level above `read`, a rule that raises its level,
+ * or a long operation, whose every run records a background run. A plain read changes nothing, so
+ * it has no plan and no dry run of its own, and the command line opens its database read-only.
+ * The one answer the list's checks and the command line's runner both read.
+ */
+export function mayWrite(
+  op: Pick<OperationDefinition, "level" | "raise" | "long">
+): boolean {
+  return (
+    op.long === true ||
+    op.level !== "read" ||
+    (Array.isArray(op.raise) && op.raise.some(isObject))
+  );
+}
+
+/**
+ * The start of the ID every operation that may declare the `background-run` permission has: core's
+ * own operations that read and steer background runs, and no other.
+ */
+const BACKGROUND_RUN_OPERATIONS_PREFIX = "jobs.";
+
+/**
+ * Whether `op` may be judged on the background run it reads or steers (`background-run`): core's
+ * own `jobs.` operations alone, which read and steer the one run record. The one answer both the
+ * list's check and the run path ask.
+ */
+export function mayFollowBackgroundRuns(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(BACKGROUND_RUN_OPERATIONS_PREFIX)
+  );
+}
+
+/**
+ * The start of the ID every operation that may declare the `own-approval-requests` permission
+ * has: core's own operations on the caller's approval requests, and no other.
+ */
+const OWN_APPROVAL_REQUESTS_OPERATIONS_PREFIX = "approvals.";
+
+/**
+ * Whether `op` may be handed the caller's own approval requests (`own-approval-requests`): core's
+ * own `approvals.` operations alone. The one answer both the list's check and the run path ask.
+ *
+ * @experimental
+ */
+export function mayReadOwnApprovalRequests(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(OWN_APPROVAL_REQUESTS_OPERATIONS_PREFIX)
+  );
+}
+
+/**
+ * The starts of the IDs the operations that may declare the `entity` permission have: core's own
+ * operations on entries and on deleted entries, and no other.
+ */
+const ENTITY_OPERATIONS_PREFIXES = ["content.", "trash."] as const;
+
+/**
+ * Whether `op` may be judged on the collection or Single its input names (`entity`): core's own
+ * `content.` and `trash.` operations alone. The one answer both the list's check and the run path
+ * ask.
+ *
+ * @experimental
+ */
+export function mayBeJudgedOnEntity(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    ENTITY_OPERATIONS_PREFIXES.some(prefix => op.id.startsWith(prefix))
+  );
+}
+
+/**
+ * Whether `action` is one an `entity` permission may name. Asked by the list's check and again by
+ * the run path, which would otherwise make a permission name out of any word.
+ *
+ * @experimental
+ */
+export function isEntityPermissionAction(
+  action: unknown
+): action is EntityPermissionAction {
+  return ENTITY_PERMISSION_ACTIONS.some(known => known === action);
+}
+
+/**
+ * The start of the ID every operation that may declare the `review-state` permission has: core's
+ * own operations on review state, and no other.
+ */
+const REVIEW_STATE_OPERATIONS_PREFIX = "workflows.";
+
+/**
+ * Whether `op` may read review state with no stored permission of its own (`review-state`): core's
+ * own `workflows.` operations alone, whose service decides what the caller may see. The one answer
+ * both the list's check and the run path ask.
+ *
+ * @experimental
+ */
+export function mayReadReviewState(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(REVIEW_STATE_OPERATIONS_PREFIX)
+  );
 }
 
 /** Core, or a plugin with a name: nothing else may register an operation. */
@@ -213,32 +317,6 @@ function isSource(value: unknown): value is OperationSource {
 function sameSource(a: OperationSource, b: OperationSource): boolean {
   if (a.kind === "core" || b.kind === "core") return a.kind === b.kind;
   return a.name === b.name;
-}
-
-/** Whether `words` is a non-empty list of words that `pattern` accepts. */
-function areWords(words: unknown, pattern: RegExp): words is string[] {
-  return (
-    Array.isArray(words) &&
-    words.length > 0 &&
-    words.every(word => typeof word === "string" && pattern.test(word))
-  );
-}
-
-function commandProblems(
-  words: unknown,
-  what: "command" | "old name"
-): string[] {
-  if (!Array.isArray(words) || words.length === 0) {
-    return [`its ${what} has no words`];
-  }
-  const pattern = what === "command" ? WORD_PATTERN : OLD_WORD_PATTERN;
-  const allowed =
-    what === "command"
-      ? "lower case letters, digits and inner hyphens"
-      : "lower case letters, digits and inner hyphens or colons";
-  return words
-    .filter(word => typeof word !== "string" || !pattern.test(word))
-    .map(word => `its ${what} word ${quoted(word)} is not ${allowed}`);
 }
 
 /** It says it comes from whoever registered it. */
@@ -277,21 +355,11 @@ const schemaProblems: DefinitionCheck = op =>
     })
     .map(name => `its ${name} schema is not a Standard Schema`);
 
-/** Its level, and where it refuses "Always allow". */
+/** Its level: one of the known levels. */
 const levelProblems: DefinitionCheck = op => {
   if (!RISK_LEVELS.includes(op.level)) {
     return [
       `its level ${quoted(op.level)} is not one of ${RISK_LEVELS.join(", ")}`,
-    ];
-  }
-  if (!isAbsentOrFalse(op.alwaysAllow)) {
-    return [
-      `its "Always allow" mark is ${quoted(op.alwaysAllow)}; it may only be false, or left out`,
-    ];
-  }
-  if (op.alwaysAllow === false && op.level !== "critical") {
-    return [
-      `it refuses "Always allow" but its level is ${op.level}, not critical`,
     ];
   }
   return [];
@@ -299,7 +367,7 @@ const levelProblems: DefinitionCheck = op => {
 
 /** A raise rule as plain JavaScript may hand it over: any value in any field. */
 type UncheckedRule = Readonly<
-  Partial<Record<"when" | "level" | "alwaysAllow" | "applies", unknown>>
+  Partial<Record<"when" | "level" | "applies", unknown>>
 >;
 
 function isRiskLevel(value: unknown): value is RiskLevel {
@@ -320,16 +388,6 @@ function raiseLevelProblems(
   if (isRiskLevel(op.level) && levelRank(rule.level) < levelRank(op.level)) {
     return [
       `its raise rule "${when}" would lower the level from ${op.level} to ${rule.level}; an input may only raise it`,
-    ];
-  }
-  if (!isAbsentOrFalse(rule.alwaysAllow)) {
-    return [
-      `its raise rule "${when}" has the "Always allow" mark ${quoted(rule.alwaysAllow)}; it may only be false, or left out`,
-    ];
-  }
-  if (rule.alwaysAllow === false && rule.level !== "critical") {
-    return [
-      `its raise rule "${when}" refuses "Always allow" at ${rule.level}, not critical`,
     ];
   }
   return [];
@@ -405,6 +463,37 @@ const doorsProblems: DefinitionCheck = op => {
   return problems;
 };
 
+/**
+ * What a read says of its answer: whether it shows what the site holds, a yes or a no. Core's own
+ * reads must say it, so a new one can't be let past a coding tool's person by being forgotten; a
+ * plugin's that doesn't is taken as a yes (`showsWhatTheSiteHolds`).
+ */
+const siteDataMarkProblems: DefinitionCheck = (op, contributor) => {
+  if (op.showsSiteData === undefined) {
+    return contributor.kind === "core" && !mayWrite(op)
+      ? [
+          "it only reads and does not say whether its answer shows what the site holds (showsSiteData)",
+        ]
+      : [];
+  }
+  return typeof op.showsSiteData === "boolean"
+    ? []
+    : [
+        `its mark for showing what the site holds is ${quoted(op.showsSiteData)}, not true or false`,
+      ];
+};
+
+/**
+ * Whether the answer of a read may show what the site holds: yes unless it says it doesn't.
+ *
+ * @experimental
+ */
+export function showsWhatTheSiteHolds(
+  op: Pick<OperationDefinition, "showsSiteData">
+): boolean {
+  return op.showsSiteData !== false;
+}
+
 /** The chat mark: a yes or a no, and a yes only with the chat door. */
 const chatMarkProblems: DefinitionCheck = op => {
   if (op.chatExposed === undefined) return [];
@@ -455,9 +544,52 @@ function ownDataProblems(op: OperationDefinition): string[] {
       "only a plugin's operation may read its own data without a permission"
     );
   }
-  if (op.level !== "read" || raises(op)) {
+  if (mayWrite(op)) {
     problems.push(
       "an operation without a permission for its own data may only read"
+    );
+  }
+  return problems;
+}
+
+/**
+ * An operation judged on the run it reads or steers: only core's own `jobs.` operations, which
+ * read and steer the one run record, are judged that way.
+ */
+function backgroundRunProblems(op: OperationDefinition): string[] {
+  if (mayFollowBackgroundRuns(op)) return [];
+  return [
+    `it is judged on the background run it reads or steers (background-run), which only core's own ${BACKGROUND_RUN_OPERATIONS_PREFIX}* operations may be`,
+  ];
+}
+
+/**
+ * An operation handed the caller's own approval requests: only core's own `approvals.`
+ * operations, which read and withdraw them, are handed them.
+ */
+function ownApprovalRequestsProblems(op: OperationDefinition): string[] {
+  if (mayReadOwnApprovalRequests(op)) return [];
+  return [
+    `it is handed the caller's own approval requests (own-approval-requests), which only core's own ${OWN_APPROVAL_REQUESTS_OPERATIONS_PREFIX}* operations may be`,
+  ];
+}
+
+/**
+ * An operation judged on the collection or Single its input names: only core's own `content.` and
+ * `trash.` operations are, each for one action a stored permission may name.
+ */
+function entityProblems(op: OperationDefinition): string[] {
+  const problems: string[] = [];
+  if (!mayBeJudgedOnEntity(op)) {
+    problems.push(
+      `it is judged on the collection or Single its input names (entity), which only core's own ${ENTITY_OPERATIONS_PREFIXES.map(prefix => `${prefix}*`).join(" and ")} operations may be`
+    );
+  }
+  const action: unknown =
+    op.permission.kind === "entity" ? op.permission.action : undefined;
+  if (!isEntityPermissionAction(action)) {
+    problems.push(
+      `its permission's action is ${quoted(action)}, not one of ${ENTITY_PERMISSION_ACTIONS.join(", ")}`
     );
   }
   return problems;
@@ -489,6 +621,55 @@ function permissionNameProblems(name: unknown): string[] {
   ];
 }
 
+/**
+ * An operation that reads review state as whoever asks: only core's own `workflows.` operations,
+ * and only a read. A step taken in review is a change the person needs a permission for, so an
+ * operation that may write never comes in under a kind that names none.
+ */
+function reviewStateProblems(op: OperationDefinition): string[] {
+  return [
+    ...(mayReadReviewState(op)
+      ? []
+      : [
+          `it reads review state as whoever asks (review-state), which only core's own ${REVIEW_STATE_OPERATIONS_PREFIX}* operations may`,
+        ]),
+    ...(mayWrite(op)
+      ? [
+          "it may change something, and an operation judged by review-state only reads: name the permission the change needs",
+        ]
+      : []),
+  ];
+}
+
+/**
+ * The kinds that need no stored permission and are judged otherwise, each with the check of who
+ * may declare it. The two that run without access checks (`project`, `maintenance`) are judged
+ * below, on the fixed set and the doors.
+ */
+const JUDGED_OTHERWISE: Readonly<
+  Record<
+    | "own-data"
+    | "background-run"
+    | "own-approval-requests"
+    | "entity"
+    | "review-state",
+    (op: OperationDefinition) => string[]
+  >
+> = {
+  "own-data": ownDataProblems,
+  "background-run": backgroundRunProblems,
+  "own-approval-requests": ownApprovalRequestsProblems,
+  entity: entityProblems,
+  "review-state": reviewStateProblems,
+};
+
+/** Whether `kind` is one of the kinds judged otherwise. */
+function isJudgedOtherwise(
+  kind: unknown
+): kind is keyof typeof JUDGED_OTHERWISE {
+  return typeof kind === "string" && Object.hasOwn(JUDGED_OTHERWISE, kind);
+}
+
 /** The permission it needs, or why it needs none and where that is safe. */
 const permissionProblems: DefinitionCheck = op => {
   const permission: Partial<{ kind: unknown; name: unknown; reason: unknown }> =
@@ -498,15 +679,15 @@ const permissionProblems: DefinitionCheck = op => {
   if (
     permission.kind !== "project" &&
     permission.kind !== "maintenance" &&
-    permission.kind !== "own-data"
+    !isJudgedOtherwise(permission.kind)
   ) {
     return ["it does not say which permission it needs, or why it needs none"];
   }
   const problems = isNonEmptyText(permission.reason)
     ? []
     : [`it needs no permission (${permission.kind}) but gives no reason`];
-  if (permission.kind === "own-data") {
-    return problems.concat(ownDataProblems(op));
+  if (isJudgedOtherwise(permission.kind)) {
+    return problems.concat(JUDGED_OTHERWISE[permission.kind](op));
   }
   if (!mayRunWithoutPermission(op, permission.kind)) {
     problems.push(
@@ -526,7 +707,7 @@ const dryRunProblems: DefinitionCheck = op => {
   }
   // An unknown level is refused on its own; whether it writes is not known.
   if (!RISK_LEVELS.includes(op.level)) return [];
-  const writes = op.level !== "read" || raises(op);
+  const writes = mayWrite(op);
   if (writes && op.permission?.kind !== "project" && !op.dryRun) {
     return ["it writes but offers no dry run"];
   }
@@ -546,7 +727,7 @@ const handlerProblems: DefinitionCheck = op => {
   } else if (
     op.plan === undefined &&
     RISK_LEVELS.includes(op.level) &&
-    (op.level !== "read" || raises(op))
+    mayWrite(op)
   ) {
     problems.push("it may write but has no plan()");
   }
@@ -606,141 +787,6 @@ const exitCodesProblems: DefinitionCheck = op => {
   return problems;
 };
 
-/**
- * The earliest release an old command name added in `addedIn` may be removed from: three releases
- * after it (the prerelease number for a prerelease, the patch otherwise) and, for one added in a
- * prerelease before the first beta, not before that beta. Alpha releases can come days apart, so
- * three of them alone would not give a script that types the old name time to change.
- */
-function earliestOldNameRemoval(addedIn: string): string | null {
-  const parsed = parseVersion(addedIn);
-  if (parsed === null) return null;
-  const prerelease = parsed.prerelease.length > 0;
-  let threeOn: string | null = addedIn;
-  for (let release = 0; release < 3 && threeOn !== null; release++) {
-    threeOn = incrementVersion(threeOn, prerelease ? "prerelease" : "patch");
-  }
-  if (threeOn === null || !prerelease) return threeOn;
-  const firstBeta = `${parsed.major}.${parsed.minor}.${parsed.patch}-beta.0`;
-  return compareVersions(threeOn, firstBeta) < 0 ? firstBeta : threeOn;
-}
-
-/**
- * Why one old command name's releases do not keep it long enough, or undefined where they do:
- * each must be a version, and the earliest release that may remove it no sooner than
- * `earliestOldNameRemoval`, both releases named so the declaration can be fixed.
- */
-function oldNameReleaseProblem(
-  words: readonly string[],
-  addedIn: string,
-  removableFrom: string
-): string | undefined {
-  const name = `"nextly ${words.join(" ")}"`;
-  const notVersion = [addedIn, removableFrom].find(
-    release => validVersion(release) === null
-  );
-  if (notVersion !== undefined) {
-    return `its old name ${name} names ${quoted(notVersion)} as a release, which is not a version`;
-  }
-  const earliest = earliestOldNameRemoval(addedIn);
-  if (earliest !== null && compareVersions(removableFrom, earliest) < 0) {
-    return `its old name ${name} may be removed from ${removableFrom}, before ${earliest}: an old name is kept until the first beta and for at least three releases after the one that renamed it (${addedIn})`;
-  }
-  return undefined;
-}
-
-/** One old name's problems: its words, then the releases that bound it. */
-function oldNameProblems(alias: OperationDefinition["aliases"][number]) {
-  const problems = commandProblems(alias?.command, "old name");
-  if (
-    !isNonEmptyText(alias?.addedIn) ||
-    !isNonEmptyText(alias?.removableFrom)
-  ) {
-    problems.push(
-      "an old name does not say the release that added it and the earliest that may remove it"
-    );
-    return problems;
-  }
-  // The releases are read only once the words could be, so the problem can name the old name.
-  if (problems.length > 0) return problems;
-  const release = oldNameReleaseProblem(
-    alias.command,
-    alias.addedIn,
-    alias.removableFrom
-  );
-  return release === undefined ? problems : [...problems, release];
-}
-
-/** Its old names, each with the releases that bound it. */
-const aliasesProblems: DefinitionCheck = op => {
-  if (!Array.isArray(op.aliases)) return ["it does not list its old names"];
-  return op.aliases.flatMap(oldNameProblems);
-};
-
-/**
- * The version of its result's shape, which `--json` names it by
- * (`nextly.<id>/<version>`): a whole number from 1.
- */
-const versionProblems: DefinitionCheck = op =>
-  Number.isInteger(op.version) && op.version >= 1
-    ? []
-    : [`its version is ${quoted(op.version)}, not a whole number from 1`];
-
-/**
- * Why one old agent tool name's releases do not hold it long enough, or
- * undefined where they do: each must be a version, and the earliest release
- * that may remove it at least the next minor release after the one that added
- * it, so agents calling the old name get a whole minor release to move.
- */
-function toolNameAliasReleaseProblem(
-  name: string,
-  addedIn: string,
-  removableFrom: string
-): string | undefined {
-  const notVersion = [addedIn, removableFrom].find(
-    release => validVersion(release) === null
-  );
-  if (notVersion !== undefined) {
-    return `its old agent tool name "${name}" names ${quoted(notVersion)} as a release, which is not a version`;
-  }
-  const nextMinor = incrementVersion(addedIn, "minor");
-  if (nextMinor === null || compareVersions(removableFrom, nextMinor) < 0) {
-    return `its old agent tool name "${name}" may be removed from ${removableFrom}, less than one minor release after ${addedIn}`;
-  }
-  return undefined;
-}
-
-/**
- * Its old agent tool names, when it declares any: each with its name and the
- * releases that bound it. The names themselves are held to the tool-name rule
- * with the current ones (`tool-names.ts`).
- */
-const toolNameAliasesProblems: DefinitionCheck = op => {
-  if (op.toolNameAliases === undefined) return [];
-  if (!Array.isArray(op.toolNameAliases)) {
-    return [
-      `its old agent tool names are ${quoted(op.toolNameAliases)}, not a list`,
-    ];
-  }
-  return op.toolNameAliases.flatMap((alias: unknown) => {
-    const { name, addedIn, removableFrom } = (alias ?? {}) as Record<
-      string,
-      unknown
-    >;
-    if (
-      !isNonEmptyText(name) ||
-      !isNonEmptyText(addedIn) ||
-      !isNonEmptyText(removableFrom)
-    ) {
-      return [
-        "an old agent tool name does not say its name, the release that added it and the earliest that may remove it",
-      ];
-    }
-    const problem = toolNameAliasReleaseProblem(name, addedIn, removableFrom);
-    return problem === undefined ? [] : [problem];
-  });
-};
-
 /** Whether it is experimental or stable. */
 const stabilityProblems: DefinitionCheck = op =>
   op.stability === "experimental" || op.stability === "stable"
@@ -756,6 +802,193 @@ const secretMarkProblems: DefinitionCheck = op =>
     : [
         `its secret mark is ${quoted(op.printsSecret)}; it may only be true, or left out`,
       ];
+
+/** An environment variable's name as a secret input names it. */
+const ENV_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,99}$/;
+
+/** Whether `value` is an object whose fields can be read by name. */
+function isFieldRecord(value: unknown): value is Record<string, unknown> {
+  return isObject(value) && !Array.isArray(value);
+}
+
+/**
+ * The input's top-level fields and whether each takes text, as its JSON Schema publishes them;
+ * undefined where the schema publishes none, or fails to.
+ */
+function textFieldsOf(input: unknown): Map<string, boolean> | undefined {
+  try {
+    const standard = (input as { "~standard"?: unknown } | null)?.[
+      "~standard"
+    ] as
+      | {
+          jsonSchema?: {
+            input?: (options: { target: string }) => unknown;
+          };
+        }
+      | undefined;
+    const json = standard?.jsonSchema?.input?.({ target: "draft-2020-12" });
+    if (!isFieldRecord(json) || !isFieldRecord(json.properties))
+      return undefined;
+    return new Map(
+      Object.entries(json.properties).map(([name, field]) => [
+        name,
+        isFieldRecord(field) && field.type === "string",
+      ])
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The secret inputs: a list of a field and an environment variable each, each field once, a
+ * top-level text field of the input where its schema says, never taken as a word, and never on
+ * an operation chat apps may see, since a chat keeps what was said in it.
+ */
+const secretInputsProblems: DefinitionCheck = op => {
+  const secrets: unknown = op.secretInputs;
+  if (secrets === undefined) return [];
+  if (!isSecretInputList(secrets)) {
+    return [
+      `its secret inputs are ${quoted(secrets)}, not a list of { field, env } with an environment variable's name in upper case`,
+    ];
+  }
+  const fields = secrets.map(entry => entry.field);
+  return [
+    ...(new Set(fields).size === fields.length
+      ? []
+      : ["it names one secret input twice"]),
+    ...(op.chatExposed === true ||
+    (Array.isArray(op.doors) && op.doors.includes("chat"))
+      ? [
+          "it takes a secret input and runs on the chat door, which keeps what was said in it",
+        ]
+      : []),
+    ...fields.flatMap(field => secretFieldProblems(op, field)),
+  ];
+};
+
+/** Whether `secrets` is a non-empty list of { field, env }, each env a variable's name. */
+function isSecretInputList(
+  secrets: unknown
+): secrets is { field: string; env: string }[] {
+  return (
+    Array.isArray(secrets) &&
+    secrets.length > 0 &&
+    secrets.every(
+      (entry: unknown) =>
+        isFieldRecord(entry) &&
+        isNonEmptyText(entry.field) &&
+        typeof entry.env === "string" &&
+        ENV_NAME_PATTERN.test(entry.env)
+    )
+  );
+}
+
+/** Why one secret field can't be one: taken as a word, or not a top-level text field. */
+function secretFieldProblems(op: OperationDefinition, field: string): string[] {
+  const words = Array.isArray(op.positional) ? op.positional : [];
+  const shape = textFieldsOf(op.input);
+  return [
+    ...(words.includes(field)
+      ? [`it takes its secret input ${quoted(field)} as a word`]
+      : []),
+    ...(shape !== undefined && shape.get(field) !== true
+      ? [
+          `its secret input ${quoted(field)} is not a top-level text field of its input`,
+        ]
+      : []),
+  ];
+}
+
+/** The mark of an act kept for a person: yes, or left out. */
+const personOnlyMarkProblems: DefinitionCheck = op =>
+  op.personOnly === undefined || op.personOnly === true
+    ? []
+    : [
+        `its person-only mark is ${quoted(op.personOnly)}; it may only be true, or left out`,
+      ];
+
+/** Why a page-only operation could be run past the approval page, one reason each. */
+function pageOnlyShapeProblems(op: OperationDefinition): string[] {
+  const problems: string[] = [];
+  // Only the site's command door holds a run for the approval page: on any
+  // other door it would have no way to run at all, or would run past it.
+  if (
+    !Array.isArray(op.doors) ||
+    op.doors.length !== 1 ||
+    op.doors[0] !== "site"
+  ) {
+    problems.push(
+      "it runs only once approved on the approval page, so its one door is the site's"
+    );
+  }
+  if (op.level !== "critical") {
+    problems.push(
+      `it runs only once approved on the approval page, so it is critical, not ${quoted(op.level)}`
+    );
+  }
+  // A long operation's run is recorded with its input before anything
+  // decides it, and is let go by a data run, never by the page's decision.
+  if (op.long !== false) {
+    problems.push(
+      "it runs only once approved on the approval page, so it is not long-running"
+    );
+  }
+  if (typeof op.plan !== "function") {
+    problems.push(
+      "it runs only once approved on the approval page, which shows its plan, and it has no plan()"
+    );
+  }
+  if (op.chatExposed === true) {
+    problems.push(
+      "it runs only once approved on the approval page, so chat apps never see it"
+    );
+  }
+  if (op.personOnly === true) {
+    problems.push(
+      "it is kept for a person, whose own sign-in the approval page has no part in, and runs only once approved on the page"
+    );
+  }
+  return problems;
+}
+
+/**
+ * The page-only and hand-over marks: each yes, or left out. A page-only
+ * operation runs on the site's door alone, is critical, never long, has a
+ * plan and is kept from chat apps; one that hands a secret over is
+ * page-only, so the secret reaches only the approving person, and is core's,
+ * since a run that hands a secret over is given a way to make one.
+ */
+const pageOnlyMarkProblems: DefinitionCheck = op => [
+  ...yesOrLeftOut("page-only", op.pageOnly),
+  ...yesOrLeftOut("hand-over", op.handsOver),
+  ...(op.pageOnly === true ? pageOnlyShapeProblems(op) : []),
+  ...(op.handsOver === true ? handOverProblems(op) : []),
+];
+
+/** Why a mark named `name` is not a yes or left out, if it isn't. */
+function yesOrLeftOut(name: string, mark: unknown): string[] {
+  return mark === undefined || mark === true
+    ? []
+    : [`its ${name} mark is ${quoted(mark)}; it may only be true, or left out`];
+}
+
+/** Why an operation that hands a secret over may not, one reason each. */
+function handOverProblems(op: OperationDefinition): string[] {
+  const problems: string[] = [];
+  if (op.pageOnly !== true) {
+    problems.push(
+      "it hands a secret over, so it runs only once approved on the approval page, and is not marked page-only"
+    );
+  }
+  if (op.source?.kind !== "core") {
+    problems.push(
+      "it hands a secret over, which only Nextly's own operations may"
+    );
+  }
+  return problems;
+}
 
 /**
  * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
@@ -777,6 +1010,93 @@ const contentMarkProblems: DefinitionCheck = op => {
   return [];
 };
 
+/**
+ * The fields its command takes as words: a list of field names, each once, and each a text field
+ * of the input, which every example gives as text. A field a word can't carry would be refused by
+ * the input schema on every run that gave it.
+ */
+const positionalProblems: DefinitionCheck = op => {
+  if (op.positional === undefined) return [];
+  if (
+    !Array.isArray(op.positional) ||
+    !op.positional.every(name => isNonEmptyText(name))
+  ) {
+    return [
+      `its positional fields are ${quoted(op.positional)}, not a list of field names`,
+    ];
+  }
+  if (new Set(op.positional).size !== op.positional.length) {
+    return ["it names one positional field twice"];
+  }
+  const examples: readonly unknown[] = Array.isArray(op.examples)
+    ? op.examples
+    : [];
+  const last = op.positional.at(-1);
+  return op.positional
+    .filter(field =>
+      examples.some(example => {
+        const input = (example as { input?: unknown } | null)?.input;
+        if (typeof input !== "object" || input === null) return true;
+        const value = (input as Record<string, unknown>)[field];
+        // The last may take every word left: a list of text, or none given.
+        if (field === last && (value === undefined || isTextList(value))) {
+          return false;
+        }
+        return typeof value !== "string";
+      })
+    )
+    .map(
+      field =>
+        `it takes ${quoted(field)} as a word, and an example does not give it as text`
+    );
+};
+
+/** A field of a declaration's `retiredFlags`, read whatever was declared there. */
+function retiredField(op: OperationDefinition, field: string): unknown {
+  const retired: unknown = op.retiredFlags;
+  return typeof retired === "object" && retired !== null
+    ? (retired as Record<string, unknown>)[field]
+    : undefined;
+}
+
+/** What is wrong with a declaration's retired flags themselves, or nothing. */
+function retiredFlagListProblems(flags: unknown): string[] {
+  const allFlags =
+    Array.isArray(flags) &&
+    flags.length > 0 &&
+    flags.every(flag => isNonEmptyText(flag) && flag.startsWith("-"));
+  if (!allFlags) {
+    return [
+      `its retired flags are ${quoted(flags)}, not a list of flags such as "--force-unlock"`,
+    ];
+  }
+  return new Set(flags).size === flags.length
+    ? []
+    : ["it names one retired flag twice"];
+}
+
+/**
+ * The flags kept for work the command no longer does: left out, or a list of at least one flag as
+ * a command line declares it, each once, with the refusal a run given one ends with. A flag that
+ * is not one would be refused by the command line before the run could say where the work went.
+ */
+const retiredFlagsProblems: DefinitionCheck = op => {
+  if (op.retiredFlags === undefined) return [];
+  return [
+    ...retiredFlagListProblems(retiredField(op, "flags")),
+    ...(typeof retiredField(op, "refusal") === "function"
+      ? []
+      : ["its retired flags name no refusal to end a run with"]),
+  ];
+};
+
+/** Whether `value` is a list of text. */
+function isTextList(value: unknown): boolean {
+  return (
+    Array.isArray(value) && value.every(entry => typeof entry === "string")
+  );
+}
+
 /** Every rule a declaration keeps on its own, in the order a refusal lists them. */
 const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   sourceProblems,
@@ -787,13 +1107,19 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   effectsProblems,
   doorsProblems,
   chatMarkProblems,
+  siteDataMarkProblems,
   deployDoorProblems,
   permissionProblems,
   dryRunProblems,
   handlerProblems,
   longProblems,
   secretMarkProblems,
+  secretInputsProblems,
+  personOnlyMarkProblems,
+  pageOnlyMarkProblems,
   contentMarkProblems,
+  positionalProblems,
+  retiredFlagsProblems,
   exampleShapeProblems,
   exitCodesProblems,
   versionProblems,
@@ -820,9 +1146,47 @@ async function examplesProblems(op: OperationDefinition): Promise<string[]> {
       continue;
     }
     const problem = exampleResultProblem(example.summary, result);
-    if (problem) problems.push(problem);
+    if (problem) {
+      problems.push(problem);
+      continue;
+    }
+    const dryRunProblem = await dryRunPlaceholderProblem(op, example);
+    if (dryRunProblem) problems.push(dryRunProblem);
   }
   return problems;
+}
+
+/**
+ * Why `example`, with each secret field holding what a dry run sends in its place
+ * (`SECRET_NOT_READ`), no longer parses, on an operation with a dry run: a schema that refuses
+ * the placeholder (a minimum length, a pattern) would refuse every dry run of it, whatever the
+ * secret. Asked of the input schema itself, with an example that parses otherwise.
+ */
+async function dryRunPlaceholderProblem(
+  op: OperationDefinition,
+  example: OperationDefinition["examples"][number]
+): Promise<string | undefined> {
+  const secrets = op.secretInputs ?? [];
+  if (op.dryRun !== true || secrets.length === 0 || !isObject(example.input)) {
+    return undefined;
+  }
+  const input: Record<string, unknown> = { ...example.input };
+  for (const secret of secrets) input[secret.field] = SECRET_NOT_READ;
+  const fields = secrets.map(secret => quoted(secret.field)).join(", ");
+  try {
+    const result: unknown = await op.input["~standard"].validate(input);
+    return hasIssues(result)
+      ? `its secret inputs (${fields}) refuse ${quoted(SECRET_NOT_READ)}, what a dry run sends in their place (checked with example "${example.summary}"), so every dry run of it would be refused`
+      : undefined;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : quoted(error);
+    return `its example "${example.summary}" could not be checked with its secret inputs (${fields}) as a dry run sends them: ${reason}`;
+  }
+}
+
+/** Whether a schema's answer lists issues, as a refusal does. */
+function hasIssues(result: unknown): boolean {
+  return isObject(result) && "issues" in result && result.issues !== undefined;
 }
 
 /**

@@ -1,0 +1,25 @@
+---
+title: SIGN_IN_NOT_STARTED
+description: "The site would not start a sign-in for the command line, or answered in a way it could not read."
+---
+
+## Cause
+
+The site would not start a sign-in for the command line, or answered in a way it could not read.
+
+The site answered the command line's request to start a sign-in with a refusal, or with something that is not a sign-in. The site's own message, when it gave one, is shown on the `Why` line.
+
+## Fix
+
+- Check the site runs a version of Nextly that has `nextly login`.
+- Check the address is the site's own, not a page or a proxy in front of it.
+- Run `nextly login` again.
+
+## Example
+
+```text
+✗ https://example.com would not start a sign-in.
+  Why:  The site's answer was not one the command line could read.
+  Next: Check the site runs a version of Nextly with `nextly login`, then try again.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-not-started  (SIGN_IN_NOT_STARTED)
+```

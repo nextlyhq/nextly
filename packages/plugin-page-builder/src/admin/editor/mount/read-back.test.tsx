@@ -289,7 +289,7 @@ const STORED_AT_VERSION_1 = {
 const versionsOf = (doc: BlockDocument): Record<string, unknown> =>
   Object.fromEntries(doc.nodes.map(node => [node.id, node.version]));
 
-const CURRENT = { quote: 2, form: 2, text: 2 };
+const CURRENT = { quote: 2, form: 3, text: 2 };
 
 describe("a page holding blocks stored at an older version", () => {
   it("opens with each block at its current version, and nothing to save", () => {

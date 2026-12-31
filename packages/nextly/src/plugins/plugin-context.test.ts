@@ -1,3 +1,4 @@
+import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -12,13 +13,18 @@ import { fakeMeta } from "../domains/usage-data/__tests__/fake-meta";
 import { publishRegistrationMode } from "../di/registration-mode";
 import { NextlyError } from "../errors/nextly-error";
 import { EventBus } from "../events/event-bus";
+import { _resetEnvCache } from "../shared/lib/env";
 
 import { getCoreVersion } from "./core-version";
 import {
   resetPluginAuthApi,
   setPluginAuthDepsResolver,
 } from "./plugin-auth-provider";
-import { recordPreSetupPlugins, type PluginGrants } from "./plugin-consent";
+import {
+  recordBootName,
+  recordPreSetupPlugins,
+  type PluginGrants,
+} from "./plugin-consent";
 import {
   createPluginContext,
   type PluginContext,
@@ -458,6 +464,7 @@ describe("createPluginContext (P1 reshape)", () => {
       "media",
       "ownCollections",
       "plugins",
+      "runs",
       "singles",
       "users",
       "versions",
@@ -1049,5 +1056,135 @@ describe("PluginEvents", () => {
     };
     const events: PluginEvents = bus;
     expect(events).toBe(bus);
+  });
+});
+
+describe("ctx.security.sealed", () => {
+  const CURRENT = "c".repeat(40);
+  const PREVIOUS = "p".repeat(40);
+  const PATH = ["ai_providers", "row-1", "apiKey"];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+  });
+
+  function underSecrets(current: string, previous?: string) {
+    vi.stubEnv("NEXTLY_SECRET", current);
+    vi.stubEnv("NEXTLY_SECRET_PREVIOUS", previous ?? "");
+    _resetEnvCache();
+  }
+
+  /** A plugin that declares no capabilities at all. */
+  const plain = (name: string): PluginDefinition => ({
+    name,
+    version: "1.0.0",
+    nextly: "*",
+  });
+
+  it("is on the context of a plugin that declares no capabilities, and opens what it sealed", () => {
+    underSecrets(CURRENT);
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    const envelope = ctx.security.sealed.seal("sk-1", PATH);
+    const opened = ctx.security.sealed.open(envelope, PATH);
+    expect(opened).toMatchObject({ readable: true, stale: false });
+    expect(opened.readable && opened.value.reveal()).toBe("sk-1");
+  });
+
+  it("is bound to the plugin's boot name, so another plugin cannot open it", () => {
+    underSecrets(CURRENT);
+    const ai = plain("@acme/ai");
+    recordBootName(ai);
+    // Renamed after the boot onto another plugin's name: still bound to its
+    // own, as its grants are.
+    ai.name = "@acme/other";
+    const envelope = makeCtx(ai).ctx.security.sealed.seal("sk-1", PATH);
+    expect(
+      makeCtx(plain("@acme/other")).ctx.security.sealed.open(envelope, PATH)
+    ).toEqual({ readable: false, reason: "auth-failed" });
+    expect(
+      makeCtx(plain("@acme/ai")).ctx.security.sealed.open(envelope, PATH)
+    ).toMatchObject({ readable: true });
+  });
+
+  it("reads the site's secrets per call, the previous one included", () => {
+    underSecrets(PREVIOUS);
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    const envelope = ctx.security.sealed.seal("sk-1", PATH);
+    underSecrets(CURRENT, PREVIOUS);
+    expect(ctx.security.sealed.open(envelope, PATH)).toMatchObject({
+      readable: true,
+      stale: true,
+    });
+  });
+
+  it("refuses to seal without NEXTLY_SECRET, naming it", () => {
+    underSecrets("");
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    expect(() => ctx.security.sealed.seal("sk-1", PATH)).toThrow(
+      expect.objectContaining({
+        logMessage: expect.stringContaining("NEXTLY_SECRET"),
+      })
+    );
+  });
+});
+
+describe("ctx.security.sealed on a context built without a plugin", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+  });
+
+  // Such contexts (the auth strategies', app hooks') share one owner, so
+  // sealing there would let any of them open another's values.
+  it("is present and refuses both calls", () => {
+    vi.stubEnv("NEXTLY_SECRET", "c".repeat(40));
+    _resetEnvCache();
+    const { ctx } = makeCtx();
+    const refusal = expect.objectContaining({
+      message: expect.stringContaining("Sealed values belong to a plugin"),
+    });
+    expect(() => ctx.security.sealed.seal("sk-1", ["k"])).toThrow(refusal);
+    expect(() => ctx.security.sealed.open("v2:x", ["k"])).toThrow(refusal);
+  });
+});
+
+/**
+ * `ctx.db.withTransactionBounds` is the same per-async-context scope as
+ * `withTransactionBounds` from `nextly`: two of a plugin's flows running at
+ * once, with different bounds, each open their transactions with their own.
+ */
+describe("ctx.db.withTransactionBounds", () => {
+  /** The bounds a transaction opening here would take, read as the adapter reads them. */
+  function boundsHere(): unknown {
+    const reader = (
+      DrizzleAdapter.prototype as unknown as {
+        transactionBounds(this: unknown): unknown;
+      }
+    ).transactionBounds;
+    return reader.call({ boundsScope: { getStore: () => undefined } });
+  }
+
+  it("keeps each overlapping flow's bounds to itself", async () => {
+    const { ctx } = makeCtx();
+    const turn = () => new Promise<void>(resolve => setTimeout(resolve, 5));
+    const flow = (bounds: { idleMs?: number; lockWaitMs?: number }) =>
+      ctx.db.withTransactionBounds(bounds, async () => {
+        const seen: unknown[] = [];
+        for (let step = 0; step < 3; step += 1) {
+          await turn();
+          seen.push(boundsHere());
+        }
+        return seen;
+      });
+    const [passes, optedOut] = await Promise.all([
+      flow({ idleMs: 5_000, lockWaitMs: 10_000 }),
+      flow({ idleMs: 0 }),
+    ]);
+    // Before services are registered, as during a start: only what each named.
+    expect(passes).toEqual(
+      Array(3).fill({ idleMs: 5_000, lockWaitMs: 10_000 })
+    );
+    expect(optedOut).toEqual(Array(3).fill({ idleMs: 0 }));
   });
 });

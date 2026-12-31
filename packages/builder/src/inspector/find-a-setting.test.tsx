@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * "Find a setting" and "Only changed" at the top of the block panel, with
+ * "Find a setting" and "Set here" at the top of the block panel, with
  * the real editor: what each tab shows while the panel is filtered, what it
  * says when nothing matches, and that clearing gives back the panel as the
  * author left it.
@@ -14,6 +14,8 @@ import {
   type BlockDocument,
   type BlockNode,
   type BreakpointSet,
+  type NamedClass,
+  type NodeStyles,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
@@ -37,6 +39,7 @@ import {
 } from "vitest";
 
 import { useEditorState, type EditorState } from "../store/editor-state";
+import { findSettingField } from "./find-a-setting.fixture";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -99,14 +102,37 @@ const PAGE: BlockDocument = {
       styles: { base: { base: { gridTemplateColumns: "1fr 2fr" } } },
       slots: { children: [] },
     }),
+    nodeOf("box", "core/box", {
+      props: { as: "div" },
+      slots: { children: [] },
+    }),
+    nodeOf("heading", "core/heading", { props: { text: "Hi" } }),
   ],
 } as BlockDocument;
+
+/** The site's class library: one text style, for the Text style picker. */
+const TEXT_STYLES: readonly NamedClass[] = [
+  {
+    id: "t-eyebrow",
+    slug: "eyebrow",
+    label: "Eyebrow",
+    orderIndex: 0,
+    role: "text",
+    styles: {
+      base: { [BASE_BREAKPOINT]: { fontSize: "12px" } },
+    } as unknown as NodeStyles,
+  },
+];
 
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 const onState = vi.fn<(state: StyleState) => void>();
 
-function Host(): React.JSX.Element {
+function Host({
+  classLibrary,
+}: {
+  classLibrary?: readonly NamedClass[];
+}): React.JSX.Element {
   const state = useEditorState({ initialDocument: PAGE });
   editorRef = state;
   return (
@@ -115,12 +141,13 @@ function Host(): React.JSX.Element {
       breakpoints={BREAKPOINTS}
       breakpoint={BASE_BREAKPOINT}
       styleState={{ state: "base", onChange: onState }}
+      {...(classLibrary === undefined ? {} : { classLibrary })}
     />
   );
 }
 
-function mount(id = "button"): void {
-  render(<Host />);
+function mount(id = "button", classLibrary?: readonly NamedClass[]): void {
+  render(<Host {...(classLibrary === undefined ? {} : { classLibrary })} />);
   act(() => editor().select(id));
 }
 
@@ -132,9 +159,13 @@ function openTab(name: string): void {
   fireEvent.mouseDown(tab(name));
 }
 
-function search(): HTMLInputElement {
-  return screen.getByRole("searchbox", { name: "Find a setting" });
+/** The header's search button, which opens the search row. */
+function searchButton(): HTMLElement {
+  return screen.getByRole("button", { name: "Find a setting" });
 }
+
+/** The search field, its row opened from the header first where it is closed. */
+const search = findSettingField;
 
 function type(text: string): void {
   fireEvent.change(search(), { target: { value: text } });
@@ -152,12 +183,53 @@ function shownProperties(): string[] {
 }
 
 describe("Find a setting", () => {
-  it("sits under the tabs on every tab", () => {
+  it("is a button in the block's header, beside its menu, on every tab", () => {
     mount();
+    const head = document.querySelector("[data-block-card]") as HTMLElement;
     for (const name of ["Content", "Style", "Advanced"]) {
       openTab(name);
-      expect(search()).toBeDefined();
+      expect(
+        within(head).getByRole("button", { name: "Find a setting" })
+      ).toBeTruthy();
     }
+    // The row itself waits to be asked for.
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("opens its row under the header with the field focused, and closes it again", () => {
+    mount();
+    fireEvent.click(searchButton());
+    const field = screen.getByRole("searchbox", { name: "Find a setting" });
+    expect(document.activeElement).toBe(field);
+    expect(searchButton().getAttribute("aria-expanded")).toBe("true");
+    // Above the tabs: the header, the row, then the tab list.
+    const tablist = screen.getByRole("tablist");
+    expect(
+      field.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    fireEvent.click(searchButton());
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it('opens from "/" anywhere in the panel but a field, and Escape on an empty field closes it', () => {
+    mount();
+    const panel = document.querySelector(".nx-inspector") as HTMLElement;
+    fireEvent.keyDown(panel, { key: "/" });
+    const field = screen.getByRole("searchbox", { name: "Find a setting" });
+    expect(document.activeElement).toBe(field);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    // The button it was opened from takes the focus back.
+    expect(document.activeElement).toBe(searchButton());
+  });
+
+  it("stays open while it holds a query, so a filter in force is seen", () => {
+    mount();
+    type("colour");
+    fireEvent.click(searchButton());
+    expect(screen.getByRole("searchbox", { name: "Find a setting" })).toBe(
+      document.activeElement
+    );
   });
 
   it("shows only what matches in Style, opened, and counts the other tabs", () => {
@@ -232,6 +304,18 @@ describe("Find a setting", () => {
     expect(openSections()).toContain(opened[0]);
   });
 
+  it("takes no focus when the panel is drawn again for a block selected later", () => {
+    mount();
+    fireEvent.click(searchButton());
+    // The author goes back to the canvas, leaves the block and picks another.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    act(() => editor().select(null));
+    act(() => editor().select("spacer"));
+    expect(screen.getByRole("searchbox", { name: "Find a setting" })).not.toBe(
+      document.activeElement
+    );
+  });
+
   it("stays while another block is selected", () => {
     mount();
     type("colour");
@@ -261,9 +345,14 @@ describe("Find a setting", () => {
   });
 });
 
-describe("Only changed", () => {
+describe("Set here", () => {
   function toggle(): HTMLElement {
-    return screen.getByRole("button", { name: "Only changed" });
+    search();
+    return screen.getByRole("button", { name: "Set here" });
+  }
+
+  function showAll(): HTMLElement | null {
+    return screen.queryByRole("button", { name: "Show all settings" });
   }
 
   it("is a pressed button", () => {
@@ -273,13 +362,94 @@ describe("Only changed", () => {
     expect(toggle().getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("offers Show all settings while it is on, which turns it off", () => {
+    mount();
+    openTab("Style");
+    // A section the author has open, which the filter narrows.
+    fireEvent.click(screen.getByRole("button", { name: /^Background/ }));
+    const all = shownProperties();
+    expect(all.length).toBeGreaterThan(1);
+    // Off: every setting is shown, so there is nothing to offer.
+    expect(showAll()).toBeNull();
+    fireEvent.click(toggle());
+    expect(shownProperties()).toEqual(["backgroundColor"]);
+    const back = showAll();
+    if (back === null) throw new Error("no Show all settings");
+    fireEvent.click(back);
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    // The rest of the open section's settings are back.
+    expect(shownProperties()).toEqual(all);
+    expect(showAll()).toBeNull();
+    // The line goes with the filter, so focus goes to the toggle.
+    expect(document.activeElement).toBe(toggle());
+  });
+
+  // Escape on the empty field closes the row in name, but Set here keeps it
+  // in view; turning the filter off then must leave the focused control
+  // drawn, never hand focus to the page.
+  function closedWhileSetHere(): void {
+    fireEvent.click(toggle());
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(showAll()).not.toBeNull();
+  }
+  const focusedToggle = (): boolean =>
+    document.activeElement?.matches(".nx-settings-search__toggle") === true &&
+    document.activeElement.isConnected;
+
+  it("keeps the row and the focus in the field when Escape meets an empty field", () => {
+    mount();
+    fireEvent.click(toggle());
+    const field = search();
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    // The row stays for the filter in force, so the field keeps the focus
+    // rather than handing it to the header's button.
+    expect(screen.getByRole("searchbox", { name: "Find a setting" })).toBe(
+      field
+    );
+    expect(showAll()).not.toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("keeps focus on a drawn control when Show all settings turns the last filter off", () => {
+    mount();
+    closedWhileSetHere();
+    fireEvent.click(showAll() as HTMLElement);
+    expect(focusedToggle()).toBe(true);
+  });
+
+  it("keeps focus on a drawn control when Set here itself turns the last filter off", () => {
+    mount();
+    closedWhileSetHere();
+    const on = document.querySelector<HTMLElement>(
+      ".nx-settings-search__toggle"
+    );
+    if (on === null) throw new Error("no Set here");
+    on.focus();
+    fireEvent.click(on);
+    expect(on.getAttribute("aria-pressed")).toBe("false");
+    expect(focusedToggle()).toBe(true);
+  });
+
+  it("offers Show all settings on every tab, and leaves a typed search", () => {
+    mount();
+    fireEvent.click(toggle());
+    type("label");
+    for (const name of ["Content", "Style", "Advanced"]) {
+      openTab(name);
+      expect(showAll()).not.toBeNull();
+    }
+    fireEvent.click(showAll() as HTMLElement);
+    expect(search().value).toBe("label");
+  });
+
   it("keeps in Style what is set here, and says where else, with links", () => {
     mount();
     openTab("Style");
     fireEvent.click(toggle());
     expect(shownProperties()).toEqual(["backgroundColor"]);
-    const line = screen.getByText(/^Also changed on/);
-    expect(line.textContent).toBe("Also changed on Hover (1)");
+    const line = screen.getByText(/^Also set on/);
+    expect(line.textContent).toBe("Also set on Hover (1)");
     fireEvent.click(within(line).getByRole("button", { name: "Hover (1)" }));
     expect(onState).toHaveBeenCalledWith("hover");
   });
@@ -297,9 +467,7 @@ describe("Only changed", () => {
   it("says when a block holds nothing", () => {
     mount("spacer");
     fireEvent.click(toggle());
-    expect(shownPanel().textContent).toContain(
-      "Nothing changed on this block yet."
-    );
+    expect(shownPanel().textContent).toContain("Nothing set here yet.");
   });
 });
 
@@ -340,6 +508,57 @@ describe("the controls the builder draws itself", () => {
   });
 });
 
+describe("the layout and text controls drawn above a section's rows", () => {
+  /** Whether a control is drawn and not hidden by the filter. */
+  const shown = (element: HTMLElement): boolean =>
+    element.closest("[hidden]") === null;
+
+  it("finds a container's Arrange by its name and its choices", () => {
+    mount("box");
+    openTab("Style");
+    // "gap" is the positive control: Gap is drawn inside Arrange, and
+    // found today; Arrange's own name and choices must find it too.
+    for (const word of ["gap", "arrange", "row"]) {
+      type(word);
+      expect(
+        shown(
+          screen.getByRole("radiogroup", { name: "Arrange", hidden: true })
+        ),
+        word
+      ).toBe(true);
+    }
+  });
+
+  it("finds Arrange's Align, and hides Arrange for a word it doesn't say", () => {
+    mount("box");
+    openTab("Style");
+    type("align");
+    expect(
+      shown(screen.getByRole("radiogroup", { name: "Align", hidden: true }))
+    ).toBe(true);
+    // A word Arrange doesn't say hides it with its section.
+    type("opacity");
+    const arrange = screen.queryByRole("radiogroup", {
+      name: "Arrange",
+      hidden: true,
+    });
+    expect(arrange === null || !shown(arrange)).toBe(true);
+  });
+
+  it("finds a text block's Text style by its name and by a style's name", () => {
+    mount("heading", TEXT_STYLES);
+    openTab("Style");
+    for (const word of ["text style", "eyebrow"]) {
+      type(word);
+      const picker = shownPanel().querySelector<HTMLElement>(
+        '[data-control="text-style"]'
+      );
+      expect(picker, word).not.toBeNull();
+      expect(shown(picker!), word).toBe(true);
+    }
+  });
+});
+
 describe("the panel's menu while filtered", () => {
   it("folds what the filter shows, and leaves the author's folds for after", () => {
     mount();
@@ -347,7 +566,7 @@ describe("the panel's menu while filtered", () => {
     const before = openSections();
     type("colour");
     expect(openSections().length).toBeGreaterThan(0);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Panel options" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Actions for / }), {
       key: "Enter",
     });
     fireEvent.click(screen.getByRole("menuitem", { name: "Collapse all" }));

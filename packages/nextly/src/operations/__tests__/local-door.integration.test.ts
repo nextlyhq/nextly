@@ -5,7 +5,7 @@
  * - an editor lacking an operation's permission is refused, the permission
  *   named, with the operation's own code never called and nothing changed;
  *   the editor's own permission still runs (the control);
- * - a dry run of every writing operation sends the database no statement
+ * - a dry run of every writing operation this door runs sends the database no statement
  *   that writes, checked by recording every statement the driver is handed;
  *   an operation whose plan writes is caught by the same check (the control);
  * - a run bound to a plan whose entry was edited since changes nothing, an
@@ -21,6 +21,9 @@
  * runs an operation its own way (its checks differ from the local door's).
  */
 import { AsyncResource } from "node:async_hooks";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -30,6 +33,7 @@ import {
   adapterOf,
   minute,
 } from "../../cli/__tests__/helpers/local-people";
+import { dryRunLines } from "../../cli/dry-run";
 import type { ResolvedPerson } from "../../cli/local-owner/person";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import { CliError } from "../../cli/errors/cli-error";
@@ -44,7 +48,13 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
+import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
+import {
+  FIXTURE_KIND,
+  fixtureRunKind,
+} from "../../domains/data/runs/__tests__/helpers/fixture-run-kind";
 import { CORE_OPERATIONS } from "../core";
+import { provideUpgradeCommandLine } from "../core/upgrade";
 import { levelRank } from "../levels";
 import { assembleOperationList, type OperationList } from "../list";
 import type { ApprovalDecider } from "../run/approval";
@@ -72,9 +82,22 @@ const WRITES =
 
 let t: TestNextly | undefined;
 
+/** Folders a test made on this machine, removed after it. */
+const scratch: string[] = [];
+
+/** A new empty folder, removed once the test ends. */
+function scratchFolder(prefix: string): string {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  scratch.push(folder);
+  return folder;
+}
+
 afterEach(async () => {
   await t?.destroy();
   t = undefined;
+  for (const folder of scratch.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 /** A person as the gate resolves one: the account, by its id and name. */
@@ -157,14 +180,60 @@ function local(
     boundTo?: { planId: string; fingerprint: string };
   } = {}
 ) {
+  if (t === undefined) throw new Error("install() runs first");
   return list.run(
     { operation, input, door: "local", caller, ...extra },
     {
       activity: NO_ROWS,
       approval: LOCAL_AND_DEPLOY_APPROVALS,
       site: LOCAL_SITE,
+      // The site's one run record, as the command line hands it: a long
+      // operation, and one judged on a background run, runs only where runs
+      // are kept.
+      runs: { record: t.getService("dataRuns"), operations: list.operations },
     }
   );
+}
+
+/**
+ * A background run recorded on the site, queued for the command line so no
+ * jobs pass is queued with it: the fixture kind's, registered for this site.
+ */
+async function backgroundRun(n: TestNextly): Promise<string> {
+  n.getService("dataRunKinds").register(fixtureRunKind());
+  const started = await n.getService("dataRuns").start({
+    kind: FIXTURE_KIND,
+    runsIn: "local",
+    input: {
+      table: "unused",
+      dir: scratchFolder("nextly-local-door-run-"),
+      entries: 1,
+      files: 0,
+      fileBytes: 0,
+      entriesPerStep: 1,
+      filesPerStep: 1,
+      seed: "local-door",
+    },
+  });
+  return started.id;
+}
+
+/** A project folder whose saved-sites file saves one site, as `name`. */
+function projectSaving(name: string): string {
+  const project = scratchFolder("nextly-local-door-sites-");
+  writeFileSync(
+    join(project, "nextly.sites.json"),
+    JSON.stringify({
+      version: 2,
+      sites: {
+        [name]: {
+          url: "https://live.example.test",
+          issuer: "https://live.example.test",
+        },
+      },
+    })
+  );
+  return project;
 }
 
 /** The post's stored state and title, read as trusted test code. */
@@ -178,6 +247,33 @@ async function postOf(n: TestNextly, id: string) {
 
 async function postCount(n: TestNextly): Promise<number> {
   return (await n.nextly.find({ collection: FIXTURE_POSTS })).items.length;
+}
+
+/**
+ * Hands `upgrade` what the command line's program hands it, with package work that reports one
+ * move: its own asks the npm registry which releases exist, and is held to change nothing by its
+ * own tests. A run that is not a dry run ends the test.
+ */
+function handTheUpgradeItsCommandLine(): void {
+  provideUpgradeCommandLine(() =>
+    Promise.resolve({
+      upgradePackages: args => {
+        if (!args.dryRun) throw new Error("the sweep makes dry runs only");
+        args.report({
+          changes: [{ action: "move", target: "nextly from 1.0.0 to 1.1.0" }],
+        });
+        return Promise.resolve(undefined);
+      },
+      announceStart: () => {},
+      planSteps: report => dryRunLines(report),
+      logger: () => ({ info: () => {} }),
+      // As a project no coding tool was set up in answers.
+      refreshCodingTools: input => {
+        if (!input.dryRun) throw new Error("the sweep makes dry runs only");
+        return Promise.resolve({ kind: "not-set-up" });
+      },
+    })
+  );
 }
 
 describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
@@ -257,19 +353,54 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
 
   it("makes a dry run of every writing operation without one statement that writes", async () => {
     const { n, adapter, list, postId, ada } = await install(dialect);
+    // A background run for the operations that steer one to plan against:
+    // their plans read the run an ID names, and an example's ID names none.
+    const run = await backgroundRun(n);
+    const sitesProject = projectSaving("live");
+    handTheUpgradeItsCommandLine();
     const inputs: Record<string, unknown> = {
       [`${FIXTURE_POSTS}.feature`]: { id: postId },
+      "jobs.cancel": { id: run },
+      "jobs.resume": { id: run },
     };
+    // The media writes plan against a file on this machine and an item the site holds, which
+    // their examples name neither of. The item is removed after the sweep, with its file.
+    const mediaFile = join(
+      scratchFolder("nextly-local-door-media-"),
+      "menu.pdf"
+    );
+    writeFileSync(mediaFile, pdfDocument("sweep"));
+    const mediaPdf = pdfDocument("held");
+    const mediaItem = await n.nextly.media.upload({
+      file: {
+        data: mediaPdf,
+        name: "held.pdf",
+        mimetype: "application/pdf",
+        size: mediaPdf.length,
+      },
+    });
+    inputs["media.upload"] = { file: mediaFile };
+    inputs["media.delete"] = { id: mediaItem.id };
     // A dry run of the locked create is refused at the access step for Ed,
     // not Ada; the sweep runs as Ada, so it is planned like the rest.
+    // The operations this door runs: one on a site's door alone (`approvals.reject`) is refused
+    // here by its door, and its dry run is swept through that door instead
+    // (`api/__tests__/approvals-operations.integration.test.ts`).
     const writing = list.operations.filter(
       op =>
-        op.dryRun && (levelRank(op.level) > 0 || (op.raise ?? []).length > 0)
+        op.doors.includes("local") &&
+        op.dryRun &&
+        (levelRank(op.level) > 0 || (op.raise ?? []).length > 0)
     );
     const covered: string[] = [];
     for (const op of writing) {
       const recorder = await recordStatements(adapter, dialect);
       let outcome: OperationRunOutcome;
+      // The saved-sites commands work in the run's folder: removing a site
+      // runs in one that saves the site its example names (adding one, in
+      // one that does not).
+      const startedIn = process.cwd();
+      if (op.id === "sites.remove") process.chdir(sitesProject);
       try {
         outcome = await local(
           list,
@@ -279,11 +410,18 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
           { dryRun: true }
         );
       } finally {
+        process.chdir(startedIn);
         recorder.uninstall();
       }
       expect(outcome, op.id).toMatchObject({ status: "planned", exitCode: 0 });
-      // The instrument read the run: the plan's own reads are among them.
-      expect(recorder.statements.length, op.id).toBeGreaterThan(0);
+      if (op.permission.kind === "project") {
+        // A project operation touches only files on this machine: its plan
+        // sends the database nothing at all.
+        expect(recorder.statements, op.id).toEqual([]);
+      } else {
+        // The instrument read the run: the plan's own reads are among them.
+        expect(recorder.statements.length, op.id).toBeGreaterThan(0);
+      }
       expect(
         recorder.statements.filter(s => WRITES.test(s)),
         op.id
@@ -301,6 +439,7 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     // Every writing operation core declares was swept with the fixtures.
     for (const op of CORE_OPERATIONS.filter(
       core =>
+        core.doors.includes("local") &&
         core.dryRun &&
         (levelRank(core.level) > 0 || (core.raise ?? []).length > 0)
     )) {
@@ -311,6 +450,11 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
       state: "draft",
     });
     expect(await postCount(n)).toBe(1);
+    // The media dry runs stored nothing and deleted nothing: the one item the setup stored.
+    expect(
+      (await n.nextly.media.find({ limit: 10 })).items.map(item => item.id)
+    ).toEqual([mediaItem.id]);
+    await n.nextly.media.delete({ id: mediaItem.id });
   });
 
   it("catches a plan that writes, with the same check (control); and the plan's own handle refuses to write", async () => {

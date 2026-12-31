@@ -41,7 +41,7 @@ import {
   SPACING_STEPS_FOLD,
 } from "../panels/design/tokens-panel";
 import type { DesignTab, VariableEntry } from "../panels/design/tokens-studio";
-import { tailWords } from "../panels/design/variable-row";
+import { tailTitle, tailWords } from "../panels/design/variable-row";
 import { deviceOptions } from "../shell/breakpoint-switcher";
 import { useCanvasMode } from "../specimen/canvas-mirror";
 import {
@@ -342,7 +342,13 @@ function Text({
             <span className="nx-guide__sample">
               <TypeSizeSample entry={entry} inputs={inputs} />
             </span>
-            <span className="nx-guide__value" aria-hidden="true">
+            <span
+              className="nx-guide__value"
+              aria-hidden="true"
+              // The size as written on hover, as the panel's chip has it,
+              // where the row says it in px.
+              title={tailTitle(entry, entry.row.value)}
+            >
               {tailWords(entry, entry.row.value)}
             </span>
           </Stretched>

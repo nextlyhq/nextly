@@ -17,7 +17,7 @@ describe("the editor's words", () => {
       design: "Design",
       variables: "Variables",
       sharedStyles: "Shared styles",
-      sections: "Saved sections",
+      sections: "Sections",
       content: "Content",
       style: "Style",
     });
@@ -31,6 +31,14 @@ describe("the editor's words", () => {
       styles: "Styles",
       siteText: "Default text",
       textStyles: "Text styles",
+    });
+  });
+
+  it("names the right panel's two sides on a page, and the choice between them", () => {
+    expect(EDITOR_WORDS).toMatchObject({
+      pageSettings: "Page settings",
+      block: "Block",
+      panelShows: "Panel shows",
     });
   });
 

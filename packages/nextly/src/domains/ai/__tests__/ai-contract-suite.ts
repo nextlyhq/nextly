@@ -12,6 +12,8 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import { requireAuthentication } from "../../../auth/middleware/index";
 import type { CollectionConfig } from "../../../collections/config/define-collection";
 import { NextlyError } from "../../../errors/nextly-error";
 import { capabilityProvider } from "../../../plugins/capabilities";
@@ -27,9 +29,11 @@ import {
   AI_LOCK_VARIABLE,
   type AIProvider,
   type AIProviderRunRequest,
+  type AIRunStartedBy,
   type AITaskRef,
 } from "../ai-contract";
 import { recordAITasks } from "../ai-task-list";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** The permissions the stub provider declares, as the AI package will. */
 const DECLARED = {
@@ -207,6 +211,39 @@ const altText = (userId: string) => ({
   target: { collection: "posts" },
 });
 
+/**
+ * A real API key of the site's owner, made with a role of exactly `slugs`,
+ * as a Direct API call made for it names it: its scope, as authentication
+ * made it, and its id.
+ */
+async function keyCall(t: TestNextly, name: string, slugs: readonly string[]) {
+  const role = await t.nextly.roles.create({
+    data: { name, slug: name, permissionIds: await permissionIds(t, slugs) },
+  });
+  const made = await t.getService("apiKeyService").createApiKey(ownerOf(t), {
+    name,
+    tokenType: "role-based",
+    roleId: String(role.item.id),
+    expiresIn: "unlimited",
+  });
+  const auth = await requireAuthentication(
+    new Request("http://localhost/api/me", {
+      headers: { authorization: `Bearer ${made.key}` },
+    })
+  );
+  if (auth instanceof Response || !("userId" in auth)) {
+    throw new Error("the key did not authenticate");
+  }
+  return { actor: apiKeyScopeFrom(auth), apiKeyId: String(made.meta.id) };
+}
+
+/** How the run the provider was last handed says it started. */
+function startedOf(asked: readonly AIProviderRunRequest[]) {
+  const last = asked.at(-1);
+  if (last === undefined) throw new Error("the provider was handed no run");
+  return { startedBy: last.startedBy, jobId: last.jobId };
+}
+
 export function describeAIContract(dialect: TestDialect): void {
   const configured = getConfiguredTestDialects().includes(dialect);
   (configured ? describe : describe.skip)(
@@ -265,7 +302,19 @@ export function describeAIContract(dialect: TestDialect): void {
           try {
             expect(
               await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } })
-            ).toMatchObject({ configured: false, reason: "turned-off" });
+            ).toMatchObject({
+              configured: false,
+              reason: "turned-off",
+              quietPlugins: ["@test/ai"],
+            });
+            // The boot's record, not the environment now: lifting the
+            // variable while the site runs names the same plugin.
+            delete process.env[AI_LOCK_VARIABLE];
+            expect(
+              (await quiet.nextly.ai.status({ user: { id: ownerOf(quiet) } }))
+                .quietPlugins
+            ).toEqual(["@test/ai"]);
+            process.env[AI_LOCK_VARIABLE] = "off";
             expect(ai.asked).toEqual([]);
             // The provider did not start: nothing provides AI on this site,
             // where the start with AI on below has it.
@@ -306,6 +355,9 @@ export function describeAIContract(dialect: TestDialect): void {
             expect(
               await open.nextly.ai.status({ user: { id: ownerOf(open) } })
             ).toMatchObject({ configured: true });
+            expect(
+              await open.nextly.ai.status({ user: { id: ownerOf(open) } })
+            ).not.toHaveProperty("quietPlugins");
             expect(capabilityProvider("ai")).toBe("@test/ai");
           } finally {
             await open.destroy();
@@ -403,6 +455,7 @@ export function describeAIContract(dialect: TestDialect): void {
               owner: "@test/ai",
               name: "alt-text",
               role: "vision",
+              bulk: false,
               available: false,
               reason: "missing-permission",
               permission: "update-posts",
@@ -434,12 +487,19 @@ export function describeAIContract(dialect: TestDialect): void {
           const keyScope = {
             actorType: "apiKey" as const,
             permissions: ["read-posts"],
+            grants: grantsNamed(["read-posts"]),
             roles: [],
           };
+          // A run with a key scope names its key, so one naming none is
+          // refused before anything is judged; the status below is judged on
+          // the key's own grants.
           const error = await refusal(
             t.nextly.ai.run({ ...altText(ownerOf(t)), actor: keyScope })
           );
-          expect(error.code).toBe("FORBIDDEN");
+          expect(error.code).toBe("VALIDATION_ERROR");
+          expect(error.publicData).toMatchObject({
+            errors: [{ path: "apiKeyId", code: "API_KEY_ID_REQUIRED" }],
+          });
           const status = await t.nextly.ai.status({
             user: { id: ownerOf(t) },
             actor: keyScope,
@@ -449,6 +509,43 @@ export function describeAIContract(dialect: TestDialect): void {
             bulk: false,
             manage: false,
           });
+          expect(ai.asked).toEqual([]);
+        });
+
+        it("judges a run made for a real key, named by its id, on that key's own grants: no use of AI, though its owner may", async () => {
+          // The owner is the site's super admin; the key's role may only read
+          // posts.
+          const role = await t.nextly.roles.create({
+            data: {
+              name: "ai-key-reader",
+              slug: "ai-key-reader",
+              permissionIds: await permissionIds(t, ["read-posts"]),
+            },
+          });
+          const made = await t
+            .getService("apiKeyService")
+            .createApiKey(ownerOf(t), {
+              name: "reads posts only",
+              tokenType: "role-based",
+              roleId: String(role.item.id),
+              expiresIn: "unlimited",
+            });
+          const auth = await requireAuthentication(
+            new Request("http://localhost/api/me", {
+              headers: { authorization: `Bearer ${made.key}` },
+            })
+          );
+          if (auth instanceof Response || !("userId" in auth)) {
+            throw new Error("the key did not authenticate");
+          }
+          const error = await refusal(
+            t.nextly.ai.run({
+              ...altText(ownerOf(t)),
+              actor: apiKeyScopeFrom(auth),
+              apiKeyId: String(made.meta.id),
+            })
+          );
+          expect(error.code).toBe("FORBIDDEN");
           expect(ai.asked).toEqual([]);
         });
 
@@ -489,6 +586,194 @@ export function describeAIContract(dialect: TestDialect): void {
           stop();
           await t.nextly.ai.run(altText(writer));
           expect(heard).toEqual(["succeeded"]);
+        });
+
+        describe("records how a run started, as attribution only", () => {
+          // Who may run alt-text on posts; each case's own person or key.
+          const WRITES = ["use-ai", "read-posts", "update-posts"] as const;
+
+          it("records a run that claims nothing as started through the API", async () => {
+            const writer = await personWith(t, "ai-started-none", WRITES);
+            await t.nextly.ai.run(altText(writer));
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "api",
+              jobId: null,
+            });
+          });
+
+          it("keeps a signed-in person's claim that the admin started it", async () => {
+            const writer = await personWith(t, "ai-started-admin", WRITES);
+            await t.nextly.ai.run({ ...altText(writer), startedBy: "admin" });
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "admin",
+              jobId: null,
+            });
+          });
+
+          it("records an agent's run as the agent's, whatever was claimed", async () => {
+            const writer = await personWith(t, "ai-started-agent", WRITES);
+            const agent = { id: "agent-1", name: "Agent" };
+            await t.nextly.ai.run({
+              ...altText(writer),
+              agent,
+              startedBy: "admin",
+            });
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "agent",
+              jobId: null,
+            });
+            // A bulk claim's job goes with the claim it came on.
+            await t.nextly.ai.run({
+              ...altText(writer),
+              agent,
+              startedBy: "bulk",
+              jobId: "job_1",
+            });
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "agent",
+              jobId: null,
+            });
+          });
+
+          it("takes neither admin nor agent nor the CLI from an API key's claim, and bulk only with a job", async () => {
+            const key = await keyCall(t, "ai-started-key", WRITES);
+            const asKey = { ...altText(ownerOf(t)), ...key };
+            for (const claim of ["admin", "agent", "cli", "bulk"] as const) {
+              await t.nextly.ai.run({ ...asKey, startedBy: claim });
+              expect(startedOf(ai.asked)).toEqual({
+                startedBy: "api",
+                jobId: null,
+              });
+            }
+            await t.nextly.ai.run({
+              ...asKey,
+              startedBy: "bulk",
+              jobId: "job-key-1",
+            });
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "bulk",
+              jobId: "job-key-1",
+            });
+          });
+
+          it("takes no admin claim from trusted server code, which names no person", async () => {
+            await t.nextly.ai.run({
+              task: { owner: "@test/ai", name: "alt-text" },
+              input: { image: "m1" },
+              overrideAccess: true,
+              startedBy: "admin",
+            });
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "api",
+              jobId: null,
+            });
+            // What it may claim, it keeps.
+            await t.nextly.ai.run({
+              task: { owner: "@test/ai", name: "alt-text" },
+              input: { image: "m1" },
+              overrideAccess: true,
+              startedBy: "cli",
+            });
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "cli",
+              jobId: null,
+            });
+            await t.nextly.ai.run({
+              task: { owner: "@test/ai", name: "alt-text" },
+              input: { image: "m1" },
+              overrideAccess: true,
+              startedBy: "bulk",
+              jobId: "job-server-1",
+            });
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "bulk",
+              jobId: "job-server-1",
+            });
+          });
+
+          it("passes a request for a new result on to the provider as asked, and nothing when not asked", async () => {
+            const writer = await personWith(t, "ai-fresh", WRITES);
+            await t.nextly.ai.run({ ...altText(writer), fresh: true });
+            expect(ai.asked.at(-1)?.fresh).toBe(true);
+            await t.nextly.ai.run(altText(writer));
+            expect(ai.asked.at(-1)).not.toHaveProperty("fresh");
+            await t.nextly.ai.run({ ...altText(writer), fresh: false });
+            expect(ai.asked.at(-1)).not.toHaveProperty("fresh");
+          });
+
+          it("keeps a person's bulk claim with its job id", async () => {
+            const writer = await personWith(t, "ai-started-bulk", WRITES);
+            const longest = "j".repeat(64);
+            await t.nextly.ai.run({
+              ...altText(writer),
+              startedBy: "bulk",
+              jobId: longest,
+            });
+            expect(startedOf(ai.asked)).toEqual({
+              startedBy: "bulk",
+              jobId: longest,
+            });
+          });
+
+          it("refuses a job id given without a bulk claim, asking the provider nothing", async () => {
+            const writer = await personWith(t, "ai-started-lonejob", WRITES);
+            // How each refused run ends, as its usage event records it.
+            const heard: string[] = [];
+            const stop = t.nextly.ai.onUsage(event => {
+              heard.push(event.result);
+            });
+            try {
+              for (const startedBy of [undefined, "admin", "api"] as const) {
+                const error = await refusal(
+                  t.nextly.ai.run({
+                    ...altText(writer),
+                    startedBy,
+                    jobId: "j1",
+                  })
+                );
+                expect(error.code).toBe("VALIDATION_ERROR");
+                expect(error.publicMessage).toBe("Validation failed.");
+                expect(error.publicData).toMatchObject({
+                  errors: [{ path: "jobId" }],
+                });
+              }
+            } finally {
+              stop();
+            }
+            expect(ai.asked).toEqual([]);
+            // Core's own answer, so each run ends refused, not failed.
+            expect(heard).toEqual(["refused", "refused", "refused"]);
+          });
+
+          it("refuses a job id outside its safe characters or longer than the ledger keeps, and a claim that is none of the five", async () => {
+            const writer = await personWith(t, "ai-started-badjob", WRITES);
+            for (const jobId of ["", "job 1", "job;drop", "j".repeat(65)]) {
+              const error = await refusal(
+                t.nextly.ai.run({
+                  ...altText(writer),
+                  startedBy: "bulk",
+                  jobId,
+                })
+              );
+              expect(error.code).toBe("VALIDATION_ERROR");
+              expect(error.publicData).toMatchObject({
+                errors: [{ path: "jobId" }],
+              });
+            }
+            // As outside input arrives: a value the compiler never saw.
+            const robot: unknown = "robot";
+            const error = await refusal(
+              t.nextly.ai.run({
+                ...altText(writer),
+                startedBy: robot as AIRunStartedBy,
+              })
+            );
+            expect(error.code).toBe("VALIDATION_ERROR");
+            expect(error.publicData).toMatchObject({
+              errors: [{ path: "startedBy" }],
+            });
+            expect(ai.asked).toEqual([]);
+          });
         });
 
         it("refuses a checked call that names nobody", async () => {

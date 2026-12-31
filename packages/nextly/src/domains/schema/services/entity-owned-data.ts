@@ -40,6 +40,7 @@ export type EntityOwnedData =
   | "versionPins"
   | "seenMarkers"
   | "dashboardPins"
+  | "recentItems"
   | "mediaUsage";
 
 /**
@@ -155,6 +156,13 @@ const WITH_THE_REGISTRY_ROW: readonly OwnedDataDeclaration[] = [
   {
     data: "dashboardPins",
     keptIn: "each reader's dashboard pin of it, in `nextly_dashboard_pins`",
+    removedBy: "deleteEntityRegistryRow",
+    removed: "withTheRegistryRow",
+  },
+  {
+    data: "recentItems",
+    keptIn:
+      "each reader's record of having opened it, in `nextly_recent_items`",
     removedBy: "deleteEntityRegistryRow",
     removed: "withTheRegistryRow",
   },

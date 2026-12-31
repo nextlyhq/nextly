@@ -61,8 +61,9 @@ beforeAll(() => {
   >;
   element.scrollIntoView = function scrollIntoView(): void {};
   // The picker's grid renders only the rows in view, sized from a
-  // ResizeObserver and the scroll box's offset size, neither of which jsdom
-  // provides, so the observer reports once on observe, as a real one does.
+  // ResizeObserver and the scroll box's client size (what
+  // @tanstack/virtual-core 3.20 reads), neither of which jsdom provides, so
+  // the observer reports once on observe, as a real one does.
   globalThis.ResizeObserver = class {
     constructor(private readonly callback: ResizeObserverCallback) {}
     observe(target: Element) {
@@ -80,8 +81,8 @@ beforeAll(() => {
     disconnect() {}
   } as unknown as typeof ResizeObserver;
   for (const [key, size] of [
-    ["offsetHeight", 320],
-    ["offsetWidth", 360],
+    ["clientHeight", 320],
+    ["clientWidth", 360],
   ] as const) {
     Object.defineProperty(HTMLElement.prototype, key, {
       configurable: true,

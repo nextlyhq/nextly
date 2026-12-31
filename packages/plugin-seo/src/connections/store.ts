@@ -7,9 +7,10 @@
  * value, so none of them reaches the admin or any API.
  *
  * What is not a credential (who is connected, how the last attempt went, the
- * last Search Console report) is kept beside them in plain text, for the
- * Connections tab to show, with the little the Overview keeps: whether its
- * checklist is hidden, and when old SEO values were last imported.
+ * last Search Console report, the IndexNow notes a held site keeps waiting)
+ * is kept beside them in plain text, for the Connections tab to show, with
+ * the little the Overview keeps: whether its checklist is hidden, and when
+ * old SEO values were last imported.
  *
  * @module connections/store
  */
@@ -93,6 +94,13 @@ const schema = z.object({
    * the switch is turned on.
    */
   indexNowKeyCheckUntil: z.string().optional(),
+  /**
+   * The addresses noted while the site was held, waiting to be told once it
+   * isn't: each a language and a path, the newest last.
+   */
+  indexNowWaiting: z
+    .array(z.object({ locale: z.string(), path: z.string() }))
+    .optional(),
   /** Search Console, once connected. */
   searchConsole: z
     .object({
@@ -130,6 +138,7 @@ export interface ConnectionSettings {
   indexNowLast?: ConnectionAttempt;
   indexNowKeyCheck?: IndexNowKeyCheck;
   indexNowKeyCheckUntil?: string;
+  indexNowWaiting?: { locale: string; path: string }[];
   searchConsole?: { refreshToken: string; email?: string; property?: string };
   searchConsolePending?: {
     state: string;

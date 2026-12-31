@@ -8,9 +8,11 @@ import {
   aiPluginsForStart,
   aiQuietNotice,
   aiQuietPlugins,
+  aiQuietPluginsOfBoot,
   aiTurnedOff,
   forgetAILock,
   recordAILock,
+  recordAIQuietPlugins,
   type LockedPlugin,
 } from "../ai-switch";
 
@@ -319,5 +321,51 @@ describe("the lock a boot records, and where it came from", () => {
     vi.stubEnv("NEXTLY_AI", "off");
     recordCapabilityProviders([], { aiLock: { environment: {} } });
     expect(aiLockSourceOfBoot()).toBeNull();
+  });
+});
+
+describe("the plugins a boot records as kept quiet", () => {
+  afterEach(() => {
+    forgetAILock();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["NEXTLY_AI=off", LOCKED_BY_ENVIRONMENT],
+    ['ai: "off"', LOCKED_BY_CONFIG],
+  ] as const)(
+    "names those providing AI and those needing it under %s",
+    (_label, sources) => {
+      recordAIQuietPlugins(aiQuietPlugins([seo, writer, aiPackage], sources));
+      expect(aiQuietPluginsOfBoot()).toEqual([aiPackage.name, writer.name]);
+    }
+  );
+
+  it("names none with AI on", () => {
+    recordAIQuietPlugins(
+      aiQuietPlugins([aiPackage, writer], { environment: {} })
+    );
+    expect(aiQuietPluginsOfBoot()).toEqual([]);
+  });
+
+  it("keeps the boot's record whatever the environment says after", () => {
+    vi.stubEnv("NEXTLY_AI", "off");
+    recordAIQuietPlugins(
+      aiQuietPlugins([aiPackage], { environment: { NEXTLY_AI: "off" } })
+    );
+    // Lifting the variable, or setting it with another plugin in mind, judges
+    // nothing again: the record is the start's.
+    vi.stubEnv("NEXTLY_AI", undefined);
+    expect(aiQuietPluginsOfBoot()).toEqual([aiPackage.name]);
+  });
+
+  it("names none before any boot has recorded, and none once the boot is forgotten", () => {
+    // Before a record, the variable alone names no plugin: which plugins are
+    // quiet is the start's judgement, not the environment's.
+    vi.stubEnv("NEXTLY_AI", "off");
+    expect(aiQuietPluginsOfBoot()).toEqual([]);
+    recordAIQuietPlugins({ providing: [aiPackage.name], needing: [] });
+    forgetAILock();
+    expect(aiQuietPluginsOfBoot()).toEqual([]);
   });
 });

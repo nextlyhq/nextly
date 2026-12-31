@@ -47,6 +47,9 @@ const RUN_NAMES: Readonly<Record<string, string>> = {
 
 /** How a run ended, in words and tone. */
 const OUTCOMES: Readonly<Record<string, { text: string; tone: FactTone }>> = {
+  done: { text: "Done", tone: "success" },
+  refused: { text: "Refused", tone: "warning" },
+  unknown: { text: "May have finished", tone: "warning" },
   finished: { text: "Finished", tone: "success" },
   failed: { text: "Failed", tone: "danger" },
   stopped: { text: "Stopped", tone: "warning" },
@@ -62,6 +65,15 @@ const COUNT_VERBS = [
   "unpublished",
   "deleted",
 ] as const;
+
+/**
+ * The sign-in methods core names in words: the command line's, by how it was
+ * approved. Any other, a plugin's or an app's strategy, is shown as named.
+ */
+const SIGN_IN_METHODS: Readonly<Record<string, string>> = {
+  "cli-browser": "Command line, browser",
+  "cli-phone": "Command line, phone code",
+};
 
 /** The facts the details list names itself, by key. */
 const FACT_LABELS: Readonly<Record<string, string>> = {
@@ -112,6 +124,7 @@ const FACT_LABELS: Readonly<Record<string, string>> = {
   grants: "Grants",
   state: "State",
   found: "Found",
+  requestId: "Request ID",
   format: "Format",
   filters: "Filters",
 };
@@ -123,6 +136,8 @@ const CODE_FACTS: ReadonlySet<string> = new Set([
   "originalCode",
   "legacyCode",
   "path",
+  "requestId",
+  "tool",
 ]);
 
 /** Facts that are ids, or say nothing a reader can use: never drawn. */
@@ -360,6 +375,12 @@ const FACT_FORMATS: Readonly<Record<string, FactFormat>> = {
   durationMs: value =>
     typeof value === "number" ? { value: durationText(value) } : undefined,
   counts: value => words(countsText(value)),
+  strategy: value =>
+    words(
+      typeof value === "string" && Object.hasOwn(SIGN_IN_METHODS, value)
+        ? SIGN_IN_METHODS[value]
+        : plainText(value)
+    ),
   startedAt: instantFact,
   expiresAt: instantFact,
 };

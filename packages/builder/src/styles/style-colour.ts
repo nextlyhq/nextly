@@ -96,6 +96,7 @@ import {
   variableGroupOf,
 } from "../panels/design/tokens-studio";
 import { listedOrder } from "../panels/design/tokens-studio-order";
+import { isWidth } from "../panels/design/widths";
 
 import { CSS_NUMBER } from "./style-numeric";
 
@@ -156,6 +157,8 @@ export interface SiteVariable {
    * variable was made without them.
    */
   readonly written?: { readonly light: string; readonly dark?: string };
+  /** What a spacing value says it is for; its name says where it doesn't. */
+  readonly purpose?: SiteToken["purpose"];
 }
 
 /** A colour variable's two values, resolved for painting, or `undefined` each. */
@@ -239,6 +242,18 @@ export function variablesFor(
       // it would be stored and then dropped by the browser with no refusal.
       valueFits(token, leaf)
   );
+}
+
+/**
+ * Every variable the canvas declares, of every kind, in the mode it shows:
+ * what a value that reads one is named by where no field's list offers it,
+ * such as a Button's padding, which reads the button's own variables.
+ */
+export function siteVariables(
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode = "light"
+): readonly SiteVariable[] {
+  return offeredTokens(tokens, mode);
 }
 
 /**
@@ -418,23 +433,8 @@ function fieldOfferOf(leaf: StyleLeaf): FieldOffer | undefined {
  * thing.
  */
 function variableOfferOf(token: SiteVariable): FieldOffer | undefined {
-  if (isContentWidth(token)) return "content";
+  if (isWidth(token)) return "content";
   return lengthFamilyOf(token);
-}
-
-/**
- * Whether a variable is a content width: the built-in one Design lists under
- * Content width, and a site's own named for it ("content.wide"), which
- * Design lists under its other values.
- */
-export function isContentWidth(token: {
-  name: string;
-  kind: TokenKind;
-}): boolean {
-  return (
-    variableGroupOf(token) === "content" ||
-    (token.kind === "dimension" && token.name.startsWith("content."))
-  );
 }
 
 /** Whether a variable is made for what this leaf's field is for. */
@@ -922,6 +922,7 @@ function siteVariableOf(token: SiteToken, mode: TokenMode): SiteVariable {
     // honest answer for a value this package cannot follow.
     swatch: colourHexOf(value, undefined),
     written: token.values,
+    purpose: token.purpose,
   };
 }
 

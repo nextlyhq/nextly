@@ -185,20 +185,13 @@ export async function seedSpeedFixture(
     description: "A card with a picture, a title, a text and a link.",
     content: speedCardDocument(media),
   });
-  const layout = await put(nextly, "layouts", SPEED_FIXTURE_SLUGS.layout, {
-    title: "Speed fixture site",
-    description: "The header and footer the speed fixture pages are drawn in.",
-    areas: [
-      { area: "header", component: header.id },
-      { area: "footer", component: footer.id },
-    ],
-  });
   const ids = {} as Record<SpeedFixturePage, string>;
   for (const which of Object.keys(SPEED_FIXTURE_BLOCKS) as SpeedFixturePage[]) {
     const page = await put(nextly, "pages", SPEED_FIXTURE_SLUGS.pages[which], {
       title: PAGE_TITLES[which],
-      layout: layout.id,
-      noHeaderFooter: false,
+      // Drawn with the fixture's own header and footer, chosen per page.
+      header: header.id,
+      footer: footer.id,
       content: speedPageDocument(which, media, card.id),
     });
     ids[which] = page.id;

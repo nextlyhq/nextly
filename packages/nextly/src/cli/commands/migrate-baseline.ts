@@ -84,13 +84,15 @@ import {
 import { withCyclicForeignKeysSplit } from "../../domains/schema/migrate-create/cyclic-foreign-keys";
 import {
   formatMigrationFile,
-  formatTimestamp,
+  migrationBaseName,
   slugify,
 } from "../../domains/schema/migrate-create/format-file";
+import { pluginOwnersOf } from "../../domains/schema/migrate-create/plugin-owners";
 import {
   loadLatestSnapshot,
   prepareSnapshot,
   snapshotPathOf,
+  type PluginOwners,
 } from "../../domains/schema/migrate-create/snapshot-io";
 import {
   prepareAll,
@@ -119,6 +121,7 @@ import {
   RETIRED_ACCESS_RULES_TABLES,
 } from "../../init/retired-access-rules";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
+import { createContext, type CommandContext } from "../context";
 import {
   projectPath,
   reportDryRun,
@@ -126,7 +129,6 @@ import {
   type DryRunPlan,
 } from "../dry-run";
 import { exitWithError } from "../errors";
-import { createContext, type CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import { openMigrationCommand } from "../utils/command-prerequisites";
 import {
@@ -135,13 +137,14 @@ import {
   type DeclaredNames,
 } from "../utils/migration-discovery";
 
+// The word only, never the registration: see `command-words`.
+import { DEFAULT_BASELINE_NAME } from "./command-words";
 import {
   assertAppHistoryHolds,
   historyRefusalOf,
   maybeForceUnlock,
   migrateExitCode,
 } from "./migrate";
-import { DEFAULT_BASELINE_NAME } from "./migrate-baseline.command";
 import { dryRunRefusalOf } from "./migrate-create";
 
 interface BaselineOptions {
@@ -577,6 +580,8 @@ interface PlannedAdoption {
   snapshot: NextlySchemaSnapshot;
   /** The app's contributed elements, by table, for the snapshot to record. */
   contributions: Record<string, ContributedElements>;
+  /** Which plugin added each element of an entity's or a core table it holds (`SnapshotFile.owners`). */
+  owners: PluginOwners;
 }
 
 /** The outcome of planning: an adoption to carry out, or why there is none. */
@@ -914,7 +919,8 @@ async function planAdoption(deps: BaselineCoreDeps): Promise<AdoptionPlan> {
 
   const name = slugify(deps.name ?? DEFAULT_BASELINE_NAME);
   const now = deps.now ?? new Date();
-  const baseName = `${formatTimestamp(now)}_${name}`;
+  // Named as every migration file is (`migrationBaseName`).
+  const baseName = migrationBaseName(now, name);
 
   // The body is what would build this schema from nothing. It is never run
   // against THIS database — it is recorded as applied below — but it is
@@ -995,14 +1001,26 @@ async function planAdoption(deps: BaselineCoreDeps): Promise<AdoptionPlan> {
     entitiesAreScoped: false,
   });
 
+  // The tables this first snapshot records, each translated one with the columns its companion holds.
+  const snapshot = annotateLocalization(
+    folded.snapshot,
+    companionSql.columnsByMain
+  );
   return {
     kind: "adopt",
     baseName,
     sqlPath: resolve(migrationsDir, `${baseName}.sql`),
     sqlContent,
     metaDir,
-    snapshot: annotateLocalization(folded.snapshot, companionSql.columnsByMain),
+    snapshot,
     contributions: folded.contributions,
+    // Which plugin added each part of the tables this first snapshot holds, from the configuration
+    // compiled as `migrate:create` compiles it, as every snapshot records it: a plugin taken out
+    // before any later migration then keeps what it added, rather than having it dropped.
+    owners: pluginOwnersOf(snapshot, {
+      previousOwners: undefined,
+      tables: deps.appStream,
+    }),
   };
 }
 
@@ -1105,7 +1123,9 @@ async function adopt(deps: BaselineCoreDeps): Promise<BaselineCoreResult> {
               // A baseline is a project's first migration: written from none.
               { parent: null, merges: [] },
               // The names the database keeps field groups under, which every later file follows.
-              deps.fieldGroupNaming ?? "legacy"
+              deps.fieldGroupNaming ?? "legacy",
+              // Which plugin added each part of an entity's or a core table, as every snapshot records it.
+              planned.owners
             ),
           () => prepareWhole(sqlPath, sqlContent),
         ]);

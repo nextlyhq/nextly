@@ -1,0 +1,25 @@
+---
+title: AI_SETUP_SITE_HAS_NO_AI
+description: "`nextly ai setup` or `nextly ai status` reached a site that offers no AI settings: it has no AI package, or one older than its settings."
+---
+
+## Cause
+
+`nextly ai setup` or `nextly ai status` reached a site that offers no AI settings: it has no AI package, or one older than its settings.
+
+The site's AI settings are changed through the AI package's own settings operations. The site offers none: it has no AI package, or one older than its settings' operations.
+
+## Fix
+
+- On your machine, run `nextly ai setup`, which adds `@nextlyhq/plugin-ai`; deploy; and set the provider's key in your host's environment settings.
+- Or upgrade `@nextlyhq/plugin-ai` and Nextly together.
+- Run the command again.
+
+## Example
+
+```text
+✗ staging.example.com offers no AI settings to `nextly ai setup`: it has no AI package, or one older than its settings' operations. Nothing was changed.
+  Why:  On a live site, AI's settings are changed through its command door, which offers only the operations its own packages bring.
+  Next: Adding an AI plugin is done in code: run `nextly ai setup` on your machine, deploy, and set the provider's key in your host's environment settings. Then run this again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-site-has-no-ai  (AI_SETUP_SITE_HAS_NO_AI)
+```

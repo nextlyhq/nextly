@@ -3,7 +3,8 @@
  * reader needs to say what the file holds.
  *
  * It names the format and its version, which Nextly made the file, from which
- * database and site, the site's languages and plugins, the options the file
+ * database (never which site: no file carries a site's stamp or ID), the
+ * site's languages and plugins, the options the file
  * was made with, and every part with its SHA-256 and size, so each part is
  * checked against it as it is read. Media files are not listed here: each is
  * stored under the SHA-256 of its bytes, which checks it, and the media index
@@ -20,7 +21,6 @@
  */
 import { z } from "zod";
 
-import { SITE_ENVIRONMENTS } from "../../../environments/environments";
 import { ARCHIVE_FORMAT, ARCHIVE_FORMAT_VERSION } from "../format";
 
 import {
@@ -139,10 +139,11 @@ const manifestBody = {
     .describe(
       "The person the file was made for, when someone made it for them."
     ),
+  // The database it was read from, and nothing that names the site: its ID
+  // and its environment are the site's stamp, which never leaves the site in
+  // a file, and a file carrying them is refused rather than read.
   source: z.strictObject({
     database: z.enum(["postgresql", "mysql", "sqlite"]),
-    siteId: z.string().max(255).nullable(),
-    environment: z.enum(SITE_ENVIRONMENTS).nullable(),
   }),
   schemaHash: sha256Schema.describe(
     "The SHA-256 of the schema part, so a site can tell at once whether its own schema is the same."

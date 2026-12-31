@@ -126,6 +126,19 @@ export interface StyleCompileContext {
    */
   elementBases?: Readonly<Partial<Record<ElementBaseKey, NodeStyles>>>;
   /**
+   * Site text rows per HTML element that a text style replaces, keyed by
+   * tag: each heading level's. Written after {@link elementBases}, at the
+   * same weight, on a heading that wears none of the site's text styles, so a
+   * heading wearing one takes that text style's look whole rather than laid
+   * over its level's row.
+   *
+   * The block library fills it from a site's text (`siteTextElementTiers`).
+   * Absent, every row is wherever {@link elementBases} put it.
+   *
+   * @experimental
+   */
+  elementRows?: Readonly<Partial<Record<ElementBaseKey, NodeStyles>>>;
+  /**
    * The site's text rows, as its token set states them.
    *
    * The compiler does not read this. It travels with the compile for the
@@ -148,7 +161,9 @@ export interface StyleCompileContext {
    * container's own outer edge; the same value is the container's `gap`, which
    * only a flex or grid container reads. Where a node or a named class makes
    * the container flex or grid, the compiler takes the flow margin off its
-   * children at that breakpoint so the two do not add up.
+   * children at that breakpoint so the two do not add up. Where a style sets a
+   * gap on the container in block flow, that gap replaces this one in the flow
+   * margin (`style/flow-gap`).
    *
    * Emitted after the block-type tier and before the named classes, at the
    * weight a default carries (`0-1-0`): it beats a child's default margin reset

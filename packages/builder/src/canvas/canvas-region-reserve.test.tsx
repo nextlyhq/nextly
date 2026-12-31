@@ -291,3 +291,14 @@ describe("a header still drawing", () => {
     expect(screen.getByText("Page body")).toBeTruthy();
   });
 });
+
+describe("a region's direction", () => {
+  it("is read from its own words, so the page's direction is read past it", async () => {
+    // The content around the regions takes its direction from its first
+    // letter that has one (`dir="auto"`), which skips an element stating a
+    // direction of its own: a site header in English, drawn first, would
+    // otherwise set an Urdu page left to right.
+    await act(async () => render(canvasWith(headerWith("About", "dir"))));
+    expect(drawnHeader().getAttribute("dir")).toBe("auto");
+  });
+});

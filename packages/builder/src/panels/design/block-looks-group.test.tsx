@@ -3,7 +3,7 @@
 /**
  * The Styles tab's Block styles section, driven as an author meets it: its
  * heading and line, one folding group per block type with its cards and
- * "+ New <block> style", "★ <default>" on a folded group, the ★ Default and
+ * "+ New <block> style", "★ <default>" on a folded group, the "★ Default for Button" and
  * Hidden badges, each card's use line in its tooltip and atop its ⋯ menu,
  * the menu offering what the style may do, "Start from:" when making one,
  * and the keys that reach each action.
@@ -154,17 +154,22 @@ async function menuOf(section: HTMLElement, name: string): Promise<string[]> {
 }
 
 describe("the Block styles section", () => {
-  it("is named Block styles and says what block styles are and what ★ means", () => {
+  it("is named Block styles and says what block styles are in one line, with what ★ means behind its ⓘ", async () => {
     const { section } = draw(LIBRARY);
     expect(
       within(section).getByRole("heading", { name: "Block styles" })
     ).toBeTruthy();
-    const line =
-      "Saved styles for one kind of block. ★ Default is the style a block has until you pick another.";
+    const line = "Saved styles for each kind of block.";
     expect(within(section).getByText(line)).toBeTruthy();
     // The line describes the section to a screen reader too.
     const describedBy = section.getAttribute("aria-describedby") ?? "";
     expect(document.getElementById(describedBy)?.textContent).toBe(line);
+    // What ★ means is one click away, not on the panel.
+    expect(screen.queryByText(/★ marks the default/)).toBeNull();
+    fireEvent.click(
+      within(section).getByRole("button", { name: "About Block styles" })
+    );
+    expect(await screen.findByText(/★ marks the default/)).toBeTruthy();
   });
 
   it("groups the styles by block type, each a card, each type ending with its New card", () => {
@@ -249,11 +254,21 @@ describe("the Block styles section", () => {
     ).toBeTruthy();
   });
 
-  it("marks the block's own style ★ Default until another style carries it", () => {
+  it("names the block's own style the default for its block until another style carries it", () => {
     const { section } = draw(LIBRARY);
-    expect(within(section).getAllByText("★ Default")).toHaveLength(3);
+    // Each type's default is named with its block, so none reads as the
+    // default of every block.
+    expect(
+      [...section.querySelectorAll(".nx-block-styles__badge")].map(
+        badge => badge.textContent
+      )
+    ).toEqual([
+      "★ Default for Button",
+      "★ Default for Image",
+      "★ Default for Section",
+    ]);
     expect(accessibleNameOf(rowOf(section, "Primary"))).toBe(
-      "Primary, default, Every button starts from this style"
+      "Primary, Default for Button, Every button starts from this style"
     );
     cleanup();
     const moved = draw(
@@ -276,12 +291,12 @@ describe("the Block styles section", () => {
     ).section;
     const button = within(open).getByRole("list", { name: "Button styles" });
     expect(accessibleNameOf(rowOf(button, "Ghost"))).toBe(
-      "Ghost, default, Not counted yet"
+      "Ghost, Default for Button, Still checking"
     );
     expect(accessibleNameOf(rowOf(button, "Primary"))).toBe(
       "Primary, Every button starts from this style"
     );
-    expect(within(button).getAllByText("★ Default")).toHaveLength(1);
+    expect(within(button).getAllByText("★ Default for Button")).toHaveLength(1);
   });
 
   it("draws a card's name in full, never cut, beside nothing that hides it", () => {
@@ -312,7 +327,7 @@ describe("the Block styles section", () => {
       expect(labelNotInName(row)).toBeNull();
     }
     expect(accessibleNameOf(rowOf(section, "Primary"))).toBe(
-      "Primary, default, Every button starts from this style"
+      "Primary, Default for Button, Every button starts from this style"
     );
   });
 
@@ -323,7 +338,7 @@ describe("the Block styles section", () => {
       )
     );
     expect(accessibleNameOf(rowOf(section, "Text"))).toBe(
-      "Text, hidden, built-in, Not counted yet"
+      "Text, hidden, built-in, Still checking"
     );
     expect(within(section).getByText("Hidden")).toBeTruthy();
   });
@@ -360,7 +375,7 @@ describe("a block style's use line", () => {
     const cases: [string, string][] = [
       ["Ghost", "Used on 6 blocks on 2 pages"],
       ["Text", "Not used"],
-      ["Circle", "Not counted yet"],
+      ["Circle", "Still checking"],
     ];
     for (const [name, line] of cases) {
       const card = rowOf(section, name);
@@ -385,7 +400,7 @@ describe("a block style's use line", () => {
     const cases: [string, string][] = [
       ["Ghost", "Used on 6 blocks on 2 pages"],
       ["Text", "Not used"],
-      ["Circle", "Not counted yet"],
+      ["Circle", "Still checking"],
       ["Primary", "Every button starts from this style"],
     ];
     for (const [name, line] of cases) {
@@ -636,7 +651,9 @@ describe("making a block style", () => {
         ".nx-block-styles__preview .nx-look-tile__specimen"
       ).length
     ).toBe(4);
-    expect(within(editor.starts).getAllByText("★ Default")).toHaveLength(1);
+    expect(
+      within(editor.starts).getAllByText("★ Default for Button")
+    ).toHaveLength(1);
     // Each start is named by its name alone; its badge and kind describe it.
     const primary = within(editor.starts).getByRole("radio", {
       name: "Primary",

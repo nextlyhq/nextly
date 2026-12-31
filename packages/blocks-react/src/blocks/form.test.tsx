@@ -472,8 +472,10 @@ describe("the answers a send comes back to", () => {
 
   it("carries the rules with every form, to be hoisted once per page", async () => {
     // Hoisted by React as `data-href`, which is how one copy is kept.
+    // React joins the form's rules of one precedence into one element,
+    // naming each in its `data-href`.
     expect(await drawn({})).toMatch(
-      /^<style data-precedence="default" data-href="nx-form-results">/
+      /^<style data-precedence="default" data-href="nx-form-results[ "]/
     );
   });
 });
@@ -503,7 +505,8 @@ describe("a form saved before this version", () => {
       migrationSourceFor(resolver)
     );
     const [node] = doc.nodes;
-    expect(node?.version).toBe(2);
+    // Upgraded through every step to the block's current version.
+    expect(node?.version).toBe(form.version);
     expect(node?.props).toEqual({
       action: "https://hooks.example.com/in",
       fields: v1.props.fields,
@@ -608,6 +611,10 @@ describe("a control an author can SEE", () => {
       .match(new RegExp(`(?:^|[;{\\s])${property}:\\s*([^;}]+)`))?.[1]
       .trim();
   }
+
+  it("keeps the button no wider than the form, so its words wrap inside it", () => {
+    expect(declaredValue(partCss("submit"), "max-width")).toBe("100%");
+  });
 
   function expectNonZero(css: string, property: string): void {
     const value = declaredValue(css, property);
@@ -738,6 +745,7 @@ describe("a control an author can SEE", () => {
         base: {
           ...BUTTON_BASE_STYLES.base.base,
           width: "fit-content",
+          maxWidth: "100%",
           minHeight: "2.75rem",
         },
       },
@@ -754,6 +762,31 @@ describe("a control an author can SEE", () => {
         ],
       })
     ).not.toContain("style=");
+  });
+});
+
+describe("one long unbroken word", () => {
+  /** The declarations the page's form rules give `selector`, joined. */
+  function rulesFor(out: string, selector: string): string {
+    const styles = [...out.matchAll(/<style[^>]*>([^<]*)<\/style>/g)]
+      .map(match => match[1] ?? "")
+      .join("");
+    return [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, prelude]) => (prelude ?? "").includes(selector))
+      .map(([, , body]) => body ?? "")
+      .join(";");
+  }
+
+  it("wraps inside the form's labels and its button, never spilling out", async () => {
+    const out = await drawn({
+      submitText: "W".repeat(80),
+      fields: [{ label: "L".repeat(80), name: "long" }],
+    });
+    for (const part of ["field", "submit", "message"]) {
+      expect(rulesFor(out, blockPartClassName("core/form", part))).toContain(
+        "overflow-wrap:anywhere"
+      );
+    }
   });
 });
 

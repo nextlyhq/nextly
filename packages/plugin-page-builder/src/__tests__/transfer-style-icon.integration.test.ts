@@ -36,12 +36,15 @@ import {
   unique,
 } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Everything an import of a component and its styles writes. */
 const WRITES = [
   ...READS_EVERYTHING,
   "create-components",
   "publish-components",
   "update-site-style",
+  ...PAGE_EDITOR_PERMISSIONS,
 ];
 
 const ARROW: NamedClass = {
@@ -133,6 +136,14 @@ describe.each(getConfiguredTestDialects())(
         expect: (seen.body.item as ImportResult).preview.fingerprint,
       });
       expect(applied.status).toBeLessThan(300);
+      // The imported style waits for Publish, as every design change does;
+      // published, the live site draws it.
+      const published = await post(
+        writer.cookie,
+        ["site", "style", "changes", "publish"],
+        { all: true }
+      );
+      expect(published.status).toBe(200);
       const style = await loadSiteStyle({ nextly: target.nextly as never });
       expect(
         style?.classes?.find(entry => entry.slug === ARROW.slug)

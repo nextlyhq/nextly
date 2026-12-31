@@ -76,6 +76,7 @@ import { IconChoiceField } from "./icon-choice-field";
 import { InheritedValue, useUnsetHint } from "./inherited-value";
 import { useLabelScrub } from "./label-scrub";
 import { SectionHeld } from "./section-held";
+import { InFieldSource, ValueWithSource } from "./source-tag";
 import {
   alignmentGroupFor,
   drawsIcons,
@@ -189,7 +190,10 @@ function SelectField({
           aria-describedby={described}
           aria-invalid={describedBy === undefined ? undefined : true}
         >
-          <SelectValue placeholder={hint} />
+          {/* Where an inherited value comes from, after it in the box. */}
+          <ValueWithSource>
+            <SelectValue placeholder={hint} />
+          </ValueWithSource>
         </SelectTrigger>
         <SelectContent>
           {/* In words, the CSS spelling in the tooltip; see style-keyword-labels. */}
@@ -279,6 +283,8 @@ function FoldedField({
           describedBy={describedBy}
           onCommit={onCommit}
         />
+        {/* Where an inherited value comes from, after it in the box. */}
+        <InFieldSource />
         <VariableChoice
           leaf={leaf}
           tokens={tokens}
@@ -362,7 +368,10 @@ function OptionSelect({
           aria-describedby={described}
           aria-invalid={describedBy === undefined ? undefined : true}
         >
-          <SelectValue placeholder={hint} />
+          {/* Where an inherited value comes from, after it in the box. */}
+          <ValueWithSource>
+            <SelectValue placeholder={hint} />
+          </ValueWithSource>
         </SelectTrigger>
         <SelectContent>
           <VariableSelectItems offered={variables} before />
@@ -525,6 +534,13 @@ const OWN_FIELDS: Readonly<
       /** Whether its tab stop is a button a label's `for` would click. */
       buttons: boolean;
       /**
+       * Whether it needs the row's whole width, so its row is labelled
+       * above it, as every wide value's is: an image, or a shadow, whose
+       * sizes each keep their number's width, so beside a label the slider
+       * by each shrank to nothing.
+       */
+      wide?: true;
+      /**
        * The kind of value it draws, where one CSS property is written by
        * several: `background-image` is both an image's address and a
        * gradient, and only the address is a file to choose.
@@ -549,6 +565,7 @@ const OWN_FIELDS: Readonly<
     draws: drawsShadow,
     Field: ShadowField,
     buttons: false,
+    wide: true,
   },
   // Any position: the nine points, or one written as CSS beside them.
   "object-position": {
@@ -563,6 +580,7 @@ const OWN_FIELDS: Readonly<
     Field: BackgroundImageField,
     buttons: false,
     leaf: "url",
+    wide: true,
   },
   // Where the background image sits, as the object position does.
   "background-position": {
@@ -604,6 +622,24 @@ export function labelFocusOnly(
   if (drawsIcons(leaf)) return true;
   const own = ownFieldFor(leaf);
   return own !== undefined && own.buttons && own.draws(stored);
+}
+
+/**
+ * A field's row type where it names one: labelled above where the control
+ * drawn is a field of its own that needs the row's whole width (a shadow's
+ * builder, a background image). Read from the same decision that picks the
+ * control, so the row and its control never disagree; a variable held there
+ * draws its chip, beside its label as any value is.
+ */
+export function styleRowType(
+  leaf: StyleControl["leaf"],
+  stored: StyleValue | undefined,
+  readOnly: boolean
+): "above" | undefined {
+  // A value shown only to be cleared is one line, beside its label.
+  if (readOnly) return undefined;
+  const own = ownFieldFor(leaf);
+  return own?.wide === true && own.draws(stored) ? "above" : undefined;
 }
 
 /** The edited container's flow; CSS's defaults until it is measured or read. */

@@ -9,8 +9,7 @@
  * full set" (send them all) — never echo the placeholder back.
  */
 
-import { z } from "zod";
-
+import { z } from "@admin/lib/forms/form-zod";
 import {
   REDACTED_HEADER_VALUE,
   WEBHOOK_EVENT_WILDCARD,
@@ -58,34 +57,34 @@ export interface WebhookFormValues {
 }
 
 const headerRowSchema = z.object({
-  name: z
-    .string()
-    .min(1, "Header name is required.")
-    .max(256, "Header name must be 256 characters or fewer.")
-    .regex(
+  name: z.string().check(
+    z.minLength(1, "Header name is required."),
+    z.maxLength(256, "Header name must be 256 characters or fewer."),
+    z.regex(
       HEADER_NAME,
       "Header names may only contain letters, digits and !#$%&'*+-.^_`|~"
-    )
-    .refine(
+    ),
+    z.refine(
       name =>
         !RESERVED_HEADER_PREFIXES.some(reserved =>
           name.toLowerCase().startsWith(reserved)
         ),
       "webhook-*, content-type and user-agent are set by delivery and cannot be overridden."
-    ),
+    )
+  ),
   // The value may be empty (the server accepts it); only the redacted
   // placeholder and control characters are rejected.
-  value: z
-    .string()
-    .max(4096, "Header value must be 4096 characters or fewer.")
-    .regex(
+  value: z.string().check(
+    z.maxLength(4096, "Header value must be 4096 characters or fewer."),
+    z.regex(
       HEADER_VALUE,
       "Header values cannot contain line breaks or control characters."
-    )
-    .refine(
+    ),
+    z.refine(
       value => value !== REDACTED_HEADER_VALUE,
       "Re-enter the real value; the hidden placeholder cannot be saved."
-    ),
+    )
+  ),
 });
 
 /** The value as a URL, or null when it does not parse. */
@@ -97,47 +96,49 @@ function asUrl(value: string): URL | null {
   }
 }
 
-export const webhookFormSchema: z.ZodObject<{
-  name: z.ZodString;
-  url: z.ZodString;
-  allEvents: z.ZodBoolean;
-  eventTypes: z.ZodArray<z.ZodString>;
-  headers: z.ZodArray<
-    z.ZodObject<
+export const webhookFormSchema: z.ZodMiniObject<{
+  name: z.ZodMiniString<string>;
+  url: z.ZodMiniString<string>;
+  allEvents: z.ZodMiniBoolean<boolean>;
+  eventTypes: z.ZodMiniArray<z.ZodMiniString<string>>;
+  headers: z.ZodMiniArray<
+    z.ZodMiniObject<
       {
-        name: z.ZodString;
-        value: z.ZodString;
+        name: z.ZodMiniString<string>;
+        value: z.ZodMiniString<string>;
       },
       z.core.$strip
     >
   >;
-  clearExistingHeaders: z.ZodBoolean;
-  enabled: z.ZodBoolean;
-  hasSavedUrl: z.ZodBoolean;
-  sendFromStaging: z.ZodNullable<z.ZodBoolean>;
+  clearExistingHeaders: z.ZodMiniBoolean<boolean>;
+  enabled: z.ZodMiniBoolean<boolean>;
+  hasSavedUrl: z.ZodMiniBoolean<boolean>;
+  sendFromStaging: z.ZodMiniNullable<z.ZodMiniBoolean<boolean>>;
 }> = z
   .object({
     name: z
       .string()
-      .trim()
-      .min(1, "Name is required.")
-      .max(255, "Name must be 255 characters or fewer."),
+      .check(
+        z.trim(),
+        z.minLength(1, "Name is required."),
+        z.maxLength(255, "Name must be 255 characters or fewer.")
+      ),
     // Empty is judged with the whole form below: it keeps a saved address,
     // and is missing one when there is none.
-    url: z
-      .string()
-      .trim()
-      .max(2048, "URL must be 2048 characters or fewer.")
-      .refine(
+    url: z.string().check(
+      z.trim(),
+      z.maxLength(2048, "URL must be 2048 characters or fewer."),
+      z.refine(
         value => value === "" || asUrl(value) !== null,
         "Must be a valid URL."
-      )
+      ),
       // The delivery transport speaks HTTPS only, so reject other schemes here
       // rather than after a round trip.
-      .refine(
+      z.refine(
         value => (asUrl(value)?.protocol ?? "https:") === "https:",
         "Use an HTTPS URL."
-      ),
+      )
+    ),
     allEvents: z.boolean(),
     // Which types exist is the server's to say, and it judges them again on
     // save; the form offers only the ones it lists.
@@ -146,22 +147,24 @@ export const webhookFormSchema: z.ZodObject<{
     clearExistingHeaders: z.boolean(),
     enabled: z.boolean(),
     hasSavedUrl: z.boolean(),
-    sendFromStaging: z.boolean().nullable(),
+    sendFromStaging: z.nullable(z.boolean()),
   })
-  .refine(values => values.hasSavedUrl || values.url.trim() !== "", {
-    message: "URL is required.",
-    path: ["url"],
-  })
-  .refine(values => values.allEvents || values.eventTypes.length >= 1, {
-    message: "Subscribe to at least one event type.",
-    path: ["eventTypes"],
-  })
-  .refine(
-    values => {
-      const names = values.headers.map(header => header.name.toLowerCase());
-      return new Set(names).size === names.length;
-    },
-    { message: "Header names must be unique.", path: ["headers"] }
+  .check(
+    z.refine(values => values.hasSavedUrl || values.url.trim() !== "", {
+      message: "URL is required.",
+      path: ["url"],
+    }),
+    z.refine(values => values.allEvents || values.eventTypes.length >= 1, {
+      message: "Subscribe to at least one event type.",
+      path: ["eventTypes"],
+    }),
+    z.refine(
+      values => {
+        const names = values.headers.map(header => header.name.toLowerCase());
+        return new Set(names).size === names.length;
+      },
+      { message: "Header names must be unique.", path: ["headers"] }
+    )
   );
 
 /** Rows with a real name become a `{ name: value }` record; empty set → undefined. */

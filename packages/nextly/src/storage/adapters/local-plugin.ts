@@ -43,7 +43,7 @@ import {
  *
  * Files are stored on the local filesystem, outside `public/`, and served
  * by Nextly's uploads route. For one server with a disk that persists;
- * serverless hosts need cloud storage (S3, Vercel Blob, Uploadthing).
+ * serverless hosts need cloud storage (S3 or Vercel Blob).
  *
  * @param config - Local storage configuration
  * @returns A StoragePlugin that MediaStorage can register

@@ -109,13 +109,39 @@ export {
 
 // A plugin's own Inbox kinds, declared once and listed in its
 // `contributes.notices`: the declaration core's kinds use, typed for what a
-// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`.
+// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`, and
+// `AnyPluginNoticeKind`, any kind as that list holds it, as `AnyNoticeKind`.
 export {
+  type AnyPluginNoticeKind,
   definePluginNoticeKind,
   type NoticeEmailTiming,
   type NoticeIntent,
   type PluginNoticeKindDeclaration,
 } from "./domains/notices/notice-kinds";
+
+// The kinds of connection a plugin keeps on people's behalf, listed in its
+// `contributes.connections`. Re-exported by the plugin SDK.
+// @experimental
+export type { PluginConnectionSource } from "./domains/connected/plugin-sources";
+export type {
+  ConnectionMay,
+  SourceRow as ConnectionRow,
+  StandingRow as StandingConnection,
+} from "./domains/connected/source";
+
+// A plugin's emails to the site's owners: declared once with
+// `defineSuperAdminEmail`, listed in `contributes.superAdminEmails`, and sent
+// through `ctx.notify.superAdmins`. Re-exported by the plugin SDK.
+// @experimental
+export {
+  defineSuperAdminEmail,
+  type PluginNotifyApi,
+  type SuperAdminEmailDeclaration,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailProblem,
+  type SuperAdminEmailResult,
+  type SuperAdminEmailSkipReason,
+} from "./domains/email/plugin-super-admin-email";
 
 // ============================================================
 // INITIALIZATION API
@@ -199,7 +225,10 @@ export { slugify } from "./hooks/prebuilt";
 // sets `db.slugPaths`. Core's writes store by it, so a plugin that says where
 // an entry will land before it writes says what core will store.
 // @experimental
-export { slugAsStored } from "./domains/collections/services/slug-as-stored";
+export {
+  slugAsStored,
+  slugLettersOf,
+} from "./domains/collections/services/slug-as-stored";
 
 // Direct API types - type-safe slug resolution (for generated types integration)
 export type {
@@ -211,6 +240,8 @@ export type {
   DataFromSingleSlug,
   InProcessRow,
   RowFromCollectionSlug,
+  CollectionReadRow,
+  StatusOption,
   RowFromSingleSlug,
   DataFromFieldGroupSlug,
 } from "./direct-api/types";
@@ -230,9 +261,6 @@ export type {
   FieldGroupDefinition,
   FindFieldGroupsArgs,
   FindFieldGroupBySlugArgs,
-  CreateFieldGroupArgs,
-  UpdateFieldGroupArgs,
-  DeleteFieldGroupArgs,
 } from "./direct-api/types";
 
 // The vocabulary a caller needs to answer `DirectAPIConfig.trusted`. Exported
@@ -625,8 +653,19 @@ export {
   type KeyedDigests,
   type OneTimeSecrets,
   type SecretData,
+  // `ctx.security.sealed`, and the redacting value its `open` answers, the
+  // one class the SDK re-exports as `Secret`.
+  type OpenedSealedValue,
+  type PluginSealedValues,
+  type SealedValueUnreadableReason,
+  Secret,
+  secret,
+  isSecret,
   type TxOption,
   type PluginAuthApi,
+  type PluginAllowedPart,
+  type PluginAllowedPartContributions,
+  type PluginAllowedParts,
   type PluginCapabilities,
   type CompleteLoginOptions,
   // `ctx.config` and what it lists, so a plugin can type a helper that reads
@@ -666,6 +705,7 @@ export {
   type PluginDeclaration,
   type PluginDefinition,
   type PluginPermission,
+  type PermissionHolding,
   type PluginRole,
   type PluginEmailProvider,
   type PluginEmailTemplate,
@@ -759,6 +799,8 @@ export {
   type PluginNavSection,
   type PluginAdminPanel,
   type PluginPanelGroup,
+  type PluginSettingsGroup,
+  type PluginSettingsPage,
   type PluginItemCount,
   type PluginHeaderContributions,
   type PluginHeaderSlotContributions,
@@ -772,6 +814,30 @@ export {
   type AdminPlaces,
   type CoreAdminPlaceId,
 } from "./plugins";
+// `ctx.auth.aiAppPasses`, the passes AI apps hold, for a plugin that opens a
+// door for them, and what its calls answer. @experimental with that door.
+export type {
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  CheckedAiAppPass,
+} from "./auth/cli-credentials/ai-app-passes";
+export type {
+  AiAppConsent,
+  AiAppPassHold,
+  AiAppPassTokens,
+} from "./auth/cli-credentials/service";
+export type { AiAppCeiling } from "./auth/cli-credentials/ai-app-ceiling";
+// The site's AI access as `ctx.auth.aiAccess` answers it. @experimental too.
+export type { PluginAiAccess } from "./auth/plugin-ai-access";
+export type { AIAccessLevel } from "./domains/ai/ai-contract";
+// The AI settings summary's schema, the one shape core reads a provider's
+// summary with and the AI plugin's settings operation publishes as its
+// output. @experimental while the AI contract settles.
+export { AI_SETTINGS_SUMMARY_SCHEMA } from "./domains/ai/ai-settings-summary";
+// The site's own origin while a request is handled, for a plugin judging
+// what the request writes. @experimental while the address rule settles.
+export { currentSiteOrigin } from "./shared/lib/get-base-url";
 // A plugin package's declaration in its package.json: the format, reading
 // it, and the check a plugin's own tests run against its definition.
 // @experimental while the format settles.
@@ -786,6 +852,7 @@ export {
   type PluginContentTarget,
   type PluginDatabaseKind,
   type PluginDeclarationDifference,
+  type PluginDeclarationDifferenceDirection,
   type PluginDeclarationDifferenceKind,
   type PluginPackageDeclaration,
   type PluginPackageDeclarationReading,
@@ -834,6 +901,11 @@ export { listPageNumber, listPageOf } from "./runtime/routing/slug-param";
 // those reads, such as a plugin's page metadata.
 // @experimental
 export { nextlyTags } from "./runtime/cache/nextly-tags";
+
+// The entries a page links to, as a visitor reads them: what a page-metadata
+// provider is handed as `input.related`, for a screen that previews the page.
+// @experimental
+export { readRelatedEntries } from "./runtime/seo/related-entries";
 
 // One entry's own tag, without its collection's: what a write to that entry
 // expires, for a read that names one record by its id and should refresh
@@ -1171,8 +1243,36 @@ export type {
 export { mayDeleteEntry } from "./plugins/entry-delete-access";
 export type { PluginDeleteCheck } from "./plugins/entry-delete-access";
 // The same question for a write: the update gate, the publish gate where it
-// puts the document live, and each named field's update rule.
+// puts the document live, and each named field's update rule, those inside its
+// groups and lists too.
 export { mayWriteEntry } from "./plugins/entry-write-access";
+// Whether a field holds a field group whose own fields have edit rules, which
+// that check does not judge. Here for `@nextlyhq/plugin-sdk` to publish.
+export { fieldPartsHaveEditRules } from "./plugins/field-parts-rules";
+export type { FieldPartsCheck } from "./plugins/field-parts-rules";
+// What somebody is shown of the suggestions AI made for an entry: only one for a field they may
+// change, and are shown the whole of, as of each field it was made from. Here for
+// `@nextlyhq/plugin-sdk` to publish.
+export {
+  aiSuggestionsShownTo,
+  aiSuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+// Which waiting suggestions have nothing left to wait beside, for the clean-up of whoever keeps them.
+export { aiSuggestionsLeftBehind } from "./domains/ai/ai-suggestions-left-behind";
+export type { AISuggestionPlace } from "./domains/ai/ai-suggestions-left-behind";
+// The person a plugin's notice kind reads as, asked about by id: core's own
+// notices' reader, so a plugin's notice and core's are read as one person.
+// Here for `@nextlyhq/plugin-sdk` to publish.
+export { noticeReaderFor } from "./plugins/notice-reader";
+// A plugin's notice kind kept addressed to its audience's collection through
+// `.rename()`, the served slug read by core's own lookup. Here for
+// `@nextlyhq/plugin-sdk` to publish.
+export { withRenamedNoticeKind } from "./plugins/renamed-notice-kind";
 export type { PluginWriteCheck } from "./plugins/entry-write-access";
 
 // Auth extensibility (D71/D57) — pluggable strategies + auth-flow hooks +
@@ -1365,6 +1465,8 @@ export type {
   JobDefinitionInput,
   JobRetryPolicy,
 } from "./domains/jobs/job-registry";
+// @experimental Ends a job as failed with no retry; see the class.
+export { UnrecoverableJobError } from "./domains/jobs/unrecoverable-job-error";
 export { JobsRepository } from "./domains/jobs/jobs-repository";
 export type {
   EnqueueResult,
@@ -1389,6 +1491,18 @@ export type {
   AITaskResultTarget,
   AITaskShape,
 } from "./plugins/ai-tasks/types";
+// @experimental What a plugin declares in `contributes.operations`, and the
+// facts each states: its risk level, its effects and the doors it runs on,
+// with the schema interface its input and output meet. Types only; the
+// plugin SDK defines `defineOperation` over them. See
+// `plugins/plugin-operations`.
+export type { PluginOperationDefinition } from "./plugins/plugin-operations";
+export type {
+  Door,
+  OperationEffects,
+  RiskLevel,
+} from "./operations/definition";
+export type { StandardSchema } from "./operations/standard-schema";
 // The QUEUE side. `nextly.jobs.queue` is the call almost every application
 // makes; everything above it is the machinery that then runs the work, and only
 // an application assembling its own runner needs those.
@@ -1410,6 +1524,38 @@ export type { WebhooksNamespace } from "./direct-api/namespaces/webhooks";
 // A plugin's `ctx.services.jobs`: the queue, and running one of its own
 // sweeps now. Named so a plugin can annotate what it hands that service to.
 export type { PluginJobsNamespace } from "./plugins/jobs/plugin-jobs";
+// @experimental Long-running work a plugin declares in
+// `contributes.runKinds`: a kind's steps, which keep their place between
+// passes, pause, put off their next pass, run as the person who started the
+// run, and narrow who may steer it; and `ctx.services.runs`, which starts,
+// reads and steers the plugin's own runs. See `domains/data/runs`.
+export {
+  defineRunKind,
+  RUN_PAUSE_TEXT_MOST,
+  RUN_RETRY_AT_MOST_MS,
+} from "./domains/data/runs/run-kinds";
+export type {
+  RunAsCaller,
+  RunAsNeeds,
+  RunCounts,
+  RunJson,
+  RunKind,
+  RunPauseReason,
+  RunStart,
+  RunStepContext,
+  RunStepOutcome,
+  RunSteerer,
+} from "./domains/data/runs/run-kinds";
+export { RUN_STARTER_NO_LONGER_STANDS } from "./domains/data/runs/run-as";
+export type { RunView } from "./domains/data/runs/run-view";
+export type { NoRunner } from "./domains/data/runs/data-runs";
+export type { DataRunState } from "./schemas/data-runs/types";
+export { PLUGIN_RUN_DRIVE_NOW_MAX_MS } from "./plugins/runs/plugin-runs";
+export type {
+  PluginListRuns,
+  PluginRunsService,
+  PluginStartRun,
+} from "./plugins/runs/plugin-runs";
 
 // The release materialiser, as a job definition. Exported so an application can
 // register it with the runner today: the periodic trigger that would register it

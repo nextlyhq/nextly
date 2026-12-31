@@ -30,6 +30,7 @@ import {
   regionsTo,
   slotRowsIn,
   type ComponentTitleOf,
+  type LayerNode,
   type LayersDevice,
 } from "./layers";
 
@@ -54,6 +55,12 @@ function register() {
     [
       { ...base, name: "core/heading", editor: { label: "Heading" } },
       { ...base, name: "core/text", editor: { label: "Text" } },
+      {
+        ...base,
+        name: "core/section",
+        editor: { label: "Section" },
+        slots: { children: {} },
+      },
       {
         ...base,
         name: "core/box",
@@ -646,6 +653,205 @@ describe("a component placement's name", () => {
   });
 });
 
+describe("a row nobody named, by what it holds", () => {
+  /** A heading with words. */
+  function heading(id: string, text: string, extra: Partial<BlockNode> = {}) {
+    return node(id, "core/heading", { props: { text }, ...extra });
+  }
+
+  /** A section holding the blocks given. */
+  function section(id: string, ...inside: BlockNode[]): BlockNode {
+    return node(id, "core/section", { slots: { children: inside } });
+  }
+
+  const labels = (nodes: BlockNode[]) =>
+    layersOf(documentOf(nodes)).map(row => row.rowLabel);
+
+  it("reads its type and the first heading inside, at any depth", () => {
+    register();
+    const tree = layersOf(
+      documentOf([
+        section(
+          "s",
+          node("t", "core/text", { props: { text: "Not a heading" } }),
+          node("box", "core/box", {
+            slots: {
+              children: [
+                heading("h1", "How it works"),
+                heading("h2", "A later heading"),
+              ],
+            },
+          })
+        ),
+      ])
+    );
+    // The first heading in the order the page draws it, past a text and
+    // into a box: a rule reading only direct children, or the last heading,
+    // names it otherwise.
+    expect(tree[0]?.rowLabel).toBe("Section · How it works");
+    expect(tree[0]?.children[1]?.rowLabel).toBe("Box · How it works");
+    // The heading is the end of the name the row keeps in view.
+    expect(tree[0]?.copyText).toBe("How it works");
+  });
+
+  it("reads a heading drawn inside Rich text, as the page's outline does", () => {
+    register();
+    // The page's outline counts a heading written inside a Rich text
+    // passage, so the band holding one is named by it too: a rule reading
+    // only Heading blocks calls it "Section 1".
+    const passage = node("p", "core/rich-text", {
+      props: {
+        content: {
+          root: {
+            type: "root",
+            children: [
+              {
+                type: "paragraph",
+                children: [{ type: "text", text: "Before it" }],
+              },
+              {
+                type: "heading",
+                tag: "h2",
+                children: [{ type: "text", text: "Plans and prices" }],
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(labels([section("s", passage)])).toEqual([
+      "Section · Plans and prices",
+    ]);
+  });
+
+  it("reads its type and its place among the blocks of its type beside it, holding no heading", () => {
+    register();
+    // Four sections and a text between them: the fourth section holds no
+    // heading and is the fourth section, not the fifth block.
+    expect(
+      labels([
+        section("a", heading("ha", "Your books, done by Friday")),
+        section("b", heading("hb", "Less time in spreadsheets")),
+        node("t", "core/text"),
+        section("c", heading("hc", "How it works")),
+        section("d", node("dt", "core/text")),
+      ])
+    ).toEqual([
+      "Section · Your books, done by Friday",
+      "Section · Less time in spreadsheets",
+      "Text 1",
+      "Section · How it works",
+      "Section 4",
+    ]);
+  });
+
+  it("counts places among the blocks beside it, not across the page", () => {
+    register();
+    const tree = layersOf(
+      documentOf([
+        section("a", node("a1", "core/text"), node("a2", "core/text")),
+        section("b", node("b1", "core/text")),
+      ])
+    );
+    expect(tree.map(row => row.children.map(child => child.rowLabel))).toEqual([
+      ["Text 1", "Text 2"],
+      ["Text 1"],
+    ]);
+  });
+
+  it("names a heading by its own words, on one line and cut short", () => {
+    register();
+    expect(
+      labels([
+        heading("a", "How it\nworks"),
+        heading("b", "A heading whose words run on far past what a row shows"),
+      ])
+    ).toEqual([
+      "Heading · How it works",
+      "Heading · A heading whose words run on far past w…",
+    ]);
+  });
+
+  it("passes over a heading with no words of its own", () => {
+    register();
+    expect(
+      labels([
+        // Blank: nothing to read.
+        section("a", heading("ha", "   ")),
+        // Bound to a field: the page draws the entry's words, not these.
+        section(
+          "b",
+          heading("hb", "Placeholder", {
+            bindings: { text: { field: "title" } } as never,
+          }),
+          heading("hb2", "Drawn words")
+        ),
+      ])
+    ).toEqual(["Section 1", "Section · Drawn words"]);
+  });
+
+  it("keeps the name its author gave", () => {
+    register();
+    const tree = layersOf(
+      documentOf([
+        node("a", "core/section", {
+          name: "Pricing",
+          slots: { children: [heading("h", "How it works")] },
+        }),
+      ])
+    );
+    expect(tree[0]?.rowLabel).toBe("Pricing");
+    expect(tree[0]?.name).toBe("Pricing");
+  });
+
+  it("is Layers' own: the label the trail and the toolbar read stays the block's name", () => {
+    register();
+    const document = documentOf([section("a", heading("h", "How it works"))]);
+    expect(layersOf(document)[0]?.rowLabel).toBe("Section · How it works");
+    expect(pathTo(document, "h").map(row => row.label)).toEqual([
+      "Section",
+      "Heading",
+    ]);
+    expect(blockNameOf(document, "a")).toBe("Section");
+  });
+
+  it("is found by a search for the heading it reads", () => {
+    register();
+    const tree = layersOf(
+      documentOf([
+        section("a", heading("ha", "Pricing plans")),
+        section("b", heading("hb", "How it works")),
+      ])
+    );
+    expect(filterLayers(tree, "how it").roots.map(row => row.id)).toEqual([
+      "b",
+    ]);
+  });
+
+  it("names the rows inside a locked or hidden block by that block's row name", () => {
+    register();
+    const tree = layersOf(
+      documentOf([
+        node("a", "core/section", {
+          locked: true,
+          slots: {
+            children: [heading("h", "How it works"), node("t", "core/text")],
+          },
+        }),
+      ])
+    );
+    expect(tree[0]?.children[1]?.lockedBy).toBe("Section · How it works");
+  });
+
+  it("reads afresh once the heading's words change", () => {
+    register();
+    const before = documentOf([section("a", heading("h", "Old words"))]);
+    expect(layersOf(before)[0]?.rowLabel).toBe("Section · Old words");
+    const after = documentOf([section("a", heading("h", "New words"))]);
+    expect(layersOf(after)[0]?.rowLabel).toBe("Section · New words");
+  });
+});
+
 describe("layersOf", () => {
   it("nests children under the block that holds them", () => {
     register();
@@ -955,6 +1161,23 @@ describe("filterLayers", () => {
 
   it("returns nothing when nothing matches", () => {
     expect(filterLayers(tree(), "zzz").roots).toEqual([]);
+  });
+
+  it("searches rows a host built itself, which carry no row name", () => {
+    // The tree's shape is published: a host may build its own rows and
+    // search them, and a row with no row name of its own reads its label.
+    const own: LayerNode = {
+      id: "h",
+      type: "core/heading",
+      label: "Welcome",
+      component: false,
+      locked: false,
+      conditional: false,
+      breakpointHidden: false,
+      children: [],
+    };
+    expect(filterLayers([own], "welcome").roots.map(n => n.id)).toEqual(["h"]);
+    expect(filterLayers([own], "zzz").roots).toEqual([]);
   });
 });
 

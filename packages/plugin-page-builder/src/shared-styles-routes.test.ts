@@ -143,6 +143,13 @@ describe("the shared-style permission", () => {
       "manage-page-builder-site",
       "lock-page-builder-shared-styles",
       "manage-template-routing",
+      // And the page editor's switches (`fields/role-rights`).
+      "edit-page-builder-content",
+      "edit-page-builder-structure",
+      "edit-page-builder-layout",
+      "use-page-builder-custom-values",
+      "edit-page-builder-design-system",
+      "edit-page-builder-code",
     ]);
   });
 
@@ -768,7 +775,7 @@ describe("removing unused shared styles", () => {
       code: "CONFLICT",
       // Counting, not a use: what to do, said as such.
       publicMessage:
-        "Nothing was removed. Some pages are still being counted, so no shared style can be removed yet. Try again shortly, or count them now with Count now.",
+        "Nothing was removed. Some pages are still being counted, so no shared style can be removed yet. Try again shortly.",
     });
     expect(countNow).toHaveBeenCalledTimes(1);
     expect(write).not.toHaveBeenCalled();

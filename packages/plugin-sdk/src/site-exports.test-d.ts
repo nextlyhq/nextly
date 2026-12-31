@@ -3,13 +3,14 @@
  *
  * What these pin: the environment is exactly the three environments, the
  * reading is the environment and the held flag and nothing a plugin can change
- * (both read-only), and the view offers a read, the plugin's bulk sends and
- * the declaration of what it holds, and nothing that sets the environment.
+ * (both read-only), and the view offers a read, the plugin's bulk sends, the
+ * declaration of what it holds and the production addresses (a read-only list
+ * of strings), and nothing that sets the environment.
  * A bulk send's declaration, its decision, its handlers and the held send
  * they are handed are pinned field by field, as is a held kind. Each is an
  * assertion the checker evaluates, so an environment widened to a string, a
- * writable field, a setter added to the view, or a field gained or lost
- * fails here.
+ * writable field or list, a setter added to the view, or a field gained or
+ * lost fails here.
  */
 import { expectTypeOf } from "vitest";
 
@@ -27,10 +28,10 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 
 // The whole surface in one comparison: the context's `site` is the SDK's
-// named view, which offers `read`, the plugin's bulk sends and `declareHeld`,
-// and nothing that sets the environment; the reading is the environment and
-// the held flag, both read-only, and the environment is exactly the three
-// environments. A bulk send's declaration, its decision, its handlers and the
+// named view, which offers `read`, the plugin's bulk sends, `declareHeld` and
+// the production addresses, and nothing that sets the environment; the
+// reading is the environment and the held flag, both read-only, and the
+// environment is exactly the three environments. A bulk send's declaration, its decision, its handlers and the
 // held send they are handed (read-only, with nothing core keeps for itself:
 // no id, no owner), and a held kind, are each spelled out. Any of those
 // changing makes the two types differ.
@@ -51,6 +52,7 @@ expectTypeOf<{
     read(): Promise<PluginSiteReading>;
     readonly bulkSends: PluginBulkSends;
     declareHeld(kind: string, held: PluginHeldKind): void;
+    readonly productionAddresses: readonly string[];
   };
   reading: {
     readonly environment: "local" | "staging" | "production";

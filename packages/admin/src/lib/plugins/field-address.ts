@@ -273,11 +273,7 @@ export function addressOfFormPath<F extends object>(
 function pathsIn<F extends object>(
   steps: readonly AddressStep<F>[],
   values: Record<string, unknown> | undefined,
-  rowStep: (
-    repeater: F,
-    row: unknown,
-    index: number
-  ) => string | undefined
+  rowStep: (repeater: F, row: unknown, index: number) => string | undefined
 ): string[] {
   const expand = (
     from: number,

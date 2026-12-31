@@ -264,6 +264,11 @@ describe("core/menu's dropdowns on the published page", () => {
     expect(css).toContain("@position-try --nx-menu-in-window{");
     expect(css).toMatch(/position-try-fallbacks:[^;}]*--nx-menu-in-window/);
     expect(css).toContain("prefers-reduced-motion:reduce");
+    // Words read but not shown (a link top's fold's name), hidden by the
+    // standard visually hidden rule.
+    expect(css).toMatch(
+      /\[data-nx-visually-hidden\]\{position:absolute;width:1px;height:1px;[^}]*clip-path:inset\(50%\)/
+    );
   });
 
   it("marks a label-only top's toggle and fold while one of its sub-links is the page, and a link top's link alone", async () => {
@@ -320,5 +325,53 @@ describe("menuStemOf", () => {
     expect(new Set(stems).size).toBe(stems.length);
     // Each is usable inside an id and a CSS anchor name.
     for (const stem of stems) expect(stem).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+});
+
+describe("a dropdown's room inside, on a site's page", () => {
+  it("keeps the Menu's Dropdown padding on every side, over the page's room for list markers", async () => {
+    const html = await renderToHtml(
+      <PageRenderer
+        document={documentOf(menuNode("a", [SERVICES]))}
+        blocks={blocks}
+        context={createStandaloneContext({})}
+        siteStyles={{
+          breakpoints: {
+            viewport: [{ id: "base", label: "Desktop" }],
+            container: [],
+          },
+          classes: [],
+        }}
+      />
+    );
+    const sheets = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)];
+    // The page's own sheet, where the element defaults and the parts are
+    // written in that order: the later rule of equal weight wins there.
+    const page = sheets
+      .map(match => match[1] ?? "")
+      .find(css => css.includes(":where(.nx-pb-page) ul {"));
+    // CONTROL: every list on the page is given room for its markers, which
+    // a dropdown, drawn as a list, would otherwise take.
+    expect(page).toMatch(
+      /:where\(\.nx-pb-page\) ul \{[^}]*padding-inline-start: max\(2\.5em/
+    );
+    const dropdown = [...(page ?? "").matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter(([, selector]) =>
+        /:where\(\.nx-bp-core--menu--dropdown\)\s*$/.test(selector ?? "")
+      )
+      .map(([, , body]) => body)
+      .join(";");
+    for (const side of [
+      "block-start",
+      "block-end",
+      "inline-start",
+      "inline-end",
+    ]) {
+      expect(dropdown).toMatch(
+        new RegExp(
+          `padding-${side}: [^;]*var\\(--nx-pb-menu-dropdown-padding\\)`
+        )
+      );
+    }
   });
 });

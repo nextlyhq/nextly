@@ -44,7 +44,11 @@ import { Lock } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasInputs } from "../../canvas/canvas-inputs";
-import { EDITOR_WORDS } from "../../glossary/editor-words";
+import { DESIGN_ADD_WORDS, EDITOR_WORDS } from "../../glossary/editor-words";
+import {
+  PANEL_EMPTY_WORDS,
+  PANEL_HELP_WORDS,
+} from "../../glossary/panel-help-words";
 import {
   styleWearers,
   useQueuedStyles,
@@ -59,7 +63,9 @@ import {
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
 import { blockNameOf } from "../layers/layers";
+import { PanelEmpty, PanelInfo } from "../panel-help";
 
+import { AddPopover } from "./add-popover";
 import { BlockStyleNameField, RowMenuFrame } from "./block-style-row-menu";
 import { dragHandle, dropPlace, UpAndDown } from "./colour-move-items";
 import {
@@ -74,6 +80,7 @@ import type {
   SharedStylesAccess,
 } from "./shared-styles-types";
 import { PopupRow } from "./site-text-panel";
+import { TextStyleAddForm } from "./text-style-add-form";
 import {
   textStyleOptions,
   textStyleOrderKey,
@@ -226,6 +233,8 @@ export function TextStylesSection(
           fold={fold}
           summary={stylesSummary(options.length)}
         />
+        {/* What a text style is, one click away. */}
+        <PanelInfo help={PANEL_HELP_WORDS.textStyles} />
       </div>
       {fold?.folded === true ? null : (
         <TextStylesBody
@@ -275,11 +284,12 @@ function TextStylesBody({
           );
         })}
       </ul>
+      {/* None yet: its "+ Add text style", right under it, makes the first. */}
       {options.length === 0 ? (
-        <p className="nx-inspector__note">
-          No text styles yet. A text style is a whole look for text, which any
-          block can use from its Style tab.
-        </p>
+        <PanelEmpty
+          kind="text-styles"
+          title={PANEL_EMPTY_WORDS.textStyles.title}
+        />
       ) : null}
       {writable ? <AddRow panel={props} /> : null}
     </>
@@ -378,44 +388,37 @@ function focusLater(target: React.RefObject<HTMLElement | null>): void {
   requestAnimationFrame(() => target.current?.focus());
 }
 
-/** "+ Add text style", then the field its name is typed in. */
+/** The one thing "+ Add text style" makes. */
+const TEXT_STYLE = [["text style", "Text style"]] as const;
+
+/** "+ Add text style", and the form that makes one. */
 function AddRow({
   panel,
 }: {
   panel: TextStylesSectionProps;
 }): React.JSX.Element {
-  const [naming, setNaming] = React.useState(false);
-  const button = React.useRef<HTMLButtonElement>(null);
-  if (naming) {
-    return (
-      <BlockStyleNameField
-        label="New text style name"
-        initial=""
-        onCommit={async name => {
-          const answer = await runPlan(panel.onEditClasses, existing =>
-            newTextStylePlan(existing, name)
-          );
-          if ("refused" in answer) return answer.refused;
-          setNaming(false);
-          focusLater(button);
-          return undefined;
-        }}
-        onCancel={() => {
-          setNaming(false);
-          focusLater(button);
-        }}
-      />
-    );
-  }
+  const words = DESIGN_ADD_WORDS.forms["text style"];
   return (
-    <button
-      ref={button}
-      type="button"
-      className="nx-block-styles__add"
-      onClick={() => setNaming(true)}
+    <AddPopover
+      words={words.add}
+      kinds={TEXT_STYLE}
+      formName={() => words.title}
     >
-      + Add text style
-    </button>
+      {(_kind, host) => (
+        <TextStyleAddForm
+          tokens={panel.tokens}
+          mode={panel.mode}
+          devices={textStyleDevices(panel.breakpoints)}
+          tiers={textStyleTiers(panel.breakpoints)}
+          host={host}
+          onMake={(name, draft) =>
+            runPlan(panel.onEditClasses, existing =>
+              newTextStylePlan(existing, name, newId, draft)
+            )
+          }
+        />
+      )}
+    </AddPopover>
   );
 }
 

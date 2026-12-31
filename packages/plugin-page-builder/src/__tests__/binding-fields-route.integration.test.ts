@@ -5,9 +5,9 @@
  * What only a server shows: core's gate and field rules decide what is
  * listed. A Single the author may not read is not listed at all, a field
  * their rules hide is not listed, a field visitors may not read is listed as
- * not public with no value, and a value only a pending draft holds is shown
- * to a person who may edit the entry, marked as a draft's, and to no one
- * else.
+ * not public with no value, a whole collection visitors may not read lists its
+ * fields the same way, and a value only a pending draft holds is shown to a
+ * person who may edit the entry, marked as a draft's, and to no one else.
  *
  * @module __tests__/binding-fields-route.integration.test
  */
@@ -23,7 +23,12 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, defineSingle, text } from "nextly/config";
+import {
+  defineCollection,
+  defineSingle,
+  relationship,
+  text,
+} from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type {
@@ -37,6 +42,8 @@ import { holding, person, post } from "./transfer-harness";
 const ARTICLES = "bf_articles";
 const CONTACT = "bf_contact";
 const PAYROLL = "bf_payroll";
+const RATES = "bf_rates";
+const CLIENTS = "bf_clients";
 
 describe.each(getConfiguredTestDialects())(
   "the binding picker's fields (%s)",
@@ -69,7 +76,22 @@ describe.each(getConfiguredTestDialects())(
               } as never),
               // Nobody reads it through the gate, the author included.
               text({ name: "secret", access: { read: () => false } }),
+              // Public itself, naming an entry visitors may not read.
+              relationship({ name: "client", relationTo: CLIENTS }),
             ],
+          }),
+          // No read rule on either: a visitor's read of them is refused, not
+          // answered as empty.
+          defineCollection({
+            slug: RATES,
+            fields: [
+              text({ name: "title" }),
+              relationship({ name: "client", relationTo: CLIENTS }),
+            ],
+          }),
+          defineCollection({
+            slug: CLIENTS,
+            fields: [text({ name: "contact" })],
           }),
         ],
         singles: [
@@ -123,9 +145,26 @@ describe.each(getConfiguredTestDialects())(
       return id;
     }
 
-    const ask = async (cookie: string, id: string) => {
+    /** A rate naming a client, in two collections no visitor may read. */
+    async function rate(
+      t: TestNextly
+    ): Promise<{ id: string; client: string }> {
+      const client = await t.nextly.create({
+        collection: CLIENTS,
+        data: { title: "Northwind", contact: "Ada Lovelace" },
+        overrideAccess: true,
+      });
+      const row = await t.nextly.create({
+        collection: RATES,
+        data: { title: "Winter rate", client: String(client.item.id) },
+        overrideAccess: true,
+      });
+      return { id: String(row.item.id), client: String(client.item.id) };
+    }
+
+    const ask = async (cookie: string, id: string, slug = ARTICLES) => {
       const answer = await post(cookie, ["binding-fields"], {
-        source: { kind: "collection", slug: ARTICLES, id },
+        source: { kind: "collection", slug, id },
       });
       expect(answer.status).toBe(200);
       return answer.body as unknown as BindingFieldsResponse;
@@ -208,6 +247,94 @@ describe.each(getConfiguredTestDialects())(
         answer.sources.some(source => source.binding.source === "entry")
       ).toBe(false);
       expect(JSON.stringify(answer)).not.toContain("Check stock first");
+    });
+
+    it("lists a collection's fields as not public where visitors may not read it", async () => {
+      const t = await boot();
+      const { id } = await rate(t);
+      const { cookie } = await holding(t, [
+        `read-${RATES}`,
+        `update-${RATES}`,
+        `read-${CLIENTS}`,
+      ]);
+      const answer = await ask(cookie, id, RATES);
+      const entry = answer.sources.find(
+        source => source.binding.source === "entry"
+      );
+      expect(entry?.readFailed).toBeUndefined();
+      const fields = entry?.fields ?? [];
+      for (const name of ["title", "client", "createdAt"]) {
+        const field = named(fields, name);
+        expect(field, name).toMatchObject({ public: false });
+        expect(field?.preview, name).toBeUndefined();
+        expect(field?.draft, name).toBeUndefined();
+      }
+      // The entry it names is as private, and its fields are listed the same.
+      const client = named(fields, "client")?.fields ?? [];
+      expect(named(client, "contact")).toMatchObject({ public: false });
+      expect(named(client, "contact")?.preview).toBeUndefined();
+      // Named, and none of their values sent.
+      const text = JSON.stringify(answer);
+      expect(text).not.toContain("Winter rate");
+      expect(text).not.toContain("Ada Lovelace");
+    });
+
+    it("lists a public entry's private relation, its fields not public", async () => {
+      const t = await boot();
+      const id = await article(t);
+      const { client } = await rate(t);
+      await t.nextly.update({
+        collection: ARTICLES,
+        id,
+        data: { client, status: "published", _overwrite: true },
+        overrideAccess: true,
+      });
+      const { cookie } = await holding(t, [
+        `read-${ARTICLES}`,
+        `update-${ARTICLES}`,
+        `read-${CLIENTS}`,
+      ]);
+      const answer = await ask(cookie, id);
+      const fields =
+        answer.sources.find(source => source.binding.source === "entry")
+          ?.fields ?? [];
+      expect(named(fields, "title")).toMatchObject({ public: true });
+      const contact = named(named(fields, "client")?.fields ?? [], "contact");
+      expect(contact).toMatchObject({ public: false });
+      expect(contact?.preview).toBeUndefined();
+      expect(JSON.stringify(answer)).not.toContain("Ada Lovelace");
+    });
+
+    it("lists a Single's own fields as not public where visitors may not read it", async () => {
+      const t = await boot();
+      await article(t);
+      const { cookie } = await holding(t, [`read-${PAYROLL}`]);
+      const answer = await post(cookie, ["binding-fields"], {
+        source: { kind: "single", slug: PAYROLL },
+      });
+      expect(answer.status).toBe(200);
+      const { sources } = answer.body as unknown as BindingFieldsResponse;
+      const entry = sources.find(source => source.binding.source === "entry");
+      expect(entry?.readFailed).toBeUndefined();
+      expect(named(entry?.fields ?? [], "account")).toMatchObject({
+        public: false,
+      });
+      expect(JSON.stringify(answer.body)).not.toContain("GB29");
+    });
+
+    it("lists nothing of a collection neither visitors nor the author may read", async () => {
+      const t = await boot();
+      const { id } = await rate(t);
+      const { cookie } = await holding(t, [`read-${CONTACT}`]);
+      const answer = await ask(cookie, id, RATES);
+      // Left out whole, not named as a source that failed.
+      expect(
+        answer.sources.some(source => source.binding.source === "entry")
+      ).toBe(false);
+      const text = JSON.stringify(answer);
+      expect(text).not.toContain("Winter rate");
+      expect(text).not.toContain(RATES);
+      expect(text).not.toContain(CLIENTS);
     });
   }
 );

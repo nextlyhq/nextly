@@ -59,9 +59,24 @@ export function connectedToVetted(
   vetted: ResolvedAddress
 ): boolean {
   if (!remoteAddress) return false;
-  const normalise = (value: string) =>
-    value.toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
-  return normalise(remoteAddress) === normalise(vetted.address);
+  return unmappedAddress(remoteAddress) === unmappedAddress(vetted.address);
+}
+
+/**
+ * One spelling for an address that may be IPv4-mapped IPv6. The socket reports
+ * `::ffff:127.0.0.1` while URL parsing turns the same address into
+ * `::ffff:7f00:1`, so both mapped forms become the plain IPv4 they carry, and
+ * anything else is compared as written, lowercased.
+ */
+function unmappedAddress(value: string): string {
+  const lower = value.toLowerCase();
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+  if (dotted) return dotted[1];
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
+  if (!hex) return lower;
+  const high = Number.parseInt(hex[1], 16);
+  const low = Number.parseInt(hex[2], 16);
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
 }
 
 /**

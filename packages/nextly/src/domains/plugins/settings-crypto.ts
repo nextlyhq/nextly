@@ -22,6 +22,10 @@
  *
  * Envelope: `v2:<kid>:<iv>.<tag>.<ciphertext>`, each part base64url.
  *
+ * A plugin's own sealed values (`ctx.security.sealed`) use the same cipher,
+ * keys and envelope, under associated data of their own that no setting's can
+ * equal, so one implementation serves both and neither opens as the other.
+ *
  * @module domains/plugins/settings-crypto
  * @since 1.0.0
  */
@@ -37,6 +41,9 @@ const KEY_INFO = "nextly/plugin-settings/v1";
 const KID_INFO = "nextly/plugin-settings/kid/v1";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
+/** Leads a plugin's own sealed value's associated data; never in UTF-8. */
+const SEALED_VALUE_MARKER = Buffer.from([0xff]);
+const SEALED_VALUE_NAMESPACE = "nextly/plugin-sealed-value/v1";
 
 interface GenerationKey {
   /** Names the generation without revealing anything about its key. */
@@ -75,6 +82,33 @@ function associatedData(owner: string, path: readonly string[]): Buffer {
   return Buffer.from(`${owner}\u0000${JSON.stringify(path)}`, "utf8");
 }
 
+/**
+ * The associated data of a value a plugin seals in its own storage through
+ * `ctx.security.sealed`, never of a setting.
+ *
+ * It begins with the byte 0xFF, which no UTF-8 encoding contains, and every
+ * setting's associated data above is UTF-8. So no owner and path a setting
+ * could be stored under, whatever a plugin is named, gives the same bytes as
+ * a sealed value's: an envelope moved between a plugin's settings (or core's
+ * other sealed rows) and its own data fails authentication in either
+ * direction. The namespace after it names this use and its version.
+ *
+ * The owner and path follow as one JSON array. JSON escapes a lone UTF-16
+ * surrogate rather than writing it, so two owners or paths that differ only
+ * there, which UTF-8 would turn into the same U+FFFD, still encode apart,
+ * and the array's own delimiters keep the owner and the path from running
+ * into each other.
+ */
+function sealedValueData(owner: string, path: readonly string[]): Buffer {
+  return Buffer.concat([
+    SEALED_VALUE_MARKER,
+    Buffer.from(
+      `${SEALED_VALUE_NAMESPACE}\u0000${JSON.stringify([owner, path])}`,
+      "utf8"
+    ),
+  ]);
+}
+
 /** Encrypt one secret under the current generation, bound to its location. */
 export function sealSetting(
   plaintext: string,
@@ -82,12 +116,35 @@ export function sealSetting(
   owner: string,
   path: readonly string[]
 ): string {
+  return sealBound(plaintext, currentSecret, associatedData(owner, path));
+}
+
+/**
+ * Encrypt a plugin's own value under the current generation, bound to the
+ * plugin and the path it keeps the value at. The same cipher and envelope as
+ * a setting, under associated data no setting can have.
+ */
+export function sealPluginValue(
+  plaintext: string,
+  currentSecret: string,
+  owner: string,
+  path: readonly string[]
+): string {
+  return sealBound(plaintext, currentSecret, sealedValueData(owner, path));
+}
+
+/** The one implementation of sealing, under the associated data given. */
+function sealBound(
+  plaintext: string,
+  currentSecret: string,
+  aad: Buffer
+): string {
   const { kid, key } = generationKey(currentSecret);
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv("aes-256-gcm", key, iv, {
     authTagLength: TAG_BYTES,
   });
-  cipher.setAAD(associatedData(owner, path));
+  cipher.setAAD(aad);
   const ciphertext = Buffer.concat([
     cipher.update(plaintext, "utf8"),
     cipher.final(),
@@ -127,6 +184,29 @@ export function openSetting(
   owner: string,
   path: readonly string[]
 ): OpenedSetting {
+  return openBound(envelope, secrets, associatedData(owner, path));
+}
+
+/**
+ * Open one envelope a plugin sealed in its own storage with
+ * {@link sealPluginValue}, as {@link openSetting} opens a setting's. A
+ * setting's envelope never opens here, nor this one there.
+ */
+export function openPluginValue(
+  envelope: string,
+  secrets: readonly string[],
+  owner: string,
+  path: readonly string[]
+): OpenedSetting {
+  return openBound(envelope, secrets, sealedValueData(owner, path));
+}
+
+/** The one implementation of opening, under the associated data given. */
+function openBound(
+  envelope: string,
+  secrets: readonly string[],
+  aad: Buffer
+): OpenedSetting {
   const match = /^v2:([0-9a-f]{16}):([^.]+)\.([^.]+)\.([^.]*)$/.exec(envelope);
   if (!match) return { readable: false, reason: "malformed" };
   const [, kid, ivText, tagText, ciphertextText] = match;
@@ -141,7 +221,7 @@ export function openSetting(
       Buffer.from(ivText, "base64url"),
       { authTagLength: TAG_BYTES }
     );
-    decipher.setAAD(associatedData(owner, path));
+    decipher.setAAD(aad);
     decipher.setAuthTag(Buffer.from(tagText, "base64url"));
     const plaintext = Buffer.concat([
       decipher.update(Buffer.from(ciphertextText, "base64url")),

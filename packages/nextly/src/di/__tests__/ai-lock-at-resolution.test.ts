@@ -297,6 +297,47 @@ describe("the boot's plugin list under NEXTLY_AI=off", () => {
   });
 });
 
+describe("the plugins the boot keeps quiet, for the record beside the lock", () => {
+  it("names a provider and a plugin needing AI under NEXTLY_AI=off, and no other plugin", async () => {
+    const booted = await boot([aiPlugin(), aiNeeder().plugin, ordinary]);
+    expect(booted.aiQuiet).toEqual({
+      providing: ["@test/ai"],
+      needing: ["@test/writer"],
+    });
+  });
+
+  it('names them under the config\'s ai: "off" too', async () => {
+    vi.stubEnv("NEXTLY_AI", undefined);
+    const booted = await resolveBootPlugins({
+      ...buildServiceConfig({
+        config: sanitizeConfig({
+          ai: "off",
+          plugins: [aiPlugin(), aiNeeder().plugin, ordinary],
+        }),
+      }),
+      logger: capturingLogger().logger,
+    });
+    expect(booted.aiQuiet).toEqual({
+      providing: ["@test/ai"],
+      needing: ["@test/writer"],
+    });
+  });
+
+  it("names one another plugin's setup tries to bring back", async () => {
+    // Judged over the final list with what was quiet before any setup ran,
+    // so a setup that takes `ai` out of what a plugin provides changes
+    // nothing in the record either.
+    const booted = await boot([withHookPoint(), unquieter]);
+    expect(booted.aiQuiet.providing).toEqual(["@test/ai"]);
+  });
+
+  it("names none with AI on", async () => {
+    vi.stubEnv("NEXTLY_AI", undefined);
+    const booted = await boot([aiPlugin(), aiNeeder().plugin, ordinary]);
+    expect(booted.aiQuiet).toEqual({ providing: [], needing: [] });
+  });
+});
+
 describe("with AI on", () => {
   beforeEach(() => vi.stubEnv("NEXTLY_AI", undefined));
 

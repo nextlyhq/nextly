@@ -165,6 +165,37 @@ export async function boxOf(
 }
 
 /**
+ * Wait until a block stays where it is for half a second.
+ *
+ * A page just opened can still move down while the editor settles, and a
+ * press aimed before that lands on the block above. Waited for before the
+ * press rather than pressed again after it, so a press on a page at rest
+ * that takes the wrong block still fails.
+ */
+export async function settledBlock(page: Page, id: string): Promise<void> {
+  let last = "";
+  let since = Date.now();
+  await expect
+    .poll(
+      async () => {
+        const { x, y } = await boxOf(page, id);
+        const at = `${x},${y}`;
+        if (at !== last) {
+          last = at;
+          since = Date.now();
+        }
+        return Date.now() - since;
+      },
+      {
+        message: `block ${id} to stay where it is`,
+        intervals: [50],
+        timeout: 15_000,
+      }
+    )
+    .toBeGreaterThanOrEqual(500);
+}
+
+/**
  * Click a block at its right edge, halfway down, with modifiers held if asked.
  *
  * Held through the keyboard rather than a locator click's `modifiers`, so the

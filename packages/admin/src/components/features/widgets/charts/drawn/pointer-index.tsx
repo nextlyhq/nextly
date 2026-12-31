@@ -8,12 +8,13 @@
  * (`useChartReach`), and a drawing reads which mark a pixel is over through the engine's scale.
  * The marks, the rule and this reading are on one scale, the engine's.
  *
- * Across, a point over time sits at its data's position, so the nearest data point, the engine's
- * data snap, is the one in view. Down, a group's row is a band, and the data snap measures from
- * each band's start, so it would read the lower half of a row as the next group. A row is instead
- * the band the pixel is in: the last whose start, by the engine's scale, is at or above it. The
- * scale is ready when the bars are, where the engine's tick snap waits on its rendered ticks and
- * read no row at all for a pointer in the browser.
+ * Across, a point over time sits at its data's position, and a bar over time in the middle of its
+ * interval's band, so the nearest data point, the engine's data snap, is the one in view. The snap
+ * reads a band by its centre from Recharts 3.11 on; 3.10 read it by its start, and named the next
+ * interval over the right half of every bar. Down, a group's row is the band the pixel is in: the
+ * last whose start, by the engine's scale, is at or above it. The scale is ready when the bars are,
+ * where the engine's tick snap waits on its rendered ticks and read no row at all for a pointer in
+ * the browser.
  *
  * @module components/features/widgets/charts/drawn/pointer-index
  */

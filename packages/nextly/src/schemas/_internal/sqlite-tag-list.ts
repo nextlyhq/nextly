@@ -22,8 +22,12 @@ function isTagList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === "string");
 }
 
-/** The tags a stored text holds: its JSON list, or itself as one bare tag. */
-function tagsFromStored(stored: string): string[] {
+/**
+ * The tags a stored text holds: its JSON list, or itself as one bare tag.
+ * Exported so a reader handed the stored text itself reads it as the column
+ * does, never by a second rule.
+ */
+export function tagsFromStored(stored: string): string[] {
   try {
     const parsed: unknown = JSON.parse(stored);
     if (isTagList(parsed)) return parsed;

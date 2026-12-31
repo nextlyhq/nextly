@@ -115,6 +115,12 @@ export interface DestructiveDropEvent extends BaseEvent {
   columnType: string;
   tableRowCount: number;
   applicableResolutions: ResolutionKind[];
+  /**
+   * What else the drop takes, said where its consent is asked: an index of a plugin no longer in the
+   * configuration that stands on this column alone (`describeGoingWith`). Absent where it takes
+   * nothing else.
+   */
+  goesWith?: string;
 }
 
 export type ClassifierEvent =

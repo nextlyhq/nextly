@@ -20,6 +20,7 @@ import {
   type TemplateActionsSetup,
 } from "./template-actions-route";
 import type { TemplateGuardSetup } from "./template-guard";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 /** What visitors may read of a collection, as core's field shapes answer. */
 const visitorShapes = vi.hoisted(() => ({
@@ -145,6 +146,9 @@ function setupWith(guard: Partial<TemplateGuardSetup> = {}) {
       ownCollections: () => new Set(["templates"]),
       readCollection,
       holderOf: async () => null,
+      templatesOf: async () => [],
+      workingDraftTitleOf: async () => null,
+      picks: noPickServices(),
       declaredAddresses: new Map([["posts", "/blog"]]),
       holdEntry: async () => true,
       entryExists: async () => false,

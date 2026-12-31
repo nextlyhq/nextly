@@ -186,6 +186,13 @@ async function expectMarkedWords(
   ).toBe(true);
 }
 
+/** Start typing in the hero's title, once the editor it loads is ready. */
+async function editHeroTitle(page: Page): Promise<void> {
+  const title = canvasBlock(page, HERO_TITLE);
+  await title.dblclick();
+  await expect(title).toHaveAttribute("contenteditable", "true");
+}
+
 test.describe("the chrome's words", () => {
   test.describe.configure({ timeout: 300_000 });
 
@@ -206,8 +213,8 @@ test.describe("the chrome's words", () => {
         "Add a block"
       );
       await expect(
-        start.getByRole("button", { name: "Add a saved section" })
-      ).toHaveText("Add a saved section");
+        start.getByRole("button", { name: "Add a section" })
+      ).toHaveText("Add a section");
       await expect(start).toContainText("or drag a block here");
       retired.push(...(await retiredSaid(page, "the start area")));
 
@@ -222,7 +229,7 @@ test.describe("the chrome's words", () => {
       ).toHaveAttribute("placeholder", "Search blocks");
       await expect(
         picker.getByRole("button", {
-          name: "Browse all blocks and saved sections →",
+          name: "Browse all blocks and sections →",
         })
       ).toBeVisible();
       retired.push(...(await retiredSaid(page, "the picker")));
@@ -269,11 +276,14 @@ test.describe("the chrome's words", () => {
         name: "Right panel",
       });
       await expect(
-        inspector.getByRole("heading", { name: "Page settings" })
+        inspector.getByRole("button", { name: "Page settings", pressed: true })
       ).toBeVisible();
       await expect(
-        inspector.getByRole("button", { name: "All page settings…" })
+        inspector.getByRole("region", { name: "Page settings" })
       ).toBeVisible();
+      await expect(
+        inspector.getByRole("button", { name: /^All .* settings…$/ })
+      ).toHaveCount(0);
       await openAdd(page);
       await expect(placement(page)).toHaveText("Adding at the end of the page");
       retired.push(...(await retiredSaid(page, "nothing selected")));
@@ -316,7 +326,7 @@ test.describe("the chrome's words", () => {
         "Adding between Hero and Pricing"
       );
       await picker
-        .getByRole("button", { name: "Browse all blocks and saved sections →" })
+        .getByRole("button", { name: "Browse all blocks and sections →" })
         .click();
       await expect(placement(page)).toHaveText(
         "Adding between Hero and Pricing"
@@ -372,7 +382,7 @@ test.describe("the chrome's words", () => {
       await expect(page.locator(".nx-read-panel")).toBeHidden();
 
       // An edit: Save, and Publish's preview line saying it saves first.
-      await canvasBlock(page, HERO_TITLE).dblclick();
+      await editHeroTitle(page);
       await page.keyboard.press("End");
       await page.keyboard.type(" home");
       await page.keyboard.press("Escape");
@@ -426,7 +436,7 @@ test.describe("the chrome's words", () => {
       await page.unrouteAll({ behavior: "wait" });
 
       // Live and edited: Publish changes; a save refused: Retry save.
-      await canvasBlock(page, HERO_TITLE).dblclick();
+      await editHeroTitle(page);
       await page.keyboard.press("End");
       await page.keyboard.type("!");
       await page.keyboard.press("Escape");

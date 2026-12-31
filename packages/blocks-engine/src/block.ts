@@ -152,6 +152,31 @@ export interface PropSchema {
    * @experimental
    */
   code?: string | Readonly<Record<string, string>>;
+  /**
+   * For a `text` or `textarea` prop, or a list of texts (an `array` of
+   * `text`, where it holds for each item), the most characters the text
+   * may hold, counted as people see them (`countCharacters`): an emoji, or
+   * an Urdu letter with its marks, is one.
+   *
+   * Declared once, here, and read everywhere a text arrives: the editor's
+   * field counts down from 80% of it and says when the text is over, and a
+   * page's save refuses a text over it, naming the block and the field,
+   * however the page was written (the editor, the API, an import or a
+   * duplicate). A text is never cut to fit: what is typed past the limit
+   * stays for its author to shorten. A text a page already stored over it
+   * is kept until that text is changed.
+   *
+   * @experimental
+   */
+  maxLength?: number;
+  /**
+   * For a `text` prop, that the text is the words of a button or another
+   * action, drawn on one line: the editor advises a shorter one, without
+   * refusing it, once it would wrap on the narrowest screen.
+   *
+   * @experimental
+   */
+  actionLabel?: boolean;
   [option: string]: unknown;
 }
 
@@ -784,6 +809,8 @@ export interface BlockDefinition<
    * child after the first, and as `gap` once the container is made flex or
    * grid. In block flow an author's top margin on a child replaces it; under
    * flex or grid the gap stays and that margin adds to it, as CSS margins do.
+   * A gap set on the container itself (its own, a shared style's or a look's)
+   * replaces this one in either layout (`style/flow-gap`).
    */
   childGap?: string | 0 | TokenRef;
   /**

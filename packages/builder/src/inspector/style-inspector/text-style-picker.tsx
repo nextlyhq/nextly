@@ -69,7 +69,9 @@ import {
   type StyleGuideItem,
 } from "../../style-guide/style-guide-state";
 import type { EditClasses } from "../../styles/block-style-actions";
+import { FieldRow } from "../field-row";
 import { lockViewOf } from "../inspector";
+import { sectionEntries, type SettingEntry } from "../settings-index";
 
 import { SectionHeld } from "./section-held";
 import {
@@ -120,6 +122,40 @@ const NONE_YET = `No text styles yet. Make one in ${EDITOR_WORDS.design} › ${E
 
 /** What the picker says while a state other than Normal is edited. */
 const STATE_HELD = "A text style is the same in every state.";
+
+/**
+ * "Text style" as "Find a setting" finds it: by its name and the site's
+ * text styles' names, in the Text section it leads, set where the block
+ * wears one. Drawn above the section's rows rather than as one, so without
+ * this entry a search for it hid the Text section it is in. Listed where the
+ * picker is drawn: for a block, never a shared style, once the library is
+ * read, and only where the Style tab draws the Text section (`text`).
+ */
+export function textStyleEntries(
+  node: BlockNode | undefined,
+  library: readonly NamedClass[] | undefined,
+  text: { readonly key: string; readonly label: string } | undefined,
+  shared: boolean
+): SettingEntry[] {
+  if (node === undefined || library === undefined || text === undefined)
+    return [];
+  if (shared) return [];
+  return sectionEntries("style", text, [
+    {
+      id: TEXT_STYLE_SETTING,
+      label: LABEL,
+      // The names alone: a name's preview needs the site's tokens, and a
+      // search reads words.
+      options: textStyleOptions(library, undefined, "light").map(
+        option => option.name
+      ),
+      set: wornTextStyle(library, node.classes ?? []) !== undefined,
+    },
+  ]);
+}
+
+/** The id the Text style entry is listed by. */
+const TEXT_STYLE_SETTING = "textStyle";
 
 /** The picker, or a note where the site has no text styles yet. */
 export function TextStylePicker({
@@ -200,10 +236,7 @@ export function TextStylePicker({
   const said = refusal?.nodeId === nodeId ? refusal.reason : undefined;
   return (
     <fieldset className="nx-text-style-picker" data-control="text-style">
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          {LABEL}
-        </span>
+      <FieldRow label={LABEL} labelId={labelId}>
         <span className="nx-text-style-picker__control">
           <PickerMenu
             worn={worn}
@@ -219,7 +252,7 @@ export function TextStylePicker({
             />
           )}
         </span>
-      </div>
+      </FieldRow>
       {inState ? <p className="nx-inspector__note">{STATE_HELD}</p> : null}
       {said === undefined ? null : (
         <p className="nx-inspector__note" role="alert">

@@ -24,7 +24,7 @@ const refusal = Object.assign(new Error("This document changed."), {
 
 describe("a form held on someone else's change", () => {
   it("has nothing to save anyway with, and opens no dialog when its edits cannot be kept", () => {
-    const { result } = renderHook(() => useVersionConflict());
+    const { result } = renderHook(() => useVersionConflict(() => ({})));
     act(() => result.current.holdForChange(stale as never));
 
     expect(result.current.pinned()).toBe(true);
@@ -35,7 +35,7 @@ describe("a form held on someone else's change", () => {
   });
 
   it("still offers a refused save's own write, and says its failure in the dialog", () => {
-    const { result } = renderHook(() => useVersionConflict());
+    const { result } = renderHook(() => useVersionConflict(() => ({})));
     act(() => {
       result.current.writeFor().refused(refusal, { title: "Mine", _rev: "3" });
     });
@@ -51,7 +51,7 @@ describe("a form held on someone else's change", () => {
   });
 
   it("lets a save that went through release the hold on its own copy only", () => {
-    const { result } = renderHook(() => useVersionConflict());
+    const { result } = renderHook(() => useVersionConflict(() => ({})));
     const own = result.current.writeFor();
     act(() => result.current.holdForChange(stale as never));
     act(() => own.released());

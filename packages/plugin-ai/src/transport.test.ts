@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiPlugin } from "./plugin";
 import { directRunner } from "./provider";
 import type { FetchFunction } from "./providers/catalog";
+import { startContext } from "./test-support/start-context";
 
 /** A chat completion answering `{"alt":"A red bicycle."}`, as OpenAI's API answers one. */
 const ANSWER = JSON.stringify({
@@ -39,6 +40,8 @@ const REQUEST: AIProviderRunRequest = {
   target: null,
   personId: null,
   agent: null,
+  startedBy: "api",
+  jobId: null,
 };
 
 /** The plugin's answer to core's "ai" capability, as core resolves it. */
@@ -50,9 +53,9 @@ function providerOf(plugin: PluginDefinition): AIProvider {
   return factory({} as PluginContext) as AIProvider;
 }
 
-/** A plugin context holding only the transport, as core hands it over. */
+/** A plugin context holding the transport, as core hands it over. */
 function contextWith(fetch: FetchFunction | undefined): PluginContext {
-  return { fetch } as unknown as PluginContext;
+  return startContext(fetch);
 }
 
 let globalFetch: ReturnType<typeof vi.fn<FetchFunction>>;

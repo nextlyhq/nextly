@@ -8,7 +8,7 @@
  * @module canvas-layout-parts
  */
 
-import type { RegionArea } from "@nextlyhq/blocks-engine";
+import type { BlockDocument, RegionArea } from "@nextlyhq/blocks-engine";
 import {
   layoutPartSheets,
   type PagePart,
@@ -21,6 +21,11 @@ import {
 } from "@nextlyhq/blocks-react/environment";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import {
+  EntryFramePart,
+  type CanvasEntryFrame,
+  type EntryFrameSide,
+} from "./canvas-entry-frame";
 import type { CanvasEditingRegion } from "./canvas-props";
 import {
   CanvasRegionFrame,
@@ -38,12 +43,30 @@ interface DrawnRegion {
   sheet: PartSheet;
 }
 
+/** One part of an entry's frame, with how it treats the site sheet. */
+interface DrawnFramePart {
+  document: BlockDocument;
+  sheet: PartSheet;
+}
+
 /** The page and the regions drawn around it, each with its sheet inputs. */
 export interface LayoutParts {
   page: PartSheet;
   header: DrawnRegion | undefined;
   footer: DrawnRegion | undefined;
+  /** The entry's frame, drawn between the regions and the page. */
+  frame?: {
+    readonly given: CanvasEntryFrame;
+    readonly before: DrawnFramePart | undefined;
+    readonly after: DrawnFramePart | undefined;
+  };
 }
+
+/** The scope a frame part's own styles compile under, apart from the page's. */
+const FRAME_SCOPES: Readonly<Record<EntryFrameSide, string>> = {
+  before: "nx-pb-part-frame-before",
+  after: "nx-pb-part-frame-after",
+};
 
 /**
  * The page and the regions around it, each with its site-sheet inputs.
@@ -55,24 +78,38 @@ export interface LayoutParts {
 export function useLayoutParts(
   regions: readonly CanvasRegion[] | undefined,
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined,
-  sheet: NonNullable<PageRendererProps["siteStyles"]>
+  sheet: NonNullable<PageRendererProps["siteStyles"]>,
+  frame?: CanvasEntryFrame
 ): LayoutParts | undefined {
   return useMemo(
-    () => layoutPartsOf(regions, rendered, sheet),
-    [regions, rendered, sheet]
+    () => layoutPartsOf(regions, rendered, sheet, frame),
+    [regions, rendered, sheet, frame]
   );
 }
 
-/** {@link useLayoutParts}'s answer, computed. */
+/**
+ * {@link useLayoutParts}'s answer, computed.
+ *
+ * A frame's top part is drawn before the page, so where there is no header
+ * it is the part drawn first and emits the site sheet in the header's place;
+ * every frame part compiles under a scope of its own, as each region does.
+ */
 function layoutPartsOf(
   regions: readonly CanvasRegion[] | undefined,
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined,
-  sheet: NonNullable<PageRendererProps["siteStyles"]>
+  sheet: NonNullable<PageRendererProps["siteStyles"]>,
+  frame: CanvasEntryFrame | undefined
 ): LayoutParts | undefined {
   const header = regions?.find(region => region.area === "header");
   const footer = regions?.find(region => region.area === "footer");
-  if (header === undefined && footer === undefined) return undefined;
-  const parts = drawingOrder(header !== undefined, footer !== undefined);
+  const framed = frame?.before !== undefined || frame?.after !== undefined;
+  if (header === undefined && footer === undefined && !framed) {
+    return undefined;
+  }
+  const parts = drawingOrder(
+    header !== undefined || frame?.before !== undefined,
+    footer !== undefined
+  );
   const sheets = layoutPartSheets({
     parts,
     styleContext: rendered?.styleContext,
@@ -85,7 +122,44 @@ function layoutPartsOf(
     page: sheetFor("page"),
     header: drawnRegion(header, sheetFor),
     footer: drawnRegion(footer, sheetFor),
+    ...(frame === undefined
+      ? {}
+      : { frame: framePartsOf(frame, header !== undefined, sheetFor) }),
   };
+}
+
+/**
+ * The frame's parts with their sheets. Its top part is drawn before the
+ * page, so where there is no header it is the part drawn first and takes
+ * the sheet the header would have, which emits the site sheet; after a
+ * header it inherits, as the page does. Each compiles under its own scope.
+ */
+function framePartsOf(
+  frame: CanvasEntryFrame,
+  hasHeader: boolean,
+  sheetFor: (part: PagePart) => PartSheet
+): NonNullable<LayoutParts["frame"]> {
+  const page = sheetFor("page");
+  const part = (
+    document: BlockDocument | undefined,
+    base: PartSheet,
+    side: EntryFrameSide
+  ): DrawnFramePart | undefined =>
+    document === undefined
+      ? undefined
+      : { document, sheet: rescoped(base, FRAME_SCOPES[side]) };
+  return {
+    given: frame,
+    before: part(frame.before, hasHeader ? page : sheetFor("header"), "before"),
+    after: part(frame.after, page, "after"),
+  };
+}
+
+/** `sheet` compiling under `scope`; a part that compiles nothing stays so. */
+function rescoped(sheet: PartSheet, scope: string): PartSheet {
+  return sheet.styleContext === undefined
+    ? sheet
+    : { ...sheet, styleContext: { ...sheet.styleContext, scope } };
 }
 
 /** The parts in the order they are drawn: header, page, footer. */
@@ -177,6 +251,21 @@ export function RegionsAround({
       </>
     );
   }
+  const framePart = (side: EntryFrameSide) => {
+    const part = drawn.frame?.[side];
+    return part === undefined || drawn.frame === undefined ? null : (
+      <BlockEnvironmentProvider value={environment}>
+        <EntryFramePart
+          frame={drawn.frame.given}
+          side={side}
+          document={part.document}
+          rendered={rendered}
+          sheet={part.sheet}
+          dimmed={dimmed}
+        />
+      </BlockEnvironmentProvider>
+    );
+  };
   const frame = (part: DrawnRegion | undefined) =>
     part === undefined ? null : (
       <BlockEnvironmentProvider value={environment}>
@@ -204,6 +293,7 @@ export function RegionsAround({
   return (
     <>
       {drawn.header === undefined ? band("header") : frame(drawn.header)}
+      {framePart("before")}
       <div
         ref={pagePart}
         className={PAGE_PART_CLASS}
@@ -212,6 +302,7 @@ export function RegionsAround({
       >
         {children}
       </div>
+      {framePart("after")}
       {drawn.footer === undefined ? band("footer") : frame(drawn.footer)}
     </>
   );

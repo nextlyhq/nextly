@@ -126,8 +126,15 @@ export const SITE_STYLE_CONTEXT = {
  * merely resolves its tokens differently from the route beside it.
  */
 export const SITE_STYLES = {
-  read: () =>
-    loadSiteStyle({ nextly: siteReader, defaults: SITE_STYLE_DEFAULTS }),
+  // A preview granted the drafts of what its page embeds (the builder's
+  // Preview) draws the design changes still waiting to be published too;
+  // every visitor gets the design as published.
+  read: ({ drafts }: { readonly drafts: boolean }) =>
+    loadSiteStyle({
+      nextly: siteReader,
+      defaults: SITE_STYLE_DEFAULTS,
+      draft: drafts,
+    }),
   /**
    * What that read depends on. A cacheable route caches the whole render and
    * only a tag it carries rebuilds it, and the Direct API read inside `read`

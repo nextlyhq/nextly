@@ -798,6 +798,13 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
   },
   {
     block: "core/icon",
+    setting: "decorative",
+    tab: "content",
+    section: "Icon",
+    label: "Decorative",
+  },
+  {
+    block: "core/icon",
     setting: "label",
     tab: "content",
     section: "Icon",
@@ -950,21 +957,21 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "phoneMenuOn",
     tab: "content",
     section: "Phone menu",
-    label: "Show ☰ menu on",
+    label: "Collapse at",
   },
   {
     block: "core/menu",
     setting: "showMenuWord",
     tab: "content",
     section: "Phone menu",
-    label: "Show the word Menu",
+    label: "Show 'Menu' label",
   },
   {
     block: "core/menu",
     setting: "phoneMenuOpens",
     tab: "content",
     section: "Phone menu",
-    label: "Phone menu opens",
+    label: "Opens",
   },
   {
     block: "core/menu",

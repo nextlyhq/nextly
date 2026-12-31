@@ -28,8 +28,8 @@ import {
 import { CollectionSyncService } from "../../services/collections/collection-sync-service";
 import type { Logger as ServiceLogger } from "../../services/shared/types";
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
+import type { CommandContext } from "../context";
 import { projectPath, type DryRunChange, type DryRunPlan } from "../dry-run";
-import type { CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 import { deletionChanges } from "../utils/data-loss-consent";

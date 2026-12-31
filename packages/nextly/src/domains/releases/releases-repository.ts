@@ -28,6 +28,8 @@ import type {
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { releasesTables } from "../../schemas/releases";
 import {
+  RELEASE_ASSEMBLABLE_FROM,
+  RELEASE_ASSEMBLABLE_WITH_PUBLISH_FROM,
   RELEASE_CANCELLABLE_FROM,
   RELEASE_DELETABLE_FROM,
   RELEASE_STATES,
@@ -3909,6 +3911,93 @@ export class ReleasesRepository {
   }
 
   /**
+   * Take a document out of every release not yet out that would publish it,
+   * on the caller's transaction `tx`: a restore from the trash brings the
+   * document back as a draft for a person to publish, and a release that
+   * still held it would publish it at its instant.
+   *
+   * Each change is the release's own move, as a removal through the service
+   * is: a fenced bump of its revision, recorded by `by`. From an ordinary
+   * release the member is removed (`documentRemoved`); a single-document
+   * release, whose one document this is, is cancelled instead and keeps it
+   * (`cancelled`), as taking that document out cancels it. Answers each
+   * release changed. Its reads are flushed by `revalidateReleases` once the
+   * caller's transaction commits.
+   */
+  async withdrawFromOpenReleasesOn(
+    tx: ReleasesTxApi,
+    document: {
+      scopeKind: VersionScopeKind;
+      scopeSlug: string;
+      entryId: string;
+    },
+    by: ReleaseEventActor
+  ): Promise<{ releaseId: string; title: string; cancelled: boolean }[]> {
+    const members = await tx.select<ReleaseMemberRow>(MEMBERS, {
+      columns: [...MEMBER_COLUMNS],
+      where: {
+        and: [
+          { column: "scopeKind", op: "=", value: document.scopeKind },
+          { column: "scopeSlug", op: "=", value: document.scopeSlug },
+          { column: "entryId", op: "=", value: document.entryId },
+          { column: "action", op: "=", value: "publish" },
+        ],
+      },
+    });
+    const changed: { releaseId: string; title: string; cancelled: boolean }[] =
+      [];
+    for (const releaseId of new Set(members.map(member => member.releaseId))) {
+      const [release] = await tx.select<{ title: string; kind: ReleaseKind }>(
+        RELEASES,
+        {
+          columns: ["title", "kind"],
+          where: { and: [{ column: "id", op: "=", value: releaseId }] },
+        }
+      );
+      if (release === undefined) continue;
+      if (release.kind === "single") {
+        // Its one document: called off, and kept as the record of it.
+        const moved = await this.advanceRevision(
+          tx,
+          releaseId,
+          RELEASE_CANCELLABLE_FROM,
+          { set: { state: "cancelled" satisfies ReleaseState } }
+        );
+        if (moved === null) continue;
+        await this.recordEvent(tx, releaseId, {
+          kind: "cancelled",
+          actor: by,
+          toState: "cancelled",
+        });
+        changed.push({ releaseId, title: release.title, cancelled: true });
+        continue;
+      }
+      // Only a release that has not gone out, nor been called off.
+      const moved = await this.advanceRevision(tx, releaseId, [
+        ...RELEASE_ASSEMBLABLE_FROM,
+        ...RELEASE_ASSEMBLABLE_WITH_PUBLISH_FROM,
+      ]);
+      if (moved === null) continue;
+      for (const member of members) {
+        if (member.releaseId !== releaseId) continue;
+        await tx.delete(MEMBERS, {
+          and: [
+            { column: "id", op: "=", value: member.id },
+            { column: "releaseId", op: "=", value: releaseId },
+          ],
+        });
+        await this.recordEvent(tx, releaseId, {
+          kind: "documentRemoved",
+          actor: by,
+          payload: documentEventPayload(member),
+        });
+      }
+      changed.push({ releaseId, title: release.title, cancelled: false });
+    }
+    return changed;
+  }
+
+  /**
    * Switch a member between going live and coming down, in one transaction
    * with a bump of the release's revision, and only while the release is in
    * one of `allowedStates` — the fence an add and a removal take, for the same
@@ -4293,6 +4382,64 @@ export class ReleasesRepository {
       }
     );
     return new Set(rows.map(r => r.id));
+  }
+
+  /**
+   * Of these entries, the ones a release whose time has come holds, whatever
+   * state it is in now: each may have been shown to visitors by it while still
+   * storing `draft`. For the expiry of a write that changed no public status,
+   * asked once the write is made. Wider than {@link findDueDecisions}, which
+   * says what a visitor is shown at this moment: a delete, and some saves,
+   * stop the release before this can be asked, and a stopped release shows
+   * nothing. More entries only expire more.
+   */
+  async heldByDueRelease(input: {
+    scopeKind: VersionScopeKind;
+    scopeSlug: string;
+    entryIds: readonly string[];
+    now: Date;
+  }): Promise<readonly string[]> {
+    if (input.entryIds.length === 0) return [];
+    const members = await this.db.select<
+      Pick<ReleaseMemberRow, "releaseId" | "entryId">
+    >(MEMBERS, {
+      columns: ["releaseId", "entryId"],
+      where: {
+        and: [
+          { column: "scopeKind", op: "=", value: input.scopeKind },
+          { column: "scopeSlug", op: "=", value: input.scopeSlug },
+          { column: "entryId", op: "IN", value: [...new Set(input.entryIds)] },
+        ],
+      },
+    });
+    if (members.length === 0) return [];
+    const releases = await this.db.select<{
+      id: string;
+      scheduledAt: Date | null;
+    }>(RELEASES, {
+      columns: ["id", "scheduledAt"],
+      where: {
+        and: [
+          {
+            column: "id",
+            op: "IN",
+            value: [...new Set(members.map(member => member.releaseId))],
+          },
+        ],
+      },
+    });
+    const due = new Set(
+      releases
+        .filter(
+          release =>
+            release.scheduledAt !== null &&
+            new Date(release.scheduledAt).getTime() <= input.now.getTime()
+        )
+        .map(release => release.id)
+    );
+    return members
+      .filter(member => due.has(member.releaseId))
+      .map(member => member.entryId);
   }
 
   /**

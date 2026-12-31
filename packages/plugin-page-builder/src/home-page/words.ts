@@ -84,9 +84,13 @@ export const HOME_PAGE_UNPUBLISH_TEXT =
 export const HOMEPAGE_SETTING_LABEL = "Homepage";
 export const HOMEPAGE_SETTING_HELP = "The page visitors see at /.";
 
-/** Page settings: the line under the homepage's address. */
+/**
+ * Page settings: the line under the homepage's address, `/` with its
+ * Homepage badge, in one sentence (the badge already says it is the
+ * homepage).
+ */
 export function homePageAddressLine(ownAddress: string): string {
-  return `This is your homepage. ${ownAddress} redirects here.`;
+  return `${ownAddress} redirects here.`;
 }
 
 /**

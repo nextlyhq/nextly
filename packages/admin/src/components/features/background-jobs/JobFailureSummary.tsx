@@ -28,6 +28,7 @@ import { ROUTES } from "@admin/constants/routes";
 import { useJobs } from "@admin/hooks/queries/useJobs";
 import { useCan } from "@admin/hooks/useCan";
 import {
+  ATTENTION_INCLUDES_STUCK,
   ATTENTION_STATES,
   JOB_DISPLAY_STATUSES,
   DEFAULT_JOB_RETENTION_DAYS,
@@ -82,12 +83,12 @@ export function jobsNeedingAttention(
 
 /**
  * Where to retry or cancel the failures from: on the jobs screen itself the
- * rows are right below, each with its own Retry and Cancel; elsewhere the
+ * rows are right below, each with its own Retry and Discard; elsewhere the
  * notice's link leads there, and this says nothing.
  */
 function fromItsRow(linkToMonitor: boolean, count: number): string | null {
   if (linkToMonitor) return null;
-  return ` Retry or cancel ${count === 1 ? "it" : "each"} from its row.`;
+  return ` Retry or discard ${count === 1 ? "it" : "each"} from its row.`;
 }
 
 /** The distinct task names among a set of failures, in first-seen order. */
@@ -115,6 +116,8 @@ export const JobFailureSummary: React.FC<JobFailureSummaryProps> = ({
       // and the notice then reports silence with the confidence of a check it
       // never performed.
       states: ATTENTION_STATES,
+      // And every Stuck job, which is stored `pending` and found by its mark.
+      ...(ATTENTION_INCLUDES_STUCK ? { stuck: "also" as const } : {}),
     },
     { enabled: canRead }
   );
@@ -143,21 +146,69 @@ export const JobFailureSummary: React.FC<JobFailureSummaryProps> = ({
 
   if (!data) return null;
 
-  const failures = jobsNeedingAttention(data.items, slug);
-  if (failures.length === 0) return null;
+  const needing = jobsNeedingAttention(data.items, slug);
+  // Stuck jobs are told apart: they are still tried, so "will not be
+  // retried" would be false of them.
+  const stuck = needing.filter(job => job.status === "stuck");
+  const failures = needing.filter(job => job.status !== "stuck");
+  if (needing.length === 0) return null;
 
-  const tasks = failedSlugs(failures);
-  const count = failures.length;
-  /*
+  return (
+    <>
+      {failures.length > 0 && (
+        <FailedJobsNotice
+          failures={failures}
+          truncated={data.meta.hasNext === true}
+          linkToMonitor={linkToMonitor}
+        />
+      )}
+      {stuck.length > 0 && (
+        <StuckJobsNotice
+          stuck={stuck}
+          truncated={data.meta.hasNext === true}
+          linkToMonitor={linkToMonitor}
+        />
+      )}
+    </>
+  );
+};
+
+/** The link to the full monitor, where a notice is mounted elsewhere. */
+function MonitorLink({ shown }: { shown: boolean }): React.JSX.Element | null {
+  if (!shown) return null;
+  return (
+    <>
+      {" "}
+      <Link
+        href={ROUTES.SETTINGS_BACKGROUND_JOBS}
+        className="font-medium underline underline-offset-4"
+      >
+        Open background jobs
+      </Link>
+    </>
+  );
+}
+
+/** The notice for jobs that failed for good and wait for a person. */
+function FailedJobsNotice({
+  failures,
+  truncated,
+  linkToMonitor,
+}: {
+  failures: readonly JobListItem[];
+  /**
    * The window may not hold every failure.
    *
    * `hasNext` says the server had more rows than this read asked for, so the
    * count is a LOWER BOUND rather than a total — and a notice that reports a
-   * bound as a total is the same lie the screen's own truncation notice exists
-   * to prevent, made worse by being the headline.
+   * bound as a total is the same lie the screen's own truncation notice
+   * exists to prevent, made worse by being the headline.
    */
-  const truncated = data.meta.hasNext === true;
-
+  truncated: boolean;
+  linkToMonitor: boolean;
+}): React.JSX.Element {
+  const tasks = failedSlugs(failures);
+  const count = failures.length;
   return (
     <Alert variant="destructive" role="status">
       <AlertTitle>
@@ -178,18 +229,63 @@ export const JobFailureSummary: React.FC<JobFailureSummaryProps> = ({
             : `Among jobs from roughly the last ${DEFAULT_JOB_RETENTION_DAYS} days, the default retention.`}
           {fromItsRow(linkToMonitor, count)}
         </span>
-        {linkToMonitor && (
-          <>
-            {" "}
-            <Link
-              href={ROUTES.SETTINGS_BACKGROUND_JOBS}
-              className="font-medium underline underline-offset-4"
-            >
-              Open background jobs
-            </Link>
-          </>
-        )}
+        <MonitorLink shown={linkToMonitor} />
       </AlertDescription>
     </Alert>
   );
-};
+}
+
+/** The first line of a job's last error, for a notice to quote. */
+function firstLine(error: string | null): string | null {
+  const line = error?.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return line.length === 0 ? null : line;
+}
+
+/**
+ * The notice for Stuck jobs: recurring work that keeps failing. It is still
+ * tried on a slow schedule and was reported once, so it says that, names the
+ * work, and quotes the newest last error.
+ */
+function StuckJobsNotice({
+  stuck,
+  truncated,
+  linkToMonitor,
+}: {
+  stuck: readonly JobListItem[];
+  /**
+   * The window may not hold every Stuck job: the count is then a lower
+   * bound, and says so, as the failed jobs' notice does.
+   */
+  truncated: boolean;
+  linkToMonitor: boolean;
+}): React.JSX.Element {
+  const count = stuck.length;
+  const tasks = failedSlugs(stuck);
+  const error = firstLine(stuck[0]?.lastError ?? null);
+  return (
+    <Alert variant="destructive" role="status">
+      <AlertTitle>
+        {truncated
+          ? `At least ${count} background task${count === 1 ? " is" : "s are"} stuck`
+          : count === 1
+            ? "A background task is stuck"
+            : `${count} background tasks are stuck`}
+      </AlertTitle>
+      <AlertDescription>
+        <span>
+          {tasks.join(", ")} {count === 1 ? "keeps" : "keep"} failing. Nextly
+          tries {count === 1 ? "it" : "each"} again on a slow schedule and
+          won&rsquo;t email again unless the error changes or a Retry now fails.
+          {truncated
+            ? " Counted among the most recent jobs loaded; more may be stuck."
+            : ""}
+          {error === null ? "" : ` Last error: ${error}`}
+          {linkToMonitor
+            ? ""
+            : ` Use Retry now on ${count === 1 ? "its row" : "a row"} to try it straight away.`}
+        </span>
+        <MonitorLink shown={linkToMonitor} />
+      </AlertDescription>
+    </Alert>
+  );
+}

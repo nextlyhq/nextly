@@ -48,6 +48,7 @@ import {
 import { readSiteStyleRecord } from "./site-style-record";
 import {
   readStoredSiteStyleVersioned,
+  refuseLockedSetting,
   SITE_STYLE_SLUG,
   type SiteStyleReader,
 } from "./site-style-storage";
@@ -322,10 +323,14 @@ export function siteCssPrefixRoute(setup: {
     method: "POST",
     path: SITE_CSS_PREFIX_ROUTE_PATH,
     requiredPermission: MANAGE_SITE_PERMISSION,
-    handler: async (req, ctx) =>
-      writeSiteCssPrefix(req, ctx, await getCachedNextly(), {
+    handler: async (req, ctx) => {
+      // A prefix the site's code locks is refused before anything is read
+      // or counted, a dry run's included.
+      refuseLockedSetting(setup.defaults, "prefix");
+      return writeSiteCssPrefix(req, ctx, await getCachedNextly(), {
         ...(setup.defaults === undefined ? {} : { defaults: setup.defaults }),
         ...(setup.usage === undefined ? {} : { usage: setup.usage(ctx) }),
-      }),
+      });
+    },
   };
 }

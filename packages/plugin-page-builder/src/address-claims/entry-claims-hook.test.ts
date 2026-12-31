@@ -120,6 +120,7 @@ function harness(options: {
     claims: options.claims ?? stubbed,
     addresses: new Map(),
     templates: "templates",
+    picks: "template-picks",
     locales: () => ["en"],
     templateOf: async (collection, tx) => {
       // Read on the save's transaction, never through the pool.
@@ -135,6 +136,9 @@ function harness(options: {
     },
     publishedOwnDesign: async () => null,
     publishedDesigns: async () => new Map(),
+    publishedPick: async () => null,
+    publishedPicks: async () => new Map(),
+    pickersOf: async () => [],
     templatePaginates: async () => false,
     entriesWithIds: async (_collection, _ids, tx) => {
       if (tx === undefined) throw new Error("entries read off the write");
@@ -627,15 +631,31 @@ function designHarness(options: {
     templatePaged: options.templatePaged ?? false,
     entries: new Map<string, Row>(),
     designs: new Map<string, { published: boolean; paged: boolean }>(),
+    /** Each alternate, by id: whether it is published and pages a list. */
+    alternates: new Map<string, { published: boolean; paged: boolean }>(),
+    /** Which alternate each entry picked, by entry id. */
+    picks: new Map<string, string>(),
     // Whether the collection may still have a template: false once it is
     // made localized, or loses its `slug` field.
     eligible: true,
   };
   const ours = (asked: string) => asked === collection;
+  /** Each entry the claims read a pick of one at a time, in order. */
+  const pickReads: string[] = [];
+  /** The published alternate entry `id` picked, as the claims read it. */
+  const pickedDesign = (id: string) => {
+    const picked = state.picks.get(id);
+    const alternate =
+      picked === undefined ? undefined : state.alternates.get(picked);
+    return alternate?.published === true
+      ? { paginates: alternate.paged }
+      : null;
+  };
   const deps: EntryClaimsDeps = {
     claims,
     addresses: options.declared ? new Map([["posts", ["blog"]]]) : new Map(),
     templates: "templates",
+    picks: "template-picks",
     locales: () => ["en"],
     templateOf: async asked => (ours(asked) ? state.template : null),
     publishedOwnDesign: async (asked, id, tx) => {
@@ -653,6 +673,30 @@ function designHarness(options: {
               .map(([id, design]) => [id, { paginates: design.paged }])
           : []
       );
+    },
+    publishedPick: async (asked, id, tx) => {
+      if (tx === undefined) throw new Error("pick read off the write");
+      pickReads.push(id);
+      return ours(asked) ? pickedDesign(id) : null;
+    },
+    publishedPicks: async (asked, tx) => {
+      if (tx === undefined) throw new Error("picks read off the write");
+      return new Map(
+        ours(asked)
+          ? [...state.picks.keys()].flatMap(id => {
+              const picked = pickedDesign(id);
+              return picked === null ? [] : [[id, picked] as const];
+            })
+          : []
+      );
+    },
+    pickersOf: async (asked, template, tx) => {
+      if (tx === undefined) throw new Error("picks read off the write");
+      return ours(asked)
+        ? [...state.picks].flatMap(([id, picked]) =>
+            picked === template ? [id] : []
+          )
+        : [];
     },
     templatePaginates: async (asked, tx) => {
       if (tx === undefined) throw new Error("template read off the write");
@@ -782,6 +826,56 @@ function designHarness(options: {
       originalData: operation === "update" ? before : undefined,
     });
   };
+  const alternateRow = (id: string, published: boolean, paged: boolean) => ({
+    id,
+    title: id,
+    collection: null,
+    alternateOf: collection,
+    status: published ? "published" : "draft",
+    content: paged ? PAGED : PLAIN,
+  });
+  /**
+   * Write alternate `id`: made, or changed to `published` and `paged`. It
+   * stands as written before its hook runs, as a design's does.
+   */
+  const alternate = async (id: string, published: boolean, paged: boolean) => {
+    const was = state.alternates.get(id);
+    state.alternates.set(id, { published, paged });
+    await run("templates", {
+      operation: was === undefined ? "create" : "update",
+      id,
+      data: alternateRow(id, published, paged),
+      originalData:
+        was === undefined
+          ? undefined
+          : alternateRow(id, was.published, was.paged),
+    });
+  };
+  /** Entry `id` picks alternate `template`, or the default with null. */
+  const pick = async (
+    id: string,
+    template: string | null,
+    context?: Readonly<Record<string, unknown>>
+  ) => {
+    const was = state.picks.get(id);
+    const row = (picked: string) => ({
+      id: `k-${id}`,
+      entry: `${collection}/${id}`,
+      entryCollection: collection,
+      entryId: id,
+      template: picked,
+    });
+    if (template === null) state.picks.delete(id);
+    else state.picks.set(id, template);
+    await run("template-picks", {
+      operation:
+        template === null ? "delete" : was === undefined ? "create" : "update",
+      id: `k-${id}`,
+      data: row(template ?? was ?? ""),
+      originalData: was === undefined ? undefined : row(was),
+      ...(context === undefined ? {} : { context }),
+    });
+  };
   /** Republish the collection's template with its list paged or not. */
   const repageTemplate = async (paged: boolean) => {
     const before = templateRow(templateStatus(), state.templatePaged);
@@ -860,8 +954,122 @@ function designHarness(options: {
     unpublishDesign: (id: string) => design(id, "update", false),
     removeDesign: (id: string) => design(id, "delete"),
     repageTemplate,
+    alternate,
+    pick,
+    pickReads,
   };
 }
+
+describe("an entry drawn with the alternate template it picked", () => {
+  it("holds its list's later pages while the published alternate it picked pages one, and gives them up when it picks the default back", async () => {
+    const h = designHarness({ declared: true, templatePaged: false });
+    await h.save("hello");
+    await h.save("other");
+    await h.alternate("a1", true, true);
+    expect(h.held()).toEqual([
+      "address /blog/hello posts:hello",
+      "address /blog/other posts:other",
+    ]);
+
+    await h.pick("hello", "a1");
+    expect(h.held()).toEqual([
+      "address /blog/hello posts:hello",
+      "address /blog/other posts:other",
+      "space /blog/hello posts:hello",
+    ]);
+
+    await h.pick("hello", null);
+    expect(h.held()).toEqual([
+      "address /blog/hello posts:hello",
+      "address /blog/other posts:other",
+    ]);
+  });
+
+  it("gives up later pages the default pages for an entry whose picked alternate pages none", async () => {
+    const h = designHarness({ declared: true, templatePaged: true });
+    await h.save("hello");
+    await h.alternate("a1", true, false);
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+
+    await h.pick("hello", "a1");
+    expect(h.held()).toEqual(["address /blog/hello posts:hello"]);
+  });
+
+  it("moves the later pages of the entries that picked an alternate when it is published, unpublished or repaged", async () => {
+    const h = designHarness({ declared: true, templatePaged: false });
+    await h.save("hello");
+    await h.save("other");
+    await h.alternate("a1", false, true);
+    await h.pick("hello", "a1");
+    // A draft alternate draws nothing: the default does, which pages none.
+    expect(h.held()).not.toContain("space /blog/hello posts:hello");
+
+    await h.alternate("a1", true, true);
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+    expect(h.held()).not.toContain("space /blog/other posts:other");
+
+    await h.alternate("a1", true, false);
+    expect(h.held()).not.toContain("space /blog/hello posts:hello");
+  });
+
+  it("follows the paging default again when a picked alternate that pages none is published, then unpublished", async () => {
+    const h = designHarness({ declared: true, templatePaged: true });
+    await h.save("hello");
+    await h.alternate("a1", false, false);
+    await h.pick("hello", "a1");
+    // A draft alternate draws nothing: the paging default does.
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+
+    await h.alternate("a1", true, false);
+    expect(h.held()).toEqual(["address /blog/hello posts:hello"]);
+
+    await h.alternate("a1", false, false);
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+  });
+
+  it("reads the designs and picks of an alternate's entries together, never one entry at a time", async () => {
+    const h = designHarness({ declared: true, templatePaged: false });
+    for (const id of ["one", "two", "three"]) await h.save(id);
+    await h.alternate("a1", false, true);
+    for (const id of ["one", "two", "three"]) await h.pick(id, "a1");
+    h.pickReads.length = 0;
+
+    await h.alternate("a1", true, true);
+
+    expect(h.held()).toEqual(
+      expect.arrayContaining([
+        "space /blog/one posts:one",
+        "space /blog/two posts:two",
+        "space /blog/three posts:three",
+      ])
+    );
+    expect(h.pickReads).toEqual([]);
+  });
+
+  it("leaves a pick a cascade deletes to the cascade, which settles its entries together", async () => {
+    const h = designHarness({ declared: true, templatePaged: false });
+    await h.save("hello");
+    await h.alternate("a1", true, true);
+    await h.pick("hello", "a1");
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+    h.pickReads.length = 0;
+
+    await h.pick("hello", null, { "pageBuilder.pickCascade": true });
+
+    // Nothing settled by the pick's own delete.
+    expect(h.pickReads).toEqual([]);
+    expect(h.held()).toContain("space /blog/hello posts:hello");
+  });
+
+  it("keeps an entry's own published design over its pick", async () => {
+    const h = designHarness({ declared: true, templatePaged: false });
+    await h.save("hello");
+    await h.giveDesign("hello", true, false);
+    await h.alternate("a1", true, true);
+    await h.pick("hello", "a1");
+    expect(h.held()).toEqual(["address /blog/hello posts:hello"]);
+  });
+});
 
 describe("an entry drawn with its own design", () => {
   it("keeps its address when its collection's template is unpublished, and the other entries give theirs up", async () => {

@@ -11,7 +11,7 @@
  *
  * Both put the site's variables back after.
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import {
   block,
@@ -29,6 +29,9 @@ test.describe.configure({ lock: [LOCK.homepage, LOCK.siteStyle] });
 
 const SITE_STYLE = "/admin/api/singles/site-style";
 const HOMEPAGE = "/admin/api/singles/homepage";
+/** What a length typed with a made-up unit is told, under its field. */
+const REFUSAL =
+  '"12pxred" is measured in pxred, which is not a unit CSS knows, not a length. Type a number with a unit, such as 16px or 1.5rem.';
 const NODES = ["First", "Second"].map((text, at) => ({
   id: `refused-${at}`,
   type: "core/text",
@@ -65,14 +68,30 @@ async function openDesign(page: Page): Promise<void> {
   await expect(panel).toBeVisible();
 }
 
-/** Add a spacing variable from the Design panel's Spacing tab, and answer its editor. */
-async function addSpacing(page: Page) {
+/** The spacing variable these tests add. */
+const ADDED = "Refused gap";
+
+/** Opens the Spacing tab's "+ Add spacing" form. */
+async function openAddSpacing(page: Page) {
   await page
     .getByRole("region", { name: "Design panel" })
     .getByRole("tab", { name: /^Spacing/ })
     .click();
   await page.getByRole("button", { name: "Add spacing" }).click();
-  const editor = page.getByRole("dialog", { name: /^Edit New spacing/ });
+  const form = page.getByRole("dialog", { name: "New spacing" });
+  await expect(form).toBeVisible();
+  return form;
+}
+
+/** Names the form's spacing, gives it a value, adds it, and opens its editor. */
+async function addSpacing(page: Page, form: Locator): Promise<Locator> {
+  await form.getByRole("textbox", { name: "Name" }).fill(ADDED);
+  const value = form.getByRole("textbox", { name: "Value" });
+  await value.fill("16");
+  await value.press("Enter");
+  await expect(form).toBeHidden();
+  await page.getByRole("button", { name: new RegExp(`^${ADDED}`) }).click();
+  const editor = page.getByRole("dialog", { name: `Edit ${ADDED}` });
   await expect(editor).toBeVisible();
   return editor;
 }
@@ -82,7 +101,7 @@ async function addSpacing(page: Page) {
  *
  * In an after hook rather than a `finally`: Playwright gives its after hooks a
  * budget of their own, so a test that spends its whole timeout waiting still
- * puts the variables back, and the next test does not open on a "New spacing"
+ * puts the variables back, and the next test does not open on a spacing
  * this one left behind.
  */
 let found: { tokens: unknown } | null = null;
@@ -109,16 +128,20 @@ test("a value the save would refuse is refused in its field, and the page still 
   });
   await openEditorWith(page, NODES, "refused-1");
   await openDesign(page);
-  const editor = await addSpacing(page);
+  // In the form that adds one: refused there, and nothing is added by it.
+  const form = await openAddSpacing(page);
+  const value = form.getByRole("textbox", { name: "Value" });
+  await value.fill("12pxred");
+  await value.press("Enter");
+  await expect(value).toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByText(REFUSAL)).toBeVisible();
+  // And in the editor of one already added.
+  const editor = await addSpacing(page, form);
   const light = editor.getByRole("textbox", { name: "Light" });
   await light.fill("12pxred");
   await light.press("Enter");
   // Said under the field, in words, with what to type instead.
-  await expect(
-    editor.getByText(
-      '"12pxred" is measured in pxred, which is not a unit CSS knows, not a length. Type a number with a unit, such as 16px or 1.5rem.'
-    )
-  ).toBeVisible();
+  await expect(editor.getByText(REFUSAL)).toBeVisible();
   await expect(light).toHaveAttribute("aria-invalid", "true");
   // A bare number becomes a length: the number, in pixels by its unit menu.
   await light.fill("20");
@@ -134,7 +157,7 @@ test("a value the save would refuse is refused in its field, and the page still 
   await expect(editor).toBeHidden();
   // The variable stays, and the refused value was never sent.
   await expect(
-    page.getByRole("button", { name: /^New spacing/ })
+    page.getByRole("button", { name: new RegExp(`^${ADDED}`) })
   ).toBeVisible();
   expect(sent.some(body => body.includes("12pxred"))).toBe(false);
 
@@ -190,16 +213,16 @@ test("on a site not counted yet, a new variable is removed in one press", async 
   });
   await openEditorWith(page, NODES, "refused-1");
   await openDesign(page);
-  const editor = await addSpacing(page);
-  // Nothing is counting, so the line does not say it is.
-  await expect(editor.getByText("Not counted yet")).toBeVisible();
-  await expect(editor.getByText(/Counting where/)).toHaveCount(0);
+  const editor = await addSpacing(page, await openAddSpacing(page));
+  await expect(editor.getByText("Still checking")).toBeVisible();
   await editor.getByRole("button", { name: "Remove", exact: true }).click();
   // The confirm, at once: no "can't be removed yet".
   await expect(editor.getByText(/can't be removed/)).toHaveCount(0);
-  await editor.getByRole("button", { name: /^Remove New spacing/ }).click();
+  await editor
+    .getByRole("button", { name: new RegExp(`^Remove ${ADDED}`) })
+    .click();
   await expect(editor).toBeHidden();
-  await expect(page.getByRole("button", { name: /^New spacing/ })).toHaveCount(
-    0
-  );
+  await expect(
+    page.getByRole("button", { name: new RegExp(`^${ADDED}`) })
+  ).toHaveCount(0);
 });

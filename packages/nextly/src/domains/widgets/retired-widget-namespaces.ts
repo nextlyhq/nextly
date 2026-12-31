@@ -8,7 +8,8 @@
  * `core/recent-entries`) whose Collection setting names it. The namespaces stay
  * spelled here because four doors still answer for them: a saved layout drops
  * a card in one when it is read, a layout write refuses one, the site config
- * may not name one, and the registry registers none.
+ * may name one only in `hide` (warned of there, refused anywhere else), and
+ * the registry registers none.
  *
  * Judged by NAMESPACE, never by a list of the ids core once made: the ids were
  * derived from each install's own collections, so no list could be complete.
@@ -95,6 +96,10 @@ const RETIRED_CORE_CARDS: ReadonlyMap<string, string> = new Map([
   [
     "core/quick-create",
     "is a retired card: creating entries now lives in the dashboard header's New button.",
+  ],
+  [
+    "core/content-table",
+    "is a retired card: every collection and Single is listed in the Content menu.",
   ],
 ]);
 

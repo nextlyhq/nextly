@@ -11,17 +11,25 @@
  * rows or order silently replace another's; one that refuses without naming what differs; one that
  * leaves the flag on a stored definition; and one that converts again on a second run.
  */
+import { randomUUID } from "node:crypto";
+
 import { sql } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { LOCALISATION_DATA_STEPS } from "../../../cli/commands/upgrade-steps";
 import {
+  chips,
+  date,
   defineCollection,
   defineFieldGroup,
   fieldGroup,
   group,
+  json,
   number,
+  relationship,
   repeater,
+  richText,
+  select,
   text,
 } from "../../../config";
 import { clearServices } from "../../../di/register";
@@ -65,6 +73,161 @@ const SLIDESHOWS = defineCollection({
       name: "seo",
       fields: [text({ name: "headline" }), number({ name: "weight" })],
     }),
+    // A group in a group, each value shared or translated where it stands.
+    group({
+      name: "frame",
+      fields: [
+        group({
+          name: "inside",
+          fields: [
+            text({ name: "headline" }),
+            number({ name: "weight" }),
+            number({ name: "height" }),
+          ],
+        }),
+      ],
+    }),
+    // Groups sharing one value of another kind beside their text.
+    group({
+      name: "opening",
+      fields: [text({ name: "headline" }), date({ name: "day" })],
+    }),
+    group({
+      name: "season",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "seats" }),
+        date({ name: "day" }),
+      ],
+    }),
+    group({
+      name: "ranking",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "scores", hasMany: true }),
+      ],
+    }),
+    group({
+      name: "format",
+      fields: [
+        text({ name: "headline" }),
+        select({
+          name: "size",
+          options: [
+            { label: "Small", value: "small" },
+            { label: "Large", value: "large" },
+          ],
+        }),
+      ],
+    }),
+    group({
+      name: "lead",
+      fields: [
+        text({ name: "headline" }),
+        relationship({ name: "show", relationTo: SLUG }),
+        relationship({ name: "others", relationTo: SLUG, hasMany: true }),
+        relationship({ name: "about", relationTo: [SLUG, "upboards"] }),
+      ],
+    }),
+    group({
+      name: "stock",
+      fields: [
+        text({ name: "headline" }),
+        text({ name: "code", localized: false }),
+      ],
+    }),
+    // A group telling itself by its number, beside a related document and beside a list.
+    group({
+      name: "booking",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "seats" }),
+        relationship({ name: "show", relationTo: SLUG }),
+        relationship({ name: "others", relationTo: SLUG, hasMany: true }),
+      ],
+    }),
+    group({
+      name: "cast",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "parts" }),
+        repeater({
+          name: "people",
+          fields: [text({ name: "label" }), number({ name: "rank" })],
+        }),
+      ],
+    }),
+    // Groups sharing a container that translates nothing: a list, and field groups of each form.
+    group({
+      name: "board",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "points" }),
+        repeater({ name: "scores", fields: [number({ name: "value" })] }),
+        group({ name: "extra", fields: [number({ name: "value" })] }),
+      ],
+    }),
+    group({
+      name: "tally",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "points" }),
+        repeater({ name: "scores", fields: [number({ name: "value" })] }),
+        group({ name: "extra", fields: [number({ name: "value" })] }),
+      ],
+    }),
+    group({
+      name: "badge",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "points" }),
+        fieldGroup({ name: "stat", component: "upstat" }),
+        fieldGroup({ name: "stats", component: "upstat", repeatable: true }),
+        fieldGroup({
+          name: "kinds",
+          components: ["upstat", "upmark"],
+          repeatable: true,
+        }),
+      ],
+    }),
+    group({
+      name: "deep",
+      fields: [
+        text({ name: "headline" }),
+        group({
+          name: "inside",
+          fields: [
+            repeater({ name: "scores", fields: [number({ name: "value" })] }),
+          ],
+        }),
+      ],
+    }),
+    // A group sharing a value of every other kind that could be a text or a list of them.
+    group({
+      name: "mixed",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "points" }),
+        chips({ name: "tags" }),
+        select({
+          name: "sizes",
+          hasMany: true,
+          options: [
+            { label: "Small", value: "small" },
+            { label: "Large", value: "large" },
+          ],
+        }),
+        json({ name: "data" }),
+        text({ name: "code", localized: false }),
+        richText({ name: "body", localized: false }),
+      ],
+    }),
+    // A group holding no text: what a group is once its last text field is taken out.
+    group({ name: "figures", fields: [number({ name: "weight" })] }),
+    group({
+      name: "totals",
+      fields: [group({ name: "inside", fields: [number({ name: "weight" })] })],
+    }),
     // A group whose own fields are all text, with a list inside: held whole for one language, it
     // has no key outside its text and containers, as the text alone has.
     group({
@@ -79,6 +242,16 @@ const SLIDESHOWS = defineCollection({
     }),
   ],
 });
+
+/** A rich text as its field stores it. */
+const RICH = {
+  root: {
+    type: "root",
+    children: [
+      { type: "paragraph", children: [{ type: "text", text: "rico" }] },
+    ],
+  },
+};
 
 /** A component an earlier release held inline in a row's list, its instances given no id. */
 const UP_CARD = defineFieldGroup({
@@ -107,6 +280,11 @@ const UP_STAT = defineFieldGroup({
   fields: [number({ name: "size" })],
 });
 
+const UP_MARK = defineFieldGroup({
+  slug: "upmark",
+  fields: [number({ name: "grade" })],
+});
+
 const TILES = defineCollection({
   slug: "uptiles",
   localized: true,
@@ -122,10 +300,23 @@ const TILES = defineCollection({
   ],
 });
 
+/** An entry whose only translated content is inside a list: no field of its own is a language's. */
+const STRIPS = defineCollection({
+  slug: "upstrips",
+  localized: true,
+  fields: [
+    text({ name: "title", localized: false }),
+    repeater({
+      name: "frames",
+      fields: [text({ name: "caption" }), number({ name: "rank" })],
+    }),
+  ],
+});
+
 const SITE = {
-  collections: [SLIDESHOWS, BOARDS, TILES],
+  collections: [SLIDESHOWS, BOARDS, TILES, STRIPS],
   singles: [],
-  fieldGroups: [UP_CARD, UP_STAT],
+  fieldGroups: [UP_CARD, UP_STAT, UP_MARK],
   localization: { locales: ["en", "es"], defaultLocale: "en" },
 };
 
@@ -168,8 +359,8 @@ describeEachDialect(
       _resetPerLanguageStorage();
       t = await createTestNextly({
         adapter: database.adapter as never,
-        collections: [SLIDESHOWS, BOARDS, TILES],
-        fieldGroups: [UP_CARD, UP_STAT],
+        collections: [SLIDESHOWS, BOARDS, TILES, STRIPS],
+        fieldGroups: [UP_CARD, UP_STAT, UP_MARK],
         localization: SITE.localization,
       });
       return t;
@@ -483,15 +674,20 @@ describeEachDialect(
       BOOT_TIMEOUT
     );
 
-    /** Stores `snapshot` as an earlier release held a pending change of `id` for `locale`. */
+    /**
+     * Stores `snapshot` as an earlier release held a pending change of `id` for `locale`: its row
+     * says nothing of the parts it holds, unless `parts` gives what a later one records.
+     */
     async function heldWhole(
       id: string,
-      locale: string,
-      snapshot: Record<string, unknown>
+      locale: string | null,
+      snapshot: Record<string, unknown>,
+      parts: { changedLocales?: string; sharedChanged?: boolean } = {},
+      slug = SLUG
     ): Promise<void> {
       const ref = {
         scopeKind: "collection" as const,
-        scopeSlug: SLUG,
+        scopeSlug: slug,
         entryId: id,
       };
       await database!.adapter.insert(
@@ -499,7 +695,7 @@ describeEachDialect(
         {
           id: crypto.randomUUID(),
           scopeKind: "collection",
-          scopeSlug: SLUG,
+          scopeSlug: slug,
           entryId: id,
           versionNo: null,
           status: "draft",
@@ -509,6 +705,7 @@ describeEachDialect(
           locale,
           draftKey: workingDraftKey(ref, locale),
           sourceVersionNo: null,
+          ...parts,
           createdBy: null,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -516,6 +713,33 @@ describeEachDialect(
         { returning: [] }
       );
     }
+
+    /** A pending change of `id` as a save stores it: `locale`'s text alone, and its row says so. */
+    const heldByPart = (
+      id: string,
+      locale: string,
+      snapshot: Record<string, unknown>,
+      slug = SLUG
+    ) =>
+      heldWhole(
+        id,
+        locale,
+        snapshot,
+        { changedLocales: JSON.stringify([locale]), sharedChanged: false },
+        slug
+      );
+
+    /** `id`'s pending changes as stored, every column. */
+    const storedDrafts = (id: string) =>
+      database!.adapter.select<Record<string, unknown>>(VERSIONS_TABLE, {
+        where: {
+          and: [
+            { column: "entryId", op: "=", value: id },
+            ...WORKING_DRAFT_SHAPE,
+          ],
+        },
+        orderBy: [{ column: "id", direction: "asc" }],
+      });
 
     /** `id`'s pending changes, by slot (`shared` for the one kept under no language). */
     async function draftsBySlot(
@@ -614,6 +838,691 @@ describeEachDialect(
           links: { [first]: { label: "sitio" }, l2: { label: "blog" } },
         });
         expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    /** An entry live in English with a group of each kind, and the id of its one link. */
+    async function live(): Promise<{ id: string; link: string }> {
+      const created = await t!.nextly.create({
+        collection: SLUG,
+        locale: "en",
+        data: {
+          title: "Show",
+          seo: { headline: "Read", weight: 5 },
+          credits: { author: "Ana", links: [{ label: "site", rank: 1 }] },
+        },
+      });
+      const id = (created.item as { id: string }).id;
+      const entry = (await t!.nextly.findByID({
+        collection: SLUG,
+        id,
+        locale: "en",
+      })) as { credits: { links: { id: string }[] } };
+      return { id, link: entry.credits.links[0]!.id };
+    }
+
+    /** The whole value an earlier release held, `retired` a field the site has taken out since. */
+    const whole = (link: string) => ({
+      title: "Muestra",
+      seo: { headline: "Lee", weight: 7, retired: "old" },
+      credits: {
+        author: "Eva",
+        retired: "old",
+        links: [{ id: link, label: "sitio", rank: 1 }],
+      },
+    });
+    /**
+     * The same change as a save by part stores it, with the text of two fields taken out since: one
+     * of the entry's own, and the only one its group had.
+     */
+    const byPart = (link: string) => ({
+      title: "Muestra",
+      retired: "old",
+      figures: { retired: "old" },
+      seo: { headline: "Lee", retired: "old" },
+      credits: {
+        author: "Eva",
+        retired: "old",
+        links: { [link]: { label: "sitio" } },
+      },
+    });
+
+    // A field taken out of a group leaves its text in the changes waiting since before, both in one
+    // held whole and in one saved by part. Broken by telling the two apart by that name: the one
+    // saved by part would be split, or the one held whole be left.
+    it(
+      "splits the pending changes held whole and leaves those saved by part as stored, where a field was taken out of both",
+      async () => {
+        await boot();
+        const old = await live();
+        const recent = await live();
+        const both = await live();
+        await heldWhole(old.id, "es", whole(old.link));
+        await heldByPart(recent.id, "es", byPart(recent.link));
+        await heldByPart(recent.id, "en", byPart(recent.link));
+        await heldWhole(both.id, "es", whole(both.link));
+        await heldByPart(both.id, "en", {
+          ...byPart(both.link),
+          title: "Show, again",
+        });
+        const recentBefore = await storedDrafts(recent.id);
+        const [beside] = (await storedDrafts(both.id)).filter(
+          draft => draft.locale === "en"
+        );
+        expect(recentBefore).toHaveLength(2);
+        expect(beside).toBeDefined();
+
+        // Only the documents holding a change whole are counted, so only they are asked about.
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(2);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        for (const { id, link } of [old, both]) {
+          const drafts = await draftsBySlot(id);
+          expect(drafts.es).toEqual({
+            title: "Muestra",
+            seo: { headline: "Lee" },
+            credits: { author: "Eva", links: { [link]: { label: "sitio" } } },
+          });
+          expect(drafts.shared?.seo).toMatchObject({ weight: 7 });
+        }
+        expect(await storedDrafts(recent.id)).toEqual(recentBefore);
+        expect(await storedDrafts(both.id)).toContainEqual(beside);
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // What an earlier release's split left of such changes: the leftover text in the shared draft,
+    // in place of what the languages share, each language's own text beside it. With the field back
+    // that text is a text again, yet no language's the split could give it to. Broken by taking the
+    // shared draft for one held whole: the command would refuse, the two saved at one moment.
+    it.each<[string, readonly string[]]>([
+      ["one language", ["en"]],
+      ["both languages", ["en", "es"]],
+    ])(
+      "leaves the pending changes of %s as stored where text stands in the shared draft beside them",
+      async (_where, locales) => {
+        await boot();
+        const { id, link } = await live();
+        await heldWhole(
+          id,
+          null,
+          {
+            seo: { headline: "left over" },
+            credits: {
+              author: "left over",
+              links: { [link]: { label: "left over" } },
+            },
+          },
+          { changedLocales: "[]", sharedChanged: true }
+        );
+        for (const locale of locales) {
+          await heldByPart(id, locale, {
+            title: "Show, again",
+            seo: {},
+            credits: { author: "Eva" },
+          });
+        }
+        const before = await storedDrafts(id);
+        expect(before).toHaveLength(1 + locales.length);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await storedDrafts(id)).toEqual(before);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A release between the two saved by part, and still held a list and a component whole: each
+    // proves it, the one by its rows, the other by its type.
+    it(
+      "splits a list held whole in a pending change saved by part",
+      async () => {
+        await boot();
+        const { id, link } = await live();
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          credits: whole(link).credits,
+        });
+
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect((await draftsBySlot(id)).es?.credits).toEqual({
+          author: "Eva",
+          links: { [link]: { label: "sitio" } },
+        });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    /** An entry live in English with the number each group shares. */
+    async function liveGroups(): Promise<string> {
+      const created = await t!.nextly.create({
+        collection: SLUG,
+        locale: "en",
+        data: {
+          title: "Show",
+          seo: { headline: "Read", weight: 5 },
+          frame: { inside: { headline: "Read", weight: 5 } },
+          figures: { weight: 5 },
+          board: {
+            headline: "Read",
+            points: 5,
+            scores: [{ value: 5 }],
+            extra: { value: 5 },
+          },
+          cast: {
+            headline: "Read",
+            parts: 5,
+            people: [{ label: "Ana", rank: 1 }],
+          },
+        },
+      });
+      return (created.item as { id: string }).id;
+    }
+
+    // The same release held a group translated whole in its language's part too, its number with it.
+    // Nothing in its form tells it: the number does, under a name the group shares. Broken by
+    // leaving it: the number changed in it would never go live.
+    it(
+      "splits a group held whole in a pending change saved by part, told by the values it shares, at every depth",
+      async () => {
+        await boot();
+        const id = await liveGroups();
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          seo: { headline: "Lee", weight: 7, retired: "old" },
+          frame: { inside: { headline: "Lee", weight: 7 } },
+        });
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.shared?.seo).toMatchObject({ weight: 7 });
+        expect(drafts.shared?.frame).toEqual({ inside: { weight: 7 } });
+        expect(drafts.es?.seo).toEqual({ headline: "Lee" });
+        expect(drafts.es?.frame).toEqual({ inside: { headline: "Lee" } });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A related document's id is no text a person types, and tells such a group as a number does. A
+    // date or an option is one, so each only goes along with a value that does.
+    it.each<[string, string, Record<string, unknown>]>([
+      ["a related document's id", "lead", { show: randomUUID() }],
+      [
+        "a list of related documents' ids",
+        "lead",
+        { others: [randomUUID(), randomUUID()] },
+      ],
+      [
+        "a related document's id beside its collection",
+        "lead",
+        { about: { relationTo: SLUG, value: randomUUID() } },
+      ],
+      ["a list of numbers", "ranking", { scores: [7, 9] }],
+      [
+        "the rows of a list that translates nothing",
+        "tally",
+        { scores: [{ id: randomUUID(), value: 7 }] },
+      ],
+      [
+        "such rows a level down",
+        "deep",
+        { inside: { scores: [{ id: randomUUID(), value: 7 }] } },
+      ],
+      [
+        "a field group with its type",
+        "badge",
+        { stat: { _componentType: "upstat", size: 7 } },
+      ],
+      [
+        "a list of field groups with their type",
+        "badge",
+        { stats: [{ _componentType: "upstat", size: 7 }] },
+      ],
+      [
+        "a list of field groups of several kinds",
+        "badge",
+        {
+          kinds: [
+            { _componentType: "upstat", size: 7 },
+            { _componentType: "upmark", grade: 7 },
+          ],
+        },
+      ],
+      ["a JSON value that is no text", "mixed", { data: { wide: true } }],
+      [
+        "a number, a date beside it",
+        "season",
+        { seats: 7, day: "2026-03-04T00:00:00.000Z" },
+      ],
+    ])(
+      "splits such a group told by %s",
+      async (_what, name, shared) => {
+        await boot();
+        const id = await liveGroups();
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          [name]: { headline: "Lee", ...shared },
+        });
+
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.shared?.[name]).toEqual(shared);
+        expect(drafts.es?.[name]).toEqual({ headline: "Lee" });
+      },
+      BOOT_TIMEOUT
+    );
+
+    // Its last text field taken out since, the group translates nothing any more and is told the
+    // same way. Broken by asking only groups that translate something: the number would stay behind.
+    it(
+      "splits a group held whole in a pending change saved by part once it translates nothing, at every depth",
+      async () => {
+        await boot();
+        const id = await liveGroups();
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          figures: { headline: "Lee", weight: 7 },
+          totals: { inside: { headline: "Lee", weight: 7 } },
+        });
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.shared?.figures).toMatchObject({ weight: 7 });
+        expect(drafts.shared?.totals).toMatchObject({ inside: { weight: 7 } });
+        expect(drafts.es).toEqual({ title: "Muestra" });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A list the live group has no rows in is nothing that is missing beside it.
+    it.each<[string, Record<string, unknown>]>([
+      ["an empty list", { people: [] }],
+      ["no list", { people: null }],
+    ])(
+      "splits such a group held without its list where the live group has %s",
+      async (_what, live) => {
+        await boot();
+        const created = await t!.nextly.create({
+          collection: SLUG,
+          locale: "en",
+          data: {
+            title: "Show",
+            cast: { headline: "Read", parts: 5, ...live },
+          },
+        });
+        const id = (created.item as { id: string }).id;
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          cast: { headline: "Lee", parts: 7 },
+        });
+
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.shared?.cast).toMatchObject({ parts: 7 });
+        expect(drafts.es?.cast).toEqual({ headline: "Lee" });
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A text field since changed to another type, or shared, leaves its text under a name the group
+    // now shares. That proves no group held whole: the live group has another value that is missing
+    // beside it, or the text is none the field could hold, or a text still and so no proof. Broken by
+    // taking any string for a value of a date's, a choice's or a shared text's: the text of one
+    // language would go live there in every language.
+    it.each<[string, Record<string, unknown>]>([
+      [
+        "a text where a number is now",
+        { seo: { headline: "Lee", weight: "x" } },
+      ],
+      [
+        "its text alone, and translates nothing any more",
+        { figures: { headline: "Lee" } },
+      ],
+      [
+        "its text alone at a depth with nothing live, and translates nothing any more",
+        { totals: { inside: { headline: "Lee" } } },
+      ],
+      [
+        "a text where a number is now, and translates nothing any more",
+        { figures: { headline: "Lee", weight: "x" } },
+      ],
+      [
+        "one shared value without the live group's other",
+        { frame: { inside: { headline: "Lee", height: 3 } } },
+      ],
+      [
+        "a text where a date is now",
+        { opening: { headline: "Lee", day: "next week" } },
+      ],
+      [
+        "a text where a choice is now",
+        { format: { headline: "Lee", size: "as you like" } },
+      ],
+      ["an empty list alone", { ranking: { headline: "Lee", scores: [] } }],
+      [
+        "a list of texts where numbers are now",
+        { ranking: { headline: "Lee", scores: ["x"] } },
+      ],
+      [
+        "a text that reads as a date where a date is now",
+        { opening: { headline: "Lee", day: "2026-03-04" } },
+      ],
+      [
+        "a text that is one of the options where a choice is now",
+        { format: { headline: "Lee", size: "large" } },
+      ],
+      [
+        "a text where a related document is now",
+        { lead: { headline: "Lee", show: "the spring show" } },
+      ],
+      [
+        "a text where a text is shared now",
+        { stock: { headline: "Lee", code: "A-7" } },
+      ],
+      [
+        "a number beside a text where a related document is now",
+        { booking: { headline: "Lee", seats: 7, show: "the spring show" } },
+      ],
+      [
+        "a number beside a list with a text where related documents are now",
+        {
+          booking: {
+            headline: "Lee",
+            seats: 7,
+            others: [randomUUID(), "the spring show"],
+          },
+        },
+      ],
+      [
+        "a number beside a list's text kept by row",
+        {
+          cast: {
+            headline: "Lee",
+            parts: 7,
+            people: { [randomUUID()]: { label: "Eva" } },
+          },
+        },
+      ],
+      [
+        "a number beside text kept by row where a list translates nothing now",
+        {
+          board: {
+            headline: "Lee",
+            points: 7,
+            scores: { [randomUUID()]: { label: "Eva" } },
+            extra: { value: 5 },
+          },
+        },
+      ],
+      [
+        "a number beside a text where a list is now",
+        {
+          board: {
+            headline: "Lee",
+            points: 7,
+            scores: "nine",
+            extra: { value: 5 },
+          },
+        },
+      ],
+      [
+        "a number beside a text where a group is now",
+        { tally: { headline: "Lee", points: 7, extra: "more" } },
+      ],
+      [
+        "a number without the rows the live group has in a list that translates nothing",
+        { board: { headline: "Lee", points: 7, extra: { value: 5 } } },
+      ],
+      [
+        "an empty list that translates nothing",
+        { deep: { headline: "Lee", inside: { scores: [] } } },
+      ],
+      [
+        "a field group without its type, a number beside it",
+        { badge: { headline: "Lee", points: 7, stat: { size: 7 } } },
+      ],
+      [
+        "a list of field groups, one without its type, a number beside it",
+        {
+          badge: {
+            headline: "Lee",
+            points: 7,
+            stats: [{ _componentType: "upstat", size: 7 }, { size: 7 }],
+          },
+        },
+      ],
+      [
+        "a list of texts where tags, several choices or JSON are now",
+        {
+          mixed: {
+            headline: "Lee",
+            tags: ["large"],
+            sizes: ["large"],
+            data: ["large"],
+          },
+        },
+      ],
+      [
+        "a rich text where a shared one or JSON is now",
+        { mixed: { headline: "Lee", data: RICH, body: RICH } },
+      ],
+      [
+        "a number beside a rich text where a plain one is shared now",
+        { mixed: { headline: "Lee", points: 7, code: RICH } },
+      ],
+      [
+        "a number beside a plain text where a shared rich text is now",
+        { mixed: { headline: "Lee", points: 7, body: "plain" } },
+      ],
+      [
+        "another field's object where a related document is now",
+        { lead: { headline: "Lee", show: { root: { children: [] } } } },
+      ],
+      [
+        "a number without the live group's list",
+        { cast: { headline: "Lee", parts: 7 } },
+      ],
+    ])(
+      "leaves a pending change saved by part as stored where its group holds %s",
+      async (_what, held) => {
+        await boot();
+        const id = await liveGroups();
+        await heldByPart(id, "es", { title: "Muestra", ...held });
+        const before = await storedDrafts(id);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await storedDrafts(id)).toEqual(before);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A site that starts on a later release before its older changes are split holds both: a whole
+    // document under no language, and a language's change saved by part beside it.
+    it(
+      "gives the default language the text of a whole document kept under no language, beside a change saved by part",
+      async () => {
+        await boot();
+        const { id, link } = await live();
+        await heldWhole(id, null, {
+          title: "Show, older",
+          credits: {
+            author: "Ana, older",
+            links: [{ id: link, label: "site, older", rank: 1 }],
+          },
+        });
+        const recent = {
+          title: "Muestra",
+          credits: { author: "Eva", links: { [link]: { label: "sitio" } } },
+        };
+        await heldByPart(id, "es", recent);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await draftsBySlot(id)).toEqual({
+          en: {
+            title: "Show, older",
+            credits: {
+              author: "Ana, older",
+              links: { [link]: { label: "site, older" } },
+            },
+          },
+          es: recent,
+        });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // The limit, on purpose: a group held whole without one of the values the live group shares reads
+    // the same as its text beside a leftover. Its changed number does not go live, and no value that
+    // is live is lost.
+    it(
+      "leaves a group held whole as stored where one of the live group's shared values is missing, its changed number with it",
+      async () => {
+        await boot();
+        const created = await t!.nextly.create({
+          collection: SLUG,
+          locale: "en",
+          data: {
+            title: "Show",
+            frame: { inside: { headline: "Read", weight: 5, height: 9 } },
+          },
+        });
+        const id = (created.item as { id: string }).id;
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          frame: { inside: { headline: "Lee", weight: 7 } },
+        });
+        const before = await storedDrafts(id);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await storedDrafts(id)).toEqual(before);
+        const live = (await t!.nextly.findByID({
+          collection: SLUG,
+          id,
+          locale: "es",
+        })) as { frame: { inside: { weight: number; height: number } } };
+        expect(live.frame.inside).toMatchObject({ weight: 5, height: 9 });
+      },
+      BOOT_TIMEOUT
+    );
+
+    // The same where every translated text of the entry is inside a list, so no field of its own
+    // says that the draft under no language is a whole document.
+    it(
+      "gives the default language the text of a whole document whose only text is inside a list, beside a change saved by part",
+      async () => {
+        await boot();
+        const created = await t!.nextly.create({
+          collection: STRIPS.slug,
+          locale: "en",
+          data: { title: "Strip", frames: [{ caption: "first", rank: 1 }] },
+        });
+        const id = (created.item as { id: string }).id;
+        const entry = (await t!.nextly.findByID({
+          collection: STRIPS.slug,
+          id,
+          locale: "en",
+        })) as { frames: { id: string }[] };
+        const frame = entry.frames[0]!.id;
+        await heldWhole(
+          id,
+          null,
+          {
+            title: "Strip",
+            frames: [{ id: frame, caption: "first, older", rank: 1 }],
+          },
+          {},
+          STRIPS.slug
+        );
+        const recent = { frames: { [frame]: { caption: "primero" } } };
+        await heldByPart(id, "es", recent, STRIPS.slug);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await draftsBySlot(id)).toEqual({
+          en: { frames: { [frame]: { caption: "first, older" } } },
+          es: recent,
+        });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A collection translated only since: its pending change was saved when nothing was, so its row
+    // names no part and it is a whole document, with no other language's beside it.
+    it(
+      "gives the default language the text of a change saved before its collection was translated",
+      async () => {
+        await boot();
+        const { id, link } = await live();
+        await heldWhole(id, null, {
+          title: "Show, older",
+          credits: {
+            author: "Ana, older",
+            links: [{ id: link, label: "site, older", rank: 2 }],
+          },
+        });
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.en).toEqual({
+          title: "Show, older",
+          credits: {
+            author: "Ana, older",
+            links: { [link]: { label: "site, older" } },
+          },
+        });
+        expect(drafts.shared).toEqual({
+          credits: { links: [{ id: link, rank: 2 }] },
+        });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // Somebody has removed the group since: the text waiting for it brings none back.
+    it(
+      "leaves a pending change saved by part as stored where its group is gone",
+      async () => {
+        await boot();
+        const created = await t!.nextly.create({
+          collection: SLUG,
+          locale: "en",
+          data: { title: "Show" },
+        });
+        const id = (created.item as { id: string }).id;
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          credits: { author: "Eva", retired: "old" },
+        });
+        const before = await storedDrafts(id);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await storedDrafts(id)).toEqual(before);
       },
       BOOT_TIMEOUT
     );

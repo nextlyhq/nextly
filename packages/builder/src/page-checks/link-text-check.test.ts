@@ -454,6 +454,61 @@ describe("the link text check", () => {
       }),
     ]);
   });
+
+  /** A heading's words with bold on some of them, and a word's own link. */
+  const formatted = (...children: unknown[]) => ({
+    root: { type: "root", children: [{ type: "paragraph", children }] },
+  });
+
+  it("reads a linked heading's formatted words as its words", () => {
+    // Bold on one word changes nothing about what the link says.
+    const text = formatted(
+      { type: "text", text: "Read ", format: 1 },
+      { type: "text", text: "more", format: 0 }
+    );
+    expect(
+      findings(block("h", "core/heading", { text, level: "h2", href: "/x" }))
+    ).toEqual([
+      expect.objectContaining({
+        nodeId: "h",
+        what: "Link text doesn’t say where it goes: “Read more”",
+      }),
+    ]);
+    const named = formatted({
+      type: "text",
+      text: "Our pricing plans",
+      format: 1,
+    });
+    expect(
+      findings(
+        block("h", "core/heading", { text: named, level: "h2", href: "/x" })
+      )
+    ).toEqual([]);
+  });
+
+  it("judges a word's link in a heading, and not one inside a heading that links as a whole", () => {
+    // Inside the heading's own link a word's link is drawn as its words, so
+    // only the heading's words are judged there.
+    const text = formatted(
+      { type: "text", text: "Our pricing plans, ", format: 0 },
+      {
+        type: "link",
+        url: "/more",
+        children: [{ type: "text", text: "click here", format: 0 }],
+      }
+    );
+    expect(findings(block("h", "core/heading", { text, level: "h2" }))).toEqual(
+      [
+        expect.objectContaining({
+          nodeId: "h",
+          what: "Link text doesn’t say where it goes: “click here”",
+        }),
+      ]
+    );
+    expect(
+      findings(block("h", "core/heading", { text, level: "h2", href: "/x" }))
+    ).toEqual([]);
+  });
 });
 
 describe("a linked Box, Card or Column", () => {

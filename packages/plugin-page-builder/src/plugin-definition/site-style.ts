@@ -6,19 +6,21 @@
  * and the variables.
  */
 import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
-import type { PluginRoute } from "@nextlyhq/plugin-sdk";
+import type { PluginRoute, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
 import { classUsageIndex } from "../class-usage-reconcile";
 import { PAGES_SLUG } from "../collections/pages";
 import { declaredSingleSlugs } from "../declared-singles";
 import { BLOCKS_TYPE, onceAsked } from "../fields/blocksField";
 import { registerRetiredSpacingOptionCleanup } from "../retired-spacing-option";
+import { stoppedByIfGiven } from "../shared-style-rescan";
 import {
   firstReadableTitle,
   sharedStyleRoutes,
   storedDocumentsOf,
   storedSharedStyleUses,
 } from "../shared-styles-routes";
+import { designChangesRoutes } from "../site-style-changes-route";
 import {
   registerSiteStyleRemovalLock,
   type SiteStyleRemovalLockSetup,
@@ -161,16 +163,47 @@ export function routesForSiteStyle(
     fonts: fonts.routes,
     // The Design panel's shared styles: lock and unlock one, how widely
     // each is used and where, and removing the unused. Usage is read from
-    // the class usage index the installed host maintains.
-    sharedStyles: sharedStyleRoutes({
-      configClassIds,
-      // The code's Site text rows, which may follow a text style too.
-      defaults: configStyle,
-      usage: ctx =>
-        usageSourceOf(ctx.self.collections, classUsageIndex, ctx.services.jobs),
-      // The bounds the class index and the renderer read a page under.
-      limits: opts.limits ?? DEFAULT_LIMITS,
-    }),
+    // the class usage index the installed host maintains. With them, the
+    // panel's "Publish design changes": publishing and discarding the
+    // design changes waiting, shared styles' among them.
+    sharedStyles: [
+      ...sharedStyleRoutes({
+        configClassIds,
+        // The code's Site text rows, which may follow a text style too.
+        defaults: configStyle,
+        usage: ctx =>
+          usageSourceOf(
+            ctx.self.collections,
+            classUsageIndex,
+            ctx.services.jobs
+          ),
+        // The bounds the class index and the renderer read a page under.
+        limits: opts.limits ?? DEFAULT_LIMITS,
+      }),
+      ...designChangesRoutes<PluginRouteContext>({
+        // A published design must still resolve over the code's tier.
+        defaults: configStyle,
+        nextly: bootedNextly,
+        // A variable or shared style a stored document still uses is not
+        // taken away from the live site, by the remove routes' own checks.
+        inUse: ctx => ({
+          variables: () => def.state.variablesInUse,
+          styles: () => {
+            const limits = opts.limits ?? DEFAULT_LIMITS;
+            return {
+              uses: async (ids, signal) =>
+                storedSharedStyleUses(
+                  stoppedByIfGiven(
+                    storedDocumentsOf(ctx, await bootedNextly()),
+                    signal
+                  ),
+                  limits
+                )(ids),
+            };
+          },
+        }),
+      }),
+    ],
     // The Variables panel: how widely each variable is used and where,
     // from the variable usage index and the site's shared styles, and
     // removing the ones the site added that nothing uses. A count now is

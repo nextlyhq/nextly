@@ -76,7 +76,17 @@ async function page(
   );
   await stream.allReady;
   const html = await new Response(stream).text();
-  return new DOMParser().parseFromString(html, "text/html");
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  // React may stream the media block, which waits for its file, as a hidden
+  // part after the page with a placeholder where it goes (a part past its
+  // chunk size is sent that way even once ready). Put back where the
+  // browser's own script would, so it sits under the page root its rules are
+  // written for.
+  for (const placeholder of doc.querySelectorAll('template[id^="B:"]')) {
+    const part = doc.getElementById(`S:${placeholder.id.slice(2)}`);
+    if (part !== null) placeholder.replaceWith(...part.childNodes);
+  }
+  return doc;
 }
 
 /** The declarations of every rule matching `element`, in sheet order. */

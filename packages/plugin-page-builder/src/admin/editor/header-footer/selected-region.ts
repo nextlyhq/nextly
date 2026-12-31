@@ -16,7 +16,7 @@ import {
   type LayersRegionRow,
   type RegionSelection,
 } from "@nextlyhq/builder/shell";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
 import {
@@ -25,9 +25,6 @@ import {
   type RegionCardFacts,
 } from "../../page-layout";
 import type { EditedLook, LookEditingState } from "../design/look-editing";
-
-import { partFromSearch } from "./set-address";
-import { useSetRegions, type SetMode } from "./set-regions";
 
 /** The selected region and what reads it. */
 export interface SelectedRegion {
@@ -77,35 +74,6 @@ export function useLookBesideRegion(
     [region, selectRegion]
   );
   return { lookEditing, selection };
-}
-
-/**
- * Select `part` once, as soon as it is drawn: a set's screen opened from a
- * "Site header" or "Site footer" row opens with that part selected. Once
- * only, so what the author selects afterwards stays theirs.
- */
-export function useOpenAtPart(
-  part: RegionArea | undefined,
-  areas: readonly RegionArea[],
-  select: (area: RegionArea) => void
-): void {
-  const done = useRef(false);
-  const drawn = part !== undefined && areas.includes(part);
-  useEffect(() => {
-    if (done.current || !drawn || part === undefined) return;
-    done.current = true;
-    select(part);
-  }, [drawn, part, select]);
-}
-
-/** The part a set's own address names, read once as the screen opens. */
-function usePartAsked(set: SetMode | undefined): RegionArea | undefined {
-  const [part] = useState(() =>
-    set === undefined || typeof window === "undefined"
-      ? undefined
-      : partFromSearch(window.location.search)
-  );
-  return part;
 }
 
 /** What follows from the region selected, for the regions drawn. */
@@ -169,26 +137,19 @@ export function usePageRegions<T extends FieldValues>(
   canvasRoot: HTMLElement | null,
   editors: RegionEditors,
   /** The look edited on its own, which a selected region leaves. */
-  look: LookEditingState,
-  /**
-   * The header & footer set whose own screen this is: its regions are its
-   * form's working areas, rather than a page's Layout's.
-   */
-  set?: SetMode
+  look: LookEditingState
 ): ReturnType<typeof usePageLayoutRegions> & {
   readonly selectedRegion: SelectedRegion;
   /** The look edited on its own, leaving the region when one is chosen. */
   readonly lookEditing: LookEditingState;
 } {
-  const pageDrawn = usePageLayoutRegions(control, canvasRoot);
-  const drawn = useSetRegions(control, set, canvasRoot) ?? pageDrawn;
+  const drawn = usePageLayoutRegions(control, canvasRoot);
   const areas = useMemo(
     (): readonly RegionArea[] => drawn.canvas.map(region => region.area),
     [drawn.canvas]
   );
   const region = useRegionSelection(editors.page, areas);
   const { lookEditing, selection } = useLookBesideRegion(look, region);
-  useOpenAtPart(usePartAsked(set), areas, selection.select);
   const selectedRegion = useSelectedRegion(editors, drawn, selection);
   return useMemo(
     () => ({ ...drawn, selectedRegion, lookEditing }),

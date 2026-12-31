@@ -316,6 +316,12 @@ describe("a component's variants in its own view", () => {
     });
     expect(variantsOf(editor())).toBeUndefined();
     expect(section().textContent).toContain("No variants yet");
+    // One short line; what a variant is waits behind the ⓘ.
+    expect(within(section()).getByText("No variants yet.")).toBeDefined();
+    expect(section().textContent).not.toContain("A variant is");
+    expect(
+      within(section()).getByRole("button", { name: "About Variants" })
+    ).toBeDefined();
   });
 
   it("holds the delete while the count is out", async () => {
@@ -378,7 +384,7 @@ describe("a component's variants in its own view", () => {
         variants: { a: { label: "Night", overrides: {} } },
       })
     );
-    expect(section().textContent).toContain("Add a property first");
+    expect(within(section()).getByText("Add a property first.")).toBeDefined();
     expect(
       within(section()).getByRole("button", { name: "Add variant" })
     ).toHaveProperty("disabled", true);

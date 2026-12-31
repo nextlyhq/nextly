@@ -24,7 +24,7 @@ import {
 } from "./assemble-document";
 import type { ChangedParts } from "./changed-parts";
 import type { VersionsDbApi } from "./db-api";
-import { sameContent } from "./draft-save";
+import { holdsSameContent } from "./draft-save";
 import { recordedStatus } from "./recorded-status";
 import { sourcesHeld, type FieldSources } from "./restored-from";
 import type { VersionCaptureService } from "./version-capture-service";
@@ -49,6 +49,8 @@ export interface CaptureInTxArgs {
    * entry the run wrote over records. Absent on every other capture.
    */
   importRunId?: string | null;
+  /** When the content was written, where that was before now. */
+  createdAt?: Date;
   /** Retention cap for this document, from the resolved versions config. */
   maxPerDoc?: number | false;
   /**
@@ -104,7 +106,7 @@ export interface CaptureInTxArgs {
 /**
  * Whether this save leaves its part of the document as its newest version
  * already holds it: the same status, and the same content by the comparison a
- * held save uses (`sameContent`, framework keys such as timestamps aside).
+ * held save uses (`holdsSameContent`, framework keys such as timestamps aside).
  * Such a save records no version, so history is not filled with entries that
  * changed nothing and the retention cap is not spent on them.
  *
@@ -126,8 +128,7 @@ async function changesNothing(
   const newest = await new VersionsRepository(tx).findNewest(args.ref);
   if (!newest || newest.status !== status) return false;
   if ((newest.locale ?? null) !== (args.locale ?? null)) return false;
-  const entity = args.ref.scopeKind === "single" ? "single" : "collection";
-  return holdsTheSame(newest.snapshot, snapshot, entity);
+  return holdsTheSame(tx, args.ref, newest.snapshot, snapshot);
 }
 
 /** A save that records whatever it holds: a create, a restore, a named version. */
@@ -140,11 +141,12 @@ function alwaysRecords(args: CaptureInTxArgs): boolean {
 }
 
 /** Whether a stored version's snapshot holds what this save would record. */
-function holdsTheSame(
+async function holdsTheSame(
+  tx: VersionsDbApi,
+  ref: CaptureInTxArgs["ref"],
   previous: unknown,
-  snapshot: Record<string, unknown>,
-  entity: "single" | "collection"
-): boolean {
+  snapshot: Record<string, unknown>
+): Promise<boolean> {
   if (previous === null || typeof previous !== "object") return false;
   const before = previous as Record<string, unknown>;
   // The stored `status` itself, beside the version status it normalizes to.
@@ -157,7 +159,7 @@ function holdsTheSame(
   ) {
     return false;
   }
-  return sameContent(snapshot, before, entity);
+  return holdsSameContent(tx, ref, snapshot, before);
 }
 
 /**
@@ -191,6 +193,7 @@ export async function captureInTx(
     snapshot,
     createdBy: args.createdBy ?? null,
     importRunId: args.importRunId ?? null,
+    ...(args.createdAt ? { createdAt: args.createdAt } : {}),
     locale: args.locale ?? null,
     sourceVersionNo: args.sourceVersionNo ?? null,
     fieldSources: fieldSources ?? null,

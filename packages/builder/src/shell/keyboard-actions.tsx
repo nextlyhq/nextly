@@ -37,11 +37,14 @@ import * as React from "react";
 import {
   BlockClipboardEvents,
   CLIPBOARD_KEY_HELP,
+  CLIPBOARD_KEYS,
 } from "../canvas/block-clipboard-events";
 import { useBlockClipboardVerbs } from "../canvas/block-clipboard-verbs";
 import {
   CANVAS_ESCAPE_PRIORITY,
   escapeOutcome,
+  inFloatingLayer,
+  isTextEntry,
   modalIsOpen,
   pressOrigin,
   returnFocusToCanvas,
@@ -66,6 +69,7 @@ import {
   turnIntoChoice,
   type MoveJudge,
   type MovePosition,
+  type ToolbarActionId,
 } from "../canvas/toolbar-actions";
 import { runTurnInto, turnIntoOffers } from "../canvas/turn-into-verb";
 import { lockViewOf } from "../inspector/inspector";
@@ -132,6 +136,55 @@ export type {
   SharedStyleVerbHost,
 } from "./keyboard-actions-options";
 export { MOVE_KEYS } from "./keyboard-announcements";
+
+/**
+ * Whether Undo or Redo pressed here is the page's: not where text is being
+ * typed (a text field, a box of text, a block's words), whose own history
+ * serves the caret and keeps the keystroke, nor in an open menu or list,
+ * which acts on what it was opened for and must not see that change under
+ * it. Where it is the page's, the browser's own undo is held back.
+ */
+function historyKey(event: KeyboardEvent): boolean {
+  const origin = pressOrigin(event);
+  if (isTextEntry(origin) || inFloatingLayer(origin)) return false;
+  event.preventDefault();
+  return true;
+}
+
+/**
+ * The keys the editor binds to delete and duplicate the selected block:
+ * the bindings below register them, and a menu naming a verb's key reads
+ * them, so the two cannot disagree. Delete takes both keys; a menu names
+ * the first.
+ */
+const EDITING_KEYS = {
+  delete: "Delete",
+  deleteToo: "Backspace",
+  duplicate: "mod+d",
+} as const;
+
+/**
+ * The key the editor binds to a shared block verb, from the same tables its
+ * bindings register, or `undefined` for a verb it binds none to.
+ */
+export function blockVerbKeys(id: ToolbarActionId): string | undefined {
+  switch (id) {
+    case "move-up":
+      return MOVE_KEYS.find(binding => binding.direction === "up")?.keys;
+    case "move-down":
+      return MOVE_KEYS.find(binding => binding.direction === "down")?.keys;
+    case "duplicate":
+      return EDITING_KEYS.duplicate;
+    case "delete":
+      return EDITING_KEYS.delete;
+    case "copy":
+    case "cut":
+    case "paste":
+      return CLIPBOARD_KEYS[id];
+    default:
+      return undefined;
+  }
+}
 
 /**
  * Register the move bindings for as long as the caller is mounted.
@@ -577,7 +630,7 @@ export function useBlockKeyboardActions({
         // Both keys. Delete is the explicit one; Backspace is what most people
         // reach for, and binding only one leaves half the authors pressing a
         // key that does nothing.
-        keys: "Delete",
+        keys: EDITING_KEYS.delete,
         description: "Delete the selected block",
         when: () => deletes(),
         // Not while typing, and for a sharper reason than the moves: alt+Arrow
@@ -596,7 +649,7 @@ export function useBlockKeyboardActions({
          * what the keystroke means, and the shortcut manager prevents the
          * default so the dialog does not appear over the canvas.
          */
-        keys: "mod+d",
+        keys: EDITING_KEYS.duplicate,
         description: "Duplicate the selected block",
         when: () => latest.current.selectedId !== null,
         // Not while typing. `mod+d` in a text field is a browser action rather
@@ -606,7 +659,7 @@ export function useBlockKeyboardActions({
         run: () => duplicateSelected(),
       },
       {
-        keys: "Backspace",
+        keys: EDITING_KEYS.deleteToo,
         description: "Delete the selected block",
         when: () => deletes(),
         whenTyping: false,
@@ -657,13 +710,27 @@ export function useBlockKeyboardActions({
         // the caret. The document's history resumes owning `mod+z` the moment
         // the edit commits, which is also when there is a document change worth
         // undoing.
-        whenTyping: false,
+        //
+        // Declined over TEXT ENTRY only, not everything the shortcut manager
+        // counts as typing: it counts a menu's trigger too (`role=combobox`,
+        // for its type-ahead on bare letters), which has no history of its
+        // own, and the spacing rows hand focus back to theirs after a number
+        // or a Reset, so the author's very next undo must reach the page.
+        // The press is read in `run`, where its target is known; the default
+        // is prevented only where the page's history takes the key. A press
+        // declined there still ends at the document (the manager stops it),
+        // which costs nothing today: the field's own undo is its default
+        // action, and the editors that keep their own history listen on
+        // their own elements, before the document.
+        whenTyping: true,
+        preventDefault: false,
         // No selection required: undo acts on the document's history, not on
         // whatever happens to be selected — and the commonest thing to undo is
         // a deletion, which leaves a different block selected than the one the
         // edit touched.
         when: () => latest.current.canUndo,
-        run: () => {
+        run: (event: KeyboardEvent) => {
+          if (!historyKey(event)) return;
           // Said once the step has taken effect: a shared style change is
           // undone by a write, which can be refused.
           void Promise.resolve(latest.current.undo()).then(done => {
@@ -671,34 +738,24 @@ export function useBlockKeyboardActions({
           });
         },
       },
-      {
-        // Both spellings: `mod+shift+z` is the convention on macOS and in most
-        // editors, `mod+y` is the Windows one. Neither is wrong and authors
-        // arrive with whichever they learned.
-        keys: "mod+shift+z",
+      // Both spellings: `mod+shift+z` is the convention on macOS and in most
+      // editors, `mod+y` is the Windows one. Neither is wrong and authors
+      // arrive with whichever they learned. Same reason as `mod+z` above: a
+      // redo taken from the caret rewinds the wrong history, and it is
+      // declined over text entry alone.
+      ...["mod+shift+z", "mod+y"].map(keys => ({
+        keys,
         description: "Redo the last undone change",
-        // Same reason as `mod+z` above: a redo taken from the caret rewinds the
-        // wrong history. `mod+shift+z` opens on a modifier too, so it inherits
-        // the same firing default and needs the same refusal.
-        whenTyping: false,
+        whenTyping: true,
+        preventDefault: false,
         when: () => latest.current.canRedo,
-        run: () => {
+        run: (event: KeyboardEvent) => {
+          if (!historyKey(event)) return;
           void Promise.resolve(latest.current.redo()).then(done => {
             if (done) announce("Redone");
           });
         },
-      },
-      {
-        keys: "mod+y",
-        description: "Redo the last undone change",
-        whenTyping: false,
-        when: () => latest.current.canRedo,
-        run: () => {
-          void Promise.resolve(latest.current.redo()).then(done => {
-            if (done) announce("Redone");
-          });
-        },
-      },
+      })),
     ],
     [announce, deleteSelected, deletes, duplicateSelected, selectAll]
   );

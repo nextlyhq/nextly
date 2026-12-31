@@ -103,6 +103,11 @@ export interface NewDataRun {
   backupId: string | null;
   /** The pass queued with it, which it is handed to; `null` for the CLI. */
   handedTo: string | null;
+  /**
+   * `waiting_for_approval` for a run recorded before a person approved what
+   * it will do, which no pass is queued for until they do; else `queued`.
+   */
+  state?: Extract<DataRunState, "queued" | "waiting_for_approval">;
   now: Date;
 }
 
@@ -113,6 +118,11 @@ export interface SavedStep {
   counts: RunCounts;
   /** Set on the last step: the run is done, with this result. */
   finished?: { result: RunJson };
+  /**
+   * Set on a step that pauses its run: it moves to `paused`, held by no
+   * runner, until someone resumes it. Never with `finished`.
+   */
+  paused?: true;
 }
 
 const byId = (id: string) => ({ column: "id", op: "=", value: id }) as const;
@@ -148,6 +158,27 @@ function fenced(at: RunFence): WhereClause {
   };
 }
 
+/** Where a page of runs ended: the last run's queue time and id. */
+export interface RunListCursor {
+  queuedAt: Date;
+  id: string;
+}
+
+/** The runs listed after `cursor`, newest first: queued earlier, or at that instant with a lower id. */
+function olderThan(cursor: RunListCursor): WhereClause {
+  return {
+    or: [
+      { column: "queuedAt", op: "<", value: cursor.queuedAt },
+      {
+        and: [
+          { column: "queuedAt", op: "=", value: cursor.queuedAt },
+          { column: "id", op: "<", value: cursor.id },
+        ],
+      },
+    ],
+  };
+}
+
 /** A running run at `step`, held by `runnerId`: a write only its runner may make. */
 function runnersFence(id: string, step: number, runnerId: string): WhereClause {
   return fenced({ id, step, states: ["running"], holder: runnerId });
@@ -158,7 +189,8 @@ export class RunsRepository {
 
   /**
    * Record a new run, queued, handed to the pass queued with it (with a
-   * hold, as every hand-over has, so a pass that never comes lets it lapse).
+   * hold, as every hand-over has, so a pass that never comes lets it lapse),
+   * or waiting for approval, handed to nobody.
    * Takes the writer so a caller can record the run and enqueue its first
    * pass in one transaction: neither exists without the other.
    */
@@ -171,7 +203,7 @@ export class RunsRepository {
       {
         id: run.id,
         kind: run.kind,
-        state: "queued" satisfies DataRunState,
+        state: run.state ?? ("queued" satisfies DataRunState),
         stage: run.stage,
         counts: run.counts,
         position: run.position,
@@ -205,12 +237,20 @@ export class RunsRepository {
     return rows[0] ?? null;
   }
 
-  /** Runs, newest first, optionally of some states or one kind. */
+  /**
+   * Runs, newest first (by when each was last queued, then by id, so two
+   * queued in the same instant keep one order), optionally of some states,
+   * of one kind or of any of some kinds, and after a run a page before ended
+   * on. An empty `kinds` matches no run.
+   */
   async list(input: {
     limit: number;
     states?: readonly DataRunState[];
     kind?: string;
+    kinds?: readonly string[];
+    after?: RunListCursor;
   }): Promise<DataRunRow[]> {
+    if (input.kinds !== undefined && input.kinds.length === 0) return [];
     const conditions: WhereClause["and"] = [];
     if (input.states !== undefined && input.states.length > 0) {
       conditions.push({ column: "state", op: "IN", value: [...input.states] });
@@ -218,11 +258,27 @@ export class RunsRepository {
     if (input.kind !== undefined) {
       conditions.push({ column: "kind", op: "=", value: input.kind });
     }
+    if (input.kinds !== undefined) {
+      conditions.push({ column: "kind", op: "IN", value: [...input.kinds] });
+    }
+    if (input.after !== undefined) conditions.push(olderThan(input.after));
     return this.db.select<DataRunRow>(DATA_RUNS_TABLE, {
       ...(conditions.length === 0 ? {} : { where: { and: conditions } }),
-      orderBy: [{ column: "queuedAt", direction: "desc" }],
+      orderBy: [
+        { column: "queuedAt", direction: "desc" },
+        { column: "id", direction: "desc" },
+      ],
       limit: input.limit,
     });
+  }
+
+  /** A run's kind, or `null` when there is no such run: the one fact a reader is judged by. */
+  async kindOf(id: string): Promise<string | null> {
+    const rows = await this.db.select<Pick<DataRunRow, "kind">>(
+      DATA_RUNS_TABLE,
+      { columns: ["kind"], where: { and: [byId(id)] }, limit: 1 }
+    );
+    return rows[0]?.kind ?? null;
   }
 
   /**
@@ -303,11 +359,19 @@ export class RunsRepository {
     id: string,
     from: { holder: string; job: string },
     to: string,
-    now: Date
+    now: Date,
+    /**
+     * When the next pass is due, where a step put the run off: the hold runs
+     * from then, so a run waiting for a later pass is never taken for one
+     * whose runner stopped.
+     */
+    dueAt: Date | null = null
   ): Promise<boolean> {
+    const holdFrom =
+      dueAt !== null && dueAt.getTime() > now.getTime() ? dueAt : now;
     const moved = await writer.updateCount(
       DATA_RUNS_TABLE,
-      { runner_id: to, held_until: holdUntil(now), updated_at: now },
+      { runner_id: to, held_until: holdUntil(holdFrom), updated_at: now },
       {
         and: [
           byId(id),
@@ -383,6 +447,15 @@ export class RunsRepository {
               result: saved.finished.result,
               ended_at: now,
             }),
+        // A pause leaves the run held by nobody: no pass is coming, and a
+        // resume hands it to the one it queues.
+        ...(saved.paused === true
+          ? {
+              state: "paused" satisfies DataRunState,
+              runner_id: null,
+              held_until: null,
+            }
+          : {}),
       },
       runnersFence(id, fromStep, at.runnerId)
     );

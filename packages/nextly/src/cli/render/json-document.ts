@@ -3,14 +3,15 @@
  *
  * Every command's document has the same envelope: the result's shape and its version, the command
  * and Nextly's version, the operation, whether the run succeeded and its exit code, where it ran
- * and as whom, its result, its plan, approval, background job and page where it has them, and its
- * errors and warnings in the CLI's error shape. Every key is always present, an absent fact null,
+ * and as whom, the environment of the site it worked on and whether that site is held, its result, its plan, approval, background job and page where it has them, whether
+ * the person declined it at the terminal, and its errors and warnings in the CLI's error shape. Every key is always present, an absent fact null,
  * so a reader never has to tell a missing key from a renamed one. A field is never removed or
  * given a new meaning without a new version of the result's shape.
  *
  * @module cli/render/json-document
  * @experimental
  */
+import type { SiteEnvironment } from "../../domains/environments/environments";
 import type {
   Door,
   OperationDefinition,
@@ -22,6 +23,8 @@ import { databaseText, type DatabaseTarget } from "../database-target";
 import { toCliError } from "../errors/from-thrown";
 import { cliErrorDocsUrl } from "../errors/registry";
 import { recordRunErrorCode } from "../usage-data/run-error";
+
+import { documentSchemaOf } from "./document-schema";
 
 /** An error or a warning, in the CLI's error shape. */
 export interface DocumentProblem {
@@ -94,12 +97,25 @@ export interface DocumentApproval {
   /** When the request ends unanswered, as an ISO 8601 time. */
   expiresAt: string;
   state: ApprovalState;
+  /** What it asks, in one line, where the site sent it. */
+  summary?: string;
 }
 
 /** A long operation's background run. */
 export interface DocumentJob {
   id: string;
-  state: "running" | "done" | "failed";
+  /**
+   * The run's state, as its record names it: `done`, `failed` and `cancelled` end a run, and the
+   * others (`queued`, `running`, `paused`, `waiting_for_approval`) mean it is not over.
+   */
+  state:
+    | "running"
+    | "done"
+    | "failed"
+    | "queued"
+    | "paused"
+    | "waiting_for_approval"
+    | "cancelled";
   /** How far along it is, from 0 to 1, where the run can tell. */
   progress: number | null;
 }
@@ -127,10 +143,16 @@ export interface RunOutcome<Result> {
   warnings?: readonly unknown[];
   target?: DocumentTarget;
   actor?: DocumentActor;
+  /** The environment of the site the run worked on, where the run knows it. */
+  environment?: SiteEnvironment | null;
+  /** Whether that site is held, where the run knows it. */
+  held?: boolean | null;
   plan?: DocumentPlan;
   approval?: DocumentApproval;
   job?: DocumentJob;
   page?: ListPage;
+  /** The person answered no to the run's question at the terminal, so nothing was sent to run. */
+  declined?: boolean;
 }
 
 export interface JsonDocument<Result> {
@@ -147,21 +169,35 @@ export interface JsonDocument<Result> {
   exitCode: number;
   target: DocumentTarget | null;
   actor: DocumentActor | null;
+  /**
+   * The environment of the site the run worked on: on a saved site, the one the site says it is
+   * in; on this machine, the one its database is stamped with. Null where the run can't know it: an
+   * older site that does not say, an unstamped database, or work that reaches no site.
+   */
+  environment: SiteEnvironment | null;
+  /**
+   * Whether that site is held: as the site says, or on this machine as the site would be by the
+   * rule it starts with. Null where the run can't know it.
+   */
+  held: boolean | null;
   result: Result | null;
   plan: DocumentPlan | null;
   approval: DocumentApproval | null;
   job: DocumentJob | null;
   page: ListPage | null;
+  /**
+   * Whether the person answered no to the run's question at the terminal (a run on a live site
+   * asks before a change), so nothing was sent to run: true tells a declined run from one that
+   * failed or was refused, which both end with `ok` false too. False for every run not declined,
+   * a run never asked included.
+   */
+  declined: boolean;
   errors: DocumentProblem[];
   warnings: DocumentProblem[];
 }
 
-/** The name and version of an operation's result shape. */
-export function documentSchemaOf(
-  operation: Pick<OperationDefinition, "id" | "version">
-): string {
-  return `nextly.${operation.id}/${operation.version}`;
-}
+// One home for the result shape's name, which the program also reads before any code loads.
+export { documentSchemaOf };
 
 /**
  * Anything thrown, in the CLI's error shape: read as the CLI reads it for the terminal
@@ -199,11 +235,14 @@ export function documentOf<Result>(args: {
     exitCode: outcome.exitCode,
     target: outcome.target ?? null,
     actor: outcome.actor ?? null,
+    environment: outcome.environment ?? null,
+    held: outcome.held ?? null,
     result: outcome.result,
     plan: outcome.plan ?? null,
     approval: outcome.approval ?? null,
     job: outcome.job ?? null,
     page: outcome.page ?? null,
+    declined: outcome.declined === true,
     errors,
     warnings: (outcome.warnings ?? []).map(documentProblemOf),
   };

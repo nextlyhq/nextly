@@ -189,6 +189,40 @@ describe("text styles following a change of the site's fluid range", () => {
   });
 });
 
+describe("a fluid range the site's code locks, over one stored before the lock", () => {
+  const locked = fluidClassesFollowRange(
+    { tokens: tokens(NEW), locked: ["fluidRange"] },
+    sharedStyleName
+  );
+
+  it("remakes the stored text styles across the code's range when a write replaces the stored range", () => {
+    const out = locked({
+      data: { tokens: tokens(NEW) },
+      originalData: { tokens: tokens(OLD), classes: [lead()] },
+      user: USER,
+    });
+    expect(firstSize(out)).toBe(fluidValue(SIZES, NEW));
+  });
+
+  it("remakes them when a write clears the stored range", () => {
+    const out = locked({
+      data: { tokens: tokens() },
+      originalData: { tokens: tokens(OLD), classes: [lead()] },
+      user: USER,
+    });
+    expect(firstSize(out)).toBe(fluidValue(SIZES, NEW));
+  });
+
+  it("leaves them to the site's read while a write keeps the stored range", () => {
+    const out = locked({
+      data: { tokens: tokens(OLD) },
+      originalData: { tokens: tokens(OLD), classes: [lead()] },
+      user: USER,
+    });
+    expect(firstSize(out)).toBeUndefined();
+  });
+});
+
 describe("a class save made under a range the site no longer uses", () => {
   const MADE = { small: 14, large: 28 };
   /** PLAIN made fluid on Desktop from `MADE`, across `range`. */

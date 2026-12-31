@@ -4,7 +4,8 @@
  * written; an entry write takes the shared side before it reads or writes the entity's table, so
  * it waits for such a save and then meets the definition the save recorded. MySQL holds the same
  * span with named locks and the registry row (`holdCollectionsIn`); PostgreSQL with an advisory
- * lock; SQLite, whose writes in a process all run on one connection, with a lock in the process.
+ * lock, always a transaction's, so it holds behind a transaction-mode pooler; SQLite, whose writes
+ * in a process all run on one connection, with a lock in the process.
  *
  * @module domains/dynamic-collections/services/entity-hold
  */
@@ -186,11 +187,81 @@ export async function attemptWithoutWaitingInside<T>(
 }
 
 /**
+ * The transaction a save's hold is kept in on its own connection. READ COMMITTED whatever the
+ * database's default isolation: such a transaction keeps no snapshot between its statements, so
+ * while it sits open it holds back neither vacuum nor a concurrent index build. READ ONLY: it can
+ * never write, so it never takes a transaction id, and the only things it holds are the advisory
+ * lock and what its own statements read.
+ */
+const HOLD_TRANSACTION = sql`BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY`;
+
+/** The range of a PostgreSQL `integer`, which `hashtext` answers in. */
+const INT4_MIN = -2_147_483_648;
+const INT4_MAX = 2_147_483_647;
+
+/**
+ * `entity`'s advisory lock keys (`advisoryKeysOf`) as the two whole numbers the server computes
+ * them to, asked outside any transaction, written into statements as they are.
+ *
+ * A statement sent with parameters runs through a portal that PostgreSQL keeps until the next
+ * statement or the transaction's end, and with it the snapshot it read under. Kept in a
+ * transaction left open for a whole save, that snapshot holds back vacuum and makes a concurrent
+ * index build wait for the save. So every statement of the hold's transaction is sent with none.
+ */
+async function advisoryKeyNumbersOf(
+  rows: RowsOn,
+  entity: EntityRef
+): Promise<{ both: SQL; first: SQL; second: SQL }> {
+  // As one array: the two keys are both named `hashtext`, which a row of named columns keeps once.
+  const [row] = await rows(
+    sql`SELECT ARRAY[${advisoryKeysOf(entity)}] AS ${sql.identifier("keys")}`
+  );
+  const keys = Array.isArray(row?.keys) ? row.keys.map(Number) : [];
+  const [first, second] = keys;
+  if (
+    keys.length !== 2 ||
+    first === undefined ||
+    second === undefined ||
+    !keys.every(
+      key => Number.isInteger(key) && key >= INT4_MIN && key <= INT4_MAX
+    )
+  ) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "entity-hold-keys-unread",
+        entity: entityHoldKey(entity),
+      },
+    });
+  }
+  // Integers the server answered and checked above, never caller input, so they are written as
+  // they are, each in parentheses so a negative one stays one operand.
+  const written = (key: number): SQL => sql.raw(`(${String(key)})`);
+  return {
+    both: sql`${written(first)}, ${written(second)}`,
+    first: written(first),
+    second: written(second),
+  };
+}
+
+/**
  * A deleting save's hold of `entity` on PostgreSQL on a connection held for it alone (`session`,
- * from `withSession`), for a save whose change runs on other connections (a push): exclusive until
- * `release`, which runs on the same connection, and in any case until the session's connection
+ * from `withSession`, or one opened beside the pool), for a save whose change runs on other
+ * connections (a push): exclusive until `release`, and in any case until the session's connection
  * closes. `kept` asks, on that connection, whether it still holds it: a connection that is gone
  * answers with its failure.
+ *
+ * The lock is a transaction's (`pg_try_advisory_xact_lock`), taken in a transaction opened on
+ * `session` and kept open until `release` commits it. A transaction-mode pooler (PgBouncer,
+ * Supavisor, Neon's pooled URL) hands each statement run outside a transaction to whichever server
+ * connection is free, so a session lock taken by one statement was asked about and let go by later
+ * ones on other server connections, and was left held on the first. A transaction is the unit such
+ * a pooler keeps on one server connection from its BEGIN to its end, so the lock, every `kept`
+ * and the end that lets it go all meet on the server connection that holds it; directly connected,
+ * the same transaction does the same.
+ *
+ * Each attempt that finds the entity held ends its transaction before the next, so a save waiting
+ * for entry writes keeps no server connection of a pooler while it waits. Every statement of the
+ * transaction carries its keys written in (`advisoryKeyNumbersOf`), so none keeps a snapshot.
  */
 export async function holdEntityOnPostgresSession(
   session: StatementSession,
@@ -205,20 +276,46 @@ export async function holdEntityOnPostgresSession(
       compiled.params as SqlParam[]
     );
   };
+  const keys = await advisoryKeyNumbersOf(rows, entity);
+  // A ROLLBACK that fails is passed over: the connection it failed on is closed by the caller
+  // (`takeSaveHold`), which ends the transaction with it.
+  const rollBack = () => rows(sql`ROLLBACK`).catch(() => undefined);
   await attemptUntil(
-    () => got(rows, sql`pg_try_advisory_lock(${advisoryKeysOf(entity)})`),
+    async () => {
+      await rows(HOLD_TRANSACTION);
+      let held: boolean;
+      try {
+        held = await got(rows, sql`pg_try_advisory_xact_lock(${keys.both})`);
+      } catch (error) {
+        await rollBack();
+        throw error;
+      }
+      if (!held) await rows(sql`ROLLBACK`);
+      return held;
+    },
     () => entityBeingChanged(entity, "entity-hold-timeout"),
     waitMs
   );
   return {
+    // The transaction holds no write, so its COMMIT only ends it, and the lock with it. One that
+    // fails is rolled back instead, then told.
     release: async () => {
-      await rows(sql`SELECT pg_advisory_unlock(${advisoryKeysOf(entity)})`);
+      try {
+        await rows(sql`COMMIT`);
+      } catch (error) {
+        await rollBack();
+        throw error;
+      }
     },
-    // The lock as this connection's own, by the two keys it was taken with (`advisoryKeysOf`).
+    // The lock as this connection's own, by the two keys it was taken with: inside the open
+    // transaction, `pg_backend_pid()` is the server connection holding it. A transaction the
+    // server ended (`idle_in_transaction_session_timeout`, a terminated backend) answers with its
+    // failure, and one a failed statement aborted lets its lock go at once and refuses this query:
+    // either way the save is told the hold is lost.
     kept: () =>
       got(
         rows,
-        sql`EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted AND mode = 'ExclusiveLock' AND objsubid = 2 AND classid = hashtext(${"nextly:entity"})::oid AND objid = hashtext(${entityHoldKey(entity)})::oid)`
+        sql`EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted AND mode = 'ExclusiveLock' AND objsubid = 2 AND classid = ${keys.first}::oid AND objid = ${keys.second}::oid)`
       ),
   };
 }

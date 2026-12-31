@@ -2,13 +2,11 @@ import { lazy, Suspense, type JSX } from "react";
 
 import { DynamicPluginNav } from "@admin/components/features/dashboard/DynamicPluginNav";
 import { DynamicPluginSectionItems } from "@admin/components/features/dashboard/DynamicPluginSectionItems";
-import {
-  PluginMenuGroups,
-  PluginMenuItems,
-} from "@admin/components/features/dashboard/PluginMenuItems";
+import { PluginMenuItems } from "@admin/components/features/dashboard/PluginMenuItems";
 import * as Icons from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
+import { useSettingsNav } from "@admin/hooks/useSettingsNav";
 import { contentIcon } from "@admin/lib/content-icons";
 import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { cn } from "@admin/lib/utils";
@@ -17,9 +15,11 @@ import type { ApiCollection } from "@admin/types/entities";
 import { BuildersPanelLoading } from "./BuildersPanelLoading";
 import { ContentPanel } from "./ContentPanel";
 import { isContentSection } from "./lib/content-rail";
+import { isStandaloneEntryId } from "./lib/place-standalone-plugins";
 import {
   isSettingsNavItemActive,
   visibleSettingsNav,
+  type SettingsNavAccess,
 } from "./lib/settings-nav";
 import { MediaSidebarContent } from "./MediaSidebarContent";
 import type { MainMenuCategory } from "./sidebar-types";
@@ -40,9 +40,6 @@ const BuildersPanel = lazy(() =>
 interface SubSidebarContentProps {
   selectedMain: MainMenuCategory;
   standaloneLabel: string;
-  // Search state: one for both content kinds
-  contentSearch: string;
-  onContentSearchChange: (value: string) => void;
   /** Whether the reader has collections to list. */
   hasCollectionsSection: boolean;
   /** Whether the reader has Singles to list. */
@@ -52,53 +49,35 @@ interface SubSidebarContentProps {
   // Navigation — typed with optional href to satisfy child component contracts
   isActive: (href?: string, exact?: boolean) => boolean;
   hasPermission: (permission: string) => boolean;
-  canAccessApiKeys: boolean;
-  canAccessWebhooks: boolean;
+  /** What the Settings panel's gates are asked of this reader. */
+  navAccess: SettingsNavAccess;
   // Plugin collections for standalone sections
   pluginCollectionsForSection: ApiCollection[];
   // Branding
   showBuilder: boolean;
-  /**
-   * Whether a section draws a panel this reader can open; the plugin menu
-   * items of one that does not are listed under Plugins.
-   */
-  hasPanel: (section: string) => boolean;
 }
 
 export function SubSidebarContent({
   selectedMain,
   standaloneLabel,
-  contentSearch,
-  onContentSearchChange,
   hasCollectionsSection,
   hasSinglesSection,
   pluginSearch,
   onPluginSearchChange,
   isActive,
   hasPermission,
-  canAccessApiKeys,
-  canAccessWebhooks,
+  navAccess,
   pluginCollectionsForSection,
   showBuilder,
-  hasPanel,
 }: SubSidebarContentProps): JSX.Element | null {
+  const settingsNav = useSettingsNav();
   if (selectedMain === "media") {
-    return (
-      <>
-        <MediaSidebarContent />
-        {/* The plugin menu items placed in Media, below its folders. */}
-        <div className="px-4 pb-6">
-          <PluginMenuItems isActive={isActive} section="media" asMenu />
-        </div>
-      </>
-    );
+    return <MediaSidebarContent />;
   }
 
   if (isContentSection(selectedMain)) {
     return (
       <ContentPanel
-        search={contentSearch}
-        onSearchChange={onContentSearchChange}
         hasCollections={hasCollectionsSection}
         hasSingles={hasSinglesSection}
         isActive={isActive}
@@ -114,25 +93,27 @@ export function SubSidebarContent({
           value={pluginSearch}
           onChange={onPluginSearchChange}
         />
-        <div className="space-y-1">
-          {/* Names what the panel contains: the installed-plugins overview and
-              navigation into each plugin's collections. Nothing here installs
-              a plugin, which happens through the Nextly config. */}
+        <nav aria-label="Plugins" className="space-y-1">
+          {/* Names what the panel contains: the installed-plugins overview,
+              the plugin settings pages reachable only from here, and the
+              directory. A plugin's own items and collections are listed in
+              the place it puts them, never here. Nothing here installs a
+              plugin, which happens through the Nextly config. */}
           <p className="text-xs font-bold uppercase tracking-wider text-sidebar-foreground px-3 mb-2">
             Plugins
           </p>
           <SidebarMenu>
             <DynamicPluginNav isActive={isActive} search={pluginSearch} />
             {/* Gated on the permission `PLUGIN_BROWSE` itself requires. The
-                panel stays open to a user who can only read a plugin-owned
-                collection, so without this they would be offered a destination
-                that redirects them the moment they choose it.
+                panel stays open to a role that may open only a plugin's own
+                settings page, so without this they would be offered a
+                destination that redirects them the moment they choose it.
 
                 Below the installed plugins, not above: this panel is for
                 getting to what the project already has, and the directory is
-                the occasional trip. Not filtered by `pluginSearch` either —
-                that box searches installed plugins, and an entry that ignores
-                it while sitting among entries that obey it reads as a bug. */}
+                the occasional trip. Not filtered by `pluginSearch`, as the
+                overview is not: that box finds a plugin's settings link by the
+                plugin's name. */}
             {CHANGE_SETTINGS.some(hasPermission) && (
               <SidebarMenuItem>
                 <SidebarMenuButton
@@ -147,21 +128,12 @@ export function SubSidebarContent({
               </SidebarMenuItem>
             )}
           </SidebarMenu>
-        </div>
-        {/* Each plugin's own pages (`contributes.admin.menu`), under its
-            name, apart from managing plugins above: a plugin with pages of
-            its own, such as a library, is reached here. */}
-        <PluginMenuGroups
-          isActive={isActive}
-          section="plugins"
-          search={pluginSearch}
-          hasPanel={hasPanel}
-        />
+        </nav>
       </div>
     );
   }
 
-  if (selectedMain.startsWith("standalone-")) {
+  if (isStandaloneEntryId(selectedMain)) {
     return (
       <div className="space-y-6 px-4 py-6">
         {/* Named by the plugin, as the Content panel's nav is, but with no
@@ -216,55 +188,68 @@ export function SubSidebarContent({
   }
 
   if (selectedMain === "settings") {
-    const groups = visibleSettingsNav({
-      hasPermission,
-      canAccessApiKeys,
-      canAccessWebhooks,
-    });
+    // With the pages plugins host in Settings placed in their groups, each
+    // gated as its route is.
+    const groups = visibleSettingsNav(navAccess, settingsNav);
 
     return (
-      <div className="space-y-8 px-4 py-6">
-        {groups.map(group => (
-          <div key={group.id} className="space-y-1">
-            {group.items.length > 0 && (
-              <p className="text-xs font-bold uppercase tracking-wider text-sidebar-foreground px-3 mb-2">
-                {group.label}
-              </p>
-            )}
-            <SidebarMenu>
-              {group.items.map(item => {
-                const ItemIcon = item.icon;
-                const active = isSettingsNavItemActive(item, isActive);
+      <nav aria-label="Settings" className="space-y-8 px-4 py-6">
+        {groups.map(group =>
+          group.absent !== undefined ? (
+            <p key={group.id} className="px-3 text-xs text-muted-foreground">
+              {group.absent}
+            </p>
+          ) : (
+            <div key={group.id} className="space-y-1">
+              {group.items.length > 0 && (
+                <p className="text-xs font-bold uppercase tracking-wider text-sidebar-foreground px-3 mb-2">
+                  {group.label}
+                </p>
+              )}
+              <SidebarMenu>
+                {group.items.map(item => {
+                  const ItemIcon = item.icon;
+                  const active = isSettingsNavItemActive(item, isActive);
 
-                return (
-                  <SidebarMenuItem key={item.id}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={active}
-                      className="justify-start px-3"
-                    >
-                      <Link href={item.href}>
-                        <ItemIcon className="h-4 w-4" />
-                        <span>{item.label}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
-            {group.pluginPlacement && (
-              <DynamicPluginSectionItems
-                placement={group.pluginPlacement}
-                isActive={isActive}
-              />
-            )}
-          </div>
-        ))}
+                  return (
+                    <SidebarMenuItem key={item.id}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={active}
+                        className="justify-start px-3"
+                      >
+                        <Link href={item.href}>
+                          <ItemIcon className="h-4 w-4" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+              {group.pluginPlacement && (
+                <>
+                  <DynamicPluginSectionItems
+                    placement={group.pluginPlacement}
+                    isActive={isActive}
+                  />
+                  {/* The plugin menu items placed in this group (Users), drawn
+                    as Settings' own list draws its items, and only here. */}
+                  <PluginMenuItems
+                    isActive={isActive}
+                    section={group.pluginPlacement}
+                    asMenu
+                  />
+                </>
+              )}
+            </div>
+          )
+        )}
         <DynamicPluginSectionItems placement="settings" isActive={isActive} />
-        {/* Plugin menu items placed in Settings (or in Users, which shows
-            here), in a list of their own. */}
+        {/* Plugin menu items placed in Settings, in a list of their own;
+            those placed in Users are drawn inside its group above. */}
         <PluginMenuItems isActive={isActive} section="settings" asMenu />
-      </div>
+      </nav>
     );
   }
 

@@ -127,6 +127,11 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   "panels/add/inserter-palette.ts": ["Layout"],
   // The Style tab's Layout section.
   "inspector/inspector-sections.ts": ["Layout"],
+  // How a page's blocks are arranged and spaced, as a role that can't
+  // change it is told: the role editor's "Change layout and spacing".
+  "glossary/words.ts": [
+    "Your role can change words and images. Ask your designer to change the layout.",
+  ],
   // The spacing steps and corners a new site's Design starts with, which a
   // site may add or drop: values, never a design copied once.
   "glossary/editor-words.ts": [
@@ -134,6 +139,8 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "Remove the starter spacing steps and corners",
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
     "Starter values",
+    // How the page's own blocks are arranged, never a header & footer set.
+    "Page content and layout",
   ],
   // A header or footer the site's own code draws around the canvas.
   "canvas/site-chrome-cues.tsx": [

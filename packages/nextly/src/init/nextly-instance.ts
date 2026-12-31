@@ -17,6 +17,7 @@ import type { ServiceMap } from "../di/register";
 import type { AINamespace } from "../direct-api/namespaces/ai";
 import type { ContentEventsNamespace } from "../direct-api/namespaces/content-events";
 import type { EmailDeliveriesNamespace } from "../direct-api/namespaces/email";
+import type { FieldsNamespace } from "../direct-api/namespaces/fields";
 import type { FilesNamespace } from "../direct-api/namespaces/files";
 import type { FieldGroupsNamespace } from "../direct-api/namespaces/index";
 import type { JobsNamespace } from "../direct-api/namespaces/jobs";
@@ -27,6 +28,7 @@ import type {
 } from "../direct-api/namespaces/rbac";
 import type { ReleasesNamespace } from "../direct-api/namespaces/releases";
 import type { TranslationsNamespace } from "../direct-api/namespaces/translations";
+import type { TrashNamespace } from "../direct-api/namespaces/trash";
 import type { WebhooksNamespace } from "../direct-api/namespaces/webhooks";
 import type { WorkflowsNamespace } from "../direct-api/namespaces/workflows";
 import type {
@@ -55,6 +57,8 @@ import type {
   CreateUserArgs,
   CreateUserFieldArgs,
   CreateFromSourceArgs,
+  CollectionReadRow,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   DeleteArgs,
@@ -186,9 +190,12 @@ export interface Nextly {
    * });
    * ```
    */
-  find: <TSlug extends CollectionSlug>(
-    args: FindArgs<TSlug>
-  ) => Promise<ListResult<RowFromCollectionSlug<TSlug>>>;
+  find: <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+  >(
+    args: FindArgs<TSlug> & { status?: TStatus }
+  ) => Promise<ListResult<CollectionReadRow<TSlug, TStatus>>>;
 
   /**
    * Find a single document by ID.
@@ -201,9 +208,13 @@ export interface Nextly {
    * });
    * ```
    */
-  findByID: <TSlug extends CollectionSlug>(
-    args: FindByIDArgs<TSlug>
-  ) => Promise<RowFromCollectionSlug<TSlug> | null>;
+  findByID: <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+    TDraft extends boolean | undefined = undefined,
+  >(
+    args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+  ) => Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null>;
 
   /**
    * Create a new document.
@@ -1159,6 +1170,26 @@ export interface Nextly {
    * ```
    */
   contentEvents: ContentEventsNamespace;
+
+  /**
+   * @experimental Deleted entries: a page of those the caller may see, a
+   * restore that answers a unique value taken since rather than failing, and
+   * removing entries for good.
+   *
+   * @example
+   * ```typescript
+   * const { items } = await nextly.trash.list({ collection: "posts" });
+   * const result = await nextly.trash.restore({ id: items[0].itemId });
+   * ```
+   */
+  trash: TrashNamespace;
+
+  /**
+   * @experimental What a collection or a Single is made of, as the caller the
+   * call names may know it, and as the anonymous visitor where it names none.
+   * `overrideAccess` changes nothing here.
+   */
+  fields: FieldsNamespace;
 
   /**
    * @experimental A collection's private files: the checked download, for

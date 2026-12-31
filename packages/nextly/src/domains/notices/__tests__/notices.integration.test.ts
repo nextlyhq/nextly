@@ -40,6 +40,8 @@ afterEach(async () => {
 let existing = new Set<string>();
 /** People who may see the narrowed kind. */
 let mayReadReleases = new Set<string>();
+/** Whom the narrowed kind's own check was asked about, in order. */
+let askedOfStopped: string[] = [];
 
 const stopped = defineNoticeKind({
   key: "test.stopped",
@@ -53,7 +55,10 @@ const stopped = defineNoticeKind({
   }),
   link: async ids =>
     new Map(ids.filter(id => existing.has(id)).map(id => [id, `/r/${id}`])),
-  visible: async userId => mayReadReleases.has(userId),
+  visible: async userId => {
+    askedOfStopped.push(userId);
+    return mayReadReleases.has(userId);
+  },
 });
 
 const plain = defineNoticeKind({
@@ -68,6 +73,7 @@ const plain = defineNoticeKind({
 beforeEach(() => {
   existing = new Set(["r1", "r2"]);
   mayReadReleases = new Set(["alice", "bob"]);
+  askedOfStopped = [];
   registerNoticeKind(stopped);
   registerNoticeKind(plain);
 });
@@ -514,6 +520,85 @@ describe.each(getConfiguredTestDialects())("notices (%s)", dialect => {
     expect(page.rows.map(n => n.kind)).toEqual(["test.plain"]);
     expect(page.total).toBe(1);
     expect(await notices.count({ userId: "alice" })).toBe(1);
+  });
+
+  it("asks a kind's own check, on a read, only of someone holding one of its notices", async () => {
+    const notices = await boot(dialect);
+    await notices.record({
+      kind: stopped,
+      userId: "alice",
+      subjectId: "r1",
+      occurrence: "1",
+      data: { title: "Spring" },
+    });
+    await notices.record({
+      kind: plain,
+      userId: "bob",
+      subjectId: "t1",
+      occurrence: "1",
+      data: { n: 1 },
+    });
+    askedOfStopped = [];
+
+    // Bob may see the kind but holds none of it: his counts, list and marks
+    // are the same either way, so its check is not asked for them.
+    expect((await notices.counts("bob")).total).toBe(1);
+    expect((await notices.find({ userId: "bob" })).total).toBe(1);
+    expect(await notices.markRead({ userId: "bob", all: true })).toBe(1);
+    expect(askedOfStopped).toEqual([]);
+
+    // Alice holds one, so a read asks it.
+    expect((await notices.counts("alice")).total).toBe(1);
+    expect(askedOfStopped).toEqual(["alice"]);
+  });
+
+  it("still hides a notice someone holds of a kind its own check now refuses them", async () => {
+    const notices = await boot(dialect);
+    await notices.record({
+      kind: stopped,
+      userId: "alice",
+      subjectId: "r1",
+      occurrence: "1",
+      data: { title: "Spring" },
+    });
+    await notices.record({
+      kind: plain,
+      userId: "alice",
+      subjectId: "t1",
+      occurrence: "1",
+      data: { n: 1 },
+    });
+    // Refused after the item was recorded: holding it is no reason to show it.
+    mayReadReleases.delete("alice");
+    askedOfStopped = [];
+
+    const counts = await notices.counts("alice");
+    expect(counts.total).toBe(1);
+    expect(counts.forYou).toBe(1);
+    const page = await notices.find({ userId: "alice" });
+    expect(page.rows.map(n => n.kind)).toEqual(["test.plain"]);
+    expect(page.total).toBe(1);
+    // Mark all read reaches only what she may see: the refused item stays unread.
+    expect(await notices.markRead({ userId: "alice", all: true })).toBe(1);
+    mayReadReleases.add("alice");
+    expect(await notices.count({ userId: "alice", unread: true })).toBe(1);
+    // The check was asked for each of those reads, as she holds the kind.
+    expect(
+      askedOfStopped.filter(who => who === "alice").length
+    ).toBeGreaterThan(0);
+  });
+
+  it("offers a kind in the filter and settings before any item of it exists, as its check answers", async () => {
+    const notices = await boot(dialect);
+
+    // The filter and the settings come before the first item: they still ask.
+    const offered = await notices.kinds("bob");
+    expect(offered.map(kind => kind.key)).toContain("test.stopped");
+    expect(askedOfStopped).toContain("bob");
+
+    const refused = await notices.kinds("carol");
+    expect(refused.map(kind => kind.key)).not.toContain("test.stopped");
+    expect(refused.map(kind => kind.key)).toContain("test.plain");
   });
 
   it("lists newest first, a page at a time, with the true total", async () => {

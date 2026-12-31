@@ -420,6 +420,7 @@ function entryFor(token: SiteToken, typed: TypedValue | undefined): DtcgNode {
     ...(token.id === undefined ? {} : { id: token.id }),
     ...(token.label === undefined ? {} : { label: token.label }),
     ...(token.group === undefined ? {} : { group: token.group }),
+    ...(token.purpose === undefined ? {} : { purpose: token.purpose }),
     ...(token.fluid === undefined
       ? {}
       : { fluid: { small: token.fluid.small, large: token.fluid.large } }),

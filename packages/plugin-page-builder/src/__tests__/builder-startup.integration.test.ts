@@ -108,6 +108,11 @@ describe.each(getConfiguredTestDialects())(
         status: 200,
         body: (await get(cookie, "/capability")).body,
       });
+      // With whether they may give words a color that is not the site's: said
+      // to everyone who writes, whatever they may manage.
+      expect(reads["/capability"]?.body).toMatchObject({
+        mayUseCustomWordColours: false,
+      });
     });
 
     it("answers a route gated by a declared permission with nothing, as not one of its reads", async () => {

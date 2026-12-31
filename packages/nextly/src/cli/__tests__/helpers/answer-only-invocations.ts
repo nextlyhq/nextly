@@ -5,6 +5,8 @@
  */
 import type { Command } from "commander";
 
+import { builtOperationOf } from "../../render/build";
+
 /** A command the program does not define, which it refuses before any action. */
 export const UNKNOWN_COMMAND = "no-such-command";
 
@@ -17,6 +19,23 @@ export function commandPaths(
     const path = [...prefix, child.name()];
     return [path, ...commandPaths(child, path)];
   });
+}
+
+/**
+ * Whether `command` comes from the operation list: a command built for an operation, or a group
+ * the list made that leads only to such commands. Its kind, flags and exit codes come from the
+ * operation's declaration, which the list's own tests hold.
+ */
+function fromTheList(command: Command): boolean {
+  if (builtOperationOf(command) !== undefined) return true;
+  return command.commands.length > 0 && command.commands.every(fromTheList);
+}
+
+/** Every command under `program` still registered by hand, as `commandPaths` lists them. */
+export function handRegisteredPaths(program: Command): string[][] {
+  return commandPaths(program).filter(
+    path => !fromTheList(commandAt(program, path))
+  );
 }
 
 /** The command `path` names under `program`, as `commandPaths` lists it. */
@@ -33,8 +52,19 @@ export function commandAt(program: Command, path: readonly string[]): Command {
 }
 
 /**
- * `--version`, `--help`, an unknown command (alone and asked for its help)
- * and every command's `--help`, each as the arguments after `nextly`.
+ * The completion requests a shell's script sends on a Tab press (`cli/render/completion-hook.ts`):
+ * a new word after `nextly` alone, and a word started after a global flag's value. Answered from
+ * the program alone, as help is.
+ */
+const COMPLETION_REQUESTS: readonly (readonly string[])[] = [
+  ["__complete", "bash", "--current=", "--"],
+  ["__complete", "zsh", "--current=sit", "--", "--cwd", "."],
+];
+
+/**
+ * `--version`, `--help`, an unknown command (alone and asked for its help),
+ * every command's `--help`, and the completion requests, each as the
+ * arguments after `nextly`.
  */
 export function answerOnlyInvocations(program: Command): string[][] {
   return [
@@ -43,6 +73,7 @@ export function answerOnlyInvocations(program: Command): string[][] {
     [UNKNOWN_COMMAND],
     [UNKNOWN_COMMAND, "--help"],
     ...commandPaths(program).map(path => [...path, "--help"]),
+    ...COMPLETION_REQUESTS.map(request => [...request]),
   ];
 }
 

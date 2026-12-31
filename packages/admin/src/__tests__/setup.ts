@@ -102,6 +102,17 @@ window.matchMedia = (query: string): MediaQueryList =>
   }) as MediaQueryList;
 
 // Cleanup after each test
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Sonner keeps its toasts in a store of its own module, which outlives the
+  // Toaster a test mounts, and a Toaster that mounts is handed every toast
+  // still active in it (sonner 2.0.8). So a toast one test leaves on screen
+  // would show again in the next test's Toaster: a second copy of a message,
+  // or a toast that test never raised answering for one it should have.
+  // Dismissing them all starts each test with none, as a page load does.
+  // Imported here, not at the top of this file: a module a setup file imports
+  // is cached before the test file runs, so a test's `vi.mock("sonner")`
+  // would no longer replace it. A mock without `dismiss` has no store.
+  const { toast } = await import("sonner");
+  if (typeof toast.dismiss === "function") toast.dismiss();
 });

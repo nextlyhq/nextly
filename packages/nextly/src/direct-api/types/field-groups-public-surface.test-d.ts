@@ -3,14 +3,12 @@
 // reaching into an internal path. Importing them from "../types/index" instead
 // would still compile while the root export was missing, asserting nothing.
 import type {
-  CreateFieldGroupArgs,
-  DeleteFieldGroupArgs,
   FieldGroupDefinition,
   FindFieldGroupBySlugArgs,
   FindFieldGroupsArgs,
-  UpdateFieldGroupArgs,
 } from "../../index";
 import type { Nextly as InitNextly } from "../../init/nextly-instance";
+import type { Nextly, nextly } from "../nextly";
 
 // Compile-time contract for the public field-group surface. These assertions
 // live in a `.test-d.ts` rather than a `.test.ts` because tsconfig excludes the
@@ -27,9 +25,6 @@ declare function assertType<T extends true>(proof: T): void;
 // vacuously, so each is pinned to a known member instead.
 assertType<Exact<FieldGroupDefinition["slug"], string>>(true);
 assertType<Exact<FindFieldGroupBySlugArgs["slug"], string>>(true);
-assertType<Exact<CreateFieldGroupArgs["slug"], string>>(true);
-assertType<Exact<UpdateFieldGroupArgs["slug"], string>>(true);
-assertType<Exact<DeleteFieldGroupArgs["slug"], string>>(true);
 assertType<Exact<FindFieldGroupsArgs["search"], string | undefined>>(true);
 
 // The instance returned by the async `getNextly()` must expose the namespace
@@ -43,6 +38,11 @@ assertType<
     FieldGroupDefinition | null
   >
 >(true);
-assertType<
-  Exact<Parameters<InitFieldGroups["create"]>[0], CreateFieldGroupArgs>
->(true);
+
+// Reads only, on every instance a caller can hold. A field group's definition
+// is schema, changed in `nextly.config.ts` or the Schema Builder; a method that
+// wrote one would be a way to change schema without the Builder's checks.
+type ReadsOnly = "find" | "findBySlug";
+assertType<Exact<keyof InitFieldGroups, ReadsOnly>>(true);
+assertType<Exact<keyof Nextly["fieldGroups"], ReadsOnly>>(true);
+assertType<Exact<keyof (typeof nextly)["fieldGroups"], ReadsOnly>>(true);

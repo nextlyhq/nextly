@@ -38,7 +38,7 @@ import { runMigrateCreate } from "../migrate-create";
 
 const loaded = vi.hoisted(() => ({ config: undefined as unknown }));
 // `cli/program` imports every command; the commands driven here are handed their context.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({ logger: createQuietLogger() }),
 }));
 // The commands load the project's configuration through this loader; here it is the one the
@@ -271,8 +271,10 @@ describe.each(getConfiguredTestDialects())(
         const checked = await check();
         const created = await create();
 
+        // A finding of the check (exit 2); a refusal of the command that writes (exit 1).
+        expect(checked.code, checked.said).toBe(2);
+        expect(created.code, created.said).toBe(1);
         for (const ran of [checked, created]) {
-          expect(ran.code, ran.said).toBe(1);
           expect(ran.said).toContain("BUILDER_DEFINITION_MISSING");
           expect(ran.said).toContain(`${kind.word} '${kind.slug}'`);
           expect(ran.said).toContain(DEFINITION);

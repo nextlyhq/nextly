@@ -39,6 +39,7 @@ import type { PoolConfig, PoolStats } from "@nextlyhq/adapter-drizzle/types";
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
 import { deploySearchDefault } from "../domains/environments/deploy";
 import { NextlyError } from "../errors/nextly-error";
+import { getNextlyLogger } from "../observability/logger";
 import {
   answerProxyRequest,
   combineProxyAnswers,
@@ -91,6 +92,13 @@ export interface NextlyProxyDeps {
    * its pool holds.
    */
   start: (config: SanitizedNextlyConfig) => Promise<unknown>;
+  /**
+   * The variables, by name, that keep the deploy's environment from starting
+   * Nextly, as the start's own check of it finds them: none where it can
+   * start. Where some do, such as on a preview built without a database, no
+   * start is made and the Proxy stands aside. Nothing keeps it where absent.
+   */
+  environmentProblems?: () => Promise<readonly string[]>;
   /**
    * Whether the Proxy runs in a serverless function of its own (Vercel's),
    * where it closes its connections before the function is suspended. Not
@@ -174,6 +182,12 @@ const defaultDeps: NextlyProxyDeps = {
       config,
       ...(isVercelFunction() ? { databasePool: PROXY_DATABASE_POOL } : {}),
     });
+  },
+  environmentProblems: async () => {
+    // Loaded when first asked, as the start is: the check the start makes
+    // of the environment, read without starting anything.
+    const { environmentProblems } = await import("../shared/lib/env");
+    return environmentProblems();
   },
   serverless: () => isVercelFunction(),
 };
@@ -294,6 +308,27 @@ function stillStarting(): Response {
     status: unavailable.statusCode,
     headers: { "cache-control": "no-store", "retry-after": "30" },
   });
+}
+
+/**
+ * Whether the deploy's environment can start Nextly, by the start's own
+ * check of it. Where it can't, the reason is logged by variable name, never
+ * by value. A check that itself fails leaves the start to decide, as before.
+ */
+async function environmentCanStart(deps: NextlyProxyDeps): Promise<boolean> {
+  let problems: readonly string[];
+  try {
+    problems = (await deps.environmentProblems?.()) ?? [];
+  } catch {
+    return true;
+  }
+  if (problems.length === 0) return true;
+  getNextlyLogger().warn({
+    kind: "proxy-environment-cannot-start",
+    message: `Nextly cannot start with this deployment's environment (${problems.join(", ")}), so its Proxy lets every request through to the site's own pages.`,
+    variables: [...problems],
+  });
+  return false;
 }
 
 /**
@@ -564,8 +599,10 @@ export type NextlyProxy = (
  * plugin's proxy handlers about each request and answers, adds headers, or
  * lets the request through untouched (`undefined`). A start that fails, or
  * no handler at all, lets every request through, so the Proxy never takes
- * the site down. Off production every answer also carries
- * `X-Robots-Tag: noindex`, so there no request goes through untouched.
+ * the site down; so does an environment the start would refuse, without a
+ * start and without any handler's early answer. Off production every
+ * answer also carries `X-Robots-Tag: noindex`, so there no request goes
+ * through untouched.
  * Next.js's `event` is optional: where it has `waitUntil`, a start the
  * request does not wait for is kept running after the answer, and in a
  * serverless function the pool's connections are closed before the function
@@ -582,6 +619,15 @@ export function createNextlyProxy(
   let offProduction: boolean | undefined;
   const keptOutOfSearch = (): boolean =>
     (offProduction ??= deploySearchDefault() !== "normal");
+  // Whether the deploy's environment can start Nextly at all, checked once,
+  // at the first request that finds the handlers not ready, and kept for the
+  // same reason. Known at once where nothing is given to check it with, so
+  // such a Proxy waits on nothing more than before.
+  let startable: boolean | undefined =
+    deps.environmentProblems === undefined ? true : undefined;
+  let checking: Promise<boolean> | undefined;
+  const environmentStarts = (): Promise<boolean> =>
+    (checking ??= environmentCanStart(deps).then(can => (startable = can)));
 
   async function decide(
     request: Request,
@@ -597,6 +643,12 @@ export function createNextlyProxy(
     event?: NextlyProxyEvent
   ): Promise<ProxyDecision> {
     if (!proxyHandlersReady()) {
+      // An environment the start refuses, such as a preview built without a
+      // database, never starts Nextly, so no start is made and no handler is
+      // asked, an early answer included: one given in the expectation of a
+      // start, such as a rewrite to a route behind Nextly, would meet a
+      // Nextly that cannot answer, where the site's own page can.
+      if (!(startable ?? (await environmentStarts()))) return undefined;
       const early = await beforeStart(config, request, event, deps, release);
       if (early !== "started") return early;
     }

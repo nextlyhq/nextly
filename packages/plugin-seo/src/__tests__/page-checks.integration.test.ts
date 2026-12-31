@@ -23,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { seoPlugin } from "../plugin";
 import { PROBLEMS_SLUG } from "../problems/store";
-import { PAGE_BUILDER_TAB } from "../template/contributions";
+import { SEO_TAB_ID } from "../problems/contract";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -145,7 +145,7 @@ describe.each(getConfiguredTestDialects())(
       expect(findings).toContainEqual(
         expect.objectContaining({
           part: "noDescription",
-          fix: { settingsTab: PAGE_BUILDER_TAB.id },
+          fix: { settingsTab: SEO_TAB_ID },
         })
       );
       // Found only by the list, comparing the page with the other.

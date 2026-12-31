@@ -174,13 +174,19 @@ export async function assertLiveCounts(args: {
 }
 
 /**
- * Refuses deleting `rows` rows past the threshold that needs explicit
- * confirmation. Shared with the Schema Builder save writer, which keeps the
- * same threshold.
+ * The delete threshold, where deleting `rows` rows reaches it; undefined under
+ * it. Shared with the Schema Builder's answers, which keep the same threshold
+ * and refuse in their own words (`refuseDeleteAtThreshold`).
  */
-export function assertDeleteWithinThreshold(rows: number): void {
+export function deleteThresholdReached(rows: number): number | undefined {
   const threshold = readDeleteThreshold();
-  if (rows < threshold) return;
+  return rows < threshold ? undefined : threshold;
+}
+
+/** Refuses deleting `rows` rows at the threshold that needs explicit confirmation. */
+function assertDeleteWithinThreshold(rows: number): void {
+  const threshold = deleteThresholdReached(rows);
+  if (threshold === undefined) return;
   throw new Error(
     `DELETE_THRESHOLD_EXCEEDED: ${rows} rows >= ${threshold}; explicit confirmation required`
   );

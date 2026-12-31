@@ -4,9 +4,12 @@
  * What a unit test cannot see:
  *
  * - **The view.** Someone who never chose opens Media in the grid. A choice
- *   is kept on the device: leaving Media and coming back, or reloading, opens
- *   the chosen view, and the other view (its tiles or rows, or its loading
- *   outline) is never put on the page first, which a person sees as a flash.
+ *   is kept for the person on the server: leaving Media and coming back,
+ *   reloading, or opening Media in another browser opens the chosen view, and
+ *   the other view (its tiles or rows) is never put on the page first, which a
+ *   person sees as a flash. A browser that kept no view draws neither view's
+ *   loading outline either. Media draws the person's view in its first render
+ *   after the session is confirmed: the frames in which it waits are counted.
  * - **A cached revisit.** Back on Media from the dashboard, every picture the
  *   browser already holds is at full opacity in every frame its tile is on
  *   the page: no fade, no blank tile.
@@ -19,20 +22,30 @@
  *
  * @module tests/media-view-and-pictures.spec
  */
+import { readFileSync } from "node:fs";
+
 import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { dropFiles, pngBuffer } from "./support/media-files";
+import type { StorageState } from "./support/accounts";
 import { test } from "./support/test";
 
 /**
- * What the grid puts on the page: its tiles, its loading outline, or the
- * screen's outline drawn while Media's code loads.
+ * What the grid itself puts on the page: its tiles, or its own loading state.
+ * Anything inside a loading outline (`data-media-outline`) is the outline's.
  */
 const GRID_DRAWN =
-  'div[role="button"][data-row-id], [aria-label="Loading media"], [data-media-outline="grid"]';
-/** What the list puts on the page: its table rows, or its loading outline. */
+  'div[role="button"][data-row-id], [aria-label="Loading media"]';
+/**
+ * What the list itself puts on the page: its table rows, or its loading rows.
+ */
 const LIST_DRAWN = 'tr[data-row-id], [aria-label="Loading media files"]';
+/** The loading outline in a view's shape, before Media knows the view. */
+const GRID_OUTLINE = '[data-media-outline="grid"]';
+const LIST_OUTLINE = '[data-media-outline="list"]';
+/** Media's own wait for the person's view. */
+const VIEW_PENDING = "[data-media-view-pending]";
 /** A grid tile's picture. */
 const TILE_PICTURE = 'div[role="button"][data-row-id] img';
 
@@ -61,42 +74,127 @@ async function upload(page: Page, names: string[]): Promise<void> {
 }
 
 /**
+ * What the watcher saw: each view, each view's outline, and the frames Media
+ * waited in.
+ */
+interface ViewsDrawn {
+  grid: boolean;
+  list: boolean;
+  gridOutline: boolean;
+  listOutline: boolean;
+  /** Animation frames painted while Media itself waited for the view. */
+  pendingFrames: number;
+  /** Animation frames painted with each view's loading outline on the page. */
+  gridOutlineFrames: number;
+  listOutlineFrames: number;
+}
+
+/**
  * Records, from before the page's first script, whether the grid or the list
- * was ever put on the page, by watching every element added.
+ * was ever put on the page by Media itself, apart from the loading outline in
+ * either's shape, by watching every element added; and counts the animation
+ * frames in which Media's own wait for the person's view was on the page.
  */
 async function watchViewsDrawn(page: Page): Promise<void> {
   await page.addInitScript(
-    ([grid, list]) => {
-      const seen = { grid: false, list: false };
+    ([grid, list, gridOutline, listOutline, pending]) => {
+      const seen = {
+        grid: false,
+        list: false,
+        gridOutline: false,
+        listOutline: false,
+        pendingFrames: 0,
+        gridOutlineFrames: 0,
+        listOutlineFrames: 0,
+      };
       (window as unknown as { __viewsDrawn: typeof seen }).__viewsDrawn = seen;
+      /**
+       * Whether `node` is, or holds, an element of `selector` outside any
+       * outline.
+       */
+      const drawsView = (node: Element, selector: string) =>
+        [
+          ...(node.matches(selector) ? [node] : []),
+          ...node.querySelectorAll(selector),
+        ].some(each => each.closest("[data-media-outline]") === null);
+      const holds = (node: Element, selector: string) =>
+        node.matches(selector) || node.querySelector(selector) !== null;
       const look = (node: Node) => {
         if (!(node instanceof Element)) return;
-        if (node.matches(grid) || node.querySelector(grid)) seen.grid = true;
-        if (node.matches(list) || node.querySelector(list)) seen.list = true;
+        if (drawsView(node, grid)) seen.grid = true;
+        if (drawsView(node, list)) seen.list = true;
+        if (holds(node, gridOutline)) seen.gridOutline = true;
+        if (holds(node, listOutline)) seen.listOutline = true;
       };
       new MutationObserver(records => {
         for (const record of records) record.addedNodes.forEach(look);
       }).observe(document, { childList: true, subtree: true });
+      const frame = () => {
+        if (document.querySelector(pending) !== null) seen.pendingFrames += 1;
+        if (document.querySelector(gridOutline) !== null) {
+          seen.gridOutlineFrames += 1;
+        }
+        if (document.querySelector(listOutline) !== null) {
+          seen.listOutlineFrames += 1;
+        }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
     },
-    [GRID_DRAWN, LIST_DRAWN] as const
+    [GRID_DRAWN, LIST_DRAWN, GRID_OUTLINE, LIST_OUTLINE, VIEW_PENDING] as const
   );
 }
 
 const viewsDrawn = (page: Page) =>
   page.evaluate(
-    () =>
-      (window as unknown as { __viewsDrawn: { grid: boolean; list: boolean } })
-        .__viewsDrawn
+    () => (window as unknown as { __viewsDrawn: ViewsDrawn }).__viewsDrawn
   );
 
 const forgetViewsDrawn = (page: Page) =>
   page.evaluate(() => {
-    const seen = (
-      window as unknown as { __viewsDrawn: { grid: boolean; list: boolean } }
-    ).__viewsDrawn;
+    const seen = (window as unknown as { __viewsDrawn: ViewsDrawn })
+      .__viewsDrawn;
     seen.grid = false;
     seen.list = false;
+    seen.gridOutline = false;
+    seen.listOutline = false;
+    seen.pendingFrames = 0;
+    seen.gridOutlineFrames = 0;
+    seen.listOutlineFrames = 0;
   });
+
+/**
+ * Choose a view with the toolbar's button and wait for the server to keep it:
+ * the view is drawn at once and saved behind, so a reload or another browser
+ * straight after the click could otherwise find the earlier view.
+ */
+async function chooseView(page: Page, view: "grid" | "list"): Promise<void> {
+  const saved = page.waitForResponse(
+    response =>
+      response.url().endsWith("/me/preferences") &&
+      response.request().method() === "PATCH"
+  );
+  await page
+    .getByRole("button", {
+      name: view === "list" ? "List view" : "Grid view",
+      exact: true,
+    })
+    .click();
+  expect((await saved).ok(), "the view kept on the server").toBe(true);
+}
+
+/** Keep `view` as the person's Media view on the server, as a click would. */
+async function keepViewOnServer(
+  page: Page,
+  view: "grid" | "list"
+): Promise<void> {
+  const origin = new URL(page.url()).origin;
+  const answer = await page.request.patch("/admin/api/me/preferences", {
+    data: { mediaView: view },
+    headers: { origin },
+  });
+  expect(answer.ok(), await answer.text()).toBe(true);
+}
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -117,7 +215,18 @@ test("a new sign-in opens Media in the grid", async ({ page }) => {
   ).toHaveAttribute("aria-pressed", "true");
   await upload(page, [`${unique("first-grid")}.png`]);
   await expect(page.locator(GRID_DRAWN).first()).toBeVisible();
-  expect((await viewsDrawn(page)).list).toBe(false);
+  const seen = await viewsDrawn(page);
+  expect(seen.list).toBe(false);
+  // This browser kept no view, so the outline drew neither view's shape.
+  expect(seen.gridOutline).toBe(false);
+  expect(seen.listOutline).toBe(false);
+  // The view came with the startup request, so Media never waited for it.
+  test.info().annotations.push({
+    type: "pending frames",
+    description: String(seen.pendingFrames),
+  });
+  console.log(`first sign-in: frames Media waited: ${seen.pendingFrames}`);
+  expect(seen.pendingFrames).toBe(0);
 });
 
 test("the chosen view opens on coming back and on reload, never the other view first", async ({
@@ -131,9 +240,8 @@ test("the chosen view opens on coming back and on reload, never the other view f
     ["list", "grid"],
     ["grid", "list"],
   ] as const) {
-    const label = choice === "list" ? "List view" : "Grid view";
     const drawn = choice === "list" ? LIST_DRAWN : GRID_DRAWN;
-    await page.getByRole("button", { name: label, exact: true }).click();
+    await chooseView(page, choice);
     await expect(page.locator(drawn).first()).toBeVisible();
 
     // Away and back, within the admin.
@@ -150,10 +258,107 @@ test("the chosen view opens on coming back and on reload, never the other view f
     // A reload: the watcher starts afresh with the new page.
     await page.reload();
     await expect(page.locator(drawn).first()).toBeVisible({ timeout: 30_000 });
-    expect((await viewsDrawn(page))[other], `${other} drawn on reload`).toBe(
-      false
-    );
+    const afterReload = await viewsDrawn(page);
+    expect(afterReload[other], `${other} drawn on reload`).toBe(false);
+    expect(
+      afterReload[`${other}Outline`],
+      `${other}'s outline drawn on reload`
+    ).toBe(false);
+    expect(afterReload.pendingFrames, "frames Media waited on reload").toBe(0);
   }
+});
+
+test("another browser of the same person, with nothing kept, opens Media in their list, never the grid first", async ({
+  page,
+  browser,
+  storageState,
+}) => {
+  await gotoAdmin(page, "/media", "light");
+  await upload(page, [`${unique("other-browser")}.png`]);
+  await chooseView(page, "list");
+  await expect(page.locator(LIST_DRAWN).first()).toBeVisible();
+
+  // The same person's session, with nothing on the device.
+  const cookies =
+    typeof storageState === "string"
+      ? (JSON.parse(readFileSync(storageState, "utf8")) as StorageState).cookies
+      : (storageState?.cookies ?? []);
+  const other = await browser.newContext({
+    storageState: { cookies, origins: [] },
+  });
+  try {
+    const second = await other.newPage();
+    await second.setViewportSize({ width: 1440, height: 900 });
+    await watchViewsDrawn(second);
+    await gotoAdmin(second, "/media", "light");
+
+    await expect(second.locator(LIST_DRAWN).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    const seen = await viewsDrawn(second);
+    expect(seen.grid, "the grid drawn first").toBe(false);
+    expect(seen.gridOutline, "the grid's outline drawn first").toBe(false);
+    test.info().annotations.push({
+      type: "pending frames, second browser",
+      description: String(seen.pendingFrames),
+    });
+    expect(seen.pendingFrames).toBe(0);
+  } finally {
+    await other.close();
+    await keepViewOnServer(page, "grid");
+  }
+});
+
+test("a view changed in another browser opens on the next load, Media itself never drawing the old one", async ({
+  page,
+  browser,
+  storageState,
+}) => {
+  // This browser chose the list, and keeps it as the server's last answer.
+  await gotoAdmin(page, "/media", "light");
+  await upload(page, [`${unique("changed-elsewhere")}.png`]);
+  await chooseView(page, "list");
+  await expect(page.locator(LIST_DRAWN).first()).toBeVisible();
+
+  // The same person, in another browser, switches to the grid.
+  const cookies =
+    typeof storageState === "string"
+      ? (JSON.parse(readFileSync(storageState, "utf8")) as StorageState).cookies
+      : (storageState?.cookies ?? []);
+  const other = await browser.newContext({
+    storageState: { cookies, origins: [] },
+  });
+  try {
+    const second = await other.newPage();
+    await gotoAdmin(second, "/media", "light");
+    await expect(second.locator(LIST_DRAWN).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await chooseView(second, "grid");
+    await expect(second.locator(GRID_DRAWN).first()).toBeVisible();
+  } finally {
+    await other.close();
+  }
+
+  // Back in the first browser, a reload opens the grid. Its outline may still
+  // have the list's shape, from what this browser kept, until the session is
+  // confirmed; Media itself draws no list row and no list loading row.
+  await watchViewsDrawn(page);
+  await page.reload();
+  await expect(page.locator(GRID_DRAWN).first()).toBeVisible({
+    timeout: 30_000,
+  });
+  const seen = await viewsDrawn(page);
+  expect(seen.list, "the list drawn by Media").toBe(false);
+  test.info().annotations.push({
+    type: "frames with the old list outline before confirmation",
+    description: String(seen.listOutlineFrames),
+  });
+  console.log(
+    `step 4: frames with the old list outline: ${seen.listOutlineFrames}; Media waiting: ${seen.pendingFrames}`
+  );
+  expect(seen.pendingFrames).toBe(0);
+  await keepViewOnServer(page, "grid");
 });
 
 test("on a cached revisit every picture is at full opacity in every frame its tile is drawn", async ({
@@ -167,7 +372,7 @@ test("on a cached revisit every picture is at full opacity in every frame its ti
     (_, i) => `${unique(`revisit-${i}`)}.png`
   );
   await upload(page, names);
-  await page.getByRole("button", { name: "Grid view", exact: true }).click();
+  await chooseView(page, "grid");
 
   /** The addresses of this test's pictures the browser holds now. */
   const heldOwn = () =>
@@ -313,7 +518,7 @@ test("a picture still downloading holds its tile's place, fades in briefly, and 
   const stem = unique("arriving");
   await gotoAdmin(page, "/media", "light");
   await upload(page, [`${stem}.png`]);
-  await page.getByRole("button", { name: "Grid view", exact: true }).click();
+  await chooseView(page, "grid");
 
   for (const [scheme, reducedMotion] of [
     ["light", "no-preference"],

@@ -114,7 +114,7 @@ describe("the settings index", () => {
     }
   );
 
-  it("counts a block's custom CSS under Only changed", () => {
+  it("counts a block's custom CSS under Set here", () => {
     const changed = (css: string | undefined) =>
       filterSettings(entriesOf(css, true), {
         query: "",

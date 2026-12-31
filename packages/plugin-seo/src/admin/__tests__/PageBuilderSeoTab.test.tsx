@@ -18,6 +18,8 @@ const handed = vi.hoisted(() => ({
   applies: true,
   /** What the tab asked the admin, each time. */
   asked: [] as unknown[][],
+  /** Whether the builder shows the page's own form beside it (Details). */
+  details: null as { shown: boolean } | null,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -25,6 +27,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     handed.asked.push(args);
     return handed.applies;
   },
+  useDocumentDetails: () => handed.details,
 }));
 vi.mock("../SeoTab", () => ({
   SeoTab: (props: unknown) => {
@@ -46,6 +49,7 @@ afterEach(() => {
   handed.applies = true;
   handed.asked = [];
   handed.tab = undefined;
+  handed.details = null;
 });
 
 const control = { name: "the page's form" } as never;
@@ -53,6 +57,45 @@ const base = { userId: "u1", entryId: "e1", draws: null };
 const row = { setBadge: () => {}, setLeftOut: vi.fn() };
 
 describe("the SEO tab in the Page Builder's Settings", () => {
+  it("leaves the row for a page whose own form the builder shows, which has the page's SEO tab", () => {
+    handed.details = { shown: true };
+    const setLeftOut = vi.fn();
+    render(
+      <PageBuilderSeoTab
+        context={{ ...base, document: "page", collection: "pages" }}
+        setBadge={() => {}}
+        setLeftOut={setLeftOut}
+        control={control}
+        writable
+      />
+    );
+    expect(setLeftOut).toHaveBeenLastCalledWith(true);
+    expect(screen.queryByText("The SEO tab")).toBeNull();
+  });
+
+  it("stays in the row for a design beside the builder's form, which has no SEO rule", () => {
+    handed.details = { shown: true };
+    const setLeftOut = vi.fn();
+    render(
+      <PageBuilderSeoTab
+        context={{
+          ...base,
+          document: "template",
+          collection: "templates",
+          draws: { collection: "posts", entryId: null },
+        }}
+        setBadge={() => {}}
+        setLeftOut={setLeftOut}
+        control={control}
+        writable
+        seo={{ value: undefined, set: () => true }}
+        design={{ formatVersion: 1, kind: "template", nodes: [] }}
+      />
+    );
+    expect(setLeftOut).toHaveBeenLastCalledWith(false);
+    expect(screen.getByText("The rule")).toBeTruthy();
+  });
+
   it("draws a page's own SEO tab, with its form and which page it is", () => {
     render(
       <PageBuilderSeoTab

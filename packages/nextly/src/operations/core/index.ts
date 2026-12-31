@@ -7,11 +7,33 @@
  * `../__tests__/levels-table.ts` holds a row for every operation listed here,
  * so adding one without stating its level, effects and doors fails the tests.
  *
- * No core operation is declared yet, so the list is empty.
- *
  * @module operations/core
  * @experimental
  */
 import type { OperationDefinition } from "../definition";
 
-export const CORE_OPERATIONS: readonly OperationDefinition[] = [];
+import { API_KEYS_OPERATIONS } from "./api-keys";
+import { APPROVALS_OPERATIONS } from "./approvals";
+import { CONTENT_OPERATIONS } from "./content";
+import { DISCOVER_OPERATIONS } from "./discover";
+import { JOBS_OPERATIONS } from "./jobs";
+import { MEDIA_OPERATIONS } from "./media";
+import { PLUGINS_OPERATIONS } from "./plugins";
+import { SITES_OPERATIONS } from "./sites";
+import { TELEMETRY_OPERATIONS } from "./telemetry";
+import { UPGRADE_OPERATIONS } from "./upgrade";
+import { WORKFLOWS_OPERATIONS } from "./workflows";
+
+export const CORE_OPERATIONS: readonly OperationDefinition[] = [
+  ...DISCOVER_OPERATIONS,
+  ...JOBS_OPERATIONS,
+  ...APPROVALS_OPERATIONS,
+  ...API_KEYS_OPERATIONS,
+  ...SITES_OPERATIONS,
+  ...TELEMETRY_OPERATIONS,
+  ...PLUGINS_OPERATIONS,
+  ...MEDIA_OPERATIONS,
+  ...UPGRADE_OPERATIONS,
+  ...CONTENT_OPERATIONS,
+  ...WORKFLOWS_OPERATIONS,
+];

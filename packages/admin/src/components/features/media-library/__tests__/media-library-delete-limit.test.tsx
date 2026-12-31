@@ -7,6 +7,8 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openMediaIn } from "./media-view-for-tests";
+
 import { renderWithProviders } from "@admin/__tests__/utils";
 
 const api = vi.hoisted(() => ({
@@ -86,7 +88,7 @@ function sentTo(path: string): string[][] {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.localStorage.setItem("nextly:admin:media:view-mode", "list");
+  openMediaIn("list");
   // Two pages of the list, whatever page size is asked for.
   api.fetchMedia.mockImplementation((params: { page?: number }) => {
     const first = params.page !== 2;

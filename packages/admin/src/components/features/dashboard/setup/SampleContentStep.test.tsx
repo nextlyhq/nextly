@@ -5,7 +5,12 @@
  * unfinished-run message, Try again's confirmation, recording on its own, a sibling check failing
  * mid-run, and Continue drawing the steps as they are now.
  */
-import type { SampleRun, SetupCardData, SetupStep } from "nextly/config";
+import {
+  talliedSetup,
+  type SampleRun,
+  type SetupCardData,
+  type SetupStep,
+} from "nextly/config";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -44,12 +49,14 @@ function dataOf(
     { kind: "collection", status: "done" },
     entry,
   ];
+  const skipped = steps.filter(step => step.status === "skipped").length;
   return {
     setup: {
       known: true,
       steps,
-      done: steps.filter(step => step.status !== "open").length,
-      total: steps.length,
+      done: steps.filter(step => step.status === "done").length,
+      total: steps.length - skipped,
+      skipped,
     },
     collapsed: false,
     allSet: false,
@@ -173,7 +180,7 @@ afterEach(() => {
 });
 
 describe("who is offered sample content", () => {
-  it("offers Add samples and No thanks on a 2xx probe only", async () => {
+  it("offers Add samples and the card's Skip on a 2xx probe only, and no decline for the site", async () => {
     route(allowed);
     render(card(dataOf(OPEN)));
     const line = sampleLine()!;
@@ -181,8 +188,11 @@ describe("who is offered sample content", () => {
       await within(line).findByRole("button", { name: "Add samples" })
     ).toBeInTheDocument();
     expect(
-      within(line).getByRole("button", { name: "No thanks" })
+      within(line).getByRole("button", { name: "Skip: Add sample content" })
     ).toBeInTheDocument();
+    expect(
+      within(line).queryByRole("button", { name: "No thanks" })
+    ).toBeNull();
   });
 
   it.each([
@@ -560,7 +570,12 @@ describe("a load and its outcome", () => {
       within(message).getByRole("link", { name: "Add your first entry" })
     ).toBeInTheDocument();
     await act(async () => undefined);
-    for (const name of ["Add samples", "Try again", "No thanks", "Continue"]) {
+    for (const name of [
+      "Add samples",
+      "Try again",
+      "Skip: Add sample content",
+      "Continue",
+    ]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(posts).toHaveLength(0);
@@ -583,7 +598,11 @@ describe("a load and its outcome", () => {
       "The sample content loaded, but recording that failed."
     );
     // Neither the offer again nor a way on as if it were recorded.
-    for (const name of ["Add samples", "No thanks", "Continue"]) {
+    for (const name of [
+      "Add samples",
+      "Skip: Add sample content",
+      "Continue",
+    ]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     put.mockRejectedValueOnce(
@@ -703,7 +722,7 @@ describe("a load and its outcome", () => {
     rerender(
       card({
         ...now,
-        setup: { known: true, steps, done: 3, total: 4 },
+        setup: talliedSetup(steps),
       })
     );
     await waitFor(() => expect(panel()).toBeNull());
@@ -749,45 +768,23 @@ describe("the outcome until Continue", () => {
   });
 });
 
-describe("declining", () => {
-  it("declines for the site through core, its line gone once confirmed, and asks for the card again", async () => {
-    let land: () => void = () => undefined;
-    put.mockReturnValueOnce(
-      new Promise<void>(resolve => {
-        land = resolve;
+describe("skipping", () => {
+  it("skips for this reader alone through the card's Skip, never declining for the site", async () => {
+    route(allowed);
+    render(card(dataOf(OPEN)));
+    fireEvent.click(
+      await within(sampleLine()!).findByRole("button", {
+        name: "Skip: Add sample content",
       })
     );
-    route(allowed);
-    render(card(dataOf(OPEN)));
-    fireEvent.click(
-      await within(sampleLine()!).findByRole("button", { name: "No thanks" })
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/dashboard/setup", {
+        skip: { kind: "sample", skipped: true },
+      })
     );
-    expect(put).toHaveBeenCalledWith("/dashboard/setup", { sample: "decline" });
-    expect(sampleLine()).toHaveAttribute("data-status", "open");
-    await act(async () => land());
-    // Answered, the step is done and its line goes: the checklist lists what is left to do.
-    await waitFor(() => expect(sampleLine()).toBeNull());
-    expect(retry).toHaveBeenCalledTimes(1);
-  });
-
-  it("says why when the site's answer moved on, and keeps the step as the site has it", async () => {
-    put.mockRejectedValueOnce(
-      Object.assign(
-        new Error("Someone has already loaded or declined sample content."),
-        { status: 409, code: "CONFLICT" }
-      )
-    );
-    route(allowed);
-    render(card(dataOf(OPEN)));
-    fireEvent.click(
-      await within(sampleLine()!).findByRole("button", { name: "No thanks" })
-    );
-    expect(
-      await within(await shownPanel()).findByRole("alert")
-    ).toHaveTextContent(
-      "Someone has already loaded or declined sample content."
-    );
-    expect(sampleLine()).toHaveAttribute("data-status", "open");
-    expect(retry).toHaveBeenCalledTimes(1);
+    expect(put).not.toHaveBeenCalledWith("/dashboard/setup", {
+      sample: "decline",
+    });
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
   });
 });

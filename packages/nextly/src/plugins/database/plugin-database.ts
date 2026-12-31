@@ -80,8 +80,8 @@ export interface PortableSelect<TDefinition> {
    * @experimental Read the rows locked until the transaction ends:
    * `update` (`FOR UPDATE`) keeps any other transaction from changing or
    * locking them, `share` (`FOR SHARE`) only from changing them. Either reads
-   * the latest committed rows, which on MySQL a plain read inside a
-   * transaction does not: it reads the snapshot its first read took. Meant
+   * the latest committed rows, which a plain read inside a transaction at
+   * REPEATABLE READ does not: it reads the snapshot its first read took. Meant
    * for `tx` inside `ctx.db.transaction` or an in-transaction hook; on the
    * pooled `ctx.db` the lock ends with the statement. SQLite runs one writer
    * at a time, so there it reads the rows as a plain read does. Refused in a
@@ -691,12 +691,21 @@ export interface PluginDatabase {
    * carries on. When `fn` itself throws, its error is the one the caller
    * receives.
    *
+   * Without options it reads committed data on PostgreSQL and MySQL alike:
+   * each read sees what other transactions have committed by the time it
+   * runs (READ COMMITTED: PostgreSQL's default, and on MySQL the level the
+   * adapter opens transactions at). The exceptions run at REPEATABLE READ: a
+   * PostgreSQL database or role that defaults to it, and a MySQL site that
+   * keeps it, by `db.mysql.transactionIsolation`, a statement-based binary
+   * log, or sessions that start with autocommit off. On SQLite transactions
+   * run one at a time.
+   *
    * With `{ isolation: "snapshot" }` the transaction is read-only, and every
    * read inside it sees the database as it was at its first read, whatever
    * other transactions commit meanwhile: REPEATABLE READ on PostgreSQL and on
-   * MySQL, where it is already the default, and on SQLite the serial
-   * transaction every one already is. A write through `tx` is refused. For
-   * reading several facts that must describe one moment.
+   * MySQL, and on SQLite the serial transaction every one already is. A write
+   * through `tx` is refused. For reading several facts that must describe one
+   * moment.
    */
   transaction<R>(
     fn: (tx: PluginTransaction) => Promise<R>,
@@ -709,16 +718,27 @@ export interface PluginDatabase {
    * A statement waiting longer than `lockWaitMs` for a lock another
    * transaction holds fails, and a transaction left open with no statement
    * running for longer than `idleMs` is ended by the database, rolled back,
-   * its locks released; its next statement then fails. Both in milliseconds,
-   * each optional; a scope inside another replaces the bounds it names.
+   * its locks released; its next statement then fails. Both in whole
+   * milliseconds, each optional; 0 turns a bound off. A scope inside another
+   * replaces the bounds it names and keeps the rest.
    *
-   * For work a request starts and does not await: a serverless platform
-   * freezes the function once the response is sent, and a transaction such
-   * work had open then would hold its locks, keeping every save and request
-   * that needs them waiting, until the function ran again. Expect the work
-   * to fail now and then, and to be tried again later.
+   * Every request, admin save and Direct API call is already held to the
+   * site's `db.transactionBounds` (30 s idle, 40 s lock wait by default).
+   * What this names wins over those, inside the work and in what it calls;
+   * what it leaves out keeps the site's value. The same scope as
+   * `withTransactionBounds` from `nextly`.
    *
-   * PostgreSQL applies the bounds. MySQL and SQLite run `work` as given.
+   * Two uses:
+   * - tighter bounds, for work a request starts and does not await: a
+   *   serverless platform freezes the function once the response is sent,
+   *   and a transaction such work had open then would hold its locks until
+   *   the function ran again. Expect such work to fail now and then, and to
+   *   be tried again later;
+   * - a bound turned off (`{ idleMs: 0 }`), for a transaction kept open on
+   *   purpose, such as an in-transaction hook that waits on a slow service.
+   *
+   * PostgreSQL applies both bounds; MySQL the lock wait, in whole seconds
+   * (0 leaves the session's own setting); SQLite runs `work` as given.
    */
   withTransactionBounds<R>(
     bounds: PluginTransactionBounds,
@@ -782,12 +802,17 @@ export interface ContributedColumns<
 
 /**
  * @experimental The bounds `ctx.db.withTransactionBounds` opens each
- * transaction with, in milliseconds (see `PluginDatabase.withTransactionBounds`).
+ * transaction with, in whole milliseconds; 0 turns one off, and one left out
+ * keeps the site's `db.transactionBounds` value (see
+ * `PluginDatabase.withTransactionBounds`).
  */
 export interface PluginTransactionBounds {
-  /** How long a statement waits for a lock before it fails. */
+  /** How long a statement waits for a lock before it fails; 0 is no limit. */
   lockWaitMs?: number;
-  /** How long the transaction may stay open with no statement running. */
+  /**
+   * How long the transaction may stay open with no statement running before
+   * the database ends it; 0 is no limit.
+   */
   idleMs?: number;
 }
 
@@ -797,8 +822,11 @@ export interface PluginTransactionBounds {
 export interface PluginTransactionOptions {
   /**
    * `"snapshot"`: read-only, every read from one snapshot (see
-   * `PluginDatabase.transaction`). Absent, the database's default isolation,
-   * READ COMMITTED on PostgreSQL.
+   * `PluginDatabase.transaction`). Absent, READ COMMITTED: PostgreSQL's
+   * default, and the level Nextly opens its MySQL transactions at. REPEATABLE
+   * READ where a PostgreSQL database or role defaults to it, or a MySQL site
+   * keeps it (`db.mysql.transactionIsolation`, a statement-based binary log,
+   * or sessions that start with autocommit off).
    */
   isolation?: "snapshot";
 }

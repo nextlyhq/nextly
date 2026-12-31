@@ -38,6 +38,8 @@ import { GENERATED_FILE_LINE } from "../migrate/history-line-names";
 import { NO_TRANSACTION_MARKER } from "../migrate/split-sql";
 
 import { getDialectDisplayName } from "./dialect-name";
+import { leftoverDropNotice } from "./leftover-unique-indexes";
+import type { LeftoverUniqueDrop } from "./snapshot-io";
 
 /**
  * The field-group header written into a generated migration, and the pattern that reads it
@@ -217,6 +219,8 @@ export interface FormatArgs {
    * against others.
    */
   deletions?: readonly Deletion[];
+  /** Each older unique index the file drops by name, one header line each (`leftoverDropNotice`). */
+  leftoverUniqueDrops?: readonly LeftoverUniqueDrop[];
   /** Override generated-at timestamp for tests; default = `new Date()`. */
   now?: Date;
 }
@@ -277,9 +281,12 @@ export function formatMigrationFile(args: FormatArgs): string {
   // splits on `;` so statements MUST be terminated.
   const body = args.sqlStatements.map(s => `${s};`).join("\n\n");
   const downBody = downBodyOf(args);
+  const dropLines = (args.leftoverUniqueDrops ?? [])
+    .map(drop => `-- Also ${oneLine(leftoverDropNotice(drop))}.\n`)
+    .join("");
 
   return `-- Migration: ${args.name}
-${destructiveLines(args.deletions ?? [])}${collectionLine}${singleLine}${componentLine}${userExtLine}${scopeLine}${settingsLines}${permissionLines}${answersHeaderLine(args.answersIn)}${GENERATED_FILE_LINE} ${now}
+${destructiveLines(args.deletions ?? [])}${dropLines}${collectionLine}${singleLine}${componentLine}${userExtLine}${scopeLine}${settingsLines}${permissionLines}${answersHeaderLine(args.answersIn)}${GENERATED_FILE_LINE} ${now}
 -- Dialect: ${getDialectDisplayName(args.dialect)}
 
 -- UP
@@ -444,6 +451,17 @@ export function slugify(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_|_$/g, "");
+}
+
+/**
+ * The name, without its extension, of every file the migration commands
+ * write: the UTC time (`formatTimestamp`), then `name` in lower-case words
+ * joined by single underscores (`slugify`), whatever the typed name or an
+ * entity's slug looks like. One function, so no writer names its files in a
+ * style of its own.
+ */
+export function migrationBaseName(now: Date, name: string): string {
+  return `${formatTimestamp(now)}_${slugify(name)}`;
 }
 
 export {

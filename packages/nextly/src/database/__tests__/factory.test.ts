@@ -236,3 +236,57 @@ describe("createAdapter — a PostgreSQL schema other than public", () => {
     }
   );
 });
+
+describe("createAdapter — a SQLite driver that cannot be loaded", () => {
+  const originalEnv = { ...process.env };
+  beforeEach(() => {
+    delete process.env.DB_DIALECT;
+    delete process.env.DATABASE_URL;
+    vi.resetModules();
+  });
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  /** The adapter's `connect()` failing with `cause`, wrapped as the adapter wraps it. */
+  function sqliteAdapterFailingWith(cause: Error) {
+    const wrapped = new Error(cause.message, { cause });
+    wrapped.name = "DatabaseError";
+    const createSqliteAdapter = vi.fn().mockReturnValue({
+      connect: vi.fn().mockRejectedValue(wrapped),
+    });
+    vi.doMock("@nextlyhq/adapter-sqlite", () => ({ createSqliteAdapter }));
+    return wrapped;
+  }
+
+  it("says the driver was never built, with the command, instead of the bindings package's paths", async () => {
+    sqliteAdapterFailingWith(
+      new Error(
+        "Could not locate the bindings file. Tried:\n → /app/node_modules/better-sqlite3/build/better_sqlite3.node"
+      )
+    );
+    const { createAdapter } = await import("../factory");
+    const { NextlyError } = await import("../../errors/nextly-error");
+
+    const thrown = await createAdapter({
+      type: "sqlite",
+      url: "file:./data/test.db",
+    }).catch((error: unknown) => error);
+
+    expect(NextlyError.is(thrown)).toBe(true);
+    expect(NextlyError.is(thrown) ? thrown.logMessage : thrown).toContain(
+      "pnpm approve-builds better-sqlite3"
+    );
+  });
+
+  it("throws any other SQLite connect failure as it was", async () => {
+    const wrapped = sqliteAdapterFailingWith(
+      new Error("unable to open database file")
+    );
+    const { createAdapter } = await import("../factory");
+
+    await expect(
+      createAdapter({ type: "sqlite", url: "file:./data/test.db" })
+    ).rejects.toBe(wrapped);
+  });
+});

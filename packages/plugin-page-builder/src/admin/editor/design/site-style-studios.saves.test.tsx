@@ -51,6 +51,11 @@ const toasts = vi.hoisted(() => ({
   }[],
 }));
 
+// "Publish design changes" reads the site style on its own, through a query
+// these studios are drawn without; its own tests draw it.
+vi.mock("./publish-design-changes", () => ({
+  PublishDesignChangesInHeader: () => null,
+}));
 vi.mock("@nextlyhq/ui", async importOriginal => {
   const actual = await importOriginal<typeof import("@nextlyhq/ui")>();
   return {
@@ -224,7 +229,7 @@ describe("the Variables studio's saves", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />
@@ -278,7 +283,7 @@ describe("the Variables studio's write made at once, for an import", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand, space] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />
@@ -315,7 +320,7 @@ describe("the Variables studio's write made at once, for an import", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand, space] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />
@@ -338,7 +343,7 @@ describe("the Variables studio's write made at once, for an import", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />
@@ -442,7 +447,7 @@ describe("a save stored over someone else's change", () => {
     render(
       <TokensStudio
         merged={{ tokens: [brand] } as never}
-        supplied={undefined}
+        code={undefined}
         pending={false}
       >
         <VariablesTab />

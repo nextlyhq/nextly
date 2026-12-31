@@ -27,8 +27,9 @@ export interface PageCollection {
   /** The plural name the registry holds, when it holds one. */
   readonly pluralLabel?: string;
   /**
-   * The Page Builder field the editor opens for, by its form path: the first
-   * one the editor reaches that accepts page documents.
+   * The Page Builder field the editor opens for, by its form path: the one
+   * the collection names as its main field (`admin.mainField`) where that
+   * accepts page documents, else the first one the editor reaches that does.
    */
   readonly field: string;
   /** The field that names its entries, or `undefined` for none. */
@@ -113,9 +114,14 @@ function pageCollectionOf(
   // The editor's own reading of which blocks fields it opens (top level or
   // inside groups, by form path), and the field's own kinds: a field that
   // holds only components or patterns does not make its rows pages.
-  const field = editorBlocksFields(record).find(declared =>
+  const holdsPages = editorBlocksFields(record).filter(declared =>
     acceptsKind(declared.declaration, "page")
   );
+  // The field the admin opens the collection's entries on, where it names
+  // one of several, so a page made here opens where a row of its list does.
+  const named = mainFieldOf(record);
+  const field =
+    holdsPages.find(declared => declared.path === named) ?? holdsPages[0];
   if (field === undefined) return undefined;
   return {
     slug,
@@ -128,6 +134,14 @@ function pageCollectionOf(
     ...declaredFacts(record, field.declaration),
     ...writeLimits(record, field.path, titleFieldIn(record)?.name),
   };
+}
+
+/** The field a record names as its main field (`admin.mainField`), if any. */
+function mainFieldOf(record: Record<string, unknown>): string | undefined {
+  const admin = record.admin;
+  if (typeof admin !== "object" || admin === null) return undefined;
+  const named = "mainField" in admin ? admin.mainField : undefined;
+  return typeof named === "string" ? named : undefined;
 }
 
 /**

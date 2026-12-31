@@ -2,9 +2,9 @@
  * Every add control on the canvas visibly answers, and the Add panel's tile
  * card never covers a tile.
  *
- * The empty page's "Add a saved section", pressed with the Add panel
- * closed and again with it open and scrolled: the panel is open on its Saved
- * sections tab, its search has focus, its list is back at the top, and the
+ * The empty page's "Add a section", pressed with the Add panel
+ * closed and again with it open and scrolled: the panel is open on its
+ * Sections tab, its search has focus, its list is back at the top, and the
  * line naming the place is highlighted and says where the block goes. A press that only re-opened an open panel
  * changed nothing on screen, which is the broken version this rules out.
  *
@@ -95,10 +95,10 @@ function railAdd(page: Page) {
     .getByRole("button", { name: "Add", exact: true });
 }
 
-// Named for what its tab adds: blocks, or saved sections.
+// Named for what its tab adds: blocks, or sections.
 const search = (page: Page) =>
   page.getByRole("combobox", {
-    name: /^(Insert a block|Add a saved section)$/,
+    name: /^(Insert a block|Add a section)$/,
   });
 
 /** Open Add from the rail and scroll its list down, or close it. */
@@ -162,7 +162,7 @@ async function expectPicked(
 test.describe("the canvas's add controls", () => {
   test.describe.configure({ timeout: 240_000 });
 
-  test("the empty page's Add a saved section answers with Add closed and open", async ({
+  test("the empty page's Add a section answers with Add closed and open", async ({
     page,
   }) => {
     const id = await createPage(page.request, {
@@ -172,7 +172,7 @@ test.describe("the canvas's add controls", () => {
     });
     await openBuilder(page, id);
     const start = page.getByRole("button", {
-      name: "Add a saved section",
+      name: "Add a section",
       exact: true,
     });
     for (const open of [false, true]) {
@@ -183,10 +183,11 @@ test.describe("the canvas's add controls", () => {
       await setAdd(page, open);
       await start.click();
       await expectAnswered(page, "Adding at the end of the page");
-      // On the tab that holds saved sections.
-      await expect(
-        page.getByRole("tab", { name: "Saved sections" })
-      ).toHaveAttribute("aria-selected", "true");
+      // On the tab that holds sections.
+      await expect(page.getByRole("tab", { name: "Sections" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
     }
   });
 

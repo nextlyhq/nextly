@@ -20,6 +20,10 @@
  * offered (someone who may not save, or a page whose Save would publish it),
  * it says it shows the saved version.
  *
+ * Where the editor offers to share a preview link, the arrow also holds
+ * "Share preview link…", which opens the entry form's own share popover for
+ * this page, hanging from Preview.
+ *
  * Where the admin offers no preview, the press goes and the arrow's menu
  * keeps "Preview as visitor" alone, which is the canvas's own. That item is
  * always listed, so it can be found: where it can't be used, it is disabled
@@ -36,7 +40,9 @@
  * @module admin/editor/top-bar/preview-button
  */
 import {
+  DocumentSharePreview,
   type DocumentActions,
+  useCanSharePreview,
   useDocumentActions,
   useDocumentPreview,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -50,7 +56,7 @@ import {
   toast,
 } from "@nextlyhq/ui";
 import { ChevronDown, Eye } from "lucide-react";
-import { useId } from "react";
+import { useId, useState } from "react";
 
 import type { RegionPreview } from "../header-footer/region-editing";
 
@@ -108,6 +114,9 @@ const VISITOR_DOES = "Hides blocks whose conditions don’t match";
 
 /** What the arrow is called, for what it holds. */
 const OPTIONS = "Preview options";
+
+/** The row that shares a preview link, in the entry form's own words. */
+const SHARE_LINK = "Share preview link…";
 
 /**
  * Moves focus to the button that opens Preview's menu: where the visitor
@@ -202,6 +211,24 @@ function VisitorRow({
   );
 }
 
+/**
+ * "Share preview link…", where the editor offers to share one (a saved page,
+ * for someone who may change it); nothing elsewhere.
+ */
+function ShareRow({
+  onSelect,
+}: {
+  readonly onSelect: () => void;
+}): React.JSX.Element | null {
+  const canShare = useCanSharePreview();
+  if (!canShare) return null;
+  return (
+    <DropdownMenuItem inset onSelect={onSelect}>
+      {SHARE_LINK}
+    </DropdownMenuItem>
+  );
+}
+
 export function PreviewButton({
   visitor,
   region,
@@ -216,6 +243,9 @@ export function PreviewButton({
 }): React.JSX.Element {
   const preview = useDocumentPreview();
   const actions = useDocumentActions();
+  // "Share preview link…" opens the entry form's own popover, hanging from
+  // Preview.
+  const [sharing, setSharing] = useState(false);
 
   const saveState = actions?.saveState.kind;
   const save = actions?.saveWithoutPublishing;
@@ -259,65 +289,74 @@ export function PreviewButton({
   );
 
   return (
-    <div className="nx-pb-preview" data-preview-split="">
-      {open === undefined ? null : (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          title={action}
-          disabled={saving}
-          className="nx-pb-preview__main"
-          onClick={open}
-        >
-          {words}
-        </Button>
-      )}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          {open === undefined ? (
-            // No press to sit beside: the menu's own button carries the
-            // words, and its arrow says it opens a menu.
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              title={OPTIONS}
-              data-preview-menu=""
-            >
-              {words}
-              <ChevronDown className="nx-pb-setting__icon" aria-hidden="true" />
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="nx-pb-preview__more"
-              aria-label={OPTIONS}
-              title={OPTIONS}
-              data-preview-menu=""
-            >
-              <ChevronDown className="nx-pb-setting__icon" aria-hidden="true" />
-            </Button>
-          )}
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          // The builder's tokens: each choice's note reads them.
-          className="nx-builder-tokens nx-pb-preview__menu"
-        >
-          {open === undefined ? null : (
-            <ThisVersionRow
-              action={action}
-              savesFirst={step !== undefined}
-              disabled={saving}
-              onSelect={open}
-            />
-          )}
-          <VisitorRow visitor={visitor} />
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+    <DocumentSharePreview open={sharing} onOpenChange={setSharing}>
+      <div className="nx-pb-preview" data-preview-split="">
+        {open === undefined ? null : (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            title={action}
+            disabled={saving}
+            className="nx-pb-preview__main"
+            onClick={open}
+          >
+            {words}
+          </Button>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            {open === undefined ? (
+              // No press to sit beside: the menu's own button carries the
+              // words, and its arrow says it opens a menu.
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                title={OPTIONS}
+                data-preview-menu=""
+              >
+                {words}
+                <ChevronDown
+                  className="nx-pb-setting__icon"
+                  aria-hidden="true"
+                />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="nx-pb-preview__more"
+                aria-label={OPTIONS}
+                title={OPTIONS}
+                data-preview-menu=""
+              >
+                <ChevronDown
+                  className="nx-pb-setting__icon"
+                  aria-hidden="true"
+                />
+              </Button>
+            )}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            // The builder's tokens: each choice's note reads them.
+            className="nx-builder-tokens nx-pb-preview__menu"
+          >
+            {open === undefined ? null : (
+              <ThisVersionRow
+                action={action}
+                savesFirst={step !== undefined}
+                disabled={saving}
+                onSelect={open}
+              />
+            )}
+            <ShareRow onSelect={() => setSharing(true)} />
+            <VisitorRow visitor={visitor} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </DocumentSharePreview>
   );
 }

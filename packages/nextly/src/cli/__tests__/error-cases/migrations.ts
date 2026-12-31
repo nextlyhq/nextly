@@ -78,6 +78,8 @@ import {
   migrationFileEdited,
   migrationSnapshotInvalid,
   migrationSnapshotMissing,
+  migrationsFolderUnreadable,
+  schemaComparisonFailed,
   resolveModeRequired,
   builderDefinitionIgnored,
   schemaChangeWithoutMigration,
@@ -252,6 +254,7 @@ export const MIGRATION_CASES = {
         fieldOf: (_table, column) => column,
         sources: {
           extensionSchema: () => Promise.resolve(null),
+          configuredPlugins: () => Promise.resolve(new Set(["@acme/search"])),
           recordedElements: () =>
             Promise.resolve([
               {
@@ -265,6 +268,7 @@ export const MIGRATION_CASES = {
           indexColumns: () =>
             Promise.resolve(new Map([["posts_code_idx", ["code"]]])),
           indexNames: () => Promise.resolve(new Set(["posts_code_idx"])),
+          uniqueIndexNames: () => Promise.resolve(new Set<string>()),
           foreignKeyColumns: () => Promise.resolve(new Map()),
           keysInto: () => Promise.resolve([]),
           liveNames: table => Promise.resolve([table]),
@@ -655,11 +659,18 @@ export const MIGRATION_CASES = {
     }
     throw new Error("expected the snapshot to be refused");
   },
+  MIGRATIONS_FOLDER_UNREADABLE: () =>
+    migrationsFolderUnreadable(
+      MIGRATIONS,
+      `EACCES: permission denied, scandir '${MIGRATIONS}'`
+    ),
   MISSING_MIGRATION: () =>
     snapshotWithoutMigration(
       "20261020_120000_add_posts.snapshot.json",
       "20261020_120000_add_posts"
     ),
+  SCHEMA_COMPARISON_FAILED: () =>
+    schemaComparisonFailed("Connection terminated unexpectedly"),
   SCHEMA_DRIFT: () =>
     schemaChangeWithoutMigration(2, [
       "+ add_column dc_posts.subtitle (text)",

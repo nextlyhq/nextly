@@ -12,6 +12,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openMediaIn } from "./media-view-for-tests";
+
 import { renderWithProviders } from "@admin/__tests__/utils";
 
 const api = vi.hoisted(() => ({
@@ -86,7 +88,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   held.slugs = new Set(EDITOR);
   // Grid view: the tiles are what these open.
-  window.localStorage.setItem("nextly:admin:media:view-mode", "grid");
+  openMediaIn("grid");
 });
 
 afterEach(() => {
@@ -107,9 +109,13 @@ describe("the media library toolbar", () => {
     expect(
       within(toolbar).getByRole("combobox", { name: "Sort" })
     ).toBeInTheDocument();
-    expect(
-      within(toolbar).getByRole("button", { name: "Grid view" })
-    ).toHaveAttribute("aria-pressed", "true");
+    // The toggle presses the person's view once it is known (here the one
+    // this device kept, as their preferences are never answered).
+    await waitFor(() =>
+      expect(
+        within(toolbar).getByRole("button", { name: "Grid view" })
+      ).toHaveAttribute("aria-pressed", "true")
+    );
     expect(
       within(toolbar).getByRole("button", { name: "List view" })
     ).toHaveAttribute("aria-pressed", "false");
@@ -138,7 +144,7 @@ describe("the media library toolbar", () => {
 
 describe("the media library toolbar on a narrow row", () => {
   it("offers type, sort and, in the list view, Columns from one View options menu", async () => {
-    window.localStorage.setItem("nextly:admin:media:view-mode", "list");
+    openMediaIn("list");
     renderLibrary();
     const toolbar = await screen.findByRole("group", {
       name: "Library controls",
@@ -317,7 +323,7 @@ const listEntry = (name: string) => {
 
 describe("an item's details in the list view", () => {
   beforeEach(() => {
-    window.localStorage.setItem("nextly:admin:media:view-mode", "list");
+    openMediaIn("list");
   });
 
   it("returns focus on close to the entry of the item on screen, not the one that opened it", async () => {
@@ -382,7 +388,7 @@ describe("the library with nothing in it", () => {
 
   for (const view of ["grid", "list"] as const) {
     it(`points an uploader at Upload in the ${view} view`, async () => {
-      window.localStorage.setItem("nextly:admin:media:view-mode", view);
+      openMediaIn(view);
       renderEmpty();
       const empty = await screen.findByRole("status", {
         name: "No media files",
@@ -391,7 +397,7 @@ describe("the library with nothing in it", () => {
     });
 
     it(`doesn't tell a reader to upload in the ${view} view`, async () => {
-      window.localStorage.setItem("nextly:admin:media:view-mode", view);
+      openMediaIn(view);
       held.slugs = new Set(["read-media"]);
       renderEmpty();
       const empty = await screen.findByRole("status", {

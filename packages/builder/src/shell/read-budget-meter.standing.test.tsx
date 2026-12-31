@@ -7,8 +7,9 @@
  * warning colour, and in the danger colour once the limit is spent or passed;
  * never while the page is counted, far under the limit, or where the site
  * sets no limit. A count that could not be made shows too, since a hidden
- * failure could hide a page over its limit. Page settings shows the count at
- * every level. Each is one button, named with the numbers and the standing.
+ * failure could hide a page over its limit. Page settings shows the same
+ * meter by the same rule, as a line. Each is one button, named with the
+ * numbers and the standing.
  *
  * The site limit here is 200, so its 80% is 160.
  *
@@ -224,10 +225,12 @@ describe("the top bar meter's words where the bar is crowded", () => {
   });
 
   it("says the whole words in Page settings, where nothing steps aside", () => {
-    settings({ report: counted(12, 500) });
+    settings({ report: counted(170) });
     const line = screen.getByRole("button");
     expect(line.querySelectorAll("[data-topbar-word]")).toHaveLength(0);
-    expect(line.textContent).toBe("Content this page loads: 12 of 500");
+    expect(line.textContent).toBe(
+      "Content this page loads: 170 of 200 · what's this?"
+    );
   });
 });
 
@@ -247,26 +250,28 @@ describe("the count's words", () => {
 });
 
 describe("the Page settings line", () => {
-  it("shows the count well under the limit, with the same explanation", () => {
-    settings({ report: counted(12, 500) });
+  it.each([
+    ["at 0%", counted(0)],
+    ["at 79%", counted(158)],
+    ["well under the limit", counted(12, 500)],
+    ["while counting", undefined],
+    ["where the site sets no limit", counted(4000, Infinity)],
+  ])("is not shown %s", (_label, report) => {
+    settings({ report });
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("shows from 80% of the limit, with the same explanation", () => {
+    settings({ report: counted(160) });
     const line = screen.getByRole("button", {
-      name: "Content this page loads: 12 of 500, within the limit. What's this?",
+      name: "Content this page loads: 160 of 200, near the limit. What's this?",
     });
-    expect(line.textContent).toBe("Content this page loads: 12 of 500");
-    expect(line.getAttribute("data-standing")).toBe("within");
+    expect(line.getAttribute("data-standing")).toBe("near");
     fireEvent.click(line);
     const panel = screen.getByRole("dialog", {
       name: "Content this page loads",
     });
-    expect(panel.textContent).toContain("Within the limit");
-    expect(panel.textContent).toContain("Limit 500 (the default)");
-  });
-
-  it("says counting while the page is counted", () => {
-    settings({ report: undefined });
-    const line = screen.getByRole("button");
-    expect(line.textContent).toBe("Content this page loads: counting…");
-    expect(line.getAttribute("aria-busy")).toBe("true");
+    expect(panel.textContent).toContain("Near the limit");
   });
 
   it("is in the warning colour near the limit and the danger colour over it", () => {
@@ -285,13 +290,6 @@ describe("the Page settings line", () => {
     );
     expect(screen.getByRole("button").textContent).toBe(
       "Content this page loads: 200 of 200 · over the limit"
-    );
-  });
-
-  it("says no limit where the site sets none", () => {
-    settings({ report: counted(4000, Infinity) });
-    expect(screen.getByRole("button").textContent).toBe(
-      "Content this page loads: 4,000 (no limit)"
     );
   });
 

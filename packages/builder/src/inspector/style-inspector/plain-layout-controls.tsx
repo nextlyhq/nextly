@@ -13,12 +13,16 @@
 import {
   BASE_BREAKPOINT,
   findNode,
+  getBlock,
+  isTokenRef,
+  tokenCustomProperty,
   type BreakpointSet,
   type NodeStyles,
   type StyleState,
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 import { Input, Switch } from "@nextlyhq/ui";
+import { Columns3, Grid2x2, Rows3 } from "lucide-react";
 import * as React from "react";
 
 import { offeredTiers } from "../../canvas/canvas-width";
@@ -68,17 +72,21 @@ import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
 import { CssHint } from "../css-hint";
 import { useCssNames } from "../css-names-context";
+import { FieldRow } from "../field-row";
 import { SegmentChoices } from "../segment-choices";
 
 import { alignGridKey } from "./align-grid-key";
+import { GapOverridesLine } from "./gap-overrides";
 import { IconChoices } from "./icon-choice-field";
 import { spreadIcon } from "./style-alignment-icons";
 import {
   AppliedAtTier,
   BeneathAtTier,
   StyleTargetContext,
+  TokenPrefixContext,
   TypesLiveContext,
   type CascadeAt,
+  type ProvenanceOf,
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
 import type { InspectedStyleProperty } from "./style-inspector";
@@ -263,8 +271,11 @@ export function arrangedAway(
   return !(property.set && property.applies);
 }
 
-/** The properties Arrange draws in plain words, out of the raw rows. */
-const ARRANGED_PROPERTIES: ReadonlySet<string> = new Set([
+/**
+ * The properties Arrange draws in plain words, out of the raw rows: what it
+ * writes, which "Find a setting" finds it by and counts it set by.
+ */
+export const ARRANGED_PROPERTIES: ReadonlySet<string> = new Set([
   "display",
   "flexDirection",
   "flexWrap",
@@ -390,6 +401,13 @@ function modeWrites(
 const MODE_LABELS = { stack: "Stack", row: "Row", grid: "Grid" } as const;
 
 /**
+ * Each way drawn as the blocks it lays out, named by its words: one under
+ * another, side by side, in columns and rows. The same pictures the panel's
+ * Display draws for a block, a flex row and a grid.
+ */
+const MODE_ICONS = { stack: Rows3, row: Columns3, grid: Grid2x2 } as const;
+
+/**
  * What each way of arranging does, in its tooltip, and under Arrange right
  * after the author chooses it.
  */
@@ -483,14 +501,12 @@ export function ArrangeFields({
   );
   return (
     <div className="nx-arrange" data-control="arrange">
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          Arrange
-        </span>
+      <FieldRow label={ARRANGE_WORDS.name} labelId={labelId}>
         <SegmentChoices
           options={MODES}
           on={arrange.mode === "custom" ? undefined : arrange.mode}
           labels={MODE_LABELS}
+          icons={MODE_ICONS}
           labelId={labelId}
           writes={modeWrites(tiers, editing)}
           summaries={MODE_LINES}
@@ -499,7 +515,7 @@ export function ArrangeFields({
             apply(planArrange(tiers, editing, mode));
           }}
         />
-      </div>
+      </FieldRow>
       {line.shown && arrange.mode !== "custom" ? (
         <p className="nx-inspector__note" data-choice-line="">
           {MODE_LINES[arrange.mode]}
@@ -792,10 +808,7 @@ function AlignGrid({
       [next]?.focus();
   };
   return (
-    <div className="nx-inspector__field">
-      <span className="nx-inspector__field-name" id={labelId}>
-        Align
-      </span>
+    <FieldRow label={ARRANGE_WORDS.align} labelId={labelId}>
       <div className="nx-align-grid__wrap">
         <div
           role="radiogroup"
@@ -839,7 +852,7 @@ function AlignGrid({
           </p>
         ) : null}
       </div>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -858,6 +871,26 @@ const SPREAD_LABELS = {
   around: "Space around",
   even: "Even",
 } as const;
+
+/**
+ * Arrange's words as its rows say them, and as "Find a setting" finds it
+ * (`settings-entries`): its name, its three ways, and the names and choices
+ * of the rows it draws, so a search for any of them keeps Layout, where
+ * Arrange is drawn, in view. One spelling for the rows and the search.
+ */
+export const ARRANGE_WORDS: {
+  readonly name: string;
+  readonly modes: Readonly<Record<(typeof MODES)[number], string>>;
+  readonly align: string;
+  readonly spread: string;
+  readonly spreads: Readonly<Record<Spread, string>>;
+} = {
+  name: "Arrange",
+  modes: MODE_LABELS,
+  align: "Align",
+  spread: "Spread",
+  spreads: SPREAD_LABELS,
+};
 
 /**
  * Where Packed puts a Row's blocks on screen along `axis`: at Align's place
@@ -903,10 +936,7 @@ function SpreadRow({
 }): React.JSX.Element {
   const labelId = React.useId();
   return (
-    <div className="nx-inspector__field">
-      <span className="nx-inspector__field-name" id={labelId}>
-        Spread
-      </span>
+    <FieldRow label={ARRANGE_WORDS.spread} labelId={labelId}>
       <IconChoices
         options={SPREADS.map(each => ({
           value: each,
@@ -918,7 +948,7 @@ function SpreadRow({
         writes={writes}
         onChoose={onChoose}
       />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -935,12 +965,11 @@ function SwitchRow({
   onChange: (on: boolean) => void;
 }): React.JSX.Element {
   return (
-    <div className="nx-inspector__field" data-display="switch">
-      <span className="nx-inspector__field-name">{label}</span>
+    <FieldRow data-display="switch" label={label}>
       <CssHint writes={writes}>
         <Switch aria-label={label} checked={on} onCheckedChange={onChange} />
       </CssHint>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -969,10 +998,7 @@ function StackOnRow({
   const id = React.useId();
   const devices = tiers.order.slice(1);
   return (
-    <div className="nx-inspector__field">
-      <label className="nx-inspector__field-name" htmlFor={id}>
-        Stack on
-      </label>
+    <FieldRow label="Stack on" htmlFor={id}>
       <CssHint writes="flex-direction: column">
         <select
           id={id}
@@ -992,7 +1018,7 @@ function StackOnRow({
           ))}
         </select>
       </CssHint>
-    </div>
+    </FieldRow>
   );
 }
 
@@ -1017,10 +1043,7 @@ function GridRows({
   const labelId = React.useId();
   return (
     <>
-      <div className="nx-inspector__field">
-        <span className="nx-inspector__field-name" id={labelId}>
-          Columns
-        </span>
+      <FieldRow label="Columns" labelId={labelId}>
         <SegmentChoices
           options={["count", "fit"] as const}
           on={fit ? "fit" : "count"}
@@ -1042,11 +1065,8 @@ function GridRows({
             )
           }
         />
-      </div>
-      <div className="nx-inspector__field">
-        <label className="nx-inspector__field-name" htmlFor={columnsId}>
-          {fit ? "Minimum width" : "How many"}
-        </label>
+      </FieldRow>
+      <FieldRow label={fit ? "Minimum width" : "How many"} htmlFor={columnsId}>
         <DraftInput
           id={columnsId}
           value={
@@ -1065,7 +1085,7 @@ function GridRows({
             }
           }}
         />
-      </div>
+      </FieldRow>
       <GridRowsCount
         rows={arrange.rows}
         onCommit={rows => apply(planRows(tiers, editing, rows))}
@@ -1103,10 +1123,7 @@ function GridRowsCount({
 }): React.JSX.Element {
   const id = React.useId();
   return (
-    <div className="nx-inspector__field">
-      <label className="nx-inspector__field-name" htmlFor={id}>
-        Rows
-      </label>
+    <FieldRow label="Rows" htmlFor={id}>
       <DraftInput
         id={id}
         value={rows === undefined ? "" : String(rows)}
@@ -1117,7 +1134,7 @@ function GridRowsCount({
           if (Number.isInteger(count) && count > 0) onCommit(count);
         }}
       />
-    </div>
+    </FieldRow>
   );
 }
 
@@ -1208,7 +1225,7 @@ function setsSpace(
   );
 }
 
-/** The flex column a Stack in block flow becomes to space its blocks. */
+/** The flex column a Stack that spaces nothing in flow becomes for its gap. */
 function columnSteps(
   state: StyleState,
   breakpoint: string
@@ -1226,10 +1243,10 @@ function columnSteps(
 }
 
 /**
- * The editor a Stack in block flow writes its space through: a space set
- * there also writes the flex column, in the same op, so it applies and one
- * undo takes both back. A style op holds the node's whole styles, so the
- * last one for the node is extended.
+ * The editor such a Stack writes its space through: a space set there also
+ * writes the flex column, in the same op, so it applies and one undo takes
+ * both back. A style op holds the node's whole styles, so the last one for
+ * the node is extended.
  */
 function columnOnSpace(
   editor: EditorState,
@@ -1270,7 +1287,7 @@ function columnOnSpace(
   };
 }
 
-/** The shared style a Stack in block flow writes its space through, likewise. */
+/** The shared style such a Stack writes its space through, likewise. */
 function sharedColumnOnSpace(
   target: Extract<StyleTarget, { kind: "shared" }>,
   state: StyleState,
@@ -1300,16 +1317,30 @@ function sharedColumnOnSpace(
 }
 
 /**
- * The editor and target the gap writes through: in a Stack in block
- * flow, ones that also write its flex column; elsewhere the panel's own.
+ * Whether a block type spaces its blocks in block flow: it declares a
+ * default gap (`childGap`), which the page writes as the top margin of each
+ * block after the first, and which a gap set on the block replaces there.
+ * The same definition the page's stylesheet is compiled from.
+ */
+function spacesFlow(blockType: string | undefined): boolean {
+  return blockType !== undefined && getBlock(blockType)?.childGap !== undefined;
+}
+
+/**
+ * The editor and target the gap writes through: the panel's own, so a gap
+ * leaves the layout as it is. Only a Stack in block flow of a type that
+ * spaces nothing in flow (one laid out as a grid by default, such as the
+ * Accordion and the Form) still writes its flex column beside the gap, since
+ * a gap there would otherwise reach no block.
  */
 function spaceWriters(
   surroundings: StyleFieldSurroundings,
   reading: ArrangeReading,
-  target: StyleTarget
+  target: StyleTarget,
+  blockType: string | undefined
 ): { editor: EditorState; written: StyleTarget } {
   const { arrange } = reading;
-  if (arrange.mode !== "stack" || arrange.flex) {
+  if (arrange.mode !== "stack" || arrange.flex || spacesFlow(blockType)) {
     return { editor: surroundings.editor, written: target };
   }
   const { state, breakpoint, nodeId, policy } = surroundings;
@@ -1319,6 +1350,54 @@ function spaceWriters(
       target.kind === "shared"
         ? sharedColumnOnSpace(target, state, breakpoint, policy)
         : target,
+  };
+}
+
+/**
+ * What the gap fields read of where their value comes from, with the space
+ * a container puts between its blocks where nothing else sets the gap.
+ *
+ * A container's type spaces its blocks by a site variable of its own
+ * (`childGap`, the Default gap), written as a top margin on each block after
+ * the first in plain block flow and as the gap once the blocks are laid out
+ * flex or grid. Neither is a gap the cascade records for the container, so
+ * an empty gap field would show nothing at all, though that space is in
+ * force: here it reads as the container type's default, the site variable
+ * it reads, so the field shows it greyed, with where it comes from.
+ */
+function withChildGap(
+  provenanceOf: ProvenanceOf,
+  blockType: string | undefined,
+  tokenPrefix: string,
+  /** Whether a gap, a row gap or a column gap is in force here already. */
+  spaced: boolean
+): ProvenanceOf {
+  const childGap =
+    blockType === undefined ? undefined : getBlock(blockType)?.childGap;
+  // A gap set anywhere is the space in force, which the row and column gaps
+  // read through the shorthand: the type's default is not.
+  if (spaced || blockType === undefined || !isTokenRef(childGap)) {
+    return provenanceOf;
+  }
+  const origin = { kind: "blockType", type: blockType } as const;
+  return leaf => {
+    const answer = provenanceOf(leaf);
+    if (answer !== undefined && answer.provenance.kind !== "unset") {
+      return answer;
+    }
+    const provenance = {
+      kind: "inherited",
+      from: origin,
+      entry: {
+        origin,
+        property: leaf.cssProperty,
+        value: `var(${tokenCustomProperty(childGap.$token, tokenPrefix)})`,
+        state: "base",
+        breakpoint: BASE_BREAKPOINT,
+      },
+    } as const;
+    // Nothing of the block's own beneath it either: the same default shows.
+    return { provenance, badge: { kind: "none" }, beneath: provenance };
   };
 }
 
@@ -1339,15 +1418,33 @@ function GapFields({
   apartOffered: boolean;
 }): React.JSX.Element | null {
   const target = React.useContext(StyleTargetContext);
+  const tokenPrefix = React.useContext(TokenPrefixContext);
   const space = readSpace(reading.tiers, reading.editing);
   const setApart = space.rowGap !== undefined || space.columnGap !== undefined;
   const [apartAsked, setApartAsked] = React.useState(false);
   // Rows and columns set apart stay drawn wherever they apply, a Row's
   // included; only a Grid offers to set them apart.
   const apart = setApart || (apartOffered && apartAsked);
-  const { editor, written } = spaceWriters(surroundings, reading, target);
   const drawn = properties.filter(property =>
     apart ? property.property !== "gap" : property.property === "gap"
+  );
+  const blockType = findNode(
+    surroundings.editor.document.nodes,
+    surroundings.nodeId
+  )?.type;
+  const { editor, written } = spaceWriters(
+    surroundings,
+    reading,
+    target,
+    blockType
+  );
+  // One reading for as long as what it reads is the same, so the fields
+  // drawn with it keep theirs.
+  const spaced = Object.keys(space).length > 0;
+  const provenanceOf = React.useMemo(
+    () =>
+      withChildGap(surroundings.provenanceOf, blockType, tokenPrefix, spaced),
+    [surroundings.provenanceOf, blockType, tokenPrefix, spaced]
   );
   if (drawn.length === 0) return null;
   return (
@@ -1361,8 +1458,17 @@ function GapFields({
             namesSection={false}
             {...surroundings}
             editor={editor}
+            provenanceOf={provenanceOf}
           />
         ))}
+        {/* The gap in force, the container's own or its default, is the top
+            margin of each block after the first in block flow, which a
+            block's own margin overrides. Only a block's: a shared style has
+            no blocks inside it. */}
+        <GapOverridesLine
+          surroundings={surroundings}
+          asked={target.kind === "block"}
+        />
         {apartOffered && !apart ? (
           <button
             type="button"

@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { createMediaHandlers } from "../../../api/media-handlers";
 import { Nextly } from "../../../direct-api/nextly";
 import { PUBLIC_ROLE_SLUG } from "../../auth/services/public-role";
@@ -30,6 +31,9 @@ import { getMediaStorage } from "../../../storage/storage";
 import type { IStorageAdapter, StorageType } from "../../../storage/types";
 import { copyPathsOf, copyVersionOf } from "../copies/copy-rules";
 import { MEDIA_USAGE_RECORDED_KEY } from "../usage/media-usage-store";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 const ORIGIN = "http://localhost";
 const WEBP = "image/webp,*/*;q=0.8";
@@ -521,7 +525,10 @@ describe.each(getConfiguredTestDialects())(
 
     it("serves the original from a storage that cannot keep copies", async () => {
       const local = mediaStorage();
-      storeMediaIn(new Bucket("uploadthing"), "uploadthing");
+      // A custom storage that chooses every key itself, so it cannot write a
+      // copy at a key of core's choosing.
+      const ownKeys = new Bucket("own-keys");
+      storeMediaIn(ownKeys, ownKeys.pluginType);
       try {
         const item = await uploadPhoto();
         expect(

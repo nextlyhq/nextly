@@ -14,11 +14,26 @@ import {
   type BlockDocument,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { EditorState } from "../../store/editor-state";
+import { CssHint } from "../css-hint";
 
 import { SourceTag } from "./source-tag";
 import { StyleInspectorPanel } from "./style-inspector-panel";
@@ -145,7 +160,7 @@ describe("a source tag naming a variable", () => {
   function withVariable(
     from: unknown,
     entry: Record<string, unknown>,
-    label: string
+    label: string | undefined
   ) {
     const described = describeProvenance(
       {
@@ -161,17 +176,44 @@ describe("a source tag naming a variable", () => {
     return sourceWords(described, label);
   }
 
-  it("keeps to three words over a Site text row: the variable, then the site", () => {
+  it("says only the site over a Site text row, the variable in full", () => {
     expect(
       withVariable(
         { kind: "element", tag: "root" },
         { property: "font-family", value: "var(--site-font-body)" },
         "Body font"
-      ).tag
-    ).toBe("Body font · site");
+      )
+    ).toEqual({
+      tag: "site",
+      full: expect.stringMatching(/, as the Body font variable$/),
+    });
   });
 
-  it("names the site after a variable a block's defaults read", () => {
+  it("says only the site for a value of the site's own settings", () => {
+    // Which setting is the whole source's to say, not the tag's.
+    expect(
+      withVariable(
+        { kind: "element", tag: "h1" },
+        { property: "font-size", value: "48px" },
+        undefined
+      )
+    ).toEqual({ tag: "site", full: "Comes from Default text: Heading 1" });
+    expect(
+      withVariable(
+        { kind: "blockType", type: "core/section" },
+        {
+          property: "padding-block-start",
+          value: "var(--site-space-section-y)",
+        },
+        undefined
+      )
+    ).toEqual({
+      tag: "site",
+      full: "Comes from Site default: Section spacing",
+    });
+  });
+
+  it("says only the site for a variable a block's defaults read", () => {
     // A Divider's line reads the site's border color: the site sets it.
     expect(
       withVariable(
@@ -182,7 +224,7 @@ describe("a source tag naming a variable", () => {
         },
         "Border"
       ).tag
-    ).toBe("Border · site");
+    ).toBe("site");
   });
 
   it("names no site for a block default that reads no site variable", () => {
@@ -246,7 +288,7 @@ describe("a source tag naming a variable", () => {
       full: "Comes from Hero block style, as the Surface variable",
     });
     // One of the site's own settings, named in the field: the tag says
-    // which, as it does for a value reading no variable.
+    // "site", as it does for a value reading no variable.
     const site = describeProvenance(
       {
         kind: "inherited",
@@ -263,7 +305,7 @@ describe("a source tag naming a variable", () => {
       DEFAULT_TOKEN_PREFIX
     );
     if (site?.kind !== "inherited") throw new Error("not inherited");
-    expect(sourceWords(site, "Body font", true).tag).toBe(site.source);
+    expect(sourceWords(site, "Body font", true).tag).toBe("site");
   });
 });
 
@@ -310,14 +352,14 @@ describe("a source tag in a state other than Normal", () => {
 });
 
 describe("the source tag", () => {
-  it("shows its few words, and is named by the whole source", () => {
+  it("shows its few words after from, and is named by the whole source", () => {
     render(
       <SourceTag tag="H1 · site text" full="Comes from Site text: Heading 1" />
     );
     const tag = screen.getByRole("note", {
       name: "Comes from Site text: Heading 1",
     });
-    expect(tag.textContent).toBe("H1 · site text");
+    expect(tag.textContent).toBe("from H1 · site text");
   });
 
   it("says the whole source in its tooltip", async () => {
@@ -325,6 +367,43 @@ describe("the source tag", () => {
     fireEvent.pointerMove(screen.getByRole("note"));
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip.textContent).toBe("Comes from Hero block style");
+  });
+
+  describe("in a control that says what it writes", () => {
+    /** Longer than either tooltip waits, with room for one to close another. */
+    const BOTH_WOULD_HAVE_OPENED = 700;
+
+    /** What the tooltips showing say, once each has had its time to open. */
+    async function shownAfterPointingAt(element: Element): Promise<string[]> {
+      fireEvent.pointerMove(element);
+      await act(
+        () =>
+          new Promise(resolve => setTimeout(resolve, BOTH_WOULD_HAVE_OPENED))
+      );
+      return screen.queryAllByRole("tooltip").map(tip => tip.textContent ?? "");
+    }
+
+    beforeEach(() => {
+      render(
+        <CssHint writes="font-size: 15px">
+          <div data-testid="control">
+            <SourceTag tag="Hero" full="Comes from Hero block style" />
+          </div>
+        </CssHint>
+      );
+    });
+
+    it("opens its own tooltip alone, which the control's would close", async () => {
+      expect(await shownAfterPointingAt(screen.getByRole("note"))).toEqual([
+        "Comes from Hero block style",
+      ]);
+    });
+
+    it("CONTROL: the rest of the control still says what it writes", async () => {
+      expect(await shownAfterPointingAt(screen.getByTestId("control"))).toEqual(
+        ["font-size: 15px"]
+      );
+    });
   });
 });
 
@@ -429,8 +508,12 @@ describe("a value that comes from a variable", () => {
     );
     if (field === null) throw new Error("no Background color");
     const tag = field.querySelector("[data-source-tag]");
-    expect(tag?.textContent).toBe("Hero style");
+    expect(tag?.textContent).toBe("from Hero style");
     expect(field.querySelector("input")?.placeholder).toBe("Surface");
+    // With the label, where it is seen: the box has the swatch beside it and
+    // the variable's name in it.
+    expect(tag?.closest("label")).not.toBeNull();
+    expect(field.querySelector(".nx-style-inspector__in-field-tag")).toBeNull();
     expect(tag?.getAttribute("aria-label")).toBe(
       "Comes from Hero block style, as the Surface variable"
     );

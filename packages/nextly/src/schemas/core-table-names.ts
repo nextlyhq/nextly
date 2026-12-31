@@ -9,14 +9,18 @@
  * from its table's own name module, and `core-schema.ts` re-exports the list.
  */
 
+import { APPROVAL_REQUESTS_TABLE } from "./approval-requests/table-name";
 import { CACHE_TAG_EXPIRIES_TABLE } from "./cache-tag-expiries/table-name";
+import { CACHE_TAG_STALE_MARKS_TABLE } from "./cache-tag-stale-marks/table-name";
 import { CLI_CREDENTIALS_TABLE } from "./cli-credentials/table-name";
+import { CLI_SIGN_IN_REQUESTS_TABLE } from "./cli-sign-in-requests/table-name";
 import { DATA_RUNS_TABLE } from "./data-runs/table-name";
 import { DELETED_PRINCIPALS_TABLE } from "./deleted-principals/table-name";
 import { EMAIL_QUEUE_TABLE } from "./email-queue/table-name";
 import { EMAIL_QUEUE_RECIPIENTS_TABLE } from "./email-queue-recipients/table-name";
 import { EMAIL_SEND_CLAIMS_TABLE } from "./email-send-claims/table-name";
 import { EXTERNAL_IDENTITIES_TABLE } from "./external-identities/table-name";
+import { HELD_WRITES_TABLE } from "./held-writes/table-name";
 import { LIMIT_STORE_TABLE } from "./limit-store/table-name";
 import { ONE_TIME_SECRETS_TABLE } from "./one-time-secrets/table-name";
 import {
@@ -62,8 +66,12 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   PLUGIN_EVENT_DELIVERIES_TABLE,
   LIMIT_STORE_TABLE,
   CLI_CREDENTIALS_TABLE,
+  CLI_SIGN_IN_REQUESTS_TABLE,
   DATA_RUNS_TABLE,
+  HELD_WRITES_TABLE,
+  APPROVAL_REQUESTS_TABLE,
   CACHE_TAG_EXPIRIES_TABLE,
+  CACHE_TAG_STALE_MARKS_TABLE,
   SPENT_CHALLENGES_TABLE,
   SCHEMA_OWNERS_TABLE,
   "nextly_widget_layout",
@@ -89,6 +97,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   "nextly_translation_provenance",
   "nextly_translation_sources",
   "nextly_translation_suggestions",
+  "nextly_trash",
   "nextly_schedule_windows",
   "nextly_content_events",
   "nextly_content_event_parts",
@@ -106,4 +115,5 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   "nextly_dashboard_pins",
   "nextly_dashboard_preferences",
   "nextly_media_usage",
+  "nextly_recent_items",
 ] as const;

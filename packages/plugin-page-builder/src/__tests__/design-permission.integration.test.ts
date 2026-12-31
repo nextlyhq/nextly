@@ -4,7 +4,7 @@
  *
  * Paste colors, moving several colors to a group, removing them, importing
  * colors into a chosen group, a new block style made from another, and the
- * starter spacing and radius added in one click each end in a write the
+ * starter spacing and radius added as one change each end in a write the
  * panel hides from such a role. Hiding a control is not the guard: the
  * server is. So each write is sent here to the endpoint the panel writes
  * through, the site style's section save, with a body of the shape that
@@ -15,6 +15,10 @@
  *   stored site style unchanged byte for byte;
  * - then by a Design manager, as the control: stored, so the refusal above
  *   is about who asked and not about the write.
+ *
+ * The same refusals are asked of a person holding the seeded Author preset,
+ * which carries the site style's reads and updates but no design switch: a
+ * new Author reads Design read-only, and cannot publish a design change.
  *
  * The same role still reads the site style, which is what lets the panel
  * show all of it read-only. Run on every dialect the machine reaches.
@@ -34,24 +38,31 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import type { PluginDefinition } from "@nextlyhq/plugin-sdk";
+import { ServiceContainer } from "nextly";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { roleRightSlug } from "../fields/role-rights";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { STARTER_DESIGN_VALUES } from "../site-style-starter";
+import { DESIGN_CHANGES_PUBLISH_ROUTE_PATH } from "../site-style-drafts";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 
-import { holding } from "./transfer-harness";
+import { holding, sessionOf } from "./transfer-harness";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const SINGLE = `singles/${SITE_STYLE_SLUG}`;
 const VARIABLES = `plugins/${PAGE_BUILDER_PLUGIN_NAME}/variables`;
 
-/** May change the site's design. */
-const DESIGN = ["read-site-style", "update-site-style"];
+/**
+ * May change the site's design: the Single's permissions and the role's
+ * "Edit the design system" switch, which narrows them.
+ */
+const DESIGN_WITHOUT_SWITCH = ["read-site-style", "update-site-style"];
+const DESIGN = [...DESIGN_WITHOUT_SWITCH, roleRightSlug("designSystem")];
 /** Edits pages and reads the design, but may not change it. */
 const AUTHOR = [
   "read-pages",
@@ -320,6 +331,25 @@ describe.each(getConfiguredTestDialects())(
       expect(left.tokens.tokens.map(each => each.name)).toEqual([TARGET.name]);
     });
 
+    it("refuses a Design manager without the design switch each Design write, on the Single and the removal routes alike", async () => {
+      const t = await boot();
+      await countPages();
+      const manager = (await holding(t, DESIGN_WITHOUT_SWITCH)).cookie;
+      const before = await stored(t);
+      const [, body] = WRITES[0];
+      expect((await call("PATCH", SINGLE, manager, body)).status).toBe(403);
+      const chosen = SOURCE.map(each => each.name);
+      expect(
+        (await call("POST", `${VARIABLES}/remove`, manager, { ids: chosen }))
+          .status
+      ).toBe(403);
+      expect(
+        (await call("POST", `${VARIABLES}/clean-up`, manager, { ids: chosen }))
+          .status
+      ).toBe(403);
+      expect(await stored(t)).toBe(before);
+    });
+
     it("still lets that author read the site style, so the panel shows it read-only", async () => {
       const t = await boot();
       const author = (await holding(t, AUTHOR)).cookie;
@@ -328,6 +358,80 @@ describe.each(getConfiguredTestDialects())(
       expect(read.status).toBe(200);
       // SQLite hands the section back as text, so it is matched as text.
       expect(JSON.stringify(read.body)).toContain("color.source-1");
+    });
+
+    /** The service container a boot's own rows are read through. */
+    const servicesOf = (t: TestNextly) => new ServiceContainer(t.adapter);
+
+    /** The slugs the seeded preset role `slug` holds, sorted. */
+    async function presetHolds(t: TestNextly, slug: string): Promise<string[]> {
+      const role = await servicesOf(t).roles.findRoleIdBySlug(slug);
+      if (!role) throw new Error(`the ${slug} preset was not seeded`);
+      return (
+        await servicesOf(t).rolePermissions.listRolePermissions(String(role.id))
+      )
+        .map(p => `${p.action}-${p.resource}`)
+        .sort();
+    }
+
+    /** A signed-in person holding the seeded preset role `preset` alone. */
+    async function personWithPreset(
+      t: TestNextly,
+      preset: string
+    ): Promise<string> {
+      const role = await servicesOf(t).roles.findRoleIdBySlug(preset);
+      if (!role) throw new Error(`the ${preset} preset was not seeded`);
+      const email = `${preset}@design-permission.test`;
+      const made = await t.nextly.users.create({
+        email,
+        password: "Password123!",
+        data: { name: preset, isActive: true },
+      });
+      const assigned = await servicesOf(t).userRoles.assignRoleToUser(
+        made.item.id,
+        String(role.id)
+      );
+      if (!assigned.success) throw new Error("the role was not assigned");
+      return sessionOf(t, made.item.id);
+    }
+
+    it("seeds a new Author Design read-only: no design switch, the site style's read and update kept", async () => {
+      const t = await boot();
+      const holds = await presetHolds(t, "author");
+      // A new site's Author holds no switch: an author writes content, and
+      // one design change affects every page. A role that held it keeps it
+      // (the seeding preserves what is held); this install never held one.
+      expect(holds).not.toContain(roleRightSlug("designSystem"));
+      // Reading Design is what read-only needs, and the Single's update is
+      // kept, so the refusals in the next test are the switch's doing, not
+      // the permission gate's.
+      expect(holds).toEqual(
+        expect.arrayContaining(["read-site-style", "update-site-style"])
+      );
+    });
+
+    it("refuses a newly seeded Author a design write and the publish of design changes", async () => {
+      const t = await boot();
+      const author = await personWithPreset(t, "author");
+
+      // A design write through the section save, as the panel sends it.
+      await seed(t);
+      const before = await stored(t);
+      const refused = await call("PATCH", SINGLE, author, WRITES[0]![1]);
+      expect(refused.status).toBe(403);
+      expect(await stored(t)).toBe(before);
+
+      // Publishing design changes, on its route: refused like the write. The
+      // author holds the Single's update, so the switch is the only
+      // permission missing on either door; the publish door asks its rules
+      // early, so it refuses in the Single's own words.
+      const publish = await call(
+        "POST",
+        `plugins/${PAGE_BUILDER_PLUGIN_NAME}${DESIGN_CHANGES_PUBLISH_ROUTE_PATH}`,
+        author,
+        { all: true }
+      );
+      expect(publish.status).toBe(403);
     });
   }
 );

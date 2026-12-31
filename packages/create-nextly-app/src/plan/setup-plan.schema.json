@@ -41,7 +41,7 @@
           "uniqueItems": true
         },
         "images": {
-          "enum": ["local", "vercel-blob", "s3", "uploadthing", "later"]
+          "enum": ["local", "vercel-blob", "s3", "later"]
         },
         "agents": { "$ref": "#/$defs/agents" },
         "agentRules": { "$ref": "#/$defs/agentRules" },

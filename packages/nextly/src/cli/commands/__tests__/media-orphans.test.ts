@@ -7,7 +7,8 @@
  * an upload still in progress), a file of the thumbnail form under another
  * collection's prefix, and an ordinary unreferenced file. Only the old
  * left-behind thumbnail is media's to remove. Local disk uses real files;
- * S3, Vercel Blob and UploadThing a stand-in that lists files as they do.
+ * S3, Vercel Blob and a custom storage that chooses every key itself
+ * (`own-keys`) a stand-in that lists files as they do.
  * Media's files are under its own prefix, `media`, which nothing else on the
  * storage shares, so its place shows they are media's.
  */
@@ -63,11 +64,11 @@ const refs = (...paths: string[]): MediaReferences => ({
   unlocated: [],
 });
 
-/** Stored files with their times and, for UploadThing, uploaded names. */
+/** Stored files with their times and, for `own-keys`, uploaded names. */
 class Bucket implements IStorageAdapter {
   readonly files = new Map<string, StoredFileEntry>();
   failOn?: string;
-  constructor(private readonly scheme: "s3" | "vercel-blob" | "uploadthing") {}
+  constructor(private readonly scheme: "s3" | "vercel-blob" | "own-keys") {}
   put(entry: StoredFileEntry) {
     this.files.set(entry.path, entry);
   }
@@ -170,7 +171,7 @@ async function onLocalDisk(
 }
 
 function inBucket(
-  scheme: "s3" | "vercel-blob" | "uploadthing",
+  scheme: "s3" | "vercel-blob" | "own-keys",
   names: ThumbnailNames = THUMBNAILS
 ): Layout {
   const bucket = new Bucket(scheme);
@@ -198,7 +199,8 @@ function inBucket(
             ordinary: at(blob("photo.png", "media/"), TWO_HOURS_AGO),
           }
         : {
-            // UploadThing keeps no folders and its keys carry no name.
+            // A storage that chooses every key itself keeps no folders, puts
+            // no name in a key, and lists the name a file was uploaded under.
             referenced: at(randomUUID(), TWO_HOURS_AGO, names.referenced),
             orphan: at(randomUUID(), TWO_HOURS_AGO, names.orphan),
             recent: at(randomUUID(), A_MINUTE_AGO, names.recent),
@@ -220,7 +222,7 @@ const layouts: Array<[string, () => Promise<Layout> | Layout]> = [
   ["local disk", onLocalDisk],
   ["s3", () => inBucket("s3")],
   ["vercel-blob", () => inBucket("vercel-blob")],
-  ["uploadthing", () => inBucket("uploadthing")],
+  ["own-keys", () => inBucket("own-keys")],
 ];
 
 async function run(
@@ -288,7 +290,7 @@ describe("nextly media orphans", () => {
 
   // Where a thumbnail's place shows it is media's: under media's prefix, in
   // a form only media uploads give it.
-  it.each(layouts.filter(([label]) => label !== "uploadthing"))(
+  it.each(layouts.filter(([label]) => label !== "own-keys"))(
     "removes only the old left-behind thumbnail on %s with --apply, and names it",
     async (_label, make) => {
       const layout = await make();
@@ -304,12 +306,13 @@ describe("nextly media orphans", () => {
     }
   );
 
-  // UploadThing keeps no folders and its keys carry no name, so a thumbnail
-  // there is known only by the name it was uploaded under, which another
-  // uploader in the same app can give a file too. It is listed for the site
-  // to check, by its key and that name, and never removed.
-  it("lists the old left-behind thumbnail on uploadthing as one to check, and --apply leaves it", async () => {
-    const layout = inBucket("uploadthing");
+  // A storage that chooses every key itself keeps no folders and puts no
+  // name in a key, so a thumbnail there is known only by the name it was
+  // uploaded under, which another uploader in the same app can give a file
+  // too. It is listed for the site to check, by its key and that name, and
+  // never removed.
+  it("lists the old left-behind thumbnail on own-keys as one to check, and --apply leaves it", async () => {
+    const layout = inBucket("own-keys");
     const before = await layout.stored();
 
     const { code, said } = await run(layout, true);
@@ -328,7 +331,7 @@ describe("nextly media orphans", () => {
 
   // Where media's prefix is not its own, another collection can store a file
   // of the same form in the same place, so nothing shows a match is media's.
-  it.each(layouts.filter(([label]) => label !== "uploadthing"))(
+  it.each(layouts.filter(([label]) => label !== "own-keys"))(
     "lists the old left-behind thumbnail on %s as one to check when media's prefix is shared, and --apply leaves it",
     async (_label, make) => {
       const layout = await make();
@@ -817,7 +820,7 @@ describe("nextly media orphans, for admin thumbnails", () => {
     ["local disk", () => onLocalDisk(ADMIN_THUMBNAILS)],
     ["s3", () => inBucket("s3", ADMIN_THUMBNAILS)],
     ["vercel-blob", () => inBucket("vercel-blob", ADMIN_THUMBNAILS)],
-    ["uploadthing", () => inBucket("uploadthing", ADMIN_THUMBNAILS)],
+    ["own-keys", () => inBucket("own-keys", ADMIN_THUMBNAILS)],
   ];
 
   it.each(adminLayouts)(
@@ -842,7 +845,7 @@ describe("nextly media orphans, for admin thumbnails", () => {
     }
   );
 
-  it.each(adminLayouts.filter(([label]) => label !== "uploadthing"))(
+  it.each(adminLayouts.filter(([label]) => label !== "own-keys"))(
     "removes only the left-behind admin thumbnail on %s with --apply, keeping the referenced one",
     async (_label, make) => {
       const layout = await make();

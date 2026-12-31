@@ -16,7 +16,10 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { usePinAction } from "@admin/components/features/dashboard/pin-action";
-import { entryTitleValue } from "@admin/components/features/entries/entry-title";
+import {
+  entryDisplayTitle,
+  entryTitleValue,
+} from "@admin/components/features/entries/entry-title";
 import {
   DocumentLockBanner,
   EntryForm,
@@ -43,6 +46,7 @@ import {
   removedEntityHasNoTable,
 } from "@admin/components/features/entries/removed-from-code-notice";
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
+import { fieldLabelIn } from "@admin/components/features/entries/shared-changes/shared-changes-copy";
 import { useScheduleDocumentAction } from "@admin/components/features/releases/ScheduleDocumentAction";
 import { ScheduledReleaseBanner } from "@admin/components/features/releases/ScheduledReleaseBanner";
 import { useLanguageAddressRedirect } from "@admin/components/features/translations/page/useLanguageAddressRedirect";
@@ -53,19 +57,24 @@ import {
 } from "@admin/components/layout/content-measure";
 import { MeasuredPageFrame } from "@admin/components/layout/MeasuredPageFrame";
 import { PageContainer } from "@admin/components/layout/page-container";
-import { useCollectionFoldedPanel } from "@admin/components/layout/PanelFold";
+import {
+  useCollectionFoldedPanel,
+  useEditorFoldablePanel,
+} from "@admin/components/layout/PanelFold";
 import { Breadcrumbs } from "@admin/components/shared";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
 import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
+import { WayBackLink } from "@admin/components/shared/way-back-link";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { useEntryReadStart } from "@admin/hooks/queries/entry-read-start";
 import { useCollectionSchema } from "@admin/hooks/queries/useCollections";
 import { useEntry } from "@admin/hooks/queries/useEntry";
 import { usePlaceStartupReads } from "@admin/hooks/queries/usePluginRoute";
+import { useRecordOpen } from "@admin/hooks/queries/useRecentItems";
 import { useStartReleasesContaining } from "@admin/hooks/queries/useReleasesContaining";
 import {
   useStoredEntry,
@@ -80,9 +89,12 @@ import { useEditorLocale } from "@admin/hooks/useEditorLocale";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import { useTranslationMode } from "@admin/hooks/useTranslationMode";
 import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { apiErrorMessage, isApiError } from "@admin/lib/api/parseApiError";
+import { labelInSentence } from "@admin/lib/collection-label";
 import type { ShownCopy } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
+import { useContentTrail } from "@admin/lib/navigation/content-trail";
+import { openedOutcomeOf } from "@admin/lib/navigation/opened-document";
 import {
   getComponent,
   type CustomEditViewProps,
@@ -127,15 +139,19 @@ function EditEntryBreadcrumbs({
   collectionLabel: string;
   entryTitle: string;
 }) {
+  // Where the entry sits, by the one trail model, as the default editor's.
+  const trail = useContentTrail({
+    kind: "entry",
+    collection: collectionSlug,
+    plural: collectionLabel,
+    listHref: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collectionSlug }),
+    title: entryTitle,
+  });
   return (
     <Breadcrumbs
       items={[
-        { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-        {
-          label: collectionLabel,
-          href: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collectionSlug }),
-        },
-        { label: entryTitle },
+        ...trail.steps.map(step => ({ ...step })),
+        { label: trail.current },
       ]}
     />
   );
@@ -162,19 +178,50 @@ function EditEntryPageSkeleton() {
 // ============================================================================
 
 /**
- * Extract a display title from entry data.
- * Tries common title fields: title, name, label, subject, then falls back to ID.
+ * The name of a collection's list, as its list and the editor's trail say it:
+ * the plural ("Pages"), else its label; none where it is not read or names
+ * neither, since its slug is the code's name, never an author's.
+ */
+function listLabelOf(
+  collection: { label?: string; labels?: { plural?: string } } | undefined
+): string | undefined {
+  return collection?.labels?.plural || collection?.label || undefined;
+}
+
+/**
+ * Whether the entry's read was answered "not found": the entry does not
+ * exist, or it was deleted. Asked of the entry's own read, so a collection
+ * the server cannot find is not taken for a missing entry.
+ */
+function isEntryNotFound(error: unknown): boolean {
+  return isApiError(error) && error.code === "NOT_FOUND";
+}
+
+/**
+ * A missing entry, in plain words naming its kind by the collection's label
+ * for one entry ("This page doesn't exist, or it was deleted."); "entry"
+ * where the collection names none. The label reads as the admin's other
+ * sentences read it (`labelInSentence`). A collection's bare `label` is not
+ * used: it often names the list ("Pages"), which would not read as one entry.
+ */
+function missingEntryWords(
+  collection: { labels?: { singular?: string } } | undefined
+): string {
+  const singular = collection?.labels?.singular?.trim();
+  const kind = singular ? labelInSentence(singular) : "entry";
+  return `This ${kind} doesn't exist, or it was deleted.`;
+}
+
+/**
+ * What the page calls the entry: its title by the shared order, so this
+ * heading and the version comparison's name the same document the same way,
+ * or "Untitled" for an entry saved before it was titled, as its editor says.
  */
 function getEntryTitle(
   entry: Record<string, unknown>,
-  id: string,
   useAsTitle?: string
 ): string {
-  // The shared order, so this heading and the version comparison's name the
-  // same document the same way. Only the last resort is decided here: a
-  // heading must produce text, and a shortened id is what identifies an entry
-  // that says nothing about itself.
-  return entryTitleValue(entry, useAsTitle) ?? `Entry ${id.substring(0, 8)}...`;
+  return entryDisplayTitle(entry, useAsTitle);
 }
 
 // ============================================================================
@@ -221,10 +268,9 @@ export default function EditEntryPage({
   // Above every return, as a hook, so the loading outline is folded too.
   useCollectionFoldedPanel(slug);
 
-  // The panel folded, where the collection's plugin says its document
-  // screens start so, as the frame's outline of this address was drawn.
-  // Above every return, as a hook, so the loading outline is folded too.
-  useCollectionFoldedPanel(slug);
+  // The panel folds away as the person last left an editor, from the
+  // toggle at the bar's left end, unless the plugin's fold above holds.
+  useEditorFoldablePanel(slug);
 
   // Active content language for this editor. `undefined` = the app's default locale
   // (the backend resolves it). Switching triggers a refetch (useEntry is keyed by locale) and
@@ -376,6 +422,8 @@ export default function EditEntryPage({
     target: slug && id ? { kind: "collection", slug, id } : undefined,
     document: entry,
     shown: () => shownCopy.current?.(),
+    // Refusals that name fields say them by label, as the form does.
+    fieldLabelOf: fieldLabelIn(collection?.fields ?? []),
     lifecycleEnabled: collection?.status,
     translated:
       localizationEnabled &&
@@ -405,10 +453,20 @@ export default function EditEntryPage({
   // The tab names the entry as the page heading does, once both the entry and
   // the collection that says which field titles it have arrived. Above the
   // loading and error returns below, because it is a hook.
-  useDocumentTitle(
+  const shownTitle =
     entry && collection && id
-      ? getEntryTitle(entry, id, collection.admin?.useAsTitle)
-      : undefined
+      ? getEntryTitle(entry, collection.admin?.useAsTitle)
+      : undefined;
+  useDocumentTitle(shownTitle);
+  // Recorded as the person's most recent item once the entry is on screen,
+  // so Recent and ⌘K bring them back to it. Recent keeps its row from the
+  // first draw, and is told here when there is no entry to show in it.
+  useRecordOpen(
+    id && slug ? { targetType: "entry", targetSlug: slug, entryId: id } : null,
+    openedOutcomeOf({
+      loading: isLoading,
+      title: error ? undefined : shownTitle,
+    })
   );
 
   // Resolved here, above this component's loading and error returns, for the
@@ -560,13 +618,16 @@ export default function EditEntryPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );
   }
+
+  // Every way back from this page names the collection's list as its list
+  // and trail name it ("Pages"), never its slug, which is the code's name for
+  // it; "the list" where the collection is not read or names no list.
+  const backTo = `← Back to ${listLabelOf(collection) ?? "the list"}`;
 
   // Missing ID error state
   if (!id) {
@@ -579,7 +640,7 @@ export default function EditEntryPage({
         </Alert>
         <div className="mt-6 flex items-center gap-2">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
-            <Button variant="outline">← Back to {slug}</Button>
+            <Button variant="outline">{backTo}</Button>
           </Link>
           {/* A failed load while a non-default language is active is usually a
               failure of THAT fetch, and the default language is still likely to
@@ -622,7 +683,7 @@ export default function EditEntryPage({
         {removedNotice}
         <div className="mt-6">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
-            <Button variant="outline">← Back to {slug}</Button>
+            <Button variant="outline">{backTo}</Button>
           </Link>
         </div>
       </PageContainer>
@@ -636,15 +697,18 @@ export default function EditEntryPage({
       <PageContainer width={CONTENT_PAGE_MEASURE}>
         {removedNotice ? <div className="mb-6">{removedNotice}</div> : null}
         <Alert variant="destructive">
-          {/* The server's message as it is: it already says what went wrong
-              ("Not found.", "You can't see posts."). */}
+          {/* An entry the server cannot find is said in plain words, naming
+              the kind of entry; any other answer is the server's message as
+              it is ("You can't see posts."). */}
           <AlertDescription>
-            {apiErrorMessage(error, "The entry couldn't be loaded.")}
+            {!collectionError && isEntryNotFound(entryError)
+              ? missingEntryWords(collection)
+              : apiErrorMessage(error, "The entry couldn't be loaded.")}
           </AlertDescription>
         </Alert>
         <div className="mt-6">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
-            <Button variant="outline">← Back to {slug}</Button>
+            <Button variant="outline">{backTo}</Button>
           </Link>
         </div>
       </PageContainer>
@@ -661,9 +725,7 @@ export default function EditEntryPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );
@@ -674,15 +736,11 @@ export default function EditEntryPage({
     return (
       <PageContainer width={CONTENT_PAGE_MEASURE}>
         <Alert variant="destructive">
-          <AlertDescription>
-            Entry &quot;{id}&quot; not found in collection &quot;{slug}&quot;.
-          </AlertDescription>
+          <AlertDescription>{missingEntryWords(collection)}</AlertDescription>
         </Alert>
         <div className="mt-6">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
-            <Button variant="outline">
-              ← Back to {collection.label || slug}
-            </Button>
+            <Button variant="outline">{backTo}</Button>
           </Link>
         </div>
       </PageContainer>
@@ -693,10 +751,10 @@ export default function EditEntryPage({
   // The trail's step leads to the collection's list, so it says what the
   // list and the default editor's trail say: the plural ("Submissions"),
   // not the one-entry label a collection may also answer as `label`.
-  const listLabel = collection.labels?.plural || collectionLabel;
+  const listLabel = listLabelOf(collection) ?? collectionLabel;
   // Cast entry to Record<string, unknown> for getEntryTitle helper
   const entryData = entry as unknown as Record<string, unknown>;
-  const entryTitle = getEntryTitle(entryData, id, collection.admin?.useAsTitle);
+  const entryTitle = getEntryTitle(entryData, collection.admin?.useAsTitle);
   // What a plugin is handed: the entry as the API populated it. A placeholder
   // for a link the editor cannot see is the default form's own representation,
   // not part of what a custom view or an injection slot is given.
@@ -874,6 +932,8 @@ export default function EditEntryPage({
             {publishing.dialog}
             <EntryForm
               shownCopy={shownCopy}
+              discardSharedChangesAsked={publishing.discardSharedChangesAsked}
+              onSharedDiscardOffer={publishing.onSharedDiscardOffer}
               smartPublish={publishing.smartPublish}
               onPublishOthers={
                 removedFromCode ? undefined : publishing.publishOthers

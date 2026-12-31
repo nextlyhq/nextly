@@ -26,7 +26,7 @@ import { readRecordedEntities } from "../../domains/i18n/migration/recorded-befo
 import type * as LeavingMove from "../../domains/i18n/runtime/fields-leaving-on-reload";
 import { describeError } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 

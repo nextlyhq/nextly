@@ -5,7 +5,7 @@
  * the inspector's tabs, the Add panel, the Design panel — so a rename is one
  * edit and two surfaces cannot call one place by two names. The words are
  * the author's, not the code's: "Shared styles" rather than classes,
- * "Variables" rather than tokens, "Saved sections" rather than patterns.
+ * "Variables" rather than tokens, "Sections" rather than patterns.
  *
  * The words for what a variable gives the places using it are here too, by
  * kind, for the same reason, in US spelling: "color", and "size" rather than
@@ -34,14 +34,26 @@ export const EDITOR_WORDS = {
   siteText: "Default text",
   // The Text tab's named looks of text, which any block can wear.
   textStyles: "Text styles",
-  sections: "Saved sections",
+  sections: "Sections",
   content: "Content",
   style: "Style",
   advanced: "Advanced",
   settings: "Settings",
   help: "Help",
   blocks: "Blocks",
+  // The page editor's two views of one page: the page itself, on the canvas,
+  // and its fields; and the switch between them, by its name.
   page: "Page",
+  details: "Details",
+  editorView: "View",
+  // The page's own line among its fields in Details, and the way back to it.
+  pageContent: "Page content and layout",
+  editOnPage: "Edit on page",
+  // What the right panel shows on a page: the page's own settings or the
+  // selected block's; and the choice between them, by its name.
+  pageSettings: "Page settings",
+  block: "Block",
+  panelShows: "Panel shows",
 } as const;
 
 /**
@@ -68,6 +80,8 @@ export const CONVERSION_WORDS = {
   saveAsSection: "Save as section…",
   turnIntoComponent: "Turn into component…",
   detachFromComponent: "Detach from component",
+  // A block's own styles, made a shared style any block can use.
+  saveAsSharedStyle: "Save as shared style…",
 } as const;
 
 /**
@@ -115,6 +129,20 @@ export const FONT_ROLE_WORDS = {
   heading: "Headings font",
   ownFont: "Your site's own font",
   sameAsBody: "Same as body",
+  mixed: "Set per heading",
+} as const;
+
+/**
+ * The jobs the site's fonts do, as the Fonts screen names them above its
+ * table of fonts: what headings and body text are set in, each with
+ * "Change". The same setting Design → Type's rows show as "Headings font"
+ * and "Body font".
+ */
+export const FONT_JOB_WORDS = {
+  heading: "Headings",
+  body: "Body text",
+  change: "Change",
+  jobs: "What each font is for",
 } as const;
 
 /**
@@ -177,6 +205,45 @@ export const STYLE_FOLD_WORDS = {
 } as const;
 
 /**
+ * The block panel's marks for what is set on the block: the filter that
+ * keeps only those values, the way back to every setting while it is on, how
+ * many a section holds ("Spacing · 2 set"), and where a value set elsewhere
+ * comes from ("from Hero style", "from site").
+ */
+export const SET_HERE_WORDS = {
+  /** The filter's name, and the dot beside a value set where it is edited. */
+  setHere: "Set here",
+  /** Offered while the filter is on: turns it off. */
+  showAllSettings: "Show all settings",
+  /** While it is on, where the block holds nothing of its own here. */
+  nothingSetHere: "Nothing set here yet.",
+  /** While it is on, before the devices and states holding values. */
+  alsoSetOn: "Also set on",
+  /** A section heading's count of the values set in it. */
+  sectionCount: (count: number): string => `· ${String(count)} set`,
+  /** A value from elsewhere, by where it comes from. */
+  from: (source: string): string => `from ${source}`,
+} as const;
+
+/**
+ * The top of a block's settings: the header's search and the ⓘ that holds the
+ * block's one-line description, and on Style the row naming the block style
+ * the block wears, whose "Change" opens the block style cards.
+ */
+export const PANEL_TOP_WORDS = {
+  /** The header's search button, named as the field it opens is. */
+  findSetting: "Find a setting",
+  /** The ⓘ beside the block's name, which holds its description. */
+  aboutBlock: "About this block",
+  /** The row's label, before the block style's name. */
+  appliedStyle: "Applied style",
+  /** Opens the block style cards. */
+  change: "Change",
+  /** Change's name: its word first, then what it changes and the style worn. */
+  changeApplied: (style: string): string => `Change applied style: ${style}`,
+} as const;
+
+/**
  * Design's previews of text: the Body row's sample, and what a Default text
  * row that writes nothing says beside the size the canvas measures for it
  * ("16 / 1.5 · site's own"), with its tooltip.
@@ -226,6 +293,64 @@ export const DESIGN_ORDER_WORDS = {
   noSpacingSteps: "No spacing steps yet.",
 } as const;
 
+/**
+ * The form every "+ Add …" of the Design panel opens: what it is titled, what
+ * its button says, the name it suggests, and what it says while it can't add.
+ */
+export const DESIGN_ADD_WORDS = {
+  name: "Name",
+  value: "Value",
+  size: "Size",
+  lineHeight: "Line height",
+  cancel: "Cancel",
+  another: "Add another",
+  added: (name: string): string => `${name} added`,
+  addedTo: (name: string, group: string): string => `${name} added to ${group}`,
+  /** A value the form has none of yet. */
+  noValue: "Type a value first.",
+  /** A field left showing a value that can't be used. */
+  markedValue: "Correct the marked value first.",
+  noFont: "Choose a font first.",
+  chooseFont: "Choose a font",
+  groupNeedsName: "Type a name for the group first.",
+  groupTaken: (name: string): string =>
+    `Another group is already called "${name}".`,
+  forms: {
+    colour: { title: "New color", add: "Add color", example: "Accent" },
+    "type size": {
+      title: "New type size",
+      add: "Add type size",
+      example: "Large",
+    },
+    spacing: { title: "New spacing", add: "Add spacing", example: "Gutter" },
+    radius: { title: "New radius", add: "Add radius", example: "Pill" },
+    width: { title: "New width", add: "Add width", example: "Wide" },
+    shadow: { title: "New shadow", add: "Add shadow", example: "Soft" },
+    dimension: { title: "New size", add: "Add size", example: "Sidebar" },
+    number: { title: "New number", add: "Add number", example: "Columns" },
+    duration: { title: "New duration", add: "Add duration", example: "Quick" },
+    custom: {
+      title: "New custom value",
+      add: "Add custom value",
+      example: "Page grid",
+    },
+    // A font goes by its own family's name, so its form asks for none.
+    fontFamily: { title: "New font", add: "Add font", example: "" },
+    fontWeight: {
+      title: "New font weight",
+      add: "Add font weight",
+      example: "Strong",
+    },
+    group: { title: "New group", add: "Add group", example: "Accent" },
+    "text style": {
+      title: "New text style",
+      add: "Add text style",
+      example: "Intro",
+    },
+  },
+  example: (name: string): string => `For example, ${name}`,
+} as const;
+
 /** Several colours chosen on the Colors tab, and the bar that acts on them. */
 export const COLOUR_SELECTION_WORDS = {
   region: "Selected colors",
@@ -248,8 +373,12 @@ export const COLOUR_SELECTION_WORDS = {
     `Moved ${String(count)} ${count === 1 ? "color" : "colors"} to ${group}.`,
   undo: "Undo",
   removeHeading: (count: number): string => `Remove ${String(count)} colors?`,
+  // With nothing to remove the button is disabled and says what it does:
+  // "Remove colors", never "Remove 0 colors".
   removeGo: (count: number): string =>
-    `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
+    count === 0
+      ? "Remove colors"
+      : `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
   builtInStays: (name: string): string => `${name} is built in, so it stays.`,
   pageStays: (name: string): string =>
     `${name} is used on this page, so it stays.`,
@@ -276,6 +405,27 @@ export const CONTRAST_DETAIL_WORDS: Readonly<Record<ContrastLevel, string>> = {
 };
 
 /**
+ * A new colour's contrast badge: the pair it checked, then a short verdict
+ * per mode. `large` and `low` are cut short to fit the badge, and their
+ * `Rest` is said after them by a screen reader, so both hear the whole words
+ * the table uses.
+ */
+export const CONTRAST_BADGE_WORDS = {
+  contrast: "Contrast",
+  onBackground: "Text on Page background",
+  underText: "Text on this color",
+  light: "Light",
+  dark: "Dark",
+  pass: "AA ✓",
+  large: "Large",
+  largeRest: " text only",
+  low: "Low",
+  lowRest: " contrast",
+  unmeasured: "Can't be measured",
+  close: "Close",
+} as const;
+
+/**
  * The note under a colour written as a value rather than through a variable:
  * what it says in its row, and the advice its tooltip adds.
  */
@@ -294,17 +444,16 @@ export const LINK_NAME_WORDS = {
 } as const;
 
 /**
- * Under a linked Box, Card or Column's Link, where a block inside it has an
- * effect that draws it over the container's link, so a click there stops
- * following it; "Show me" selects that block.
+ * Under a linked Box, Card or Column's Link, where a block inside it scrolls
+ * and so keeps its clicks; "Show me" selects that block.
  */
-export const LINK_EFFECT_WORDS = {
+export const LINK_SCROLL_WORDS = {
   showMe: "Show me",
 } as const;
 
-/** The line naming the block whose effect shrinks a container's link. */
-export function effectShrinksLink(block: string, container: string): string {
-  return `An effect on ${block} makes only part of this ${container} clickable.`;
+/** The line naming the block that scrolls inside a linked container. */
+export function scrollKeepsClicks(block: string, container: string): string {
+  return `${block} scrolls, so a click on it doesn't open this ${container}'s link.`;
 }
 
 /**
@@ -318,9 +467,69 @@ export const SIDE_LINK_WORDS = {
 } as const;
 
 /**
+ * Padding and Margin in Style › Spacing: two linked rows, top and bottom
+ * then the sides, split into four with "Set each side". Each row picks one
+ * of the site's named steps or a custom number.
+ */
+export const SPACING_ROW_WORDS = {
+  topAndBottom: "Top & bottom",
+  sides: "Sides",
+  top: "Top",
+  right: "Right",
+  bottom: "Bottom",
+  left: "Left",
+  setEachSide: "Set each side",
+  linkSides: "Link sides",
+  none: "None",
+  // A Section's own steps, sized by the site's section spacing.
+  compact: "Compact",
+  normal: "Normal",
+  roomy: "Roomy",
+  custom: "Custom…",
+  // What "Custom…" is for, beside it in the list.
+  typeANumber: "type a number",
+  // A value written as CSS that no step, variable or number names.
+  cssValue: "CSS value",
+  // Two sides of one row that hold different values.
+  mixed: "Mixed",
+  // The dot inside a row's picker, for a value set where it is edited.
+  setHere: "Set on this block",
+  // The reset beside a row's picker.
+  backToDefault: "Back to the site's default",
+  // The value in force where nothing else names a source: CSS's own none.
+  siteDefault: "site default",
+  // A Section's own stored step, in force on another device or state.
+  thisBlock: "this block",
+} as const;
+
+/** A row holding a number of its own: "Custom · 24 px". */
+export function customSpacing(value: string): string {
+  return `Custom · ${value}`;
+}
+
+/** A row's value in force, greyed, with where it comes from. */
+export function spacingInForce(name: string, source: string): string {
+  return `${name} · ${source}`;
+}
+
+/**
+ * Said under the rows for a step that grows with the screen, at the size
+ * the canvas shows it now.
+ */
+export function spacingGrows(
+  name: string,
+  small: string,
+  large: string,
+  now: string
+): string {
+  return `${name} grows with the screen: ${small} px on phones to ${large} px on desktop. Now ${now} px.`;
+}
+
+/**
  * How a size is set in Design: "Fixed", one number and its unit, or
- * "Fluid", two sizes the size grows between across the site's screen sizes,
- * and the Text tab's box for those screen sizes. A fluid value no editor
+ * "Fluid", two sizes the size grows between across the site's fluid range,
+ * and the Text tab's box for that range. Not "screen sizes": those are the
+ * widths styles change at, a different setting. A fluid value no editor
  * made is named for what it is, never shown as its code.
  */
 export const FLUID_WORDS = {
@@ -331,14 +540,24 @@ export const FLUID_WORDS = {
   onLarge: "On large screens",
   custom: "Custom fluid size",
   changeRange: "Change range",
-  screenSizes: "Screen sizes for fluid text",
+  range: "Fluid text range",
   startsAt: "Starts growing at",
   stopsAt: "Stops growing at",
   aboutPhone: "About a phone",
   aboutLaptop: "About a laptop",
-  spacingToo: "Fluid spacing uses the same screen sizes.",
+  spacingToo: "Fluid spacing uses the same range.",
   typeTwo: "Type two sizes in px.",
   rangeRefused: "Starts growing at must be the smaller width, both in px.",
+} as const;
+
+/**
+ * A growing size switched to Fixed, before it applies: the one size it will
+ * keep, its large-screen end, said first and applied only when pressed.
+ */
+export const FIXED_KEEPS_WORDS = {
+  note: (size: string): string => `Fixed keeps ${size} on every screen.`,
+  keep: (size: string): string => `Keep ${size}`,
+  cancel: "Cancel",
 } as const;
 
 /** What a fluid size makes: "32px at 360px, growing to 48px at 1280px". */
@@ -421,7 +640,10 @@ export const PASTE_COLOR_WORDS = {
   updates: (name: string): string => `Updates ${name}`,
   linesRead: (n: number): string => `${String(n)} line${plural(n)} read`,
   nameFor: (value: string): string => `Name for ${value}`,
-  add: (n: number): string => `Add ${String(n)} color${plural(n)}`,
+  // With nothing to add the button is disabled and says what it does:
+  // "Add colors", never "Add 0 colors".
+  add: (n: number): string =>
+    n === 0 ? "Add colors" : `Add ${String(n)} color${plural(n)}`,
   summary: (adds: number, updates: number, skipped: number): string =>
     [
       `${String(adds)} new`,
@@ -544,6 +766,40 @@ export const NO_ICON_WORDS = {
 } as const;
 
 /**
+ * A list's items in the Content tab: what an item with no text shows in its
+ * field (the panel's word only, never stored or published; on the canvas the
+ * block keeps its own placeholder), and what a screen reader hears once an
+ * item is moved, by Move up, Move down or a drag.
+ */
+export const LIST_ITEM_WORDS = {
+  empty: "Empty item",
+  movedTo: (position: number): string => `Moved to position ${position}`,
+} as const;
+
+/**
+ * A block's short text held to its declared limit (a button's words, a form
+ * field's label): how many characters are left once it nears the limit, why
+ * it is refused past it, and the advice for a button's words too long for
+ * one line. In the words the page title fields use for the same count, so
+ * the admin counts one way everywhere.
+ */
+export const TEXT_LIMIT_WORDS = {
+  /** The count under a field, once it nears its limit or passes it. */
+  left: (left: number): string => {
+    const count = Math.abs(left);
+    const noun = count === 1 ? "character" : "characters";
+    return left >= 0
+      ? `${count.toLocaleString("en-US")} ${noun} left`
+      : `${count.toLocaleString("en-US")} ${noun} over the limit`;
+  },
+  /** Why a text over its limit is refused: on the field, and by the save. */
+  tooLong: (label: string, max: number): string =>
+    `${label} must be ${max.toLocaleString("en-US")} characters or less.`,
+  shorterAction:
+    "Consider a shorter action label. Put extra details beside the button.",
+} as const;
+
+/**
  * Design's font pickers and weight menus: the sections every font picker
  * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
  * a weight menu says of a weight the chosen font has no file for.
@@ -569,9 +825,9 @@ export function fontRoleNamed(
 
 /**
  * The starter spacing steps and corner sizes a new site starts with: the
- * empty Radius group's one-click add for a site that has none, the import
- * preview's offer to drop them while they are unchanged and unused, and how
- * a corner large enough to round any block reads.
+ * empty Radius group's add for a site that has none, the import preview's
+ * offer to drop them while they are unchanged and unused, and how a corner
+ * large enough to round any block reads.
  */
 export const STARTER_VALUE_WORDS = {
   add: "Add the starter spacing and radius",
@@ -579,7 +835,25 @@ export const STARTER_VALUE_WORDS = {
   removeOnImportNote:
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
   startersHeading: "Starter values",
+  // Before they are added: what is left out, and the two ways on.
+  skipped: "Already on this site, left as they are",
+  cancel: "Cancel",
+  addCount: (n: number): string => `Add ${String(n)} value${plural(n)}`,
   pill: "pill",
+} as const;
+
+/**
+ * The import preview's dark values: the Dark row of a colour the file changes
+ * while stating no dark value for it, and the offer, unticked until the
+ * author ticks it, to drop those dark values with the import.
+ */
+export const DARK_VALUE_WORDS = {
+  kept: "kept (the file has none)",
+  heading: "Dark values",
+  removeOnImport:
+    "Remove this site's dark values from the colors this file changes",
+  removeOnImportNote: (names: readonly string[]): string =>
+    `The file has no dark values, so ${names.join(", ")} would keep this site's. Without one, dark mode uses the light value.`,
 } as const;
 
 /**
@@ -605,15 +879,12 @@ export const UNIT_MENU_WORDS = {
  * how many saved values fit the field ("◇ 4", the ◇ drawn by its style), and
  * is named for a screen reader by what they are ("Saved spacing: 4"), a
  * name that holds the count it shows; the list ends with the way
- * to where those values are kept ("Manage in Design › Spacing"), and puts the
- * values made for the field first, the rest of their family under "More".
+ * to where those values are kept ("Manage in Design › Spacing").
  */
 export const SAVED_VALUES_WORDS = {
   name: (kind: string, count: number): string =>
     `Saved ${kind}: ${String(count)}`,
   manage: (tab: string): string => `Manage in Design › ${tab}`,
-  suggested: "Suggested",
-  more: "More",
   kinds: {
     spacing: "spacing",
     radius: "corner sizes",
@@ -626,6 +897,19 @@ export const SAVED_VALUES_WORDS = {
     weights: "weights",
     other: "values",
   },
+} as const;
+
+/**
+ * What a saved spacing value is for: the choice in Design › Spacing, and the
+ * end of a padding, margin or gap list, which offers the values for its kind
+ * and then the way to the rest.
+ */
+export const PURPOSE_WORDS = {
+  label: "What it's for",
+  uses: { any: "Any", padding: "Padding", margin: "Margin", gap: "Gap" },
+  showAll: "Show all spacing values…",
+  /** What choosing "Show all spacing values…" does, for a screen reader. */
+  showAllHint: "Adds the other spacing values to this list.",
 } as const;
 
 /**

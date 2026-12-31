@@ -232,7 +232,9 @@ function winningBorderColor(
     for (const decl of decls) {
       candidates.push({
         value: decl.value,
-        important: decl.important,
+        // postcss leaves `important` undefined on a declaration without
+        // `!important`; a boolean keeps the comparison below a number.
+        important: decl.important === true,
         layerRank: rankOf(layerOf(rule)),
         specificity: spec,
         order,

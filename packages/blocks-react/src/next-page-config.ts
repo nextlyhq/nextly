@@ -36,6 +36,8 @@ import type {
 } from "./context";
 import type { ImageCopies } from "./image-slot";
 import type { BlocksLayoutsProvider } from "./next-layouts";
+import type { LinkPrefetch } from "./next-link";
+import type { SkipLinkLabel } from "./page-landmarks";
 import type { BlockResolver } from "./resolver";
 import type { PageStyles } from "./styles";
 
@@ -101,12 +103,34 @@ export interface CustomCssSource {
  * A plain value needs none of this: it cannot change after the module loaded,
  * so there is nothing for a write to invalidate.
  */
+/**
+ * What a {@link SiteStylesProvider}'s read is told about the render it is for.
+ *
+ * @experimental
+ */
+export interface SiteStylesReadContext {
+  /**
+   * Whether this render may draw the site's style as it is being edited
+   * rather than as published: a preview the route's draft gate grants for
+   * this page, from a link minted to show the drafts of what the page embeds
+   * (as the builder's Preview mints), or a route set to serve every draft
+   * (`draft: true`), where it is true for everyone that route answers. Never
+   * true for a visitor of a route whose drafts are reached only through a
+   * gate. Such a read is never cached, so nothing it answers reaches another
+   * visitor.
+   */
+  readonly drafts: boolean;
+}
+
 export interface SiteStylesProvider {
-  /** Called once per render. Returning `undefined` means what omitting means. */
-  read: () =>
-    | SiteStylesInput
-    | undefined
-    | Promise<SiteStylesInput | undefined>;
+  /**
+   * Called once per render. Returning `undefined` means what omitting means.
+   * Told whether the render may draw the site's unpublished style
+   * ({@link SiteStylesReadContext}); a provider that keeps none can ignore it.
+   */
+  read: (
+    context: SiteStylesReadContext
+  ) => SiteStylesInput | undefined | Promise<SiteStylesInput | undefined>;
   /**
    * The single slugs `read` consults, so a write to one busts this page. On a
    * public route the read is cached, tagged with these, and named by the route
@@ -401,6 +425,14 @@ export interface BlocksPageConfig
    * content: a page editor must not be able to grant them from a prop, and a
    * document moved behind this route helper must not silently lose what the
    * standalone renderer was given.
+   *
+   * `remotePatterns` defaults to the page builder's,
+   * `pageBuilder({ remotePatterns })`, read from the started site, so a site
+   * states its hosts once and the editor's canvas and this route enforce the
+   * same list; the rest of a policy given here is kept beside it. Stating
+   * `remotePatterns` here is needed only on a site without a page builder, or
+   * on a route serving another site's pages: a list here wins, and one that
+   * differs from the page builder's is warned about once.
    */
   hostPolicy?: BlockHostPolicy;
   /**
@@ -410,6 +442,54 @@ export interface BlocksPageConfig
    * blocks and its HTML holds them (`PageRendererProps.blockFallback`).
    */
   blockFallback?: ReactNode;
+  /**
+   * Draw the page inside one `<main id="main-content" tabindex="-1">`, with a
+   * skip link to it as the first thing a keyboard reaches. A page whose own
+   * blocks draw a `main` (a Section or Container set to `as: "main"`) gets no
+   * second one. Off by default, since a site's own layout may hold its
+   * `main` already. The site frame follows this setting unless it is given
+   * its own `main`, so the route and the frame never draw two.
+   *
+   * @experimental
+   */
+  main?: boolean;
+  /**
+   * The skip link's words, as one string or one per language
+   * (`{ en: "Skip to content", de: "Zum Inhalt springen" }`). English where
+   * none is given.
+   *
+   * @experimental
+   */
+  skipLinkLabel?: SkipLinkLabel;
+  /**
+   * `"soft"`: a link to another page of the site (a menu's, the logo's, a
+   * button's) moves without a full reload, through `next/link`; the header
+   * and footer stay as they are. Links to other sites, files, downloads,
+   * new tabs and the API stay plain links. Unset, every link reloads the
+   * page, as before. A site that counts page views when a page loads also
+   * counts them on each soft move (see the docs).
+   *
+   * @experimental
+   */
+  links?: "soft";
+  /**
+   * Where the site's font faces are served as a stylesheet of their own, from
+   * the name of their bytes: the page links it and the inline site sheet
+   * carries no `@font-face`. The page builder's `pageBuilderFonts()` sets it
+   * to the stylesheet its route serves. Unset, the font faces stay inline,
+   * as before. A page that shows drafts keeps them inline either way.
+   *
+   * @experimental
+   */
+  fontsStylesheet?: (contentHash: string) => string;
+  /**
+   * How a soft link prefetches the page it leads to: `"auto"` (the default,
+   * Next.js's own), `"intent"` (once a visitor points at it or focuses it)
+   * or `false`. A page that shows drafts never prefetches.
+   *
+   * @experimental
+   */
+  linkPrefetch?: LinkPrefetch;
   /**
    * What the route draws around each page it serves (`PageSurroundings`).
    * A content page's provider may supply it for every page and entry.
@@ -455,6 +535,13 @@ export interface BlocksPageConfig
    * shape. Passed to the renderer AND used when deriving metadata, so a site
    * that raised `maxNodes` for long pages does not have its metadata derived
    * from a tree truncated against the default.
+   *
+   * Defaults to the page builder's, `pageBuilder({ limits })`, read from the
+   * started site, so a site states its limits once and its pages are drawn
+   * under the ones the editor saves them under; else the engine's defaults.
+   * Stating them here is needed only on a site without a page builder, or on
+   * a route serving another site's pages: a value here wins, and one that
+   * differs from the page builder's is warned about once.
    */
   limits?: DocumentLimits;
   /**
@@ -786,6 +873,15 @@ export interface ContentPageConfig {
       id: string,
       locale: string | undefined
     ) => Promise<ContentTemplate | null>;
+    /**
+     * Further collections whose writes change what {@link readFor} answers,
+     * such as where an entry's pick of one of its collection's templates is
+     * kept: the entry's cached design is tagged with each, beside
+     * `collection`, so a write to any of them refreshes it.
+     *
+     * @experimental Settles with entries' own designs.
+     */
+    readonly readForCollections?: readonly string[];
   };
   /**
    * The addresses collections' entries hold in `locale` under the path

@@ -42,6 +42,7 @@ import {
   type PreviewEntriesReads,
   type PreviewEntryReads,
 } from "./template-preview-route";
+import { noPickServices } from "../__tests__/template-pick-services";
 
 /** A collection that may have a template, with Draft/Published and a title. */
 const POSTS = {
@@ -550,6 +551,9 @@ describe("the list route reads AS THE CALLER", () => {
       guard: () => ({
         templatesCollection: "templates",
         holderOf: async () => null,
+        templatesOf: async () => [],
+        workingDraftTitleOf: async () => null,
+        picks: noPickServices(),
         // An own design's lookups and the address reads, which the
         // preview's list never makes.
         entryExists: async () => true,

@@ -61,6 +61,16 @@ let handed: DocumentTabProps | undefined;
 /** Writes the Single's tagline through the form's own control. */
 function SeoTab(props: DocumentTabProps): JSX.Element {
   handed = props;
+  // These tests show the live document, where the tab holds the form's
+  // control; the past-version arm carries none, and a fixture for it is not
+  // what they are about.
+  return "pastVersion" in props ? <></> : <LiveSeoTab {...props} />;
+}
+
+/** The live arm's tab: the body every test here drives. */
+function LiveSeoTab(
+  props: Extract<DocumentTabProps, { control: unknown }>
+): JSX.Element {
   const { field } = useController({ control: props.control, name: "tagline" });
   return (
     <label>
@@ -122,7 +132,8 @@ describe("a plugin's tab on a Single", () => {
       context: { single: "homepage" },
       documentLock: { readOnly: false, actionsDisabled: false },
     });
-    expect(handed?.control).toBeDefined();
+    const live = handed && "control" in handed ? handed : undefined;
+    expect(live?.control).toBeDefined();
   });
 
   it("keeps what each tab wrote, shows the tab's in the fields, and submits all of it from the tab", async () => {

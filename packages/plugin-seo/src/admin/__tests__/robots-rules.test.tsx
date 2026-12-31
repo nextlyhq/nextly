@@ -56,6 +56,7 @@ let rereads: number;
 function serving(
   document: Record<string, unknown>,
   state: ConnectionsBody = {
+    searchPings: "sent",
     searchConsole: { configured: true },
     indexNow: {},
   }

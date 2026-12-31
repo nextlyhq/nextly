@@ -14,6 +14,7 @@
  *
  * @module domains/ai/ai-switch
  */
+import { copyOfDefinition } from "../../plugins/part-states";
 import { resolutionError } from "../../plugins/resolution-error";
 
 import { AI_CAPABILITY, AI_LOCK_OFF, AI_LOCK_VARIABLE } from "./ai-contract";
@@ -195,7 +196,9 @@ export function aiPluginsForStart<P extends LockedPlugin>(
   const { providing, needing } = aiQuietPlugins(plugins, sources, before);
   const quiet = new Set([...providing, ...needing]);
   return plugins.map(plugin =>
-    quiet.has(plugin.name) ? { ...plugin, enabled: false } : plugin
+    quiet.has(plugin.name)
+      ? copyOfDefinition(plugin, () => ({ ...plugin, enabled: false }))
+      : plugin
   );
 }
 
@@ -236,6 +239,8 @@ export function aiQuietNotice(
 const globalForAILock = globalThis as unknown as {
   /** This boot's source of the lock, null when nothing locks AI off. */
   __nextly_aiLockSource?: AILockSourceName | null;
+  /** The plugins this boot kept quiet for the lock, by name. */
+  __nextly_aiQuietPlugins?: readonly string[];
 };
 
 /**
@@ -247,9 +252,13 @@ export function recordAILock(sources: AILockSources): void {
   globalForAILock.__nextly_aiLockSource = aiLockSource(sources);
 }
 
-/** Forget the boot's answer, for a process whose boot has been undone. */
+/**
+ * Forget the boot's answer, and the plugins it kept quiet, for a process
+ * whose boot has been undone.
+ */
 export function forgetAILock(): void {
   globalForAILock.__nextly_aiLockSource = undefined;
+  globalForAILock.__nextly_aiQuietPlugins = undefined;
 }
 
 /**
@@ -270,4 +279,36 @@ export function aiLockSourceOfBoot(): AILockSourceName | null {
  */
 export function aiTurnedOff(): boolean {
   return aiLockSourceOfBoot() !== null;
+}
+
+/**
+ * Whether a boot has recorded the lock ({@link recordAILock}): until one has,
+ * {@link aiTurnedOff} knows only the environment, and the config's
+ * `ai: "off"` is not read yet.
+ */
+export function aiLockRecorded(): boolean {
+  return globalForAILock.__nextly_aiLockSource !== undefined;
+}
+
+/**
+ * Keep the plugins this boot kept quiet for the lock, as the start judged
+ * them ({@link aiQuietPlugins} over its final plugin list): those providing
+ * AI, then those needing it. Recorded beside the lock, once per boot, so the
+ * AI status can name them for the rest of the boot without judging the plugin
+ * list again; the admin hides their permissions on the roles screen while AI
+ * is turned off, as they are kept but not enforced.
+ */
+export function recordAIQuietPlugins(quiet: AIQuiet): void {
+  globalForAILock.__nextly_aiQuietPlugins = Object.freeze([
+    ...quiet.providing,
+    ...quiet.needing,
+  ]);
+}
+
+/**
+ * The plugins this boot kept quiet for the lock, by name: none while AI is
+ * on, and none before any boot has recorded them.
+ */
+export function aiQuietPluginsOfBoot(): readonly string[] {
+  return globalForAILock.__nextly_aiQuietPlugins ?? [];
 }

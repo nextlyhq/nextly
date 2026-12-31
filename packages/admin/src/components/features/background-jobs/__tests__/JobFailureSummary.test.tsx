@@ -45,6 +45,7 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     sweep: false,
     cancelRequestedAt: null,
     personActions: [],
+    stuckSince: null,
     createdAt: "2026-09-02T11:00:00.000Z",
     updatedAt: "2026-09-02T11:30:00.000Z",
     ...overrides,
@@ -147,7 +148,7 @@ describe("JobFailureSummary", () => {
     useJobs.mockReturnValue(holding([job()]));
     const { unmount } = render(<JobFailureSummary linkToMonitor={false} />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Retry or cancel it from its row."
+      "Retry or discard it from its row."
     );
     unmount();
     render(<JobFailureSummary />);
@@ -209,6 +210,84 @@ describe("JobFailureSummary", () => {
     // The premise: the core really names at least one such state, so this is
     // not an empty filter that selects everything.
     expect(ATTENTION_STATES.length).toBeGreaterThan(0);
+  });
+
+  it("asks the server for Stuck jobs by their mark, beside the failures, never for every pending job", () => {
+    // Stuck is stored `pending`. Adding `pending` to the states would fetch
+    // every waiting job, and a busy queue would crowd out the failures; the
+    // mark is asked for alongside instead.
+    useJobs.mockReturnValue(holding([]));
+    render(<JobFailureSummary />);
+    expect(useJobs).toHaveBeenCalledWith(
+      expect.objectContaining({ states: ["failed"], stuck: "also" }),
+      expect.anything()
+    );
+  });
+
+  it("tells Stuck work apart: still tried, reported once, with its last error", () => {
+    useJobs.mockReturnValue(
+      holding([
+        job({
+          status: "stuck",
+          state: "pending",
+          sweep: true,
+          stuckSince: "2026-09-02T11:00:00.000Z",
+          lastError: "connect ECONNREFUSED 10.0.0.4:5432\n    at connect",
+        }),
+      ])
+    );
+    render(<JobFailureSummary linkToMonitor={false} />);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("A background task is stuck");
+    expect(notice).toHaveTextContent(
+      "releases:drain keeps failing. Nextly tries it again on a slow schedule and won’t email again unless the error changes or a Retry now fails. Last error: connect ECONNREFUSED 10.0.0.4:5432 Use Retry now on its row to try it straight away."
+    );
+    // Never the words for a failure for good, which are false of it.
+    expect(notice).not.toHaveTextContent(/will not be retried/);
+  });
+
+  it("counts Stuck jobs as a lower bound when the window was cut short", () => {
+    // The server had more rows than the read asked for: the count is at
+    // least this many, and the notice must not present it as the total.
+    const stuckJob = (id: string, slug: string) =>
+      job({
+        id,
+        slug,
+        status: "stuck",
+        state: "pending",
+        stuckSince: "2026-09-02T11:00:00.000Z",
+      });
+    useJobs.mockReturnValue(
+      holding(
+        [stuckJob("j1", "releases:drain"), stuckJob("j2", "webhooks:drain")],
+        true
+      )
+    );
+    render(<JobFailureSummary />);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent(/At least 2 background tasks are stuck/);
+    expect(notice).toHaveTextContent(
+      /Counted among the most recent jobs loaded; more may be stuck\./
+    );
+  });
+
+  it("shows a failure and a Stuck job as two notices", () => {
+    useJobs.mockReturnValue(
+      holding([
+        job(),
+        job({
+          id: "j2",
+          slug: "webhooks:drain",
+          status: "stuck",
+          stuckSince: "2026-09-02T11:00:00.000Z",
+        }),
+      ])
+    );
+    render(<JobFailureSummary />);
+    const notices = screen.getAllByRole("status");
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toHaveTextContent("A background job failed");
+    expect(notices[1]).toHaveTextContent("A background task is stuck");
   });
 
   it("asks the SERVER for one task rather than filtering the window", () => {

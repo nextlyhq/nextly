@@ -4,10 +4,12 @@
  *
  * - A block at the very top of a page with no header draws its toolbar inside
  *   its own top-left corner, so the block after it stays uncovered; a tall
- *   Section at the top does the same. Under a Layout header the toolbar sits
+ *   Section at the top does the same. Under a page's header the toolbar sits
  *   above the first block, over the header, and over no page block.
- * - While the author types in a block whose toolbar is inside it, the toolbar
- *   steps aside, and comes back when the pointer moves.
+ * - While the author types in a top Heading, its toolbar holds the text
+ *   buttons below the Heading, clear of the line being typed. A List's items
+ *   have no text buttons: its toolbar steps aside, and comes back when the
+ *   pointer moves.
  * - A block locked in Layers offers "Unlock" on its toolbar, which unlocks it
  *   as one edit that undo takes back. A block inside a locked one says which
  *   block holds it, with "Select it".
@@ -26,6 +28,7 @@ import {
 
 import { gotoAdmin } from "../support/admin";
 import { canvasFrame, canvasLayer } from "../support/canvas-frame";
+import { partComponent } from "../support/site-parts";
 import { test } from "../support/test";
 
 import {
@@ -115,15 +118,30 @@ function roomyHeading(id: string, words: string): Record<string, unknown> {
   };
 }
 
+/** A List of `items`, roomy as {@link roomyHeading} is. */
+function roomyList(
+  id: string,
+  items: readonly string[]
+): Record<string, unknown> {
+  return {
+    ...roomyHeading(id, ""),
+    type: "core/list",
+    props: { items },
+  };
+}
+
 function text(id: string, words: string): Record<string, unknown> {
   return { id, type: "core/text", version: 1, props: { text: words } };
 }
 
-/** A draft page holding `nodes`, with no header or footer unless named. */
+/**
+ * A draft page holding `nodes`, with no footer, and no header unless one is
+ * named.
+ */
 async function createPage(
   request: APIRequestContext,
   nodes: readonly unknown[],
-  layout?: string
+  header?: string
 ): Promise<string> {
   const at = stamp();
   return idOf(
@@ -133,66 +151,45 @@ async function createPage(
         slug: `toolbar-${at}`,
         status: "draft",
         content: { formatVersion: 1, kind: "page", nodes },
-        ...(layout === undefined
-          ? { noHeaderFooter: true }
-          : { layout, noHeaderFooter: false }),
+        ...(header === undefined ? { noHeader: true } : { header }),
+        noFooter: true,
       },
     }),
     "creating the page"
   );
 }
 
-/** A published Layout whose header is a published component of one heading. */
-async function layoutWithHeader(request: APIRequestContext): Promise<string> {
+/** A published header component, a band of one heading, and its id. */
+async function headerComponent(request: APIRequestContext): Promise<string> {
   const at = stamp();
-  const header = await idOf(
-    await request.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `Header ${at}`,
-        slug: `toolbar-header-${at}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          // A header as a site draws one: a band with room in it, taller
-          // than the toolbar.
-          nodes: [
-            {
-              id: "band",
-              type: "core/section",
-              version: 1,
-              props: { as: "section", contained: true },
-              styles: {
-                base: {
-                  base: {
-                    padding: {
-                      blockStart: "32px",
-                      blockEnd: "32px",
-                      inlineStart: "24px",
-                      inlineEnd: "24px",
-                    },
-                  },
-                },
+  return partComponent(request, {
+    title: `Header ${at}`,
+    slug: `toolbar-header-${at}`,
+    area: "header",
+    // A header as a site draws one: a band with room in it, taller than the
+    // toolbar.
+    nodes: [
+      {
+        id: "band",
+        type: "core/section",
+        version: 1,
+        props: { as: "section", contained: true },
+        styles: {
+          base: {
+            base: {
+              padding: {
+                blockStart: "32px",
+                blockEnd: "32px",
+                inlineStart: "24px",
+                inlineEnd: "24px",
               },
-              slots: { children: [heading("h", `Site header ${at}`)] },
             },
-          ],
+          },
         },
-        status: "published",
+        slots: { children: [heading("h", `Site header ${at}`)] },
       },
-    }),
-    "creating the header component"
-  );
-  return idOf(
-    await request.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Toolbar layout ${at}`,
-        slug: `toolbar-layout-${at}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the Layout"
-  );
+    ],
+  });
 }
 
 async function openBuilder(page: Page, id: string, first: string) {
@@ -260,15 +257,34 @@ async function barOn(page: Page, side: string): Promise<Box> {
   return box;
 }
 
+/**
+ * Open `words` for typing with a double-click near their end, past a toolbar
+ * that sits over their start, and type. Answers where the pointer is.
+ */
+async function typeAtTheEndOf(
+  page: Page,
+  words: Locator
+): Promise<{ x: number; y: number }> {
+  const point = await glyphPoint(page, words, 0.9);
+  await page.mouse.dblclick(point.x, point.y);
+  // The element inline editing marks as the one being typed into.
+  await expect(canvasFrame(page).locator("[data-nx-editing]")).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.keyboard.type(" now");
+  return point;
+}
+
 const HEADING = "a0000000-0000-4000-8000-00000000f001";
 const NEXT = "a0000000-0000-4000-8000-00000000f002";
 const SECTION = "a0000000-0000-4000-8000-00000000f003";
 const INNER = "a0000000-0000-4000-8000-00000000f004";
 const HERO = "a0000000-0000-4000-8000-00000000f005";
 const TITLE = "a0000000-0000-4000-8000-00000000f006";
+const LIST = "a0000000-0000-4000-8000-00000000f007";
 
 const LONG =
-  "A heading at the very top of the page, long enough to run well past the toolbar";
+  "The first words at the very top of the page, long enough to run well past the toolbar";
 
 test.describe("the block toolbar with no room above, and on a locked block", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -376,18 +392,18 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     page,
   }) => {
     await gotoAdmin(page, "/");
-    const layout = await layoutWithHeader(page.request);
+    const header = await headerComponent(page.request);
     const id = await createPage(
       page.request,
       [
         heading(HEADING, "The first block of the page"),
         text(NEXT, "The block after it."),
       ],
-      layout
+      header
     );
     await openBuilder(page, id, HEADING);
-    const header = canvasFrame(page).locator('[data-nx-region="header"]');
-    await expect(header).toBeVisible({ timeout: 30_000 });
+    const region = canvasFrame(page).locator('[data-nx-region="header"]');
+    await expect(region).toBeVisible({ timeout: 30_000 });
     await select(page, HEADING);
 
     const bar = await barOn(page, "above");
@@ -399,7 +415,7 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     }
   });
 
-  test("steps aside while the author types in a top Heading, and comes back when the pointer moves", async ({
+  test("holds the text buttons below a top Heading while the author types in it, and goes back inside after", async ({
     page,
   }) => {
     const id = await createPage(page.request, [
@@ -410,15 +426,34 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     await select(page, HEADING);
     await barOn(page, "inside");
 
-    // Into the Heading's text past the toolbar, which sits over its start.
-    const words = await field(page, HEADING, "text");
-    const point = await glyphPoint(page, words, 0.9);
-    await page.mouse.dblclick(point.x, point.y);
-    // The element inline editing marks as the one being typed into.
-    await expect(canvasFrame(page).locator("[data-nx-editing]")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.keyboard.type(" now");
+    await typeAtTheEndOf(page, await field(page, HEADING, "text"));
+    // Clear of the line being typed, so it has no need to step aside.
+    const bar = await barOn(page, "below");
+    expect(overlaps(bar, await boxOf(page, HEADING))).toBe(false);
+    await expect(toolbar(page)).toHaveAccessibleName("Text formatting");
+    await expect(toolbar(page)).not.toHaveAttribute("data-typing", "");
+    await expect(toolbar(page)).toHaveCSS("opacity", "1");
+
+    await page.keyboard.press("Escape");
+    await expect(toolbar(page)).toHaveAccessibleName("Block actions");
+    await barOn(page, "inside");
+  });
+
+  test("steps aside while the author types in a top List, and comes back when the pointer moves", async ({
+    page,
+  }) => {
+    const id = await createPage(page.request, [
+      roomyList(LIST, [LONG, "A second item"]),
+      text(NEXT, "The block after it."),
+    ]);
+    await openBuilder(page, id, LIST);
+    await select(page, LIST);
+    await barOn(page, "inside");
+
+    const point = await typeAtTheEndOf(
+      page,
+      await field(page, LIST, "items.0")
+    );
     // Stepped aside: transparent, so the line being typed shows through, and
     // still focusable for Alt+F10.
     await expect(toolbar(page)).toHaveAttribute("data-typing", "");

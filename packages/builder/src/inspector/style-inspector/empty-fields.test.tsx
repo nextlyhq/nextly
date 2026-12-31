@@ -20,7 +20,15 @@ import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { EditorState } from "../../store/editor-state";
 import { styleControlsFor } from "../../styles/style-controls";
@@ -116,7 +124,8 @@ function styleOf(
     const toggle = screen.getByRole("button", {
       name: new RegExp(`^${name}(\\s?has changes)?$`),
     });
-    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+    if (toggle.getAttribute("aria-expanded") !== "true")
+      fireEvent.click(toggle);
   }
 }
 
@@ -198,8 +207,11 @@ describe("an Effects range", () => {
 
 /** A Letter spacing field holding `stored`, its writes collected. */
 function letterSpacing(stored?: string) {
-  const property = STYLE_CATALOG.find(each => each.property === "letterSpacing");
-  if (property === undefined) throw new Error("no letterSpacing in the catalog");
+  const property = STYLE_CATALOG.find(
+    each => each.property === "letterSpacing"
+  );
+  if (property === undefined)
+    throw new Error("no letterSpacing in the catalog");
   const [control] = styleControlsFor(property).controls;
   if (control === undefined) throw new Error("letterSpacing has no control");
   const onCommit = vi.fn((): CommitOutcome => "applied");
@@ -262,61 +274,82 @@ describe("an empty Letter spacing", () => {
 });
 
 describe("the source tag in an empty field's box", () => {
-  /** A Font size field reached by 16px, storing what it commits. */
-  function Live(): React.JSX.Element {
+  /**
+   * A field reached by `value`, storing what it commits, each keystroke
+   * written as the Style tab writes it.
+   */
+  function Live({
+    property: name,
+    value,
+  }: {
+    property: string;
+    value: string;
+  }): React.JSX.Element {
     const [stored, setStored] = React.useState<string | undefined>(undefined);
-    const property = STYLE_CATALOG.find(each => each.property === "fontSize");
+    const property = STYLE_CATALOG.find(each => each.property === name);
     const control =
       property === undefined
         ? undefined
         : styleControlsFor(property).controls[0];
-    if (control === undefined) throw new Error("fontSize has no control");
+    if (control === undefined) throw new Error(`${name} has no control`);
+    const reached = stored === undefined;
     return (
-      <InheritedValue.Provider value={stored === undefined ? "16px" : undefined}>
-        <InheritedTag.Provider
-          value={{ tag: "Body · default text", full: "Comes from Default text: Body" }}
-        >
-          <NumericField
-            id="size"
-            control={control}
-            stored={stored}
-            tokens={undefined}
-            actionName="Font size"
-            describedBy={undefined}
-            onCommit={value => {
-              setStored(value === null ? undefined : String(value));
-              return "applied";
-            }}
-          />
-        </InheritedTag.Provider>
-      </InheritedValue.Provider>
+      <TypesLiveContext.Provider value={true}>
+        <InheritedValue.Provider value={reached ? value : undefined}>
+          <InheritedTag.Provider
+            value={
+              reached
+                ? { tag: "Body", full: "Comes from Default text: Body" }
+                : undefined
+            }
+          >
+            <NumericField
+              id="field"
+              control={control}
+              stored={stored}
+              tokens={undefined}
+              actionName={name}
+              describedBy={undefined}
+              onCommit={next => {
+                setStored(next === null ? undefined : String(next));
+                return "applied";
+              }}
+            />
+          </InheritedTag.Provider>
+        </InheritedValue.Provider>
+      </TypesLiveContext.Provider>
     );
   }
 
-  const tagBox = (): HTMLElement | null =>
-    document.querySelector(".nx-style-inspector__in-field-tag");
+  const tagInBox = (): string | null | undefined =>
+    document.querySelector(".nx-style-inspector__in-field-tag")?.textContent;
+  const input = (): HTMLInputElement =>
+    document.getElementById("field") as HTMLInputElement;
 
-  it("marks the value in force inside the box, where it shows", () => {
-    render(<Live />);
-    expect(tagBox()?.textContent).toBe("Body · default text");
-    expect(tagBox()?.hasAttribute("data-held")).toBe(false);
+  it("follows a short plain number", () => {
+    render(<Live property="lineHeight" value="1.5" />);
+    expect(input().placeholder).toBe("1.5");
+    expect(tagInBox()).toBe("from Body");
   });
 
-  it("keeps its place, out of sight, while a value of the field's own is typed", () => {
-    // As the Style tab draws it: each keystroke is written.
-    render(
-      <TypesLiveContext.Provider value={true}>
-        <Live />
-      </TypesLiveContext.Provider>
-    );
-    const input = document.getElementById("size") as HTMLInputElement;
-    fireEvent.focus(input);
-    fireEvent.change(input, { target: { value: "20" } });
-    // Written already, so nothing reaches the field now; the box doesn't
-    // shift beside the value being typed.
-    expect(tagBox()?.hasAttribute("data-held")).toBe(true);
-    fireEvent.blur(input);
-    expect(tagBox()).toBeNull();
+  it("is left to the label beside a unit, which takes the box's room", () => {
+    render(<Live property="fontSize" value="16px" />);
+    // CONTROL: the value in force is in the box, its unit beside it.
+    expect(input().placeholder).toBe("16");
+    expect(screen.getByRole("combobox").textContent).toBe("px");
+    expect(tagInBox()).toBeUndefined();
+  });
+
+  it("is left to the label after a value too long to share the box", () => {
+    render(<Live property="lineHeight" value="1.4285" />);
+    expect(input().placeholder).toBe("1.4285");
+    expect(tagInBox()).toBeUndefined();
+  });
+
+  it("goes once a value of the field's own is typed", () => {
+    render(<Live property="lineHeight" value="1.5" />);
+    fireEvent.focus(input());
+    fireEvent.change(input(), { target: { value: "2" } });
+    expect(tagInBox()).toBeUndefined();
   });
 });
-

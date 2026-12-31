@@ -29,7 +29,7 @@
 import { checkCssClassNames, findNode } from "@nextlyhq/blocks-engine";
 import { registeredBlocks } from "@nextlyhq/blocks-react";
 import type { BlockResolver } from "@nextlyhq/blocks-react";
-import { Button, Input, Label } from "@nextlyhq/ui";
+import { Button, Input } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
@@ -56,6 +56,7 @@ import {
   type Draft,
   type RowProblem,
 } from "./custom-attributes";
+import { FieldRow } from "./field-row";
 import { designReadOnlyReason, lockViewOf } from "./inspector";
 import { SettingSlot } from "./settings-filter";
 
@@ -454,8 +455,7 @@ export function AdvancedPanel({
         </p>
       )}
       <SettingSlot ids={["anchor"]}>
-        <div className="nx-inspector__field">
-          <Label htmlFor="nx-block-css-id">Anchor (ID)</Label>
+        <FieldRow label="Anchor (ID)" htmlFor="nx-block-css-id">
           {/* What it writes, the root element's `id`, under what it is for:
               its hint lives in its tooltip, which a tap opens too. */}
           <CssHint
@@ -526,7 +526,7 @@ export function AdvancedPanel({
               </Button>
             </p>
           )}
-        </div>
+        </FieldRow>
       </SettingSlot>
 
       <SettingSlot ids={["cssClasses"]}>
@@ -727,8 +727,7 @@ function CssClassesField({
   const refused = checkCssClassNames(finishedText(draft, finished)).refused;
   const refusedId = `${id}-refused`;
   return (
-    <div className="nx-inspector__field">
-      <Label htmlFor={id}>CSS classes</Label>
+    <FieldRow label="CSS classes" htmlFor={id}>
       {/* What it writes, names on the root element's `class`, under how to
           write them: its hint lives in its tooltip, which a tap opens too. */}
       <CssHint
@@ -783,7 +782,7 @@ function CssClassesField({
           {refusal}
         </p>
       )}
-    </div>
+    </FieldRow>
   );
 }
 

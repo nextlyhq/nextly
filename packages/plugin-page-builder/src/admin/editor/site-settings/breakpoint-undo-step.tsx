@@ -30,6 +30,10 @@ import {
   type SkippedLine,
 } from "./breakpoint-undo-flow";
 import type { BreakpointUndo } from "./use-breakpoint-undo";
+import {
+  WAITING_DESIGN_CHANGES_WORDS,
+  WaitingDesignChanges,
+} from "./waiting-design-changes";
 
 /**
  * The step that takes the breakpoint list's place: the confirmation, this
@@ -109,6 +113,14 @@ export function UndoStepPanel({
         titleRef={title}
         title={words.title}
         message={words.body}
+        // Refused while shared style changes wait for Publish: they are
+        // named here, to publish or discard, and then undone again.
+        remedy={
+          <WaitingDesignChanges
+            again={WAITING_DESIGN_CHANGES_WORDS.undoAgain}
+            onDone={undo.back}
+          />
+        }
       >
         <Button type="button" variant="outline" onClick={undo.back}>
           Back

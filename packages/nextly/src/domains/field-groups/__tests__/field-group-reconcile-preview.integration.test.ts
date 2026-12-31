@@ -23,6 +23,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -58,11 +59,15 @@ for (const dialect of getConfiguredTestDialects()) {
     async function seedHealthy() {
       current = await createTestNextly({ dialect });
       const registry = current.getService("fieldGroupRegistryService");
-      await current.nextly.fieldGroups.create({
-        slug,
-        label: "Preview subject",
-        fields: FIELDS,
-      });
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug,
+          label: "Preview subject",
+          fields: FIELDS,
+        }
+      );
       return { registry, row: await registry.getComponent(slug) };
     }
 

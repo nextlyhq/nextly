@@ -36,7 +36,6 @@ import { commitOnEnter } from "../commit-on-enter";
 import { useFieldDescription } from "../css-hint";
 
 import { useUnsetHint } from "./inherited-value";
-import { CompactSides, fieldDescribedBy } from "./spacing-box";
 import {
   StyleTargetContext,
   TypesLiveContext,
@@ -152,14 +151,6 @@ export function useHeldBlur(
       if (!open.current && !within(event.relatedTarget)) flush();
     },
   };
-}
-
-/**
- * A side's tooltip: its whole value, for one the narrow cell cannot show, or
- * none where there is nothing to show or the field is not a side.
- */
-function sideTitle(compact: boolean, draft: string): string | undefined {
-  return compact && draft !== "" ? draft : undefined;
 }
 
 /**
@@ -506,9 +497,7 @@ export function TextField({
   // Typed since focus: the text is then shown as typed, since a unit on its
   // way in ("2c" for "2ch") would read as a unit to leave out and be cut.
   const [typing, setTyping] = useTyping(editing);
-  // A side of the spacing box says "–" while unset: a hint would not fit.
-  const compact = React.useContext(CompactSides);
-  const hint = useUnsetHint(unsetWords(compact, fallbackHint, control));
+  const hint = useUnsetHint(fallbackHint ?? placeholderFor(control));
   const { commit, onChange } = useFieldWrites({
     draft,
     stored,
@@ -524,12 +513,9 @@ export function TextField({
     <Input
       id={id}
       {...shownText(display, typing, draft, hint)}
-      // A side of the spacing box is narrow: its whole value is in its
-      // tooltip, for one the cell cannot show.
-      title={sideTitle(compact, draft)}
       // A value, not words: no list of earlier entries over the field.
       autoComplete="off"
-      aria-describedby={fieldDescribedBy(described, compact, id)}
+      aria-describedby={described}
       aria-invalid={invalid ? true : undefined}
       // Written as it is typed, so the canvas follows; the stretch of typing
       // is one undo step, which blur and Enter end.
@@ -868,16 +854,4 @@ function placeholderFor(control: StyleControl): string {
   if (leaf.kind === "dimension") return "";
   if (leaf.kind === "number") return numberHint(leaf);
   return FIXED_PLACEHOLDER[leaf.kind] ?? "Not set";
-}
-
-/**
- * What a field says while nothing is set: "–" on a side of the spacing box,
- * where a hint would not fit, else its own hint or the control's.
- */
-function unsetWords(
-  compact: boolean,
-  fallbackHint: string | undefined,
-  control: StyleControl
-): string {
-  return compact ? "–" : (fallbackHint ?? placeholderFor(control));
 }

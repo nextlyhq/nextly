@@ -40,13 +40,24 @@ export const TEMPLATE_ENTRY_FIELD = "entry";
 export const TEMPLATE_FORKED_FROM_FIELD = "forkedFrom";
 
 /**
+ * The field an alternate template names its collection in: one of the
+ * collection's further named templates, which an entry may pick instead of
+ * the default. An alternate leaves `collection` empty, so the unique
+ * `collection` field holds one default per collection, and everything that
+ * finds a collection's template by it finds the default.
+ */
+export const TEMPLATE_ALTERNATE_OF_FIELD = "alternateOf";
+
+/**
  * The fields a template names the collection it draws in, in order: a
- * collection's template by `collection`, an entry's own design by
- * `entryCollection`.
+ * collection's default template by `collection`, an entry's own design by
+ * `entryCollection`, an alternate template by `alternateOf`. A row fills
+ * one of them.
  */
 export const TEMPLATE_TARGET_FIELDS: readonly string[] = [
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
+  TEMPLATE_ALTERNATE_OF_FIELD,
 ];
 
 /**

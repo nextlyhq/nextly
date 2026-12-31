@@ -62,6 +62,13 @@ interface SharedTable {
   reason: string;
   kindColumn: string;
   slugColumn: string;
+  /**
+   * The kinds the table stores an entity of `kind`'s rows under, where they
+   * are not the entity's own kind alone: a recent item of a collection's entry
+   * is kind "entry", and a collection's pins are its entries' (kind
+   * "collection") and its own (kind "collection-list").
+   */
+  kindValues?: (kind: string) => readonly string[];
   /** Narrows the rows further: the versions table's autosaves alone. */
   only?: (dialect: SupportedDialect) => SQL;
 }
@@ -120,6 +127,16 @@ const SHARED_TABLES: readonly SharedTable[] = [
     reason: "its readers' dashboard pins",
     kindColumn: "target_type",
     slugColumn: "target_slug",
+    // Every kind `deletePinsOfTarget` deletes when the whole collection goes.
+    kindValues: kind =>
+      kind === "collection" ? ["collection", "collection-list"] : [kind],
+  },
+  {
+    table: "nextly_recent_items",
+    reason: "its readers' records of having opened it",
+    kindColumn: "target_type",
+    slugColumn: "target_slug",
+    kindValues: kind => [kind === "collection" ? "entry" : kind],
   },
   {
     table: "nextly_media_usage",
@@ -422,9 +439,17 @@ function entityWhere(
   shared: SharedTable,
   entity: { kind: string; slug: string }
 ): SQL {
+  const kinds = shared.kindValues?.(entity.kind) ?? [entity.kind];
+  const kindColumn = sql.identifier(shared.kindColumn);
   return sql.join(
     [
-      sql`${sql.identifier(shared.kindColumn)} = ${entity.kind}`,
+      // One kind is compared as before; several are matched as a set.
+      kinds.length === 1
+        ? sql`${kindColumn} = ${kinds[0]}`
+        : sql`${kindColumn} IN (${sql.join(
+            kinds.map(kind => sql`${kind}`),
+            sql`, `
+          )})`,
       sql`${sql.identifier(shared.slugColumn)} = ${entity.slug}`,
       ...(shared.only === undefined ? [] : [shared.only(reader.dialect)]),
     ],

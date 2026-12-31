@@ -241,6 +241,70 @@ interface TabsListFit {
 }
 
 /**
+ * Radix's tab list, entered from the keyboard on the selected tab every time.
+ *
+ * The WAI-ARIA tabs pattern puts one Tab stop on a tab list, the selected
+ * tab. Radix gives the list itself `tabIndex=0` and, when the keyboard
+ * focuses it, passes focus on to the selected tab, unless the focus came from
+ * a mouse press on the list, which it marks with a flag set on mousedown and
+ * cleared on the list's next focus. Since `@radix-ui/react-tabs` 1.1.22 a
+ * trigger focuses itself inside its own mousedown, so a click on a tab clears
+ * the flag first and then sets it again as the press reaches the list, and
+ * nothing clears it after. The next time the keyboard came in, Tab stopped on
+ * the list itself, an extra stop with nothing to do.
+ *
+ * Here a focus that lands on the list itself goes on to the selected tab (or
+ * the first enabled one) unless a press on the list's own background, not on
+ * a tab, put it there, which is the one case Radix keeps focus on the list.
+ * Where Radix moves focus too, it finds it already on that tab and does
+ * nothing.
+ *
+ * Remove when Radix fixes this upstream:
+ * https://github.com/radix-ui/primitives/issues/4224 (fix proposed in
+ * https://github.com/radix-ui/primitives/pull/4225).
+ */
+const EnteredList = forwardRef<TabsListRef, TabsListBaseProps>(
+  ({ onMouseDown, onFocus, ...props }, ref) => {
+    const pressedOnList = useRef(false);
+    return (
+      <List
+        ref={ref}
+        {...props}
+        onMouseDown={event => {
+          onMouseDown?.(event);
+          // A press on a tab focuses that tab; only a press beside the tabs
+          // focuses the list.
+          pressedOnList.current = !(
+            event.target instanceof Element &&
+            event.target.closest("[role='tab']") !== null
+          );
+        }}
+        onFocus={event => {
+          onFocus?.(event);
+          const list = event.currentTarget;
+          const fromPress = pressedOnList.current;
+          pressedOnList.current = false;
+          if (event.target !== list || fromPress) return;
+          // This list's own enabled tabs, not those of a list nested in one.
+          const tabs = [
+            ...list.querySelectorAll<HTMLElement>("[role='tab']"),
+          ].filter(
+            tab =>
+              tab.closest("[role='tablist']") === list &&
+              !tab.hasAttribute("disabled")
+          );
+          const target =
+            tabs.find(tab => tab.getAttribute("aria-selected") === "true") ??
+            tabs[0];
+          target?.focus();
+        }}
+      />
+    );
+  }
+);
+EnteredList.displayName = "EnteredList";
+
+/**
  * TabsList - Container for tab triggers
  *
  * Design Specs:
@@ -268,7 +332,7 @@ const TabsList: ForwardRefExoticComponent<
     }
 
     const list = (
-      <List
+      <EnteredList
         ref={ref}
         data-slot="tabs-list"
         className={cn(
@@ -441,7 +505,7 @@ const FittingTabsList = forwardRef<
   const open = tabs.find(tab => tab.value === fit.value);
   return (
     <div ref={row} data-slot="tabs-list-fit" className="relative w-full">
-      <List
+      <EnteredList
         ref={ref}
         data-slot="tabs-list"
         className={cn(
@@ -451,7 +515,7 @@ const FittingTabsList = forwardRef<
         {...props}
       >
         {children}
-      </List>
+      </EnteredList>
       {overflows && (
         <div
           data-slot="tabs-list-menu"

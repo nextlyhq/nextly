@@ -34,6 +34,9 @@ import type { NoticesService } from "../../notices/notices-service";
 import { person } from "../../workflows/__tests__/helpers/step-harness";
 import type { AuthService } from "../services/auth-service";
 
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
+
 const PASSWORD = "Str0ng!Passw0rd-for-tests";
 
 let current: TestNextly | undefined;
@@ -78,7 +81,7 @@ async function invite(
   );
   const link = created.invite?.link;
   if (link === undefined) throw new Error("no invite was minted");
-  const token = new URL(link).searchParams.get("token");
+  const token = new URL(link, SITE).searchParams.get("token");
   if (token === null) throw new Error(`no token in ${link}`);
   return { userId: String(created.id), token };
 }

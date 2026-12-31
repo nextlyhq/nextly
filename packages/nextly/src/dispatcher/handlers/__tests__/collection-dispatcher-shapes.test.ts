@@ -129,6 +129,7 @@ import { previewDesiredSchema } from "../../../domains/schema/pipeline/preview";
 import { translatePipelinePreviewToLegacy } from "../../../domains/schema/legacy-preview/translate";
 import { readRemovedFromCodeStates } from "../../../domains/dynamic-collections/services/removed-from-code-state";
 import { publishDeclaredEntities } from "../../../domains/dynamic-collections/services/removed-from-code-writes";
+import { COLLECTION_DELETE_LIMIT } from "../../../domains/collections/collection-delete-limit";
 import { dispatchCollections } from "../collection-dispatcher";
 // Not mocked: the i18n enable guard reads the app config off the real
 // container, so these tests register one rather than stubbing the guard.
@@ -568,6 +569,47 @@ describe("dispatchCollections, mutations (respondMutation)", () => {
       message: "Collection deleted successfully",
       item: fakeCollection,
     });
+  });
+
+  // The admin's collections list stops a selection at the same constant, so
+  // the two cannot disagree: this pins the server side of it.
+  it("deletes up to COLLECTION_DELETE_LIMIT collections together, and refuses one more", async () => {
+    const slugs = (count: number) =>
+      Array.from({ length: count }, (_, index) => `c${String(index)}`);
+    const deleteCollection = vi.fn().mockResolvedValue({
+      success: true,
+      statusCode: 200,
+      message: "Collections deleted.",
+      data: { slug: "posts" },
+    });
+    const container = makeContainer({ deleteCollection });
+
+    await dispatchCollections(
+      container,
+      "deleteCollection",
+      {
+        collectionName: "posts",
+        together: slugs(COLLECTION_DELETE_LIMIT).join(","),
+      },
+      undefined
+    );
+    expect(deleteCollection).toHaveBeenCalledTimes(1);
+    expect(deleteCollection.mock.calls[0]?.[0]).toMatchObject({
+      together: slugs(COLLECTION_DELETE_LIMIT),
+    });
+
+    await expect(
+      dispatchCollections(
+        container,
+        "deleteCollection",
+        {
+          collectionName: "posts",
+          together: slugs(COLLECTION_DELETE_LIMIT + 1).join(","),
+        },
+        undefined
+      )
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(deleteCollection).toHaveBeenCalledTimes(1);
   });
 
   it("createEntry returns { message, item } body and 201 status", async () => {
@@ -1712,6 +1754,50 @@ describe("dispatchCollections, the removed-from-code mark", () => {
       vi.mocked(readRemovedFromCodeStates).mock.calls[0]![0].entities
     ).toEqual([{ kind: "collection", slug: "pages", tableName: "dc_pages" }]);
     expect(Object.keys(body).sort()).toEqual(["items", "meta"]);
+  });
+
+  /**
+   * A departed plugin's collection is marked with the plugin, which the admin
+   * names with the way on (adding it back), rather than with a retirement
+   * step: its data is kept until someone chooses to drop it, so no migration
+   * state is read for it.
+   */
+  it("listCollections marks a departed plugin's collection with its plugin, reading no retirement state", async () => {
+    const withPlugin = [
+      ...rows,
+      {
+        slug: "orders",
+        name: "orders",
+        source: "plugin:@acme/shop",
+        tableName: "dc_orders",
+      },
+    ];
+    const body = await bodyOf(
+      await dispatchCollections(
+        makeContainer({
+          listCollections: vi.fn().mockResolvedValue({
+            success: true,
+            statusCode: 200,
+            message: "ok",
+            data: withPlugin,
+            meta: { total: 5, page: 1, limit: 10, totalPages: 1 },
+          }),
+        }),
+        "listCollections",
+        {},
+        undefined
+      )
+    );
+    const orders = (body.items as Array<Record<string, unknown>>).find(
+      item => item.slug === "orders"
+    );
+    expect(orders).toMatchObject({
+      removedFromCode: true,
+      removedFromCodeState: { state: "plugin-removed", plugin: "@acme/shop" },
+    });
+    expect(
+      vi.mocked(readRemovedFromCodeStates).mock.calls[0]![0].entities
+    ).toEqual([{ kind: "collection", slug: "pages", tableName: "dc_pages" }]);
   });
 
   it("getCollection marks the removed collection, and leaves a declared one as it was", async () => {

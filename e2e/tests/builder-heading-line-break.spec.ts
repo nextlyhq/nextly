@@ -1,8 +1,9 @@
 /**
  * A heading broken onto a new line with Shift+Enter, in the real editor:
  * on the canvas, where Enter still finishes the edit, and in the panel's
- * Text box. The break is drawn as a line break and stored as a newline in
- * the heading's one string of text.
+ * Text box. The break is drawn as a line break. A heading saved as one
+ * string keeps its newline as that break; once edited, the heading's words
+ * are stored as one paragraph with a line break in it, as a Text's are.
  *
  * Each test makes its own page, so no lock is needed.
  *
@@ -13,6 +14,7 @@ import { expect, type Page } from "@playwright/test";
 import { pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock } from "./support/canvas-frame";
+import { storedWords } from "./support/stored-page";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -76,6 +78,11 @@ async function storedText(page: Page, id: string): Promise<unknown> {
     .text;
 }
 
+/** The heading's stored words, a line each. */
+async function storedLines(page: Page, id: string): Promise<string> {
+  return storedWords(await storedText(page, id));
+}
+
 const BROKEN = "YOUR WORKING\nPARTNER.";
 
 test.describe("a heading broken with Shift+Enter", () => {
@@ -91,23 +98,24 @@ test.describe("a heading broken with Shift+Enter", () => {
     await expect(
       page.getByRole("toolbar", { name: "Block actions" })
     ).toBeVisible();
-    // Selected, with the canvas holding the keys, Enter starts typing in it.
+    // Selected, with the canvas holding the keys, Enter starts typing in it,
+    // in the same editor a Text's words take bold, italic and links in.
     await page.keyboard.press("Enter");
-    await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+    await expect(heading).toHaveAttribute("contenteditable", "true");
     await page.keyboard.press("End");
     await page.keyboard.press("Shift+Enter");
     // Still typing: Shift+Enter is the break, not the end of the edit.
-    await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+    await expect(heading).toHaveAttribute("contenteditable", "true");
     await page.keyboard.type("PARTNER.");
     await page.keyboard.press("Enter");
     await expect(heading).not.toHaveAttribute("contenteditable");
-    // Drawn as a line break, the words on two lines.
+    // Drawn as a line break, the words on two lines, and nothing else.
     await expect
       .poll(() => heading.evaluate(node => node.innerHTML))
       .toBe("YOUR WORKING<br>PARTNER.");
     await pressSave(page);
     await expect
-      .poll(() => storedText(page, id), { timeout: 30_000 })
+      .poll(() => storedLines(page, id), { timeout: 30_000 })
       .toBe(BROKEN);
   });
 
@@ -122,19 +130,26 @@ test.describe("a heading broken with Shift+Enter", () => {
       .getByRole("textbox", { name: "Text", exact: true });
     await expect(box).toBeVisible();
     await box.click();
+    // The field's editor arrives on focus: the keys go to it once it has.
+    await expect(box).toHaveAttribute("contenteditable", "true");
     await box.press("End");
     await box.press("Shift+Enter");
     await box.pressSequentially("PARTNER.");
-    await expect(box).toHaveValue(BROKEN);
+    await expect(box.locator("br")).toHaveCount(1);
     // Enter ends the edit, and adds no line.
     await box.press("Enter");
-    await expect(box).toHaveValue(BROKEN);
+    await expect(box).not.toBeFocused();
+    // Finished, the field goes back to its plain preview, which reads the
+    // break as a space, as it does for a Text's passage: the canvas and the
+    // stored value below are where the break must still be.
+    await expect(box).not.toHaveAttribute("contenteditable", "true");
+    await expect(box).toHaveText("YOUR WORKING PARTNER.");
     await expect
       .poll(() => canvasBlock(page, HEADING).evaluate(node => node.innerHTML))
       .toBe("YOUR WORKING<br>PARTNER.");
     await pressSave(page);
     await expect
-      .poll(() => storedText(page, id), { timeout: 30_000 })
+      .poll(() => storedLines(page, id), { timeout: 30_000 })
       .toBe(BROKEN);
   });
 

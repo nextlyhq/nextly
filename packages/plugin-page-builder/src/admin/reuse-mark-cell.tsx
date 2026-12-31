@@ -9,6 +9,12 @@
  * column is declared on each list by the collections it names, which the
  * host may rename, so the cell never has to know a slug.
  *
+ * No list draws these any longer: the libraries' lists say "Used on" in their
+ * place (`library-lists/UsedOnCell`). They stay exported, deprecated, so an
+ * app's component map generated before still builds; regenerating it
+ * (`nextly generate:types`) drops them.
+ *
+ * @deprecated Not drawn on any list; kept for existing component maps.
  * @module admin/reuse-mark-cell
  */
 import { ReuseMark, type ReuseFamily } from "@nextlyhq/builder";

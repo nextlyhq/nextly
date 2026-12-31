@@ -42,6 +42,8 @@ export interface EntryClaimsDeps {
   readonly addresses: ReadonlyMap<string, readonly string[]>;
   /** The templates collection's slug, as the host named it. */
   readonly templates: string;
+  /** Where entries' picks of an alternate template are kept, as the host named it. */
+  readonly picks: string;
   /** The languages an entry's address is held in. */
   readonly locales: () => readonly string[];
   /**
@@ -73,6 +75,34 @@ export interface EntryClaimsDeps {
     collection: string,
     tx: Tx
   ) => Promise<ReadonlyMap<string, OwnDesign>>;
+  /**
+   * The published alternate template the entry `id` of `collection` picked,
+   * or null where it picked none, or its pick is a draft or gone: read on
+   * `tx`, as the own design is. What draws an entry with no published own
+   * design of its own, before its collection's default.
+   */
+  readonly publishedPick: (
+    collection: string,
+    id: string,
+    tx: Tx
+  ) => Promise<OwnDesign | null>;
+  /**
+   * The published alternates the entries of `collection` picked, by entry
+   * id, read on `tx` together for a walk.
+   */
+  readonly publishedPicks: (
+    collection: string,
+    tx: Tx
+  ) => Promise<ReadonlyMap<string, OwnDesign>>;
+  /**
+   * The entries of `collection` that picked the alternate `template`, by id,
+   * read on `tx`: whose later pages its publish, unpublish or repaging moves.
+   */
+  readonly pickersOf: (
+    collection: string,
+    template: string,
+    tx: Tx
+  ) => Promise<readonly string[]>;
   /**
    * Whether `collection`'s published template splits a list into pages
    * (false where it has none published), read on `tx`, the write's own
@@ -187,6 +217,8 @@ export interface HostWrite {
   readonly transaction: Tx;
   /** The same for every call on one transaction. */
   readonly transactionKey?: object;
+  /** A frozen copy of the write's shared hook context, where it has one. */
+  readonly context?: Readonly<Record<string, unknown>>;
 }
 
 /** Where the hooks are registered: core's in-transaction phase. */

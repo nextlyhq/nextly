@@ -56,10 +56,16 @@ html, body { margin: 0; background: ${ground}; }
   gap: 10px;
 }
 .nx-guide__colour { display: flex; flex-direction: column; }
+/* Edged inside in the guide's line, as the name box below it is: a white or
+   very light colour still shows its bounds on a light ground, and the line,
+   mixed from the site's ink and ground, stays visible on a dark one. The
+   edge is an outline 1px inside, not an inset shadow: the colour cells fill
+   the swatch and would paint over a shadow, while an outline is drawn above
+   them and is not cut by the swatch's overflow. */
 .nx-guide__swatch {
   display: grid; grid-template-columns: 1fr 1fr; height: 44px;
   border-radius: 8px 8px 0 0; overflow: hidden;
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08);
+  outline: 1px solid ${line}; outline-offset: -1px;
 }
 .nx-guide__swatch[data-one] { grid-template-columns: 1fr; }
 .nx-guide__colour-name {

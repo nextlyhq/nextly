@@ -73,6 +73,36 @@ describe("FieldRenderer custom field types (C7/D16)", () => {
     expect(screen.getByText("rating editor")).toBeInTheDocument();
   });
 
+  it("draws no built-in field for a plugin type whose editor isn't registered", () => {
+    // A plugin type's built-in stand-in could be a raw editor of its stored
+    // value, past the plugin's own control: nothing is drawn, as before.
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { container } = render(
+      <Form>
+        <FieldRenderer field={field("rating")} />
+      </Form>
+    );
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(container.querySelector("input, textarea")).toBeNull();
+  });
+
+  it("draws nothing for a plugin type whose per-field override isn't registered", () => {
+    registerComponent("@acme/p/admin#Rating", () => <div>rating editor</div>);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(
+      <Form>
+        <FieldRenderer
+          field={{
+            ...field("rating"),
+            admin: { component: "@acme/p/admin#Gone" },
+          }}
+        />
+      </Form>
+    );
+    expect(screen.queryByText("rating editor")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
   it("falls back to the unknown-type message for an unregistered type", () => {
     render(
       <Form>

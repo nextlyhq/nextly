@@ -15,6 +15,8 @@ const state = vi.hoisted(() => {
   const client = {
     query: vi.fn(),
     release: vi.fn(),
+    on: vi.fn(),
+    removeListener: vi.fn(),
   };
   const pools: Array<{ config: Record<string, unknown> }> = [];
   const connect = vi.fn();
@@ -24,7 +26,15 @@ const state = vi.hoisted(() => {
 vi.mock("pg", () => ({
   Pool: class RecordingPool {
     connect = state.connect;
-    query = vi.fn();
+    // pg-pool's own `query`: a checkout, then the statement on that client.
+    query = vi.fn(async (sql: string, params?: unknown[]) => {
+      const client = (await state.connect()) as typeof state.client;
+      try {
+        return (await client.query(sql, params)) as unknown;
+      } finally {
+        client.release();
+      }
+    });
     end = vi.fn().mockResolvedValue(undefined);
     on = vi.fn();
     constructor(public config: Record<string, unknown>) {
@@ -173,9 +183,10 @@ describe("PostgreSQL pool on Vercel", () => {
       min: 0,
       idleTimeoutMillis: 5000,
       connectionTimeoutMillis: 20000,
-      statement_timeout: 30000,
       ssl: { rejectUnauthorized: true },
     });
+    // No statement timeout of the provider's own: one a pooler would refuse.
+    expect(lastPoolConfig()).not.toHaveProperty("statement_timeout");
   });
 
   it("gives a Supabase database the Vercel pool and keeps Supabase's other settings", async () => {
@@ -188,9 +199,9 @@ describe("PostgreSQL pool on Vercel", () => {
       min: 0,
       idleTimeoutMillis: 5000,
       connectionTimeoutMillis: 5000,
-      statement_timeout: 15000,
       ssl: { rejectUnauthorized: true },
     });
+    expect(lastPoolConfig()).not.toHaveProperty("statement_timeout");
   });
 
   it("attaches the pool it built, before the smoke test takes a connection", async () => {
@@ -247,7 +258,6 @@ describe("PostgreSQL pool inside next build on Vercel", () => {
       max: 3,
       min: 0,
       idleTimeoutMillis: 5000,
-      statement_timeout: 30000,
       ssl: { rejectUnauthorized: true },
     });
     expectBuildWait(pool.connectionTimeoutMillis);
@@ -326,10 +336,9 @@ describe("PostgreSQL connection-limit errors", () => {
   it("reports idle_session_timeout (57P05) as a connection error", async () => {
     vi.stubEnv("VERCEL", "");
     const adapter = await connected({ url: standardUrl });
-    const pool = state.pools.at(-1) as unknown as {
-      query: ReturnType<typeof vi.fn>;
-    };
-    pool.query.mockRejectedValueOnce(
+    // The statement's own client answers with it, as a connection the server
+    // closed while it sat idle in the pool does.
+    state.client.query.mockRejectedValueOnce(
       Object.assign(
         new Error("terminating connection due to idle-session timeout"),
         { code: "57P05", severity: "FATAL" }

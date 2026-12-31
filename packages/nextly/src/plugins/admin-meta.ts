@@ -13,6 +13,8 @@ import type {
   HeaderButtonId,
   PluginAdminContributions,
   PluginAdminPage,
+  PluginSettingsGroup,
+  PluginSettingsPage,
   PluginListFilterDeclaration,
   PluginMenuItem,
   PluginPanelGroup,
@@ -20,6 +22,7 @@ import type {
 } from "./admin-contributions";
 import { contributedListFilters } from "./admin-filters";
 import type { PluginTranslations } from "./contributions";
+import { isPluginTileTint } from "./declaration/tints";
 import {
   publishedDocumentSurfaces,
   type PublishedActionHolds,
@@ -40,10 +43,14 @@ import type {
 } from "./plugin-context";
 import { pluginEntitySlugs } from "./plugin-entity-slugs";
 import {
+  itemOverride,
+  resolvedItemPlace,
+  resolvedPagePlace,
   resolvedPluginPlacement,
   resolvePluginLanding,
+  resolvePluginSettingsPage,
 } from "./plugin-landing";
-import { publishedPluginPanel } from "./plugin-panel";
+import { ownPageRegistered, publishedPluginPanel } from "./plugin-panel";
 import { pluginAdminSlug } from "./plugin-slug";
 import { collectPluginTranslations } from "./plugin-translations";
 import { collectPluginRoutes } from "./routes/collect-routes";
@@ -110,7 +117,30 @@ export interface PluginAdminMeta {
    * first visible collection.
    */
   landing?: string;
+  /**
+   * @experimental The plugin's settings page, where its "Settings" goes: the
+   * plugin's `admin.settingsPage` when it names one of its own pages. Absent
+   * without one, and for a disabled plugin, whose pages are not drawn.
+   */
+  settingsPage?: string;
+  /**
+   * Its `tint` is one of the eight tile tints, or absent, in which case the
+   * tile is slate: a name outside the palette is left out rather than drawn.
+   */
   appearance?: PluginAdminAppearance;
+  /**
+   * @experimental Where the plugin's setup lives: `page`, one of its own
+   * pages, and `progress`, the route of its own that answers
+   * `{ done, total }`, read with that route's own permission when the
+   * Plugins screen is drawn. The count itself is never carried here, so
+   * this metadata reads no plugin's state. Absent when the plugin names no
+   * setup page of its own, and for a disabled plugin, whose pages are not
+   * drawn; `progress` is absent when it names no `GET` route it serves.
+   */
+  setup?: {
+    page: string;
+    progress?: { method: "GET"; path: string; fullPath: string };
+  };
   collections: string[];
   /** Slugs of contributed singles, for the detail page's contributions view. */
   singles?: string[];
@@ -173,6 +203,29 @@ export interface PluginAdminMeta {
   panel?: { groups: PluginPanelGroup[] };
   /** Custom admin pages — present only for enabled plugins. */
   pages?: PluginAdminPage[];
+  /**
+   * @experimental The groups of the admin's Settings menu the plugin hosts
+   * pages in — present only for an enabled plugin that declares any.
+   */
+  settingsGroups?: PluginSettingsGroup[];
+  /**
+   * @experimental The pages the plugin hosts in the admin's Settings, each
+   * with the fields the admin draws it from — present only for an enabled
+   * plugin that declares any, and, as a reader is sent them, only the pages
+   * that reader may open (`offerSettingsPages`).
+   */
+  settingsPages?: PluginSettingsPage[];
+  /**
+   * @experimental The ids of the Settings groups the plugin declares, enabled
+   * or not, so the admin can say an address under one belongs to a plugin
+   * that is turned off rather than one that isn't installed.
+   */
+  settingsGroupIds?: string[];
+  /**
+   * @experimental The ids of the plugin's Settings groups holding pages this
+   * reader may not open, set as a reader is sent the meta.
+   */
+  settingsGroupsWithheld?: string[];
   /**
    * Settings UI — present only for enabled plugins. `permission` is the one a
    * change to the plugin's settings needs, which the settings page asks for:
@@ -285,6 +338,7 @@ export { pluginAdminSlug } from "./plugin-slug";
  * Children are resolved too, so a nested item is no more likely to be stranded
  * than a top-level one.
  */
+
 function resolvedMenuItem(
   item: PluginMenuItem,
   renameMap: Record<string, string>
@@ -310,6 +364,26 @@ function resolvedMenuItem(
     // seeder creates, and a gate naming the declared slug would hide the item
     // from exactly the readers who can open the list.
     requiredPermission: `read-${slug}`,
+  };
+}
+
+/**
+ * A top-level menu item as served: with the place it is drawn in, resolved
+ * from the site's override for it, its own `section` and its plugin's
+ * placement, and the order the site's override gives it. The admin draws it
+ * there and nowhere else; `"none"` draws no link.
+ */
+function placedMenuItem(
+  plugin: PluginDefinition,
+  declared: PluginMenuItem,
+  served: PluginMenuItem,
+  hostOverride: PluginOverride | undefined
+): PluginMenuItem {
+  const order = itemOverride(plugin, declared, hostOverride)?.order;
+  return {
+    ...served,
+    section: resolvedItemPlace(plugin, declared, hostOverride).place,
+    ...(order === undefined ? {} : { order }),
   };
 }
 
@@ -372,6 +446,45 @@ function mountableRoutes(
         fullPath: c.fullPath,
       }))
     : undefined;
+}
+
+/**
+ * The appearance the admin draws: a `tint` outside the palette, which a
+ * plugin or a site's override written in JavaScript can give, is left out,
+ * so the tile falls back to slate as it does for none.
+ */
+function drawnAppearance(
+  appearance: PluginAdminAppearance | undefined
+): PluginAdminAppearance | undefined {
+  if (appearance?.tint === undefined || isPluginTileTint(appearance.tint)) {
+    return appearance;
+  }
+  const { tint: _unknown, ...rest } = appearance;
+  return rest;
+}
+
+/**
+ * Where the plugin's setup lives, for the admin: the setup page when it is
+ * one of the plugin's own pages, and the progress route when it is one of the
+ * `GET` routes the plugin serves (`routes`, already checked to mount).
+ * Anything else is left out in silence, as an unknown settings page is.
+ */
+function setupMeta(
+  plugin: PluginDefinition,
+  routes: PluginAdminMeta["routes"]
+): PluginAdminMeta["setup"] {
+  const setup = plugin.admin?.setup;
+  if (typeof setup?.page !== "string") return undefined;
+  if (ownPageRegistered(plugin, setup.page) !== true) return undefined;
+  const route = (routes ?? []).find(
+    served => served.method === "GET" && served.path === setup.progress
+  );
+  return route === undefined
+    ? { page: setup.page }
+    : {
+        page: setup.page,
+        progress: { method: "GET", path: route.path, fullPath: route.fullPath },
+      };
 }
 
 /**
@@ -493,7 +606,7 @@ export function buildPluginAdminMeta(
       placement: resolvedPluginPlacement(plugin, hostOverride),
       order: hostOverride?.order ?? plugin.admin?.order,
       after: hostOverride?.after ?? plugin.admin?.after,
-      appearance: effectiveAppearance,
+      appearance: drawnAppearance(effectiveAppearance),
       // Registered slugs, through the host's rename (`pluginEntitySlugs`).
       collections: entities.collections,
     };
@@ -531,8 +644,16 @@ export function buildPluginAdminMeta(
     // and start-up has already reported it (`pluginLandingWarnings`).
     const landing = resolvePluginLanding(plugin, hostOverride);
     if (isEnabled && landing.kind === "resolved") meta.landing = landing.href;
+    const settingsPage = resolvePluginSettingsPage(plugin);
+    if (isEnabled && settingsPage.kind === "resolved") {
+      meta.settingsPage = settingsPage.href;
+    }
 
     const admin = plugin.contributes?.admin;
+    // Every group's id, enabled or not: the admin tells a disabled plugin's
+    // address from that of one that isn't installed.
+    const groupIds = (admin?.settingsGroups ?? []).map(group => group.id);
+    if (groupIds.length > 0) meta.settingsGroupIds = groupIds;
     if (isEnabled && admin) {
       // Checked against what the plugin registers and owns. What is left out
       // is left out in silence: this runs on every request, and start-up has
@@ -540,11 +661,45 @@ export function buildPluginAdminMeta(
       const panel = publishedPluginPanel(plugin);
       if (panel.menu.length > 0) {
         meta.menu = panel.menu.map(item =>
-          resolvedMenuItem(item, plugin.renameMap ?? {})
+          placedMenuItem(
+            plugin,
+            item,
+            resolvedMenuItem(item, plugin.renameMap ?? {}),
+            hostOverride
+          )
         );
       }
       if (panel.groups) meta.panel = { groups: panel.groups };
-      if (admin.pages && admin.pages.length > 0) meta.pages = admin.pages;
+      if (admin.pages && admin.pages.length > 0) {
+        // Each with the place it belongs to, resolved once here, so the rail
+        // the admin lights on it is the one its menu link sits in.
+        meta.pages = admin.pages.map(page => ({
+          ...page,
+          section: resolvedPagePlace(plugin, page, hostOverride).place,
+        }));
+      }
+      // Copied field by field, as boot checked them, so nothing else a
+      // JavaScript config hung on an entry reaches the public answer.
+      if (admin.settingsGroups && admin.settingsGroups.length > 0) {
+        meta.settingsGroups = admin.settingsGroups.map(group => ({
+          id: group.id,
+          label: group.label,
+          ...(group.after === undefined ? {} : { after: group.after }),
+        }));
+      }
+      if (admin.settingsPages && admin.settingsPages.length > 0) {
+        meta.settingsPages = admin.settingsPages.map(page => ({
+          group: page.group,
+          path: page.path,
+          label: page.label,
+          component: page.component,
+          ...(page.icon === undefined ? {} : { icon: page.icon }),
+          ...(page.order === undefined ? {} : { order: page.order }),
+          ...(page.requiredPermission === undefined
+            ? {}
+            : { requiredPermission: page.requiredPermission }),
+        }));
+      }
       // With the permission the request gate asks for, from the same function,
       // so the page gate is derived from it rather than decided again.
       if (admin.settings) {
@@ -598,6 +753,8 @@ export function buildPluginAdminMeta(
     const declaredRoutes = mountableRoutes(plugin, plugins);
     if (isEnabled) {
       if (declaredRoutes) meta.routes = declaredRoutes;
+      const setup = setupMeta(plugin, declaredRoutes);
+      if (setup !== undefined) meta.setup = setup;
     } else if (declaredRoutes) {
       meta.whenEnabled = { routes: declaredRoutes };
     }

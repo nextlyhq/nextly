@@ -215,9 +215,16 @@ describe("the Next.js runtime files Nextly's requires load", () => {
     expect(loaded).toContain(
       "next/dist/client/components/navigation.react-server.js"
     );
+    // `@opentelemetry/api` is Next's own optional peer: its tracer requires
+    // the app's copy where one is installed (the MCP SDK installs it) and,
+    // where the require fails, falls back to `next/dist/compiled`, so a
+    // function whose trace lacks it still loads.
     expect(
       loaded.filter(
-        file => !file.startsWith("next/") && !file.startsWith("react/")
+        file =>
+          !file.startsWith("next/") &&
+          !file.startsWith("react/") &&
+          !file.startsWith("@opentelemetry/api/")
       )
     ).toEqual([]);
     expect(

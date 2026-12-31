@@ -1,0 +1,25 @@
+---
+title: PLUGIN_NOT_ON_REGISTRY
+description: "The package registry has no package by the name `nextly plugins add` was given, or no version of it matching the one asked for."
+---
+
+## Cause
+
+The package registry has no package by the name `nextly plugins add` was given, or no version of it matching the one asked for.
+
+`nextly plugins add` reads the plugin from the package registry before anything is installed, so it can check that it fits first. The registry has no package by that name, or no version matching the one asked for. Nextly's own plugins are added at the version of `nextly` your site has, so a release with no matching version of the plugin is refused too, rather than installing a plugin a release apart from the core it runs on. Your package.json, lockfile and `node_modules` were not changed.
+
+## Fix
+
+- Check the package name and the version for a typo.
+- Add Nextly's own plugins by their short names (`seo`, `forms`); run `nextly plugins search` to list them.
+- Leave the version out to add the one that fits this release.
+
+## Example
+
+```text
+✗ The package registry has no package named "@acme/seo".
+  Why:  The plugin is read from the registry before anything is installed, so it can be checked first. Nothing was installed or changed.
+  Next: Check the package name; a Nextly plugin is named by its short name, such as `seo`, or its full package name.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-on-registry  (PLUGIN_NOT_ON_REGISTRY)
+```

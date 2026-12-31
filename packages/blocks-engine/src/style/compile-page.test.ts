@@ -1799,26 +1799,59 @@ describe("element defaults", () => {
     p: { base: { base: { lineHeight: 1.6 } } },
   };
 
-  it("emits one rule per declared element, weighing a single class", () => {
+  it("emits one rule per declared element, weighing one element", () => {
     const out = css(doc([node("n1")]), { ...CTX, elementBases: TYPOGRAPHY });
 
-    const lines = out.split("\n").filter(line => /:where\((h1|p)\)/.test(line));
+    const lines = out
+      .split("\n")
+      .filter(line => /^:where\(\.nx-pb-page\) (h1|p) \{/.test(line));
     // Population before the property: a filter that matched nothing would
     // satisfy every per-line claim below.
     expect(lines).toHaveLength(2);
     for (const rule of lines) {
       const selector = rule.slice(0, rule.indexOf("{")).trim();
-      // One class outside the wrapper, and the element inside it. `0-1-0`
-      // clears a bare `h1 { font-size: inherit }` reset at `0-0-1` and still
-      // yields to a host's own `.content h1` at `0-1-1`.
-      expect(selector.startsWith(`.${PAGE_ROOT_CLASS} :where(`)).toBe(true);
-      expect(selector.endsWith(")")).toBe(true);
+      // The page root inside the wrapper, and the bare element outside it:
+      // `0-0-1`, the weight of a browser's own `h1`. Any class beats it, so a
+      // block's own `.quote` rule, a text style or a site's class wins; a
+      // bare `h1 { font-size: inherit }` reset ties it and loses on order,
+      // since the page's sheet comes after the CSS in the document's head.
+      expect(selector.startsWith(`:where(.${PAGE_ROOT_CLASS}) `)).toBe(true);
       // NOT the doubled root. That prefix exists to make an AUTHOR's values
       // outrank host CSS; a default borrowing it stops being a default.
-      expect(selector.startsWith(PAGE_ROOT_SELECTOR)).toBe(false);
+      expect(selector.includes(PAGE_ROOT_SELECTOR)).toBe(false);
     }
     expect(out).toContain("font-size: 2.25rem");
     expect(out).toContain("line-height: 1.6");
+  });
+
+  it("keeps a state on an element default at the element's weight", () => {
+    // The Links row writes a colour on hover. `a:hover` would weigh `0-1-1`
+    // and beat a block's own `.link` rule while the pointer is over it, so
+    // the state goes inside `:where()` as a node's own states do.
+    const out = css(doc([node("n1")]), {
+      ...CTX,
+      elementBases: { a: { hover: { base: { color: "#00f" } } } },
+    });
+
+    expect(out).toContain(
+      `:where(.${PAGE_ROOT_CLASS}) a:where(:hover) { color: #00f }`
+    );
+  });
+
+  it("keeps a child selector an element default writes a valid one", () => {
+    // A value that styles something inside the element can start with a
+    // combinator (`> details > summary`). Inside `:where()` that is no
+    // selector at all and the browser drops the rule, so the combinator
+    // stays outside the wrapper.
+    const out = css(doc([node("n1")]), {
+      ...CTX,
+      elementBases: { ul: { base: { base: { disclosureIcon: "plus" } } } },
+    });
+
+    expect(out).toContain(
+      `:where(.${PAGE_ROOT_CLASS}) ul > :where(details > summary) {`
+    );
+    expect(out).not.toMatch(/:where\(\s*[>+~]/);
   });
 
   it("drops an element the compiler does not emit", () => {
@@ -1841,12 +1874,12 @@ describe("element defaults", () => {
     expect(out).not.toContain("table");
     // The control: the tags that ARE in the list still emitted, so this cannot
     // pass by dropping everything.
-    expect(out).toContain(":where(h1)");
+    expect(out).toContain(`:where(.${PAGE_ROOT_CLASS}) h1 {`);
   });
 
   it("keeps a scoped document's defaults exactly as overridable", () => {
     // A scope constrains the anchor; it must not add to it. Appended plainly
-    // the pair weighs `0-2-0` and beats a host's `.content h1` at `0-1-1`, so a
+    // the pair weighs `0-2-1` and beats a host's `.content h1` at `0-1-1`, so a
     // scoped document would keep the defaults precisely where an unscoped one
     // yields — scoping deciding a cascade question it has no business in.
     const scoped = css(doc([node("n1")]), {
@@ -1860,14 +1893,14 @@ describe("element defaults", () => {
     expect(scoped).toContain(".nx-doc-a");
     // ...and it carries no weight, so the anchor is the one page-root class.
     expect(scoped).toContain(
-      `.${PAGE_ROOT_CLASS}:where(.nx-doc-a) :where(h1) {`
+      `:where(.${PAGE_ROOT_CLASS}:where(.nx-doc-a)) h1 {`
     );
-    expect(scoped).not.toContain(`.${PAGE_ROOT_CLASS}.nx-doc-a :where(h1)`);
+    expect(scoped).not.toContain(`.${PAGE_ROOT_CLASS}.nx-doc-a h1`);
   });
 
   it("yields to a node's own value for the same property", () => {
     // The tier is a baseline, not a policy. A node value is `0-3-0` against the
-    // default's `0-1-0`, so the author wins wherever they said anything.
+    // default's `0-0-1`, so the author wins wherever they said anything.
     const out = css(
       doc([node("n1", { base: { base: { fontSize: "5rem" } } })]),
       { ...CTX, elementBases: TYPOGRAPHY }
@@ -1875,7 +1908,7 @@ describe("element defaults", () => {
 
     const defaultRule = out
       .split("\n")
-      .find(line => line.includes(":where(h1)"));
+      .find(line => line.startsWith(`:where(.${PAGE_ROOT_CLASS}) h1 {`));
     const nodeRule = out
       .split("\n")
       .find(line => line.includes(nodeClassName("n1")));

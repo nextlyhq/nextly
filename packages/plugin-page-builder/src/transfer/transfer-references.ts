@@ -1,9 +1,9 @@
 /**
  * What a stored document refers to outside itself, read the way an export
  * needs it: the components it places, the shared styles its blocks wear, the
- * variables and breakpoints its styles name, the breakpoints its per-device
- * hide settings name, the media its blocks and placements show, and the
- * block types it uses.
+ * variables its styles and its words name, the breakpoints its styles name,
+ * the breakpoints its per-device hide settings name, the media its blocks and
+ * placements show, and the block types it uses.
  *
  * One walk over the document, through every slot, a placement's own slot
  * content included. Media is found by the block registry's own word: a prop
@@ -22,6 +22,8 @@ import {
   imageValueOf,
   isComponentInstance,
   isPlainRecord,
+  nodeWordVariables,
+  variantWordVariables,
   walkNodes,
   type BlockDocument,
   type BlockNode,
@@ -195,6 +197,7 @@ export function collectDocumentReferences(
   if (document.kind === "component") {
     collectVariantMedia(document as ComponentDocument, into);
     collectVariantStyles(document as ComponentDocument, into);
+    for (const token of variantWordVariables(document)) into.tokens.add(token);
   }
 }
 
@@ -243,6 +246,8 @@ function collectNodeReferences(
   lookups: Pick<ReferenceLookups, "imageExposures" | "styleExposures">
 ): void {
   collectLookReferences(node, into);
+  // The site's colours on its words, a placement's values included.
+  for (const token of nodeWordVariables(node)) into.tokens.add(token);
   const props = isRecord(node.props) ? node.props : {};
   if (isComponentInstance(node)) {
     collectPlacement(props, into, lookups);

@@ -28,6 +28,7 @@ import {
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
 } from "../builder-view";
+import { USE_AS_FIELD_COMPONENT } from "../collections/components";
 import {
   TEMPLATE_ADDRESS_FIELD_COMPONENT,
   TEMPLATE_COLLECTION_FIELD_COMPONENT,
@@ -76,15 +77,30 @@ describe("the admin entry's component registration", () => {
   const IMPORT_GRAPH_BUDGET_MS = 30_000;
 
   it(
-    "draws the publish question's companion for every document with a blocks field",
+    "still exports the old Reuse marks, which no list draws, so a component map generated before builds",
+    async () => {
+      const entry = await import("./index");
+      expect(entry.LinkedMarkCell).toBeTypeOf("function");
+      expect(entry.CopyMarkCell).toBeTypeOf("function");
+    },
+    IMPORT_GRAPH_BUDGET_MS
+  );
+
+  it(
+    "draws the publish questions' companions for every document with a blocks field",
     async () => {
       await import("./index");
 
-      // Registered for the blocks type alone, once: drawn by the editor for
+      // Registered for the blocks type alone, once each: the components
+      // question and the design changes question, drawn by the editor for
       // every document holding a blocks field, whether the field is drawn.
       expect(companions.map(({ fieldType }) => fieldType)).toEqual([
         BLOCKS_TYPE,
+        BLOCKS_TYPE,
       ]);
+      expect(new Set(companions.map(({ companion }) => companion)).size).toBe(
+        2
+      );
     },
     IMPORT_GRAPH_BUDGET_MS
   );
@@ -151,11 +167,42 @@ describe("the admin entry's component registration", () => {
         .map(contribution =>
           "component" in contribution ? contribution.component : undefined
         );
-      // The libraries' two Reuse cells and the Pages list's homepage badge.
-      expect(cells.length).toBe(3);
+      // The libraries' two Reuse cells, the Components list's Site default
+      // mark and the Pages list's homepage badge.
+      expect(cells.length).toBe(4);
       for (const path of cells) {
         expect(registered[path ?? ""], path).toBeTypeOf("function");
       }
+    },
+    IMPORT_GRAPH_BUDGET_MS
+  );
+
+  it(
+    "registers the component of every block the plugin adds to a list",
+    async () => {
+      await import("./index");
+      // Read from the plugin's own contributions, so a block declared
+      // without its component registered here draws the fallback.
+      const { pageBuilder } = await import("../plugin");
+      const blocks = (pageBuilder().contributes?.admin?.contributions ?? [])
+        .filter(contribution => contribution.kind === "block")
+        .map(contribution =>
+          "component" in contribution ? contribution.component : undefined
+        );
+      // The Components list's tabs, and its "New ▾".
+      expect(blocks.length).toBe(2);
+      for (const path of blocks) {
+        expect(registered[path ?? ""], path).toBeTypeOf("function");
+      }
+    },
+    IMPORT_GRAPH_BUDGET_MS
+  );
+
+  it(
+    "registers the exact specifier a component's Use as declares",
+    async () => {
+      await import("./index");
+      expect(registered[USE_AS_FIELD_COMPONENT]).toBeTypeOf("function");
     },
     IMPORT_GRAPH_BUDGET_MS
   );

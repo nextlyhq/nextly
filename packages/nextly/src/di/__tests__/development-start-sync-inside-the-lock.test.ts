@@ -15,7 +15,9 @@ import { fileURLToPath } from "node:url";
 import { parseSource } from "@nextlyhq/module-specifiers/parse-source";
 import { describe, expect, it } from "vitest";
 
-const registerFile = fileURLToPath(new URL("../register.ts", import.meta.url));
+const registerFile = fileURLToPath(
+  new URL("../boot/register-services-once.ts", import.meta.url)
+);
 const registerText = readFileSync(registerFile, "utf8");
 const registerAst = parseSource(registerText, registerFile);
 

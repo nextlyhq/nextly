@@ -2,7 +2,8 @@
 /**
  * The notice an author gets when the header (or footer) they published now
  * fills the site default, as the admin draws it: both lines, word for word,
- * and "Change in Header & footer" opening the list of sets. And when the
+ * and "Change in Settings" opening the site's Settings, where the default
+ * header and footer are chosen. And when the
  * screen asks for it: once the component is live with nothing unpublished,
  * never for any other document.
  */
@@ -24,6 +25,8 @@ let status: Status = null;
 let storedAt = new Date(1_000);
 const writes: Array<{ path: string }> = [];
 let answer: { item?: FillNoticesResult } | undefined;
+/** Where a test holds the answer back, what it waits for. */
+let held: Promise<void> | undefined;
 const navigateTo = vi.fn();
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -32,8 +35,16 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentActions: () => ({ saveState: { kind: "saved", at: storedAt } }),
   writePluginRoute: async (write: { path: string }) => {
     writes.push(write);
+    await held;
     return answer;
   },
+}));
+
+/** Whether the person may manage the site, once their permissions are known. */
+let mayManageSite = true;
+vi.mock("@nextlyhq/plugin-sdk/client", () => ({
+  useCan: (permission: string) =>
+    permission === "manage-page-builder-site" && mayManageSite,
 }));
 
 // The toaster follows the system theme, which jsdom cannot answer.
@@ -49,18 +60,16 @@ window.matchMedia = ((query: string) => ({
 })) as typeof window.matchMedia;
 
 const { Toaster, toast } = await import("@nextlyhq/ui");
-const { showFillNotices, useFilledDefaultNotice } = await import(
-  "./filled-default-notice"
-);
+const { sayFillNotices, showFillNotices, useFilledDefaultNotice } =
+  await import("./filled-default-notice");
 
-const SETS = "/admin/collections/layouts";
+const SETTINGS = "/admin/plugins/nextlyhq-plugin-page-builder/settings";
 
 const filled = (
   area: "header" | "footer",
   title: string
 ): FillNoticesResult => ({
   fills: [{ area, component: { id: `${area}-1`, title } }],
-  setsAddress: SETS,
 });
 
 function Screen({ isComponent }: { isComponent: boolean }) {
@@ -73,6 +82,8 @@ beforeEach(() => {
   storedAt = new Date(1_000);
   writes.length = 0;
   answer = undefined;
+  held = undefined;
+  mayManageSite = true;
   navigateTo.mockClear();
 });
 
@@ -90,9 +101,9 @@ afterEach(async () => {
 });
 
 describe("the notice that a first header now fills the default", () => {
-  it("says the header now shows on every page, that pages with their own keep theirs, and links to the admin's list of sets on the form", async () => {
+  it("says the header now shows on every page, that pages with their own keep theirs, and links to the site's Settings", async () => {
     render(<Toaster />);
-    act(() => showFillNotices(filled("header", "Acme header")));
+    act(() => showFillNotices(filled("header", "Acme header"), true));
     expect(
       await screen.findByText("Acme header now shows on every page.")
     ).toBeTruthy();
@@ -101,33 +112,17 @@ describe("the notice that a first header now fills the default", () => {
     ).toBeTruthy();
     // A click alone: the toast's swipe handling asks for pointer capture,
     // which jsdom does not have.
-    fireEvent.click(
-      screen.getByRole("button", { name: "Change in Header & footer" })
-    );
-    expect(navigateTo).toHaveBeenCalledWith(SETS);
-  });
-
-  it("opens the Pages panel at its Header & footer group, in the builder", async () => {
-    const requestPanel = vi.fn();
-    const revealSets = vi.fn();
-    render(<Toaster />);
-    act(() =>
-      showFillNotices(filled("header", "Acme header"), {
-        requestPanel,
-        pages: { revealSets },
-      })
-    );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Change in Header & footer" })
-    );
-    expect(requestPanel).toHaveBeenCalledWith("pages");
-    expect(revealSets).toHaveBeenCalled();
-    expect(navigateTo).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Change in Settings" }));
+    expect(navigateTo).toHaveBeenCalledWith(SETTINGS);
+    // No list of headers and footers of its own is named.
+    expect(
+      screen.queryByRole("button", { name: /Header & footer/ })
+    ).toBeNull();
   });
 
   it("says footer for a footer", async () => {
     render(<Toaster />);
-    act(() => showFillNotices(filled("footer", "Acme footer")));
+    act(() => showFillNotices(filled("footer", "Acme footer"), true));
     expect(
       await screen.findByText("Acme footer now shows on every page.")
     ).toBeTruthy();
@@ -135,6 +130,73 @@ describe("the notice that a first header now fills the default", () => {
       screen.getByText("Pages that chose a different footer keep theirs.")
     ).toBeTruthy();
   });
+
+  it("offers the way to Settings to those who may manage the site, once their permissions say so", async () => {
+    status = { status: "published", hasWorkingDraft: false };
+    const screenOf = () => (
+      <>
+        <Toaster />
+        <Screen isComponent />
+      </>
+    );
+    mayManageSite = false;
+    answer = { item: filled("header", "Acme header") };
+    const view = render(screenOf());
+    expect(
+      await screen.findByText("Acme header now shows on every page.")
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Change in Settings" })
+    ).toBeNull();
+
+    // Permissions arriving ask for nothing again; the next fill has the way.
+    mayManageSite = true;
+    view.rerender(screenOf());
+    expect(writes).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Change in Settings" })
+    ).toBeNull();
+    answer = { item: filled("footer", "Acme footer") };
+    storedAt = new Date(2_000);
+    view.rerender(screenOf());
+    expect(
+      await screen.findByRole("button", { name: "Change in Settings" })
+    ).toBeTruthy();
+    expect(writes).toHaveLength(2);
+  });
+
+  it.each([
+    ["the component's own screen", true],
+    ["a header published in place", false],
+  ])(
+    "goes by the permissions as they stand when the answer comes, on %s",
+    async (_where, ownScreen) => {
+      if (ownScreen) status = { status: "published", hasWorkingDraft: false };
+      const screenOf = () => (
+        <>
+          <Toaster />
+          <Screen isComponent={ownScreen} />
+        </>
+      );
+      mayManageSite = false;
+      answer = { item: filled("header", "Acme header") };
+      let release = () => {};
+      held = new Promise(resolve => {
+        release = resolve;
+      });
+      const view = render(screenOf());
+      if (!ownScreen) void sayFillNotices(() => mayManageSite);
+      expect(writes).toHaveLength(1);
+
+      mayManageSite = true;
+      view.rerender(screenOf());
+      act(() => release());
+      expect(
+        await screen.findByRole("button", { name: "Change in Settings" })
+      ).toBeTruthy();
+      expect(writes).toHaveLength(1);
+    }
+  );
 
   it("asks once the component is live with nothing unpublished, and says what it is answered", async () => {
     status = { status: "draft", hasWorkingDraft: false };
@@ -164,7 +226,7 @@ describe("the notice that a first header now fills the default", () => {
 
     // An edit not yet published, then its publish: asked again, told
     // nothing new.
-    answer = { item: { fills: [], setsAddress: SETS } };
+    answer = { item: { fills: [] } };
     status = { status: "published", hasWorkingDraft: true };
     view.rerender(
       <>

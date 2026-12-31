@@ -1,12 +1,11 @@
 /**
- * The settings index: what a typed word finds, what Only changed keeps, and
+ * The settings index: what a typed word finds, what Set here keeps, and
  * what the panel says of it.
  */
 import { describe, expect, it } from "vitest";
 
 import {
   changedElsewhere,
-  elsewhereLine,
   entryMatches,
   filterSettings,
   normalise,
@@ -150,8 +149,9 @@ describe("where else a target holds values", () => {
         ],
       }
     );
-    expect(elsewhereLine(counts)).toBe(
-      "Also changed on Tablet (2) · Hover (1)"
-    );
+    expect(counts).toEqual({
+      devices: [{ id: "md", label: "Tablet", count: 2 }],
+      states: [{ id: "hover", label: "Hover", count: 1 }],
+    });
   });
 });

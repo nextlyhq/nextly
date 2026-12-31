@@ -14,6 +14,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NOT_AN_ENTRY_WRITE } from "../../../shared/lib/entry-validation";
+
 import type { AuthorableFieldConfig } from "../../../collections/fields/types/plugin-field";
 import { fieldGroup, pluginField } from "../../../config";
 import { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
@@ -139,6 +141,7 @@ describe("request context reaching a field group's validators", () => {
       parentId: "entry-1",
       parentTable: "dc_pages",
       access: TRUSTED,
+      write: NOT_AN_ENTRY_WRITE,
       fields: [badgeField],
       data: { badge: { badge: "gold" } },
       req: { user: USER },
@@ -156,6 +159,7 @@ describe("request context reaching a field group's validators", () => {
         parentId: "entry-1",
         parentTable: "dc_pages",
         access: TRUSTED,
+        write: NOT_AN_ENTRY_WRITE,
         fields: [badgeField],
         data: { badge: { badge: "gold" } },
       })
@@ -173,6 +177,7 @@ describe("request context reaching a field group's validators", () => {
         parentId: "entry-1",
         parentTable: "dc_pages",
         access: TRUSTED,
+        write: NOT_AN_ENTRY_WRITE,
         fields: [badgeField],
         data: { badge: { badge: "gold" } },
       })
@@ -199,6 +204,7 @@ describe("request context reaching a field group's validators", () => {
       parentId: "entry-1",
       parentTable: "dc_pages",
       access: TRUSTED,
+      write: NOT_AN_ENTRY_WRITE,
       fields: [badgeField],
       data: { badge: { badge: "gold" } },
       req: { user: USER },
@@ -213,6 +219,7 @@ describe("request context reaching a field group's validators", () => {
       parentId: "entry-1",
       parentTable: "dc_pages",
       access: TRUSTED,
+      write: NOT_AN_ENTRY_WRITE,
       fields: [badgeListField],
       data: { badges: [{ badge: "gold" }, { badge: "silver" }] },
       req: { user: USER },
@@ -229,6 +236,7 @@ describe("request context reaching a field group's validators", () => {
       parentId: "entry-1",
       parentTable: "dc_pages",
       access: TRUSTED,
+      write: NOT_AN_ENTRY_WRITE,
       fields: [badgeListField],
       data: { badges: [{ badge: "gold" }, { badge: "silver" }] },
       req: { user: USER },
@@ -243,6 +251,7 @@ describe("request context reaching a field group's validators", () => {
       parentId: "entry-1",
       parentTable: "dc_pages",
       access: TRUSTED,
+      write: NOT_AN_ENTRY_WRITE,
       fields: [badgeZoneField],
       data: {
         zone: [
@@ -264,6 +273,7 @@ describe("request context reaching a field group's validators", () => {
       parentId: "entry-1",
       parentTable: "dc_pages",
       access: TRUSTED,
+      write: NOT_AN_ENTRY_WRITE,
       fields: [badgeZoneField],
       data: {
         zone: [

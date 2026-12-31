@@ -53,8 +53,8 @@ import { SchemaRegistry } from "../../database/schema-registry";
 import type { MigrationOutcome } from "../../domains/field-groups/migration/run";
 import { getFieldGroupRegistryAliases } from "../../domains/field-groups/storage/registry-schemas";
 import { busyTableBounds } from "../../domains/schema/busy-table/bounds";
+import { createContext, type CommandContext } from "../context";
 import { exitWithError } from "../errors";
-import { createContext, type CommandContext } from "../program";
 import { withAdapter } from "../utils/adapter";
 import { requireDatabaseEnv } from "../utils/command-prerequisites";
 

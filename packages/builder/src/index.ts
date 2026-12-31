@@ -298,6 +298,13 @@ export { blockLabel } from "./panels/add/inserter";
  */
 export { revealNode } from "./canvas/reveal-node";
 /**
+ * @experimental The item an ask for a block's setting names to open that
+ * prop's field picker (`askSetting(id, { tab: "content", id: prop, item })`):
+ * how a host's link to "pick another field" for a broken connection lands
+ * the author in the list of fields.
+ */
+export { FIELD_PICKER_ITEM } from "./bindings/binding-controls";
+/**
  * A binding as a person reads it on this platform ("⌘K" on a Mac, "Ctrl+K"
  * elsewhere), for a host drawing a shortcut hint beside its own control.
  *
@@ -314,7 +321,11 @@ export { keyHint } from "./shell/key-hint";
  * the editor asks — a second reading of `node.locked` would miss that deleting
  * a container is refused by a lock anywhere inside it, while moving one is not.
  */
-export { isLocked, lockBlockingDelete, lockBlockingMove } from "./store/locking";
+export {
+  isLocked,
+  lockBlockingDelete,
+  lockBlockingMove,
+} from "./store/locking";
 
 /**
  * @experimental How a lock reads across a whole selection.
@@ -684,6 +695,7 @@ export {
   ADD_PANEL_WORDS,
   BOX_DESCRIPTION,
   CHOICE_WORDS,
+  CODE_VALUE_WORDS,
   CONNECT_WORDS,
   CONVERSION_WORDS,
   DESIGN_ACTION_WORDS,
@@ -695,6 +707,7 @@ export {
   LINK_WORDS,
   MESSAGE_WORDS,
   ONE_HEADER_WORDS,
+  PAGE_PART_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -707,6 +720,7 @@ export {
   changeForThis,
   connectedTo,
   contentThisPageLoads,
+  describeScreenSize,
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
@@ -717,7 +731,9 @@ export {
   propertiesCount,
   propertyCount,
   savedACopy,
+  screenSizeUpTo,
   turnedIntoComponent,
+  yourCodeSays,
   type EditorWord,
   type ReuseFamily,
 } from "./glossary";

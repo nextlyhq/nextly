@@ -6,8 +6,10 @@
  * What the admin asks before drawing any AI control, and what a plugin or an
  * agent asks before offering one. Any signed-in caller may ask, a person or
  * an API key: the answer is about the caller, judged on their own grants, and
- * says nothing about providers, models or keys. The check is here, in the
- * route, not left to middleware.
+ * says nothing about models or keys. While AI is turned off it also names
+ * the plugins kept quiet for it, by package name only (no option, address or
+ * key), so the admin can leave their unenforced permissions off the roles
+ * screen. The check is here, in the route, not left to middleware.
  *
  * `?collection=<slug>&id=<entry>` asks about one piece of content: each task
  * is then available only where the caller may read it, and edit it where

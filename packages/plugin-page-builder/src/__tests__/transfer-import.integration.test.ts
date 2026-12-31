@@ -42,7 +42,10 @@ import {
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import { readLayoutSettings } from "../default-layout/store";
+import {
+  readLayoutSettings,
+  writeLayoutSettings,
+} from "../default-layout/store";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { blocksOf } from "../index";
 import { pageBuilder } from "../plugin";
@@ -69,6 +72,8 @@ import {
 } from "./transfer-harness";
 import { withoutStarterValues } from "./site-without-starter";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 // Every case starts one or two sites and imports into them. On MySQL under
 // a loaded runner a case takes 7 to 30 s, against about 5 s on SQLite, so
 // the config's 30 s budget failed the first MySQL case twice running while
@@ -85,6 +90,7 @@ const WRITES_EVERYTHING = [
   "publish-patterns",
   "publish-layouts",
   "update-site-style",
+  ...PAGE_EDITOR_PERMISSIONS,
   "create-media",
   "update-media",
 ];
@@ -1708,26 +1714,21 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("never makes an imported Layout the default, even the source's own default", async () => {
+    it("imports a file made from a header & footer set as its header and footer components, adding no set and changing no default", async () => {
       const source = await boot();
       const site = await sourceSite(source);
       const slugs = {
         layouts: LAYOUTS_SLUG,
         settings: PAGE_BUILDER_SETTINGS_SLUG,
       };
-      // The source's default becomes the Layout exported.
-      const manager = await holding(source, [
-        "read-layouts",
-        "update-layouts",
-        "publish-layouts",
-        "manage-page-builder-site",
-      ]);
-      const made = await post(manager.cookie, [
-        "layouts",
-        site.layout,
-        "make-default",
-      ]);
-      expect(made.status).toBe(200);
+      // The source's default becomes the Layout exported, written as the
+      // settings' own writer writes it.
+      await writeLayoutSettings(
+        source.nextly,
+        slugs,
+        await readLayoutSettings(source.nextly, slugs),
+        { defaultLayout: site.layout }
+      );
       expect(
         (await readLayoutSettings(source.nextly, slugs)).defaultLayout
       ).toBe(site.layout);
@@ -1747,6 +1748,7 @@ describe.each(getConfiguredTestDialects())(
         content: { formatVersion: 1, kind: "page", nodes: [heading("x")] },
       });
       const before = await readLayoutSettings(t.nextly, slugs);
+      const layoutsBefore = await rows(t, LAYOUTS_SLUG);
       const { cookie } = await holding(t, [
         ...WRITES_EVERYTHING,
         "manage-page-builder-site",
@@ -1761,7 +1763,17 @@ describe.each(getConfiguredTestDialects())(
       expect(answer.status).toBe(201);
       const after = await readLayoutSettings(t.nextly, slugs);
       expect(after.defaultLayout).toBe(before.defaultLayout);
-      expect(after.defaultLayout).not.toBe(answer.result.rootId);
+      expect(after.parts).toEqual(before.parts);
+      // The set's header arrived as a component, and the file reads as made
+      // from it; no set was added.
+      const header = answer.result.created?.components[site.outer];
+      expect(header).toBeDefined();
+      expect(answer.result.rootId).toBe(header);
+      expect(await row(t, COMPONENTS_SLUG, header ?? "")).toMatchObject({
+        status: "published",
+      });
+      expect(answer.result.created?.layouts ?? {}).toEqual({});
+      expect(layoutsBefore).toEqual(await rows(t, LAYOUTS_SLUG));
     });
   }
 );

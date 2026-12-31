@@ -31,8 +31,9 @@ import { useEffect, useState, type JSX } from "react";
 
 import { Loader2 } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
+import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { formatDateTime } from "@admin/lib/dates/format";
-import { changerName } from "@admin/lib/document-version";
+import { changerName, type VersionChanger } from "@admin/lib/document-version";
 
 import type { VersionConflict } from "./useVersionConflict";
 
@@ -55,6 +56,29 @@ function changedSentence(conflict: VersionConflict): string {
   return changedAt
     ? `${who} changed it at ${formatDateTime(changedAt)}.`
     : `${who} changed it.`;
+}
+
+/**
+ * Said where the change carries the reader's own name: their own write from
+ * somewhere else, a restore whose answer was lost or a plugin's panel, reads
+ * as a stranger's otherwise. "If", since a name is all the refusal gives, and
+ * two people can share one.
+ */
+function OwnChangeNote({
+  changedBy,
+}: {
+  changedBy: VersionChanger | undefined;
+}): JSX.Element | null {
+  const { user } = useDashboardUser();
+  const name =
+    changedBy?.kind === "person" ? changedBy.name?.trim() : undefined;
+  if (!name || name !== user?.name.trim()) return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      If that was you, it was from another tab or another action on this
+      document.
+    </p>
+  );
 }
 
 /** Whose changes saving anyway replaces, and when, as a sentence. */
@@ -124,6 +148,7 @@ function ChooseStep({
           {changedSentence(conflict)} Your edits are still here, not saved.
         </AlertDialogDescription>
       </AlertDialogHeader>
+      <OwnChangeNote changedBy={conflict.stale.changedBy} />
       <p className="text-sm text-muted-foreground">
         {keepsRecoveryPoints
           ? "Load the current version and your edits are kept as a recovery point you can restore."

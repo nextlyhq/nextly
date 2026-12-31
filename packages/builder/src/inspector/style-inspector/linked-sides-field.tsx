@@ -19,7 +19,7 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 import { TooltipProvider } from "@nextlyhq/ui";
-import { Link2, Link2Off } from "lucide-react";
+import { Link2, Link2Off, Scan, Square, type LucideIcon } from "lucide-react";
 import * as React from "react";
 
 import { SIDE_LINK_WORDS } from "../../glossary/editor-words";
@@ -38,6 +38,7 @@ import {
   type LinkedSides,
 } from "../../styles/style-sides";
 import { readStyleValue } from "../../styles/style-values";
+import { FieldRow } from "../field-row";
 import { fieldLabel } from "../inspector";
 
 import {
@@ -159,8 +160,7 @@ export function LinkedSidesField({
   }
   return (
     <div className="nx-linked-sides" data-linked="false">
-      <div className="nx-inspector__field nx-linked-sides__head">
-        <span className="nx-inspector__field-name">{label}</span>
+      <FieldRow className="nx-linked-sides__head" label={label}>
         {/* The row's control: what the sides do, and the toggle at its end. */}
         <span className="nx-linked-sides__state">
           <span className="nx-linked-sides__differ">
@@ -168,7 +168,7 @@ export function LinkedSidesField({
           </span>
           {toggle}
         </span>
-      </div>
+      </FieldRow>
       {sides.map(control => (
         <React.Fragment key={control.path.join(".")}>
           {field(control, sideLabel(control))}
@@ -217,10 +217,18 @@ function LinkToggle({
   );
 }
 
+/**
+ * "All | Corners" drawn as icons, each named by its word: one rounded square
+ * for one radius on every corner, four corners for a radius on each.
+ */
+const CORNER_FORM_ICONS: readonly [LucideIcon, LucideIcon] = [Square, Scan];
+
 /** A radius's corners as one value or four: its "All | Corners" form choice. */
 export interface LinkedCorners {
   /** The form shown: 0 for All, 1 for Corners. */
   readonly active: number;
+  /** The icon each form is drawn as, All's then Corners', named by its word. */
+  readonly icons: readonly [LucideIcon, LucideIcon];
   /** Choose a form, keeping the value: see {@link useLinkedCorners}. */
   readonly choose: (arm: number) => void;
   /** Why the last switch could not be written, said beside the choice. */
@@ -338,6 +346,7 @@ export function useLinkedCorners(
     if (all !== undefined) {
       return {
         active: 0,
+        icons: CORNER_FORM_ICONS,
         choose,
         issue: writes.issue,
         allOverCorners: {
@@ -351,5 +360,10 @@ export function useLinkedCorners(
       };
     }
   }
-  return { active: variant.active, choose, issue: writes.issue };
+  return {
+    active: variant.active,
+    icons: CORNER_FORM_ICONS,
+    choose,
+    issue: writes.issue,
+  };
 }

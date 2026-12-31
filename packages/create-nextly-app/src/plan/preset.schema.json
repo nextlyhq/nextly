@@ -30,7 +30,7 @@
           "uniqueItems": true
         },
         "images": {
-          "enum": ["local", "vercel-blob", "s3", "uploadthing", "later"]
+          "enum": ["local", "vercel-blob", "s3", "later"]
         },
         "agents": {
           "type": "array",

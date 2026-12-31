@@ -10,7 +10,7 @@
  * place, whatever `--cwd` names, and `nextly whoami`, which enters its project before it
  * connects, keys a choice the same way.
  *
- * Refused, the command ends there with exit 2 and the refusal's code:
+ * Refused, the command ends there with exit 2 (`refusalStatus`) and the refusal's code:
  * - a command that works on the site's data, before any administrator exists;
  * - any command, once one exists, whose chosen person can no longer act, or whose record of
  *   choices cannot be read;
@@ -29,6 +29,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { dataLossConsentHonoured } from "../../domains/schema/migrate/data-loss-consent-check";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { runDatabaseTarget } from "../environment";
 import {
   actingPersonNotPermitted,
@@ -36,7 +37,8 @@ import {
   localOwnerNotSuperAdmin,
 } from "../errors/areas/local-owner";
 import type { CliError } from "../errors/cli-error";
-import { reportCliError } from "../errors/report";
+import { exitWithError } from "../errors/report";
+import { refusalStatus } from "../errors/run-refusal";
 import { getCachedConfig } from "../utils/config-loader";
 
 import { resolveActingPerson } from "./acting-person";
@@ -62,7 +64,10 @@ type HeldRun = NonNullable<ReturnType<typeof runToHold>>;
 
 /** Whether the run's database is one on this machine the gate holds a command to. */
 function onThisMachine(): boolean {
-  return heldOnThisMachine(runDatabaseTarget(), process.env.DATABASE_URL);
+  return heldOnThisMachine(
+    runDatabaseTarget(),
+    schemaDatabaseUrl(process.env)?.url
+  );
 }
 
 /**
@@ -171,8 +176,14 @@ export async function holdToLocalPerson(
     markGateRefusal(refusal);
     throw refusal;
   }
-  reportCliError(refusal, { verbose: run.verbose, noColor: run.noColor });
   // A refusal, not a failure: exit 2, as every refusal of the local owner rule ends, since
-  // something named has to be fixed before the command can run.
-  process.exit(2);
+  // something named has to be fixed before the command can run; or 1 from a check whose 2 is a
+  // verdict on what it read, as a refused one read nothing.
+  exitWithError(
+    {
+      getOptions: () => ({ verbose: run.verbose, noColor: run.noColor }),
+    },
+    refusal,
+    refusalStatus()
+  );
 }

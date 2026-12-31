@@ -35,7 +35,7 @@ import {
   VisitorUnreadableProvider,
 } from "@nextlyhq/builder/shell";
 import { useDocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
-import { useEffect, useMemo, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
 import {
   useFormState,
   type Control,
@@ -58,6 +58,7 @@ import { useCanvasEntryIdentity } from "./canvas/canvas-entry";
 import { listEntryCollectionOf } from "./canvas/canvas-page-context";
 import { useDropKeptReadsOnSave } from "./canvas/canvas-source-check";
 import { editorCanvasRegion } from "./canvas/editor-canvas-region";
+import { useFramedRegions } from "./canvas/entry-frame";
 import { useReveal } from "./canvas/reveal-hidden";
 import {
   useBoundCanvasRender,
@@ -96,6 +97,16 @@ import {
 } from "./design/site-style-history";
 import { offerableTokens } from "./design/site-style-studios";
 import { UsageHereField } from "./design/usage-here";
+import {
+  EditorReadOnlyContext,
+  readOnlyShell,
+  type EditorReadOnly,
+} from "./editor-read-only";
+import {
+  DesignHeldForRoleContext,
+  useDesignHeldForRole,
+  useMayChangeDesign,
+} from "./editor-rights";
 import type { CardVerbs, EditorView } from "./editor-view";
 import { regionRefusal } from "./header-footer/region-card";
 import {
@@ -106,12 +117,6 @@ import {
   type RegionEditingHost,
 } from "./header-footer/region-editing";
 import type { SelectedRegion } from "./header-footer/selected-region";
-import type { SetMode } from "./header-footer/set-regions";
-import {
-  SET_HAS_NO_PAGE,
-  SET_TRAIL_ROOT,
-  setRegionRefusal,
-} from "./header-footer/set-words";
 import { useTwoRegionsNotice } from "./header-footer/two-regions-notice";
 import { useBlockCustomCss } from "./inspector/block-custom-css";
 import { editorInspector } from "./inspector/editor-inspector";
@@ -121,6 +126,8 @@ import {
 } from "./inspector/media-summary-reader";
 import type { OpenAt } from "./mount/builder-address";
 import { insertCountsStoreFor } from "./mount/editor-preference-stores";
+import { usePageDetailsView } from "./mount/page-details";
+import { usePageHistoryView, type VersionField } from "./mount/page-history";
 import { useReadBack } from "./mount/read-back";
 import { documentFrom } from "./mount/stored-document";
 import { useEditorMount, type EditorMount } from "./mount/use-editor-mount";
@@ -139,13 +146,11 @@ import {
   usePageFacts,
 } from "./page-settings/editor-settings";
 import { useSettingsPlace } from "./page-settings/settings-place";
-import {
-  SettingsTabRequestContext,
-  useSettingsTabRequestState,
-} from "./page-settings/settings-tab-request";
+import { SettingsTabRequestContext } from "./page-settings/settings-tab-request";
 import {
   EditorInsertPicker,
   editorPanelRenderer,
+  manageFontsOf,
   useEditorPanels,
   type EditorPanels,
 } from "./panels/editor-panels";
@@ -166,8 +171,10 @@ import { useEditorTopBar } from "./top-bar/editor-top-bar";
  */
 function editorChecklist({
   checklist,
+  readOnly,
 }: EditorView): React.JSX.Element | undefined {
-  return checklist.visible ? (
+  // Its steps are edits, so none for a page that may only be looked at.
+  return checklist.visible && readOnly === undefined ? (
     <OnboardingChecklist
       steps={checklist.steps}
       onDismiss={checklist.dismiss}
@@ -232,12 +239,11 @@ interface BlocksEditorProps<TFieldValues extends FieldValues> {
     | ((values: Record<string, unknown>) => string | undefined)
     | undefined;
   /**
-   * The header & footer set whose own screen this is: the page is a
-   * placeholder no edit reaches, the regions drawn around it are the set
-   * form's working areas, and with nothing selected the inspector shows the
-   * set's settings. Absent, the editor edits the field's page.
+   * Why the page may only be looked at, for as long as the editor is open:
+   * the editor draws it with no tool that edits, marked "View only", and
+   * refuses every edit. Absent, the editor edits the page.
    */
-  set?: SetMode | undefined;
+  readOnly?: EditorReadOnly | undefined;
 }
 
 export function BlocksEditor<TFieldValues extends FieldValues = FieldValues>(
@@ -255,51 +261,66 @@ export function BlocksEditor<TFieldValues extends FieldValues = FieldValues>(
     () => documentFrom(props.initialValue, props.kinds).kind === "template"
   );
   return (
-    <SiteStyleHistoryContext.Provider value={style.history}>
-      {/* Held style edits, drawn before they are stored. */}
-      <SiteStylePreviewContext.Provider value={style.preview}>
-        <StyleRevisionContext.Provider value={style.replay}>
-          <ConnectStyleHistoryContext.Provider value={style.connect}>
-            {/*
+    // Why the page may only be looked at, read as the editor mounts.
+    <EditorReadOnlyContext.Provider value={props.readOnly}>
+      <SiteStyleHistoryContext.Provider value={style.history}>
+        {/* Held style edits, drawn before they are stored. */}
+        <SiteStylePreviewContext.Provider value={style.preview}>
+          <StyleRevisionContext.Provider value={style.replay}>
+            <ConnectStyleHistoryContext.Provider value={style.connect}>
+              {/*
             The canvas's frame, provided above the whole editor: the canvas
             registers it here, and the inspector, the toolbar, inline editing
             and the keys outside the canvas all ask it which document and
             window the page is drawn in.
           */}
-            <CanvasFrameProvider>
-              {/*
+              <CanvasFrameProvider>
+                {/*
                 The field the editor is bound to, which the shared-style
                 usage reads name, so the site's counts take this field's
                 live blocks in place of its saved ones.
               */}
-              <UsageHereField.Provider value={props.name}>
-                {/*
+                <UsageHereField.Provider value={props.name}>
+                  {/*
                 The field's allow-list, read by the panels that offer blocks,
                 components and saved sections, so nothing offered is refused
                 on save.
               */}
-                <FieldAllowContext.Provider value={props.allow}>
-                  {/*
+                  <FieldAllowContext.Provider value={props.allow}>
+                    {/*
                 A template is drawn with an entry of the collection it names,
                 chosen in the strip above its canvas: read around the editor,
                 so the canvas, the inspector and the strip all read the one
                 answer. Any other document is drawn as itself.
               */}
-                  {isTemplate ? (
-                    <TemplatePreviewScope control={props.control}>
+                    {isTemplate ? (
+                      <TemplatePreviewScope control={props.control}>
+                        <EditorBody {...props} place={fieldPlace(props)} />
+                      </TemplatePreviewScope>
+                    ) : (
                       <EditorBody {...props} place={fieldPlace(props)} />
-                    </TemplatePreviewScope>
-                  ) : (
-                    <EditorBody {...props} place={fieldPlace(props)} />
-                  )}
-                </FieldAllowContext.Provider>
-              </UsageHereField.Provider>
-            </CanvasFrameProvider>
-          </ConnectStyleHistoryContext.Provider>
-        </StyleRevisionContext.Provider>
-      </SiteStylePreviewContext.Provider>
-    </SiteStyleHistoryContext.Provider>
+                    )}
+                  </FieldAllowContext.Provider>
+                </UsageHereField.Provider>
+              </CanvasFrameProvider>
+            </ConnectStyleHistoryContext.Provider>
+          </StyleRevisionContext.Provider>
+        </SiteStylePreviewContext.Provider>
+      </SiteStyleHistoryContext.Provider>
+    </EditorReadOnlyContext.Provider>
   );
+}
+
+/**
+ * `editing` for an editor that edits the page, `looking` for one open on a
+ * page the person may only look at.
+ */
+function whileEditing<Editing, Looking>(
+  readOnly: EditorReadOnly | undefined,
+  editing: Editing,
+  looking: Looking
+): Editing | Looking {
+  return readOnly === undefined ? editing : looking;
 }
 
 /**
@@ -324,9 +345,12 @@ function useDrawnCanvasRender(
     ...render.limits,
     definitions: render.definitions,
   });
+  // The shared frame drawn around an entry's own page: its bindings (the
+  // entry's title on its strip, say) are read with the page's.
+  const framed = useFramedRegions(regions, document.kind);
   return useBoundCanvasRender(
     render,
-    { document: drawn, stored: document, regions },
+    { document: drawn, stored: document, regions: framed },
     locale,
     component,
     pageDataLimit
@@ -381,17 +405,21 @@ function useStoredFieldValue<TFieldValues extends FieldValues>(
  * has. Built here so the editor's body passes one finished element.
  */
 function editorBreadcrumb(
-  editor: React.ComponentProps<typeof SelectionBreadcrumb>["editor"],
-  componentTitle: React.ComponentProps<
-    typeof SelectionBreadcrumb
-  >["componentTitle"],
+  { editor, componentLibrary, readOnly }: EditorView,
   location: string | undefined
 ): React.JSX.Element {
+  const componentTitle = componentLibrary.titleOf;
   return (
     <SelectionBreadcrumb
       editor={editor}
       {...(location === undefined ? {} : { rootLabel: location })}
-      hints={{ editText: true, goUp: true, commandPalette: true }}
+      // Only the keys that work: a page that may only be looked at has no
+      // block keys, no typing into a block and no command search.
+      hints={whileEditing(
+        readOnly,
+        { editText: true, goUp: true, commandPalette: true },
+        {}
+      )}
       {...(componentTitle === undefined ? {} : { componentTitle })}
     />
   );
@@ -434,7 +462,6 @@ function EditorBody<TFieldValues extends FieldValues>({
   control,
   openAt,
   place,
-  set,
 }: BlocksEditorProps<TFieldValues> & { place: FieldPlace }): JSX.Element {
   // A save hands the document to the form, and the form takes the entry in
   // again from the save's answer and the read after it, each a new object
@@ -448,14 +475,13 @@ function EditorBody<TFieldValues extends FieldValues>({
     useEditorMount(
       readBack.kept("opened", initialValue),
       kinds,
-      readBack.kept("stored", useStoredFieldValue(control, name, place.pathIn)),
-      set === undefined ? undefined : SET_HAS_NO_PAGE
+      readBack.kept("stored", useStoredFieldValue(control, name, place.pathIn))
     )
   );
   // `editor` is the state of what is being edited: a header or footer while
   // one is edited in place, else the page. The page's own state is what is
   // saved, committed and counted as the page, whichever is being edited.
-  const { editor, inline, page: pageState, editing } = mount;
+  const { editor, inline, page: pageState, editing, readOnly } = mount;
 
   /*
    * `hasUnsavedWork` rather than `undoDepth` alone, so an inline edit that is
@@ -488,7 +514,6 @@ function EditorBody<TFieldValues extends FieldValues>({
       style.siteStylePending,
       style.siteStyleError
     ),
-    set,
   });
   // The Settings dialog's place for other plugins' tabs, for a page or a
   // design: what is being edited, and its own metadata as one undoable edit.
@@ -508,7 +533,6 @@ function EditorBody<TFieldValues extends FieldValues>({
     selection: panels.selectedRegion.selection,
     canvas: canvas.canvasElement,
     requestLayers: () => panels.requestPanel("layers"),
-    sets: panels,
     page: {
       rereadRegions: panels.rereadRegions,
       // A setting made on a placement in the header is made by its Save.
@@ -534,6 +558,9 @@ function EditorBody<TFieldValues extends FieldValues>({
     otherUnsavedWork: regionEditing.dirty,
     // A tab's text still being typed, made before the document is stored.
     ...(settingsPlace === null ? {} : { flushHeld: settingsPlace.flushHeld }),
+    // The components the page places, for the publish question's reading of
+    // the shared styles it draws with.
+    components: () => mount.componentLibrary.definitions,
   });
 
   const page = usePageFacts(control);
@@ -566,7 +593,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     canvas.pageDataLimit
   );
   // A component published as the first header or footer: said once.
-  useFilledDefaultNotice(mount.initialDocument.kind, panels);
+  useFilledDefaultNotice(mount.initialDocument.kind);
   // The "Part of" toast offers the same Edit component the panel does.
   useOfferedEditComponent(
     mount.offerEditComponent,
@@ -699,11 +726,11 @@ function EditorBody<TFieldValues extends FieldValues>({
       timeZone: canvasRender.bindings.timeZone,
     }
   );
-  // Custom CSS for one block, only for a person who may change site code.
-  const blockCustomCss = useBlockCustomCss();
+  // Custom CSS for one block, only for a person who may change site code
+  // and whose role may edit code.
+  const blockCustomCss = useBlockCustomCss(mount.allowedEdits);
   const view: EditorView = {
     ...mount,
-    set,
     regionEditing,
     ...style,
     ...canvas,
@@ -750,6 +777,7 @@ function EditorBody<TFieldValues extends FieldValues>({
   useOpenAtSection({
     sectionId: openAt?.sectionId,
     blockId: openAt?.blockId,
+    pick: openAt?.pick,
     editor: pageState,
     canvas: canvas.canvasElement,
     requestPanel: panels.requestPanel,
@@ -758,7 +786,7 @@ function EditorBody<TFieldValues extends FieldValues>({
   // list on an entry whose collection opens in the builder, else the form;
   // while a header is edited, after Done has asked about its changes. To the
   // form, past each held component setting written first.
-  const toForm = useLeavingWithHeldSettings(mount.writeHeldSettings, done);
+  const toForm = useLeavingWithHeldSettings(mount.writeHeldBeforeLeaving, done);
   const leave = regionLeave(regionEditing, back?.go ?? toForm);
   const openAsForm = regionLeave(regionEditing, toForm);
   const {
@@ -775,13 +803,36 @@ function EditorBody<TFieldValues extends FieldValues>({
     deviceRequest,
     setChosenDevice,
   } = view;
-  // Page settings opened at a plugin check's tab, and heard closing.
-  const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
-  // The command search's "Go to" places, Site settings among them where
-  // the editor draws Settings: a set's own screen draws none (below).
-  const goTo = useGoToPlaces(
-    view,
-    set === undefined ? settingsTabs.askSite : undefined
+  // Page settings' doors: a page's Details, and Settings opened at a tab.
+  // With the page's History placed in them: the list in the right panel, a
+  // chosen version over the canvas, and both beside Details.
+  const versionField = useMemo<VersionField>(
+    () => ({
+      name,
+      pathIn: place.pathIn,
+      kinds,
+    }),
+    [name, place.pathIn, kinds]
+  );
+  const views = usePageHistoryView(
+    usePageDetailsView(mount, settingsPlace, view),
+    versionField
+  );
+  const { settingsTabs } = views;
+  // The site's Settings, asked for on a tab, where the editor draws them.
+  const siteAsk = settingsTabs.askSite;
+  // The command search's "Go to" places, the site's Settings on Screen
+  // sizes among them.
+  const goTo = useGoToPlaces(view, siteAsk);
+  // "Manage fonts…", from Design and the inspector alike: the site's
+  // Settings on Fonts for those its Fonts tab is shown to, and the
+  // read-only Fonts screen over Design for those who may only read it.
+  const mayChangeDesign = useMayChangeDesign();
+  // Why Design is read-only for the person's role, for the panel to say.
+  const designHeld = useDesignHeldForRole();
+  const manageFonts = useMemo(
+    () => manageFontsOf(panels.requestPanel, siteAsk, mayChangeDesign),
+    [panels.requestPanel, siteAsk, mayChangeDesign]
   );
   // The stored entry this field's document is, which Save as section and
   // Turn into component name, so the CSS it holds is no change to either.
@@ -824,6 +875,7 @@ function EditorBody<TFieldValues extends FieldValues>({
     control: control as unknown as Control<FieldValues>,
     // At the bottom of Page settings, as in the ⋯ menu.
     openAsForm: shellExit(componentView, openAsForm),
+    details: views.details,
   });
 
   return (
@@ -839,111 +891,114 @@ function EditorBody<TFieldValues extends FieldValues>({
         {/* The bound props a visitor will not see, for the inspector's note
           under each; the canvas's badges are handed the same answer. */}
         <VisitorUnreadableProvider value={view.visitorUnreadable}>
-          <BuilderShell
-            notices={notices}
-            onExit={shellExit(componentView, leave)}
-            exitLabel={back?.label}
-            // The signed-in author's own preferences, not the browser's.
-            store={mount.preferenceStore}
-            availablePanels={availablePanels}
-            // Forces the insert panel open from the empty-container appender,
-            // which lives on the canvas below rather than beside the rail that
-            // normally opens a panel.
-            openPanelRequest={openPanelRequest}
-            onZoomChange={setZoom}
-            // The device being edited: chosen here, held and stored by the shell,
-            // and reported back so the canvas and the inspector follow it.
-            editingBreakpointRequest={deviceRequest}
-            onEditingBreakpointChange={setChosenDevice}
-            appliedScale={appliedScale}
-            // Whether the page is live, which the admin's own chrome would have
-            // shown had this editor not asked for it to be hidden. `undoDepth` is
-            // the editor's OWN dirty signal: the form's is false for as long as the
-            // editor is open, because the document is committed on the way out.
-            // The title is the top bar's switcher, so the shell draws none.
-            {...topBar}
-            // Pinned above the canvas: a template's entry it is drawn with, and
-            // the visitor's view while it is on.
-            // While a header is edited, its bar in the two-headers notice's
-            // place; the bar's live region is drawn always, so entering and
-            // leaving are announced.
-            canvasStrip={editorStrip(
-              templatePreview,
-              conditions,
-              regionStrip(regionEditing, editing, twoRegions)
-            )}
-            openSettingsRequest={view.pages.settingsRequest}
-            // A set's screen has no page, so no Page settings: its own
-            // settings are the inspector's with nothing selected.
-            {...(set === undefined
-              ? {
-                  renderSettings,
-                }
-              : {})}
-            // The shell owns the region; this fills it. Rendered unconditionally
-            // rather than only when something is selected, because with nothing
-            // selected the panel shows the document's own settings: a region
-            // that appears and disappears with the selection makes the canvas
-            // resize on every click.
-            // The policy travels with the panel because the Style tab judges a
-            // written value at the keystroke and has to reach the same verdict the
-            // published compiler will.
-            //
-            // The tokens travel with it for the same reason one step further: a
-            // colour control offers the site's tokens and resolves a stored
-            // reference to the name an author currently reads, and `policy.tokens`
-            // cannot serve either — a `TokenLookup` answers ABOUT a name the caller
-            // already holds and cannot enumerate one. This is the MERGED set the
-            // canvas compiles with, so the picker offers exactly the tokens the
-            // page will resolve.
-            inspector={editorInspector(view, cardVerbs, sharedStyle.host, {
-              control,
-              page,
-              pageData,
-              place: settingsPlace,
-            })}
-            // Switched on the panel id rather than rendering the inserter for
-            // whatever the rail reports open. The shell asks for the panel it
-            // opened, and a renderer ignoring that argument would draw the inserter
-            // under every heading the moment a second panel is listed above.
-            // The trail sits in the bottom bar, which the shell owns. Passed as a
-            // slot rather than rendered beside the canvas so it cannot overlap the
-            // page an author is editing.
-            // The hint names Enter, Escape and the palette's key because this
-            // editor binds all three: inline editing and the block keyboard
-            // actions below, and the palette it mounts.
-            breadcrumb={editorBreadcrumb(
-              editor,
-              componentLibrary.titleOf,
-              // On a set's screen the trail starts at the set, not a page.
-              set === undefined ? place.location : SET_TRAIL_ROOT
-            )}
-            checklist={editorChecklist(view)}
-            renderPanel={editorPanelRenderer(view)}
-          >
-            {/*
+          <DesignHeldForRoleContext.Provider value={designHeld}>
+            <BuilderShell
+              notices={notices}
+              {...readOnlyShell(readOnly, openAsForm)}
+              // The kinds of change the person's role lets them make: the
+              // shell holds every control making another, with the reason.
+              allowedEdits={mount.allowedEdits}
+              onExit={shellExit(componentView, leave)}
+              exitLabel={back?.label}
+              // The signed-in author's own preferences, not the browser's.
+              store={mount.preferenceStore}
+              availablePanels={availablePanels}
+              // Forces the insert panel open from the empty-container appender,
+              // which lives on the canvas below rather than beside the rail that
+              // normally opens a panel.
+              openPanelRequest={openPanelRequest}
+              onZoomChange={setZoom}
+              // The device being edited: chosen here, held and stored by the shell,
+              // and reported back so the canvas and the inspector follow it.
+              editingBreakpointRequest={deviceRequest}
+              onEditingBreakpointChange={setChosenDevice}
+              appliedScale={appliedScale}
+              {...views.shell}
+              // Whether the page is live, which the admin's own chrome would have
+              // shown had this editor not asked for it to be hidden. `undoDepth` is
+              // the editor's OWN dirty signal: the form's is false for as long as the
+              // editor is open, because the document is committed on the way out.
+              // The title is the top bar's switcher, so the shell draws none.
+              {...topBar}
+              // Pinned above the canvas: a template's entry it is drawn with, and
+              // the visitor's view while it is on.
+              // While a header is edited, its bar in the two-headers notice's
+              // place; the bar's live region is drawn always, so entering and
+              // leaving are announced.
+              canvasStrip={editorStrip(
+                templatePreview,
+                conditions,
+                regionStrip(regionEditing, editing, twoRegions)
+              )}
+              openSettingsRequest={view.pages.settingsRequest}
+              {...whileEditing(readOnly, { renderSettings }, {})}
+              // The shell owns the region; this fills it. Rendered unconditionally
+              // rather than only when something is selected, because with nothing
+              // selected the panel shows the document's own settings: a region
+              // that appears and disappears with the selection makes the canvas
+              // resize on every click.
+              // The policy travels with the panel because the Style tab judges a
+              // written value at the keystroke and has to reach the same verdict the
+              // published compiler will.
+              //
+              // The tokens travel with it for the same reason one step further: a
+              // colour control offers the site's tokens and resolves a stored
+              // reference to the name an author currently reads, and `policy.tokens`
+              // cannot serve either — a `TokenLookup` answers ABOUT a name the caller
+              // already holds and cannot enumerate one. This is the MERGED set the
+              // canvas compiles with, so the picker offers exactly the tokens the
+              // page will resolve.
+              inspector={views.inspector(
+                editorInspector(
+                  { ...view, manageFonts },
+                  cardVerbs,
+                  sharedStyle.host,
+                  {
+                    control,
+                    page,
+                    pageData,
+                    place: settingsPlace,
+                  }
+                )
+              )}
+              // Switched on the panel id rather than rendering the inserter for
+              // whatever the rail reports open. The shell asks for the panel it
+              // opened, and a renderer ignoring that argument would draw the inserter
+              // under every heading the moment a second panel is listed above.
+              // The trail sits in the bottom bar, which the shell owns. Passed as a
+              // slot rather than rendered beside the canvas so it cannot overlap the
+              // page an author is editing.
+              // The hint names Enter, Escape and the palette's key because this
+              // editor binds all three: inline editing and the block keyboard
+              // actions below, and the palette it mounts.
+              breadcrumb={editorBreadcrumb(view, place.location)}
+              checklist={editorChecklist(view)}
+              renderPanel={editorPanelRenderer({ ...view, manageFonts })}
+            >
+              {/*
           Inside the shell, which is what provides the shortcut context — a
           caller rendering the shell is outside it and cannot register bindings.
           It draws the live region and publishes the structural verbs to what it
           wraps, which is how the toolbar presses exactly what the keys press.
         */}
-            <BlockKeyboardActions
-              editor={editor}
-              // Esc with no block selected clears a selected header or footer,
-              // or else leaves a look edited on its own.
-              // Esc with nothing selected, and a selected header or footer's
-              // Delete; inside a header edited in place, Esc is Done.
-              {...regionKeys(regionEditing, editing, panels, set)}
-              onEditText={componentView.preview.onEditText}
-              onSaveAsPattern={savePattern.open}
-              /*
+              <BlockKeyboardActions
+                editor={editor}
+                enabled={whileEditing(readOnly, views.canvasKeys, false)}
+                // Esc with no block selected clears a selected header or footer,
+                // or else leaves a look edited on its own.
+                // Esc with nothing selected, and a selected header or footer's
+                // Delete; inside a header edited in place, Esc is Done.
+                {...regionKeys(regionEditing, editing, panels)}
+                onEditText={componentView.preview.onEditText}
+                onSaveAsPattern={savePattern.open}
+                /*
             The same map the canvas draws with, so a keyboard move of an
             instance is judged by the roots it draws — as its drop is — rather
             than by the instance node's own type, which the nesting rule
             restricts nowhere.
           */
-              definitions={componentLibrary.definitions}
-              /*
+                definitions={componentLibrary.definitions}
+                /*
             Whether the author holds the grant the save is judged by, asked of
             the server because only it knows the RESOLVED collection: a site may
             rename it, and the browser knows the declared name alone. Passed
@@ -951,24 +1006,24 @@ function EditorBody<TFieldValues extends FieldValues>({
             `onSaveAsPattern` is passed — the collection a pattern goes in is
             this plugin's business, not the canvas's.
           */
-              mayCreatePattern={mayCreatePattern}
-              components={componentVerbs}
-              // "Save as shared style…", offered by every block menu.
-              sharedStyles={sharedStyle.verb}
-              // Opening a placed component in its own view: the host's, since it
-              // knows the view's address and whether this author may update
-              // components. Absent, no surface offers it.
-              onEditComponent={componentView.onEditComponent}
-              onShareVerbs={setCardVerbs}
-              // "/" opens the in-place picker beside the selected block, or at
-              // the end of the page, adding by the placement rule.
-              onAddBlockHere={addBlockHere(
-                panels,
-                editor,
-                canvas.canvasElement
-              )}
-            >
-              {/*
+                mayCreatePattern={mayCreatePattern}
+                components={componentVerbs}
+                // "Save as shared style…", offered by every block menu.
+                sharedStyles={sharedStyle.verb}
+                // Opening a placed component in its own view: the host's, since it
+                // knows the view's address and whether this author may update
+                // components. Absent, no surface offers it.
+                onEditComponent={componentView.onEditComponent}
+                onShareVerbs={setCardVerbs}
+                // "/" opens the in-place picker beside the selected block, or at
+                // the end of the page, adding by the placement rule.
+                onAddBlockHere={addBlockHere(
+                  panels,
+                  editor,
+                  canvas.canvasElement
+                )}
+              >
+                {/*
             Inside the verbs provider, which is what lets the palette run
             exactly what the keystrokes and the toolbar run.
 
@@ -979,26 +1034,26 @@ function EditorBody<TFieldValues extends FieldValues>({
             while the button exists — would give the editor two ways out that
             behave differently.
           */}
-              <EditorSearch
-                editor={editor}
-                onExit={leave}
-                canvas={canvas.canvasElement}
-                // The Add panel's own sources, so search offers what it offers.
-                insert={searchInsertSources(panels)}
-                componentTitle={componentLibrary.titleOf}
-                goTo={goTo}
-                open={panels.search.open}
-                onOpenChange={panels.search.setOpen}
-              />
-              {/* Inside the shell, so it is drawn on the panel surface over the
+                <EditorSearch
+                  editor={editor}
+                  onExit={leave}
+                  canvas={canvas.canvasElement}
+                  // The Add panel's own sources, so search offers what it offers.
+                  insert={searchInsertSources(panels)}
+                  componentTitle={componentLibrary.titleOf}
+                  goTo={goTo}
+                  open={panels.search.open}
+                  onOpenChange={panels.search.setOpen}
+                />
+                {/* Inside the shell, so it is drawn on the panel surface over the
                 canvas, and inside the verbs provider beside the search. */}
-              <EditorInsertPicker
-                panels={panels}
-                editor={editor}
-                onEditText={componentView.preview.onEditText}
-              />
-              {editorCanvasRegion(view)}
-              {/*
+                <EditorInsertPicker
+                  panels={panels}
+                  editor={editor}
+                  onEditText={componentView.preview.onEditText}
+                />
+                {editorCanvasRegion(view)}
+                {/*
             Rendered inside the verbs provider so the form and the button that
             opens it are one feature rather than two that have to be kept in
             step. The dialog is CONTROLLED from here because the verb that opens
@@ -1006,50 +1061,51 @@ function EditorBody<TFieldValues extends FieldValues>({
             owned its own trigger would be reachable from one surface and not
             from the palette, the context menu or a keystroke.
           */}
-              <SavePatternPrompt
-                document={savePattern.document}
-                // The stored entry the document is, so CSS it holds is no
-                // change to the saved section.
-                source={copySource}
-                selectedIds={editor.selection.ids}
-                onClose={savePattern.close}
-                returnFocusTo={savePattern.returnFocusTo}
-                // As for a new component: the saved section keeps the
-                // selection's bindings, so a held setting is written first.
-                beforeSave={mount.writeHeldSettings}
-                // A refusal takes its binding off this, not off the snapshot,
-                // so a retry stores it.
-                currentDocument={() => editor.document}
-              />
-              <ComponentFromSelectionPrompt
-                request={makeComponent.request}
-                // As for a saved section: the stored entry the document is.
-                source={copySource}
-                editor={editor}
-                library={componentLibrary}
-                onClose={makeComponent.close}
-                returnFocusTo={makeComponent.returnFocusTo}
-                // A held setting the selection binds is written first: the
-                // new component keeps the binding, and the page, past a
-                // convert, no placement holding the setting.
-                beforeCreate={mount.writeHeldSettings}
-                // A refusal takes its binding off this, not off the request,
-                // so the form takes it in the request's place.
-                currentDocument={() => editor.document}
-              />
-              <ComponentActionPrompt
-                request={makeComponent.request}
-                editor={editor}
-                library={componentLibrary}
-                onClose={makeComponent.close}
-                returnFocusTo={makeComponent.returnFocusTo}
-              />
-              {publishOffer}
-              {removalHold}
-              {regionEditing.dialogs}
-              {sharedStyle.dialog}
-            </BlockKeyboardActions>
-          </BuilderShell>
+                <SavePatternPrompt
+                  document={savePattern.document}
+                  // The stored entry the document is, so CSS it holds is no
+                  // change to the saved section.
+                  source={copySource}
+                  selectedIds={editor.selection.ids}
+                  onClose={savePattern.close}
+                  returnFocusTo={savePattern.returnFocusTo}
+                  // As for a new component: the saved section keeps the
+                  // selection's bindings, so a held setting is written first.
+                  beforeSave={mount.writeHeldSettings}
+                  // A refusal takes its binding off this, not off the snapshot,
+                  // so a retry stores it.
+                  currentDocument={() => editor.document}
+                />
+                <ComponentFromSelectionPrompt
+                  request={makeComponent.request}
+                  // As for a saved section: the stored entry the document is.
+                  source={copySource}
+                  editor={editor}
+                  library={componentLibrary}
+                  onClose={makeComponent.close}
+                  returnFocusTo={makeComponent.returnFocusTo}
+                  // A held setting the selection binds is written first: the
+                  // new component keeps the binding, and the page, past a
+                  // convert, no placement holding the setting.
+                  beforeCreate={mount.writeHeldSettings}
+                  // A refusal takes its binding off this, not off the request,
+                  // so the form takes it in the request's place.
+                  currentDocument={() => editor.document}
+                />
+                <ComponentActionPrompt
+                  request={makeComponent.request}
+                  editor={editor}
+                  library={componentLibrary}
+                  onClose={makeComponent.close}
+                  returnFocusTo={makeComponent.returnFocusTo}
+                />
+                {publishOffer}
+                {removalHold}
+                {regionEditing.dialogs}
+                {sharedStyle.dialog}
+              </BlockKeyboardActions>
+            </BuilderShell>
+          </DesignHeldForRoleContext.Provider>
         </VisitorUnreadableProvider>
       </EditorFrame>
     </SettingsTabRequestContext.Provider>
@@ -1068,20 +1124,15 @@ function escapeWithoutSelection(
 }
 
 /** What the block keys are told of a selected header or footer. */
-function selectedRegionKeys(
-  region: SelectedRegion,
-  set: SetMode | undefined
-): {
+function selectedRegionKeys(region: SelectedRegion): {
   selectedRegion?: { readonly refusal: string };
 } {
   const area = region.selection.area;
   if (area === null) return {};
-  // On a set's own screen, the header is the set's to change, not a page's;
-  // on a Single, which always shows the default, the list of sets'.
-  const refusal =
-    set === undefined
-      ? regionRefusal(area, { single: region.card?.single === true })
-      : setRegionRefusal(area);
+  // On a Single, which always shows the default, the site's Settings'.
+  const refusal = regionRefusal(area, {
+    single: region.card?.single === true,
+  });
   return { selectedRegion: { refusal } };
 }
 
@@ -1137,6 +1188,12 @@ function usePageChecking<TFieldValues extends FieldValues>({
     locale: mount.locale,
     settingsClosed,
   });
+  const { clear } = view.selectedRegion.selection;
+  const { exit } = view.lookEditing;
+  const leaveSelection = useCallback(() => {
+    clear();
+    exit();
+  }, [clear, exit]);
   // A page showing the set's header and a header block of its own, pointed
   // out above the canvas; the same for footers.
   const twoRegions = useTwoRegionsNotice({
@@ -1146,7 +1203,7 @@ function usePageChecking<TFieldValues extends FieldValues>({
     areaOf: mount.componentLibrary.areaOf,
     currentPage: view.pages.currentPage,
     userId: mount.userId,
-    openSettings: view.pages.openSettings,
+    leaveSelection,
   });
   // The Layout the page names, which Page checks asks about as Publish does.
   const layout = usePageLayoutAsk(control);
@@ -1167,7 +1224,13 @@ function usePageChecking<TFieldValues extends FieldValues>({
     definitions: view.canvasRender.definitions,
     locale: mount.locale,
   });
-  return { pageChecks, twoRegions, pageFacts };
+  // Its "Change in Page settings" edits the page, so none for a page that may
+  // only be looked at.
+  return {
+    pageChecks,
+    twoRegions: whileEditing(mount.readOnly, twoRegions, undefined),
+    pageFacts,
+  };
 }
 
 /**
@@ -1215,8 +1278,7 @@ function regionStrip(
 function regionKeys(
   region: Pick<RegionEditingHost, "area" | "done">,
   editing: EditorMount["editing"],
-  panels: Pick<EditorPanels, "selectedRegion" | "lookEditing">,
-  set: SetMode | undefined
+  panels: Pick<EditorPanels, "selectedRegion" | "lookEditing">
 ): {
   onEscapeWithoutSelection: () => void;
   selectedRegion?: { readonly refusal: string };
@@ -1228,7 +1290,7 @@ function regionKeys(
   return region.area === undefined
     ? {
         onEscapeWithoutSelection,
-        ...selectedRegionKeys(panels.selectedRegion, set),
+        ...selectedRegionKeys(panels.selectedRegion),
       }
     : { onEscapeWithoutSelection };
 }

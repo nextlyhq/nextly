@@ -40,10 +40,10 @@ import type { NextlySchemaSnapshot } from "../../domains/schema/pipeline/diff/ty
 import { withMigrateLock } from "../../domains/schema/pipeline/locks";
 import { snapshotComparableTables } from "../../domains/schema/pipeline/managed-tables";
 import { NextlyError } from "../../errors/index";
+import type { CommandContext } from "../context";
 import { reportDryRun, type DryRunChange } from "../dry-run";
 import { exitWithError } from "../errors";
 import { resolveModeRequired } from "../errors/areas/migrations";
-import type { CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import { openMigrationCommand } from "../utils/command-prerequisites";
 import {
@@ -487,5 +487,3 @@ export async function migrateResolveAction(
     exitWithError(context.logger, error);
   }
 }
-
-export { registerMigrateResolveCommand } from "./migrate-resolve.command";

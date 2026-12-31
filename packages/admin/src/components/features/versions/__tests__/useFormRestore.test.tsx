@@ -54,3 +54,23 @@ describe("useFormRestore", () => {
     expect(restore.restoredFromForSave(form.getValues())).toEqual({ title: 3 });
   });
 });
+
+describe("useFormRestore, told of edits", () => {
+  it("tells a listener when an edit takes every restored field off its value", () => {
+    const { result } = renderHook(() => useRestorableForm());
+    act(() => {
+      result.current.restore.apply({ title: "Then" }, 3, undefined, "2 Oct");
+    });
+    let told = 0;
+    const off = result.current.restore.subscribe?.(() => (told += 1));
+
+    // The person types over the restored value.
+    act(() => {
+      result.current.form.setValue("title", "Typed", { shouldDirty: true });
+    });
+
+    expect(told).toBeGreaterThan(0);
+    expect(result.current.restore.markOf?.("title")).toBeUndefined();
+    off?.();
+  });
+});

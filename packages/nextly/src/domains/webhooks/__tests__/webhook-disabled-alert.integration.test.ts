@@ -28,7 +28,15 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { container } from "../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
@@ -45,7 +53,10 @@ import type { EmailProviderAdapter } from "../../email/types";
 import type { JobRegistry } from "../../jobs/job-registry";
 import { runJobNow } from "../../jobs/jobs-runner";
 import { audienceHolders } from "../../notices/notice-audience";
-import { NoticesService } from "../../notices/notices-service";
+import {
+  checkAlertsOnEveryReadForTests,
+  NoticesService,
+} from "../../notices/notices-service";
 import { WEBHOOK_DISABLED_NOTICE } from "../../notices/webhook-disabled-notice";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
 import { deliverDueDeliveries, type DeliverTransport } from "../deliver";
@@ -68,6 +79,13 @@ const URL_WITH_SECRET = `https://${HOST}/hooks/s3cret-path?token=abc123`;
 
 const sent: Array<Parameters<EmailProviderAdapter["send"]>[0]> = [];
 let current: TestNextly | undefined;
+
+// Each test changes what the alert's check finds and reads the Inbox again at
+// once, so every read here checks, as a read half a minute later would: the
+// Inbox's own interval between checks is held by
+// `inbox-read-checks.integration.test.ts`.
+beforeAll(() => checkAlertsOnEveryReadForTests(true));
+afterAll(() => checkAlertsOnEveryReadForTests(false));
 
 afterEach(async () => {
   vi.restoreAllMocks();

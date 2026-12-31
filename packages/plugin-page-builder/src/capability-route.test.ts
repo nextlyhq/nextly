@@ -10,11 +10,13 @@
  * below therefore RENAME the collection, because an un-renamed one cannot tell
  * the two implementations apart.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   mayCreateComponent,
   mayUpdatePattern,
+  mayUseCustomWordColours,
+  patternCapabilityRoute,
   readEditorCapability,
   readPatternCapability,
 } from "./capability-route";
@@ -274,5 +276,71 @@ describe("whether the caller may update a pattern from a selection", () => {
         })
       )
     ).toBe(true);
+  });
+});
+
+describe("whether the caller may give words a colour that is not the site's", () => {
+  type RouteContext = Parameters<
+    ReturnType<typeof patternCapabilityRoute>["handler"]
+  >[1];
+
+  /** A request whose setting is read by `first`. */
+  function request(
+    first: () => Promise<unknown>,
+    caller: RouteContext["caller"] = { can: () => Promise.resolve(true) }
+  ) {
+    const warn = vi.fn();
+    const ctx = {
+      self: { collections: {} },
+      caller,
+      logger: { warn },
+      db: {
+        table: () => ({ name: {} }),
+        select: () => ({ where: () => ({ first }) }),
+      },
+    } as unknown as RouteContext;
+    return { ctx, warn };
+  }
+
+  it("says yes once the site allows it, and no until then", async () => {
+    const on = request(() => Promise.resolve({ value: "on" }));
+    const never = request(() => Promise.resolve(null));
+    const off = request(() => Promise.resolve({ value: "off" }));
+    expect(await mayUseCustomWordColours(on.ctx)).toBe(true);
+    expect(await mayUseCustomWordColours(never.ctx)).toBe(false);
+    expect(await mayUseCustomWordColours(off.ctx)).toBe(false);
+  });
+
+  it("says no to a caller nobody identified, without reading the setting", async () => {
+    const first = vi.fn(() => Promise.resolve({ value: "on" }));
+    expect(await mayUseCustomWordColours(request(first, null).ctx)).toBe(false);
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it("says no to a role that may not use custom values, whatever the site allows", async () => {
+    const asked: string[] = [];
+    const { ctx } = request(() => Promise.resolve({ value: "on" }), {
+      can: (action, resource) => {
+        asked.push(`${action}-${resource}`);
+        return Promise.resolve(false);
+      },
+    });
+    expect(await mayUseCustomWordColours(ctx)).toBe(false);
+    expect(asked).toEqual(["use-page-builder-custom-values"]);
+  });
+
+  it("says no where the setting cannot be read, and still answers the rest", async () => {
+    const { ctx, warn } = request(() => Promise.reject(new Error("no table")));
+    const answer = await patternCapabilityRoute().handler(
+      new Request("http://localhost/capability"),
+      ctx
+    );
+    expect(await answer.json()).toMatchObject({
+      mayCreate: true,
+      mayCreateComponent: true,
+      mayUpdatePattern: true,
+      mayUseCustomWordColours: false,
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });

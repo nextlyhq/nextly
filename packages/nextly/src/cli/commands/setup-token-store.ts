@@ -13,7 +13,7 @@ import { getDialectTables } from "../../database/index";
 import { SchemaRegistry } from "../../database/schema-registry";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { superAdminRoleHeld } from "../../domains/users/services/last-super-admin";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 
 /** Where the setup token is kept, and whether the install has an administrator. */

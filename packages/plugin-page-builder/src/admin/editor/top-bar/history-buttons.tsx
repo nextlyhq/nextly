@@ -19,6 +19,7 @@
  * @module admin/editor/top-bar/history-buttons
  */
 import type { InlineEditOutcome } from "@nextlyhq/builder/shell";
+import { useDocumentViewHistory } from "@nextlyhq/plugin-sdk/admin";
 import { detectApplePlatform } from "@nextlyhq/ui";
 import { Redo2, Undo2 } from "lucide-react";
 import * as React from "react";
@@ -67,6 +68,9 @@ export function HistoryButtons({
   };
 }): React.JSX.Element {
   const keys = useShortcutLabels();
+  // While a saved version is on screen the page's own work is out of sight,
+  // so nothing steps it back or forward unseen.
+  const pastVersion = useDocumentViewHistory()?.version != null;
   // An open inline edit is a step the history does not hold yet: Undo takes
   // it back once committed, so it is offered even on a fresh document.
   // An inspector field's open passage too: Undo commits it and takes it back.
@@ -89,7 +93,7 @@ export function HistoryButtons({
         type="button"
         aria-label="Undo"
         title={keys === null ? "Undo" : `Undo (${keys.undo})`}
-        disabled={!editor.canUndo && !editingInline}
+        disabled={pastVersion || (!editor.canUndo && !editingInline)}
         onClick={undo}
         className={BUTTON_CLASS}
       >
@@ -99,7 +103,7 @@ export function HistoryButtons({
         type="button"
         aria-label="Redo"
         title={keys === null ? "Redo" : `Redo (${keys.redo})`}
-        disabled={!editor.canRedo}
+        disabled={pastVersion || !editor.canRedo}
         onClick={redo}
         className={BUTTON_CLASS}
       >

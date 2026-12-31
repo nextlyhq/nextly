@@ -28,6 +28,7 @@ import { LookSpecimen } from "../../inspector/style-inspector/look-tiles-view";
 import {
   BLOCK_STYLE_WORDS,
   blankStartWords,
+  defaultForWords,
   newStyleWords,
 } from "../../styles/block-style-actions";
 import {
@@ -238,6 +239,7 @@ function StartFromForm(
           <StartOption
             key={choice.key}
             choice={choice}
+            blockTitle={props.title}
             group={group}
             checked={choice.key === chosen}
             onChoose={() => {
@@ -253,7 +255,14 @@ function StartFromForm(
         ))}
       </fieldset>
       <div className="nx-vars-editor__actions">
-        <Button type="button" variant="ghost" size="sm" onClick={props.onClose}>
+        {/* The outline button at Create's height, as every builder
+            popup's Cancel is. */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={props.onClose}
+        >
           {BLOCK_STYLE_WORDS.cancel}
         </Button>
         <Button
@@ -271,6 +280,7 @@ function StartFromForm(
 /** One start: its radio, the style drawn on the block, its name and kind. */
 function StartOption({
   choice,
+  blockTitle,
   group,
   checked,
   onChoose,
@@ -280,6 +290,8 @@ function StartOption({
   mode,
 }: {
   readonly choice: StartChoice;
+  /** The block type's title: "Button". */
+  readonly blockTitle: string;
   readonly group: string;
   readonly checked: boolean;
   readonly onChoose: () => void;
@@ -328,7 +340,7 @@ function StartOption({
           <span id={nameId}>{choice.name}</span>
           {choice.starred ? (
             <span className="nx-block-styles__badge" id={badgeId}>
-              {BLOCK_STYLE_WORDS.defaultChip}
+              {`★ ${defaultForWords(blockTitle)}`}
             </span>
           ) : null}
         </span>

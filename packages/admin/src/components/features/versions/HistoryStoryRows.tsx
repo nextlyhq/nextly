@@ -212,7 +212,11 @@ export function VersionStoryRow(props: VersionStoryRowProps): JSX.Element {
           aria-current={active ? "true" : undefined}
           onClick={() => onSelect(versionNo)}
           className={cn(
-            "grid w-full min-w-0 gap-0.5 rounded-md px-2.5 py-2 text-left text-[13px] leading-[18px] hover:bg-accent/60",
+            // A hovered row keeps its own inks, so its fill is the theme's
+            // neutral muted surface, which no brand recolours: a tint of the
+            // accent took the muted captions under 2:1 once a brand made the
+            // accent a strong colour.
+            "grid w-full min-w-0 gap-0.5 rounded-md px-2.5 py-2 text-left text-[13px] leading-[18px] hover:bg-muted",
             // The whole row reads in the accent's own foreground: neither the
             // muted colour nor the page's foreground reaches contrast on the
             // fill once a brand recolours the accent. The ink paired with the

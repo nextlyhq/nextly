@@ -68,6 +68,7 @@ import { releaseRunOwnerState } from "../releases/release-run-owner";
 
 import { keepDeclaredFacts } from "./activity-types";
 import type { DeploymentAttribution } from "./attribution";
+import { causeOf, failureCode } from "./failure-code";
 import { SETTINGS_ACTIVITY_KINDS } from "./settings-activity-namespaces";
 
 /** The namespace upgrades, seeds, schema syncs, imports and plugin start-ups are filed under. */
@@ -103,6 +104,8 @@ const SYSTEM_RUN_KINDS = [
   "system-write",
   "job",
   "scheduled-run",
+  // The trash's daily clean-up, one row per batch it removed.
+  "trash-purge",
 ] as const;
 
 /** One kind of run. */
@@ -1005,13 +1008,6 @@ function endedTheTransaction(error: unknown): boolean {
   );
 }
 
-/** The error `error` wraps (a query error's driver error), if any. */
-function causeOf(error: unknown): unknown {
-  return error !== null && typeof error === "object"
-    ? (error as { cause?: unknown }).cause
-    : undefined;
-}
-
 /**
  * Record the row of a carried run whose owner ended outside any go of it (a
  * person cancelling a job that waits for its next attempt, a job withdrawn, a
@@ -1801,40 +1797,6 @@ function heldEffects(): HeldEffects | undefined {
  */
 export function forgetRecordedSystemWrites(): void {
   recordedSystemWrites.clear();
-}
-
-/**
- * Why a run failed, as a code a row may keep: the error's own `code`, or the
- * code of the driver error it wraps (a query error carries the database's own
- * as its cause), when it is a plain identifier or a five-character SQLSTATE
- * (`42703`); else the wrapped error's `errno`; otherwise the error's class
- * name. Never its message, which can carry a database's or a remote service's
- * text.
- */
-export function failureCode(error: unknown): string {
-  for (const source of [error, causeOf(error)]) {
-    const code =
-      source !== null && typeof source === "object"
-        ? (source as { code?: unknown }).code
-        : undefined;
-    if (typeof code === "string" && isPlainCode(code)) return code;
-  }
-  const cause = causeOf(error);
-  const errno =
-    cause !== null && typeof cause === "object"
-      ? (cause as { errno?: unknown }).errno
-      : undefined;
-  if (typeof errno === "number" && Number.isInteger(errno)) {
-    return String(errno);
-  }
-  return error instanceof Error ? error.name : "unknown";
-}
-
-/** Whether `code` is an identifier-like code or a SQLSTATE, never free text. */
-function isPlainCode(code: string): boolean {
-  return (
-    /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(code) || /^[0-9A-Z]{5}$/.test(code)
-  );
 }
 
 function errorText(error: unknown): string {

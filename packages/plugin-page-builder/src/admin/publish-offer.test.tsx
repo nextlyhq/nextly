@@ -62,6 +62,8 @@ interface Store {
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
   const React = await import("react");
   return {
+    // The page editor's Details, where a case draws the form inside it.
+    useDocumentDetails: () => viewDetails.current,
     useBeforeDocumentAction: (
       handler: (action: string, store: Store) => Promise<void> | void
     ) => {
@@ -115,6 +117,9 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
     toast: { ...(real.toast as object), warning: warnings },
   };
 });
+
+/** The page editor's Details around the form, where a case draws it there. */
+const viewDetails: { current: { shown: boolean } | null } = { current: null };
 
 const { usePublishOffer, useFormPublishOffer, usePublishQuestion } =
   await import("./publish-offer");
@@ -414,6 +419,32 @@ describe("before a publish", () => {
     expect(asked).toEqual([
       ["/publish-readiness", { documents: [DOCUMENT, second], layout: null }],
     ]);
+  });
+
+  it("leaves the question to the page editor where the form is drawn in its Details", async () => {
+    server({ dependencies: [card], missing: 0 });
+    viewDetails.current = { shown: true };
+    const form = {};
+    try {
+      function Field() {
+        return useFormPublishOffer({
+          form,
+          name: "sidebar",
+          value: () => DOCUMENT,
+          layout: null,
+          subject: "page",
+        });
+      }
+      render(<Field />);
+      await publish();
+      // The control above: the same form outside the editor asks.
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(
+        routes.mock.calls.filter(([path]) => path === "/publish-readiness")
+      ).toEqual([]);
+    } finally {
+      viewDetails.current = null;
+    }
   });
 
   it("asks about every blocks field the form stores, one in a collapsed row too", async () => {

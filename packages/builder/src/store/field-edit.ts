@@ -60,10 +60,35 @@ let current: FieldEdit | null = null;
 /** Told whenever the edit in progress changes. */
 const listeners = new Set<() => void>();
 
-/** Make `next` the edit in progress, telling whoever is listening. */
+/** The window an edit's field is in. */
+const windowOf = (edit: FieldEdit | null): Window | null =>
+  edit?.element?.ownerDocument.defaultView ?? null;
+
+/** Focus left the field the edit in progress is in, so that edit is over. */
+function leaveCurrent(event: FocusEvent): void {
+  if (current?.element?.contains(event.target as Node) === true) {
+    setCurrent(null);
+  }
+}
+
+/**
+ * Make `next` the edit in progress, telling whoever is listening.
+ *
+ * The one place that starts and stops hearing a field left, so however an
+ * edit ends (stored, put back by Escape, displaced by another field's, its
+ * field gone) nothing of it stays on the window.
+ *
+ * 🔴 Heard on the window, the last to hear it, and not on the field. The field
+ * writes its draft in React's own listener, further out than the field: ended
+ * before that, the page was drawn once with neither the draft held nor its
+ * value written, as if nothing were unsaved. Publish then changed its words
+ * and back between the press and the release of a mouse leaving the field.
+ */
 function setCurrent(next: FieldEdit | null): void {
   if (current === next) return;
+  windowOf(current)?.removeEventListener("focusout", leaveCurrent);
   current = next;
+  windowOf(current)?.addEventListener("focusout", leaveCurrent);
   for (const listener of listeners) listener();
 }
 
@@ -89,16 +114,13 @@ interface FieldEditHandle {
  */
 function beginFieldEdit(edit: FieldEdit): FieldEditHandle {
   setCurrent(edit);
-  const { element } = edit;
-  const end = (): void => {
-    element?.removeEventListener("focusout", end);
-    if (current === edit) setCurrent(null);
+  if (edit.element !== null) putBack.delete(edit.element);
+  return {
+    end: () => {
+      if (current === edit) setCurrent(null);
+    },
+    held: () => current === edit,
   };
-  if (element !== null) {
-    putBack.delete(element);
-    element.addEventListener("focusout", end);
-  }
-  return { end, held: () => current === edit };
 }
 
 /**
@@ -127,7 +149,15 @@ export function useFieldEdit(
     handle.current?.end();
     handle.current = null;
   }, []);
-  React.useEffect(end, [stored, end]);
+  // A new stored value ends the edit: the field now shows what the document
+  // holds. Only a new one: on the field's first frame the effect would run
+  // after a keystroke that landed before it, and end that keystroke's edit.
+  const endedAt = React.useRef(stored);
+  React.useEffect(() => {
+    if (endedAt.current === stored) return;
+    endedAt.current = stored;
+    end();
+  }, [stored, end]);
   React.useEffect(() => end, [end]);
   return React.useCallback(
     (next: string) => {

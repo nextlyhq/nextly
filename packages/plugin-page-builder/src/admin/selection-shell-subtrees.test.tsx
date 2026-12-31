@@ -104,7 +104,11 @@ function named(editor: SeenEditor): string {
 // The editor asks the session's grants for shared styles; this file is not
 // about them, so the author holds the right to change the site's design.
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
-  useCan: (permission: string) => permission === "update-site-style",
+  // And the page editor's switches, which every role that edits pages holds.
+  useCan: (permission: string) =>
+    permission === "update-site-style" ||
+    permission.startsWith("edit-page-builder-") ||
+    permission === "use-page-builder-custom-values",
 }));
 
 vi.mock("@nextlyhq/builder/shell", async importOriginal => {
@@ -172,6 +176,24 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       draggingBlockName: null,
     }),
     useInlineText: () => ({ onDoubleClick: () => {} }),
+    // The rail's gear opens the site's Settings; this file is about Page
+    // settings, which the editor's own requests open. The shell is told
+    // every opening is such a request, through one function for as long
+    // as the editor hands the same one, so what it memoises stays kept.
+    BuilderShell: (
+      props: React.ComponentProps<typeof real.BuilderShell>
+    ): React.JSX.Element => {
+      const render = props.renderSettings;
+      const asRequest = React.useMemo(
+        () =>
+          render === undefined
+            ? undefined
+            : (dialog: Parameters<typeof render>[0]) =>
+                render({ ...dialog, openedBy: "request" }),
+        [render]
+      );
+      return <real.BuilderShell {...props} renderSettings={asRequest} />;
+    },
   };
 });
 
@@ -220,6 +242,20 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: unknown }) => children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   useDocumentOpensIn: () => null,
   PIN_TO_DASHBOARD_ACTION: "pin-to-dashboard",
   useMediaResolver: (

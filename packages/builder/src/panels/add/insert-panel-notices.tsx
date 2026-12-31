@@ -149,6 +149,15 @@ function RetryButton({
 }
 
 /**
+ * Each tier as a notice names it to an author. The key is the host's name for
+ * the tier; patterns are offered as sections, so that is the word shown.
+ */
+const TIER_WORDS: Readonly<Record<LibraryTier, string>> = {
+  patterns: "sections",
+  components: "components",
+};
+
+/**
  * The surface's own tier when it is in one state, as the word a sentence
  * names it with — or nothing. Each surface reports only the tier it offers,
  * so it never reports content that could not appear in it.
@@ -157,6 +166,6 @@ function tiersIn(
   library: InsertPanelProps["library"],
   state: LibraryTierState,
   tier: LibraryTier
-): LibraryTier | undefined {
-  return library?.[tier] === state ? tier : undefined;
+): string | undefined {
+  return library?.[tier] === state ? TIER_WORDS[tier] : undefined;
 }

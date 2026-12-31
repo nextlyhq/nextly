@@ -15,6 +15,7 @@ import { createInterface } from "node:readline";
 
 import * as clack from "@clack/prompts";
 
+import { raiseSignal } from "../../shared/lib/raise-signal";
 import type { CliError } from "../errors/cli-error";
 import { reportCliError } from "../errors/report";
 
@@ -48,7 +49,7 @@ function promptCancelled(said?: CliError): Promise<never> {
     return process.exit(130);
   }
   process.exitCode = 130;
-  process.kill(process.pid, "SIGINT");
+  raiseSignal("SIGINT");
   // A listener that does not end the run would leave it waiting on this
   // promise for ever; the timer ends it instead.
   setTimeout(() => process.exit(130), INTERRUPT_HANDOVER_MS);
@@ -57,10 +58,12 @@ function promptCancelled(said?: CliError): Promise<never> {
 
 /**
  * The answer of a @clack/prompts prompt, or the end of the run when it was
- * cancelled (`promptCancelled`, printing `said` first when given).
+ * cancelled (`promptCancelled`, printing `said` first when given). A cancel
+ * arrives as clack's `CANCEL_SYMBOL`, the one value `isCancel` narrows away,
+ * so `T` is inferred as the answer alone.
  */
 export async function answered<T>(
-  answer: T | symbol,
+  answer: T | typeof clack.CANCEL_SYMBOL,
   said?: CliError
 ): Promise<T> {
   if (clack.isCancel(answer)) return promptCancelled(said);

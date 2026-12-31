@@ -15,6 +15,7 @@ import {
   landingAfterSignIn,
   returnAddress,
   returnWithSession,
+  signInAddress,
 } from "../return-address";
 
 const CALLBACK =
@@ -162,5 +163,37 @@ describe("returnWithSession", () => {
     vi.setSystemTime(Date.now() + 10 * 60_000);
     expect(returnWithSession(open)).toBe(true);
     expect(open).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("signInAddress", () => {
+  const REQUEST =
+    "/admin/cli-sign-in?request=ncr_0123456789abcdef0123456789abcdef";
+
+  it("asks the sign-in page to return to this page, its query included", () => {
+    at(REQUEST);
+    expect(signInAddress()).toBe(
+      `${ROUTES.LOGIN}?next=${encodeURIComponent(REQUEST)}`
+    );
+  });
+
+  it("returns there once signed in", () => {
+    at(REQUEST);
+    at(signInAddress());
+    expect(landingAfterSignIn()).toBe(REQUEST);
+  });
+
+  it.each([
+    ["the admin root, where sign-in lands anyway", "/admin"],
+    ["a signed-out page, which would loop", ROUTES.FORGOT_PASSWORD],
+    ["a page outside the admin", "/account"],
+  ])("carries nothing from %s", (_, page) => {
+    at(page);
+    expect(signInAddress()).toBe(ROUTES.LOGIN);
+  });
+
+  it("lands a hostile return address on the dashboard, never another site", () => {
+    signInReturningTo("//elsewhere.example/admin");
+    expect(landingAfterSignIn()).toBe(ROUTES.DASHBOARD);
   });
 });

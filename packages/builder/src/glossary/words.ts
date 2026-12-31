@@ -24,11 +24,13 @@ import { EDITOR_WORDS } from "./editor-words";
  * How a variable's usage reads where the count is a floor: while the site's
  * pages are still being counted, or for good where some pages no count can
  * cover (a blocks field the usage index cannot address, or a page too large
- * to read whole). "Yet" only while counting goes on.
+ * to read whole). "Still checking" only while counting goes on.
  */
 export const USAGE_COUNT_WORDS = {
-  notCountedYet: "Not counted yet",
-  someNotCountedYet: "Some pages aren't counted yet.",
+  // Said of a count under way with nothing found so far: never "0", which
+  // reads as unused.
+  stillChecking: "Still checking",
+  stillCheckingOthers: "Still checking the other pages.",
   someCannotBeCounted: "Some pages can't be counted.",
   noUseFound: "No use found in the pages that can be counted",
   // The Colours tab's clean-up and its Unused filter, where the pages no
@@ -36,6 +38,19 @@ export const USAGE_COUNT_WORDS = {
   unusedNotListable:
     "Some pages can't be counted, so unused colors can't be listed safely.",
 } as const;
+
+/**
+ * Which rows the Design panel's Colors and Styles tabs list, by what uses
+ * them: the filter above each list.
+ */
+export const USAGE_FILTER_WORDS = {
+  all: "All",
+  unused: "Unused",
+  page: "Used on this page",
+} as const;
+
+/** A choice of the usage filter. */
+export type UsageFilter = keyof typeof USAGE_FILTER_WORDS;
 
 /** The space between a container's blocks, and how they spread. */
 export const GAP_WORDS = {
@@ -63,6 +78,58 @@ export const GAP_WORDS = {
   gapBetweenColumns: "Gap between columns",
 } as const;
 
+/** How many blocks the gap's override line names before counting the rest. */
+const OVERRIDES_NAMED = 3;
+
+/**
+ * Said beside a container's gap where blocks inside it have a margin of their
+ * own, which wins over the gap, so the gap does not reach them: "Heading has
+ * its own margin, which overrides this gap." Three blocks are named, then the
+ * rest are counted.
+ */
+export function ownMarginOverridesGap(names: readonly string[]): string {
+  const named = names.slice(0, OVERRIDES_NAMED);
+  const rest = names.length - named.length;
+  const listed = rest > 0 ? [...named, `${String(rest)} more`] : named;
+  const who =
+    listed.length === 1
+      ? (listed[0] ?? "")
+      : `${listed.slice(0, -1).join(", ")} and ${listed.at(-1) ?? ""}`;
+  return names.length === 1
+    ? `${who} has its own margin, which overrides this gap.`
+    : `${who} have their own margins, which override this gap.`;
+}
+
+/** The site's widths in Design › Spacing. */
+export const WIDTH_WORDS = {
+  // Beside Content width, the width a page's content takes unless a block
+  // says otherwise.
+  siteDefault: "Site default",
+} as const;
+
+/**
+ * Under a block's Width while a site width holds it: picked in Width, it is
+ * kept in Max width, where it is changed and taken away.
+ */
+export function heldInMaxWidth(name: string): string {
+  return `No wider than ${name}, set in Max width.`;
+}
+
+/**
+ * Said under a block's Margin where its own margin overrides the gap of the
+ * container holding it, the same rule the container's gap names it by
+ * ({@link ownMarginOverridesGap}), told from the block's side: "This block's
+ * own margin overrides the 24 px gap from Section." Without a size where the
+ * gap's is not known.
+ */
+export function marginOverridesGapFrom(
+  gap: string | undefined,
+  container: string
+): string {
+  const named = gap === undefined ? "gap" : `${gap} gap`;
+  return `This block's own margin overrides the ${named} from ${container}.`;
+}
+
 /** A block's size, set in one place. */
 export const SIZE_WORDS = {
   width: "Width",
@@ -84,19 +151,95 @@ export function changeForThis(blockName: string): string {
   return `Change for this ${blockName.toLowerCase()}`;
 }
 
+/**
+ * A setting the site's code sets that an admin can change too: the mark
+ * beside one changed here, the way back to the code's value, and what a
+ * setting the code locks says instead of offering a change.
+ */
+export const CODE_VALUE_WORDS = {
+  changedHere: "Changed here",
+  useCodeValue: "Use the code value",
+  setByDeveloper: "Set by your developer",
+} as const;
+
+/** "Your code says 1024px": the code's value beside the one changed here. */
+export function yourCodeSays(value: string): string {
+  return `Your code says ${value}`;
+}
+
 /** The width ranges a page is designed at. "Breakpoint" is a search word only. */
 export const SCREEN_SIZE_WORDS = {
   screenSizes: "Screen sizes",
   screenSize: "Screen size",
+  // Under the Screen sizes heading in Settings, in one sentence.
+  intro: "The widths at which your styles can change.",
   edit: "Edit screen sizes",
   add: "Add screen size",
   save: "Save screen sizes",
   needsLargestWidth: "Give this screen size a largest width.",
+  // Desktop's range on a site with no other screen size.
+  everyWidth: "every width",
+  // The width field's label, read with its row: "Tablet · up to [1024] px".
+  upTo: "up to",
+  // A device's width on the canvas, after its screen size: "previewed at 820px".
+  previewedAt: "previewed at",
   // The device buttons keep their names.
   desktop: "Desktop",
   tablet: "Tablet",
   mobile: "Mobile",
 } as const;
+
+/**
+ * The widths a block's own box answers to, apart from the screen's: their
+ * editor says "container width" wherever it would say "screen size".
+ */
+export const CONTAINER_WIDTH_WORDS = {
+  containerWidths: "Container widths",
+  containerWidth: "Container width",
+  add: "Add container width",
+  namePlaceholder: "Container width name",
+} as const;
+
+/** Desktop's range, from just above the widest other screen size: "1025px and wider". */
+export function screenSizeFrom(from: number): string {
+  return `${String(from)}px and wider`;
+}
+
+/** Every other screen size's range, from its own width down: "up to 1024px". */
+export function screenSizeUpTo(width: number): string {
+  return `${SCREEN_SIZE_WORDS.upTo} ${String(width)}px`;
+}
+
+/**
+ * A screen size described the one way every surface says it: "Desktop ·
+ * 1025px and wider", "Tablet · up to 1024px".
+ */
+export function describeScreenSize(label: string, range: string): string {
+  return `${label} · ${range}`;
+}
+
+/**
+ * A device button's name and tooltip: its screen size, then the width the
+ * canvas previews it at, a sample inside that range rather than its edge:
+ * "Tablet · up to 1024px · previewed at 820px".
+ */
+export function describeDevicePreview(
+  screenSize: string,
+  width: number
+): string {
+  return `${screenSize} · ${SCREEN_SIZE_WORDS.previewedAt} ${String(width)}px`;
+}
+
+/**
+ * The one limit the screen size editor states, for both lists: "A site can
+ * have up to 7 screen sizes and 7 container widths."
+ */
+export function screenSizeLimits(
+  screenSizes: number,
+  containerWidths: number
+): string {
+  return `A site can have up to ${String(screenSizes)} ${SCREEN_SIZE_WORDS.screenSizes.toLowerCase()} and ${String(containerWidths)} ${CONTAINER_WIDTH_WORDS.containerWidths.toLowerCase()}.`;
+}
 
 /**
  * What each copy of a component may change. "Field" means a content field
@@ -176,7 +319,9 @@ export function styleCannotBeWornHere(
 export const CONNECT_WORDS = {
   connect: "Connect to a field",
   disconnect: "Disconnect",
-  toFix: "Connected fields to fix",
+  // The connections that no longer fit their field, named for what the
+  // author sees: the field the block showed is missing.
+  toFix: "Missing fields",
   // The note a disconnect leaves under the field, before what it kept.
   disconnected: "Disconnected.",
   // What a connection that no longer fits asks of the author.
@@ -319,6 +464,27 @@ export const IMAGE_FIT_WORDS = {
 } as const;
 
 /**
+ * The Advanced tab's switch that marks a container `data-nosnippet`, said as
+ * what it does: Google leaves the text out of its search snippets, and the
+ * page stays in search.
+ */
+export const SEARCH_SNIPPET_WORDS = {
+  leaveOut: "Leave this text out of Google's search snippets",
+} as const;
+
+/**
+ * The two colours selected words can have, each with the way back to having
+ * none: the words then take the color of the text they are in again, with
+ * nothing behind them.
+ */
+export const WORD_COLOUR_WORDS = {
+  textColour: "Text color",
+  ownColour: "The text's own color",
+  highlight: "Highlight",
+  noHighlight: "No highlight",
+} as const;
+
+/**
  * Where a click goes, against a page's own web address. "URL" is said only in
  * hints.
  */
@@ -358,8 +524,8 @@ export function offerAsTheLink(href: string): string {
 /** One verb per act; adding anything is "Add" (`EDITOR_WORDS`). */
 export const VERB_WORDS = {
   saveDraft: "Save draft",
-  addSavedSection: "Add a saved section",
-  browseAll: "Browse all blocks and saved sections →",
+  addSavedSection: "Add a section",
+  browseAll: "Browse all blocks and sections →",
 } as const;
 
 /** How much of a page a saved section is. "Section" means the Section block. */
@@ -383,6 +549,19 @@ export const HEADER_FOOTER_WORDS = {
   // The two pickers of a header & footer's form, and its parts' names.
   header: "Header",
   footer: "Footer",
+} as const;
+
+/**
+ * A page's own header and footer, each chosen on its own: the rows in Page
+ * settings and the offer on a header selected on the canvas.
+ */
+export const PAGE_PART_WORDS = {
+  header: "Header",
+  footer: "Footer",
+  siteDefault: "Site default",
+  none: "None",
+  useAnotherHeader: "Use another header on this page",
+  useAnotherFooter: "Use another footer on this page",
 } as const;
 
 /** "Header & footer: Landing", for any but the site default. */
@@ -468,8 +647,8 @@ export const REUSE_FAMILY_WORDS = {
   // The hover card's line beside the mark.
   linkedLine: "Edit it once and every page updates.",
   copyLine: "Added as a copy. Change it freely; nothing else changes.",
-  // The Components panel's line under its heading, and the list's.
-  componentsLine: "Linked: change one, and every page that uses it changes.",
+  // The Components panel's one line under its heading; its ⓘ says more.
+  componentsLine: "Change one, every page follows.",
   // The overview's two groups.
   linkedGroup: "Change it once, and every page that uses it changes.",
   copiesGroup:
@@ -524,6 +703,71 @@ export const ADD_PANEL_WORDS = {
   collections: "Collections",
   collectionTemplates: "Collection templates",
 } as const;
+
+/**
+ * The Components panel's tabs, by the part of the page a component is made
+ * for ("Use as"), as the admin's Components list names them; the tab list's
+ * own name; and what a tab holding none says.
+ */
+export const COMPONENT_TAB_WORDS = {
+  all: "All",
+  headers: "Headers",
+  footers: "Footers",
+  other: "Other",
+  tabsName: "Components by use",
+  none: {
+    all: "No components yet.",
+    headers: "No headers yet.",
+    footers: "No footers yet.",
+    other: "No other components yet.",
+  },
+} as const;
+
+/**
+ * A component's ⋯ menu in the Components panel. Delete names how many pages
+ * use a component it can't delete, and opens where it is used instead:
+ * a component is deleted only while nothing uses it.
+ */
+export const COMPONENT_MENU_WORDS = {
+  edit: "Edit",
+  rename: "Rename",
+  duplicate: "Duplicate",
+  whereUsed: "Where it's used",
+  /** Where it's used, for a component every page was counted for and none uses. */
+  notUsed: "Not used",
+  delete: "Delete",
+  /** The ⋯ button's name, for one component. */
+  more: (name: string) => `More actions for ${name}`,
+} as const;
+
+/** "2 pages", "1 page", "at least 500 pages". */
+export function pagesWords(count: number, complete: boolean): string {
+  return `${complete ? "" : "at least "}${count} ${count === 1 ? "page" : "pages"}`;
+}
+
+/**
+ * The Add panel's line under a search that matches components, which Add no
+ * longer lists: how many match, and the link that opens Components on that
+ * search. "1 component matches", "2 components match".
+ */
+export const ADD_COMPONENTS_LINE_WORDS: { readonly open: string } = {
+  open: `Open ${EDITOR_WORDS.components}`,
+};
+
+/**
+ * The Add panel's place line, while it names a place other than the end of
+ * the page: the link that sends the next block to the end of the page, and
+ * what it does, for a screen reader.
+ */
+export const ADD_PLACE_LINE_WORDS = {
+  endOfPage: "End of page",
+  endOfPageDoes: "Adds the next block at the end of the page.",
+} as const;
+
+/** "1 component matches" / "3 components match". */
+export function componentsMatch(count: number): string {
+  return count === 1 ? "1 component matches" : `${count} components match`;
+}
 
 /** The Box block's description. */
 export const BOX_DESCRIPTION = "An empty box that holds other blocks.";
@@ -610,6 +854,13 @@ export const MESSAGE_WORDS = {
     "Couldn't list the collections. Type the collection's name from its admin address, like “posts” in /admin/collections/posts, or reload the page to try again.",
   // A component's slot, where each copy adds its own blocks.
   slotWhereEachPageAdds: "Space where each page adds its own blocks",
+  // The mark in the editor's top bar for someone who may look at the page
+  // but not change it, and why, by cause.
+  viewOnly: "View only",
+  viewOnlyForAccess:
+    "Your access lets you view this page, but not change it. If you need to change it, ask an admin.",
+  viewOnlyRemovedFromCode:
+    "This page's collection or Single was removed from the site's code, so it can't be changed.",
 } as const;
 
 /**
@@ -629,10 +880,14 @@ export const INDUSTRY_KEYWORDS: Readonly<
   [ADD_PANEL_WORDS.collectionTemplates]: { keywords: ["template"] },
   [EDITOR_WORDS.variables]: { keywords: ["token"] },
   [EDITOR_WORDS.add]: { keywords: ["insert"] },
+  // Google's own name for the mark, and the switch's earlier words.
+  [SEARCH_SNIPPET_WORDS.leaveOut]: {
+    keywords: ["nosnippet", "search preview"],
+  },
 };
 
 /**
- * A Menu's words in the right panel and Layers. "Show ☰ menu on", "Never" and
+ * A Menu's words in the right panel and Layers. "Collapse at", "Never" and
  * "All screen sizes" are the Menu's own setting and choice labels, read from
  * its block; a screen size is called by the site's own name for it.
  */
@@ -644,6 +899,12 @@ export const MENU_WORDS = {
   closed: "Closed",
   open: "Open",
   noLinks: "No links",
+  // The style groups for the link to the page a visitor is on, and for the
+  // link to the part of the site that page is in (a link the page sits
+  // under: /blog while /blog/hello is read). Named for what each marks, so
+  // the two read apart; the stored keys and CSS variables keep their names.
+  currentPage: "Current page",
+  currentSection: "Current section",
 } as const;
 
 /** "5 links", "1 link", "No links": how many links a Menu holds. */
@@ -651,3 +912,67 @@ export function menuLinkCount(count: number): string {
   if (count === 0) return MENU_WORDS.noLinks;
   return count === 1 ? "1 link" : `${String(count)} links`;
 }
+
+/**
+ * What a Layers row's eye and padlock say they do, in the words of what
+ * happens on the live site: the eye hides a block from the visitors on one
+ * screen size, and the padlock keeps everyone from changing or moving it.
+ * Each tooltip also says the way back, in the same plain words.
+ */
+export const LAYERS_ROW_WORDS = {
+  lock: "Lock · nobody can change or move it",
+  unlock: "Unlock · it can be changed and moved again",
+  // The row menu's item that takes a name away, so the row is named by what
+  // it holds again.
+  resetName: "Reset name",
+  // The row's ⋯ button, which opens the menu a right-click opens.
+  moreActions: "More actions",
+} as const;
+
+/**
+ * Who a screen size's visitors are, by the name the device buttons give it.
+ * A size a site names for itself reads as its own screens.
+ */
+function visitorsOn(screenSize: string): string {
+  switch (screenSize) {
+    case SCREEN_SIZE_WORDS.mobile:
+      return "visitors on phones";
+    case SCREEN_SIZE_WORDS.tablet:
+      return "visitors on tablets";
+    case SCREEN_SIZE_WORDS.desktop:
+      return "visitors on computers";
+    default:
+      return `visitors on ${screenSize} screens`;
+  }
+}
+
+/** "Hide on Mobile · visitors on phones won't see it". */
+export function hideOnScreenSize(screenSize: string): string {
+  return `Hide on ${screenSize} · ${visitorsOn(screenSize)} won't see it`;
+}
+
+/** "Show on Mobile · visitors on phones will see it again". */
+export function showOnScreenSize(screenSize: string): string {
+  return `Show on ${screenSize} · ${visitorsOn(screenSize)} will see it again`;
+}
+
+/**
+ * Why a control is held for a person whose role lacks the switch its change
+ * needs, one sentence per kind of change the server judges a page write by,
+ * each saying what the role can do and who to ask.
+ */
+export const ROLE_RIGHT_WORDS = {
+  content:
+    "Your role can't change words and images. Ask your designer to change them.",
+  structure:
+    "Your role can change words and images. Ask your designer to add or move blocks.",
+  layout:
+    "Your role can change words and images. Ask your designer to change the layout.",
+  customValues:
+    "Your role can pick the site's named values. Ask your designer to type a value of your own.",
+  code: "Your role can't edit code. Ask your designer to change it.",
+} as const;
+
+/** Why the Design panel is read-only for a role that can't change the site's design. */
+export const DESIGN_SYSTEM_RIGHT_WORDS =
+  "Your role can't change the site's design. Ask your designer to change it.";

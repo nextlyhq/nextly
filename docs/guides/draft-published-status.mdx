@@ -1,6 +1,6 @@
 ---
 title: Draft / Published Status
-description: Enable a Draft / Published lifecycle on collections and singles, with side-by-side examples for code-first config and the Visual Schema Builder.
+description: Enable a Draft / Published lifecycle on collections and singles, with side-by-side examples for code-first config and the Schema Builder.
 ---
 
 Nextly supports an opt-in Draft / Published lifecycle for collections and singles. When enabled, every record carries a `status` system column (`'draft'` or `'published'`); the admin entry create/edit page splits its primary action into **Save Draft** + **Publish** (or **Update**), and public-facing API queries can filter unpublished records out by default.
@@ -28,7 +28,7 @@ export const Posts = defineCollection({
 });
 ```
 
-### Visual Schema Builder
+### Schema Builder
 
 1. Open the collection in the Builder.
 2. Click the **Settings** icon in the toolbar.
@@ -40,13 +40,13 @@ Both paths produce identical runtime behaviour -- the same column, the same admi
 
 ## What the system column does
 
-| Property | Value |
-|---|---|
-| Type | `varchar(20)` on Postgres / MySQL, `text` on SQLite |
-| Default | `'draft'` |
-| Nullable | No (NOT NULL) |
-| Indexed | Yes — `{collection}_status_idx` |
-| Allowed values | `'draft'`, `'published'` |
+| Property       | Value                                               |
+| -------------- | --------------------------------------------------- |
+| Type           | `varchar(20)` on Postgres / MySQL, `text` on SQLite |
+| Default        | `'draft'`                                           |
+| Nullable       | No (NOT NULL)                                       |
+| Indexed        | Yes — `{collection}_status_idx`                     |
+| Allowed values | `'draft'`, `'published'`                            |
 
 The Nextly runtime injects this column when `status: true` is set on the collection or single config. You never declare a `status` field yourself in `fields: [...]` -- and if a user-defined field with the same name exists, the system flag will conflict with it. Migrate any legacy `select({ name: "status" })` field off before toggling the system flag.
 
@@ -61,13 +61,88 @@ export const Homepage = defineSingle({
   slug: "homepage",
   status: true,
   label: { singular: "Homepage" },
+  fields: [richText({ name: "hero" })],
+});
+```
+
+In the Schema Builder, the toggle lives in the same Settings → Advanced tab on the single's Builder page.
+
+## What a draft may hold
+
+A draft is work in progress, so it may be saved with a required field still
+empty: a new entry, or a later save of an entry that is still a draft. Only
+publishing refuses it, with a validation error naming each empty required field
+(`summary is required.`). The admin's **Save Draft** works the same way, and
+**Publish** points to the field to fill.
+
+Every other rule still applies to the values a draft holds: a field's type, its
+format and pattern, its length and range, its options, uniqueness and its own
+`validate` function. A required password is asked for on the draft too: no read
+returns a stored password, so publishing could not tell whether one was given. A write that puts the entry live is held to `required` as
+before: a create or update naming `published`, a `beforeChange` hook that sets
+`published`, and any save of an entry that is already live in some language,
+including one that unpublishes it in the same write.
+
+So that the database accepts such a draft, the columns of a collection's
+required fields allow an empty value while `status: true` is set, and `required`
+is checked when the entry is published. A collection without `status` keeps
+its required columns `NOT NULL`, and checks `required` on every save. A Single
+is not affected: its required fields are still checked on every save.
+
+After upgrading, the schema plan makes the change on its own: on a development
+start, or through `nextly migrate:create` and `nextly migrate` in production.
+It changes only the columns, never a stored row. Until it has run, a draft with
+an empty required field is refused by the database, as before. Turning
+`status` on for a collection later relaxes its required columns the same way;
+turning it off makes them `NOT NULL` again, and the plan asks what to do about
+rows that hold no value, as it does when a field becomes required.
+
+### A draft's address waits for its title
+
+A draft saved with no title, no `name` and no address of its own has no
+address yet: its `slug` is `null`. The first save that gives it a title, or the
+save that publishes it, makes its address from that title by the usual rule,
+numbered where the address is taken (`spring-launch-2`). The admin's address
+field follows the title on such a draft and sends the address it shows, which,
+as for a new entry, is refused if another entry has it. From then on the address changes only
+when someone edits it: an address someone typed, and the address of an entry
+that has ever been published, never follow the title.
+
+Until it has an address, such a draft has no preview link, and publishing it is
+refused naming `title`. A `preview.url` function of your own
+sees `slug` as `null` for it, so return no URL there:
+
+```ts
+import { defineCollection } from "nextly";
+
+export const Posts = defineCollection({
+  slug: "posts",
+  status: true,
+  admin: {
+    preview: {
+      // `null` until the draft has an address.
+      url: entry =>
+        typeof entry.slug === "string" && entry.slug !== ""
+          ? `/blog/${encodeURIComponent(entry.slug)}`
+          : null,
+    },
+  },
   fields: [
-    richText({ name: "hero" }),
+    /* ... */
   ],
 });
 ```
 
-In the Visual Schema Builder, the toggle lives in the same Settings → Advanced tab on the single's Builder page.
+A collection whose title is declared unique titles an untitled draft by a
+generated address, so it gets one at once, as does every untitled entry of a
+collection whose title is optional, of a collection without `status`, of a
+collection built in the Schema Builder, and of one whose address is kept per
+language.
+
+The types `nextly generate:types` writes say the same: a read that can return a
+draft (`status: "draft"` or `"all"`, or `draft: true`) is typed so a required
+field may be empty, and a published read as always holding it. See
+[Reads that can return a draft](/docs/api-reference/direct-api#reads-that-can-return-a-draft).
 
 ## What a publish checks
 
@@ -98,6 +173,47 @@ language can go live while another is still incomplete.
 Sending `published` again to a document that is already live, with no pending
 draft, is not checked again.
 
+## Editing a document that is already live
+
+What saving a live document does depends on whether it keeps
+[working drafts](/docs/versions):
+
+- **With drafts**, the save waits as a working draft. The live document stays as
+  it is until someone who may publish it does.
+- **Without drafts**, the save changes the live document at once. On a site with
+  one language it needs the `update` permission, whichever fields it changes and
+  whether or not it sends `status: "published"`. Only putting a draft live needs
+  `publish`.
+
+Where no workflow is attached, unpublishing takes the page offline and nothing
+else. Changes that were waiting stay waiting: the editor shows them, later saves
+are added to them, and publishing the page puts them live, the text of rows they
+added included. Publishing one language alone can leave out the text of a row the
+change added. To publish that too, choose **Publish other languages…** in the
+page's languages menu and tick the language and **Shared fields**, which changes
+the shared fields in every language.
+
+**Discard draft** deletes the waiting changes and goes back to what was saved
+without them. To take a document offline and
+change it, unpublish first, then save. A save that sends other values together
+with `status: "draft"` can lose part of the waiting change, or leave the values it
+sent hidden behind it.
+
+Where a workflow is attached, publish or discard a waiting change before you
+unpublish an entry. The unpublish saves its waiting texts into the entry, a
+changed number goes on waiting, and text in a row or group that only the change
+had isn't kept. A Single's change stays waiting whole. A waiting change can still
+stop an entry or a Single from going offline.
+
+On a site with several languages, a field that isn't translated (a number, a
+date, a relationship, a field group's rows) shows in every language. Without
+drafts, changing one on a live document is a publish: send
+`status: "published"` with it, as someone who may publish every language.
+Translated text needs only `update`.
+
+A language you removed in Settings doesn't count. A language you add back shows
+the shared fields as they are now.
+
 ## Localized documents: moving every language at once
 
 On a localized collection or single, the publication state lives per language:
@@ -111,10 +227,14 @@ and it is spelled with the wildcard locale:
 ```typescript
 // Read it in every language first: that read's `_rev` covers each
 // translation, so the takedown is refused if any of them changed since.
+// Both calls are checked as `user`, the person taking the page down.
 const current = await nextly.findByID({
   collection: "pages",
   id: page.id,
   locale: "*",
+  // Every state, so a draft main row with live translations is read too.
+  status: "all",
+  user,
 });
 
 // Take the document down in every language it has.
@@ -122,12 +242,14 @@ await nextly.update({
   collection: "pages",
   id: page.id,
   locale: "*",
+  user,
   data: { status: "draft", _rev: current._rev },
 });
 ```
 
-Without it, a write that names no locale moves the DEFAULT language only, so a
-takedown would leave the other translations live.
+Without it, a write that names no locale moves the DEFAULT language only. While
+that language is offline, visitors can't open the others either. Those keep their
+own status, so they come back by themselves when it is published again.
 
 Two things to know about the wildcard:
 
@@ -144,26 +266,33 @@ language moves every translation of its document when the release runs.
 
 ## Filtering on the public site
 
-Use the standard field-filter syntax with the column name `status`:
+Ask for published entries with the read's own `status` option:
 
 ```typescript
-import { nextly } from "nextly";
+import { nextly, type UserContext } from "nextly";
 
-// Public list page — only published posts.
+// The signed-in person, from your session.
+declare const user: UserContext;
+
+// Public list page — only published posts. A trusted read returns drafts
+// too, so `status` is what keeps them off the page, a translation still in
+// draft included.
 const published = await nextly.find({
   collection: "posts",
-  where: { status: { equals: "published" } },
+  overrideAccess: true,
+  status: "published",
 });
 
-// Admin-only path — show all entries regardless of status.
-const all = await nextly.find({ collection: "posts" });
+// Admin-only path — every entry the signed-in person may read, drafts
+// included. Checked as `user` (their id and roles), so it needs `read-posts`.
+const all = await nextly.find({ collection: "posts", user, status: "all" });
 ```
 
 The `nextly` proxy above reads the Nextly the process has started, and waits for a start still under way. A project starts it when the server starts with a `src/instrumentation.ts` that calls `createRegister(config)()` in `register()`, which a new project ships and an existing app adds as part of [installation](/docs/getting-started/installation#4-set-up-admin-routes). Where nothing has started it, in a standalone script or an app without the hook, the proxy throws `Nextly services not initialized` the moment it is the first Nextly code a worker runs.
 
 Use `await getNextly({ config })` unless you know the process has been initialised. It initialises rather than assuming, so it is correct in both cases; the proxy is the lighter import for code that provably runs after initialisation.
 
-The query shape (`{ status: { equals: "published" } }`) works identically across all three dialects. The system column is indexed, so filtering by status is fast even on large tables.
+The `status` option scopes the read's translations too. A `where` filter on the column (`{ status: { equals: "published" } }`) is also accepted and works identically across all three dialects, but it filters the document's main row only, so on a trusted read a published post can still show a translation that is a draft. The system column is indexed, so filtering by status is fast even on large tables.
 
 ## Admin behaviour
 

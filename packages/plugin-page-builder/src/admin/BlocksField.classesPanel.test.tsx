@@ -129,7 +129,11 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
  * here too, and it asks whether the variables may be changed.
  */
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
-  useCan: (permission: string) => permission === "update-site-style",
+  // And the page editor's switches, which every role that edits pages holds.
+  useCan: (permission: string) =>
+    permission === "update-site-style" ||
+    permission.startsWith("edit-page-builder-") ||
+    permission === "use-page-builder-custom-values",
 }));
 
 /** What the usage route answers: every page counted, nothing using any. */
@@ -160,6 +164,14 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.
   useDocumentOpensIn: () => null,

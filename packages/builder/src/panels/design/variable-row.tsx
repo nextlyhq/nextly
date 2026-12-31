@@ -26,12 +26,14 @@ import { Braces, Bold, Check, Hash, Ruler, Timer, Type } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasWidth } from "../../canvas/canvas-frame-context";
-import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { COLOUR_SELECTION_WORDS } from "../../glossary/editor-words";
+import { WIDTH_WORDS } from "../../glossary/words";
 import {
   fluidRange,
+  lengthInPx,
   previewTextPx,
   pxAtWidth,
+  readableNumber,
   SPECIMEN_CURVE,
 } from "../../styles/fluid-size";
 import { colourHexOf } from "../../styles/style-colour";
@@ -42,6 +44,7 @@ import { useColourRowChoice } from "./colour-selection";
 import { markOf } from "./design-group-toggle";
 import { useInPlaceField } from "./in-place-field";
 import { usePanelFont } from "./panel-fonts";
+import { roleVariableWords } from "./site-font-roles-model";
 import { typeSizeFontStack } from "./site-text-rows";
 import {
   lengthFamilyOf,
@@ -63,6 +66,7 @@ import {
 import { variableCountWords, type VariableReach } from "./variable-usage";
 import { CountTip, type VariableUsageHere } from "./variable-usage-view";
 import { CloseVariableEditor } from "./variable-value-controls";
+import { isSiteDefaultWidth } from "./widths";
 
 export interface VariableRowProps {
   entry: VariableEntry;
@@ -77,11 +81,11 @@ export interface VariableRowProps {
   /** Adds a copy right below, and opens it. */
   onDuplicate: () => void;
   /**
-   * Just added or copied and never saved, while its editor is open: its
-   * editor's code name follows its name as it is typed. `marked` while a
+   * Just added or copied, while its editor is open. `follows`: a copy never
+   * saved, whose code name follows its name as it is typed. `marked` while a
    * search would hide it, so it shows marked "New" in a narrowed list.
    */
-  fresh?: { readonly marked: boolean } | undefined;
+  fresh?: { readonly marked: boolean; readonly follows: boolean } | undefined;
   /** How widely it is used, where the host reads it. */
   usage: VariableUsageHere | undefined;
   /** Every variable the row stands for, together, once read. */
@@ -195,7 +199,7 @@ export function VariableRow({
           onChange={onChange}
           onRemoved={onRemoved}
           removing={removing}
-          isNew={fresh !== undefined}
+          isNew={fresh?.follows === true}
           usage={usage}
           handOff={handOff}
         />
@@ -409,7 +413,8 @@ function moveBy(event: React.KeyboardEvent): -1 | 1 | undefined {
 
 /**
  * The row's name as a screen reader hears it: the visible name, "new" while
- * it is marked so, the values the swatch shows, and how widely it is used.
+ * it is marked so, "site default" for Content width, the values the swatch
+ * shows, and how widely it is used.
  */
 function rowLabel({
   entry,
@@ -433,8 +438,11 @@ function rowLabel({
 }): string {
   const fresh = marked ? ", new" : "";
   const supplied = builtIn ? ", built-in" : "";
+  const byDefault = isSiteDefaultWidth(entry.row)
+    ? `, ${WIDTH_WORDS.siteDefault.toLowerCase()}`
+    : "";
   const selected = chosen ? COLOUR_SELECTION_WORDS.chosenSuffix : "";
-  return `${shownName(entry)}${selected}${fresh}${supplied}${describe(entry, token, tokens, mode)}${countWords(reach)}`;
+  return `${shownName(entry)}${selected}${fresh}${supplied}${byDefault}${describe(entry, token, tokens, mode)}${countWords(reach)}`;
 }
 
 /**
@@ -466,6 +474,11 @@ function RowFace({
         {builtIn ? (
           <span className="nx-vars__built-in" aria-hidden="true">
             Built-in
+          </span>
+        ) : null}
+        {isSiteDefaultWidth(entry.row) ? (
+          <span className="nx-vars__built-in" aria-hidden="true">
+            {WIDTH_WORDS.siteDefault}
           </span>
         ) : null}
         {marked ? (
@@ -815,20 +828,23 @@ function RowTail({
       </span>
     );
   }
-  const words = tailWords(entry, own);
+  // A Body or Headings font's own variable says what its role draws, as
+  // the role's rows and the Fonts screen do, its value kept on hover.
+  const role = roleVariableWords(tokens, entry.row.identity);
+  const words = role ?? tailWords(entry, own);
   const chip = (
     <span
       className="nx-vars__chip"
       aria-hidden="true"
-      // The whole value on hover when the chip says it in other words, as
-      // "Fluid · 16–20px" does; the row's name says it to a screen reader.
-      title={words === chipText(entry, own, "raw") ? undefined : own}
+      // The whole value on hover when the chip says it in other words; the
+      // row's name says it to a screen reader.
+      title={role === undefined ? tailTitle(entry, own) : own}
     >
       {words}
     </span>
   );
   const group = variableGroupOf(entry.row);
-  // The content width draws a bar inside the screen's, at the canvas's width.
+  // A width draws a bar inside the screen's, at the canvas's width.
   if (group === "content") {
     const px = pxAtWidth(own, width);
     return (
@@ -862,20 +878,48 @@ function colourText(
 }
 
 /**
- * What the value chip says: a fluid length's range ("Fluid · 16–20px"),
- * the content width in px, as the block panel's Boxed option measures it,
- * or the value in the picker's words.
+ * What the value chip says: a type size in px beside its line height
+ * ("36 / 1.2", a fluid one by the sizes it reaches, "32 → 48 px / 1.17"), so
+ * the type scale reads in one unit whatever each size is written in; a fluid
+ * length's range ("Fluid · 16–20px"); a font size alone in px; or the value
+ * in the picker's words, which say a width in px as Boxed's line does. The
+ * value as written is the chip's tooltip.
  */
 export function tailWords(entry: VariableEntry, own: string): string {
   const range = fluidRange(own);
-  if (range !== undefined && entry.lineHeight === undefined) {
+  if (entry.lineHeight !== undefined) {
+    // A fixed size is said in px here; a fluid one goes through the picker's
+    // words, which read where the clamp actually comes to on small and large
+    // screens, so the chip never says a bound it never reaches or turns a
+    // shrinking size around.
+    const size = range === undefined ? sizePx(own) : undefined;
+    return size === undefined
+      ? chipText(entry, own)
+      : `${size} / ${bare(entry.lineHeight.value)}`;
+  }
+  if (range !== undefined) {
     return `Fluid · ${String(Math.round(range.minPx))}–${String(Math.round(range.maxPx))}px`;
   }
-  if (variableGroupOf(entry.row) === "content") {
-    const px = pxAtWidth(own, DESKTOP_PREVIEW_WIDTH);
-    if (px !== undefined) return `${String(Math.round(px))}px`;
+  if (lengthFamilyOf(entry.row) === "font-size") {
+    const size = sizePx(own);
+    if (size !== undefined) return `${size}px`;
   }
   return chipText(entry, own);
+}
+
+/**
+ * The value as written, for a hover, wherever `tailWords` says it in other
+ * words ("Fluid · 16–20px", "18 / 1.5" for 1.125rem); nothing where the words
+ * already are the value as written. The panel's chip and the style guide's
+ * rows both take it from here, so neither loses the written value.
+ */
+export function tailTitle(
+  entry: VariableEntry,
+  own: string
+): string | undefined {
+  return tailWords(entry, own) === chipText(entry, own, "raw")
+    ? undefined
+    : own;
 }
 
 /**
@@ -895,10 +939,17 @@ function chipText(
       : variableValueText({
           name: entry.row.name,
           kind: entry.row.kind,
+          purpose: entry.row.purpose,
           value: own,
         });
   if (entry.lineHeight === undefined) return text;
   return `${bare(text)} / ${bare(entry.lineHeight.value)}`;
+}
+
+/** A fixed size's px as a number, as designers write a type scale. */
+function sizePx(value: string): string | undefined {
+  const px = lengthInPx(value);
+  return px === undefined ? undefined : readableNumber(px);
 }
 
 /** A px value without its unit, as designers write a type scale. */

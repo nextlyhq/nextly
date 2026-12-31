@@ -47,11 +47,19 @@ describe("a plugin's tier", () => {
     };
 
     expect(pluginTierOf(manifest.name)).toBe("community");
-    // The declaration has no tier to claim: one that names a tier does not
-    // read, refused for that key and nothing else.
+    // The declaration has no tier to claim. A site reads past a key it does
+    // not know, so the claimed tier is dropped and the rest still reads...
     const reading = readPluginPackageDeclaration(manifest);
-    expect(reading).toMatchObject({ kind: "invalid", of: "declaration" });
-    expect(reading.kind === "invalid" && reading.problems).toEqual([
+    expect(reading.kind).toBe("declared");
+    expect(
+      reading.kind === "declared" && Object.keys(reading.declaration)
+    ).not.toContain("tier");
+    // ...and the author's strict check refuses that key and nothing else.
+    const strict = readPluginPackageDeclaration(manifest, {
+      unknownKeys: "refuse",
+    });
+    expect(strict).toMatchObject({ kind: "invalid", of: "declaration" });
+    expect(strict.kind === "invalid" && strict.problems).toEqual([
       expect.stringMatching(/^nextly: .*"tier"/),
     ]);
   });

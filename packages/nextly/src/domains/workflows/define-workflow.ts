@@ -12,6 +12,7 @@
 
 import { NextlyError } from "../../errors";
 import { canonicalJson } from "../../shared/lib/canonical-json";
+import { TRASH_ACTIONS } from "../trash/trash-actions";
 
 import { PUBLISH_WITHOUT_REVIEW } from "./permissions";
 import {
@@ -236,31 +237,49 @@ function checkCommentAndPermission(
       `\`${step.name}\` asks for changes, which always needs a comment; leave \`commentRequired\` out or set it to \`true\`.`
     );
   }
-  if (step.permission !== undefined && !KEBAB.test(step.permission)) {
+  if (step.permission !== undefined) {
+    checkStepPermission(problems, step.permission, `${at}.permission`);
+  }
+}
+
+/** The permission a step asks for: an action name a permission can be stored under, and its own. */
+function checkStepPermission(
+  problems: Problems,
+  permission: string,
+  at: string
+): void {
+  if (!KEBAB.test(permission)) {
     problems.add(
-      `${at}.permission`,
+      at,
       "workflow_permission_invalid",
-      `\`${step.permission}\` is not an action name: use kebab-case, such as \`approve\`.`
+      `\`${permission}\` is not an action name: use kebab-case, such as \`approve\`.`
     );
   }
   // Held as a permission's action, which is stored in at most this many characters.
-  if (
-    step.permission !== undefined &&
-    step.permission.length > MAX_PERMISSION_ACTION_LENGTH
-  ) {
+  if (permission.length > MAX_PERMISSION_ACTION_LENGTH) {
     problems.add(
-      `${at}.permission`,
+      at,
       "workflow_permission_too_long",
-      `\`${step.permission}\` is too long to store as a permission: use at most ${String(MAX_PERMISSION_ACTION_LENGTH)} characters.`
+      `\`${permission}\` is too long to store as a permission: use at most ${String(MAX_PERMISSION_ACTION_LENGTH)} characters.`
     );
   }
   // Publishing past the workflow is its own permission, which no API key may hold. A step may be
   // taken by a key, so none may ask for it.
-  if (step.permission === PUBLISH_WITHOUT_REVIEW) {
+  if (permission === PUBLISH_WITHOUT_REVIEW) {
     problems.add(
-      `${at}.permission`,
+      at,
       "workflow_permission_reserved",
       `\`${PUBLISH_WITHOUT_REVIEW}\` is reserved for publishing without review; name the step's own action, such as \`approve\`.`
+    );
+  }
+  // The trash's own permissions on every collection: a step asking for one
+  // would make a permission of the same name, and grant trash authority to
+  // whoever holds the step.
+  if (TRASH_ACTIONS.has(permission)) {
+    problems.add(
+      at,
+      "workflow_permission_reserved",
+      `\`${permission}\` is reserved for the trash's own permission; name the step's own action, such as \`approve\`.`
     );
   }
 }

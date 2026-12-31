@@ -11,7 +11,7 @@
  * stops being a hazard and becomes fatal: `init` and `onReady` would query
  * tables no migration has created.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { parseSource } from "@nextlyhq/module-specifiers/parse-source";
@@ -19,19 +19,34 @@ import { describe, expect, it } from "vitest";
 
 // Read with node rather than through a `?raw` import: that is a bundler
 // feature with no type, and `check-types` compiles this file with plain tsc.
-const registerFile = fileURLToPath(new URL("../register.ts", import.meta.url));
-const registerText = readFileSync(registerFile, "utf8");
-const registerAst = parseSource(registerText, registerFile);
+// The registration is `register.ts` and the boot modules it re-exports from
+// `./boot/`, each read and parsed on its own, so every offset is its file's.
+const bootDir = fileURLToPath(new URL("../boot/", import.meta.url));
+const registerSources = [
+  fileURLToPath(new URL("../register.ts", import.meta.url)),
+  ...readdirSync(bootDir)
+    .filter(name => name.endsWith(".ts"))
+    .sort()
+    .map(name => `${bootDir}${name}`),
+].map(file => {
+  const text = readFileSync(file, "utf8");
+  return { text, ast: parseSource(text, file) };
+});
+type RegisterSource = (typeof registerSources)[number];
 
 /**
- * `register.ts` between two offsets as code alone: every comment inside the
- * range is blanked to spaces, so a call that only survives in a comment — a
- * line commented out, or a sentence naming the call — is not found as code,
- * and every offset still points at the same place.
+ * One file of the registration between two offsets as code alone: every
+ * comment inside the range is blanked to spaces, so a call that only survives
+ * in a comment — a line commented out, or a sentence naming the call — is not
+ * found as code, and every offset still points at the same place.
  */
-function codeBetween(start: number, end: number): string {
-  let code = registerText.slice(start, end);
-  for (const comment of registerAst.comments) {
+function codeBetween(
+  { text, ast }: RegisterSource,
+  start: number,
+  end: number
+): string {
+  let code = text.slice(start, end);
+  for (const comment of ast.comments) {
     if (comment.start < start || comment.end > end) continue;
     code =
       code.slice(0, comment.start - start) +
@@ -41,41 +56,47 @@ function codeBetween(start: number, end: number): string {
   return code;
 }
 
-/** `register.ts` as code alone. */
-const registerSource = codeBetween(0, registerText.length);
+/** The registration as code alone, its files one after another. */
+const registerSource = registerSources
+  .map(source => codeBetween(source, 0, source.text.length))
+  .join("\n");
 
 /**
- * Every top-level function in `register.ts`, exported or not, by name.
+ * Every top-level function in the registration, exported or not, by name.
  *
  * Taken from the parsed declarations rather than sliced between two matches in
  * the text, so each ends where its function ends: never inside the next
  * function's JSDoc, and never past a boundary a text search did not expect.
  */
 const topLevelFunctions = new Map(
-  registerAst.program.body.flatMap(statement => {
-    const declaration =
-      statement.type === "ExportNamedDeclaration"
-        ? statement.declaration
-        : statement;
-    return declaration?.type === "FunctionDeclaration" && declaration.id
-      ? [[declaration.id.name, declaration] as const]
-      : [];
-  })
+  registerSources.flatMap(source =>
+    source.ast.program.body.flatMap(statement => {
+      const declaration =
+        statement.type === "ExportNamedDeclaration"
+          ? statement.declaration
+          : statement;
+      return declaration?.type === "FunctionDeclaration" && declaration.id
+        ? [[declaration.id.name, { source, declaration }] as const]
+        : [];
+    })
+  )
 );
 
-/** The code of one top-level function in `register.ts`. */
+/** The code of one top-level function in the registration. */
 function bodyOf(name: string): string {
-  const declaration = topLevelFunctions.get(name);
-  expect(declaration, `function ${name} in register.ts`).toBeDefined();
-  return declaration ? codeBetween(declaration.start, declaration.end) : "";
+  const found = topLevelFunctions.get(name);
+  expect(found, `function ${name} in the registration`).toBeDefined();
+  return found
+    ? codeBetween(found.source, found.declaration.start, found.declaration.end)
+    : "";
 }
 
 /**
  * The reading itself, checked against the real file: each assertion below
- * reads `register.ts` through the helpers above, so a helper that found the
- * wrong text would make them pass or fail on the wrong code.
+ * reads the registration through the helpers above, so a helper that found
+ * the wrong text would make them pass or fail on the wrong code.
  */
-describe("how register.ts is read", () => {
+describe("how the registration is read", () => {
   it("finds an exported function as well as an unexported one", () => {
     expect(bodyOf("registerServices")).toMatch(
       /^async function registerServices\(/
@@ -100,14 +121,14 @@ describe("how register.ts is read", () => {
   });
 
   it("leaves comments out of the code", () => {
-    const comments = registerAst.comments.filter(
-      comment => comment.end - comment.start > 20
+    const comments = registerSources.flatMap(({ text, ast }) =>
+      ast.comments
+        .filter(comment => comment.end - comment.start > 20)
+        .map(comment => text.slice(comment.start, comment.end))
     );
     expect(comments.length).toBeGreaterThan(0);
     for (const comment of comments) {
-      expect(registerSource).not.toContain(
-        registerText.slice(comment.start, comment.end)
-      );
+      expect(registerSource).not.toContain(comment);
     }
   });
 });

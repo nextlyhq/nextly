@@ -13,6 +13,7 @@ import {
   BOX_DESCRIPTION,
   CHOICE_WORDS,
   CONNECT_WORDS,
+  CONTAINER_WIDTH_WORDS,
   DESIGN_ACTION_WORDS,
   EDITOR_WORDS,
   GAP_WORDS,
@@ -33,11 +34,14 @@ import {
   SIZE_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
+  WORD_COLOUR_WORDS,
   changeForThis,
   connectedTo,
   connectionNoLongerFits,
   connectToAField,
   contentThisPageLoads,
+  describeDevicePreview,
+  describeScreenSize,
   pageLoadsParts,
   disconnectKeeping,
   disconnectNamed,
@@ -53,12 +57,21 @@ import {
   propertiesCount,
   propertyCount,
   savedACopy,
+  screenSizeFrom,
+  screenSizeLimits,
+  screenSizeUpTo,
   settingConnectedTo,
   turnedIntoComponent,
 } from "./index";
 import {
+  heldInMaxWidth,
+  hideOnScreenSize,
+  LAYERS_ROW_WORDS,
   MENU_WORDS,
   menuLinkCount,
+  marginOverridesGapFrom,
+  ownMarginOverridesGap,
+  showOnScreenSize,
   parentIsNowItsFrame,
   parentLockedNotFrame,
   parentOffersNoPosition,
@@ -66,6 +79,7 @@ import {
   styleCannotBeWornHere,
   styleNoLongerOffered,
   styleShownInstead,
+  WIDTH_WORDS,
 } from "./words";
 
 /** The groups of words the glossary sets, by name. */
@@ -73,6 +87,7 @@ const GROUPS = {
   ADD_PANEL_WORDS,
   CHOICE_WORDS,
   CONNECT_WORDS,
+  CONTAINER_WIDTH_WORDS,
   GAP_WORDS,
   HEADER_FOOTER_WORDS,
   IMAGE_FIT_WORDS,
@@ -91,6 +106,7 @@ const GROUPS = {
   STYLE_PROPERTY_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
+  WIDTH_WORDS,
 };
 
 /** Every text the glossary's words and its phrase builders produce. */
@@ -99,6 +115,7 @@ function glossaryTexts(): string[] {
     ...Object.values(GROUPS).flatMap(group => Object.values(group)),
     BOX_DESCRIPTION,
     changeForThis("Box"),
+    heldInMaxWidth("Reading width"),
     connectedTo("Title"),
     connectToAField("Title"),
     disconnectNamed("Title"),
@@ -124,6 +141,16 @@ function glossaryTexts(): string[] {
     styleShownInstead("Dark"),
     menuLinkCount(5),
     menuLinkCount(1),
+    describeScreenSize("Desktop", screenSizeFrom(1025)),
+    describeScreenSize("Tablet", screenSizeUpTo(1024)),
+    describeDevicePreview(
+      describeScreenSize("Tablet", screenSizeUpTo(1024)),
+      820
+    ),
+    screenSizeLimits(7, 7),
+    ownMarginOverridesGap(["Heading"]),
+    ownMarginOverridesGap(["Heading", "Image"]),
+    ownMarginOverridesGap(["Heading", "Image", "Text", "Button", "Box"]),
   ];
 }
 
@@ -148,18 +175,75 @@ describe("the glossary", () => {
     });
   });
 
+  it("names the gap a block's own margin overrides, with its size where it is known", () => {
+    expect(marginOverridesGapFrom("24 px", "Section")).toBe(
+      "This block's own margin overrides the 24 px gap from Section."
+    );
+    expect(marginOverridesGapFrom(undefined, "Section")).toBe(
+      "This block's own margin overrides the gap from Section."
+    );
+  });
+
+  it("names the blocks whose own margin overrides a gap, three and then a count", () => {
+    expect(ownMarginOverridesGap(["Heading"])).toBe(
+      "Heading has its own margin, which overrides this gap."
+    );
+    expect(ownMarginOverridesGap(["Heading", "Image"])).toBe(
+      "Heading and Image have their own margins, which override this gap."
+    );
+    expect(
+      ownMarginOverridesGap(["Heading", "Image", "Text", "Button", "Box"])
+    ).toBe(
+      "Heading, Image, Text and 2 more have their own margins, which override this gap."
+    );
+  });
+
   it("calls the width ranges screen sizes, and keeps the device names", () => {
     expect(SCREEN_SIZE_WORDS).toEqual({
       screenSizes: "Screen sizes",
       screenSize: "Screen size",
+      intro: "The widths at which your styles can change.",
       edit: "Edit screen sizes",
       add: "Add screen size",
       save: "Save screen sizes",
       needsLargestWidth: "Give this screen size a largest width.",
+      everyWidth: "every width",
+      upTo: "up to",
+      previewedAt: "previewed at",
       desktop: "Desktop",
       tablet: "Tablet",
       mobile: "Mobile",
     });
+  });
+
+  it("describes each screen size one way: Desktop from its width up, the others up to theirs", () => {
+    expect(describeScreenSize("Desktop", screenSizeFrom(1025))).toBe(
+      "Desktop · 1025px and wider"
+    );
+    expect(describeScreenSize("Tablet", screenSizeUpTo(1024))).toBe(
+      "Tablet · up to 1024px"
+    );
+  });
+
+  it("names a device's preview width after its screen size, as a sample inside it", () => {
+    expect(
+      describeDevicePreview(
+        describeScreenSize("Tablet", screenSizeUpTo(1024)),
+        820
+      )
+    ).toBe("Tablet · up to 1024px · previewed at 820px");
+  });
+
+  it("says container width where the container's editor would say screen size, and states one limit", () => {
+    expect(CONTAINER_WIDTH_WORDS).toEqual({
+      containerWidths: "Container widths",
+      containerWidth: "Container width",
+      add: "Add container width",
+      namePlaceholder: "Container width name",
+    });
+    expect(screenSizeLimits(7, 7)).toBe(
+      "A site can have up to 7 screen sizes and 7 container widths."
+    );
   });
 
   it("names Position's choices by their standard names, and Overlap order", () => {
@@ -248,8 +332,7 @@ describe("the glossary", () => {
         "Copy: added to a page as a copy. Changing it changes only that page.",
       linkedLine: "Edit it once and every page updates.",
       copyLine: "Added as a copy. Change it freely; nothing else changes.",
-      componentsLine:
-        "Linked: change one, and every page that uses it changes.",
+      componentsLine: "Change one, every page follows.",
       linkedGroup: "Change it once, and every page that uses it changes.",
       copiesGroup:
         "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way.",
@@ -298,7 +381,7 @@ describe("the glossary", () => {
     expect(CONNECT_WORDS).toEqual({
       connect: "Connect to a field",
       disconnect: "Disconnect",
-      toFix: "Connected fields to fix",
+      toFix: "Missing fields",
       disconnected: "Disconnected.",
       reconnectOrDisconnect: "Reconnect it, or disconnect it.",
       imageFallbackShown: "Shown when the connected field has no image.",
@@ -343,8 +426,15 @@ describe("the glossary", () => {
     });
     expect(VERB_WORDS).toEqual({
       saveDraft: "Save draft",
-      addSavedSection: "Add a saved section",
-      browseAll: "Browse all blocks and saved sections →",
+      addSavedSection: "Add a section",
+      browseAll: "Browse all blocks and sections →",
+    });
+    // The link to the page a visitor is on, and the link to the part of the
+    // site that page is in, each a style group of the Menu block, named so
+    // the two read apart.
+    expect(MENU_WORDS).toMatchObject({
+      currentPage: "Current page",
+      currentSection: "Current section",
     });
     expect(BOX_DESCRIPTION).toBe("An empty box that holds other blocks.");
     expect(CHOICE_WORDS).toEqual({
@@ -465,6 +555,47 @@ describe("the glossary", () => {
       "Collection templates": ["template"],
       [EDITOR_WORDS.variables]: ["token"],
       [EDITOR_WORDS.add]: ["insert"],
+      "Leave this text out of Google's search snippets": [
+        "nosnippet",
+        "search preview",
+      ],
     });
+  });
+});
+
+describe("the colors selected words can have", () => {
+  it("are named, each with its way back to none", () => {
+    expect(WORD_COLOUR_WORDS).toEqual({
+      textColour: "Text color",
+      ownColour: "The text's own color",
+      highlight: "Highlight",
+      noHighlight: "No highlight",
+    });
+  });
+});
+
+describe("a Layers row's eye and padlock", () => {
+  it("say what they do on the live site, and the way back", () => {
+    expect(hideOnScreenSize("Mobile")).toBe(
+      "Hide on Mobile · visitors on phones won't see it"
+    );
+    expect(showOnScreenSize("Mobile")).toBe(
+      "Show on Mobile · visitors on phones will see it again"
+    );
+    expect(hideOnScreenSize("Tablet")).toBe(
+      "Hide on Tablet · visitors on tablets won't see it"
+    );
+    expect(hideOnScreenSize("Desktop")).toBe(
+      "Hide on Desktop · visitors on computers won't see it"
+    );
+    // A screen size the site names for itself is its own screens.
+    expect(hideOnScreenSize("Wide")).toBe(
+      "Hide on Wide · visitors on Wide screens won't see it"
+    );
+    expect(LAYERS_ROW_WORDS.lock).toBe("Lock · nobody can change or move it");
+    expect(LAYERS_ROW_WORDS.unlock).toBe(
+      "Unlock · it can be changed and moved again"
+    );
+    expect(LAYERS_ROW_WORDS.resetName).toBe("Reset name");
   });
 });
