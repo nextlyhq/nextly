@@ -514,6 +514,31 @@ describe("withoutEndpointValues, any reply", () => {
     }
   });
 
+  it("answers for many stored values, all along the largest reply, in bounded time and space", () => {
+    const text = "a".repeat(64 * 1024);
+    const headers = Object.fromEntries(
+      Array.from({ length: 400 }, (_, n) => [`X-Value-${n}`, "a".repeat(8 + n)])
+    );
+    const from = performance.now();
+    const before = process.memoryUsage().heapTotal;
+    expect(kept(text, headers)).toBe(R);
+    expect(performance.now() - from).toBeLessThan(2_000);
+    expect(process.memoryUsage().heapTotal - before).toBeLessThan(200_000_000);
+  });
+
+  it("answers for many long stored values the largest reply nearly holds in bounded time", () => {
+    const half = "a".repeat(4_000);
+    const headers = Object.fromEntries(
+      Array.from({ length: 50 }, (_, n) => [
+        `X-Value-${n}`,
+        `${half}b${n}${half}`,
+      ])
+    );
+    const from = performance.now();
+    expect(kept("a".repeat(64 * 1024), headers)).toBe(R);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+
   it("answers for a long stored value in bounded time", () => {
     for (const unit of [" ", "a", "=", '="', "a=", "%41", "\\\\"]) {
       const value = `Token x${unit.repeat(32 * 1024)}x`;

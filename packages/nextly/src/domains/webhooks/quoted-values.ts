@@ -11,8 +11,8 @@
  * Every match is found before anything is taken out, and matches that overlap
  * go as one: no order of the values can leave a part of one behind.
  *
- * The text is untrusted. Each layer is one pass over it, their number is fixed,
- * and a text that has more is not kept at all.
+ * The text is untrusted. Each layer is one pass over it, and the layers and the
+ * work are bounded: a text that goes past either is not kept at all.
  *
  * @module domains/webhooks/quoted-values
  */
@@ -29,6 +29,23 @@ export interface QuotedValues {
  * garble unrelated words in the text.
  */
 export const KEY_PART_MIN_LENGTH = 8;
+
+/**
+ * How much work one text is worth, counted in characters gone over. A reply
+ * that quotes a request takes a small part of it. One made to match, or nearly
+ * match, many values everywhere would hold the server up for as long as it
+ * takes to go through them.
+ */
+const MAX_WORK = 50_000_000;
+
+/** What visiting one place costs besides the characters compared there. */
+const PLACE_WORK = 400;
+
+/**
+ * How much of a value is searched for; the rest is compared where that much is found. A search for
+ * a long value can compare most of it at every character without finding it, and so uncounted.
+ */
+const SEARCHED_LENGTH = 32;
 
 /** How many layers of escapes are undone. A reply holds one, or two where it quotes another. */
 const MAX_LAYERS = 6;
@@ -153,34 +170,97 @@ interface Found {
   kind: number;
 }
 
-/** Every place `value` stands in `reading`, those that overlap each other included. */
-function placesOf(value: string, reading: Reading, kind: number): Found[] {
+/**
+ * Adds a stretch to `out`, whose last one starts no later: a stretch that overlaps the last is
+ * joined with it, as one of the first kind of the two.
+ */
+function addTo(out: Found[], start: number, end: number, kind: number): void {
+  const last = out[out.length - 1];
+  if (last === undefined || start >= last.end) {
+    out.push({ start, end, kind });
+    return;
+  }
+  last.end = Math.max(last.end, end);
+  last.kind = Math.min(last.kind, kind);
+}
+
+/** The work left for a text. */
+interface Budget {
+  work: number;
+}
+
+/** Takes `work` from `budget`: whether there was that much left. */
+function spend(budget: Budget, work: number): boolean {
+  budget.work -= work;
+  return budget.work >= 0;
+}
+
+/**
+ * Every stretch of `reading` that `value` stands in, those that overlap joined as they are found:
+ * a value that overlaps itself all along the text is one stretch, never one for each character.
+ * Undefined where it takes more than is left of `budget`.
+ */
+function stretchesOf(
+  value: string,
+  reading: Reading,
+  kind: number,
+  budget: Budget
+): Found[] | undefined {
+  const { text, starts, ends } = reading;
+  if (!spend(budget, text.length)) return undefined;
   const found: Found[] = [];
+  const head = value.slice(0, SEARCHED_LENGTH);
   for (
-    let at = reading.text.indexOf(value);
+    let at = text.indexOf(head);
     at !== -1;
-    at = reading.text.indexOf(value, at + 1)
+    at = text.indexOf(head, at + 1)
   ) {
-    found.push({
-      start: reading.starts[at],
-      end: reading.ends[at + value.length - 1],
-      kind,
-    });
+    if (!spend(budget, PLACE_WORK + value.length)) return undefined;
+    if (!text.startsWith(value, at)) continue;
+    addTo(found, starts[at], ends[at + value.length - 1], kind);
   }
   return found;
 }
 
-/** `found` with those that overlap joined, each joined one of the first kind in it. */
+/** A value to look for, and the place in `kinds` of the values it is one of. */
+interface Sought {
+  value: string;
+  kind: number;
+}
+
+/** Every value of `kinds` as each may read, each once in its kind. */
+function soughtIn(kinds: readonly QuotedValues[]): Sought[] {
+  return kinds.flatMap(({ values }, kind) => {
+    const read = new Set(values.flatMap(readingsOfValue));
+    read.delete("");
+    return [...read].map(value => ({ value, kind }));
+  });
+}
+
+/** Every stretch of the text the `sought` values stand in, joined; undefined past the work it is worth. */
+function stretchesIn(
+  readings: readonly Reading[],
+  sought: readonly Sought[]
+): Found[] | undefined {
+  const found: Found[] = [];
+  const budget: Budget = { work: MAX_WORK };
+  for (const { value, kind } of sought) {
+    for (const reading of readings) {
+      const stretches = stretchesOf(value, reading, kind, budget);
+      if (stretches === undefined) return undefined;
+      found.push(...stretches);
+    }
+  }
+  return joined(found);
+}
+
+/** `found` in the order of the text, with those that overlap joined. */
 function joined(found: readonly Found[]): Found[] {
   const out: Found[] = [];
-  for (const each of [...found].sort((a, b) => a.start - b.start)) {
-    const last = out[out.length - 1];
-    if (last === undefined || each.start >= last.end) {
-      out.push({ ...each });
-      continue;
-    }
-    last.end = Math.max(last.end, each.end);
-    last.kind = Math.min(last.kind, each.kind);
+  for (const { start, end, kind } of [...found].sort(
+    (a, b) => a.start - b.start
+  )) {
+    addTo(out, start, end, kind);
   }
   return out;
 }
@@ -198,26 +278,20 @@ function readingsOfValue(value: string): string[] {
 /**
  * `text` with each of the values of `kinds` replaced, however the text writes
  * it. Where values of two kinds overlap, the earlier kind's stand-in is used.
- * Undefined where the text has more layers of escapes than are read, so what
- * it holds cannot be told: the caller keeps nothing of it.
+ * Undefined where the text has more layers of escapes than are read, or takes
+ * more work than it is worth: what else it holds is then not known, and the
+ * caller keeps nothing of it.
  */
 export function withoutQuotedValues(
   text: string,
   kinds: readonly QuotedValues[]
 ): string | undefined {
   const readings = readingsOf(text);
-  if (readings === undefined) return undefined;
-  const found = kinds.flatMap(({ values }, kind) => {
-    const sought = new Set(
-      values.flatMap(readingsOfValue).filter(value => value !== "")
-    );
-    return [...sought].flatMap(value =>
-      readings.flatMap(reading => placesOf(value, reading, kind))
-    );
-  });
+  const found = readings && stretchesIn(readings, soughtIn(kinds));
+  if (found === undefined) return undefined;
   const parts: string[] = [];
   let from = 0;
-  for (const { start, end, kind } of joined(found)) {
+  for (const { start, end, kind } of found) {
     parts.push(text.slice(from, start), kinds[kind].by);
     from = end;
   }
