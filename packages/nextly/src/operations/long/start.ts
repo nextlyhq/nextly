@@ -56,6 +56,8 @@ export interface StartBackgroundRun {
   readonly input: unknown;
   /** The person the run acts for, by account ID, and what they asked with; null where no person did. */
   readonly starter: RunStarter | null;
+  /** Whether they asked before now, as for an approved request: they must stand as it starts. */
+  readonly askedEarlier: boolean;
   /** The fingerprint of the plan the run went ahead on, where it had one. */
   readonly planDigest: string | null;
   /** The door the run was started through, which its job is reported to. */
@@ -92,6 +94,7 @@ export async function startBackgroundRun(
           startedWith: starter.credential,
           // The one right the operation was let through on, which the run goes on needing.
           needs: permission.kind === "permission" ? [permission.name] : [],
+          ...(start.askedEarlier ? { askedEarlier: true } : {}),
         }),
     planDigest: start.planDigest,
   });

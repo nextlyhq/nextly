@@ -86,6 +86,7 @@ describe("an approved long operation", () => {
       expect.objectContaining({
         startedWith: PASS,
         needs: [`update-${FIXTURE_POSTS}`],
+        askedEarlier: true,
       })
     );
   });

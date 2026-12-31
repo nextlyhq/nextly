@@ -666,6 +666,40 @@ describe.each(getConfiguredTestDialects())(
       expect(await site.record.list({ limit: 10 })).toEqual([]);
     });
 
+    it("isn't started for somebody who asked earlier and no longer stands, saying to ask again only where that helps", async () => {
+      const site = await install(dialect);
+      const keys = site.n.getService("apiKeyService");
+      const made = await keys.createApiKey("ed", {
+        name: "ed's key",
+        tokenType: "role-based",
+        roleId: site.editor,
+        expiresIn: "30d",
+      });
+      const id = String(made.meta.id);
+      const start = (startedWith: RunCredential, askedEarlier = true) =>
+        site.record.start({
+          kind: STUB_EXPORT,
+          input: { items: 1 },
+          startedBy: "ed",
+          startedWith,
+          needs: [`update-${FIXTURE_POSTS}`],
+          askedEarlier,
+        });
+      const onKey: RunCredential = { kind: "api-key", id };
+      await start(onKey);
+      await keys.revokeApiKey(id, "ed");
+      await expect(start(onKey)).rejects.toMatchObject({
+        code: "CONFLICT",
+        publicMessage:
+          "The API key this was asked with has ended, so a long run can't be started with it. Ask again with a new one.",
+      });
+      await PERSON_FALLS[1][2](site);
+      await expect(start({ kind: "local-owner" })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await site.record.list({ limit: 10 })).toHaveLength(1);
+    });
+
     it("isn't recorded for a person without what they started it with", async () => {
       const site = await install(dialect);
       await expect(

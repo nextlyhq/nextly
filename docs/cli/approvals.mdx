@@ -36,6 +36,8 @@ Your requests, newest first, each with its state, its one-line summary, who aske
 
 A request's state is one of `waiting`, `approved` (approved, or running now), `ran`, `failed`, `out of date`, `refused`, `withdrawn` and `expired`.
 
+A request approved after the sign-in or agent pass that made it reached its end still runs, except for a long operation, such as a backup: its background run is held to that sign-in or pass, so it isn't started, the request ends `failed`, and its reason says to ask again with a new one.
+
 ## `approvals get <id>`
 
 One request: what it asks to run (each operation, its level, steps and summary), its state, its approval page and how long it waits, who decided it and how, and, once it ran, how each operation ended. It never shows the input the request holds: you sent it, and it is cleared once the request ends. It is the same view the command door's `GET /api/command/approvals/<id>` answers.
