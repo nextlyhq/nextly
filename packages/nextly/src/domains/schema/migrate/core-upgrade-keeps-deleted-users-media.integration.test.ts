@@ -1046,6 +1046,33 @@ describe.each(availableDialects().filter(dialect => dialect === "mysql"))(
 describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
   "a refused key's rows that cannot be counted again (%s)",
   dialect => {
+    it("tells each key's step what the upgrade changed before it, for a run stopped there to say", async () => {
+      await withMigrated045Site(dialect, async ({ connection }) => {
+        // From an earlier release, so the push runs before the keys are put back.
+        await dropBothKeys(connection, dialect);
+        const steps: { name: string; after: readonly string[] }[] = [];
+
+        await reconcileCore({
+          db: connection.db,
+          dialect,
+          consent: CONSENT,
+          runAsUnit: (_statements, step) => {
+            steps.push(step);
+            return Promise.resolve();
+          },
+        });
+
+        const [uploader, creator] = [
+          "the foreign key on media.uploaded_by",
+          "the foreign key on media_folders.created_by",
+        ];
+        expect(steps).toEqual([
+          { name: uploader, after: ["Nextly's own tables"] },
+          { name: creator, after: ["Nextly's own tables", uploader] },
+        ]);
+      });
+    });
+
     it("does not end the run", async () => {
       await withMigrated045Site(dialect, async ({ connection, migrate }) => {
         await migrate();

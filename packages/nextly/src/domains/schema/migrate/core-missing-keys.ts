@@ -350,49 +350,57 @@ export async function repairMissingKeys(
   keys: readonly MissingKey[],
   run: KeyRepairRun
 ): Promise<boolean> {
-  const { dialect, leaveKeys } = run;
+  const { dialect } = run;
   if (dialect === "sqlite") return false;
-  const read = <T>(work: (db: unknown) => Promise<T>) => run.read(work);
   const repaired: string[] = [];
   for (const key of keys) {
-    if (leaveKeys) {
+    if (run.leaveKeys) {
       run.say(keyLeftMessage(key));
       continue;
     }
-    const { statements, dangling, emptied, refused } = await keyRepairOrRefusal(
-      read,
-      dialect,
-      key
-    );
-    if (refused !== undefined) {
-      run.say(
-        keyNotAddedMessage(key, refused, { emptied: 0, left: undefined })
-      );
-      continue;
-    }
     const name = `the foreign key on ${key.table}.${key.column}`;
-    try {
-      await run.runAsUnit(statements, { name, repaired: [...repaired] });
-    } catch (error) {
-      if (stopsTheRun(error, dialect)) throw error;
-      const left = await rowsStillLeft(read, dialect, key);
-      run.say(
-        keyNotAddedMessage(key, refusalOf(error), {
-          emptied: emptied === 0 ? 0 : dangling - (left ?? 0),
-          left,
-        })
-      );
-      continue;
-    }
-    repaired.push(name);
-    await run.record(statements.length);
-    const done = `Put back ${name}`;
-    if (emptied === 0) run.detail(`${done}.`);
-    else {
-      run.say(`${done}, and emptied it on ${rowsNamingNoUser(emptied)}.`);
+    if (await repairKey(key, dialect, run, { name, repaired: [...repaired] })) {
+      repaired.push(name);
     }
   }
   return repaired.length > 0;
+}
+
+/** Puts back one key and says what that changed, or says why the database refused it: whether it is back. */
+async function repairKey(
+  key: MissingKey,
+  dialect: ForeignKeyActionDialect,
+  run: KeyRepairRun,
+  step: { name: string; repaired: readonly string[] }
+): Promise<boolean> {
+  const read = <T>(work: (db: unknown) => Promise<T>) => run.read(work);
+  const { statements, emptied, refused } = await keyRepairOrRefusal(
+    read,
+    dialect,
+    key
+  );
+  if (refused !== undefined) {
+    run.say(keyNotAddedMessage(key, refused, { emptied: 0, left: undefined }));
+    return false;
+  }
+  try {
+    await run.runAsUnit(statements, step);
+  } catch (error) {
+    if (stopsTheRun(error, dialect)) throw error;
+    const left = await rowsStillLeft(read, dialect, key);
+    run.say(
+      keyNotAddedMessage(key, refusalOf(error), {
+        emptied: emptied - (left ?? 0),
+        left,
+      })
+    );
+    return false;
+  }
+  await run.record(statements.length);
+  const done = `Put back ${step.name}`;
+  if (emptied === 0) run.detail(`${done}.`);
+  else run.say(`${done}, and emptied it on ${rowsNamingNoUser(emptied)}.`);
+  return true;
 }
 
 /**

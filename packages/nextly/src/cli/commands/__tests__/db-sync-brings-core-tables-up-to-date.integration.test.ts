@@ -34,6 +34,7 @@ import {
   rowsOfBefore,
   setBack,
   stampAs,
+  withEarlierDeleteRules,
   writeColumnsOfOthers,
   writeEarlierRows,
   writeRowsOfBefore,
@@ -422,6 +423,38 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
       expect(await earlierKey(beside)).toMatchObject({
         type: expect.stringMatching(/^text$/i),
         row: { description: "kept" },
+      });
+    },
+    3 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "leaves a database stamped production as it is where a delete rule would change, until told",
+    async () => {
+      const library = await withEarlierDeleteRules(beside);
+      await stampAs(beside, "production");
+      const earlier = await library.rules();
+      expect(earlier.uploader).toBe("cascade");
+
+      const refused = await sync();
+
+      expect(refused.status, refused.all).toBe(1);
+      expect(refused.stderr).toMatch(
+        /stamped production[^]*media\.uploaded_by[^]*media_folders\.created_by[^]*nextly_recent_items/
+      );
+      expect(refused.stderr).toContain("--production-database");
+      // Nothing else either, so the tables are never left between two versions.
+      expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+      expect(await library.rules()).toEqual(earlier);
+
+      const told = await sync(["--production-database"]);
+
+      expect(told.status, told.all).toBe(0);
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(await library.rules()).toEqual({
+        uploader: "set null",
+        creator: "set null",
+        creatorMayBeEmpty: true,
       });
     },
     3 * NEXTLY_RUN_TIMEOUT

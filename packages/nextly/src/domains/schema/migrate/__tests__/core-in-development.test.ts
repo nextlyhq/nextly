@@ -9,11 +9,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { DeclaredUnique } from "../../../../schemas/_internal/drizzle-to-tablespec";
+import { getCoreSchema } from "../../../../schemas/core-schema";
 import type {
   ColumnSpec,
   IndexSpec,
   NextlySchemaSnapshot,
 } from "../../pipeline/diff/types";
+import { deleteRulesBehind } from "../core-delete-rules";
 import { startBusyTableBounds } from "../core-in-development";
 import { columnChangesBetween, riskyChangesBetween } from "../core-reconcile";
 
@@ -198,6 +200,54 @@ describe("riskyChangesBetween", () => {
         declares({ columns: ["slug"] })
       )
     ).toEqual([]);
+  });
+});
+
+describe("deleteRulesBehind", () => {
+  const desired = getCoreSchema("mysql", {});
+  /** The folders table as declared, its creator's key under `onDelete` and the creator as given. */
+  const live = (onDelete: string, nullable: boolean): NextlySchemaSnapshot => ({
+    tables: desired.tables
+      .filter(table => table.name === "media_folders")
+      .map(table => ({
+        ...table,
+        columns: table.columns.map(each =>
+          each.name === "created_by" ? { ...each, nullable } : each
+        ),
+        foreignKeys: [
+          {
+            name: "media_folders_created_by_users_id_fk",
+            columns: ["created_by"],
+            referencesTable: "users",
+            referencesColumns: ["id"],
+            onDelete,
+            onUpdate: "no action",
+          },
+        ],
+      })) as NextlySchemaSnapshot["tables"],
+  });
+
+  it.each<[string, string, boolean, string[]]>([
+    ["is as declared", "set null", true, []],
+    [
+      "has the earlier rule",
+      "cascade",
+      false,
+      [
+        "media_folders.created_by (deleting its user empties it and keeps the row)",
+      ],
+    ],
+    // As an upgrade stopped between the two leaves it.
+    [
+      "has the new rule and still refuses to be empty",
+      "set null",
+      false,
+      ["media_folders.created_by (may be empty)"],
+    ],
+  ])("judges a creator that %s", (_name, onDelete, nullable, behind) => {
+    expect(
+      deleteRulesBehind(live(onDelete, nullable), desired, "mysql")
+    ).toEqual(behind);
   });
 });
 
