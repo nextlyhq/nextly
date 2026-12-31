@@ -1,0 +1,83 @@
+/**
+ * What stops the generated types from being written, asked by `generate:types` and `build` before
+ * they write any file: two addresses that differ only by `-` and `_`, and two names that give one
+ * generated type. The site itself works with either, so no other command refuses it for them.
+ *
+ * @module cli/utils/refuse-one-type-name
+ */
+import { resolve } from "node:path";
+
+import { judgeMigrationAddresses } from "../../domains/schema/migrate-create/addresses";
+import {
+  loadLatestSnapshot,
+  SnapshotFileError,
+} from "../../domains/schema/migrate-create/snapshot-io";
+import { TypeGenerator } from "../../domains/schema/services/type-generator";
+import type { DynamicCollectionRecord } from "../../schemas/dynamic-collections/types";
+import type { DynamicFieldGroupRecord } from "../../schemas/dynamic-field-groups/types";
+import type { DynamicSingleRecord } from "../../schemas/dynamic-singles/types";
+import { CliError } from "../errors/cli-error";
+
+/** The entities the types are generated from. */
+interface TypedEntities {
+  collections: DynamicCollectionRecord[];
+  singles: DynamicSingleRecord[];
+  components: DynamicFieldGroupRecord[];
+}
+
+/**
+ * The refusal of `entities` that cannot be given distinct type names, naming both of the two that
+ * clash, or undefined where each can.
+ * The addresses are asked first: such a pair gives one type name too, and the address is what
+ * there is to change. `migrationsDir` is absolute.
+ */
+export async function oneTypeNameRefusal(
+  entities: TypedEntities,
+  migrationsDir: string
+): Promise<CliError | undefined> {
+  const addresses = await oneAddressFormRefusal(entities, migrationsDir);
+  if (addresses !== undefined) return addresses;
+  const clash = new TypeGenerator().typeNameClash(
+    entities.collections,
+    entities.singles,
+    entities.components
+  );
+  if (clash === undefined) return undefined;
+  return new CliError("CONFIG_INVALID", {
+    what: `No types were written: ${clash.first} and ${clash.second} both generate the type '${clash.typeName}'.`,
+    why: "TypeScript would read the two as one type with the fields of both, so neither would describe what it is given.",
+    next: "Rename one of the two, then run the command again. Every other command still accepts this configuration.",
+  });
+}
+
+/**
+ * The refusal of a new address that differs from another only by `-` and `_`, by the one address rule and
+ * against the newest snapshot, as `migrate:check` does; one the snapshot records already exists
+ * and is not judged. A history whose newest snapshot cannot be read here (a template's older
+ * format is one) tells no new address from an existing one, so none is judged: the types do not
+ * depend on it, and two such names still clash below.
+ */
+async function oneAddressFormRefusal(
+  entities: TypedEntities,
+  migrationsDir: string
+): Promise<CliError | undefined> {
+  let latest: Awaited<ReturnType<typeof loadLatestSnapshot>>;
+  try {
+    latest = await loadLatestSnapshot(resolve(migrationsDir, "meta"));
+  } catch (error) {
+    if (error instanceof SnapshotFileError) return undefined;
+    throw error;
+  }
+  // The rule's other refusals are the migrate commands' to make: they do not touch a type's name.
+  const refused = judgeMigrationAddresses(entities, latest).refused.filter(
+    ({ refusal }) => refusal.code === "SLUG_SAME_SNAKE_CASE"
+  );
+  if (refused.length === 0) return undefined;
+  return new CliError("CONFIG_INVALID", {
+    what: "No types were written: an address differs from another only by `-` and `_`.",
+    why: refused
+      .map(({ refusal }) => `${refusal.code}: ${refusal.message}`)
+      .join("\n"),
+    next: "Give the new one another address, then run the command again.",
+  });
+}

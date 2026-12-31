@@ -78,7 +78,11 @@ import type { SingleConfig } from "../../singles/config/types";
 import type { UserFieldConfig } from "../../users/config/types";
 import { createContext, type CommandContext } from "../context";
 import { projectPath, reportDryRun, type DryRunChange } from "../dry-run";
-import { configDeclarationError, exitWithError } from "../errors/index";
+import {
+  CliError,
+  configDeclarationError,
+  exitWithError,
+} from "../errors/index";
 import { loadConfigOrExit } from "../utils/command-prerequisites";
 import type { LoadConfigResult } from "../utils/config-loader";
 import {
@@ -87,6 +91,7 @@ import {
   logWarnings,
   type Logger,
 } from "../utils/logger";
+import { oneTypeNameRefusal } from "../utils/refuse-one-type-name";
 import {
   generateTypesFile,
   generatedOutputOrder,
@@ -273,6 +278,16 @@ export async function runGenerateTypes(
     options.cwd ?? process.cwd(),
     logger
   );
+  // Before anything below writes: the block manifest and the import map are settled before the types
+  // are generated, and a run that cannot write the types writes nothing.
+  const refusal = await oneTypeNameRefusal(
+    records,
+    resolve(options.cwd ?? process.cwd(), configResult.config.db.migrationsDir)
+  );
+  if (refusal !== undefined) {
+    if (reportedAsRefusal(logger, refusal, dryRun)) return;
+    exitWithError(logger, refusal);
+  }
   const collectionCount = records.collections.length;
   const singleCount = records.singles.length;
   const componentCount = records.components.length;
@@ -526,12 +541,16 @@ export async function publishConfiguredWorkflows(
 
 /**
  * A declaration the real run refuses, as a dry run names it: the
- * field-declaration check's issues, or a workflow that cannot attach.
+ * field-declaration check's issues, a workflow that cannot attach, or names that
+ * give one generated type (`oneTypeNameRefusal`).
  * Undefined for anything else, which ends a dry run as it ends a real one.
  */
 function declarationRefusalOf(error: unknown): string | undefined {
   const declared = configDeclarationError(error);
   if (declared) return `${declared.what} ${declared.why}`;
+  if (error instanceof CliError && error.code === "CONFIG_INVALID") {
+    return `${error.what} ${error.why}`;
+  }
   if (!NextlyError.is(error) || error.code !== "VALIDATION_ERROR") {
     return undefined;
   }

@@ -2057,7 +2057,39 @@ ${properties}
   }
 
   /**
-   * Fails when two entities would generate the same interface name.
+   * Fails when two entities would generate the same interface name
+   * (`typeNameClash`), before a file is made of them.
+   */
+  private assertNoInterfaceNameCollisions(
+    collections: DynamicCollectionRecord[],
+    singles: DynamicSingleRecord[],
+    components: DynamicFieldGroupRecord[]
+  ): void {
+    const clash = this.typeNameClash(collections, singles, components);
+    if (clash === undefined) return;
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "fieldGroups",
+          code: "GENERATED_TYPE_NAME_COLLISION",
+          message:
+            `${clash.first} and ${clash.second} both generate the ` +
+            `interface '${clash.typeName}'. Rename one of them: the ` +
+            `generated types cannot distinguish the two.`,
+        },
+      ],
+      logContext: {
+        reason: "generated-type-name-collision",
+        interfaceName: clash.typeName,
+        claimedBy: clash.first,
+        conflictsWith: clash.second,
+      },
+    });
+  }
+
+  /**
+   * The first two entities that would generate one type name, each as a
+   * sentence names it, or undefined where every name is its own.
    *
    * Distinct slugs can still collide: a field group `seo` and a collection
    * `seo-field-group` both produce `SeoFieldGroup`, because the suffix this
@@ -2067,35 +2099,18 @@ ${properties}
    * acquire the other's required fields and the generated API would type calls
    * against a shape no row ever has.
    */
-  private assertNoInterfaceNameCollisions(
+  typeNameClash(
     collections: DynamicCollectionRecord[],
     singles: DynamicSingleRecord[],
     components: DynamicFieldGroupRecord[]
-  ): void {
+  ): { first: string; second: string; typeName: string } | undefined {
     const owners = new Map<string, string>();
-    const claim = (interfaceName: string, kind: string, slug: string): void => {
-      const existing = owners.get(interfaceName);
-      if (existing !== undefined) {
-        throw NextlyError.validation({
-          errors: [
-            {
-              path: "fieldGroups",
-              code: "GENERATED_TYPE_NAME_COLLISION",
-              message:
-                `${existing} and ${kind} '${slug}' both generate the ` +
-                `interface '${interfaceName}'. Rename one of them: the ` +
-                `generated types cannot distinguish the two.`,
-            },
-          ],
-          logContext: {
-            reason: "generated-type-name-collision",
-            interfaceName,
-            claimedBy: existing,
-            conflictsWith: `${kind} '${slug}'`,
-          },
-        });
-      }
-      owners.set(interfaceName, `${kind} '${slug}'`);
+    let clash: { first: string; second: string; typeName: string } | undefined;
+    const claim = (typeName: string, kind: string, slug: string): void => {
+      const second = `${kind} '${slug}'`;
+      const first = owners.get(typeName);
+      if (first === undefined) owners.set(typeName, second);
+      else clash ??= { first, second, typeName };
     };
 
     for (const collection of collections) {
@@ -2124,6 +2139,7 @@ ${properties}
         claim(name, `the workflow of ${kind}`, slug);
       }
     }
+    return clash;
   }
 
   /**

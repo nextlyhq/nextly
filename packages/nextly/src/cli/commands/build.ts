@@ -40,6 +40,7 @@ import { describeError } from "../../errors/index";
 import type { FieldGroupConfig } from "../../field-groups/config/types";
 import { assertValidFieldGroupConfig } from "../../field-groups/config/validate-field-group";
 import { getCoreVersion } from "../../plugins/core-version";
+import { generatedZodDir } from "../../shared/lib/generated-output-paths";
 import type { SingleConfig } from "../../singles/config/types";
 import { assertValidSingleConfig } from "../../singles/config/validate-single";
 import { warnOfCodingToolsDrift } from "../agents-setup/drift";
@@ -70,14 +71,13 @@ import {
   readableMigrationFiles,
   type DeclaredNames,
 } from "../utils/migration-discovery";
+import { oneTypeNameRefusal } from "../utils/refuse-one-type-name";
 import {
   generateTypesFile,
   generatedOutputOrder,
   writeGeneratedOutput,
   type GeneratedFile,
 } from "../utils/write-generated-types";
-
-import { generatedZodDir } from "../../shared/lib/generated-output-paths";
 
 import {
   earlierZodSchemasNotice,
@@ -410,6 +410,26 @@ export async function runBuild(
       for (const warning of validationResult.warnings) {
         logger.item(warning, 1);
       }
+    }
+  }
+
+  // As `generate:types` refuses them, where this build writes the types or the Zod schemas.
+  if (
+    result.success &&
+    !("unreadable" in records) &&
+    (options.types !== false ||
+      writesZodSchemas(options.zod, configResult.config))
+  ) {
+    const refusal = await oneTypeNameRefusal(
+      records,
+      resolve(
+        options.cwd ?? process.cwd(),
+        configResult.config.db.migrationsDir
+      )
+    );
+    if (refusal !== undefined) {
+      result.success = false;
+      failures.push(refusal);
     }
   }
 
