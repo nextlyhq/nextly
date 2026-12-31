@@ -16,13 +16,15 @@ import { describe, expect, it } from "vitest";
 
 import type { Definition } from "../plugin-definition/state";
 
-import { settingWarnings } from "./judge";
+import { siteBreakpoints } from "../site-style";
+
+import { isError, ofTheDocument, settingWarnings } from "./judge";
 
 const blocks = createBlockRegistry();
 blocks.register(coreBlocks as unknown as AnyBlockDefinition[], {
   source: "core",
 });
-const def = { blocks } as unknown as Definition;
+const def = { blocks, opts: {} } as unknown as Definition;
 
 const page = (type: string, props: Record<string, unknown>): BlockDocument => ({
   formatVersion: 1,
@@ -83,5 +85,32 @@ describe("what is said of a block's settings", () => {
       }
     }
     expect(looked).toBeGreaterThan(20);
+  });
+});
+
+describe("what is said of a page beside what it has already", () => {
+  it("finds a block of no type after any number of old ones", () => {
+    const old = Array.from({ length: 1_200 }, (_, at) => ({
+      id: `old-${at}`,
+      type: "acme/uninstalled",
+      version: 1,
+      props: {},
+    }));
+    const stored: BlockDocument = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: old,
+    };
+    const using = { def, breakpoints: siteBreakpoints() };
+    const errors = (nodes: BlockDocument["nodes"]) =>
+      ofTheDocument({ ...stored, nodes }, stored, using)
+        .filter(isError)
+        .map(({ block, code }) => [block, code]);
+    const made = { ...old[0], id: "new", type: "acme/made-up", version: 1 };
+    expect(errors([...old, { ...made, props: {} }])).toEqual([
+      ["new", "unknown-node-type"],
+    ]);
+    // The control: the old ones alone are none.
+    expect(errors(old)).toEqual([]);
   });
 });

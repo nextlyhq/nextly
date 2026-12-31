@@ -101,11 +101,8 @@ const THE_PAGE: Place = { block: null, path: "page" };
 /** The engine's code for a block type the site has none of. */
 const NO_SUCH_TYPE = "unknown-node-type";
 
-/** The most problems of one page looked at: each is kept once, and an answer tells fewer. */
-const MOST_LOOKED_AT = 1_000;
-
 /** What a page is judged with: the site's blocks and bounds, and its screen sizes as they are now. */
-interface JudgedWith {
+export interface JudgedWith {
   readonly def: Definition;
   readonly breakpoints: BreakpointSet;
 }
@@ -124,14 +121,17 @@ function issuesOf(
     definitions: blocks.blockSource(),
     limits: limitsOf(def),
     ...(stored === undefined ? {} : { stored: [stored] }),
-  }).issues.slice(0, MOST_LOOKED_AT);
+  }).issues;
 }
 
 const keyOf = ({ code, message }: ValidationIssue, { path }: Place): string =>
   `${code}\n${path}\n${message}`;
 
-/** What the engine says of `document`, less what it says of the page as it is stored. */
-function ofTheDocument(
+/**
+ * What the engine says of `document`, less what it says of the page as it is stored: all of it, since
+ * an error can stand after any number of old warnings. Who tells it caps what is told.
+ */
+export function ofTheDocument(
   document: BlockDocument,
   stored: BlockDocument | undefined,
   using: JudgedWith
