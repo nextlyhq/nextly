@@ -12,6 +12,7 @@ import {
   BUDGETS,
   budgetBreaches,
   describeBreaches,
+  KEPT_TO_ROUTES,
   pinRefusal,
   pinsFrom,
   routeKey,
@@ -483,6 +484,34 @@ describe("routeModuleBreaches", () => {
       "index.mjs": ["src/index.ts", MODEL],
     });
     expect(routeModuleBreaches(report, record, keptTo)).toEqual([]);
+  });
+
+  it("fails an entry's page that loads the code editor, as the build's own list has it", () => {
+    const editor = "@uiw/react-codemirror/";
+    const module = `${editor}esm/index.js`;
+    const page = "page.dashboard.entries._slug_._id_.index-AbCdEfGh.mjs";
+    const field = "CodeMirrorEditor-AbCdEfGh.mjs";
+    const report = {
+      routes: [
+        { root: page, beyondFirstScreen: [page, "viewer-AbCdEfGh.mjs"] },
+        { root: field, beyondFirstScreen: [field, "viewer-AbCdEfGh.mjs"] },
+      ],
+    };
+    const record = {
+      chunks: {
+        "index.mjs": ["src/index.ts"],
+        [page]: ["src/pages/dashboard/entries/[slug]/[id]/index.tsx"],
+        [field]: ["src/components/CodeMirrorEditor.tsx"],
+        "viewer-AbCdEfGh.mjs": [module],
+      },
+      imports: {},
+    };
+    const breaches = routeModuleBreaches(report, record, {
+      [editor]: KEPT_TO_ROUTES[editor],
+    });
+    expect(breaches.map(breach => breach.name)).toEqual([
+      "route page.dashboard.entries._slug_._id_.index",
+    ]);
   });
 
   it("fails a start no module of the build is under, rather than pass every route unlooked", () => {

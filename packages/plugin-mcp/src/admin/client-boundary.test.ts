@@ -1,5 +1,5 @@
 /**
- * The consent page's entry (`@nextlyhq/plugin-mcp/admin`) brings nothing into
+ * The admin pages' entry (`@nextlyhq/plugin-mcp/admin`) brings nothing into
  * the admin's bundle but React and the plugin SDK's admin parts: never a
  * server module of the package's, its protocol library, zod or a Node module.
  * Read from the source, from the entry on; an import of types alone is erased
@@ -45,12 +45,14 @@ function reached(): { modules: string[]; packages: string[] } {
   };
 }
 
-describe("the consent page's entry", () => {
+describe("the admin pages' entry", () => {
   it("brings in only React, the SDK's admin parts and its own modules", () => {
     const { modules, packages } = reached();
     expect(packages).toEqual(["@nextlyhq/plugin-sdk/admin", "react"]);
     // The walk went all the way, and never out of this folder.
     expect(modules).toContain(path.join("consent", "own-headers.ts"));
+    expect(modules).toContain(path.join("connect", "app-steps.ts"));
+    expect(modules).toContain(path.join("by-hand", "refusals.ts"));
     expect(modules.filter(file => file.startsWith(".."))).toEqual([]);
   });
 

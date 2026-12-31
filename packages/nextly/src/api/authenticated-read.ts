@@ -15,6 +15,7 @@
  * @module api/authenticated-read
  */
 
+import { madeByAuthentication } from "../auth/authenticated-caller";
 import { apiKeyScopeFrom } from "../auth/authenticated-scope";
 import type { AuthContext } from "../auth/middleware";
 import { isErrorResponse, requireAuthentication } from "../auth/middleware";
@@ -104,7 +105,7 @@ export async function readCaller(auth: AuthContext): Promise<ReadCaller> {
     email: auth.userEmail,
     roles,
   });
-  return {
+  return madeByAuthentication({
     user,
     // `satisfies` makes the field name a COMPILE-TIME boundary, and the
     // return annotation alone does NOT: TypeScript exempts properties
@@ -121,7 +122,7 @@ export async function readCaller(auth: AuthContext): Promise<ReadCaller> {
           authenticatedScope: apiKeyScopeFrom(auth),
         } satisfies Required<Pick<ReadCaller, "authenticatedScope">>)
       : {}),
-  };
+  });
 }
 
 /**

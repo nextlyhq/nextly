@@ -176,7 +176,7 @@ describe("a Website run", () => {
         "CODING TOOLS · 4/4",
         "◆ Set up coding tools?",
         "› [x] Claude Code",
-        "  [x] Cursor",
+        "  [x] Grok Build  formerly Cursor",
         "  [x] Codex",
         "enter Continue · esc Back · tab Skip to review",
       ].join("\n")

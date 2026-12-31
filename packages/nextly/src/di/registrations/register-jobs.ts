@@ -23,10 +23,17 @@ import { nextly } from "../../direct-api/nextly";
 import { APPROVAL_WAITING_NOTICE } from "../../domains/agent-access/approvals/approval-notice";
 import { approvalRunKind } from "../../domains/agent-access/approvals/approval-run-kind";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
+import { ApiKeyService } from "../../domains/auth/services/api-key-service";
+import type { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
 import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
 import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
 import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
 import { DataRuns } from "../../domains/data/runs/data-runs";
+import {
+  liveRunAsReads,
+  runAsResolver,
+  type RunAsSite,
+} from "../../domains/data/runs/run-as";
 import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   createDocumentLockSweepJob,
@@ -49,6 +56,7 @@ import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
 import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
+import { MetaService } from "../../domains/meta";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { createNoticeSummaryEmailJob } from "../../domains/notices/notice-summary-email";
 import type { NoticesService } from "../../domains/notices/notices-service";
@@ -78,6 +86,7 @@ import { createWebhookDrainJob } from "../../domains/webhooks/webhook-drain-job"
 import { createWorkflowNoticeEmailJob } from "../../domains/workflows/workflow-notices";
 import { env } from "../../lib/env";
 import { collectJobs } from "../../plugins/jobs/collect-jobs";
+import { registerPluginRunKinds } from "../../plugins/runs/collect-run-kinds";
 import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { Logger } from "../../services/shared";
@@ -237,24 +246,47 @@ export function registerJobServices(ctx: RegistrationContext): void {
   // reads or steers a run uses this record, so a kind registered once runs
   // everywhere and a cancel from any door releases the run's held side
   // effects the same way.
-  container.registerSingleton<RunKindRegistry>("dataRunKinds", () => {
-    const kinds = coreRunKinds();
-    // A long approved plan's run, one item a step. Its steps reach the
-    // command door's operations and callers, loaded when a step runs.
-    kinds.register(
-      approvalRunKind(async () =>
-        (await import("../../api/approvals/live")).liveApprovedRunDeps()
-      )
-    );
-    return kinds;
-  });
+  //
+  // Built EAGERLY, here, like the job list above: a plugin's kind outside its
+  // namespace, or under a taken name, is a configuration error, and it stops
+  // the start that introduced it rather than every pass that meets the run.
+  // Core's kinds are registered first, so no plugin can take one's name.
+  const dataRunKinds = coreRunKinds();
+  // A long approved plan's run, one item a step. Its steps reach the
+  // command door's operations and callers, loaded when a step runs.
+  dataRunKinds.register(
+    approvalRunKind(async () =>
+      (await import("../../api/approvals/live")).liveApprovedRunDeps()
+    )
+  );
+  registerPluginRunKinds(dataRunKinds, ctx.config.plugins ?? []);
+  container.registerSingleton<RunKindRegistry>(
+    "dataRunKinds",
+    () => dataRunKinds
+  );
+  // A run's starter, and the key they started it on, are judged by this
+  // registration: its key service and its AI access setting, on the database
+  // the run is kept in, and the rules its collections declare. Bound here
+  // rather than read from the container when the run record is built, which a
+  // plugin's context left from this registration may first ask for once the
+  // container holds another's services.
+  const runAsSite: RunAsSite = {
+    keys: {
+      keyStandingById: (keyId, own) =>
+        new ApiKeyService(adapter, logger).keyStandingById(keyId, own),
+    },
+    meta: new MetaService(adapter, logger),
+    rules: container.get<RBACAccessControlService>("rbacAccessControlService"),
+  };
+  const runAs = () => runAsResolver(liveRunAsReads(adapter, runAsSite));
   container.registerSingleton<DataRuns>(
     "dataRuns",
     () =>
       new DataRuns({
         adapter,
-        kinds: container.get<RunKindRegistry>("dataRunKinds"),
+        kinds: dataRunKinds,
         heldEffects: heldRunEffects,
+        runAs: runAs(),
       })
   );
 
@@ -462,8 +494,9 @@ export function registerJobServices(ctx: RegistrationContext): void {
     registry.register(
       createDataRunJob({
         db: () => adapter,
-        kinds: container.get<RunKindRegistry>("dataRunKinds"),
+        kinds: dataRunKinds,
         heldEffects: heldRunEffects,
+        runAs: runAs(),
       })
     );
     // What a data run's writes held back, done once its run ends: every

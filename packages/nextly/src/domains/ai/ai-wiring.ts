@@ -31,6 +31,8 @@ import {
   type AIProvider,
   type AIRunTarget,
 } from "./ai-contract";
+import { admitRunDraft } from "./ai-run-drafts";
+import { admitRunSuggestion } from "./ai-run-suggestions";
 import { createAIService, type AIService } from "./ai-service";
 import { aiQuietPluginsOfBoot, aiTurnedOff } from "./ai-switch";
 import { recordedAITasks } from "./ai-task-list";
@@ -158,6 +160,8 @@ export function aiService(): AIService {
       content: wrapCollectionsForPlugin(getService("collectionService")),
       singles: () => getService("singleEntryService"),
     }),
+    admitDraft: admitRunDraft,
+    admitSuggestion: admitRunSuggestion,
   });
   return service;
 }

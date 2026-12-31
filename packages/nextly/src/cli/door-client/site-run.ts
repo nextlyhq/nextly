@@ -52,6 +52,7 @@ import {
 } from "../errors/areas/sites";
 import { CliError } from "../errors/cli-error";
 import { CLI_ERROR_CODES, type CliErrorCode } from "../errors/registry";
+import { sharedNameIn } from "../errors/shared-name";
 import {
   openSignInStore,
   type SignInStore,
@@ -331,6 +332,14 @@ function errorCodeOf(answer: SiteAnswer): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/** The data of the error a site's answer carries, as it came. */
+function errorDataOf(answer: SiteAnswer): unknown {
+  const error = answer.body.error;
+  return typeof error === "object" && error !== null
+    ? (error as { data?: unknown }).data
+    : undefined;
+}
+
 /**
  * The refusal of an answer from the site's door that is not a run's: a
  * sign-in the site no longer takes, an error naming one of the command
@@ -359,6 +368,7 @@ export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   return siteCallFailed(saved.url, answer.status, {
     code: code === null ? null : terminalText(code).slice(0, 64),
     message,
+    data: sharedNameIn(errorDataOf(answer), terminalText),
   });
 }
 
@@ -634,6 +644,9 @@ export function siteRefusalExitCode(error: unknown): 1 | 2 {
     "SITE_OPERATION_NOT_OFFERED",
     "PROTOCOL_VERSION_UNSUPPORTED",
     "AI_ACCESS_LEVEL_EXCEEDED",
+    // Refused before anything was changed: the message says how long to wait.
+    "AGENT_CHANGE_LIMIT_REACHED",
+    "AGENT_CHANGES_NOT_COUNTED",
     "ACTING_PERSON_NOT_PERMITTED",
     "APPROVALS_NOT_AVAILABLE",
     // The approval policy's own refusals, each before anything changed, read from its one list.

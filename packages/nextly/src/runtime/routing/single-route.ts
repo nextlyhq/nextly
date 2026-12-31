@@ -678,11 +678,14 @@ function buildSingleRoute<TNode>(
       // cache and the other is served its populated restricted rows, having
       // never run its own bound at all. A cache key has to name every input the
       // cached value depends on, and this is now one of them.
+      //
+      // So is the depth, which decides whether a link is an id or its entry.
       keyParts: [
         "nextly-single",
         config.slug,
         context.locale ?? "",
         trustedKey,
+        String(config.depth ?? ""),
       ],
       revalidate: cacheSeconds,
     });

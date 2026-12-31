@@ -71,7 +71,8 @@ a key or an agent its reader has no right to see.
 ## Which format to choose
 
 JSON is the format you can check. Its last line says the file is whole (`complete`) and whether
-any records were left out because a check couldn't be answered (`incomplete`); a file without
+any records were left out, or name no document, because a check couldn't be answered
+(`incomplete`); a file without
 `complete` was cut short. A CSV can't say either: a CSV cut short by the host can look like a whole
 one, and nothing in it says records were left out. Use JSON for a file you need to verify.
 
@@ -84,7 +85,7 @@ and each record ends with CRLF. The columns are what a record's details show:
 | --- | --- |
 | When | The time, ISO 8601 with the site's offset |
 | Type, What, Action | The record's Type, its kind, and what happened ("Saved", "Published", "Failed sign-in") |
-| Who | Who acted, in words ("Cursor, for Sara Malik, approved on phone") |
+| Who | Who acted, in words ("Grok Build, for Sara Malik, approved on phone") |
 | Actor kind, Source | The kind of actor and its Source |
 | Agent, For, Door, Key, Session, Approval | For an agent's record: the agent, the person it acted for, how it arrived, the API key it used, its session and the approval behind it. For an automation, For is the person it runs as |
 | Deployment | The deployment's host and short commit |
@@ -119,7 +120,7 @@ The JSON file is one object, a record to a line:
 | `filters` | The filters, as the read parsed them |
 | `owner` | Whether records may carry `ipAddress` and `userAgent` |
 | `rows` | Each record exactly as `GET /api/activity-log` answers it, times included |
-| `incomplete` | `true` when some records were left out because a check couldn't be answered |
+| `incomplete` | `true` when some records were left out, or an agent's call is without the document it names, because a check couldn't be answered |
 | `complete` | Written only after the last record. A file without it was cut short |
 
 A version stays `nextly-activity/1` while fields are only added. Removing or renaming a field,

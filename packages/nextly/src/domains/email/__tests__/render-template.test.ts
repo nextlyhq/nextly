@@ -57,6 +57,24 @@ describe("the composition recipients receive", () => {
     expect(out.subject).not.toContain("&amp;");
   });
 
+  it.each([true, false])(
+    "writes the subject on one line, whatever the data holds (older engine: %s)",
+    legacy => {
+      const out = render(
+        {
+          ...base,
+          subject: "New: {{message}}",
+          plainTextContent: "{{message}}",
+          legacy,
+        },
+        null,
+        { message: "12 High St\n\nLeeds" }
+      );
+      expect(out.subject).toBe("New: 12 High St Leeds");
+      expect(out.text).toBe("12 High St\n\nLeeds");
+    }
+  );
+
   it("DOES html-escape values interpolated into the body", () => {
     const out = render({ ...base, htmlContent: "<p>{{bio}}</p>" }, null, {
       bio: "<script>alert(1)</script>",

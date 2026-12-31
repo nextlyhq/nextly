@@ -245,14 +245,17 @@ async function openDrawer(page: Page): Promise<Locator> {
 
 /**
  * To the dashboard the way a reader goes: the menu's Dashboard link, a real
- * click. On a phone the menu is in the drawer, which closes once it is
- * followed.
+ * click. On a phone the menu is in the drawer, which opens on the page's own
+ * section, so the reader goes back to the menu first; it closes once the link
+ * is followed.
  */
 async function openTheDashboardFromTheMenu(
   page: Page,
   wide: boolean
 ): Promise<void> {
   const menu = wide ? page.getByRole("navigation") : await openDrawer(page);
+  if (!wide)
+    await menu.getByRole("button", { name: "Back to the menu" }).click();
   await menu.getByRole("link", { name: "Dashboard", exact: true }).click();
   if (!wide) await expect(menu).toBeHidden();
 }

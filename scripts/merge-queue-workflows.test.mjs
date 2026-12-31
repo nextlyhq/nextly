@@ -447,6 +447,107 @@ describe("a draft pull request, and the advisory checks", () => {
     });
   }
 
+  describe("the advisory jobs behind the main job", () => {
+    /** Every job that waits for `ci` and is skipped when `ci` is: read from the workflow, so a new one is held too. */
+    const behind = Object.entries(ci.jobs)
+      .filter(([id, job]) => [job.needs].flat().includes("ci") && !["gate", "main-red", "e2e-cache-components-off"].includes(id))
+      .map(([id]) => id);
+    /** Whether the job runs, with the `success()` GitHub adds where a condition calls no status function. */
+    const runs = (id, known) => {
+      const condition = String(ci.jobs[id].if ?? "true");
+      if (/\b(?:success|failure|cancelled|always)\(\)/.test(condition)) return decide(condition, known);
+      return String(!known["cancelled()"] && known["needs.ci.result"] === "success" && (condition === "true" || decide(condition, known) === "true"));
+    };
+
+    it("are the five this rule was written for", () => {
+      expect(behind.sort()).toEqual(["cache-components", "dev-reload", "dev-script-smoke", "e2e-production", "scaffold-smoke"]);
+    });
+
+    it("run in a run started by hand whether the main job passed or not", () => {
+      for (const id of behind) {
+        for (const result of ["success", "failure", "cancelled"]) {
+          expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "needs.ci.result": result })), `${id}, ${result}`).toBe("true");
+        }
+      }
+    });
+
+    it("wait for the main job to pass on every other event", () => {
+      const events = [
+        ["push", other("push", "refs/heads/dev")],
+        ["a pull request", pull({ draft: false })],
+        ["the merge queue", other("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-s1")],
+        ["the nightly", other("schedule", "refs/heads/dev")],
+      ];
+      for (const id of behind) {
+        for (const [event, known] of events) {
+          for (const result of ["failure", "cancelled", "skipped"]) {
+            expect(runs(id, { ...known, "needs.ci.result": result }), `${id}, ${event}, ${result}`).toBe("false");
+          }
+        }
+        expect(runs(id, other("push", "refs/heads/dev")), id).toBe("true");
+        expect(runs(id, pull({ draft: false })), id).toBe("true");
+      }
+    });
+
+    it("are skipped with the main job, by hand too, so an inert commit or an undecided scope runs none", () => {
+      for (const id of behind) {
+        expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "needs.ci.result": "skipped" })), id).toBe("false");
+      }
+    });
+
+    it("are skipped in a run that was cancelled", () => {
+      for (const id of behind) {
+        expect(runs(id, other("workflow_dispatch", "refs/heads/dev", { "cancelled()": true })), id).toBe("false");
+      }
+    });
+  });
+
+  describe("the integration steps that follow a shard's suite", () => {
+    const LANE = /\blane:test:integration:([a-z0-9]+)/;
+    /** Each leg's steps that run a lane: the suite first, then what follows it on the same database. */
+    const legs = Object.entries(integration.jobs)
+      .map(([id, job]) => [id, (job.steps ?? []).filter(step => LANE.test(step.run ?? ""))])
+      .filter(([, lanes]) => lanes.length > 0);
+    /** The names of a shard's lane steps that run, and how the shard ends, where the steps in `red` fail: GitHub's rule, one step at a time. */
+    const shard = (lanes, { number = 1, red = [], cancelled = false } = {}) => {
+      const ran = [];
+      let failed = false;
+      for (const step of lanes) {
+        const known = { "success()": !failed && !cancelled, "failure()": failed && !cancelled, "cancelled()": cancelled, "matrix.shard": number };
+        const condition = String(step.if ?? "true");
+        const waits = !/\b(?:success|failure|cancelled|always)\(\)/.test(condition);
+        if ((waits && !known["success()"]) || (condition !== "true" && decide(condition, known) !== "true")) continue;
+        ran.push(step.name);
+        if (red.includes(step.name) && step["continue-on-error"] !== true) failed = true;
+      }
+      return { ran, failed };
+    };
+
+    it("are one on each of the three databases, after the suite", () => {
+      expect(legs.map(([, lanes]) => lanes.map(step => LANE.exec(step.run)[1]))).toEqual([
+        ["postgres", "playground"],
+        ["mysql", "playground"],
+        ["sqlite", "playground"],
+      ]);
+    });
+
+    it("run after a red suite, and the shard is red whichever of the two is", () => {
+      for (const [id, lanes] of legs) {
+        const [suite, after] = lanes.map(step => step.name);
+        expect(shard(lanes), id).toEqual({ ran: [suite, after], failed: false });
+        expect(shard(lanes, { red: [suite] }), id).toEqual({ ran: [suite, after], failed: true });
+        expect(shard(lanes, { red: [after] }), id).toEqual({ ran: [suite, after], failed: true });
+      }
+    });
+
+    it("run on the first shard alone, and in no run that was cancelled", () => {
+      for (const [id, lanes] of legs) {
+        expect(shard(lanes, { number: 2, red: [lanes[0].name] }).ran, id).toEqual([lanes[0].name]);
+        expect(shard(lanes, { cancelled: true }).ran, id).toEqual([]);
+      }
+    });
+  });
+
   it("still reports every required check on a draft", () => {
     // The Integration legs report `skipped`; `CI gate` and the comment check run.
     for (const name of ["Integration (postgres)", "Integration (mysql)", "Integration (sqlite)"]) {
@@ -2391,6 +2492,8 @@ describe("the production browser tests before merge", () => {
     "github.event.pull_request.labels.*.name":
       event === "pull_request" ? labels : null,
     "steps.decide.outputs.inert": inert,
+    "needs.ci.result": "success",
+    "cancelled()": false,
   });
 
   it("runs on every push, on a dispatched run, and on a pull request once it is out of draft", () => {
