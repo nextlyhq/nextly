@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createScratchDatabase } from "../../__tests__/helpers/fresh-database";
 import { perLanguageStorageSuite } from "../../__tests__/storage-layout";
 import { ensureLocalizedCompanions } from "../../cli/commands/dev-build";
+import { installRegistryResolver } from "../../cli/utils/registry-resolver";
 import {
   defineCollection,
   defineConfig,
@@ -38,8 +39,6 @@ import {
   text,
 } from "../../config";
 import { createAdapter } from "../../database/factory";
-import { getDialectTables } from "../../database/index";
-import { SchemaRegistry } from "../../database/schema-registry";
 import { shutdownServices } from "../../di/register";
 import { getService } from "../../di/service-access";
 import { getNextly, shutdownNextly, startSettled } from "../../init";
@@ -199,10 +198,8 @@ describe.each(getConfiguredTestDialects())(
       vi.spyOn(performance, "now").mockReturnValue(now);
 
       const other = await adapterFor();
-      // With Nextly's own tables registered, as the command's connection has them.
-      const registry = new SchemaRegistry(dialect);
-      registry.registerStaticSchemas(getDialectTables(dialect));
-      other.setTableResolver(registry);
+      // As `nextly migrate` prepares its own connection.
+      installRegistryResolver(other);
       const say = () => undefined;
       await ensureLocalizedCompanions(
         configured(),
