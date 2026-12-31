@@ -196,6 +196,10 @@ export async function generateStaticParams() {
   return (slugs.length > 0 ? slugs : ["_"]).map(slug => ({ slug }));
 }
 
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
+
 export default async function PostPage({ params }: Props) {
   const { slug } = await params;
   const post = await getPost(slug);
@@ -216,9 +220,12 @@ Sanitise it if you ever render HTML from anywhere else.
 New projects run with Next.js
 [Cache Components](https://nextjs.org/docs/app/api-reference/config/next-config-js/cacheComponents)
 on. That is why every read above goes through `cachedFind`: a page whose reads
-are all cached is built whole. If you would rather resolve the page from its
-address with a ready-made route, see
-[Routing and SEO](/docs/guides/routing-and-seo#createcontentroute--the-optional-catch-all).
+are all cached is built whole. It is also why the page exports
+`instant = false`: it waits for its address before it draws anything, and
+[says so](/docs/guides/routing-and-seo#let-a-route-wait-for-its-address).
+
+If you would rather resolve the page from its address with a ready-made route,
+see [Routing and SEO](/docs/guides/routing-and-seo#createcontentroute--the-optional-catch-all).
 
 ## Metadata and the sitemap
 

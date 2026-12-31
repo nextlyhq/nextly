@@ -44,16 +44,24 @@ Model content in TypeScript or in the Schema Builder. Both feed the same Nextly 
 ```typescript title="src/app/blog/page.tsx"
 import nextlyConfig from "../../../nextly.config";
 import { getNextly } from "nextly";
+import { cachedFind, nextlyTags } from "nextly/runtime";
 
 export default async function BlogPage() {
-  const nextly = await getNextly({ config: nextlyConfig });
-  const { items: posts } = await nextly.find({
-    collection: "posts",
-    // A trusted read of published posts, for a page anyone may see.
-    overrideAccess: true,
-    status: "published",
-    limit: 10,
-  });
+  // Kept until a published post changes, then read again.
+  const posts = await cachedFind(
+    async () => {
+      const nextly = await getNextly({ config: nextlyConfig });
+      const { items } = await nextly.find({
+        collection: "posts",
+        // A trusted read of published posts, for a page anyone may see.
+        overrideAccess: true,
+        status: "published",
+        limit: 10,
+      });
+      return items;
+    },
+    { tags: nextlyTags("posts"), keyParts: ["posts", "list"] }
+  );
 
   return (
     <ul>
