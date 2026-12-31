@@ -1,0 +1,105 @@
+---
+title: AI suggestions
+description: A task's result kept beside one field of an entry until a person accepts or dismisses it, who is shown it, when it is outdated, what an accept saves, and how long each is kept.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The routes and their answers may change between alpha releases.
+
+A task that declares `resultGoesTo: "suggestion"` proposes its result for one field of one entry. The suggestion waits beside that field and writes nothing to the entry: what visitors see, the entry's draft and its history stay as they are until a person accepts it.
+
+```ts
+const { suggestion } = await nextly.ai.run({
+  user: { id: personId },
+  task: { owner: "@acme/summaries", name: "summary" },
+  input: {},
+  target: { collection: "posts", id: postId, field: "summary" },
+});
+// The suggestion's id.
+suggestion?.id;
+```
+
+The value proposed is the task's `toResult`, or its checked output where it has none. It takes the place of the whole field: for a list or a group, have the task read the field and answer all of it, each row it keeps with its `id`, since what the result leaves out is taken out of the entry when the value is saved. A field has one suggestion waiting at a time: a newer run's takes the place of the one before it.
+
+## Who is shown a suggestion
+
+A model is told what the task reads, so what it proposes may repeat any of it. A suggestion is shown only to somebody who:
+
+- may change the field it is for, as their own save of the entry is judged; and
+- is shown the whole of that field, and of every field the task read, by the rules of the day they ask.
+
+Where a field the task read holds another value by now, the suggestion may tell of the earlier one, which not everybody may have seen. It is then shown only to the person it was made for, signed in themselves, until the field holds that value again. The package keeps a keyed mark of each value for this, never the value.
+
+A run's `input` goes to the model too, and belongs to no field Nextly could ask about. So a suggestion from a run given any input, defaults of the task's own input shape among it, is shown only to the person it was made for, signed in themselves. To propose something to everybody who may change the field, declare what the task needs in `reads` and leave `input` empty.
+
+Anybody else is told nothing: a list leaves the suggestion out without counting it, and its id is answered as one that isn't there.
+
+A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion. A run is refused too for a field that holds a field group whose own fields have edit rules, and for a field that is the same in every language of a published entry whose collection keeps no drafts, since a change to such a field can't be saved by itself there.
+
+A task's `toResult` can read other content as the person the run is for. Nextly can't tell what of it went into the result, so a suggestion whose task read anything there, the entry itself among it, is shown only to the person it was made for, signed in themselves. What the task declares in `reads` isn't such a read.
+
+## When the field changes
+
+A suggestion keeps a hash of the value its field had when the run began. While the field still holds that value, the suggestion is `waiting`; once it holds another, by an edit made while the model answered too, it is `outdated`, and `waiting` again if the field changes back. An edit to another field changes nothing.
+
+## Accept one
+
+A signed-in person accepts a suggestion they are shown. Its value is saved in the field by their own ordinary save: their permissions, the field's rules, the site's hooks and the entry's history apply. What they may not change inside the field stays as it is, and `keptBack` names it, never its value.
+
+```http
+POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
+{ "seenHash": "<currentHash>" }
+```
+
+`seenHash` is the `currentHash` the suggestion was answered with: it says which value the person had before them. Where the field holds another by now, the accept is refused with `409` and nothing is saved, so an edit nobody looked at is never written over.
+
+The save, the suggestion's end and its run's line stand or fall together: the package writes the last two in the save's own database transaction. An accept that is refused leaves the suggestion waiting.
+
+Only a signed-in person accepts. An API key, an agent's key or an agent's pass can't, whatever it may otherwise do for that person.
+
+### Draft, or live at once
+
+| The entry                                                                           | What an accept makes                                     | `goesLive` |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------- | ---------- |
+| It is a draft, or it is published and its collection [keeps drafts](/docs/versions) | Their draft. Nothing of it is live until a publish.      | `false`    |
+| It is published and its collection keeps no drafts, or has Draft/Published off      | Their own live save. Visitors see the new value at once. | `true`     |
+
+Each suggestion is answered with `goesLive`. Where it is `true`, tell the person before they accept, and say in the request that you did:
+
+```json
+{ "seenHash": "<currentHash>", "goesLive": true }
+```
+
+Without it, such an accept is refused with `409` and nothing is saved. A live accept is allowed to whoever may save a change to that live entry themselves, and is judged as that save is. The answer's `live` says which of the two it was.
+
+Where the accept is a draft, it stays one: a hook that would publish the entry has it refused.
+
+## The routes
+
+Under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project, for a signed-in person or an API key:
+
+| Route                                 | What it does                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| `GET /suggestions?collection=&entry=` | The suggestions waiting for one entry that you are shown, newest first. |
+| `GET /suggestions/:id`                | One of them.                                                            |
+| `POST /suggestions/:id/accept`        | Accepts it, as the signed-in person. `{ "seenHash", "goesLive" }`.      |
+| `DELETE /suggestions/:id`             | Dismisses it. It is taken away at once.                                 |
+
+Each suggestion is answered beside its field as it stands now, any waiting draft in place:
+
+| Key                      | What it holds                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `proposed`               | The value proposed.                                                                                                                  |
+| `current`, `currentHash` | The field's value now, and its hash.                                                                                                 |
+| `state`                  | `waiting` or `outdated`.                                                                                                             |
+| `goesLive`               | Whether a person's accept is [live at once](#draft-or-live-at-once).                                                                 |
+| `madeBy`                 | The task and its version, the provider and model, the person the run was for by id, the agent where one acted for them, and the run. |
+
+An API key is shown a suggestion as its own access allows, and dismisses only those made for its owner.
+
+## What is recorded
+
+The activity log has a line for each suggestion made, accepted, dismissed and replaced by a newer run's, under the person it was made for, who decided on it, or whose run replaced it. It names the task, the entry and the field, and what made the suggestion: `AI (summary, gpt-5-mini)`, or `Docs Agent, using the site's AI` where an agent acted. It never holds the value proposed, and is shown to whoever may [read the log's settings records](/docs/audit-log#who-reads-what) and that entry.
+
+The run's line in the [usage ledger](/docs/ai/usage) says `waiting` until somebody decides, then `kept` for an accepted suggestion and `discarded` for one that was dismissed, replaced or not decided on.
+
+A suggestion waits 30 days. A nightly job (`ai:suggestions-cleanup`) then takes it away, and sooner where its field is no longer the collection's or its entry was deleted for good. While the entry is in the trash, the suggestion waits with it. An accepted one is kept 13 months, with who accepted it and when, and without the value it proposed.

@@ -322,6 +322,13 @@ export interface CreateEntryWriteParams {
    * validator.
    */
   copiedFrom?: SourceReadCopy;
+  /**
+   * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+   * change included, is refused with nothing written (`refuseSaveGoingLive`).
+   *
+   * @internal
+   */
+  staysDraft?: boolean;
 }
 
 export interface CreateEntryWriteOptions {
@@ -476,6 +483,13 @@ export type UpdateEntryParams = {
    * write is refused rather than applied to the live row.
    */
   requireHeldDraft?: boolean;
+  /**
+   * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+   * change included, is refused with nothing written (`refuseSaveGoingLive`).
+   *
+   * @internal
+   */
+  staysDraft?: boolean;
   // The caller's authenticated scope. For a scoped API-key REST write the
   // publish/unpublish transition gate judges the key's OWN grants, since the
   // route only authorized `update` against the key's scope.

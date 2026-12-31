@@ -393,6 +393,41 @@ describe("with no script on the page", () => {
 /** Condition shapes, each with the answers a visitor gives in turn. */
 const SHAPES: [string, object[], ((on: Page) => void | Promise<void>)[]][] = [
   [
+    "a text of several lines, read with its line breaks",
+    [
+      { type: "textarea", name: "address", label: "Address" },
+      {
+        type: "text",
+        name: "gate",
+        label: "Gate code",
+        conditionalLogic: when([
+          {
+            field: "address",
+            comparison: "equals",
+            value: "12 High St\n\nLeeds",
+          },
+        ]),
+      },
+      {
+        type: "text",
+        name: "floor",
+        label: "Floor",
+        conditionalLogic: when([
+          {
+            field: "address",
+            comparison: "contains",
+            value: "High St Leeds",
+          },
+        ]),
+      },
+    ],
+    [
+      on => type(on.control("address"), "12  High St\n\nLeeds "),
+      on => type(on.control("address"), "12 High <b>St\n\nLeeds"),
+      on => type(on.control("address"), "12 High St Leeds"),
+    ],
+  ],
+  [
     "AND, with a number",
     [
       {
@@ -1160,12 +1195,13 @@ describe("a text answer on the page", () => {
     expect(served).toContain(`const stripHtmlTags = ${String(stripHtmlTags)};`);
     // Self-contained: run on its own, in a context with nothing of nextly's,
     // it keeps each text as nextly does.
-    const alone = runInNewContext(`(${String(stripHtmlTags)})`) as (
-      text: string
-    ) => string;
+    const alone = runInNewContext(
+      `(${String(stripHtmlTags)})`
+    ) as typeof stripHtmlTags;
     const cases = [
       "New  York",
       "  padded\tand\nbroken  ",
+      "12 High St\r\n\r\nLeeds\rUK",
       "Hello <b>world</b>",
       "price < 100",
       "<<b>img src=x onerror=alert(1)>",
@@ -1173,6 +1209,10 @@ describe("a text answer on the page", () => {
     ];
     for (const text of cases) {
       expect(alone(text), JSON.stringify(text)).toBe(stripHtmlTags(text));
+      const lines = { keepLineBreaks: true };
+      expect(alone(text, lines), JSON.stringify(text)).toBe(
+        stripHtmlTags(text, lines)
+      );
     }
   });
 });

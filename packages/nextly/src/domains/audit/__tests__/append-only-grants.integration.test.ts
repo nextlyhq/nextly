@@ -582,10 +582,41 @@ describe.each(SERVERS)(
           await rowsById(s.ownerDb, auditLog, auditLog.id, [recentAudit.id])
         ).toHaveLength(1);
 
+        // An agent's read has a shorter window of its own: one past it may be
+        // deleted, and a person's read of the same age may not.
+        const read = { action: "read", collection: "operation-runs" };
+        const agentRead = activityRow(45, { ...read, agentName: "Cursor" });
+        const recentAgentRead = activityRow(20, {
+          ...read,
+          agentName: "Cursor",
+        });
+        const personsRead = activityRow(45, read);
+        await s.ownerDb
+          .insert(activityLog)
+          .values([agentRead, recentAgentRead, personsRead]);
+        for (const kept of [recentAgentRead, personsRead]) {
+          const refusal = await failure(() =>
+            s.siteSql.run(
+              `DELETE FROM ${s.table("activity_log")} WHERE id = '${kept.id}'`
+            )
+          );
+          expect(refusal).toEqual(
+            dialect === "postgresql" ? undefined : REFUSED.mysql.edit
+          );
+        }
+
         // The retention pass still deletes the old ones.
         await pruneAuditData(
           { adapter: s.site },
           resolveAuditRetentionConfig()
+        );
+        const reads = await rowsById(s.ownerDb, activityLog, activityLog.id, [
+          agentRead.id,
+          recentAgentRead.id,
+          personsRead.id,
+        ]);
+        expect(reads.map(row => String(row.id)).sort()).toEqual(
+          [recentAgentRead.id, personsRead.id].sort()
         );
         expect(
           await rowsById(s.ownerDb, activityLog, activityLog.id, [

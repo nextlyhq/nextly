@@ -27,7 +27,11 @@ import { ipv6PrefixHex } from "../../auth/session/refresh-binding";
 import { isReadOperation } from "../../middleware/rate-limit";
 import { isPlainObject } from "../../shared/lib/plain-copy";
 
-import type { PluginRoute, RouteMethod } from "./route-types";
+import type {
+  PluginRoute,
+  PluginRoutePassDoor,
+  RouteMethod,
+} from "./route-types";
 
 /** How a caller proved who they are, which decides whether CSRF applies. */
 export type CallerCredential = "cookie" | "bearer" | "none";
@@ -190,7 +194,8 @@ export function rateLimitKey(
   ip: string
 ): string | null {
   const declared = route.rateLimit;
-  if (declared === undefined) return null;
+  // A handler that counts its callers keeps its own keys, in `ctx.limits`.
+  if (declared === undefined || declared === "handler") return null;
   // The PATH, not the method: an auth bucket guards the sign-in step the path
   // names, whichever method reaches it — a form-post callback and its GET
   // twin are one step.
@@ -370,6 +375,32 @@ function limitKeyOptionProblem(route: PluginRoute): string | null {
   return `limitKey must be a function, not ${typeof limitKey}`;
 }
 
+/**
+ * Why a route can't take AI apps' passes as it declares, or null. The word that
+ * its handler acts through the agent alone is asked for and never assumed, so
+ * no route takes a pass by accident; and only a handler that judges each caller
+ * may, since a pass meets no permission of the route's own.
+ */
+function passDoorProblem(route: PluginRoute): string | null {
+  const door = route.acceptsPass as
+    | Partial<Record<keyof PluginRoutePassDoor, unknown>>
+    | null
+    | undefined;
+  if (door === undefined) return null;
+  if (route.checksAccess !== true) {
+    return "acceptsPass needs checksAccess: true, since the handler judges what an AI app may do";
+  }
+  if (door === null || door.actsOnlyThroughAgent !== true) {
+    return "acceptsPass needs actsOnlyThroughAgent: true, the word that the handler does what an AI app asks only inside ctx.agent.asPerson";
+  }
+  const missing = (["audience", "stands", "challenge"] as const).find(
+    name => typeof door[name] !== "function"
+  );
+  return missing === undefined
+    ? null
+    : `acceptsPass.${missing} must be a function`;
+}
+
 export function validateRouteOptions(route: PluginRoute): string | null {
   // As with `rateLimit` below, the union binds only TypeScript: a JavaScript
   // plugin's `"post"` would be registered under that literal, and requests,
@@ -408,11 +439,31 @@ export function validateRouteOptions(route: PluginRoute): string | null {
     route.rateLimit !== undefined &&
     route.rateLimit !== "auth" &&
     route.rateLimit !== "general" &&
+    route.rateLimit !== "handler" &&
     !isRouteAllowance(route.rateLimit)
   ) {
-    return `rateLimit must be "auth", "general" or { max, windowMs } with positive integers, not ${JSON.stringify(route.rateLimit)}`;
+    return `rateLimit must be "auth", "general", "handler" or { max, windowMs } with positive integers, not ${JSON.stringify(route.rateLimit)}`;
   }
-  return null;
+  return handlerLimitProblem(route) ?? passDoorProblem(route);
+}
+
+/**
+ * Why a route can't leave the counting to its handler, or null. `"handler"`
+ * takes a signed-in session out of the REST limit, so the handler must be told
+ * which session that is: a public route's handler isn't, and a route for a
+ * plugin's kind of person never reads one.
+ */
+function handlerLimitProblem(route: PluginRoute): string | null {
+  if (route.rateLimit !== "handler") return null;
+  const other =
+    route.public === true
+      ? "public: true"
+      : route.principal !== undefined
+        ? "principal"
+        : null;
+  return other === null
+    ? null
+    : `rateLimit: "handler" cannot be combined with ${other}: the handler counts the staff session or API key it is called with`;
 }
 
 /**
@@ -434,8 +485,11 @@ export function rateLimitProxyWarning(
   if (trustProxy) return null;
   const limited = routes
     .filter(
-      entry =>
-        entry.route.rateLimit !== undefined && entry.route.rateLimit !== "auth"
+      ({ route: { rateLimit } }) =>
+        rateLimit !== undefined &&
+        rateLimit !== "auth" &&
+        // Counted by its handler, by who is calling and not by address.
+        rateLimit !== "handler"
     )
     .map(entry => `${entry.route.method} ${entry.fullPath}`);
   if (limited.length === 0) return null;

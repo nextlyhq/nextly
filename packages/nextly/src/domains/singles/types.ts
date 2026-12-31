@@ -291,6 +291,13 @@ export interface UpdateSingleOptions {
    */
   requireHeldDraft?: boolean;
   /**
+   * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+   * change included, is refused with nothing written (`refuseSaveGoingLive`).
+   *
+   * @internal
+   */
+  staysDraft?: boolean;
+  /**
    * Locale for localized fields.
    * Reserved for future i18n support.
    */

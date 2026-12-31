@@ -27,7 +27,10 @@ import {
   type RecordedWriteOptions,
 } from "../../collections/services/collection-registry-service";
 import type { TeardownAdapter } from "../../collections/services/teardown-adapter-in-transaction";
-import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import {
+  cachedRegistryRow,
+  clearRegistryRowCache,
+} from "../../dynamic-collections/services/collection-row-cache";
 import { teardownEntityI18n } from "../../i18n/migration/teardown-entity-i18n";
 import type { BuilderSaveSetup } from "../../schema/builder-save/collection-save";
 import type { SettledSave } from "../../schema/builder-save/settle-left-save";
@@ -37,6 +40,7 @@ import {
   schemaHashesMatch,
 } from "../../schema/services/schema-hash";
 import { isConfigOwnedSource } from "../../webhooks/recording-provenance";
+import { columnsNamedApart } from "../columns-named-apart";
 import {
   lookingUpRegistry,
   notedRegistryName,
@@ -461,6 +465,31 @@ export class FieldGroupRegistryService extends BaseRegistryService<
     return this.lookingUp(undefined, () =>
       this.getAllRecordsWithColumns(["fields"], { forWrite: true })
     );
+  }
+
+  /**
+   * The columns of every stored field group's table whose names are not their fields' declared
+   * ones: what a save asks before it reads a definition to find a value sent under one.
+   * Kept as the registry's rows are, and read again once any registry write is made; undefined
+   * while a transaction is open, where nothing kept may be served.
+   */
+  async getColumnsNamedApart(): Promise<readonly string[] | undefined> {
+    if (this.adapter.transactionOpenInFlow()) return undefined;
+    const { columns } = await cachedRegistryRow(
+      this.adapter,
+      "field-group-columns-named-apart",
+      "",
+      async () => ({
+        columns: [
+          ...new Set(
+            (await this.getAllFieldLists()).flatMap(({ fields }) =>
+              columnsNamedApart(fields ?? [])
+            )
+          ),
+        ],
+      })
+    );
+    return columns;
   }
 
   /**

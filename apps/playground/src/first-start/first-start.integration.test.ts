@@ -91,12 +91,17 @@ const TSX = binOf("tsx");
 
 type Dialect = "sqlite" | "postgresql" | "mysql";
 
-/** SQLite always; each server whose URL the integration leg sets. */
+/**
+ * Each server whose URL the integration leg sets, and SQLite where it sets
+ * none, as the SQLite leg does: a row makes one or two whole starts, so a
+ * server's leg that ran SQLite's as well would take twice as long to show what
+ * the SQLite leg shows in the same round.
+ */
 function dialects(): Dialect[] {
-  const servers: Dialect[] = ["sqlite"];
+  const servers: Dialect[] = [];
   if (process.env.TEST_POSTGRES_URL) servers.push("postgresql");
   if (process.env.TEST_MYSQL_URL) servers.push("mysql");
-  return servers;
+  return servers.length > 0 ? servers : ["sqlite"];
 }
 
 /** A console line of a start, by the level it was written at. */

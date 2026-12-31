@@ -28,11 +28,12 @@ const UNCHECKED = OPERATIONS.filter(
 describe("the operations an agent can be served", () => {
   it("holds each one marked for agents to a check of what the person may do", () => {
     const marked = OPERATIONS.filter(op => op.chatExposed === true);
-    // The control: the reads of content and of review state are marked.
+    // The control: the reads of content, media and review state are marked.
     expect(marked.map(op => op.id)).toEqual(
       expect.arrayContaining([
         "content.get",
         "content.list",
+        "media.list",
         "workflows.get",
         "workflows.status",
         "workflows.waiting",

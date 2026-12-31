@@ -1,7 +1,10 @@
 "use client";
 
 /**
- * Settings › AI › Access, "What agents may do": the site's AI access level.
+ * Settings › AI › Access, "What agents may do": the site's AI access level,
+ * and under it, for whoever manages AI access, who may connect AI apps, on a
+ * site they can connect to. Where they can't any more, that setting is hidden
+ * and the choice stored stays, in force again once they can.
  *
  * Someone who manages AI access chooses among the four levels, each saved at
  * once, Full after a question. Anyone else who may use the admin sees the
@@ -29,6 +32,7 @@ import { AI_ACCESS_LEVEL_LINES } from "./ai-access-words";
 import * as AI_ACCESS_WORDS from "./ai-access-words";
 import { AIAccessLevels } from "./AIAccessLevels";
 import { FullAccessDialog } from "./FullAccessDialog";
+import { WhoMayConnect } from "./WhoMayConnect";
 
 /** The permission that changes the level, as the server asks it. */
 const MANAGE_AI_ACCESS = "manage-ai-access";
@@ -66,7 +70,7 @@ export function AIAccessSection(): JSX.Element {
   }
   if (access.data.turnedOff) return <AITurnedOff />;
 
-  const { level } = access.data;
+  const { level, aiAppsCanConnect } = access.data;
   const manages = hasPermission(MANAGE_AI_ACCESS);
   return (
     <div className="flex flex-col gap-8">
@@ -93,6 +97,7 @@ export function AIAccessSection(): JSX.Element {
             <LevelShown level={level} />
           )}
         </FieldRow>
+        {manages && aiAppsCanConnect === true ? <WhoMayConnect /> : null}
       </FormSection>
       <ConnectedSection accessOff={level === "off"} />
     </div>

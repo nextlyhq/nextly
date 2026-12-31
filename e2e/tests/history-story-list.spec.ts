@@ -130,6 +130,7 @@ test.describe("the history list tells what happened", () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const { id } = await write(page, "post", AUTHORS, {
+      title: "Ana Torres",
       bio: "English biography",
       jobTitle: "Editor",
       status: "published",

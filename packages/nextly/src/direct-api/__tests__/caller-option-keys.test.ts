@@ -18,9 +18,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../di/container";
 import type { NextlyContext } from "../namespaces/context";
+import { CALLER_OPTION_KEYS } from "../caller-option-keys";
 import {
   accessOptions,
-  CALLER_OPTION_KEYS,
   ownCallerOption,
   suppliedByCall,
 } from "../namespaces/helpers";
