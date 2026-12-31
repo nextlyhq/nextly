@@ -19,6 +19,7 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { parsedValue } from "../../../shared/lib/json-column-value";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 
 // As every installation stores translations: per language (`storage-layout`).
@@ -339,7 +340,9 @@ describeEachDialect(
       ).executeQuery<{ flag: unknown }>(
         `SELECT ${q("flag")} AS flag FROM ${q(loaded!.tableName)}_locales`
       );
-      expect(rows.map(row => row.flag)).toEqual(["true"]);
+      // JSON `true`, read back as each database keeps a JSON column (text on SQLite, parsed on
+      // MySQL and PostgreSQL); the bind a raw value takes wrote `1`.
+      expect(rows.map(row => parsedValue(row.flag))).toEqual([true]);
     });
 
     // A Single's write of only a field group's translated child inside the group with no name is
