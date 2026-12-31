@@ -379,6 +379,7 @@ import {
   inFieldShape,
   mayChangeShared,
   namedFieldShapes,
+  refuseSaveGoingLive,
   resolveDraftHold,
   sharedEditCannotWaitRefusal,
   sharedEditTakingLanguageDownRefusal,
@@ -498,6 +499,7 @@ import {
   versionCheckFor,
   versionOfRevision,
 } from "../../versions/stale-version";
+import { shownByDueRelease } from "../../versions/stays-draft";
 import {
   resolveComponentFieldMap,
   tagComponentTypes,
@@ -5282,6 +5284,13 @@ export class SingleMutationService extends BaseService {
         this.hookRegistry,
         hookCollection
       );
+      const shownByRelease =
+        options.staysDraft === true &&
+        (await shownByDueRelease(this.adapter, {
+          scopeKind: "single",
+          scopeSlug: slug,
+          entryId: existingDoc.id,
+        }));
       // Set by an attempt whose overwrite found its Single moved since the
       // values were judged (see the check after the row lock).
       let judgedVersionMoved = false;
@@ -6284,6 +6293,31 @@ export class SingleMutationService extends BaseService {
                 sourceVersionNo: options.sourceVersionNo,
               },
             });
+          }
+
+          if (options.staysDraft === true) {
+            refuseSaveGoingLive(
+              {
+                hold: holdEdit,
+                hasLifecycle:
+                  (singleMeta as { status?: boolean }).status === true,
+                before: {
+                  mainStatus: preRowMainStatus,
+                  ownStatus: ownLanguageStatus ?? null,
+                  // As an entry's: the main row answers for the whole document.
+                  locale:
+                    sweepAllLocales || shownByRelease
+                      ? null
+                      : (singleLanguageWritten ?? null),
+                  defaultLocale: this.localization?.defaultLocale ?? null,
+                  perLanguageStatus: keepsOwnStatus,
+                  mainRevealed: shownByRelease,
+                },
+                writtenStatus: namedSingleStatus,
+                changesLiveShared,
+              },
+              { single: slug }
+            );
           }
 
           // Publishing folds this language's pending change into the write.
