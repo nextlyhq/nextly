@@ -531,7 +531,8 @@ export default async function Photo() {
   const media = await cachedFind(
     async () => {
       const nextly = await getNextly({ config });
-      return nextly.media.findByID({ id: "abc-123" });
+      // `null` for a file that is gone, where it would otherwise throw.
+      return nextly.media.findByID({ id: "abc-123", disableErrors: true });
     },
     { tags: nextlyTags("media"), keyParts: ["media", "abc-123"] }
   );
