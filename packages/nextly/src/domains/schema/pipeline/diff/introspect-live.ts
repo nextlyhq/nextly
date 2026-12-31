@@ -17,6 +17,7 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
 
+import { parsePgTextArray } from "../../../../shared/lib/pg-text-array";
 import { foreignKeyNameForColumns } from "../../services/index-name";
 import {
   PG_CLASS_IS_THE_RELATION_THE_WRITES_HIT,
@@ -245,62 +246,6 @@ async function readMysqlConstraints(
     fks: groupMysqlForeignKeys(mysqlResultRows<MysqlForeignKeyRow>(fkRaw)),
     checks: groupMysqlChecks(mysqlResultRows<MysqlCheckRow>(checkRaw)),
   };
-}
-
-/**
- * The column names in an `array_agg` result.
- *
- * The `pg` driver hands back the raw PostgreSQL array LITERAL — the string
- * `{owner_id}` — rather than a JS array, because the subquery's result type
- * carries no registered parser. Spreading that string yielded one entry per
- * CHARACTER, so every introspected foreign key named columns like `{`, `o`,
- * `w`; the diff then compared those against real names and proposed dropping
- * and recreating the constraint on every single comparison.
- *
- * An array is still accepted, because a driver or a double may hand one over
- * already parsed, and anything else reads as "no columns" rather than as
- * characters.
- *
- * The literal's own rules: members are comma-separated, and a member is
- * double-quoted when it contains a comma, a brace, whitespace or a quote,
- * with backslash escapes inside the quotes. Identifiers rarely need that, but
- * a quoted column name is legal and this is what reads it back.
- */
-export function parsePgTextArray(value: unknown): string[] | null {
-  if (Array.isArray(value)) return value.map(String);
-  if (typeof value !== "string") return null;
-  const body = value.trim();
-  if (!body.startsWith("{") || !body.endsWith("}")) return null;
-  const inner = body.slice(1, -1);
-  return inner === "" ? [] : splitPgArrayMembers(inner);
-}
-
-/**
- * The members of an array literal's body, split at commas outside double
- * quotes, with the quotes removed and backslash escapes applied.
- */
-function splitPgArrayMembers(inner: string): string[] {
-  const out: string[] = [];
-  let current = "";
-  let quoted = false;
-  let escaped = false;
-  for (const ch of inner) {
-    if (escaped) {
-      current += ch;
-      escaped = false;
-    } else if (ch === "\\") {
-      escaped = true;
-    } else if (ch === '"') {
-      quoted = !quoted;
-    } else if (ch === "," && !quoted) {
-      out.push(current);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  out.push(current);
-  return out;
 }
 
 /**
