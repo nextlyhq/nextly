@@ -34,6 +34,7 @@ import {
   problemsOf,
   type FieldProblem,
 } from "./judge";
+import { sidesOf, toldWithout } from "./shown";
 import {
   adminPathOf,
   documentIn,
@@ -60,8 +61,13 @@ function draftsOf({ drafts }: PlanContext): Drafts {
   return drafts;
 }
 
-/** The refusal of a change, with each thing wrong by its place and with its block. */
-function refused(problems: readonly PageProblem[], cause?: Error): NextlyError {
+/** The refusal of a change, with each thing wrong by its place and with its block, but a hidden one's. */
+function refused(
+  all: readonly PageProblem[],
+  hidden: ReadonlySet<string>,
+  cause?: Error
+): NextlyError {
+  const problems = toldWithout(hidden, all);
   const told = problems.slice(0, PROBLEMS_TOLD);
   const more = problems.length - told.length;
   return NextlyError.validation({
@@ -167,6 +173,8 @@ interface Ready {
   readonly after: BlockDocument;
   readonly added: { id: string; type: string }[];
   readonly warnings: PageProblem[];
+  /** The IDs of the blocks that this site doesn't show when the page is read. */
+  readonly hidden: ReadonlySet<string>;
 }
 
 /** The page as the change leaves it, or the refusal of one with something wrong in it. */
@@ -187,6 +195,7 @@ async function ready(
   const row = await draftsOf(context).open(target);
   const before = documentIn(row, def);
   const shown = documentIn(await pageRow(context, def, { id, locale }), def);
+  const { hidden } = sidesOf(before, shown);
   const made = await changed(context, def, { before, shown }, input);
   const after = made.document;
   const found = [
@@ -199,7 +208,7 @@ async function ready(
       ...made.problems,
       ...(await problemsOf(context, def, { id, locale }, before, after)),
     ];
-    throw refused(all.filter(isError));
+    throw refused(all.filter(isError), hidden);
   }
   return {
     change: {
@@ -214,13 +223,14 @@ async function ready(
     before,
     after,
     added: [...made.added],
-    warnings: found.slice(0, PROBLEMS_TOLD),
+    warnings: toldWithout(hidden, found).slice(0, PROBLEMS_TOLD),
+    hidden,
   };
 }
 
 /** Runs `ask`, a question of core's about `change`, telling what it is refused for by its blocks. */
 async function asking<T>(
-  { before, after }: Ready,
+  { before, after, hidden }: Ready,
   def: Definition,
   ask: () => Promise<T>
 ): Promise<T> {
@@ -230,7 +240,7 @@ async function asking<T>(
     const problems = problemsIn(error, before, after, def);
     throw problems === undefined
       ? error
-      : refused(problems, error instanceof Error ? error : undefined);
+      : refused(problems, hidden, error instanceof Error ? error : undefined);
   }
 }
 

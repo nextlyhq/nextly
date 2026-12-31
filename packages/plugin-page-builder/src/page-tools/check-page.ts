@@ -21,6 +21,7 @@ import {
   type PageProblem,
 } from "./change-shapes";
 import { isError, problemsAlone, problemsOf } from "./judge";
+import { byId, sidesOf, toldWithout } from "./shown";
 import {
   contentOf,
   documentIn,
@@ -76,10 +77,14 @@ export async function changed(
   });
 }
 
-/** How many blocks a page has; none said of one too broken to count. */
-function blocksIn({ nodes }: BlockDocument): number {
+/** How many blocks a page has but for the `hidden` ones; none said of one too broken to count. */
+function blocksIn(
+  { nodes }: BlockDocument,
+  hidden: ReadonlySet<string>
+): number {
   try {
-    return countNodes(nodes);
+    const there = hidden.size === 0 ? [] : [...byId(nodes).keys()];
+    return countNodes(nodes) - there.filter(id => hidden.has(id)).length;
   } catch {
     return 0;
   }
@@ -108,8 +113,9 @@ export async function checkPage(
     id === undefined || stored === undefined
       ? await problemsAlone(document, undefined, def)
       : await problemsOf(context, def, { id, locale }, stored, document);
+  const { hidden } = sidesOf(stored ?? shown, shown);
   // What stops a save first, so none of it is among those that aren't told.
-  const all = [...notMade, ...judged];
+  const all = toldWithout(hidden, [...notMade, ...judged]);
   const problems = [
     ...all.filter(isError),
     ...all.filter(each => !isError(each)),
@@ -118,6 +124,6 @@ export async function checkPage(
     valid: !problems.some(isError),
     problems: problems.slice(0, PROBLEMS_TOLD),
     more: Math.max(0, problems.length - PROBLEMS_TOLD),
-    blocks: blocksIn(document),
+    blocks: blocksIn(document, hidden),
   };
 }

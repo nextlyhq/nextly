@@ -572,6 +572,146 @@ describe("a whole page", () => {
       expect(other.document.nodes[1]).toEqual(open.nodes[1]);
     });
 
+    it("answers a change of a block that isn't shown as one of an ID that isn't there", () => {
+      const asked = (id: string): ChangeAsked[] => [
+        { changes: [{ kind: "update", id, props: { text: "x" } }] },
+        { changes: [{ kind: "move", id, to: {} }] },
+        { changes: [{ kind: "remove", id }] },
+        {
+          changes: [
+            { kind: "insert", block: { type: "acme/box" }, at: { in: id } },
+          ],
+        },
+      ];
+      const none = asked("nowhere").map(each => change(each).problems);
+      expect(none.flat()).toHaveLength(4);
+      expect(asked("hidden").map(each => change(each).problems)).toEqual(
+        JSON.parse(JSON.stringify(none).replaceAll("nowhere", "hidden"))
+      );
+      for (const each of asked("hidden")) {
+        expect(change(each).document).toEqual(before);
+      }
+      // Nor does it go with the block that holds it.
+      const gone = change({ changes: [{ kind: "remove", id: "b" }] });
+      expect(codes(gone)).toEqual([["b", "HOLDS_BLOCKS_NOT_SHOWN"]]);
+      expect(gone.document).toEqual(before);
+    });
+
+    it("says of a block the site adds that it isn't stored", () => {
+      const made = change({ changes: [{ kind: "remove", id: "banner" }] });
+      expect(codes(made)).toEqual([["banner", "BLOCK_OF_THE_SITE"]]);
+    });
+
+    it("counts a place by the blocks that are shown", () => {
+      const stored = page([
+        text("h1", "Hidden"),
+        text("a", "One"),
+        text("h2", "Hidden"),
+        text("b", "Two"),
+      ]);
+      const seenAs = page([
+        text("top", "By the hook"),
+        text("a", "One"),
+        text("b", "Two"),
+      ]);
+      const placed = (index: number) => {
+        const { document, problems } = make(
+          {
+            changes: [
+              {
+                kind: "insert",
+                block: { id: "n", type: "acme/box" },
+                at: { index },
+              },
+            ],
+          },
+          stored,
+          new Map(),
+          seenAs
+        );
+        expect(problems).toEqual([]);
+        return outline(document.nodes);
+      };
+      expect(placed(1)).toEqual(["n", "h1", "a", "h2", "b"]);
+      expect(placed(2)).toEqual(["h1", "a", "n", "h2", "b"]);
+      expect(placed(3)).toEqual(["h1", "a", "h2", "b", "n"]);
+      // Past the last one is the end, as in any list.
+      expect(placed(9)).toEqual(["h1", "a", "h2", "b", "n"]);
+      const moved = make(
+        { changes: [{ kind: "move", id: "b", to: { index: 1 } }] },
+        stored,
+        new Map(),
+        seenAs
+      );
+      expect(outline(moved.document.nodes)).toEqual(["b", "h1", "a", "h2"]);
+    });
+
+    describe("and wraps blocks in one of its own", () => {
+      const open = page([
+        text("a", "One"),
+        text("b", "Two"),
+        text("c", "Three"),
+      ]);
+      const wrapped = page([
+        box("w", [box("w2", [text("a", "One")]), text("b", "Two")]),
+        text("c", "Three"),
+      ]);
+      const given = (nodes: unknown[]) =>
+        make({ page: { nodes: nodes as Named[] } }, open, new Map(), wrapped);
+
+      it("reads the page given as it was shown as no change, and a change in it as that", () => {
+        expect(given(wrapped.nodes)).toEqual({
+          document: open,
+          problems: [],
+          added: [],
+        });
+        const made = given([
+          box("w", [box("w2", [text("a", "Changed")]), text("b", "Two")]),
+          text("c", "Three"),
+        ]);
+        expect(made.problems).toEqual([]);
+        expect(outline(made.document.nodes)).toEqual(["a", "b", "c"]);
+        expect(made.document.nodes[0]?.props.text).toBe("Changed");
+      });
+
+      it("still names a block that is left out of it", () => {
+        expect(
+          codes(given([box("w", [text("b", "Two")]), text("c", "Three")]))
+        ).toEqual([["a", "BLOCK_LEFT_OUT"]]);
+      });
+
+      it("counts the wrapper as the blocks in it", () => {
+        const { document } = make(
+          {
+            changes: [
+              {
+                kind: "insert",
+                block: { id: "n", type: "acme/box" },
+                at: { index: 1 },
+              },
+            ],
+          },
+          open,
+          new Map(),
+          wrapped
+        );
+        expect(outline(document.nodes)).toEqual(["a", "b", "n", "c"]);
+      });
+    });
+
+    it("refuses a whole page whose blocks are shown in other places than they are stored in", () => {
+      const open = page([text("a", "One"), text("b", "Two")]);
+      const turned = page([text("b", "Two"), text("a", "One")]);
+      const made = make(
+        { page: { nodes: turned.nodes as unknown as Named[] } },
+        open,
+        new Map(),
+        turned
+      );
+      expect(codes(made)).toEqual([[null, "BLOCKS_SHOWN_ELSEWHERE"]]);
+      expect(made.document).toEqual(open);
+    });
+
     it("refuses a whole page where a block isn't shown, and doesn't name it", () => {
       const made = change({ page: { nodes: seen() } });
       expect(codes(made)).toEqual([[null, "BLOCKS_NOT_SHOWN"]]);

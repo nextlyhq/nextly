@@ -9,8 +9,8 @@
  * of a block that is left out stays.
  *
  * A change is made to the page as it is stored, and who asks for it read the page as it is shown,
- * which a read hook of the site's may make another: what comes back as it was shown changes nothing,
- * and what isn't shown is never taken away unsaid.
+ * which a read hook of the site's may make another (`./shown`): what comes back as it was shown
+ * changes nothing, and what isn't shown is neither changed nor taken away.
  *
  * Nothing is read or saved here. What the page would be is judged by `./judge`, and by the save.
  *
@@ -25,7 +25,6 @@ import {
   OpError,
   planInsertPattern,
   sameStoredValue,
-  walkNodes,
   type BlockDocument,
   type BlockNode,
   type BlockRegistryReader,
@@ -41,6 +40,15 @@ import type {
   PlaceInput,
 } from "./change-shapes";
 import { cutTexts, partsLeftOut } from "./page-parts";
+import {
+  byId,
+  holdsHidden,
+  isOfTheSite,
+  placeAmong,
+  sidesOf,
+  withoutAdded,
+  type Sides,
+} from "./shown";
 
 /** What a change is made with. */
 export interface ChangingWith {
@@ -52,10 +60,9 @@ export interface ChangingWith {
   readonly shown: BlockDocument;
 }
 
-/** The same, with the blocks of the page by ID, as it is stored and as it is shown, and its cut texts. */
+/** The same, with the page as it is stored and as it is shown, and the texts of it as a read cuts them. */
 interface Changing extends ChangingWith {
-  readonly storedBlocks: ReadonlyMap<string, BlockNode>;
-  readonly shownBlocks: ReadonlyMap<string, BlockNode>;
+  readonly sides: Sides;
   readonly cuts: ReadonlySet<string>;
 }
 
@@ -86,21 +93,29 @@ const noSuchBlock = (id: string): NotMade =>
     `The page has no block "${id}". Read the page again for the blocks it has now.`
   );
 
+/** The block `id` as who asks knows it, or why they can't change one of that ID. */
+function blockKnown(
+  document: BlockDocument,
+  id: string,
+  { sides }: Changing
+): BlockNode {
+  const node = sides.hidden.has(id) ? undefined : findNode(document.nodes, id);
+  if (node !== undefined) return node;
+  throw isOfTheSite(id, sides)
+    ? new NotMade(
+        id,
+        "BLOCK_OF_THE_SITE",
+        "The site adds this block when the page is read, and it isn't stored, so it can't be changed here."
+      )
+    : noSuchBlock(id);
+}
+
 const problemOf = (
   block: string | null,
   path: string,
   code: string,
   message: string
 ): PageProblem => ({ block, path, code, message, severity: "error" });
-
-/** Every block of a page, by its ID. */
-function byId(nodes: BlockNode[]): Map<string, BlockNode> {
-  const found = new Map<string, BlockNode>();
-  walkNodes(nodes, node => {
-    if (typeof node.id === "string") found.set(node.id, node);
-  });
-  return found;
-}
 
 // ============================================================
 // What stays as the page has it
@@ -231,25 +246,6 @@ function blockAsStored(
   };
 }
 
-/** Whether `given` is a block that a read hook put on the page and nobody changed: none is stored. */
-function isOfTheHook(
-  given: unknown,
-  stored: ReadonlyMap<string, BlockNode>,
-  shownBlocks: ReadonlyMap<string, BlockNode>
-): boolean {
-  if (!isPlainRecord(given) || typeof given.id !== "string") return false;
-  const shown = shownBlocks.get(given.id);
-  if (shown === undefined || stored.has(given.id)) return false;
-  const was: Named = { ...shown };
-  return [...namesOf(given, was)].every(
-    name =>
-      // CSS isn't shown, and the blocks in it are looked at by themselves.
-      name === "customCss" ||
-      name === "slots" ||
-      sameStoredValue(given[name], was[name])
-  );
-}
-
 /** Where in `given` one of `cuts` stands, the texts of the page as a read cuts them, or undefined. */
 function cutIn(
   given: unknown,
@@ -312,7 +308,7 @@ const CUT_TEXT =
 function wholeBlock(
   given: unknown,
   stored: ReadonlyMap<string, BlockNode>,
-  { blocks, limits, cuts, shownBlocks }: Changing,
+  { blocks, limits, cuts, sides }: Changing,
   problems: PageProblem[]
 ): unknown {
   const made = (sent: unknown, depth: number): unknown => {
@@ -336,7 +332,8 @@ function wholeBlock(
     if (known !== undefined && before === undefined && isKept(known)) {
       tell("type", "TYPE_OF_A_KEPT_BLOCK", TYPE_KEPT);
     }
-    const shown = before === undefined ? undefined : shownBlocks.get(before.id);
+    const shown =
+      before === undefined ? undefined : sides.shownBlocks.get(before.id);
     const unsaid = shown && propsUnsaid(sent.props, shown);
     if (unsaid !== undefined) tell("props", ...unsaid);
     const cut = cutIn(sent.props, cuts, "props");
@@ -357,9 +354,9 @@ function wholeBlock(
         Object.entries(slots).map(([slot, inside]) => [
           slot,
           Array.isArray(inside)
-            ? inside
-                .filter(each => !isOfTheHook(each, stored, shownBlocks))
-                .map(each => made(each, depth + 1))
+            ? withoutAdded(inside, sides, limits.maxDepth).map(each =>
+                made(each, depth + 1)
+              )
             : inside,
         ])
       );
@@ -380,20 +377,14 @@ function wholeBlock(
 function goneUnsaid(
   before: BlockDocument,
   after: ReadonlyMap<string, BlockNode>,
-  removed: ReadonlySet<string>,
-  shownBlocks: ReadonlyMap<string, BlockNode>
+  removed: ReadonlySet<string>
 ): PageProblem[] {
   const problems: PageProblem[] = [];
-  let isAnyKept = false;
   const look = (nodes: readonly BlockNode[]): void => {
     for (const node of nodes) {
       if (removed.has(node.id)) continue;
       if (after.has(node.id)) {
         for (const inside of Object.values(node.slots ?? {})) look(inside);
-        continue;
-      }
-      if (!shownBlocks.has(node.id)) {
-        isAnyKept = true;
         continue;
       }
       problems.push(
@@ -407,17 +398,28 @@ function goneUnsaid(
     }
   };
   look(before.nodes);
-  if (isAnyKept) {
-    problems.push(
-      problemOf(
-        null,
-        "page.nodes",
-        "BLOCKS_NOT_SHOWN",
-        "The page has blocks that this site doesn't show when it is read, so it can't be given as a whole. Make your change with changes instead, which leaves them as they are."
-      )
-    );
-  }
   return problems;
+}
+
+/**
+ * Why a page can't be given whole, or undefined where it can: what was read of it leaves out blocks,
+ * or has them in other places, and saving that would do the same to what is stored.
+ */
+function notWhole({ hidden, isInPlace }: Sides): PageProblem | undefined {
+  if (isInPlace) return undefined;
+  const [code, what] =
+    hidden.size > 0
+      ? ["BLOCKS_NOT_SHOWN", "has blocks that this site doesn't show"]
+      : [
+          "BLOCKS_SHOWN_ELSEWHERE",
+          "keeps its blocks in other places than this site shows them in",
+        ];
+  return problemOf(
+    null,
+    "page.nodes",
+    code,
+    `The page ${what} when it is read, so it can't be given as a whole. Make your change with changes instead, which leaves them as they are.`
+  );
 }
 
 /** The page's settings with the parts that are `sent`: null takes one away, and the others stay. */
@@ -447,11 +449,16 @@ function wholePage(
   removeBlocks: readonly string[],
   using: Changing
 ): ChangedPage {
+  const { shown, sides, limits } = using;
+  const cannot = notWhole(sides);
+  if (cannot !== undefined) {
+    return { document: before, problems: [cannot], added: [] };
+  }
   const problems: PageProblem[] = [];
-  const { shown, shownBlocks, storedBlocks: stored } = using;
-  const nodes = page.nodes
-    .filter(node => !isOfTheHook(node, stored, shownBlocks))
-    .map(node => wholeBlock(node, stored, using, problems)) as BlockNode[];
+  const stored = sides.storedBlocks;
+  const nodes = withoutAdded(page.nodes, sides, limits.maxDepth).map(node =>
+    wholeBlock(node, stored, using, problems)
+  ) as BlockNode[];
   const { settings: _settings, ...envelope } = before;
   const settings = changedSettings(
     before.settings,
@@ -467,9 +474,7 @@ function wholePage(
       : { settings }),
   };
   const after = byId(nodes);
-  problems.push(
-    ...goneUnsaid(before, after, new Set(removeBlocks), shownBlocks)
-  );
+  problems.push(...goneUnsaid(before, after, new Set(removeBlocks)));
   const added: ChangedPage["added"] = [];
   const look = (inside: readonly BlockNode[]): void => {
     for (const node of inside) {
@@ -497,15 +502,31 @@ function usualSlot(parent: BlockNode, blocks: BlockRegistryReader): string {
   return slots.length === 1 ? (slots[0] ?? DEFAULT_SLOT) : DEFAULT_SLOT;
 }
 
-/** The place `at` names on `document`: the end of what is there, less `moved`, unless it says where. */
+/**
+ * The place `at` names on `document`: the end of what is there, less `moved`, unless it says where,
+ * which is counted by the blocks that are shown.
+ */
 function placeOf(
   document: BlockDocument,
   at: PlaceInput | undefined,
-  blocks: BlockRegistryReader,
+  using: Changing,
   moved?: string
 ): OpPosition {
-  const endOf = (nodes: readonly BlockNode[]) =>
-    nodes.filter(({ id }) => id !== moved).length;
+  const { shown, sides, blocks } = using;
+  const indexIn = (
+    nodes: readonly BlockNode[],
+    listed: readonly BlockNode[] | undefined
+  ) => {
+    const others = nodes.filter(({ id }) => id !== moved);
+    return at?.index === undefined
+      ? others.length
+      : placeAmong(
+          others,
+          (listed ?? []).filter(({ id }) => id !== moved),
+          at.index,
+          sides
+        );
+  };
   if (at?.in === undefined) {
     if (at?.slot !== undefined) {
       throw new NotMade(
@@ -514,15 +535,17 @@ function placeOf(
         "A slot is another block's: say which block with in."
       );
     }
-    return { index: at?.index ?? endOf(document.nodes) };
+    return { index: indexIn(document.nodes, shown.nodes) };
   }
-  const parent = findNode(document.nodes, at.in);
-  if (parent === undefined) throw noSuchBlock(at.in);
+  const parent = blockKnown(document, at.in, using);
   const slot = at.slot ?? usualSlot(parent, blocks);
   return {
     parentId: at.in,
     slot,
-    index: at.index ?? endOf(parent.slots?.[slot] ?? []),
+    index: indexIn(
+      parent.slots?.[slot] ?? [],
+      sides.shownBlocks.get(at.in)?.slots?.[slot]
+    ),
   };
 }
 
@@ -532,7 +555,7 @@ type UpdateChange = Extract<ChangeInput, { kind: "update" }>;
 function updateOp(
   node: BlockNode,
   change: UpdateChange,
-  { cuts, shownBlocks, storedBlocks }: Changing
+  { cuts, sides: { shownBlocks, storedBlocks } }: Changing
 ): BuilderOp | undefined {
   const { removeProps = [], unset = [] } = change;
   const cut = cutIn(change.props, cuts, "props");
@@ -586,7 +609,7 @@ function opsOf(
             using,
             problems
           ) as BlockNode,
-          at: placeOf(document, change.at, blocks),
+          at: placeOf(document, change.at, using),
         },
       ];
     case "insertPattern": {
@@ -601,7 +624,7 @@ function opsOf(
       const plan = planInsertPattern(
         document,
         { id: change.pattern, document: pattern },
-        placeOf(document, change.at, blocks),
+        placeOf(document, change.at, using),
         blocks.nestingSource()
       );
       if (plan.problem !== undefined) {
@@ -614,26 +637,30 @@ function opsOf(
       return plan.pageOps;
     }
     case "update": {
-      const node = findNode(document.nodes, change.id);
-      if (node === undefined) throw noSuchBlock(change.id);
-      const op = updateOp(node, change, using);
+      const op = updateOp(
+        blockKnown(document, change.id, using),
+        change,
+        using
+      );
       return op === undefined ? [] : [op];
     }
     case "move": {
-      if (findNode(document.nodes, change.id) === undefined) {
-        throw noSuchBlock(change.id);
-      }
+      blockKnown(document, change.id, using);
       return [
         {
           kind: "move",
           id: change.id,
-          to: placeOf(document, change.to, blocks, change.id),
+          to: placeOf(document, change.to, using, change.id),
         },
       ];
     }
     case "remove":
-      if (findNode(document.nodes, change.id) === undefined) {
-        throw noSuchBlock(change.id);
+      if (holdsHidden(blockKnown(document, change.id, using), using.sides)) {
+        throw new NotMade(
+          change.id,
+          "HOLDS_BLOCKS_NOT_SHOWN",
+          "This block holds others that this site doesn't show when the page is read, and removing it would remove them too. A person removes it in the editor."
+        );
       }
       return [{ kind: "remove", id: change.id }];
   }
@@ -689,12 +716,10 @@ export function changedPage(
   asked: ChangeAsked,
   using: ChangingWith
 ): ChangedPage {
-  const { nodes } = using.shown;
   const changing = {
     ...using,
-    storedBlocks: byId(before.nodes),
-    shownBlocks: byId(nodes),
-    cuts: cutTexts(nodes),
+    sides: sidesOf(before, using.shown),
+    cuts: cutTexts(using.shown.nodes),
   };
   return asked.page === undefined
     ? changedBlocks(before, asked.changes ?? [], changing)
