@@ -19,6 +19,16 @@ import type { NextlyServiceConfig } from "../di/register";
 let _storedConfig: SanitizedNextlyConfig | null = null;
 
 /**
+ * `_storedConfig` with its plugins as the app's listings make them, each
+ * optional part merged or left out (`pluginsBeforeBoot`): what a reader is
+ * shown until a boot has run. A request for a route only a listed plugin's
+ * part declares has to find that route here, or nothing would boot to serve
+ * it. The stored config itself keeps the plugins as the app wrote them, which
+ * is what a boot starts from. The same object where no plugin has a part.
+ */
+let _declaredConfig: SanitizedNextlyConfig | null = null;
+
+/**
  * The plugin list as boot produced it, or undefined before any boot has run.
  *
  * Held separately from `_storedConfig` rather than folded into it, because the
@@ -146,7 +156,7 @@ function bootView(): SanitizedNextlyConfig | null {
   const booted = isServicesRegistered()
     ? globalForBoot.__nextly_bootConfig
     : undefined;
-  if (!config || !booted) return config;
+  if (!config || !booted) return _declaredConfig;
 
   if (
     !_bootView ||
@@ -173,15 +183,26 @@ export function bootedPlugins(): NonNullable<SanitizedNextlyConfig["plugins"]> {
   const booted = isServicesRegistered()
     ? globalForBoot.__nextly_bootConfig
     : undefined;
-  return booted?.plugins ?? _storedConfig?.plugins ?? [];
+  return booted?.plugins ?? _declaredConfig?.plugins ?? [];
 }
 
 /**
  * Store the nextly config for use during service initialization.
- * Called by `createDynamicHandlers({ config })` in routeHandler.ts.
+ * Called by `createDynamicHandlers({ config })` in routeHandler.ts, with the
+ * plugins as they read before a boot, where those differ from the config's.
+ * Null clears the store.
  */
-export function setHandlerConfig(config: SanitizedNextlyConfig): void {
+export function setHandlerConfig(
+  config: SanitizedNextlyConfig | null,
+  declaredPlugins?: SanitizedNextlyConfig["plugins"]
+): void {
   _storedConfig = config;
+  _declaredConfig =
+    config === null ||
+    declaredPlugins === undefined ||
+    declaredPlugins === config.plugins
+      ? config
+      : { ...config, plugins: declaredPlugins };
 }
 
 /**

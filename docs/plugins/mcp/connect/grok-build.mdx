@@ -1,0 +1,58 @@
+---
+title: Grok Build (formerly Cursor)
+description: Connect Grok Build, formerly Cursor, to your Nextly project on your own computer, and to your live site with an API key.
+---
+
+Cursor has been called Grok Build since 30 November 2026. Its files keep their old names, such as `.cursor/mcp.json`.
+
+## Your project, on your computer
+
+1. In your project's folder, run:
+
+   ```bash
+   npx --no nextly agents setup --tools cursor
+   ```
+
+2. Read the plan it shows, and answer yes. It writes `.cursor/mcp.json` and a list of commands Grok Build may run without asking: [what it writes](/docs/cli/agents-setup).
+3. Restart Grok Build and open the project.
+
+To check it, open **Customize** in the sidebar, then **MCPs**: `nextly` is on. Then ask:
+
+> Use nextly to list the newest posts.
+
+Grok Build in the terminal reads `.cursor/mcp.json` too.
+
+## Your live site, in the desktop app
+
+1. [Make a key](/docs/plugins/mcp/connection-keys) and set it as `NEXTLY_API_KEY` where Grok Build can read it, such as your shell profile.
+2. Open `~/.cursor/mcp.json`, the `.cursor` folder in your home folder, and add your site:
+
+   ```json
+   {
+     "mcpServers": {
+       "my-site": {
+         "url": "https://cms.example.com/admin/api/mcp",
+         "headers": { "Authorization": "Bearer ${env:NEXTLY_API_KEY}" }
+       }
+     }
+   }
+   ```
+
+3. Restart Grok Build. `my-site` is under **Customize > MCPs**.
+
+Cloud Agents don't read this file.
+
+## Your live site, in the terminal
+
+With `NEXTLY_API_KEY` [in your terminal](/docs/plugins/mcp/connection-keys#keep-the-key-out-of-files), run this. Keep the single quotes, so the key itself isn't saved:
+
+```bash
+grok mcp add --transport http my-site https://cms.example.com/admin/api/mcp \
+  --header 'Authorization: Bearer ${NEXTLY_API_KEY}'
+```
+
+`grok mcp doctor my-site` says whether it connects.
+
+## If it doesn't connect
+
+In the desktop app, open the **Output** panel and select **MCP Logs**. Look up the status it shows in [Troubleshooting](/docs/plugins/mcp/troubleshooting).

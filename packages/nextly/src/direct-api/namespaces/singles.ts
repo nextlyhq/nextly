@@ -9,6 +9,7 @@
 
 import { currentPrincipal } from "../../auth/principal-scope";
 import type { ListSinglesOptions } from "../../domains/singles/services/single-registry-service";
+import { asksToStayDraft } from "../../domains/versions/stays-draft";
 import { NextlyError } from "../../errors/nextly-error";
 import { collectingWarnings } from "../../hooks/side-effect-warnings";
 import { transformRichTextFields } from "../../lib/field-transform";
@@ -27,10 +28,11 @@ import type {
 
 import type { NextlyContext } from "./context";
 import {
-  accessOptions,
   buildMutationMessage,
+  contentAccess,
   createErrorFromSingleResult,
   mergeConfig,
+  writeAccess,
 } from "./helpers";
 import { hiddenFieldRead } from "./hidden-fields";
 
@@ -90,7 +92,7 @@ export async function findSingle<
     // The fields to answer with, which the service also reads alone where it
     // can, so a read naming its fields does not depend on the others' columns.
     ...(args.select === undefined ? {} : { select: args.select }),
-    ...accessOptions(config),
+    ...contentAccess(config),
     context: config.context,
   });
 
@@ -147,9 +149,10 @@ export async function updateSingle<TSlug extends SingleSlug>(
   const { result, warnings } = await collectingWarnings(() =>
     ctx.singleEntryService.update(args.slug, args.data, {
       locale: config.locale,
-      ...accessOptions(config),
+      ...writeAccess(config),
       context: config.context,
       disableRevalidate: config.disableRevalidate,
+      staysDraft: asksToStayDraft(args),
     })
   );
 
@@ -207,7 +210,7 @@ export async function findSingles(
         depth: config.depth,
         locale: config.locale,
         fallbackLocale: config.fallbackLocale,
-        ...accessOptions(config),
+        ...contentAccess(config),
         context: config.context,
       });
 

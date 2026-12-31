@@ -76,6 +76,10 @@ import {
 } from "../../../database/lease-timings";
 import { NextlyError } from "../../../errors/nextly-error";
 import { schemaLockColumnTypes } from "../../../schemas/field-group-lock";
+import {
+  raiseSignal,
+  type RaisedSignal,
+} from "../../../shared/lib/raise-signal";
 import type { Logger } from "../../../shared/types";
 import {
   isMissingTable,
@@ -943,19 +947,27 @@ function claimRow(
     if (before === undefined) return { ok: false, state: undefined };
     if (before.live) return { ok: false, state: before };
 
-    await ctx.runStatement(
-      sql`UPDATE ${id(SCHEMA_LOCK_TABLE)}
-          SET ${id("owner")} = ${claim}, ${id("command")} = ${command},
-              ${id("acquired_at")} = ${nowExpression(dialect)},
-              ${id("expires_at")} = ${futureExpression(dialect, timings.ttlSeconds)}
-          WHERE ${id("id")} = ${ROW_ID}`
-    );
-    // Read back rather than trusting an affected-row count, which the dialects report
-    // differently. A claim that is ours but already near its end is not a claim to start work on.
-    const after = await readState(ctx, dialect, timings);
+    const write = async (): Promise<RowState | undefined> => {
+      await ctx.runStatement(
+        sql`UPDATE ${id(SCHEMA_LOCK_TABLE)}
+            SET ${id("owner")} = ${claim}, ${id("command")} = ${command},
+                ${id("acquired_at")} = ${nowExpression(dialect)},
+                ${id("expires_at")} = ${futureExpression(dialect, timings.ttlSeconds)}
+            WHERE ${id("id")} = ${ROW_ID}`
+      );
+      // Read back rather than trusting an affected-row count, which the dialects report
+      // differently.
+      return readState(ctx, dialect, timings);
+    };
+    let after = await write();
+    // SQLite's and MySQL's clocks count whole seconds here, so a second that turns between the
+    // write and the read takes one off a claim just made, and a short lease then reads as near
+    // its end. The row is still ours alone inside this transaction, so it is dated once more.
+    if (after?.owner === claim && !after.usable) after = await write();
     if (after?.owner === claim && after.usable) {
       return { ok: true, earlier: earlierHolderOf(before, claim) };
     }
+    // Ours but near its end twice over: not a claim to start work on.
     if (after?.owner === claim) await ctx.runStatement(clearStatement(claim));
     return { ok: false, state: after };
   });
@@ -1875,7 +1887,7 @@ function detachInterruptListeners(): void {
  * re-send `signal` once all of them have settled. A second interrupt meanwhile finds no listener
  * and stops the process at once, as an operator pressing it twice expects.
  */
-function releaseThenStop(signal: NodeJS.Signals): void {
+function releaseThenStop(signal: RaisedSignal): void {
   const holds = [...releasingOnInterrupt];
   releasingOnInterrupt.clear();
   detachInterruptListeners();
@@ -1890,7 +1902,7 @@ function releaseThenStop(signal: NodeJS.Signals): void {
   ])
     .catch(() => undefined)
     .finally(() => {
-      process.kill(process.pid, signal);
+      raiseSignal(signal);
     });
 }
 

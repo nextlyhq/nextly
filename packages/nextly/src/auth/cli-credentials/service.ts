@@ -29,6 +29,9 @@
  *   after the consent. A code or refresh token presented again ends every
  *   credential of the connection. The pass also records the roles the person
  *   held when they consented, and stands only while they hold every one.
+ *   It records what the person allowed (its ceiling) and the plugin that
+ *   began it: a pass without either is refused, and only that plugin may
+ *   exchange, check, renew or end it.
  *
  * Nothing here decides what the caller may do: the door that verifies a
  * token resolves its person and runs every check as that person.
@@ -37,19 +40,22 @@
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 
-import { decodeProtectedHeader } from "jose";
-
 import { NextlyError } from "../../errors/nextly-error";
+import { getNextlyLogger } from "../../observability/logger";
 import { isUniqueViolation } from "../../shared/lib/unique-violation";
 import { signAccessTokenWithExpiry } from "../jwt/sign";
-import { verifyToken } from "../jwt/verify";
 
+import {
+  readAccessToken,
+  refused,
+  type AccessClaims,
+  type CliCredentialRefusal,
+} from "./access-claims";
+import { aiAppCeilingFrom, type AiAppCeiling } from "./ai-app-ceiling";
 import {
   CLI_CREDENTIAL_LIFETIMES,
   doorOf,
   isRenewed,
-  purposeOfTokenTyp,
-  purposesFor,
   tokenPurposeOf,
   type CliCredentialDoor,
   type CliCredentialPurpose,
@@ -66,7 +72,11 @@ import type {
   CliCredentialRevokeReason,
   CliCredentialRow,
   CliCredentialStore,
+  EndedCredential,
+  StandingFilter,
 } from "./store";
+
+export type { CliCredentialRefusal } from "./access-claims";
 
 /** What a sign-in or a renewal hands the command line. */
 export interface CliSignInTokens {
@@ -93,6 +103,11 @@ export interface AiAppPassTokens {
   refreshToken: string;
   /** When the pass ends whatever its use: 90 days after the consent. */
   passEndsAt: Date;
+  /**
+   * When it ends if it isn't renewed before: 30 days from now, and never past
+   * `passEndsAt`.
+   */
+  unusedEndsAt: Date;
   /** The client the pass was issued to. */
   clientId: string;
   /** What the person allowed, in the door's own words, or null. */
@@ -112,25 +127,6 @@ export interface AiAppConsent {
   grantExpiresAt: Date;
 }
 
-/** Why a token was refused. Callers answer every reason alike. */
-export type CliCredentialRefusal =
-  /** Not a token this site issued, or its credential is gone. */
-  | "invalid"
-  /** Past its end: the access token's, the idle end, or the sign-in's. */
-  | "expired"
-  /** Its credential, or the sign-in it came from, was revoked. */
-  | "revoked"
-  /** A refresh token already replaced; the sign-in is now revoked. */
-  | "reused"
-  /** A credential for another door. */
-  | "wrong-door"
-  /**
-   * The person is inactive, gone, or had their sessions ended (a new
-   * password set by an administrator, a deactivation) since it was made,
-   * or, for an AI-app pass, no longer holds a role they held at consent.
-   */
-  | "account";
-
 /** A credential an access token was accepted for. */
 export interface VerifiedCliCredential {
   credentialId: string;
@@ -149,6 +145,30 @@ export interface VerifiedCliCredential {
   clientId: string | null;
   /** What the person allowed an AI-app pass, in its door's words; or null. */
   scope: string | null;
+  /** What the person allowed an AI-app pass, in core's terms; null otherwise. */
+  ceiling: AiAppCeiling | null;
+}
+
+/**
+ * The plugin asking about an AI-app pass: its boot-time name, and the
+ * audiences it registered at this boot. A pass answers to it only when the
+ * plugin issued it and holds its audience: the name alone would let a plugin
+ * act on a pass for a door it no longer serves, and the audience alone would
+ * hand a pass to whichever plugin registers that address next.
+ */
+export interface AiAppPassAsker {
+  plugin: string;
+  audiences: readonly string[];
+}
+
+/** The plugin asking for tokens, and whether the site serves any for now. */
+export interface AiAppTokensAsker extends AiAppPassAsker {
+  /**
+   * Why the site serves the pass's person nothing for now, or null. Asked at
+   * each exchange and renewal, once the code or token has proved good and
+   * before it is spent.
+   */
+  heldBack: (userId: string) => Promise<AiAppPassHold | null>;
 }
 
 /** One credential a person holds, as the list of their devices shows it. */
@@ -166,9 +186,69 @@ export interface HeldCliCredential {
   endsAt: Date;
 }
 
-export type CliCredentialResult<T> =
+/** A credential that stands, as a list of several people's shows it. */
+export interface StandingCliCredential extends HeldCliCredential {
+  /** Whose it is. */
+  userId: string;
+  /** The sign-in it belongs to: its own id for a sign-in. */
+  familyId: string;
+}
+
+/** Writes the record of what was ended, inside the end's own transaction. */
+export type RecordEnded = NonNullable<
+  Parameters<CliCredentialStore["end"]>[1]["record"]
+>;
+
+/**
+ * Why a site serves an AI-app pass nothing for now, though the pass, its code
+ * or its refresh token is good. Not a refusal of what was presented: nothing
+ * is spent or ended, the connection stands, and the same code or token works
+ * once the reason is gone. A door answers it as "try again later" (503), never
+ * as an invalid credential, or the app throws away a token that is still good.
+ * Given only once everything else about the token has held, so it says nothing
+ * of an unknown, foreign, expired or ended one.
+ *
+ * @experimental
+ */
+export type AiAppPassHold =
+  /**
+   * The site's AI access is off, or cannot be read. The connection stands,
+   * and the same code or token works once AI access is back on.
+   */
+  | "ai-access-off"
+  /**
+   * The site does not let the pass's person connect AI apps at the moment, or
+   * could not tell. The connection stands, and the same code or token works
+   * once they may again.
+   */
+  | "person-not-allowed";
+
+export type CliCredentialResult<T, Held extends string = never> =
   | ({ ok: true } & T)
-  | { ok: false; reason: CliCredentialRefusal };
+  | { ok: false; reason: CliCredentialRefusal | Held };
+
+/**
+ * The connection a code or refresh token was of, where it is over. Said only
+ * to who presented one this site issued, so it tells a guess nothing.
+ */
+export interface OverAiAppConnection {
+  readonly connectionId: string;
+  /** The person it acted for. */
+  readonly userId: string;
+  /** The client the pass was issued to, whichever presented it. */
+  readonly clientId: string;
+  /** Whether presenting it ended the connection, or it was over before. */
+  readonly endedNow: boolean;
+}
+
+/** What an AI-app pass's exchange or renewal answers. */
+type AiAppTokensResult =
+  | ({ ok: true } & AiAppPassTokens)
+  | {
+      ok: false;
+      reason: CliCredentialRefusal | AiAppPassHold;
+      over?: OverAiAppConnection;
+    };
 
 export interface CliCredentialService {
   /**
@@ -219,11 +299,12 @@ export interface CliCredentialService {
   /**
    * Accept an AI-app pass's access token at the AI apps' door that serves
    * `audience`: `verify` at that door, and the token must have been signed
-   * for that audience. Answers when the token expires too.
+   * for that audience, for a pass `plugin` issued. Answers when the token
+   * expires too.
    */
   verifyAiAppPass(
     accessToken: string,
-    audience: string
+    asked: { audience: string; plugin: string }
   ): Promise<
     CliCredentialResult<{ credential: VerifiedCliCredential; expiresAt: Date }>
   >;
@@ -243,15 +324,37 @@ export interface CliCredentialService {
     page: { page: number; limit: number }
   ): Promise<{ items: HeldCliCredential[]; total: number }>;
   /**
+   * The command line's credentials that stand, one person's or, with a null
+   * `person`, everybody's, newest first, with how many stand in all. Who may
+   * see whose is the caller's to decide first.
+   */
+  standing(
+    filter: Omit<StandingFilter, "door" | "now">,
+    page: { limit: number; offset: number }
+  ): Promise<{ items: StandingCliCredential[]; total: number }>;
+  /**
    * End one of a person's credentials now. Ending a sign-in ends every
    * credential issued from it; ending a pass ends that pass. False when the
    * person holds no such credential, so a known id is not enough to end
-   * someone else's.
+   * someone else's. `record` commits with the end ({@link
+   * CliCredentialService.end}).
    */
   revoke(
     input: { credentialId: string; userId: string },
-    reason: CliCredentialRevokeReason
+    reason: CliCredentialRevokeReason,
+    record?: RecordEnded
   ): Promise<boolean>;
+  /**
+   * End these credentials now, whoever holds them, as `revoke` ends one, and
+   * answer the ones this call ended. Who may end whose is the caller's to
+   * decide first. `record` runs in the end's own transaction with what it
+   * ended, so no end commits without its record.
+   */
+  end(
+    ids: readonly string[],
+    reason: CliCredentialRevokeReason,
+    record?: RecordEnded
+  ): Promise<EndedCredential[]>;
   /**
    * A person's consent to an AI-app pass for `connectionId`, the id the
    * AI-app door gave its connection: records the pass, with the roles the
@@ -284,6 +387,16 @@ export interface CliCredentialService {
     /** What the person allowed, in the door's own words, at most 1024 characters. */
     scope: string | null;
     /**
+     * What the person allowed, in core's terms. Judged and put in canonical
+     * form here, and refused as `invalid` when it is not a ceiling.
+     */
+    ceiling: AiAppCeiling;
+    /**
+     * The plugin beginning the pass, by its boot-time name, at most 255 UTF-8
+     * bytes: the only one the pass answers to afterwards.
+     */
+    issuedBy: string;
+    /**
      * The session epoch the person's admin session was signed at, read from
      * its verified token. Required, so no caller can found a pass on a
      * session without it: a session cut off on another instance is still
@@ -302,11 +415,12 @@ export interface CliCredentialService {
     grantCode: string,
     binding: { codeVerifier: string; clientId: string; redirectUri: string },
     /**
-     * The audiences the calling plugin registered: a code for a pass of any
-     * other audience is refused as unknown, and ends nothing.
+     * The calling plugin: a code for a pass it did not issue, or of an
+     * audience it did not register, is refused as unknown, and ends nothing.
+     * What it holds back is refused last, spending and ending nothing.
      */
-    audiences: readonly string[]
-  ): Promise<CliCredentialResult<AiAppPassTokens>>;
+    asker: AiAppTokensAsker
+  ): Promise<AiAppTokensResult>;
   /**
    * Replace an AI-app pass's refresh token and issue a new access token, for
    * the client it was issued to. A refresh token presented again, or by
@@ -316,27 +430,39 @@ export interface CliCredentialService {
     refreshToken: string,
     binding: { clientId: string },
     /** As for {@link CliCredentialService.issueAiAppPass}. */
-    audiences: readonly string[]
-  ): Promise<CliCredentialResult<AiAppPassTokens>>;
+    asker: AiAppTokensAsker
+  ): Promise<AiAppTokensResult>;
   /**
    * End every credential issued for an AI-app connection now, recording
-   * `reason`: from its next call, each is refused. Only a pass consented for
-   * one of `audiences`, the ones the calling plugin registered: another
-   * plugin's connection changes nothing.
+   * `reason`: from its next call, each is refused. Only a pass the calling
+   * plugin issued, consented for an audience it registered: another plugin's
+   * connection changes nothing. A pass that names no issuer, which no plugin
+   * can use, is ended for the plugin that holds its audience.
    */
   endAiAppConnection(
     connectionId: string,
     reason: CliCredentialRevokeReason,
-    audiences: readonly string[]
+    asker: AiAppPassAsker
   ): Promise<void>;
+  /**
+   * The id of the credential each of these AI-app connections was issued, by
+   * the connection's own id, ended ones included: the id the activity log
+   * names a connection's calls by. Only for passes `plugin` issued; a
+   * connection of another plugin, or none, is left out.
+   */
+  credentialsOfAiApps(
+    connectionIds: readonly string[],
+    plugin: string
+  ): Promise<ReadonlyMap<string, string>>;
   /**
    * End the connection of an AI-app pass by one of its own tokens: an access
    * token, a refresh token or its one-use code, one this site issued for a
-   * pass consented for one of `audiences`. Any other value, an expired token,
-   * one of another purpose or a pass for another audience changes nothing and
-   * answers the same, so a caller learns nothing from it.
+   * pass {@link CliCredentialService.endAiAppConnection} would end for the
+   * calling plugin. Any other value, an expired token, one of another purpose
+   * or another plugin's pass changes nothing and answers the same, so a caller
+   * learns nothing from it.
    */
-  revokeAiAppToken(token: string, audiences: readonly string[]): Promise<void>;
+  revokeAiAppToken(token: string, asker: AiAppPassAsker): Promise<void>;
   /** End every credential a person holds, sign-ins and passes alike. */
   revokeAllFor(
     userId: string,
@@ -350,19 +476,10 @@ export interface CliCredentialServiceDeps {
   secret: string;
 }
 
-/** The purpose an access token's header names, or null for any other. */
-function purposeOfHeader(token: string): CliCredentialPurpose | null {
-  try {
-    return purposeOfTokenTyp(decodeProtectedHeader(token).typ);
-  } catch {
-    return null;
-  }
-}
-
-type Refused = { ok: false; reason: CliCredentialRefusal };
-
-function refused(reason: CliCredentialRefusal): Refused {
-  return { ok: false, reason };
+/** A refused refresh token, and whether presenting it ended its sign-in. */
+interface StaleToken {
+  readonly reason: "reused" | "revoked" | "invalid";
+  readonly endedNow: boolean;
 }
 
 /**
@@ -394,64 +511,45 @@ function heldOf(row: CliCredentialRow): HeldCliCredential {
   };
 }
 
-/** What an access token claims, once its signature and purpose hold. */
-interface AccessClaims {
-  purpose: CliCredentialPurpose;
-  sub: string;
-  cid: string;
-  /** The audience the token was signed for, as its `aud` claim holds it. */
-  aud: unknown;
-  /** When it expires, from its `exp` claim. */
-  expiresAt: Date;
+/**
+ * Why an AI-app pass is refused to `plugin`, or null when it answers to it:
+ * only to the plugin that issued it, by the name on its row, and only a pass
+ * that records what its person allowed. A row naming no issuer answers to
+ * nobody, and one with no ceiling says nothing of what the app may do, so
+ * neither is guessed at. Refused as invalid, ending nothing: another plugin
+ * must not be able to end a pass by asking about it.
+ */
+function issuerRefusal(
+  row: CliCredentialRow,
+  plugin: string
+): CliCredentialRefusal | null {
+  return row.issuedBy !== null &&
+    row.issuedBy === plugin &&
+    row.ceiling !== null
+    ? null
+    : "invalid";
 }
 
 /**
- * Read an access token presented at a door: its header must name a purpose
- * the door takes, which refuses a token for another door before any row is
- * read, and it must verify as that purpose under the site's secret.
+ * Why an access token is refused to the door asking about it, or null when it
+ * is the one: an AI-app pass is accepted only by a door that names the
+ * audience its pass was consented for, signed into the token's `aud` and kept
+ * on its row, and only for the plugin that issued it ({@link issuerRefusal}).
+ * A token with no audience, another audience, or asked about with none is
+ * refused as invalid, saying nothing more. Every other purpose has no
+ * audience and is not asked.
  */
-async function readAccessToken(
-  token: string,
-  door: CliCredentialDoor,
-  secret: string
-): Promise<AccessClaims | Refused> {
-  const purpose = purposeOfHeader(token);
-  if (!purpose) return refused("invalid");
-  if (!purposesFor(door).includes(purpose)) return refused("wrong-door");
-  const verified = await verifyToken(token, secret, tokenPurposeOf(purpose));
-  if (!verified.valid) {
-    return refused(verified.reason === "expired" ? "expired" : "invalid");
-  }
-  const { sub, cid, exp, aud } = verified.payload;
-  if (
-    typeof sub !== "string" ||
-    typeof cid !== "string" ||
-    typeof exp !== "number"
-  ) {
-    return refused("invalid");
-  }
-  return { purpose, sub, cid, aud, expiresAt: new Date(exp * 1000) };
-}
-
-/**
- * Why an access token is refused for the audience a door serves, or null
- * when it is the one: an AI-app pass is accepted only by a door that names
- * the audience its pass was consented for, signed into the token's `aud`
- * and kept on its row. A token with no audience, another audience, or
- * asked about with none is refused as invalid, saying nothing more. Every
- * other purpose has no audience and is not asked.
- */
-function audienceRefusal(
+function doorRefusal(
   row: CliCredentialRow,
   claims: AccessClaims,
-  audience: string | undefined
+  asked: { audience: string; plugin: string } | undefined
 ): CliCredentialRefusal | null {
   if (row.purpose !== "ai-app-pass") return null;
-  return audience !== undefined &&
+  return asked !== undefined &&
     typeof claims.aud === "string" &&
-    claims.aud === audience &&
-    row.audience === audience
-    ? null
+    claims.aud === asked.audience &&
+    row.audience === asked.audience
+    ? issuerRefusal(row, asked.plugin)
     : "invalid";
 }
 
@@ -506,6 +604,7 @@ export function verifiedOf(row: CliCredentialRow): VerifiedCliCredential {
     audience: row.audience,
     clientId: row.clientId,
     scope: row.scope,
+    ceiling: row.ceiling,
   };
 }
 
@@ -521,6 +620,22 @@ function familyOf(
     ? { connectionId: row.connectionId }
     : { familyId: row.familyId };
 }
+
+/**
+ * What a credential that is no AI-app pass stores in the columns only a pass
+ * uses: nothing.
+ */
+const WITHOUT_AI_APP = {
+  connectionId: null,
+  allowedByRoles: null,
+  audience: null,
+  clientId: null,
+  redirectUri: null,
+  codeChallenge: null,
+  scope: null,
+  ceiling: null,
+  issuedBy: null,
+} as const satisfies Partial<CliCredentialRow>;
 
 /** The longest connection id an AI-app door may give, as the column holds it. */
 const CONNECTION_ID_MAX = 64;
@@ -540,6 +655,9 @@ const REDIRECT_URI_MAX = 2048;
 /** The longest scope an AI-app pass may keep, as its column holds it. */
 const SCOPE_MAX = 1024;
 
+/** The longest plugin name an AI-app pass records, as its column holds it. */
+const ISSUED_BY_MAX = 255;
+
 /** A PKCE S256 challenge: the base64url SHA-256 of a verifier, 43 characters. */
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
@@ -552,10 +670,11 @@ function isBoundedText(value: unknown, max: number): value is string {
 }
 
 /**
- * A value for a column kept as bytes on MySQL (the connection id and the
- * audience): a string of 1 to `max` UTF-8 bytes. MySQL's `varbinary` counts
- * bytes where the other dialects count characters, so the limit counts bytes
- * on every database, and a value accepted on one is accepted on all.
+ * A value for a column kept as bytes on MySQL (the connection id, the audience
+ * and the issuing plugin): a string of 1 to `max` UTF-8 bytes. MySQL's
+ * `varbinary` counts bytes where the other dialects count characters, so the
+ * limit counts bytes on every database, and a value accepted on one is
+ * accepted on all.
  */
 export function fitsByteColumn(value: unknown, max: number): value is string {
   return (
@@ -700,9 +819,9 @@ export function createCliCredentialService(
 
   /**
    * Whether an AI-app pass's person still holds every role they held when
-   * they consented, read from their assignments in force on every call: a
-   * role removed, or one whose assignment has lapsed, ends the connection,
-   * so a later reassignment brings none of it back.
+   * they consented, read from their assignments in force when a call is made.
+   * One made while a role is gone, removed or lapsed, ends the connection, and
+   * a later reassignment brings none of it back.
    */
   async function roleRefusal(
     row: CliCredentialRow
@@ -720,25 +839,37 @@ export function createCliCredentialService(
    * holders: end the sign-in and everything issued from it. Anything else is
    * refused and changes nothing.
    */
-  async function refuseStaleToken(
+  async function staleToken(
     row: CliCredentialRow,
     parsed: ParsedRefreshToken
-  ): Promise<Refused> {
+  ): Promise<StaleToken> {
     if (
       parsed.generation < row.refreshGeneration &&
       refreshTokenTagHolds(secret, parsed)
     ) {
-      await store.revoke(familyOf(row), Date.now(), "refresh-reused");
-      return refused("reused");
+      return tokenReused(row, Date.now());
     }
-    return refused("invalid");
+    return { reason: "invalid", endedNow: false };
   }
+
+  /** End the sign-in of a refresh token that two hold. */
+  async function tokenReused(
+    row: CliCredentialRow,
+    now: number
+  ): Promise<StaleToken> {
+    const ended = await store.revoke(familyOf(row), now, "refresh-reused");
+    return { reason: "reused", endedNow: ended > 0 };
+  }
+
+  /** When a sign-in or pass renewed at `now` ends if it isn't renewed again. */
+  const unusedEnd = (row: CliCredentialRow, now: number): number =>
+    Math.min(now + lifetimes.signInIdleMs, row.endsAt);
 
   /** Replace a standing sign-in's refresh token, and sign a new access token. */
   async function rotate(
     row: CliCredentialRow,
     now: number
-  ): Promise<CliCredentialResult<CliSignInTokens>> {
+  ): Promise<({ ok: true } & CliSignInTokens) | ({ ok: false } & StaleToken)> {
     const replacement = mintRefreshToken(
       secret,
       row.id,
@@ -750,16 +881,17 @@ export function createCliCredentialService(
       fromGeneration: row.refreshGeneration,
       refreshTokenHash: hashRefreshToken(replacement),
       usedAt: now,
-      idleEndsAt: Math.min(now + lifetimes.signInIdleMs, row.endsAt),
+      idleEndsAt: unusedEnd(row, now),
     });
     if (!moved) {
       // The sign-in was revoked between the read and the write: refused as
       // revoked. Otherwise another renewal spent this token meanwhile, so it
       // was presented twice: the same answer as a replay.
       const after = await findOne(row.id);
-      if (!after || after.revokedAt !== null) return refused("revoked");
-      await store.revoke(familyOf(row), now, "refresh-reused");
-      return refused("reused");
+      if (!after || after.revokedAt !== null) {
+        return { ok: false, reason: "revoked", endedNow: false };
+      }
+      return { ok: false, ...(await tokenReused(row, now)) };
     }
     const access = await accessTokenFor(row);
     return {
@@ -774,13 +906,13 @@ export function createCliCredentialService(
 
   /**
    * Accept an access token at a door, and for an AI-app pass at the audience
-   * it serves: a token of a purpose the door takes, signed by this site,
-   * whose credential and sign-in or connection still stand.
+   * it serves, asked by the plugin serving it: a token of a purpose the door
+   * takes, signed by this site, whose credential and sign-in or connection still stand.
    */
   async function verifyAt(
     accessToken: string,
     door: CliCredentialDoor,
-    audience: string | undefined
+    asked: { audience: string; plugin: string } | undefined
   ): Promise<
     CliCredentialResult<{ credential: VerifiedCliCredential; expiresAt: Date }>
   > {
@@ -790,7 +922,7 @@ export function createCliCredentialService(
     if (!row) return refused("invalid");
     const refusal =
       rowRefusal(row, claims, door, Date.now()) ??
-      audienceRefusal(row, claims, audience) ??
+      doorRefusal(row, claims, asked) ??
       (await familyRefusal(row)) ??
       (await accountRefusal(row)) ??
       (await roleRefusal(row));
@@ -830,6 +962,31 @@ export function createCliCredentialService(
   }
 
   /**
+   * End a connection for the plugin asking: only a pass it issued, or one
+   * naming no issuer, for an audience it registered. Also on a database not
+   * yet migrated, whose passes name none.
+   */
+  async function endConnectionFor(
+    asker: AiAppPassAsker,
+    connectionId: string,
+    reason: CliCredentialRevokeReason
+  ): Promise<void> {
+    // A plugin that registered no audience holds no connection.
+    if (asker.audiences.length === 0) return;
+    // In the one write: a row for another audience, or issued by another
+    // plugin, is never matched, so there is no read to race.
+    await store.revoke(
+      {
+        connectionId,
+        audienceIn: asker.audiences,
+        issuedBy: asker.plugin,
+      },
+      Date.now(),
+      reason
+    );
+  }
+
+  /**
    * Exchange an AI-app pass's one-use code (`grant`, generation 0) or renew
    * it with its refresh token (`refresh`, a later generation). Each takes only
    * its own: a code is not a refresh token, nor the other way round. Either
@@ -843,8 +1000,8 @@ export function createCliCredentialService(
       clientId?: unknown;
       redirectUri?: unknown;
     },
-    audiences: readonly string[]
-  ): Promise<CliCredentialResult<AiAppPassTokens>> {
+    asker: AiAppTokensAsker
+  ): Promise<AiAppTokensResult> {
     const parsed =
       typeof token === "string"
         ? parseRefreshToken(token, "ai-app-pass")
@@ -859,14 +1016,33 @@ export function createCliCredentialService(
     ) {
       return refused("invalid");
     }
-    // Only for a pass of an audience the calling plugin registered, checked
-    // before anything that ends a connection: another plugin holding this
-    // code or token is answered as for an unknown one, so it can neither
-    // use another door's pass nor end it by presenting it wrongly.
-    if (row.audience === null || !audiences.includes(row.audience)) {
+    // Only for a pass the calling plugin issued, of an audience it
+    // registered, checked before anything that ends a connection: another
+    // plugin holding this code or token is answered as for an unknown one, so
+    // it can neither use another door's pass nor end it by presenting it
+    // wrongly.
+    if (row.audience === null || !asker.audiences.includes(row.audience)) {
       return refused("invalid");
     }
-    if (!holdsHashOf(row, token)) return refuseStaleToken(row, parsed);
+    const issuer = issuerRefusal(row, asker.plugin);
+    if (issuer) return refused(issuer);
+    const connectionId = row.connectionId;
+    const clientId = row.clientId;
+    /** Refused, and its connection is over: said to who held a token of it. */
+    const over = (
+      reason: CliCredentialRefusal,
+      endedNow: boolean
+    ): AiAppTokensResult => ({
+      ok: false,
+      reason,
+      over: { connectionId, userId: row.userId, clientId, endedNow },
+    });
+    if (!holdsHashOf(row, token)) {
+      const stale = await staleToken(row, parsed);
+      return stale.reason === "invalid"
+        ? refused("invalid")
+        : over(stale.reason, stale.endedNow);
+    }
     if ((parsed.generation === 0) !== (phase === "grant")) {
       return refused("invalid");
     }
@@ -875,31 +1051,41 @@ export function createCliCredentialService(
       // was issued to, at its address, with its verifier: one of the two
       // holders is not the app, so the connection ends, as for a token
       // presented twice, and a wrong redeemer cannot try again.
-      await store.revoke(familyOf(row), Date.now(), "binding-mismatch");
-      return refused("invalid");
+      const ended = await store.revoke(
+        familyOf(row),
+        Date.now(),
+        "binding-mismatch"
+      );
+      return over("invalid", ended > 0);
     }
     const now = Date.now();
     const standing = signInRefusal(row, now);
-    if (standing) return refused(standing);
+    if (standing) return over(standing, false);
     if (await accountRefusal(row)) {
       // The person's sessions were ended since the consent: the connection
       // ends too, so a reactivation brings none of it back.
-      await store.revoke(familyOf(row), now, "account-ended");
-      return refused("account");
+      const ended = await store.revoke(familyOf(row), now, "account-ended");
+      return over("account", ended > 0);
     }
+    // Which ends the connection itself, where a role is lost.
     const roles = await roleRefusal(row);
-    if (roles) return refused(roles);
+    if (roles) return over(roles, true);
+    // Last of all, so only a good code or token learns of it, and before the
+    // write that spends it: the same one works once the hold is gone.
+    const held = await asker.heldBack(row.userId);
+    if (held) return { ok: false, reason: held };
     const rotated = await rotate(row, now);
-    if (!rotated.ok) return rotated;
+    if (!rotated.ok) return over(rotated.reason, rotated.endedNow);
     return {
       ok: true,
       credentialId: row.id,
-      connectionId: row.connectionId,
+      connectionId,
       accessToken: rotated.accessToken,
       accessTokenExpiresAt: rotated.accessTokenExpiresAt,
       refreshToken: rotated.refreshToken,
       passEndsAt: new Date(row.endsAt),
-      clientId: row.clientId,
+      unusedEndsAt: new Date(unusedEnd(row, now)),
+      clientId,
       scope: row.scope,
     };
   }
@@ -935,13 +1121,7 @@ export function createCliCredentialService(
         ),
         revokedAt: null,
         revokedReason: null,
-        connectionId: null,
-        allowedByRoles: null,
-        audience: null,
-        clientId: null,
-        redirectUri: null,
-        codeChallenge: null,
-        scope: null,
+        ...WITHOUT_AI_APP,
       };
       await store.insert(row);
       const access = await accessTokenFor(row);
@@ -962,7 +1142,7 @@ export function createCliCredentialService(
         return refused("invalid");
       }
       if (!holdsHashOf(row, refreshToken)) {
-        return refuseStaleToken(row, parsed);
+        return refused((await staleToken(row, parsed)).reason);
       }
       const now = Date.now();
       const standing = signInRefusal(row, now);
@@ -973,7 +1153,8 @@ export function createCliCredentialService(
         await store.revoke({ familyId: row.familyId }, now, "account-ended");
         return refused("account");
       }
-      return rotate(row, now);
+      const rotated = await rotate(row, now);
+      return rotated.ok ? rotated : refused(rotated.reason);
     },
 
     async issueAgentPass({ from, agentName, machine }) {
@@ -1015,13 +1196,7 @@ export function createCliCredentialService(
         ),
         revokedAt: null,
         revokedReason: null,
-        connectionId: null,
-        allowedByRoles: null,
-        audience: null,
-        clientId: null,
-        redirectUri: null,
-        codeChallenge: null,
-        scope: null,
+        ...WITHOUT_AI_APP,
       };
       await store.insert(row);
       const access = await accessTokenFor(row);
@@ -1040,8 +1215,8 @@ export function createCliCredentialService(
         : verified;
     },
 
-    verifyAiAppPass(accessToken, audience) {
-      return verifyAt(accessToken, "ai-app", audience);
+    verifyAiAppPass(accessToken, asked) {
+      return verifyAt(accessToken, "ai-app", asked);
     },
 
     async listFor(userId) {
@@ -1078,55 +1253,39 @@ export function createCliCredentialService(
     },
 
     async listPageFor(userId, { page, limit }) {
-      const now = Date.now();
-      const account = await store.standingOf(userId);
-      if (account?.isActive !== true) return { items: [], total: 0 };
-      const { rows, total } = await store.findStandingFor(userId, {
-        sessionEpoch: account.sessionEpoch,
-        now,
-        limit,
-        offset: (page - 1) * limit,
+      const { rows, total } = await store.findStanding(
         // The command line's own credentials only: an AI-app pass is its
         // door's to list.
-        door: "command",
-      });
-      // A pass stands only while its sign-in does: read the sign-ins this
-      // page's passes came from, so one whose sign-in was ended is left out
-      // even if its own row was missed.
-      const familyIds = [
-        ...new Set(
-          rows
-            .filter(row => row.purpose === "agent-pass")
-            .map(row => row.familyId)
-        ),
-      ];
-      const families =
-        familyIds.length === 0 ? [] : await store.find(familyIds);
-      const standingFamilies = new Set(
-        families
-          .filter(
-            row =>
-              row.sessionEpoch === account.sessionEpoch &&
-              !signInRefusal(row, now)
-          )
-          .map(row => row.id)
+        { person: userId, door: "command", now: Date.now() },
+        { limit, offset: (page - 1) * limit }
       );
-      const items = rows
-        .filter(
-          row =>
-            row.purpose !== "agent-pass" || standingFamilies.has(row.familyId)
-        )
-        .map(heldOf);
-      return { items, total };
+      return { items: rows.map(heldOf), total };
     },
 
-    async revoke({ credentialId, userId }, reason) {
+    async standing(filter, page) {
+      const { rows, total } = await store.findStanding(
+        { ...filter, door: "command", now: Date.now() },
+        page
+      );
+      return {
+        items: rows.map(row => ({
+          ...heldOf(row),
+          userId: row.userId,
+          familyId: row.familyId,
+        })),
+        total,
+      };
+    },
+
+    async revoke({ credentialId, userId }, reason, record) {
       const row = await findOne(credentialId);
       if (!row || row.userId !== userId) return false;
-      const match =
-        row.familyId === row.id ? { familyId: row.id } : { id: row.id };
-      await store.revoke(match, Date.now(), reason);
+      await store.end([row.id], { at: Date.now(), reason, record });
       return true;
+    },
+
+    async end(ids, reason, record) {
+      return store.end(ids, { at: Date.now(), reason, record });
     },
 
     async sessionEpochOf(userId) {
@@ -1147,9 +1306,23 @@ export function createCliCredentialService(
       redirectUri,
       codeChallenge,
       scope,
+      ceiling,
+      issuedBy,
       sessionEpoch,
     }) {
+      if (!fitsByteColumn(issuedBy, ISSUED_BY_MAX)) {
+        // Refused like any other consent, so the app learns nothing; the log
+        // tells the site's owner why this plugin can never connect one.
+        getNextlyLogger().warn({
+          kind: "ai-app-plugin-name-too-long",
+          message: `An AI app cannot be connected through a plugin whose name is longer than ${ISSUED_BY_MAX} bytes.`,
+          plugin: issuedBy,
+        });
+        return refused("invalid");
+      }
+      const allowed = aiAppCeilingFrom(ceiling);
       if (
+        allowed === null ||
         !consentFitsColumns({
           connectionId,
           audience,
@@ -1211,6 +1384,8 @@ export function createCliCredentialService(
         redirectUri,
         codeChallenge,
         scope,
+        ceiling: allowed,
+        issuedBy,
       };
       try {
         await store.insert(row);
@@ -1230,43 +1405,39 @@ export function createCliCredentialService(
       };
     },
 
-    async issueAiAppPass(grantCode, binding, audiences) {
-      return renewAiApp(grantCode, "grant", binding, audiences);
+    async issueAiAppPass(grantCode, binding, asker) {
+      return renewAiApp(grantCode, "grant", binding, asker);
     },
 
-    async renewAiAppPass(refreshToken, binding, audiences) {
-      return renewAiApp(refreshToken, "refresh", binding, audiences);
+    async renewAiAppPass(refreshToken, binding, asker) {
+      return renewAiApp(refreshToken, "refresh", binding, asker);
     },
 
-    async endAiAppConnection(connectionId, reason, audiences) {
+    async endAiAppConnection(connectionId, reason, asker) {
       if (typeof connectionId !== "string" || connectionId === "") return;
-      // A plugin that registered no audience holds no connection.
-      if (audiences.length === 0) return;
-      // In the one write: a row for another audience is never matched, so
-      // there is no read to race.
-      await store.revoke(
-        { connectionId, audienceIn: audiences },
-        Date.now(),
-        reason
+      await endConnectionFor(asker, connectionId, reason);
+    },
+
+    async credentialsOfAiApps(connectionIds, plugin) {
+      const asked = new Set(connectionIds);
+      const found = await store.findForConnections(connectionIds);
+      return new Map(
+        found.flatMap(({ connectionId, issuedBy, id }) =>
+          // MySQL takes two ids that differ in letter case alone for one.
+          connectionId !== null &&
+          asked.has(connectionId) &&
+          issuedBy === plugin
+            ? [[connectionId, id] as const]
+            : []
+        )
       );
     },
 
-    async revokeAiAppToken(token, audiences) {
+    async revokeAiAppToken(token, asker) {
       if (typeof token !== "string") return;
       const pass = await passOfOwnToken(token);
-      if (
-        pass === null ||
-        pass.connectionId === null ||
-        pass.audience === null ||
-        !audiences.includes(pass.audience)
-      ) {
-        return;
-      }
-      await store.revoke(
-        { connectionId: pass.connectionId, audienceIn: audiences },
-        Date.now(),
-        "connection-revoked"
-      );
+      if (pass === null || pass.connectionId === null) return;
+      await endConnectionFor(asker, pass.connectionId, "connection-revoked");
     },
   };
 }

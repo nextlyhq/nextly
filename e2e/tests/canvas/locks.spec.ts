@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { CANVAS_FRAME, canvasLayer } from "../support/canvas-frame";
+import { replaceWords } from "../support/rich-field";
 import { includingHidden, test } from "../support/test";
 
 import {
@@ -228,7 +229,7 @@ test.describe("the editor inside locked areas", () => {
     await page.keyboard.press("Escape");
     // Content still saves through the store.
     const text = page.getByLabel("Text", { exact: true });
-    await text.fill("Spring sale");
+    await replaceWords(text, "Spring sale");
     await text.blur();
     await expect.poll(() => undoDepth(page)).toBe(1);
 

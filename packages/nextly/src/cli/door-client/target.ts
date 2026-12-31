@@ -40,6 +40,19 @@ export type RunTarget =
     };
 
 /**
+ * Whether a run of `words` (those typed after `nextly`) asks for a saved site, read before any
+ * command is found for them: `--site` among them, or `NEXTLY_SITE` in the process environment.
+ *
+ * @experimental
+ */
+export function wordsNameSite(words: readonly string[]): boolean {
+  return (
+    words.some(word => word === "--site" || word.startsWith("--site=")) ||
+    fromProcessEnvironment(SITE_VARIABLE) !== undefined
+  );
+}
+
+/**
  * Where a run of `command` works: the site its `--site` names, else the one
  * `NEXTLY_SITE` names in the process environment, else the local project.
  *

@@ -76,6 +76,13 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_ALLOWED_PART_INVALID 1`] = `
+"✗ Plugin "door": \`whenAllowed.aiAppPasses\` brings a collection (\`contributes.collections\`: "apps").
+  Why:  A plugin's optional part is merged into it where \`nextly.config.ts\` lists the plugin, so it may hold only what can come and go with that line.
+  Next: Declare it in the plugin itself, outside the part: the site's own migrations and roles carry it, and they can't follow a line in nextly.config.ts that comes and goes.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
 exports[`each cause a documented code covers, as a command ends with it > PLUGIN_APPLIED_MIGRATION_CHANGED 1`] = `
 "✗ Plugin "@acme/seo" migration 20261020_120000_add_redirects: a plugin migration that has already been applied no longer matches what was applied.
   Why:  The database does not match the file that claims to describe it.
@@ -206,6 +213,13 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
 "✗ A setup transformer changed the code of plugin "reports" (init), which declares capabilities.db.rawSql.
   Why:  That capability grants the live database handle at ctx.db.raw, which reaches every table, and the app's listing covers the plugin it configured, with that plugin's own code.
   Next: Leave the definitions of plugins that declare capabilities.db.rawSql as configured in setup transformers.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_DEFINITION_UNREADABLE 1`] = `
+"✗ Plugin "door"'s definition could not be read: no licence file
+  Why:  Each plugin's definition is read once, before anything starts, and an error thrown by the definition itself stops there.
+  Next: Correct the plugin's definition, or install a release of the plugin whose definition can be read.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
@@ -538,6 +552,62 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > AGENT_CHANGE_LIMIT_REACHED 1`] = `
+"✗ Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run counts as 12, and 4 are left. Nothing was changed. Try again in 3 minutes (180 seconds), or change fewer items.
+  Why:  One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.
+  Next: Wait as long as the message says, or change fewer items at once.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-change-limit-reached  (AGENT_CHANGE_LIMIT_REACHED)"
+`;
+
+exports[`each code, as a command ends with it > AGENT_CHANGES_NOT_COUNTED 1`] = `
+"✗ This site can't count agents' changes right now, so nothing was changed. Try again shortly.
+  Why:  How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.
+  Next: Run it again in a minute or two. If it goes on, whoever runs the site should check its database.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-changes-not-counted  (AGENT_CHANGES_NOT_COUNTED)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_CONFIG_OUTSIDE_PROJECT 1`] = `
+"✗ The configuration file ../shared/nextly.config.ts is outside the project, so the coding tools were not set up. Nothing was changed.
+  Why:  Each coding tool starts \`nextly mcp\` from the project's root and names the configuration file from there, so it must be one of the project's own files, committed with it.
+  Next: Name a configuration file inside the project with \`--config\`, or move it into the project.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-config-outside-project  (AGENTS_CONFIG_OUTSIDE_PROJECT)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_FILE_NOT_WRITTEN 1`] = `
+"✗ .claude/settings.json could not be written, so setup stopped there. Written before it: .mcp.json.
+  Why:  Each coding tool's file is written in the project folder; the system refused this one, often for a folder that is not writable.
+  Next: Make .claude/settings.json writable, then run \`nextly agents setup\` again: it adds only what is still missing.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-file-not-written  (AGENTS_FILE_NOT_WRITTEN)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_INSTALL_FAILED 1`] = `
+"✗ \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\` ended with exit code 1, so @nextlyhq/plugin-mcp was not added and no coding tool's file was written.
+  Why:  The package manager's own output, above, says why it failed.
+  Next: Fix what the package manager reported, then run \`nextly agents setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-install-failed  (AGENTS_INSTALL_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_NOT_A_PROJECT 1`] = `
+"✗ No \`nextly\` is installed for /home/sara/notes, so the coding tools were not set up. Nothing was changed.
+  Why:  The coding tools start the project's own \`nextly mcp\`, which needs @nextlyhq/plugin-mcp at exactly the project's version of \`nextly\`.
+  Next: Run \`nextly agents setup\` in your Nextly project's folder, or name it with \`--cwd\`, once its packages are installed.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-not-a-project  (AGENTS_NOT_A_PROJECT)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_SETUP_NEEDS_APPROVAL 1`] = `
+"✗ The plan was not applied: nobody approved it. Nothing was changed.
+  Why:  There is no terminal to ask at, or a coding tool is running the command. Setting up coding tools writes their files and adds a package, so it needs \`--yes\` to go on without a question.
+  Next: Read the plan, then run \`nextly agents setup --yes\` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-setup-needs-approval  (AGENTS_SETUP_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > AGENTS_TOOL_UNKNOWN 1`] = `
+"✗ Nextly does not set up "windsurf". Nothing was changed.
+  Why:  \`--tools\` takes the coding tools Nextly writes files for: claude-code, cursor, codex, or none.
+  Next: Run it again with \`--tools claude-code,cursor,codex\`, or fewer of them.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-tool-unknown  (AGENTS_TOOL_UNKNOWN)"
+`;
+
 exports[`each code, as a command ends with it > AI_ACCESS_LEVEL_EXCEEDED 1`] = `
 "✗ This site's AI access is Read only, which lets agents run reads, and this run of \`nextly media orphans\` is a change. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.
   Why:  The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.
@@ -686,8 +756,8 @@ exports[`each code, as a command ends with it > AI_RATE_LIMITED 1`] = `
 `;
 
 exports[`each code, as a command ends with it > AI_RESULT_TARGET_UNAVAILABLE 1`] = `
-"✗ The AI task "@acme/seo/meta-description" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.
-  Why:  A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.
+"✗ The AI task "@acme/seo/meta-description" keeps its result as a suggestion, and this version of Nextly gives it no place to. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model, and nothing was written.
+  Why:  A task's result is kept only where core gives the run a place for it, judged before a model is asked: one field of one entry, as the person the run is for, and never published. The site's Nextly gives this run none, as one older than its AI package does.
   Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-result-target-unavailable  (AI_RESULT_TARGET_UNAVAILABLE)"
 `;
@@ -835,6 +905,13 @@ exports[`each code, as a command ends with it > BACKGROUND_RUN_NOT_FOUND 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/background-run-not-found  (BACKGROUND_RUN_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > BACKGROUND_RUN_STEER_REFUSED 1`] = `
+"✗ \`nextly jobs cancel\` may not steer background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10. Nothing was changed.
+  Why:  You may follow this run, but the kind of run it is lets only some people cancel or resume it, such as the person who started it.
+  Next: Ask the person who started the run, or someone who manages what it does, to steer it.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-steer-refused  (BACKGROUND_RUN_STEER_REFUSED)"
+`;
+
 exports[`each code, as a command ends with it > BACKGROUND_RUN_STOPPED 1`] = `
 "✗ Background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10 was paused, so this command stopped waiting. The run keeps what it did.
   Why:  The run was paused, which keeps it where it is until it is resumed.
@@ -962,6 +1039,14 @@ exports[`each code, as a command ends with it > CHECKSUM_MISMATCH 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/checksum-mismatch  (CHECKSUM_MISMATCH)"
 `;
 
+exports[`each code, as a command ends with it > CODE_DIFFERS_FROM_DATABASE 1`] = `
+"✗ Nothing was changed: this project's code and the database describe the content differently.
+  Why:  The record could miss media that is in use:
+        collection \`posts\`: only in the code: \`subtitle\`; only in the database: \`hero\`
+  Next: Run it from the code this database was deployed from.
+  Docs: https://nextlyhq.com/docs/cli/errors/code-differs-from-database  (CODE_DIFFERS_FROM_DATABASE)"
+`;
+
 exports[`each code, as a command ends with it > COLLECTION_BEING_CHANGED 1`] = `
 "✗ The change stopped before its next statement.
   Why:  It no longer held its collection, so other writes could go ahead, and what it would delete was counted under a hold that is gone.
@@ -1065,9 +1150,9 @@ exports[`each code, as a command ends with it > CORE_TABLES_NOT_CREATED 1`] = `
 `;
 
 exports[`each code, as a command ends with it > CORE_TABLES_NOT_RECONCILED 1`] = `
-"✗ Core tables could not be reconciled.
-  Why:  Creating the system tables this version of Nextly adds failed on the existing database; \`--verbose\` shows the statement that failed.
-  Next: Run \`nextly migrate\` to repair the schema before syncing.
+"✗ Nextly's own tables could not be brought up to date, so nothing was synced.
+  Why:  Must be owner of table api_keys. Not up to date: nextly_recent_items; api_keys.for_agent.
+  Next: Fix the cause, then run \`nextly db:sync\` again.
   Docs: https://nextlyhq.com/docs/cli/errors/core-tables-not-reconciled  (CORE_TABLES_NOT_RECONCILED)"
 `;
 
@@ -1541,6 +1626,21 @@ exports[`each code, as a command ends with it > MEDIA_REINDEX_OUTSIDE_PROJECT 1`
   Why:  The database settings were read before --cwd named /home/you/app, so they may be another project's.
   Next: Run the command from /home/you/app to rebuild its record.
   Docs: https://nextlyhq.com/docs/cli/errors/media-reindex-outside-project  (MEDIA_REINDEX_OUTSIDE_PROJECT)"
+`;
+
+exports[`each code, as a command ends with it > MEDIA_REINDEX_OVERTAKEN 1`] = `
+"✗ The record was not marked complete: another run of \`nextly media reindex-usage\` began while this one was reading.
+  Why:  The run that began last emptied the record this one was filling, so only that one can complete it.
+  Next: Let the other run end. If it was stopped, run \`nextly media reindex-usage\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/media-reindex-overtaken  (MEDIA_REINDEX_OVERTAKEN)"
+`;
+
+exports[`each code, as a command ends with it > MEDIA_REINDEX_UNDECLARED_CONTENT 1`] = `
+"✗ Nothing was changed: the database holds content this project's code does not declare.
+  Why:  The record could miss media that is in use:
+        only code says which media these \`json\` fields use: collection \`pages\`: \`layout\`
+  Next: If your deployed code has removed them, run this again with \`--accept-removed\`; if not, run it from the deployed code.
+  Docs: https://nextlyhq.com/docs/cli/errors/media-reindex-undeclared-content  (MEDIA_REINDEX_UNDECLARED_CONTENT)"
 `;
 
 exports[`each code, as a command ends with it > MEDIA_STORAGE_UNLISTABLE 1`] = `
@@ -2207,8 +2307,8 @@ exports[`each code, as a command ends with it > PLUGIN_DEPENDENCY_NOT_INSTALLED 
 
 exports[`each code, as a command ends with it > PLUGIN_DISABLED 1`] = `
 "✗ The plugin "@acme/seo" is disabled in config.
-  Why:  A disabled plugin's hooks do not run, so an install or uninstall of it could record a state its hook never produced. Nothing was changed.
-  Next: Enable it in the config to install or uninstall it.
+  Why:  A disabled plugin's hooks do not run, so an uninstall of it would record a state its hook never produced. Nothing was changed.
+  Next: Enable it in the config to uninstall it.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-disabled  (PLUGIN_DISABLED)"
 `;
 
@@ -2504,6 +2604,13 @@ exports[`each code, as a command ends with it > PLUGIN_REGISTRATION_UNKNOWN 1`] 
   Why:  It has no \`nextly.plugin\` declaration, and its entry exports no plugin definition as it is; a function that makes one is not called to find out. A package that declares nothing is registered by the one plugin its entry exports.
   Next: Add it to \`plugins\` in nextly.config.ts as the package's README shows, then run \`nextly plugins install\` with the plugin's name.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-registration-unknown  (PLUGIN_REGISTRATION_UNKNOWN)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_REGISTRY_NOT_HTTPS 1`] = `
+"✗ "@acme/seo" was not read from the package registry, whose address is not https.
+  Why:  Your settings hold credentials for http://npm.acme.example/, and they are sent only over https, or over http to a registry on this machine (localhost, 127.0.0.1 or [::1]). The registry was not asked, and nothing was installed or changed.
+  Next: Give the registry's address with \`https://\` where it is set (\`.npmrc\`, or \`npm_config_registry\` in the environment), or, if the registry needs no credentials, take its credentials out of those settings. Then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-registry-not-https  (PLUGIN_REGISTRY_NOT_HTTPS)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_REGISTRY_UNREACHABLE 1`] = `

@@ -25,6 +25,11 @@ import { NextlyError } from "../errors/nextly-error";
 import { traceDeclaredEntities } from "../shared/lib/declared-entity-trace";
 import { copyPlainValues, isPlainObject } from "../shared/lib/plain-copy";
 
+import {
+  copyOfDefinition,
+  partStatesOf,
+  type PluginPartState,
+} from "./part-states";
 import { setupConfigKeysOf } from "./plugin-config-view";
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
@@ -281,20 +286,24 @@ const PLUGIN_CODE_KEYS = [
  * app or the boot holds. An accessor is read once, here, so a manifest that
  * answers differently on a later read is judged on what the copy recorded.
  * A definition that is not a plain object keeps its own data and, read
- * through its prototype, its lifecycle methods.
+ * through its prototype, its lifecycle methods. What its resolution recorded
+ * of its optional parts comes with the copy, and an accessor that throws is
+ * refused naming the plugin (`copyOfDefinition`).
  */
 export function copyPluginDefinitions(
   plugins: readonly PluginDefinition[]
 ): PluginDefinition[] {
-  return plugins.map(plugin => {
-    if (isPlainObject(plugin)) return copyPlainValues(plugin);
-    const copy = copyPlainValues({ ...plugin });
-    for (const key of PLUGIN_CODE_KEYS) {
-      const code: unknown = plugin[key];
-      if (typeof code === "function") Object.assign(copy, { [key]: code });
-    }
-    return copy;
-  });
+  return plugins.map(plugin =>
+    copyOfDefinition(plugin, () => {
+      if (isPlainObject(plugin)) return copyPlainValues(plugin);
+      const copy = copyPlainValues({ ...plugin });
+      for (const key of PLUGIN_CODE_KEYS) {
+        const code: unknown = plugin[key];
+        if (typeof code === "function") Object.assign(copy, { [key]: code });
+      }
+      return copy;
+    })
+  );
 }
 
 /**
@@ -316,6 +325,8 @@ export interface PreSetupPlugin {
    * by reference, a primitive by value) under its path.
    */
   readonly code: readonly (readonly [string, unknown])[];
+  /** What became of its optional parts (`partStatesOf`). */
+  readonly parts: readonly PluginPartState[];
 }
 
 /**
@@ -340,6 +351,7 @@ export function recordPreSetupPlugins(
             .map(rule => rule.capability)
         ),
         code: pluginCode(plugin),
+        parts: partStatesOf(plugin),
       })
     )
   );
@@ -522,6 +534,23 @@ export const NO_PLUGIN_GRANTS: PluginGrants = Object.freeze({
 });
 
 /**
+ * The grants the boot registered, or none when the container holds no boot:
+ * a context built without one is granted nothing.
+ */
+export function readPluginGrants(
+  getService: (name: string) => unknown
+): PluginGrants {
+  try {
+    return (
+      (getService("pluginGrants") as PluginGrants | undefined) ??
+      NO_PLUGIN_GRANTS
+    );
+  } catch {
+    return NO_PLUGIN_GRANTS;
+  }
+}
+
+/**
  * The grants a resolved plugin list holds: every enabled plugin that declares
  * a capability needing consent. Called on a list resolution has already
  * checked (`resolveTransformedPlugins`), where each such plugin is listed by
@@ -544,10 +573,15 @@ export function decidePluginGrants(
   });
 }
 
+/** The `PluginConsent` keys that list plugins by name. */
+export type ConsentKey = "rawSql" | "login" | "aiAppPasses";
+
 /** One capability that needs the app's consent. */
-interface ConsentRule {
+export interface ConsentRule {
   /** The manifest key, as an author writes it. */
   capability: string;
+  /** Where `capabilities` holds it, as the group and the key in it. */
+  manifestPath: readonly [group: string, key: string];
   /** What holding it gives the plugin, for the refusal. */
   grants: string;
   /** Whether a plugin's manifest declares the capability. */
@@ -562,11 +596,12 @@ interface ConsentRule {
    * The `PluginConsent` key the listing is carried under: one of the
    * name lists, never the owner's private hosts, which grant per plugin.
    */
-  consentKey: "rawSql" | "login" | "aiAppPasses";
+  consentKey: ConsentKey;
 }
 
 const RAW_SQL_RULE: ConsentRule = {
   capability: "capabilities.db.rawSql",
+  manifestPath: ["db", "rawSql"],
   grants: "the live database handle at ctx.db.raw, which reaches every table",
   declares: plugin => plugin.capabilities?.db?.rawSql === true,
   listed: consent => consent.rawSql,
@@ -600,6 +635,7 @@ export function isLoginCapable(plugin: PluginDefinition): boolean {
  */
 const AUTH_LOGIN_RULE: ConsentRule = {
   capability: "capabilities.auth.login or a determineUser auth hook",
+  manifestPath: ["auth", "login"],
   grants:
     "the ability to finish logins with ctx.auth.completeLogin, signing in whichever account it names",
   declares: isLoginCapable,
@@ -617,6 +653,7 @@ const AUTH_LOGIN_RULE: ConsentRule = {
  */
 const AI_APP_PASSES_RULE: ConsentRule = {
   capability: "capabilities.auth.aiAppPasses",
+  manifestPath: ["auth", "aiAppPasses"],
   grants:
     "ctx.auth.aiAppPasses, which issues passes that let AI apps act for the people who connect them",
   declares: plugin => plugin.capabilities?.auth?.aiAppPasses === true,
@@ -627,7 +664,8 @@ const AI_APP_PASSES_RULE: ConsentRule = {
   consentKey: "aiAppPasses",
 };
 
-const CONSENT_RULES: readonly ConsentRule[] = [
+/** Every capability that needs the app's consent, one rule each. */
+export const CONSENT_RULES: readonly ConsentRule[] = [
   RAW_SQL_RULE,
   AUTH_LOGIN_RULE,
   AI_APP_PASSES_RULE,

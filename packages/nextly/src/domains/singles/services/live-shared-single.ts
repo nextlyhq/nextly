@@ -11,7 +11,10 @@
  * @module domains/singles/services/live-shared-single
  */
 
-import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SupportedDialect,
+  TransactionContext,
+} from "@nextlyhq/adapter-drizzle/types";
 
 import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
@@ -49,6 +52,7 @@ import {
 import {
   resolveComponentFieldMap,
   tagComponentTypes,
+  tagNestedComponentTypes,
 } from "../../versions/tag-component-types";
 
 /**
@@ -133,6 +137,17 @@ async function liveComponentsIn(
   );
 }
 
+/** The Single's live document as a version holds it, and how another copy is compared with it. */
+export interface LiveSharedSingle extends SharedComparison {
+  live: Record<string, unknown>;
+  /**
+   * A document as a version records it: each field group tagged with its type, one held in a group
+   * or a repeater too, whose value is on the Single's own row. What `live` went through, and so what
+   * a copy compared with it goes through.
+   */
+  asRecorded: (document: Record<string, unknown>) => Record<string, unknown>;
+}
+
 /**
  * Read the Single's live document under the row lock the caller holds.
  *
@@ -145,6 +160,8 @@ export async function liveSharedSingle(
   deps: {
     fieldGroupDataService?: FieldGroupDataService;
     deserialize: (row: Record<string, unknown>) => Record<string, unknown>;
+    /** The database's, which decides how an earlier save left a list of values in it. */
+    dialect: SupportedDialect;
   },
   args: {
     singleMeta: DynamicSingleRecord;
@@ -152,7 +169,7 @@ export async function liveSharedSingle(
     locale: string | null;
     translated: ReadonlySet<string>;
   }
-): Promise<SharedComparison & { live: Record<string, unknown> }> {
+): Promise<LiveSharedSingle> {
   const { singleMeta, entryId } = args;
   const fields = singleMeta.fields;
   const service = deps.fieldGroupDataService;
@@ -166,9 +183,14 @@ export async function liveSharedSingle(
         service.getComponentFields(slug, executor)
       )
     : new Map<string, FieldConfig[]>();
-  // Components live in tables of their own, tagged as a snapshot holds them.
-  const components = tagComponentTypes(
-    await readComponentSubtrees({
+  const asRecorded = (document: Record<string, unknown>) =>
+    tagNestedComponentTypes(document, fields, slug =>
+      componentFields.get(slug)
+    ) as Record<string, unknown>;
+  const live = asRecorded({
+    ...deps.deserialize(convertTimestampsToCamelCase({ ...(row ?? {}) })),
+    // Components live in tables of their own.
+    ...(await readComponentSubtrees({
       fieldGroupDataService: service,
       tx,
       entryId,
@@ -177,21 +199,17 @@ export async function liveSharedSingle(
       locale: args.locale ?? undefined,
       reason: "shared-publish-base-component-read",
       logContext: { single: singleMeta.slug },
-    }),
-    fields,
-    slug => componentFields.get(slug)
-  );
-  const live = {
-    ...deps.deserialize(convertTimestampsToCamelCase({ ...(row ?? {}) })),
-    ...components,
-  };
+    })),
+  });
   return {
     live,
+    asRecorded,
     ...(await sharedComparison({
       fields,
       translated: args.translated,
       document: live,
       componentFields,
+      dialect: deps.dialect,
       isComponentLocalized: slug =>
         service
           ? service.isComponentLocalized(slug, executor)
@@ -233,6 +251,7 @@ export async function sharedComparison(args: {
   translated: ReadonlySet<string>;
   document: Record<string, unknown>;
   componentFields: ReadonlyMap<string, FieldConfig[]>;
+  dialect: SupportedDialect;
   isComponentLocalized: (slug: string) => Promise<boolean>;
   unordered?: readonly string[];
 }): Promise<SharedComparison> {
@@ -287,7 +306,7 @@ export async function sharedComparison(args: {
     // The same decimal written another way is the same shared value, and so is a checkbox kept
     // as 1 or 0 where another copy keeps it as true or false.
     views: withCheckboxesByValue(
-      withDecimalsByValue(views, fields, args.componentFields),
+      withDecimalsByValue(views, fields, args.componentFields, args.dialect),
       fields
     ),
     byHand,

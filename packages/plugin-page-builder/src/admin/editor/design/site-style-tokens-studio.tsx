@@ -30,7 +30,6 @@ import {
   variableMatchesByTab,
 } from "@nextlyhq/builder/shell";
 import { usePluginClientConfig } from "@nextlyhq/plugin-sdk/admin";
-import { useCan } from "@nextlyhq/plugin-sdk/client";
 import {
   createContext,
   useCallback,
@@ -71,6 +70,7 @@ import {
   useVariablesClient,
   type CleanUpResult,
 } from "../../variables-client";
+import { useMayChangeDesign } from "../editor-rights";
 
 import { useDesignBrowse, useDesignHeaderSlot } from "./design-panel";
 import { PublishDesignChangesInHeader } from "./publish-design-changes";
@@ -183,7 +183,7 @@ export function TokensStudio({
   // The server refuses a change to the site style without this grant; the
   // panel shows the variables read-only rather than offering edits it would
   // refuse.
-  const mayChange = useCan("update-site-style");
+  const mayChange = useMayChangeDesign();
   const headerSlot = useDesignHeaderSlot();
   /*
    * What the CANVAS resolves, which is what the studio has to show and edit.

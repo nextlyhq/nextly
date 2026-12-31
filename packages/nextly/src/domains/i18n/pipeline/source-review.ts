@@ -27,6 +27,7 @@ import { VersionsRepository } from "../../versions/versions-repository";
 import { isBlank } from "../blank-value";
 import type { SanitizedLocalizationConfig } from "../config/types";
 import { appLocalization } from "../configured-locales";
+import { heldOverlayOn } from "../held-text";
 import {
   publishesPerLanguage,
   storesPerLanguage,
@@ -60,7 +61,7 @@ import {
 } from "../runtime/companion-io";
 import { isCompanionReady } from "../runtime/companion-readiness";
 import { withComponentShapesOf } from "../runtime/component-shapes";
-import { heldOverlayOn, type SharedStructureShape } from "../shared-structure";
+import type { SharedStructureShape } from "../shared-structure";
 
 import {
   assertFieldsEditable,

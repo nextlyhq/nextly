@@ -22,6 +22,8 @@
  */
 
 import type { Door, RiskLevel } from "../../../operations/definition";
+import type { EntityNameProblem } from "../../../operations/run/entity-permission";
+import type { EntityKind } from "../../../operations/run/request";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 
@@ -48,6 +50,34 @@ export const OPERATION_CODES = defineCodes({
           what: error.publicMessage,
           why: "The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.",
           next: "Ask someone who manages AI access to raise the level in Settings › AI › Access, or run it with your own sign-in rather than an agent pass.",
+        }),
+      },
+    ],
+  },
+  AGENT_CHANGE_LIMIT_REACHED: {
+    cause:
+      "An agent asked to change more items on a live site than one agent may in 10 minutes, so its run was refused before anything was changed.",
+    from: [
+      {
+        code: "AGENT_CHANGE_LIMIT_REACHED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.",
+          next: "Wait as long as the message says, or change fewer items at once.",
+        }),
+      },
+    ],
+  },
+  AGENT_CHANGES_NOT_COUNTED: {
+    cause:
+      "A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed.",
+    from: [
+      {
+        code: "AGENT_CHANGES_NOT_COUNTED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.",
+          next: "Run it again in a minute or two. If it goes on, whoever runs the site should check its database.",
         }),
       },
     ],
@@ -175,6 +205,21 @@ export const OPERATION_CODES = defineCodes({
   BACKGROUND_RUN_NOT_FOUND: {
     cause:
       "No background run has the ID given, or the person asking may not follow the one that has it, so nothing was read or changed.",
+    from: [
+      {
+        code: "NOT_FOUND",
+        reason: "plugin-run-not-found",
+        describe: () => ({
+          what: "The plugin has no background run by that ID. Nothing was read or changed.",
+          why: "A plugin sees only the runs of its own kinds; another's run and one that isn't there are answered alike.",
+          next: "Run `nextly jobs list` for the runs you may follow, and check the ID.",
+        }),
+      },
+    ],
+  },
+  BACKGROUND_RUN_STEER_REFUSED: {
+    cause:
+      "The person asking may follow the background run but may not cancel or resume it: the kind of run it is lets only some people steer it, so nothing was changed.",
   },
   BACKGROUND_RUN_FAILED: {
     cause:
@@ -345,31 +390,109 @@ export function apiKeysNeedSignIn(command: readonly string[]): CliError {
 
 /** What each kind an operation may only be in Nextly's fixed set for declares, as a refusal says it. */
 const UNTRUSTED_KIND_WORDS: Readonly<
-  Record<"background-run" | "own-approval-requests", string>
+  Record<
+    "background-run" | "own-approval-requests" | "entity" | "review-state",
+    string
+  >
 > = {
   "background-run":
     "is judged on the background run it reads or steers (background-run), and only Nextly's own jobs operations may",
   "own-approval-requests":
     "is handed the caller's own approval requests (own-approval-requests), and only Nextly's own approvals operations may",
+  entity:
+    "is judged on the collection or Single its input names (entity), and only Nextly's own content and trash operations may",
+  "review-state":
+    "reads review state as whoever asks (review-state), and only Nextly's own workflows operations may",
 };
 
 /**
  * `command` declares it runs without access checks, is judged on the background run it reads
- * (`background-run`), or is handed the caller's own approval requests (`own-approval-requests`),
- * and is not in Nextly's fixed set for that kind.
+ * (`background-run`), is handed the caller's own approval requests (`own-approval-requests`), is
+ * judged on the collection or Single its input names (`entity`), or reads review state as whoever
+ * asks (`review-state`), and is not in Nextly's fixed set for that kind.
  */
 export function operationNotTrusted(
   command: readonly string[],
-  kind: "maintenance" | "project" | "background-run" | "own-approval-requests"
+  kind:
+    | "maintenance"
+    | "project"
+    | "background-run"
+    | "own-approval-requests"
+    | "entity"
+    | "review-state"
 ): CliError {
   return new CliError("OPERATION_NOT_TRUSTED", {
     what:
-      kind === "background-run" || kind === "own-approval-requests"
+      kind === "background-run" ||
+      kind === "own-approval-requests" ||
+      kind === "entity" ||
+      kind === "review-state"
         ? `\`${commandLine(command)}\` declares that it ${UNTRUSTED_KIND_WORDS[kind]}. Nothing was read or changed.`
         : `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
     why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",
     next: "If a plugin declares this operation, update the plugin or remove it from `plugins` in `nextly.config.ts`.",
     context: { kind },
+  });
+}
+
+/** What is wrong with how an input names a collection or Single, as its refusal says it. */
+const ENTITY_NAME_PROBLEMS: Readonly<Record<EntityNameProblem, string>> = {
+  none: "its input names neither",
+  both: "its input names both",
+  "not-a-slug": "what its input names is not a slug",
+};
+
+/**
+ * A run of `command`, judged on the collection or Single its input names, whose input names no
+ * one of them. Under `INPUT_REFUSED`, like any other input a command refuses. The value given is
+ * not repeated: it can be anything.
+ */
+export function entityNotNamed(
+  command: readonly string[],
+  problem: EntityNameProblem
+): CliError {
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${commandLine(command)}\` works on one collection or one Single, and ${ENTITY_NAME_PROBLEMS[problem]}. Nothing was read or changed.`,
+    why: "The permission the run needs is the one on the collection or Single it names, so it runs only when its input names exactly one, by its slug: lowercase letters, numbers, hyphens and underscores, starting with a letter.",
+    next: "Name one collection or one Single by its slug, and run it again.",
+    context: { problem },
+  });
+}
+
+/** A collection and a Single, as a refusal says what a name is. */
+const ENTITY_KIND_WORDS: Readonly<Record<EntityKind, string>> = {
+  collection: "a collection",
+  single: "a Single",
+};
+
+/**
+ * The site has no collection or Single named `slug`, or has one of the other kind (`found`) than
+ * the input of `command` took it for. Said only to someone who holds the permission on `slug`:
+ * anyone else is told which permission they lack, the same whether it exists or not. What to try
+ * instead of a name the site doesn't have is said in one place, the last `next` here.
+ */
+export function entityNotFound(
+  command: readonly string[],
+  slug: string,
+  found: EntityKind | null
+): CliError {
+  const line = commandLine(command);
+  if (found !== null) {
+    const is = ENTITY_KIND_WORDS[found];
+    const taken =
+      ENTITY_KIND_WORDS[found === "collection" ? "single" : "collection"];
+    return new CliError("INPUT_REFUSED", {
+      what: `\`${line}\` was given \`${slug}\` as ${taken}, and it is ${is}. Nothing was read or changed.`,
+      why: "A collection and a Single are named apart, so a run never works on one taken for the other.",
+      next: `Name \`${slug}\` as ${is}, and run it again.`,
+      context: { slug },
+    });
+  }
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${line}\` found no collection or Single named \`${slug}\`. Nothing was read or changed.`,
+    why: "The name is none of the collections and Singles the site has.",
+    next: "Check the name against the site's collections and Singles, and run it again.",
+    context: { slug },
   });
 }
 
@@ -502,6 +625,23 @@ export function backgroundRunNotFound(
     what: `\`${commandLine(command)}\` found no background run ${id} that you may follow. Nothing was read or changed.`,
     why: "A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.",
     next: "Run `nextly jobs list` for the runs you may follow, and check the ID.",
+    context: { id },
+  });
+}
+
+/**
+ * The person may follow the background run `id` but its kind's own steer check refuses them
+ * cancelling or resuming it: a run of a plugin's kind may let only its starter, or those who
+ * manage what it does, steer it.
+ */
+export function backgroundRunSteerRefused(
+  command: readonly string[],
+  id: string
+): CliError {
+  return new CliError("BACKGROUND_RUN_STEER_REFUSED", {
+    what: `\`${commandLine(command)}\` may not steer background run ${id}. Nothing was changed.`,
+    why: "You may follow this run, but the kind of run it is lets only some people cancel or resume it, such as the person who started it.",
+    next: "Ask the person who started the run, or someone who manages what it does, to steer it.",
     context: { id },
   });
 }

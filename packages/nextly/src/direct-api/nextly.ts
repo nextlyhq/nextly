@@ -107,6 +107,7 @@ import {
   createApiKeysNamespace,
   createFilesNamespace,
   createContentEventsNamespace,
+  createFieldsNamespace,
   createTrashNamespace,
   createJobsNamespace,
   createNoticesNamespace,
@@ -131,6 +132,7 @@ import {
   type ApiKeysNamespace,
   type FilesNamespace,
   type ContentEventsNamespace,
+  type FieldsNamespace,
   type TrashNamespace,
   type TrashRestoreArgs,
   type JobsNamespace,
@@ -357,6 +359,8 @@ export class Nextly implements NextlyContext {
   public readonly files: FilesNamespace;
   /** @experimental Deleted entries: list, restore, empty. */
   public readonly trash: TrashNamespace;
+  /** @experimental What a collection or a Single is made of, as the caller may know it. */
+  public readonly fields: FieldsNamespace;
 
   /**
    * Create a new Nextly instance.
@@ -467,6 +471,8 @@ export class Nextly implements NextlyContext {
       createTrashNamespace(this),
       this.defaultConfig
     );
+    // Not handed the defaults: trust changes nothing of what it answers.
+    this.fields = withLanguagesPinned(createFieldsNamespace(this));
     this.principals = createNextlyPrincipals();
     this.files = withLanguagesPinned(createFilesNamespace());
 
@@ -1414,6 +1420,12 @@ export const nextly = {
     empty: async args => (await requireNextlyOnceStarted()).trash.empty(args),
   } satisfies TrashNamespace,
 
+  fields: {
+    describe: async args =>
+      (await requireNextlyOnceStarted()).fields.describe(args),
+    check: async args => (await requireNextlyOnceStarted()).fields.check(args),
+  } satisfies FieldsNamespace,
+
   // Checked against the namespace's own type, so a method added there and
   // not delegated here is a compile error rather than a gap a caller finds.
   releases: {
@@ -1470,6 +1482,8 @@ export const nextly = {
   workflows: {
     reviewState: async args =>
       (await requireNextlyOnceStarted()).workflows.reviewState(args),
+    definitionOf: async args =>
+      (await requireNextlyOnceStarted()).workflows.definitionOf(args),
     takeStep: async args =>
       (await requireNextlyOnceStarted()).workflows.takeStep(args),
     assign: async args =>

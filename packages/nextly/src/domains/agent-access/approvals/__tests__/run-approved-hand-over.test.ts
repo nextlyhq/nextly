@@ -179,6 +179,8 @@ async function depsFor(operation = keyRequest): Promise<ApprovedRunDeps> {
             redirectUri: null,
             codeChallenge: null,
             scope: null,
+            ceiling: null,
+            issuedBy: null,
           },
         ]),
       standingOf: () => Promise.resolve({ isActive: true, sessionEpoch: 0 }),

@@ -379,9 +379,10 @@ function update(
   given: string,
   options: UpdateCommandOptions,
   plugins: Record<string, string> = { "@acme/notes": "1.0.0" },
-  extra: { catalogue?: typeof GRADUATED } = {}
+  extra: { catalogue?: typeof GRADUATED } = {},
+  notHttps?: string
 ) {
-  const registry = fixtureRegistry({ packages: PACKAGES });
+  const registry = fixtureRegistry({ packages: PACKAGES, notHttps });
   const run = runUpdate(
     given,
     { ...options, cwd },
@@ -420,6 +421,23 @@ describe("what is refused or left before a plan", () => {
       next: "Run `nextly plugins update` without `--site` on your machine, commit the change, and deploy it.",
     });
     expect(registry.asked).toEqual([]);
+    expect(await files()).toEqual(before);
+  });
+
+  it("refuses where the registry's credentials would travel over http, naming the registry", async () => {
+    await project(V1);
+    const before = await files();
+    const { run } = update(
+      "@acme/notes",
+      {},
+      undefined,
+      undefined,
+      "http://npm.acme.example/"
+    );
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_REGISTRY_NOT_HTTPS",
+      why: expect.stringContaining("http://npm.acme.example/") as string,
+    });
     expect(await files()).toEqual(before);
   });
 

@@ -1212,3 +1212,23 @@ export {
   type StyleGuideRequest,
   type StyleGuideState,
 } from "./style-guide/style-guide-state";
+
+/**
+ * The kinds of change the person may make, as the shell's `allowedEdits`
+ * takes them, and the reads a host's own controls hold by: whether a kind is
+ * allowed, and the sentence a held control or a refused edit says, from the
+ * same words the shell's controls use.
+ *
+ * @experimental
+ */
+export {
+  editAllowed,
+  heldForRole,
+  refusedForRole,
+  useAllowedEdits,
+  useHeldForRole,
+  type EditorAllowedEdits,
+} from "./rights/editor-rights";
+export { DESIGN_SYSTEM_RIGHT_WORDS, ROLE_RIGHT_WORDS } from "./glossary/words";
+export { HeldForRole } from "./inspector/held-for-role";
+export { HELD_KINDS } from "./rights/held-kinds";

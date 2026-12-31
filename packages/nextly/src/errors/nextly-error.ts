@@ -13,6 +13,7 @@ import {
 } from "./error-codes";
 import type {
   ApprovalBlockedPublicData,
+  ConnectionsEndingPublicData,
   JobActionRefusalPublicData,
   NotMigratedPublicData,
   ProtocolVersionPublicData,
@@ -21,6 +22,7 @@ import type {
   ReleaseProblemsPublicData,
   RuleCouldNotRunPublicData,
   SharedFieldsConflictPublicData,
+  SharedNamePublicData,
   StaleVersionPublicData,
   VersionRequiredPublicData,
   ValidationPublicData,
@@ -747,6 +749,77 @@ export class NextlyError extends Error {
   }
 
   /**
+   * An agent asked to change more on a live site than one may in ten minutes.
+   * Says what the run counts as, what is left and how long until it fits, so
+   * the agent can wait or ask for less.
+   *
+   * @experimental
+   */
+  static agentChangeLimitReached(opts: {
+    /** The most items, and the minutes it is for. */
+    most: number;
+    minutes: number;
+    /** How many the run would change, and how many would fit now. */
+    asked: number;
+    left: number;
+    retryAfterSeconds: number;
+  }): NextlyError {
+    const { most, minutes, asked, left, retryAfterSeconds: seconds } = opts;
+    const run =
+      asked > most
+        ? `This run counts as ${asked}, which takes all ${most} at once, and`
+        : `This run counts as ${asked}, and`;
+    const remaining = left === 0 ? "none" : String(left);
+    const wait =
+      seconds < 90
+        ? `${seconds} ${seconds === 1 ? "second" : "seconds"}`
+        : `${Math.ceil(seconds / 60)} minutes (${seconds} seconds)`;
+    return new NextlyError({
+      code: "AGENT_CHANGE_LIMIT_REACHED",
+      publicMessage: `Limit reached: an agent may change at most ${most} items in ${minutes} minutes on a live site. ${run} ${remaining} ${left === 1 ? "is" : "are"} left. Nothing was changed. Try again in ${wait}${left > 0 ? ", or change fewer items" : ""}.`,
+      publicData: { retryAfterSeconds: seconds, asked, left },
+      logContext: { reason: "agent-change-limit" },
+    });
+  }
+
+  /**
+   * An agent asked for more at once than one may ever change so on a live site.
+   * It names no wait, since none makes it fit: only asking for less does.
+   *
+   * @experimental
+   */
+  static agentChangesNeverFit(opts: {
+    /** The most items, and the minutes it is for. */
+    most: number;
+    minutes: number;
+    /** How many items the plan counts as. */
+    asked: number;
+  }): NextlyError {
+    const { most, minutes, asked } = opts;
+    return new NextlyError({
+      code: "AGENT_CHANGE_LIMIT_REACHED",
+      publicMessage: `Limit reached: an agent may change at most ${most} items in ${minutes} minutes on a live site. This plan counts as ${asked}, so it never fits at once. Nothing was changed. Split it into smaller plans.`,
+      publicData: { asked, most },
+      logContext: { reason: "agent-changes-never-fit" },
+    });
+  }
+
+  /**
+   * An agent's change that could not be counted, since the site's database
+   * didn't answer, and so wasn't made.
+   *
+   * @experimental
+   */
+  static agentChangesNotCounted(): NextlyError {
+    return new NextlyError({
+      code: "AGENT_CHANGES_NOT_COUNTED",
+      publicMessage:
+        "This site can't count agents' changes right now, so nothing was changed. Try again shortly.",
+      logContext: { reason: "agent-change-limit-store-unavailable" },
+    });
+  }
+
+  /**
    * An agent pass asked for while AI access is Off. The message names the
    * switch that holds it there: the setting an owner turns on in Settings,
    * or the deploy-time lock (`NEXTLY_AI=off`, or the config's `ai: "off"`),
@@ -926,11 +999,14 @@ export class NextlyError extends Error {
    */
   static invalidInput(opts: {
     message: string;
+    /** The things that have the name given, where several have it. */
+    data?: SharedNamePublicData;
     logContext?: Record<string, unknown>;
   }): NextlyError {
     return new NextlyError({
       code: "INVALID_INPUT",
       publicMessage: opts.message,
+      publicData: opts.data,
       logContext: opts.logContext,
     });
   }
@@ -972,14 +1048,16 @@ export class NextlyError extends Error {
      * its documents, the problems by code and member; for a release that
      * cannot be deleted, the reason; for a pending change refused over the
      * fields every language shares, why and which fields; for a workflow
-     * step, the parts it could not move and why.
+     * step, the parts it could not move and why; for "revoke all" of what is
+     * connected, what it would end now.
      */
     data?:
       | ReleaseProblemsPublicData
       | ReleaseNotDeletablePublicData
       | SharedFieldsConflictPublicData
       | WorkflowRefusalPublicData
-      | JobActionRefusalPublicData;
+      | JobActionRefusalPublicData
+      | ConnectionsEndingPublicData;
     cause?: Error;
     logContext?: Record<string, unknown>;
   }): NextlyError {

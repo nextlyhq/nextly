@@ -5,6 +5,12 @@
  *
  * - A fresh site reads Off, never changed and not locked, with nothing
  *   stored.
+ * - Who reads what: a holder of Manage AI access reads the whole record; a
+ *   person with any other role, a preset's or a custom one such as Customer,
+ *   reads the level and whether AI is turned off, and nothing more; an account
+ *   with no role, a visitor, an API key and an agent's pass are refused. A role
+ *   taken away stops the reading at once, though the session still names it,
+ *   and roles that can't be read answer an error, never the level.
  * - A person holding Manage AI access changes it: an owner, and a person
  *   whose custom role was given the permission. Each change stores the level
  *   with who and when, writes one `ai-access` activity row naming the person
@@ -26,6 +32,13 @@
  *   and of two changes sent at once from the same level, exactly one lands.
  * - A change whose owners' email cannot be queued is undone whole: no level,
  *   no activity row and no queued email are left, on the real transaction.
+ *
+ * - Who may connect AI apps is read and changed under the same path by a
+ *   person who manages AI access alone, who gets the site's role names; a
+ *   person who may only read settings gets nothing of it.
+ * - A person who manages AI access is told whether AI apps can connect to the
+ *   site at all, which is whether the boot granted a plugin their passes, and
+ *   that they can't where the boot's grants aren't there to read.
  *
  * Every refusal is also checked against the stored record, the rows and the
  * emails, so a refusal that came after the write fails here rather than
@@ -49,11 +62,14 @@ import {
 import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
 import { seedRolePresets } from "../../database/seeders/role-presets";
+import { container } from "../../di/container";
+import { AI_APP_CONNECTORS_DEFAULT } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import type {
   ApiKeyService,
   ApiKeyTokenType,
 } from "../../domains/auth/services/api-key-service";
+import { PUBLIC_ROLE_SLUG } from "../../domains/auth/services/public-role";
 import { recordAIAccessChange } from "../../domains/command-door/ai-access-activity";
 import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
 import {
@@ -64,11 +80,16 @@ import {
   changeAIAccess,
   type AIAccessChangeDeps,
 } from "../../domains/command-door/ai-access-setting";
+import { AI_APP_CONNECTORS_META_KEY } from "../../domains/command-door/ai-app-connectors";
 import { defineEmailProvider } from "../../domains/email/provider-definition";
 import type { EmailService } from "../../domains/email/services/email-service";
 import type { EmailProviderAdapter } from "../../domains/email/types";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { seedAllPermissions } from "../../init/seed-permissions";
+import {
+  NO_PLUGIN_GRANTS,
+  type PluginGrants,
+} from "../../plugins/plugin-consent";
 import { definePlugin } from "../../plugins/plugin-context";
 import {
   createTestNextly,
@@ -80,6 +101,22 @@ import { SUPER_ADMIN_SLUG } from "../../services/access/super-admin";
 import { ServiceContainer } from "../../services/index";
 import { _resetEnvCache } from "../../shared/lib/env";
 import { consoleLogger } from "../../shared/types";
+
+/** Whether the read of a person's roles fails, as with a database that is away. */
+const rolesRead = vi.hoisted(() => ({ fails: false }));
+
+// The real module, its one read of a person's roles failing when asked to.
+vi.mock("../../services/lib/permissions", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../services/lib/permissions")>();
+  return {
+    ...actual,
+    directRoleIdsOfUsers: (userIds: readonly string[]) =>
+      rolesRead.fails
+        ? Promise.reject(new Error("the roles could not be read"))
+        : actual.directRoleIdsOfUsers(userIds),
+  };
+});
 
 const ORIGIN = "http://localhost";
 const SECRET = process.env.NEXTLY_SECRET ?? "";
@@ -105,6 +142,9 @@ const capturing = defineEmailProvider<Record<string, never>>({
   }),
 });
 
+/** The plugin of this install that may issue passes to AI apps. */
+const AI_APPS_PLUGIN = "ai-access-apps";
+
 interface ActivityRow {
   id: string;
   actorType: string | null;
@@ -127,9 +167,10 @@ async function rest(
   method: "GET" | "PATCH",
   headers: Headers,
   body?: unknown,
-  origin: string = ORIGIN
+  origin: string = ORIGIN,
+  path: string[] = ["ai-access"]
 ): Promise<Answer> {
-  const req = new Request(`${ORIGIN}/api/ai-access`, {
+  const req = new Request(`${ORIGIN}/api/${path.join("/")}`, {
     method,
     headers: {
       origin,
@@ -139,7 +180,7 @@ async function rest(
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const res = await createDynamicHandlers()[method](req, {
-    params: Promise.resolve({ params: ["ai-access"] }),
+    params: Promise.resolve({ params: path }),
   });
   const text = await res.text();
   let parsed: Record<string, unknown> = {};
@@ -180,8 +221,14 @@ for (const dialect of getConfiguredTestDialects()) {
     let editor: { headers: Headers; id: string };
     /** A person who may read settings and nothing of AI access. */
     let settingsReader: { headers: Headers; id: string };
+    /** A person whose custom role, Customer, may read media and no more. */
+    let customer: { headers: Headers; id: string; roleId: string };
+    /** An account that holds no role. */
+    let roleless: { headers: Headers; id: string };
     /** A role-based key whose role holds Manage AI access. */
     let stewardKey: string;
+    /** A role-based key of the Customer role. */
+    let customerKey: string;
     /** The owner's full-access key. */
     let ownerKey: string;
     /** An agent pass minted for the owner. */
@@ -213,14 +260,14 @@ for (const dialect of getConfiguredTestDialects()) {
       return ids;
     }
 
-    async function sessionOf(id: string, name: string, roleId: string) {
+    async function sessionOf(id: string, name: string, roleId?: string) {
       const token = await signAccessToken(
         await buildClaims({
           userId: id,
           email: `${name}@ai-access.test`,
           name,
           image: null,
-          roleIds: [roleId],
+          roleIds: roleId === undefined ? [] : [roleId],
           sessionEpoch: 0,
         }),
         SECRET
@@ -324,7 +371,15 @@ for (const dialect of getConfiguredTestDialects()) {
             nextly: ">=0.0.0",
             contributes: { emailProviders: [capturing] },
           } as never),
+          // One the app lets issue passes to AI apps.
+          definePlugin({
+            name: AI_APPS_PLUGIN,
+            version: "1.0.0",
+            nextly: ">=0.0.0",
+            capabilities: { auth: { aiAppPasses: true } },
+          }),
         ],
+        pluginConsent: { rawSql: [], aiAppPasses: [AI_APPS_PLUGIN] },
       });
       await t.nextly.emailProviders.create({
         data: {
@@ -388,6 +443,29 @@ for (const dialect of getConfiguredTestDialects()) {
         "settings-reader",
         String(readerRole.item.id)
       );
+      const customerRole = await t.nextly.roles.create({
+        data: {
+          name: "Customer",
+          slug: "customer",
+          permissionIds: await permissionIds(["read-media"]),
+        },
+      });
+      const customerRoleId = String(customerRole.item.id);
+      customer = {
+        ...(await person(services, "customer", customerRoleId)),
+        roleId: customerRoleId,
+      };
+      const noRole = await t.nextly.users.create({
+        email: "no-role@ai-access.test",
+        password: "Password123!",
+        data: { name: "no-role", isActive: true },
+      });
+      const noRoleId = String((noRole.item as { id: string | number }).id);
+      roleless = {
+        id: noRoleId,
+        headers: await sessionOf(noRoleId, "no-role"),
+      };
+      customerKey = await keyOf(customer.id, "role-based", customerRoleId);
       stewardKey = await keyOf(steward.id, "role-based", stewardRoleId);
       ownerKey = await keyOf(rootId, "full-access");
       const ownerClaims = await buildClaims({
@@ -412,6 +490,7 @@ for (const dialect of getConfiguredTestDialects()) {
     beforeEach(async () => {
       bootWith(undefined);
       await meta.delete(AI_ACCESS_META_KEY);
+      await meta.delete(AI_APP_CONNECTORS_META_KEY);
       sent.length = 0;
     });
 
@@ -429,11 +508,138 @@ for (const dialect of getConfiguredTestDialects()) {
         storedLevel: "off",
         lockedBy: null,
         changedAt: null,
+        turnedOff: false,
+        aiAppsCanConnect: true,
       });
-      // A person who may read settings reads it too.
-      expect((await rest("GET", settingsReader.headers)).body).toEqual(
-        answer.body
-      );
+    });
+
+    it.each([
+      ["an owner", () => owner.headers],
+      ["a person whose role was given Manage AI access", () => steward.headers],
+    ])("answers %s the whole record", async (_name, headers) => {
+      await setTo("drafts");
+      const answer = await rest("GET", headers());
+      expect(answer.status, answer.text).toBe(200);
+      expect(answer.body).toEqual({
+        level: "drafts",
+        storedLevel: "drafts",
+        lockedBy: null,
+        changedAt: expect.any(String),
+        turnedOff: false,
+        aiAppsCanConnect: true,
+      });
+    });
+
+    it.each<[string, () => PluginGrants | undefined]>([
+      ["no plugin was granted their passes", () => NO_PLUGIN_GRANTS],
+      [
+        "the boot's grants were recorded without them",
+        () => ({ rawSql: [], login: [] }),
+      ],
+      ["there are no grants", () => undefined],
+      [
+        "the grants aren't registered",
+        () => {
+          throw new Error('Service "pluginGrants" is not registered');
+        },
+      ],
+    ])(
+      "says AI apps can't connect where %s, and still answers the rest",
+      async (_name, grants) => {
+        await setTo("drafts");
+        const get = container.get.bind(container);
+        const reads = vi
+          .spyOn(container, "get")
+          .mockImplementation(((name: string) =>
+            name === "pluginGrants" ? grants() : get(name)) as typeof get);
+        try {
+          const answer = await rest("GET", steward.headers);
+          expect(answer.status, answer.text).toBe(200);
+          expect(answer.body).toMatchObject({
+            level: "drafts",
+            storedLevel: "drafts",
+            aiAppsCanConnect: false,
+          });
+        } finally {
+          reads.mockRestore();
+        }
+      }
+    );
+
+    it.each([
+      ["the Admin preset role", () => admin.headers],
+      ["the Editor preset role", () => editor.headers],
+      ["a role that may only read settings", () => settingsReader.headers],
+      ["a custom role, Customer", () => customer.headers],
+    ])(
+      "answers a person with %s the level and whether AI is turned off, and nothing more",
+      async (_name, headers) => {
+        await setTo("full");
+        const on = await rest("GET", headers());
+        expect(on.status, on.text).toBe(200);
+        expect(on.body).toEqual({ level: "full", turnedOff: false });
+
+        // Turned off: neither the stored Full nor the switch is named.
+        for (const [variable, configuration] of [
+          ["off", false],
+          [undefined, true],
+        ] as const) {
+          bootWith(variable, configuration);
+          expect((await rest("GET", headers())).body).toEqual({
+            level: "off",
+            turnedOff: true,
+          });
+        }
+      }
+    );
+
+    it("refuses an account with no role, as its permissions do, and tells it nothing", async () => {
+      await setTo("full");
+      const answer = await rest("GET", roleless.headers);
+      expect(answer.status).toBe(403);
+      expect(errorOf(answer)).toMatchObject({
+        code: "FORBIDDEN",
+        message: "You can't do that.",
+      });
+      expect(answer.text).not.toContain("full");
+    });
+
+    it("refuses a visitor as not signed in", async () => {
+      const answer = await rest("GET", {});
+      expect(answer.status).toBe(401);
+      expect(errorOf(answer).code).toBe("AUTH_REQUIRED");
+    });
+
+    it("refuses an API key whose maker's role reads the level, as its permissions do", async () => {
+      // The control: the key's maker reads it, signed in.
+      expect((await rest("GET", customer.headers)).status).toBe(200);
+      const answer = await rest("GET", {
+        authorization: `Bearer ${customerKey}`,
+      });
+      expect(answer.status).toBe(403);
+      expect(errorOf(answer).message).toBe("You can't do that.");
+    });
+
+    it("stops answering a person at once when their only role is taken away, though their session names it", async () => {
+      const services = new ServiceContainer(t.adapter);
+      const leaver = await person(services, "leaver", customer.roleId);
+      expect((await rest("GET", leaver.headers)).status).toBe(200);
+      await services.userRoles.unassignRoleFromUser(leaver.id, customer.roleId);
+      expect((await rest("GET", leaver.headers)).status).toBe(403);
+    });
+
+    it("answers an error, never the level, when a person's roles can't be read", async () => {
+      await setTo("full");
+      // The control: the same person reads it while their roles can be read.
+      expect((await rest("GET", editor.headers)).status).toBe(200);
+      rolesRead.fails = true;
+      try {
+        const answer = await rest("GET", editor.headers);
+        expect(answer.status).toBe(500);
+        expect(answer.text).not.toContain("full");
+      } finally {
+        rolesRead.fails = false;
+      }
     });
 
     it("moves Off to Drafts for an owner: stored with who and when, one row, one email per active owner", async () => {
@@ -448,6 +654,8 @@ for (const dialect of getConfiguredTestDialects()) {
         level: "drafts",
         storedLevel: "drafts",
         lockedBy: null,
+        // The admin puts this answer in place of its read.
+        aiAppsCanConnect: true,
       });
       expect(await stored()).toMatchObject({
         level: "drafts",
@@ -803,6 +1011,144 @@ for (const dialect of getConfiguredTestDialects()) {
         );
         expect(sentTo()).toEqual([owner.email, secondOwner.email].sort());
       }
+    });
+
+    describe("who may connect AI apps", () => {
+      const who = (
+        method: "GET" | "PATCH",
+        headers: Headers,
+        body?: unknown,
+        origin?: string
+      ) =>
+        rest(method, headers, body, origin, ["ai-access", "who-may-connect"]);
+      const storedWho = async () =>
+        (await meta.getEntry(AI_APP_CONNECTORS_META_KEY)).present;
+      const toSuperAdmins = { version: null, to: { who: "super-admins" } };
+
+      it("names the site's own roles a fresh site leaves out, to a person who manages AI access", async () => {
+        const answer = await who("GET", steward.headers);
+        expect(answer.status, answer.text).toBe(200);
+        expect(answer.body).toMatchObject({
+          choice: { who: "default" },
+          version: null,
+          changedAt: null,
+        });
+        const names = (key: "roles" | "leftOut") =>
+          (answer.body[key] as { name: string }[]).map(({ name }) => name);
+        expect(names("leftOut")).toEqual(
+          AI_APP_CONNECTORS_DEFAULT.letsIn({ isSystem: false })
+            ? []
+            : ["aa-reader", "aa-steward", "Customer"]
+        );
+        expect(names("roles")).toEqual(
+          expect.arrayContaining(["Admin", "Editor", "aa-reader"])
+        );
+        expect(names("roles")).not.toContain("Public");
+      });
+
+      it.each([
+        ["a person who may only read settings", () => settingsReader.headers],
+        ["a person with the Admin preset role", () => admin.headers],
+        [
+          "an API key whose role holds Manage AI access",
+          () => ({ authorization: `Bearer ${stewardKey}` }),
+        ],
+        [
+          "an owner's full-access key",
+          () => ({ authorization: `Bearer ${ownerKey}` }),
+        ],
+      ])(
+        "is neither read nor changed by %s",
+        async (_name, headers: () => Headers) => {
+          const read = await who("GET", headers());
+          expect(read.status).toBe(403);
+          expect(read.text).not.toContain("aa-steward");
+          expect((await who("PATCH", headers(), toSuperAdmins)).status).toBe(
+            403
+          );
+          expect(await storedWho()).toBe(false);
+          expect(sent).toEqual([]);
+        }
+      );
+
+      it("is not changed from another site's page", async () => {
+        const answer = await who(
+          "PATCH",
+          owner.headers,
+          toSuperAdmins,
+          "https://elsewhere.example"
+        );
+        expect(answer.status).toBe(403);
+        expect(errorOf(answer).code).toBe("CSRF_FAILED");
+        expect(await storedWho()).toBe(false);
+      });
+
+      it("moves to a chosen role: stored, one row with its id, one email per active owner with its name", async () => {
+        const before = await accessRows();
+        const answer = await who("PATCH", owner.headers, {
+          version: null,
+          to: { who: "chosen", roleIds: [steward.roleId] },
+        });
+        expect(answer.status, answer.text).toBe(200);
+        expect(answer.body.message).toBe(
+          "Who may connect AI apps changed to Chosen roles (aa-steward)."
+        );
+        const row = await rowAddedSince(before);
+        expect(row).toMatchObject({
+          userId: owner.id,
+          entryId: "who-may-connect",
+          entryTitle: "Who may connect AI apps",
+        });
+        expect(factsOf(row)).toEqual({
+          setting: "who-may-connect",
+          from: "default",
+          to: "chosen",
+          fromRoles: [],
+          toRoles: [steward.roleId],
+          changedFields: ["who-may-connect"],
+        });
+        expect(sentTo()).toEqual([owner.email, secondOwner.email].sort());
+        expect(sent[0]?.subject).toMatch(/ changed to Chosen roles on /);
+      });
+
+      it("refuses the Public role, and nothing moves", async () => {
+        // The built-in role visitors are judged by, as a start makes it.
+        const now = new Date();
+        await t.adapter.insert("roles", {
+          id: "aa-public",
+          name: "Public",
+          slug: PUBLIC_ROLE_SLUG,
+          level: 0,
+          isSystem: true,
+          createdAt: now,
+          updatedAt: now,
+        });
+        const answer = await who("PATCH", owner.headers, {
+          version: null,
+          to: { who: "chosen", roleIds: ["aa-public"] },
+        });
+        expect(answer.status).toBe(400);
+        expect(await storedWho()).toBe(false);
+      });
+
+      it("lands exactly one of two changes sent at once, the other refused", async () => {
+        for (let round = 0; round < 4; round++) {
+          await meta.delete(AI_APP_CONNECTORS_META_KEY);
+          const before = (await accessRows()).length;
+          const answers = await Promise.all([
+            who("PATCH", owner.headers, toSuperAdmins),
+            who("PATCH", secondOwner.headers, {
+              version: null,
+              to: { who: "chosen", roleIds: [steward.roleId] },
+            }),
+          ]);
+          expect(
+            answers.map(answer => answer.status).sort(),
+            `round ${round}: ${answers.map(answer => answer.text).join(" | ")}`
+          ).toEqual([200, 409]);
+          expect(await accessRows()).toHaveLength(before + 1);
+        }
+      });
     });
 
     it("answers a verb it does not serve as not allowed", async () => {

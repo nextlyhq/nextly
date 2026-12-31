@@ -49,15 +49,20 @@ async function notePublishedThrice(
 }
 
 /**
- * Moves through an open list with the arrows until `option` is the one on.
+ * Moves through the open list with the arrows until `option` is the one on.
  * The list opens on the option chosen, and the arrows do not wrap, so the
- * walk starts from the top (Home) whichever option it opened on.
+ * walk starts from the top (Home) whichever option it opened on. The list
+ * moves its focus a moment after the key, so each step waits for it: a key
+ * pressed sooner would walk past the option for good.
  */
 async function arrowTo(page: Page, option: Locator): Promise<void> {
+  const options = page.getByRole("listbox").getByRole("option");
   await page.keyboard.press("Home");
-  for (let step = 0; step < 20; step += 1) {
+  const count = await options.count();
+  for (let at = 0; at < count; at += 1) {
+    if (at > 0) await page.keyboard.press("ArrowDown");
+    await expect(options.nth(at)).toBeFocused();
     if (await option.evaluate(el => el === document.activeElement)) return;
-    await page.keyboard.press("ArrowDown");
   }
   throw new Error("the arrows never reached the option");
 }
@@ -107,7 +112,9 @@ test.describe("the comparison page", () => {
     await expect(dialog.getByRole("heading", { name: /version/i })).toHaveCount(
       0
     );
-    await expect(dialog.getByText(`Version ${second}`)).toBeVisible();
+    await expect(
+      dialog.getByText(`Version ${second}`, { exact: true })
+    ).toBeVisible();
     await dialog.getByRole("button", { name: /^Restore \d+ fields?$/ }).click();
     await expect(
       page.getByRole("textbox", { name: "Summary", exact: true })
@@ -217,6 +224,8 @@ test.describe("the comparison page", () => {
     // "with": opened from the keyboard, the next version chosen with the
     // arrows and Enter.
     const newer = page.getByRole("combobox", { name: "with", exact: true });
+    // The comparison can be drawn before the versions to choose from are here.
+    await expect(newer).toBeEnabled({ timeout: 30_000 });
     await newer.focus();
     await page.keyboard.press("Enter");
     const options = page.getByRole("listbox").getByRole("option");

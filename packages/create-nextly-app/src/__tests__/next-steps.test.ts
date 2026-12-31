@@ -3,7 +3,8 @@
  * the deploy: start the server, what the development server's list of
  * changes not yet in a migration means, `nextly migrate:create` before
  * deploying, committing the migrations folder, and `nextly migrate` in the
- * deploy step. A snapshot per template and database.
+ * deploy step. A project whose types were generated from a schema with nothing
+ * in it yet is told so. A snapshot per template and database.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -80,6 +81,12 @@ async function nextSteps(
     .trimEnd();
 }
 
+/**
+ * What a run that generated its types says while the schema holds nothing:
+ * every start but Plugin makes a Blank project for now, which declares none.
+ */
+const MINIMAL_TYPES = "Your generated types are minimal for now";
+
 const APPS = [
   ["blank on SQLite", ["--start", "blank", "--db", "sqlite"]],
   [
@@ -131,6 +138,10 @@ describe("the next steps", () => {
       // The deploy step runs the migrations.
       expect(steps).toMatch(/deploy/i);
       expect(steps).toContain("nextly migrate ");
+      // With nothing installed, no types were generated to speak of.
+      expect(steps.includes(MINIMAL_TYPES)).toBe(
+        !(flags as readonly string[]).includes("--skip-install")
+      );
       expect(steps).toMatchSnapshot();
     }
   );
@@ -164,6 +175,7 @@ describe("the next steps", () => {
     expect(steps).toContain(
       "pnpm exec nextly migrate against the production database before next build"
     );
+    expect(steps).toContain(MINIMAL_TYPES);
     expect(steps).toMatchSnapshot();
   });
 
@@ -171,6 +183,7 @@ describe("the next steps", () => {
     const steps = await nextSteps(["--start", "plugin"]);
 
     expect(steps).toContain("pnpm dev");
+    expect(steps).not.toContain(MINIMAL_TYPES);
     expect(steps).toMatchSnapshot();
   });
 });

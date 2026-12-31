@@ -41,6 +41,7 @@ import {
   pluginArchived,
   pluginDoesNotFit,
   pluginNotOnRegistry,
+  pluginRegistryNotHttps,
   pluginRegistryUnreachable,
   pluginAddOnSite,
   pluginAddNeedsApproval,
@@ -202,6 +203,8 @@ export const PLUGIN_CASES = {
       "https://registry.npmjs.org/",
       "fetch failed"
     ),
+  PLUGIN_REGISTRY_NOT_HTTPS: () =>
+    pluginRegistryNotHttps(PLUGIN, "http://npm.acme.example/"),
   PLUGIN_ADD_ON_SITE: () => pluginAddOnSite("production"),
   // Retired: `--json` now applies the plan with `--yes`. As the last release
   // that raised it printed it.
@@ -336,7 +339,7 @@ export const PLUGIN_CASES = {
   PLUGIN_DISABLED: () =>
     new NextlyError({
       code: "PLUGIN_DISABLED",
-      publicMessage: `The plugin "${PLUGIN}" is disabled in config. Enable it in the config to install or uninstall it.`,
+      publicMessage: `The plugin "${PLUGIN}" is disabled in config. Enable it in the config to uninstall it.`,
     }),
   PLUGIN_UNINSTALL_UNFINISHED: () =>
     thrown(() =>

@@ -31,6 +31,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { Nextly, nextly } from "../nextly";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const FORBIDDEN = { code: "FORBIDDEN", statusCode: 403 };
 const POSTS = "posts";
@@ -333,7 +334,11 @@ describe.each(getConfiguredTestDialects())(
           new Nextly({
             overrideAccess: false,
             user: { id: roleKeeperId },
-            actor: { actorType: "apiKey", permissions },
+            actor: {
+              actorType: "apiKey",
+              permissions,
+              grants: grantsNamed(permissions),
+            },
           });
         const subject = await role(`key-subject-${tag}`, ["read-users"]);
 

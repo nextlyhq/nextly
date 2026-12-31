@@ -42,6 +42,7 @@ import {
 import type { AccessRuleContext } from "../../../shared/types/access";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // The shared part and each language's own are held apart in this layout alone.
 perLanguageStorageSuite();
@@ -141,10 +142,12 @@ describeEachDialect("text a restore left in the shared part", dialect => {
   async function restoredEarlier(
     kind: string,
     german: { text: string | null; title?: string },
-    { field, leadIn, sends, without }: Place = AT_THE_TOP
+    { field, leadIn, sends, without }: Place = AT_THE_TOP,
+    /** Whether the document itself is translated; its field groups are, either way. */
+    localized = true
   ) {
     const options = {
-      localized: true,
+      localized,
       status: true,
       versions: { drafts: true },
       // "translator" may change German alone.
@@ -185,6 +188,7 @@ describeEachDialect("text a restore left in the shared part", dialect => {
       fieldGroups: [
         defineFieldGroup({
           slug: "hero",
+          localized: true,
           fields: [
             // "inner" may change the field holding the instance, but not this text inside it.
             text({
@@ -197,9 +201,14 @@ describeEachDialect("text a restore left in the shared part", dialect => {
             number({ name: "size", localized: false }),
           ],
         }),
-        defineFieldGroup({ slug: "quote", fields: [text({ name: "words" })] }),
+        defineFieldGroup({
+          slug: "quote",
+          localized: true,
+          fields: [text({ name: "words" })],
+        }),
         defineFieldGroup({
           slug: "card",
+          localized: true,
           fields: [text({ name: "note" }), fieldGroup(lead)],
         }),
       ],
@@ -354,6 +363,24 @@ describeEachDialect("text a restore left in the shared part", dialect => {
     expect(status, said).toBe(409);
     return said;
   };
+
+  // Its field groups keep their texts per language, so a restore could leave one there too.
+  it.each([
+    ["at the top", AT_THE_TOP],
+    ["inside another field group", INSIDE],
+  ])(
+    "refuses the publish of a Single without translations: %s",
+    async (_where, place) => {
+      const site = await restoredEarlier("Single", own, place, false);
+
+      const said = await refused(site.save(site.path, "en", published));
+
+      expect(said).toContain(`"${site.field}"`);
+      expect(said).toMatch(/restore/i);
+      expect(await site.live()).toEqual(unchanged);
+      expect(await site.leftOver()).toBe(true);
+    }
+  );
 
   describe.each([
     ["an entry", "entry", AT_THE_TOP],
@@ -525,7 +552,11 @@ describeEachDialect("text a restore left in the shared part", dialect => {
       };
       const key = (permissions: string[]) => ({
         user: { id: "editor" },
-        authenticatedScope: { actorType: "apiKey" as const, permissions },
+        authenticatedScope: {
+          actorType: "apiKey" as const,
+          permissions,
+          grants: grantsNamed(permissions),
+        },
       });
       it.each<[string, Caller, boolean]>([
         ["stays", {}, true],

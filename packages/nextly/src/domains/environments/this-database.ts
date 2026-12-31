@@ -28,13 +28,14 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { NextlyError } from "../../errors/nextly-error";
 import type { Logger } from "../../shared/types";
 import { MetaService } from "../meta/services/meta-service";
 
 import { ruleInputsOfThisProcess } from "./deploy";
 import type { SiteEnvironment } from "./environments";
 import { decideSiteEnvironment } from "./service";
-import { readSiteRecord } from "./stamp/store";
+import { readSiteRecord, type StampMeta } from "./stamp/store";
 
 /**
  * The environment of the database a command connected to, and whether a
@@ -77,7 +78,7 @@ const STAMP_UNREADABLE: ThisDatabaseEnvironment = Object.freeze({
  * environment service's own decision. Read-only: it never stamps.
  */
 async function heldUnder(
-  meta: MetaService,
+  meta: StampMeta,
   productionStart: boolean
 ): Promise<boolean> {
   const state = await decideSiteEnvironment({
@@ -96,17 +97,35 @@ async function heldUnder(
   return state.held;
 }
 
+/** `meta`'s reads and writes of the stamp on `db`, or on its own connection where none is given. */
+function metaOn(meta: MetaService, db: unknown): StampMeta {
+  if (db === undefined) return meta;
+  return {
+    getEntry: key => meta.getEntry(key, db),
+    insertIfAbsent: (key, value) => meta.insertIfAbsent(key, value, db),
+    compareAndSet: (key, expected, next) =>
+      meta.compareAndSet(key, expected, next, db),
+  };
+}
+
 /**
  * What a command on this machine can know of `adapter`'s database's
  * environment and held state, read on its connection, writing nothing.
+ *
+ * `reading` runs each read of the stamp, for a caller that bounds how long the database may take:
+ * it hands the read the handle to run on. Its `NEXTLY_TABLE_BUSY` is that caller's to judge and is
+ * thrown, where any other failure to read is answered as a stamp that could not be read.
  *
  * @experimental
  */
 export async function readThisDatabaseEnvironment(
   adapter: DrizzleAdapter,
-  logger: Logger
+  logger: Logger,
+  reading: <T>(read: (db?: unknown) => Promise<T>) => Promise<T> = read =>
+    read()
 ): Promise<ThisDatabaseEnvironment> {
   const failed = (what: string, error: unknown): ThisDatabaseEnvironment => {
+    if (NextlyError.isCode(error, "NEXTLY_TABLE_BUSY")) throw error;
     logger.debug(
       `This database's ${what} was not read: ${error instanceof Error ? error.message : String(error)}`
     );
@@ -117,7 +136,7 @@ export async function readThisDatabaseEnvironment(
   try {
     // No table for the stamp: a database `nextly migrate` has not prepared, which has none.
     if (!(await adapter.tableExists(META_TABLE))) return NO_STAMP;
-    found = await readSiteRecord(meta);
+    found = await reading(db => readSiteRecord(metaOn(meta, db)));
   } catch (error) {
     // The table is there, or couldn't be looked for, and the read failed: the database may
     // carry any stamp, so it is unknown, never taken for none.
@@ -125,12 +144,17 @@ export async function readThisDatabaseEnvironment(
   }
   let held: boolean | null = null;
   try {
-    const [underStart, underDev] = await Promise.all([
-      heldUnder(meta, true),
-      heldUnder(meta, false),
-    ]);
-    held = underStart === underDev ? underStart : null;
+    held = await reading(async db => {
+      const on = metaOn(meta, db);
+      const underStart = heldUnder(on, true);
+      // One after the other on a handle given: it is one connection.
+      if (db !== undefined) await underStart;
+      const underDev = heldUnder(on, false);
+      const [start, dev] = await Promise.all([underStart, underDev]);
+      return start === dev ? start : null;
+    });
   } catch (error) {
+    if (NextlyError.isCode(error, "NEXTLY_TABLE_BUSY")) throw error;
     // Held can't be told; the stamp read above still stands.
     logger.debug(
       `Whether this database is held was not read: ${error instanceof Error ? error.message : String(error)}`

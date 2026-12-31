@@ -3,7 +3,9 @@
 // fall back on when `next/navigation` cannot be loaded.
 import { getUnstableRethrow } from "../actions/next-runtime";
 import { runWithAccessMemo } from "../auth/access/request-memo";
+import { currentCallerScope, runForRequest } from "../auth/caller-scope";
 import { checkSessionWriteOrigin } from "../auth/csrf/cross-site-session-write";
+import { readInThisContext } from "../auth/read-in-this-context";
 import { isDbError } from "../database/errors";
 import { withTransactionBoundsDefault } from "../database/transaction-bounds";
 import { recordIfServerError } from "../domains/health/server-errors";
@@ -25,6 +27,14 @@ type WithErrorHandlerOptions = {
   onError?: OnErrorHook;
   /** Public message used when wrapping unknown errors. Default: generic. */
   internalErrorMessage?: string;
+  /**
+   * The handler authenticates nothing by the session cookie, on any path it
+   * answers, so the origin of a write made with the session is not asked: a
+   * cookie that comes along carries no authority there, and the handler's own
+   * refusal answers the request. For the command door alone; a handler that
+   * reads the session, or hands the request to one that does, never sets it.
+   */
+  readsNoSession?: true;
 };
 
 const DEFAULT_INTERNAL_MESSAGE = "An unexpected error occurred.";
@@ -96,7 +106,10 @@ export function withErrorHandler<TArgs extends unknown[]>(
           // through the router was asked already; asking again gives the
           // same answer and reads nothing for a request from an accepted
           // origin.
-          const crossSite = await checkSessionWriteOrigin(req);
+          const crossSite =
+            options?.readsNoSession === true
+              ? null
+              : await checkSessionWriteOrigin(req);
           if (crossSite) return crossSite;
           // Pins the request for everything this handler reaches, so a hook
           // several layers down is told about the caller without every layer
@@ -111,7 +124,16 @@ export function withErrorHandler<TArgs extends unknown[]>(
           // through the dynamic router keeps that request's.
           return await runWithAccessMemo(() =>
             withTransactionBoundsDefault(() =>
-              runWithRequestScope(req, () => handler(...args))
+              // The key it authenticates with is the caller scope of all it
+              // runs, and of an answer it goes on writing once it returned.
+              runForRequest(req, () =>
+                runWithRequestScope(req, async () => {
+                  const answer = await handler(...args);
+                  return currentCallerScope() === undefined
+                    ? answer
+                    : readInThisContext(answer);
+                })
+              )
             )
           );
         } finally {

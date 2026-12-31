@@ -24,6 +24,8 @@ export interface DocumentActionConfirmationsProps {
   confirmations: DocumentActionBindings["confirmations"];
   /** The document the questions are about, for its name in them. */
   entry?: EntryData | null;
+  /** Whether the document is published in the language edited. */
+  isPublished?: boolean;
   /** Whether a write is in flight, which the questions show as progress. */
   isSubmitting?: boolean;
   /** Unpublish's question in a plugin's words for this document. */
@@ -33,6 +35,7 @@ export interface DocumentActionConfirmationsProps {
 export function DocumentActionConfirmations({
   confirmations,
   entry,
+  isPublished,
   isSubmitting = false,
   unpublishQuestion,
 }: DocumentActionConfirmationsProps): JSX.Element {
@@ -74,6 +77,7 @@ export function DocumentActionConfirmations({
           if (!open) discardDraft.dismiss();
         }}
         entryLabel={entryLabel}
+        isPublished={isPublished}
         onConfirm={discardDraft.confirm}
         isLoading={isSubmitting}
       />

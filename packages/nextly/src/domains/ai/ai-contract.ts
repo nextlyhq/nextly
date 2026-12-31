@@ -86,6 +86,38 @@ export const AI_ACCESS_LEVEL_LABELS: Readonly<Record<AIAccessLevel, string>> =
     full: "Full",
   });
 
+/** Which roles let a person connect AI apps, and how a person reads it. */
+interface ConnectorRule {
+  readonly label: string;
+  readonly letsIn: (role: { isSystem: boolean }) => boolean;
+}
+
+/**
+ * The rules a default may be. A role of the site's own is not a built-in one,
+ * since a site may give it to its customers; a plugin's role based on a
+ * built-in one is.
+ */
+const CONNECTOR_RULES: Readonly<Record<"builtIn" | "every", ConnectorRule>> = {
+  builtIn: { label: "Built-in roles", letsIn: role => role.isSystem },
+  every: { label: "Everyone with a role", letsIn: () => true },
+};
+
+/**
+ * @experimental Who may connect AI apps on a site that has chosen nothing. The
+ * one place that decides it, its label with it. Super admins always may.
+ */
+export const AI_APP_CONNECTORS_DEFAULT = CONNECTOR_RULES.builtIn;
+
+/**
+ * @experimental The choices of who may connect AI apps, each as a person reads
+ * it: on screens, in the Activity log and in the owners' email.
+ */
+export const AI_APP_CONNECTORS_LABELS = Object.freeze({
+  default: AI_APP_CONNECTORS_DEFAULT.label,
+  chosen: "Chosen roles",
+  "super-admins": "Super admins only",
+});
+
 /**
  * @experimental The kinds of model a task may ask for. A task names a role,
  * never a model; the owner maps each role to a model in the provider.
@@ -147,6 +179,10 @@ export interface AIRunTarget {
   collection: string;
   /** The entry, when the run is about one. */
   id?: string;
+  /** The entry's field a result kept as a draft is written to, spelled as the collection spells it. */
+  field?: string;
+  /** The language of the run: the site's default one, which none also means. Another is refused. */
+  locale?: string;
 }
 
 /** @experimental An agent acting for the person, recorded with the run. */
@@ -259,6 +295,21 @@ export interface AIProviderTaskDeclaration {
   readonly resultGoesTo: "suggestion" | "draft" | "caller";
   /** Whether a run's answer may be reused for the same input. */
   readonly cacheable: boolean;
+  /**
+   * @experimental Whether the task may be run over many entries in one bulk
+   * job; false when the task doesn't say.
+   */
+  readonly bulk: boolean;
+  /**
+   * @experimental The task's own estimate of one item's size, in tokens, so
+   * a budget can be checked before a run or a bulk job starts: a hint, not a
+   * limit. `null` when the task gives none, and a provider estimates as it
+   * would for any run.
+   */
+  readonly costHint: {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  } | null;
   /** What the task needs of a model beyond its role; false when not declared. */
   readonly abilities: {
     /** The answer must follow the output shape exactly. */
@@ -356,6 +407,86 @@ export interface AICheckedAnswer {
   readonly value: unknown;
 }
 
+/** @experimental What a run's draft holds of the task's result. */
+export interface AIRunDraftSaved {
+  /**
+   * What the person may not change, left as it was while the rest was saved: each part by its name
+   * (`items.price`), or by the name of what holds it where they aren't shown it. Never a value.
+   */
+  readonly keptBack: readonly string[];
+}
+
+/**
+ * @experimental What a plugin writes with a save core makes for it: its own rows, in that save's
+ * transaction, so both stand or neither does.
+ */
+export interface AISaveWithin {
+  /** The plugin's own `ctx.db`, whose tables it writes. */
+  readonly db: object;
+  /**
+   * Runs last in the save's transaction, and again on each try the save is made in, so it writes
+   * through `tx` alone: the plugin's database (`PluginTransaction`) bound to that transaction. What it
+   * throws undoes the save.
+   */
+  write(tx: object): Promise<void>;
+}
+
+/**
+ * @experimental Where the run of a task whose result is a draft keeps it: one field of one entry,
+ * judged before the provider was asked.
+ */
+export interface AIRunDraft {
+  /**
+   * The entry as the run's person would edit it, any waiting draft in place and relationships as
+   * ids, read when the run was admitted. A save made since refuses the draft, so what the model is
+   * told of the entry comes from here.
+   */
+  readonly entry: AIRunDocument;
+  /**
+   * Save the task's result, made from `answer` once core's own check passes it, as the person's
+   * draft. Refused, with nothing saved, where it would change what visitors see, where the entry was
+   * saved meanwhile, where nothing the person may change is left, and once the run has ended.
+   */
+  save(answer: unknown): Promise<AIRunDraftSaved>;
+}
+
+/** @experimental A field a suggestion was made from. */
+export interface AISuggestionRead {
+  readonly field: string;
+  /**
+   * Tells whether the field holds the same value still, and nothing of the value itself. Empty for
+   * what the run was given as its input, or read of other content, which no field answers for: it
+   * never matches.
+   */
+  readonly mark: string;
+}
+
+/**
+ * @experimental Where the run of a task whose result is a suggestion proposes it: beside one field of
+ * one entry, judged before the provider was asked. The provider keeps the suggestion.
+ */
+export interface AIRunSuggestionPlace {
+  /**
+   * The entry as the run's person would edit it, any waiting draft in place and relationships as
+   * ids, read when the run was admitted. What the model is told of the entry comes from here.
+   */
+  readonly entry: AIRunDocument;
+  /**
+   * The fields the task reads that the run's person is shown, each with the mark of its value now.
+   * Kept with the suggestion as they are: it may tell of any of them, so it is shown to nobody who
+   * isn't shown them whole, and where one changed since, to nobody but the run's person. A run given
+   * an input, or during which anything was read through its `content`, has one more, under the field
+   * it is for, that no value matches. Read it once {@link propose} has answered: until then what the
+   * value is made from isn't known, and that one is among them.
+   */
+  readonly reads: readonly AISuggestionRead[];
+  /**
+   * The value to propose, made from `answer` once core's own check passes it: the task's own words
+   * for its result, where it has any. Refused once the run has ended.
+   */
+  propose(answer: unknown): Promise<unknown>;
+}
+
 /** @experimental What core hands the provider for one run. */
 export interface AIProviderRunRequest {
   task: AITaskRef;
@@ -390,6 +521,23 @@ export interface AIProviderRunRequest {
    */
   fresh?: boolean;
   /**
+   * @experimental The caller asks only whether a saved answer exists for
+   * this run: core admitted it exactly as a real run, its reader reads as
+   * the caller as a run's does, and the provider gathers what a run would
+   * send and looks for a saved answer, then answers `{ cached: boolean }`
+   * as the output with no usage. A probe calls no model, writes no result
+   * and records no ledger row; core emits no usage event for it. Absent when
+   * the run is a real one.
+   */
+  probe?: true;
+  /**
+   * @experimental The most the caller lets the run take, in milliseconds,
+   * checked by core to be a whole number within its own most. The provider
+   * holds its call to the lesser of this and its own limit. Absent when the
+   * caller set none.
+   */
+  deadlineMs?: number;
+  /**
    * @experimental The declaration of the task this run is for. Here, on the
    * run, rather than on {@link AITaskRef}: a ref is also what the task list
    * and the status read, and those have no need of any task's instructions.
@@ -422,6 +570,24 @@ export interface AIProviderRunRequest {
    */
   checkAnswer?(output: unknown): Promise<AICheckedAnswer>;
   /**
+   * @experimental Where the run keeps its result: set only for a task whose result goes to a draft.
+   * The provider saves it once; a run that ends without is failed by core.
+   */
+  draft?: AIRunDraft;
+  /**
+   * @experimental Where the run proposes its result: set only for a task whose result goes to a
+   * suggestion. The provider keeps one and names it (`AIProviderRunOutcome.suggestionId`); a run
+   * that ends without is failed by core.
+   */
+  suggestion?: AIRunSuggestionPlace;
+  /**
+   * @experimental Tell core what the run has used, for a run that is about to fail after a model
+   * answered: a run that throws hands back no outcome, and its usage event carries what was told
+   * here. Not needed where the run hands back its outcome, whose usage is the one recorded. Says
+   * nothing of the failure, which core passes on as it was thrown. Absent on a stream and a probe.
+   */
+  used?(usage: AIRunUsage): void;
+  /**
    * @experimental Ask again whether the run's caller still stands as
    * authentication would judge them now: their API key not revoked, expired
    * or changed in role or grants since the run captured it, and their
@@ -440,6 +606,8 @@ export interface AIProviderRunRequest {
 export interface AIProviderRunOutcome {
   output: unknown;
   usage: AIRunUsage;
+  /** The suggestion the run kept, by its id, for a task whose result goes to one. */
+  suggestionId?: string;
 }
 
 /** @experimental A streamed run: its text as it comes, then its usage. */
@@ -751,6 +919,12 @@ export interface AITaskStatus {
   owner: string;
   name: string;
   role: AIModelRole;
+  /**
+   * @experimental Whether the task may be run over many entries in one bulk
+   * job, as it declares; false when it doesn't say. Whether this caller may
+   * run bulk jobs is `AIStatus.permissions.bulk`.
+   */
+  bulk: boolean;
   available: boolean;
   /** Present when the task is not available. */
   reason?: AITaskUnavailableReason;

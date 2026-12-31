@@ -146,6 +146,8 @@ export function altTextTask(
     reads: ["title", "body"],
     resultGoesTo: "caller",
     cacheable: false,
+    bulk: false,
+    costHint: null,
     abilities: { structuredOutput: false, imageInput: false },
     ...overrides,
   };
@@ -203,10 +205,16 @@ export function siteWith(
   entries: Record<string, Record<string, unknown>>,
   neverSend: readonly NeverSendField[] | Error = [],
   facts: Record<string, Partial<CollectionFacts> | Error> = {}
-): PipelineSite & { reads: string[] } {
+): PipelineSite & { reads: string[]; drafted: string[] } {
   const reads: string[] = [];
+  const drafted: string[] = [];
   return {
     reads,
+    drafted,
+    draftSaved: run => {
+      drafted.push(`${run.task.owner}/${run.task.name}`);
+      return Promise.resolve();
+    },
     // A Single is held under its slug alone.
     readTarget: (_request, collection, id) => {
       const at = id === undefined ? collection : `${collection}/${id}`;

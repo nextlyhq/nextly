@@ -838,6 +838,13 @@ export class CollectionEntryService extends BaseService {
        * publish transition gate (create-as-published) judges the key's OWN grants.
        */
       authenticatedScope?: AuthenticatedScope;
+      /**
+       * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+       * change included, is refused with nothing written (`refuseSaveGoingLive`).
+       *
+       * @internal
+       */
+      staysDraft?: boolean;
     },
     body: Record<string, unknown>,
     depth?: number
@@ -870,6 +877,23 @@ export class CollectionEntryService extends BaseService {
     locale?: string;
   }): Promise<boolean> {
     return this.mutationService.canUpdateEntry(params);
+  }
+
+  /** Fills the slug and the title in `data`, in place, as a create of it does. */
+  async fillSlugAndTitle(params: {
+    collectionName: string;
+    data: Record<string, unknown>;
+    locale?: string;
+  }): Promise<void> {
+    return this.mutationService.fillSlugAndTitle(params);
+  }
+
+  /** Whether a save that names no status keeps the entry, or a new one, a draft. */
+  async saveKeepsDraft(params: {
+    collectionName: string;
+    entryId?: string;
+  }): Promise<boolean> {
+    return this.mutationService.saveKeepsDraft(params);
   }
 
   /**
@@ -1103,6 +1127,13 @@ export class CollectionEntryService extends BaseService {
        * refused where the document cannot hold one rather than written live.
        */
       requireHeldDraft?: boolean;
+      /**
+       * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+       * change included, is refused with nothing written (`refuseSaveGoingLive`).
+       *
+       * @internal
+       */
+      staysDraft?: boolean;
       /**
        * The caller's authenticated scope. For a scoped API-key REST write the
        * publish/unpublish transition gate judges the key's OWN grants.
@@ -1411,8 +1442,14 @@ export class CollectionEntryService extends BaseService {
    * Rebuild the record of which media items every entry of a collection uses,
    * for `nextly media reindex-usage`. Returns how many entries it read.
    */
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
-    return this.mutationService.rebuildMediaUsage(collectionName);
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
+    return this.mutationService.rebuildMediaUsage(
+      collectionName,
+      heldLanguages
+    );
   }
 
   /**

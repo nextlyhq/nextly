@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { randomUUID } from "crypto";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -284,6 +285,44 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
         expect(slugs).not.toContain("delete-posts");
       });
 
+      /** A read-only key's rows, once the creator's delete is stored as `row`. */
+      async function readOnlyWith(row: {
+        action: string;
+        resource: string;
+        slug: string;
+      }) {
+        const { permissions } = testDb.schema;
+        await testDb.db
+          .update(permissions)
+          .set(row)
+          .where(eq(permissions.id, deletePostsPermId));
+        // CONTROL: the creator does hold it.
+        await expect(
+          service.resolveApiKeyPermissions("full-access", null, userId, KEY_B)
+        ).resolves.toContain(row.slug);
+        return service.resolveApiKeyGrants("read-only", null, userId, KEY_A);
+      }
+
+      it.each([
+        { action: "delete", resource: "posts", slug: "read-old-posts" },
+        { action: "read", resource: "dashboard", slug: "view-dashboard" },
+      ])("leaves out `$action` stored as `$slug`", async row => {
+        const grants = await readOnlyWith(row);
+        expect(grants.map(grant => grant.slug).sort()).toEqual([
+          "read-posts",
+          "read-users",
+        ]);
+      });
+
+      it("holds a site's own action that reads", async () => {
+        const row = {
+          action: "read-drafts",
+          resource: "posts",
+          slug: "read-drafts-posts",
+        };
+        expect(await readOnlyWith(row)).toContainEqual(row);
+      });
+
       it("should return empty array when user has no read-* permissions", async () => {
         // Create a user whose role has only write permissions
         const writeUserId = randomUUID();
@@ -538,7 +577,11 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
           superAdminId,
           KEY_SUPER
         );
-        expect(vi.mocked(isSuperAdmin).mock.calls).toEqual([[superAdminId]]);
+        // On no executor of the key's own: a request's key is resolved on the
+        // process's registered database.
+        expect(vi.mocked(isSuperAdmin).mock.calls).toEqual([
+          [superAdminId, undefined],
+        ]);
       });
     });
     // ── role-based ─────────────────────────────────────────────────────────
@@ -763,7 +806,8 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
         );
 
         expect(vi.mocked(listRoleSlugsForUserOrRefuse)).toHaveBeenCalledWith(
-          userId
+          userId,
+          undefined
         );
         expect(roles).toEqual(["editor"]);
       });
@@ -797,7 +841,8 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
         await service.resolveApiKeyRoles("read-only", null, userId);
 
         expect(vi.mocked(listRoleSlugsForUserOrRefuse)).toHaveBeenCalledWith(
-          userId
+          userId,
+          undefined
         );
         expect(vi.mocked(listRoleSlugsForUser)).not.toHaveBeenCalled();
       });
@@ -845,7 +890,8 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
         );
 
         expect(vi.mocked(listRoleSlugsForUserOrRefuse)).toHaveBeenCalledWith(
-          userId
+          userId,
+          undefined
         );
         expect(roles).toEqual(["super-admin"]);
       });

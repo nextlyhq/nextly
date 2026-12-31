@@ -21,20 +21,13 @@ import { addressableFields } from "../../shared/addressable-fields";
 
 const TEXT_LIKE_FIELDS = new Set(["text", "string", "textarea", "email"]);
 
-/** Whether this character would make the `<` before it open a tag. */
-function opensTag(character: string | undefined): boolean {
-  if (character === undefined) return false;
-  return (
-    character === "/" ||
-    character === "!" ||
-    character === "?" ||
-    (character >= "a" && character <= "z") ||
-    (character >= "A" && character <= "Z")
-  );
-}
-
 /**
  * Remove HTML tags from a string, collapse whitespace, and trim.
+ *
+ * With `keepLineBreaks`, for a text of several lines, a line break is kept as
+ * `\n` however it was sent (`\r\n`, `\r`), as many of them as were typed; only
+ * the other whitespace collapses. Without it a line break is whitespace like
+ * any other, and the text comes back as one line.
  *
  * A `<` opens a tag only when what follows it could name one: an ASCII letter,
  * `/` for a closing tag, or `!` and `?` for comments and doctypes. That is the
@@ -63,8 +56,28 @@ function opensTag(character: string | undefined): boolean {
  * stripHtmlTags('hello <br/> world')           // 'hello world'
  * stripHtmlTags('price < 100')                 // 'price < 100'
  * stripHtmlTags('&lt;script&gt;')              // '&lt;script&gt;' (already encoded)
+ * stripHtmlTags('12 High St\r\nLeeds')         // '12 High St Leeds'
+ * stripHtmlTags('12 High St\r\nLeeds', { keepLineBreaks: true }) // '12 High St\nLeeds'
+ *
+ * Self-contained: it reads nothing outside itself. The forms plugin's page
+ * script carries this function as written, so a page reads a visitor's text
+ * exactly as the server keeps it before judging a condition on it.
  */
-export function stripHtmlTags(input: string): string {
+export function stripHtmlTags(
+  input: string,
+  options?: { keepLineBreaks?: boolean }
+): string {
+  /** Whether this character would make the `<` before it open a tag. */
+  function opensTag(character: string | undefined): boolean {
+    if (character === undefined) return false;
+    return (
+      character === "/" ||
+      character === "!" ||
+      character === "?" ||
+      (character >= "a" && character <= "z") ||
+      (character >= "A" && character <= "Z")
+    );
+  }
   const kept: string[] = [];
   for (let at = 0; at < input.length; at += 1) {
     const character = input[at];
@@ -82,14 +95,20 @@ export function stripHtmlTags(input: string): string {
     }
     kept.push(character);
   }
-  return kept.join("").replace(/\s+/g, " ").trim();
+  const text = kept.join("");
+  if (options?.keepLineBreaks !== true) return text.replace(/\s+/g, " ").trim();
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\S\n]+/g, " ")
+    .trim();
 }
 
 /**
  * Sanitize a single field value based on its field type.
  *
  * Dispatches to the correct sanitization strategy:
- * - `text`, `string`, `textarea`, `email` → strip HTML tags
+ * - `text`, `string`, `textarea`, `email` → strip HTML tags; a `textarea`
+ *   keeps its line breaks, the others are one line
  * - `slug` → strip invalid characters, collapse hyphens, trim hyphens
  * - All other types → return unchanged
  *
@@ -111,7 +130,7 @@ export function sanitizeFieldValue(
 
   if (TEXT_LIKE_FIELDS.has(fieldType)) {
     if (config?.stripHtmlFromText === false) return value;
-    return stripHtmlTags(value);
+    return stripHtmlTags(value, { keepLineBreaks: fieldType === "textarea" });
   }
 
   if (fieldType === "slug") {

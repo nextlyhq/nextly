@@ -41,7 +41,7 @@ test("shortens the trail to the way back to the list on a phone", async ({
   const toList = trail.locator('a[href="/admin/collections/block-pages"]');
   await expect(toList).toBeVisible();
   // The outer step and the document's own name step aside.
-  await expect(trail.getByRole("link", { name: "Content" })).toBeHidden();
+  await expect(trail.getByText("Content", { exact: true })).toBeHidden();
   await expect(trail.getByText("Document bar")).toBeHidden();
   // One link to the list on the page, not a second back link in the editor.
   await expect(
@@ -54,7 +54,8 @@ test("shows the whole trail on a desktop", async ({ page }) => {
   await openEntry(page);
 
   const trail = page.getByRole("navigation", { name: "Breadcrumb" });
-  await expect(trail.getByRole("link", { name: "Content" })).toBeVisible();
+  // Content has no page of its own, so it is a step in words, not a link.
+  await expect(trail.getByText("Content", { exact: true })).toBeVisible();
   await expect(
     trail.locator('a[href="/admin/collections/block-pages"]')
   ).toBeVisible();

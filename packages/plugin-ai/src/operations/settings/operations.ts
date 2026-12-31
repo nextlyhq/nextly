@@ -115,6 +115,10 @@ const KEY_RESULT = z.object({
   key: z.enum(["environment", "stored", "stored-unreadable", "none"]),
 });
 
+/** What a plan here changes, as the site counts and names it. */
+const ROLE_UNIT = { one: "AI model role", other: "AI model roles" };
+const KEY_UNIT = { one: "AI provider key", other: "AI provider keys" };
+
 /** A role's model now, as the summary resolves it. */
 async function roleNow(
   runtime: AIRuntime,
@@ -184,6 +188,8 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
     // The summary schema core reads it with: one shape, published as is.
     output: AI_SETTINGS_SUMMARY_SCHEMA,
     level: "read",
+    // The site's settings, budgets and spend.
+    showsSiteData: true,
     effects: READS,
     doors: [...DOORS],
     permission: MANAGE,
@@ -246,6 +252,12 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
         triggers: [],
         target: { role: input.role, now: await roleNow(runtime, input.role) },
         removesForGood: false,
+        summary: {
+          action: "Set",
+          count: 1,
+          unit: ROLE_UNIT,
+          detail: input.role,
+        },
       };
     },
     run: async (context, input) => {
@@ -287,6 +299,12 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
       triggers: [],
       target: { role: input.role, now: await roleNow(runtime, input.role) },
       removesForGood: false,
+      summary: {
+        action: "Clear",
+        count: 1,
+        unit: ROLE_UNIT,
+        detail: input.role,
+      },
     }),
     run: async (context, input) => {
       await settingsSiteOf(runtime).roles.clear({
@@ -338,17 +356,23 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
                 ? `Remove the ${what} monthly budget`
                 : `Set the ${what} monthly budget to $${given}`,
             ];
+      const steps = [
+        ...said("site's", input.siteUsd),
+        ...said("per-person", input.perPersonUsd),
+      ];
       return {
-        steps: [
-          ...said("site's", input.siteUsd),
-          ...said("per-person", input.perPersonUsd),
-        ],
+        steps,
         triggers: [],
         target: {
           siteUsd: usdOf(before.site),
           perPersonUsd: usdOf(before.perPerson),
         },
         removesForGood: false,
+        summary: {
+          action: "Change",
+          count: steps.length,
+          unit: { one: "monthly AI budget", other: "monthly AI budgets" },
+        },
       };
     },
     run: async (context, input) => {
@@ -424,6 +448,12 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
         key: await keyNow(runtime, input.provider),
       },
       removesForGood: false,
+      summary: {
+        action: "Save",
+        count: 1,
+        unit: KEY_UNIT,
+        detail: input.provider,
+      },
     }),
     run: async (context, input) => {
       const view = await settingsSiteOf(runtime).keys.save({
@@ -467,6 +497,12 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
         key: await keyNow(runtime, input.provider),
       },
       removesForGood: false,
+      summary: {
+        action: "Remove",
+        count: 1,
+        unit: KEY_UNIT,
+        detail: input.provider,
+      },
     }),
     run: async (context, input) => {
       const view = await settingsSiteOf(runtime).keys.remove({

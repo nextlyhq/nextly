@@ -55,6 +55,12 @@ export interface UploadMediaArgs extends DirectAPIConfig {
   /** Alternative text for accessibility */
   altText?: string;
 
+  /** Caption, stored with the file in the upload's one write. */
+  caption?: string;
+
+  /** Tags, stored with the file in the upload's one write. */
+  tags?: string[];
+
   /** Folder ID to upload into (defaults to root) */
   folder?: string;
 }
@@ -235,11 +241,27 @@ export interface BulkDeleteMediaArgs extends DirectAPIConfig {
  *
  * // List subfolders
  * const subfolders = await nextly.media.folders.list({ parent: 'folder-id' });
+ *
+ * // Every folder named Menus, wherever it is
+ * const menus = await nextly.media.folders.list({ idOrName: 'Menus' });
  * ```
  */
 export interface ListFoldersArgs extends DirectAPIConfig {
   /** Parent folder ID (defaults to root if not specified) */
   parent?: string;
+
+  /**
+   * The folders with these IDs, wherever they are, in place of one folder's own. Not with `parent`.
+   * @experimental
+   */
+  ids?: readonly string[];
+
+  /**
+   * The folder with this ID, and every folder of this name in any case, wherever they are. Not
+   * with `parent`.
+   * @experimental
+   */
+  idOrName?: string;
 }
 
 /**

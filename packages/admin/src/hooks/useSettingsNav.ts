@@ -13,6 +13,7 @@ import { useMemo } from "react";
 
 import {
   SETTINGS_NAV,
+  settingsNavFor,
   settingsNavWithHosted,
   type SettingsNavGroup,
 } from "@admin/components/layout/sidebar/lib/settings-nav";
@@ -23,13 +24,20 @@ import {
 } from "@admin/lib/plugins/hosted-settings";
 
 /** The groups and pages the enabled plugins host in Settings. */
-export function useHostedSettings(): HostedSettings {
+function useHostedSettings(): HostedSettings {
   const plugins = useBranding().plugins;
   return useMemo(() => hostedSettings(plugins, SETTINGS_NAV), [plugins]);
 }
 
-/** The Settings panel's groups, hosted pages included, before any gate. */
+/**
+ * The Settings panel's groups, hosted pages included, before any gate: with
+ * the AI group, or the line in its place, as the server says AI stands.
+ */
 export function useSettingsNav(): readonly SettingsNavGroup[] {
   const hosted = useHostedSettings();
-  return useMemo(() => settingsNavWithHosted(hosted), [hosted]);
+  const { aiTurnedOff } = useBranding();
+  return useMemo(
+    () => settingsNavWithHosted(hosted, settingsNavFor(aiTurnedOff)),
+    [hosted, aiTurnedOff]
+  );
 }

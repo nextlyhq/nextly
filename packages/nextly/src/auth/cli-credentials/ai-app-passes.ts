@@ -8,7 +8,16 @@
  * only from the person's own signed-in admin session, on a POST that passes
  * the admin's cross-site check, for an audience the plugin registered, and
  * is then exchanged by the one-use code that consent handed out, by the
- * client it was for, with its PKCE verifier.
+ * client it was for, with its PKCE verifier. Each pass records the plugin
+ * that began it and what the person allowed, and answers to no other plugin.
+ *
+ * While the site's AI access is off, no pass is begun, issued, accepted or
+ * renewed: these calls refuse by themselves, whatever the plugin checked,
+ * with a reason of its own ({@link AiAppPassHold}). Nothing is ended or spent
+ * by that, so what was refused works once it is back on. The same holds for a
+ * person the site does not let connect AI apps, its own setting. The
+ * command line's own sign-ins and agent passes, which the same token service
+ * issues, are not judged here.
  *
  * Only a plugin that declares `capabilities.auth.aiAppPasses` is given these
  * calls (`plugins/plugin-auth-provider`).
@@ -17,10 +26,15 @@
  * @experimental
  */
 import { NextlyError } from "../../errors/nextly-error";
+import { getNextlyLogger } from "../../observability/logger";
+import type { PluginAiAccess } from "../plugin-ai-access";
 
+import type { AiAppCeiling } from "./ai-app-ceiling";
 import {
   fitsByteColumn,
   type AiAppConsent,
+  type AiAppPassAsker,
+  type AiAppPassHold,
   type AiAppPassTokens,
   type CliCredentialRefusal,
   type CliCredentialService,
@@ -28,11 +42,13 @@ import {
 
 /**
  * Why an AI-app pass, its code or its refresh token was refused. A door
- * answers every reason alike, as an invalid or expired credential.
+ * answers every reason alike, as an invalid or expired credential, except an
+ * {@link AiAppPassHold}: the connection stands and the same code or token
+ * works later, so a door answers "try again later" (503).
  *
  * @experimental
  */
-export type AiAppPassRefusal = CliCredentialRefusal;
+export type AiAppPassRefusal = CliCredentialRefusal | AiAppPassHold;
 
 /**
  * An answer from `ctx.auth.aiAppPasses`: what was asked for, or why not.
@@ -41,7 +57,24 @@ export type AiAppPassRefusal = CliCredentialRefusal;
  */
 export type AiAppPassResult<T> =
   | ({ ok: true } & T)
-  | { ok: false; reason: AiAppPassRefusal };
+  | {
+      ok: false;
+      reason: AiAppPassRefusal;
+      /**
+       * From `issue` and `rotate` alone: the connection of the code or refresh
+       * token presented, where this site issued it and its connection is over,
+       * for a plugin that keeps a record of its own. `userId` is the person
+       * the pass acted for, `clientId` the client it was issued to, whichever
+       * presented it, and `endedNow` whether presenting it is what ended the
+       * connection.
+       */
+      over?: {
+        connectionId: string;
+        userId: string;
+        clientId: string;
+        endedNow: boolean;
+      };
+    };
 
 /**
  * An AI-app pass an access token was accepted for: the connection it was
@@ -63,6 +96,8 @@ export interface CheckedAiAppPass {
   clientId: string;
   /** What the person allowed, in the door's own words, or null. */
   scope: string | null;
+  /** What the person allowed, as `beginConsent` was given it. */
+  ceiling: AiAppCeiling;
 }
 
 /**
@@ -96,6 +131,16 @@ export interface AiAppPasses {
    */
   registerAudience(path: string): string | null;
   /**
+   * Whether the person signed in to the admin on `request` may connect AI
+   * apps, as the site's setting has it now, so a consent page can say so
+   * before anything is fetched. It answers only who: not whether AI access is
+   * off, which `ctx.auth.aiAccess` answers. False with nobody signed in.
+   * Throws `SERVICE_UNAVAILABLE` when it cannot be read, so that nobody is
+   * told their role may not. `beginConsent` decides again by itself, and
+   * begins nothing then.
+   */
+  mayConnect(request: Request): Promise<boolean>;
+  /**
    * The signed-in person's consent to a pass for `connectionId`, the id the
    * plugin gave the connection they just allowed, for `audience`, the
    * resource the pass is for (one this plugin registered, as the app named it
@@ -111,8 +156,22 @@ export interface AiAppPasses {
    * base64url characters). `scope` is what the person allowed, in the door's
    * own words, kept for it and read back by `check` and `rotate`.
    *
+   * `ceiling` is what the person allowed in core's terms, read back by
+   * `check`: the level, `read` or `draft`, and, when they named any, the only
+   * collections the app may work in, as 1 to 500 slugs, each once. Anything
+   * else in it, an unknown key included, is refused as `invalid`, so a limit
+   * core does not know is never dropped.
+   *
+   * The pass is this plugin's: no other plugin can exchange, check, renew,
+   * end or revoke it, even one that registers the same audience at a later
+   * start. A plugin whose name is longer than 255 UTF-8 bytes cannot begin
+   * one, and is refused as `invalid`.
+   *
    * Answers the one-use code the app exchanges with {@link AiAppPasses.issue}
    * within 10 minutes. A connection id that already has a pass is refused.
+   * While the site's AI access is off, a signed-in person's consent is
+   * refused as `ai-access-off`, recording nothing, and one of a person the
+   * site does not let connect AI apps as `person-not-allowed`.
    */
   beginConsent(
     request: Request,
@@ -124,6 +183,7 @@ export interface AiAppPasses {
       redirectUri: string;
       codeChallenge: string;
       scope?: string | null;
+      ceiling: AiAppCeiling;
     }
   ): Promise<AiAppPassResult<AiAppConsent>>;
   /**
@@ -132,6 +192,11 @@ export interface AiAppPasses {
    * address, with the PKCE verifier whose SHA-256 is its challenge. A code
    * presented a second time, or with any other client, address or verifier,
    * ends every token of its connection: a wrong redeemer cannot try again.
+   * While the site's AI access is off, a good code is refused as
+   * `ai-access-off` and not spent: it stays good for the rest of its 10
+   * minutes, so answer "try again later" (503). So is one whose person may
+   * not connect AI apps for now, as `person-not-allowed`. Any other code is
+   * refused as at any level.
    */
   issue(
     grantCode: string,
@@ -144,7 +209,14 @@ export interface AiAppPasses {
    * sessions ended since the consent, and still holds every role they held
    * then. Read from the database on every call. A token for another
    * audience, or none, is refused as invalid like any other, and so is any
-   * token asked about for an audience this plugin did not register.
+   * token asked about for an audience this plugin did not register, one of a
+   * pass another plugin issued, and one of a pass that records no issuer or
+   * no ceiling: its person connects the app again. While the site's AI
+   * access is off, a token that would be accepted is refused as
+   * `ai-access-off`: the connection stands and the same token works later, so
+   * answer "try again later" (503). So is one whose person may not connect AI
+   * apps for now, as `person-not-allowed`. Any other is refused as at any
+   * level.
    */
   check(
     accessToken: string,
@@ -153,7 +225,12 @@ export interface AiAppPasses {
   /**
    * Replace the refresh token and issue a new access token, for the client
    * the pass was issued to. A refresh token presented a second time, or by
-   * another client, ends every token of its connection.
+   * another client, ends every token of its connection. While the site's AI
+   * access is off, the current token is refused as `ai-access-off` and not
+   * spent: the connection stands and the same token works later, so answer
+   * "try again later" (503), never `invalid_grant`, or the app throws it away.
+   * So is one whose person may not connect AI apps for now, as
+   * `person-not-allowed`. Any other token is refused as at any level.
    */
   rotate(
     refreshToken: string,
@@ -162,18 +239,30 @@ export interface AiAppPasses {
   /**
    * End every token of a connection now, as when the person or an owner
    * revokes it: from its next call, each is refused. Only a connection whose
-   * pass is for an audience this plugin registered; any other changes
-   * nothing, as an unknown one does.
+   * pass this plugin issued, for an audience it registered; any other changes
+   * nothing, as an unknown one does. A pass that records no issuer, which is
+   * refused everywhere, is ended by the plugin that registered its audience.
+   * Works at every AI access level, as {@link AiAppPasses.revoke} does.
    */
   end(input: { connectionId: string }): Promise<void>;
+  /**
+   * The id each of these connections goes by in the activity log, by the
+   * connection's own id: what a row names its calls and changes by, for a filter
+   * of the log by connection (`contributes.audit.filters`, on `credentialId`).
+   * Ended connections included, since their rows stay. Only this plugin's own;
+   * any other is left out. At most 500 at once. An id, never a token or a hash.
+   */
+  credentialIds(
+    connectionIds: readonly string[]
+  ): Promise<ReadonlyMap<string, string>>;
   /**
    * Revoke by token, for the door's revocation endpoint: given an access
    * token, a refresh token or a one-use code of one of this site's AI-app
    * passes, end its connection as {@link AiAppPasses.end} does. Anything else
    * (an unknown value, an expired token, another kind of credential, a pass
-   * for an audience another plugin registered) changes nothing and answers
-   * the same, so the endpoint can answer 200 whatever it was given and reveal
-   * nothing.
+   * another plugin issued or whose audience it registered) changes nothing
+   * and answers the same, so the endpoint can answer 200 whatever it was
+   * given and reveal nothing.
    */
   revoke(token: string): Promise<void>;
 }
@@ -200,6 +289,9 @@ export interface AiAppAudiences {
    */
   close(): void;
 }
+
+/** How many connections are named at once, at most. */
+const MOST_NAMED = 500;
 
 /** The longest audience a plugin may register, as a pass's column holds it. */
 const AUDIENCE_MAX = 512;
@@ -301,6 +393,10 @@ export interface AiAppPassesDeps {
   siteOrigin: () => string | null;
   /** The audiences each plugin registered at this boot. */
   audiences: () => AiAppAudiences;
+  /** The site's AI access setting as it is now, never a kept answer. */
+  aiAccess: () => Promise<PluginAiAccess>;
+  /** Whether the site lets a person connect AI apps, read at each call. */
+  mayConnect: (userId: string) => Promise<boolean>;
 }
 
 /**
@@ -353,6 +449,45 @@ function doorAudience(path: string, origin: string): string {
 
 /** `ctx.auth.aiAppPasses` over the token service. */
 export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
+  /** This plugin as the token service judges it, with its audiences as now. */
+  const asker = (): AiAppPassAsker => ({
+    plugin: deps.plugin,
+    audiences: deps.audiences().heldBy(deps.plugin),
+  });
+  /**
+   * What `read` answers, or false when it cannot be read, which the log says:
+   * a setting that cannot be read lets nobody through, and ends nothing.
+   */
+  const readOrRefuse = async (
+    setting: string,
+    read: () => Promise<boolean>
+  ): Promise<boolean> => {
+    try {
+      return await read();
+    } catch (error) {
+      getNextlyLogger().warn({
+        kind: "ai-access-unreadable",
+        message: `An AI app was refused because ${setting} could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        plugin: deps.plugin,
+      });
+      return false;
+    }
+  };
+  const mayConnect = (userId: string): Promise<boolean> =>
+    readOrRefuse("who may connect AI apps", () => deps.mayConnect(userId));
+  /**
+   * Why the site serves this person's AI apps nothing for now, or null: its AI
+   * access is off, or it does not let them connect AI apps. Never the reason
+   * for what is refused anyway, so asked last.
+   */
+  const heldBack = async (userId: string): Promise<AiAppPassHold | null> => {
+    const on = await readOrRefuse(
+      "the site's AI access setting",
+      async () => (await deps.aiAccess()).level !== "off"
+    );
+    if (!on) return "ai-access-off";
+    return (await mayConnect(userId)) ? null : "person-not-allowed";
+  };
   return Object.freeze<AiAppPasses>({
     registerAudience(path) {
       const origin = deps.siteOrigin();
@@ -363,6 +498,22 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       if (origin === null) return null;
       deps.audiences().register(deps.plugin, audience);
       return audience;
+    },
+
+    async mayConnect(request) {
+      const person = await deps.currentSession(request);
+      if (person === null) return false;
+      try {
+        return await deps.mayConnect(person.id);
+      } catch (error) {
+        throw NextlyError.serviceUnavailable({
+          logContext: {
+            reason: "who-may-connect-unreadable",
+            plugin: deps.plugin,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
     },
 
     async beginConsent(request, input) {
@@ -378,6 +529,8 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       }
       const person = await deps.currentSession(request);
       if (person === null) return { ok: false, reason: "account" };
+      const held = await heldBack(person.id);
+      if (held) return { ok: false, reason: held };
       return deps.credentials().beginAiAppConsent({
         userId: person.id,
         // The epoch the session was signed at, not the one the person holds
@@ -393,14 +546,18 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
         redirectUri: input.redirectUri,
         codeChallenge: input.codeChallenge,
         scope: input.scope ?? null,
+        ceiling: input.ceiling,
+        // Named by core from the boot's own record, never by the plugin.
+        issuedBy: deps.plugin,
       });
     },
 
     issue(grantCode, input) {
-      // Only a code for one of this plugin's audiences, as for `check`.
+      // Only a code of a pass this plugin issued for one of its audiences, as
+      // for `check`.
       return deps
         .credentials()
-        .issueAiAppPass(grantCode, input, deps.audiences().heldBy(deps.plugin));
+        .issueAiAppPass(grantCode, input, { ...asker(), heldBack });
     },
 
     async check(accessToken, { audience }) {
@@ -411,21 +568,26 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       }
       const verified = await deps
         .credentials()
-        .verifyAiAppPass(accessToken, audience);
+        .verifyAiAppPass(accessToken, { audience, plugin: deps.plugin });
       if (!verified.ok) return verified;
       const { credential, expiresAt } = verified;
       if (
         credential.purpose !== "ai-app-pass" ||
         credential.connectionId === null ||
         credential.audience === null ||
-        credential.clientId === null
+        credential.clientId === null ||
+        credential.ceiling === null
       ) {
         // The AI apps' door accepts no other purpose, and every AI-app pass
-        // names its connection; anything else is a fault, never a caller.
+        // accepted names its connection and ceiling; anything else is a
+        // fault, never a caller.
         throw NextlyError.internal({
           logContext: { reason: "ai-app-pass-without-connection" },
         });
       }
+      // The token is good; whether the site serves it for now comes last.
+      const held = await heldBack(credential.userId);
+      if (held) return { ok: false, reason: held };
       return {
         ok: true,
         pass: {
@@ -437,6 +599,7 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
           expiresAt,
           clientId: credential.clientId,
           scope: credential.scope,
+          ceiling: credential.ceiling,
         },
       };
     },
@@ -445,31 +608,27 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       // As `issue`: another plugin's refresh token is refused, ending nothing.
       return deps
         .credentials()
-        .renewAiAppPass(
-          refreshToken,
-          input,
-          deps.audiences().heldBy(deps.plugin)
-        );
+        .renewAiAppPass(refreshToken, input, { ...asker(), heldBack });
     },
 
     async end({ connectionId }) {
-      // Only a connection whose pass is for an audience this plugin serves:
-      // another plugin's connection changes nothing, as an unknown one does.
+      // Only a connection whose pass this plugin issued, for an audience it
+      // serves: another plugin's connection changes nothing, as an unknown one does.
       await deps
         .credentials()
-        .endAiAppConnection(
-          connectionId,
-          "connection-revoked",
-          deps.audiences().heldBy(deps.plugin)
-        );
+        .endAiAppConnection(connectionId, "connection-revoked", asker());
+    },
+
+    credentialIds(connectionIds) {
+      return deps
+        .credentials()
+        .credentialsOfAiApps(connectionIds.slice(0, MOST_NAMED), deps.plugin);
     },
 
     async revoke(token) {
       // As `end`: another plugin's token changes nothing and answers the
       // same, so the revocation endpoint learns nothing from it.
-      await deps
-        .credentials()
-        .revokeAiAppToken(token, deps.audiences().heldBy(deps.plugin));
+      await deps.credentials().revokeAiAppToken(token, asker());
     },
   });
 }

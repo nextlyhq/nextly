@@ -399,6 +399,47 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    describe("definitionOf", () => {
+      const definitionOf = (args: Record<string, unknown>) =>
+        t.nextly.workflows.definitionOf(args as never);
+      const reader = { overrideAccess: false, user: { id: READER } };
+
+      it("answers the stages and steps of the workflow attached, for its reader and for trusted code", async () => {
+        const read = await definitionOf({ ...reader, collection: PLANNED });
+        expect(read.workflow?.slug).toBe(editorial.slug);
+        expect(read.workflow?.stages.map(stage => stage.name)).toEqual(
+          editorial.stages.map(stage => stage.name)
+        );
+        expect(
+          await definitionOf({ overrideAccess: true, collection: PLANNED })
+        ).toEqual(read);
+      });
+
+      it("answers one who may not read the collection as it answers a name nothing has", async () => {
+        const stranger = { overrideAccess: false, user: { id: "nobody" } };
+        const refusal = async (collection: string) => {
+          try {
+            await definitionOf({ ...stranger, collection });
+          } catch (error) {
+            if (NextlyError.is(error)) {
+              return { code: error.code, message: error.publicMessage };
+            }
+            throw error;
+          }
+          return "answered";
+        };
+        const unreadable = await refusal(PLANNED);
+        expect(unreadable).toMatchObject({ code: "NOT_FOUND" });
+        expect(await refusal("wfc_nothing")).toEqual(unreadable);
+      });
+
+      it("refuses a call naming both a collection and a Single", async () => {
+        await expect(
+          definitionOf({ ...reader, collection: PLANNED, single: "home" })
+        ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      });
+    });
+
     describe("the user a read hook is handed", () => {
       /** A key scope holding `actions` on `wfc_roled`, naming its own role list. */
       const roledKey = (actions: readonly string[]) =>

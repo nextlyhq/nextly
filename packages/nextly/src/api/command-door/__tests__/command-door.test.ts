@@ -36,12 +36,15 @@ import {
   signedIn,
 } from "../../../auth/cli-credentials/__tests__/memory-store";
 import {
+  askedBy,
   CLIENT as AI_APP_CLIENT,
   EXCHANGE as AI_APP_EXCHANGE,
+  PLUGIN,
 } from "../../../auth/cli-credentials/__tests__/ai-app-client";
 import { createCliCredentialService } from "../../../auth/cli-credentials/service";
 import { createErrorResponse } from "../../../auth/middleware/error-response";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
+import { memoryChangeLimit } from "../../../domains/agent-access/limits/__tests__/helpers/memory-change-limit";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
 import {
   COMMAND_DOOR_LIMIT_RULES,
@@ -138,6 +141,8 @@ async function doorAt(
   level: AIAccessLevel,
   options: {
     store?: LimitStore;
+    /** Where what agents change is counted, apart from the door's own calls. */
+    changesStore?: LimitStore;
     /**
      * Plugins' operations, listed after core's, typed as the list takes them
      * so a fixture carries everything the list requires of a plugin.
@@ -149,6 +154,8 @@ async function doorAt(
     siteState?: SiteFacts;
     /** A read of the site that fails, as a broken database or start would. */
     failingRead?: keyof SiteFacts;
+    /** Whether the fixture's API key is marked as an agent's; it isn't unless said. */
+    keyForAgent?: boolean;
     /** Core operations listed after the fixture's own. */
     core?: readonly OperationDefinition[];
     /** The site's run record; one holding a single queued run unless said. */
@@ -177,13 +184,14 @@ async function doorAt(
     appName: "An AI app",
     audience: "https://site.example/admin/api/mcp",
     ...AI_APP_CLIENT,
+    issuedBy: PLUGIN,
     sessionEpoch: 0,
   });
   if (!consent.ok) throw new Error("consent refused");
   const aiApp = await credentials.issueAiAppPass(
     consent.grantCode,
     AI_APP_EXCHANGE,
-    ["https://site.example/admin/api/mcp"]
+    askedBy("https://site.example/admin/api/mcp")
   );
   if (!aiApp.ok) throw new Error("AI-app pass refused");
   const limits = createCommandDoorLimits({
@@ -195,6 +203,7 @@ async function doorAt(
     clientAddress: request => request.headers.get("x-test-address"),
     clientOf: rateLimitClient,
   });
+  const changes = memoryChangeLimit(options.changesStore);
   const operations = await assembleOperationList({
     core: [
       readOperation({
@@ -225,7 +234,7 @@ async function doorAt(
     roles: [],
     keyHoldsSuperAdmin: false,
     apiKeyId: "k1",
-    forAgent: false,
+    forAgent: options.keyForAgent === true,
   };
   let started = 0;
   let siteStateReads = 0;
@@ -269,6 +278,7 @@ async function doorAt(
         );
       },
       limits,
+      changes,
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
       runs: () => options.runs ?? runRecord(),
@@ -281,7 +291,9 @@ async function doorAt(
         Promise.resolve({
           credential:
             caller.kind === "api-key"
-              ? ("api-key" as const)
+              ? caller.key.forAgent
+                ? ("agent-key" as const)
+                : ("api-key" as const)
               : caller.credential.purpose === "agent-pass"
                 ? ("agent-pass" as const)
                 : ("cli-sign-in" as const),
@@ -354,6 +366,8 @@ function runRecord() {
     cancel: vi.fn(() => Promise.resolve(run)),
     resume: vi.fn(() => Promise.resolve(run)),
     kindOf: vi.fn(() => Promise.resolve(run.kind)),
+    maySteer: vi.fn(() => Promise.resolve(true)),
+    mayRead: vi.fn(() => Promise.resolve(false)),
   } satisfies OperationRunRecord;
 }
 
@@ -1421,5 +1435,320 @@ describe("the command door's caller", () => {
         .status
     ).toBe(404);
     expect(shut.siteStateReads()).toBe(0);
+  });
+});
+
+describe("what an agent may change on a live site", () => {
+  const LIVE: SiteFacts = { ...STAGING_SITE, environment: "production" };
+  const ran = vi.fn(() => Promise.resolve({ id: "1" }));
+  /** A change to as many items as its input says, as its plan names them. */
+  const sweep = writeOperation({
+    id: "fixture.sweep",
+    command: ["fixture", "sweep"],
+    input: z.object({ items: z.number() }),
+    examples: [{ summary: "Sweep", input: { items: 2 } }],
+    plan: (_context: unknown, input: unknown) =>
+      Promise.resolve({
+        steps: ["Sweep"],
+        triggers: [],
+        target: {},
+        removesForGood: false,
+        summary: {
+          action: "Sweep",
+          count: (input as { items: number }).items,
+          unit: { one: "post", other: "posts" },
+        },
+      }),
+    run: ran,
+  });
+  const body = (items: number, dryRun = false) => ({
+    operation: sweep.id,
+    input: { items },
+    ...(dryRun ? { dryRun } : {}),
+  });
+  const plan = (...items: number[]) => ({
+    plan: items.map(each => ({ operation: sweep.id, input: { items: each } })),
+  });
+  const at = (siteState: SiteFacts = LIVE, changesStore?: LimitStore) =>
+    doorAt("full", {
+      core: [sweep],
+      siteState,
+      ...(changesStore ? { changesStore } : {}),
+    });
+  const ask = (door: Door, asked: unknown, token = door.pass) =>
+    door.call("POST", bearer(token), ["command"], asked);
+  /** Take `count` changes, which must all go ahead. */
+  async function spend(door: Door, count: number) {
+    for (let left = count; left > 0; left -= 25) {
+      expect((await ask(door, body(Math.min(25, left)))).status).toBe(200);
+    }
+  }
+
+  beforeEach(() => ran.mockClear());
+
+  it("refuses the change past 100 items with 429, how many are left and when it fits, and runs nothing", async () => {
+    const door = await at();
+    await spend(door, 96);
+    ran.mockClear();
+    const refused = await ask(door, body(12));
+    expect(refused.status).toBe(429);
+    const wait = Number(refused.headers.get("retry-after"));
+    expect(wait).toBeGreaterThan(9 * 60);
+    expect(wait).toBeLessThanOrEqual(10 * 60 + 19);
+    const error = await errorOf(refused);
+    expect(error.code).toBe("AGENT_CHANGE_LIMIT_REACHED");
+    expect(error.message).toBe(
+      `Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run counts as 12, and 4 are left. Nothing was changed. Try again in ${Math.ceil(wait / 60)} minutes (${wait} seconds), or change fewer items.`
+    );
+    expect(ran).not.toHaveBeenCalled();
+    // The refusal took nothing: the four that were left are.
+    expect((await ask(door, body(4))).status).toBe(200);
+  });
+
+  it("counts neither a dry run nor a refused run nor a read", async () => {
+    const door = await at();
+    await spend(door, 99);
+    expect((await ask(door, body(25, true))).status).toBe(200);
+    // More than 25 items is refused by the approval rules, before the count.
+    expect((await ask(door, body(26))).status).toBe(409);
+    expect((await ask(door, { operation: SITE_READ, input: {} })).status).toBe(
+      200
+    );
+    expect((await ask(door, body(1))).status).toBe(200);
+    expect((await ask(door, body(1))).status).toBe(429);
+  });
+
+  it("asks nothing of the count for a dry run, a read, a refused plan, or a person's run, and asks before a change begins", async () => {
+    const memory = createMemoryLimitStore();
+    /** The rule each update asked about: the part of its key after the limit's name. */
+    const asked: string[] = [];
+    const door = await at(LIVE, {
+      shared: true,
+      read: keys => memory.read(keys),
+      sweep: () => memory.sweep(),
+      update: (keys, apply) => {
+        asked.push(...keys.map(key => key.split("\u001f")[1] ?? key));
+        // Never once the change began.
+        expect(ran).not.toHaveBeenCalled();
+        return memory.update(keys, apply);
+      },
+    });
+    expect((await ask(door, body(5, true))).status).toBe(200);
+    expect((await ask(door, { ...plan(5, 5), dryRun: true })).status).toBe(200);
+    expect((await ask(door, { operation: SITE_READ, input: {} })).status).toBe(
+      200
+    );
+    // Refused by the approval rules: one operation, and a plan holding it.
+    expect((await ask(door, body(26))).status).toBe(409);
+    expect((await ask(door, plan(1, 26))).status).toBe(409);
+    expect((await ask(door, body(5), door.signIn)).status).toBe(200);
+    expect(asked).toEqual([]);
+
+    // A plan that never fits asks only whether its refusal is on record yet.
+    ran.mockClear();
+    expect((await ask(door, plan(25, 25, 25, 25, 1))).status).toBe(429);
+    expect(asked).toEqual(["refusal-recorded"]);
+
+    // And a change that goes ahead asks once, before it begins (the control).
+    asked.length = 0;
+    expect((await ask(door, plan(5, 5))).status).toBe(200);
+    expect(asked).toEqual(["changes"]);
+    expect(ran).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts a plan as the sum of its items, before its first operation runs", async () => {
+    const door = await at();
+    await spend(door, 90);
+    ran.mockClear();
+    const refused = await ask(door, plan(5, 6));
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).not.toBeNull();
+    expect((await errorOf(refused)).message).toContain(
+      "This run counts as 11, and 10 are left."
+    );
+    expect(ran).not.toHaveBeenCalled();
+    expect((await ask(door, plan(5, 5))).status).toBe(200);
+    expect(ran).toHaveBeenCalledTimes(2);
+    expect((await ask(door, body(1))).status).toBe(429);
+  });
+
+  it("never runs a plan of more than 100 at once, though each operation may run and nothing is spent, and names no wait", async () => {
+    const door = await at();
+    const refused = await ask(door, plan(25, 25, 25, 25, 1));
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBeNull();
+    expect(await errorOf(refused)).toMatchObject({
+      code: "AGENT_CHANGE_LIMIT_REACHED",
+      message:
+        "Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This plan counts as 101, so it never fits at once. Nothing was changed. Split it into smaller plans.",
+    });
+    expect(ran).not.toHaveBeenCalled();
+    expect(door.rows.at(-1)).toMatchObject({
+      outcome: "refused",
+      reason: "AGENT_CHANGE_LIMIT_REACHED",
+    });
+    // A dry run says so, before the agent asks for it.
+    const planned = await ask(door, {
+      ...plan(25, 25, 25, 25, 1),
+      dryRun: true,
+    });
+    expect(planned.status).toBe(200);
+    expect(await planned.json()).toMatchObject({
+      wouldBe: "refused",
+      error: { code: "AGENT_CHANGE_LIMIT_REACHED" },
+    });
+
+    // A person's own sign-in, and an agent's 100, run (controls).
+    const asked = await ask(door, plan(25, 25, 25, 25, 1), door.signIn);
+    expect(asked.status).toBe(200);
+    expect((await ask(door, plan(25, 25, 25, 25))).status).toBe(200);
+  });
+
+  it("takes the whole budget for a plugin's change that doesn't say how many it changes", async () => {
+    const plugin = "@acme/nextly-plugin-stock";
+    const silent = writeOperation({
+      id: "stock.sync",
+      command: ["stock", "sync"],
+      permission: { kind: "permission", name: "update-stock" },
+      source: { kind: "plugin", name: plugin },
+      input: z.object({ items: z.number().optional() }),
+      examples: [{ summary: "Sync", input: {} }],
+      plan: (_context: unknown, input: unknown) => {
+        const { items } = input as { items?: number };
+        return Promise.resolve({
+          steps: ["Sync"],
+          triggers: [],
+          target: {},
+          removesForGood: false,
+          ...(items === undefined
+            ? {}
+            : {
+                summary: {
+                  action: "Sync",
+                  count: items,
+                  unit: { one: "post", other: "posts" },
+                },
+              }),
+        });
+      },
+      run: ran,
+    });
+    const withPlugin = () =>
+      doorAt("full", {
+        core: [sweep],
+        siteState: LIVE,
+        plugins: [
+          {
+            name: plugin,
+            owns: { collections: [], permissions: ["update-stock"] },
+            operations: [silent],
+          },
+        ],
+      });
+    for (const input of [{}, { items: 0 }]) {
+      const door = await withPlugin();
+      const sync = { operation: silent.id, input };
+      expect((await ask(door, sync)).status, JSON.stringify(input)).toBe(200);
+      expect((await ask(door, body(1))).status).toBe(429);
+
+      const spent = await withPlugin();
+      expect((await ask(spent, body(1))).status).toBe(200);
+      const refused = await ask(spent, sync);
+      expect(refused.status).toBe(429);
+      expect((await errorOf(refused)).message).toContain(
+        "This run counts as 100, and 99 are left."
+      );
+    }
+    // One that says how many counts as many (the control).
+    const door = await withPlugin();
+    expect(
+      (await ask(door, { operation: silent.id, input: { items: 3 } })).status
+    ).toBe(200);
+    expect((await ask(door, plan(25, 25, 25, 22))).status).toBe(200);
+    expect((await ask(door, body(1))).status).toBe(429);
+  });
+
+  it("writes one Activity row for a limit an agent keeps running into, by one operation or a plan", async () => {
+    const door = await at();
+    await spend(door, 100);
+    const before = door.rows.length;
+    for (let i = 0; i < 3; i += 1) await ask(door, body(1));
+    await ask(door, plan(1, 1));
+    expect(door.rows.slice(before)).toMatchObject([
+      { outcome: "refused", reason: "AGENT_CHANGE_LIMIT_REACHED" },
+    ]);
+
+    const other = await at();
+    await spend(other, 100);
+    await ask(other, plan(1, 1));
+    expect(other.rows.at(-1)).toMatchObject({
+      operation: { id: sweep.id },
+      outcome: "refused",
+      reason: "AGENT_CHANGE_LIMIT_REACHED",
+    });
+  });
+
+  it("holds no person's own sign-in to it, nor an agent on a staging site", async () => {
+    const live = await at();
+    const staging = await at(STAGING_SITE);
+    for (let i = 0; i < 6; i += 1) {
+      expect((await ask(live, body(25), live.signIn)).status).toBe(200);
+      expect((await ask(staging, body(25))).status).toBe(200);
+    }
+  });
+
+  it("holds a key marked as an agent's to it, apart from the pass beside it, and no other key", async () => {
+    const door = await doorAt("full", {
+      core: [sweep],
+      siteState: LIVE,
+      keyForAgent: true,
+    });
+    for (let i = 0; i < 4; i += 1) {
+      expect((await ask(door, body(25), GOOD_KEY)).status).toBe(200);
+    }
+    const refused = await ask(door, body(1), GOOD_KEY);
+    expect(refused.status).toBe(429);
+    expect((await errorOf(refused)).code).toBe("AGENT_CHANGE_LIMIT_REACHED");
+    // The same person's pass has a budget of its own.
+    expect((await ask(door, body(1))).status).toBe(200);
+
+    const ordinary = await at();
+    for (let i = 0; i < 5; i += 1) {
+      expect((await ask(ordinary, body(25), GOOD_KEY)).status).toBe(200);
+    }
+  });
+
+  it("holds an agent to it where the site's environment can't be read", async () => {
+    const door = await doorAt("full", {
+      core: [sweep],
+      failingRead: "environment",
+    });
+    await spend(door, 100);
+    expect((await ask(door, body(1))).status).toBe(429);
+  });
+
+  it("refuses an agent's change with 503 while it can't be counted, and serves a person's and a dry run", async () => {
+    // The door's own calls are counted; only what agents change can't be.
+    const away = () => Promise.reject(limitStoreUnavailable("unreachable"));
+    const door = await at(LIVE, {
+      shared: true,
+      read: away,
+      sweep: away,
+      update: away,
+    });
+    const refused = await ask(door, body(1));
+    expect(refused.status).toBe(503);
+    expect(await errorOf(refused)).toMatchObject({
+      code: "AGENT_CHANGES_NOT_COUNTED",
+      message:
+        "This site can't count agents' changes right now, so nothing was changed. Try again shortly.",
+    });
+    expect(ran).not.toHaveBeenCalled();
+    expect(door.rows.at(-1)).toMatchObject({
+      outcome: "refused",
+      reason: "AGENT_CHANGES_NOT_COUNTED",
+    });
+    expect((await ask(door, body(1, true))).status).toBe(200);
+    expect((await ask(door, body(1), door.signIn)).status).toBe(200);
   });
 });

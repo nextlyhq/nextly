@@ -25,7 +25,6 @@ import {
   readSubjectEvents,
   type SubjectEventsQuery,
 } from "../api/subject-events";
-import { runWithCallerScope } from "../auth/caller-scope";
 import { runAsPrincipal } from "../auth/principal-scope";
 import { withTransactionBounds } from "../database/transaction-bounds";
 import type { NextlyServiceConfig } from "../di/register";
@@ -34,6 +33,8 @@ import type { CollectionRegistryService } from "../domains/collections/services/
 import { collectionFields } from "../domains/collections/services/collection-utils";
 import type { StoredReads } from "../domains/collections/services/stored-field-read";
 import type { ContentEventSubject } from "../domains/content-events/record";
+import type { DataRuns } from "../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../domains/data/runs/run-kinds";
 import {
   type ForgetSendsInput,
   forgetPluginSends,
@@ -158,6 +159,10 @@ import {
   privateHostsFor,
   type PluginGrants,
 } from "./plugin-consent";
+import {
+  keepDatabaseBinder,
+  type DatabaseBinder,
+} from "./plugin-database-binder";
 import { currentDependencies } from "./plugin-dependencies";
 import { createPluginFetchFor } from "./plugin-fetch-provider";
 import { createPluginFiles, declaresFiles } from "./plugin-files";
@@ -172,6 +177,7 @@ import { usersForPlugin } from "./plugin-users";
 import { pluginVersionReads, pluginVersionWrites } from "./plugin-versions";
 import { pluginWorkflowsService } from "./plugin-workflows";
 import { createPluginPrincipals } from "./principals/api";
+import { contextRunsService } from "./runs/plugin-runs";
 import {
   createKeyedDigests,
   type DigestKeyAdapter,
@@ -196,6 +202,7 @@ import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
 import {
   resolveServiceOpts,
+  runAsResolved,
   ownCollectionReads,
   withWriteTransactionToken,
   wrapCollectionsForPlugin,
@@ -243,6 +250,9 @@ export type { PluginContext } from "./context/surface";
 
 export type {
   PluginDefinition,
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
   PluginCapabilities,
 } from "./context/definition";
 
@@ -308,15 +318,13 @@ async function readEventsForPlugin(
   query: SubjectEventsQuery = {},
   opts: ServiceOpts = {}
 ): ReturnType<typeof readSubjectEvents> {
-  const caller = await resolveServiceOpts(opts);
   // Pinned as `services.collections` pins its calls: the person the call names,
   // or none, and the scope it resolved, so the document's hooks judge this
   // caller rather than whichever frame the plugin was running in.
-  return runAsPrincipal(opts.principal ?? null, () =>
-    runWithCallerScope(caller.authenticatedScope, () =>
-      readEventsAs(subject, query, caller)
-    )
-  );
+  return runAsPrincipal(opts.principal ?? null, async () => {
+    const caller = await resolveServiceOpts(opts);
+    return runAsResolved(caller, () => readEventsAs(subject, query, caller));
+  });
 }
 
 /** The read itself, as the caller resolved from the plugin's options. */
@@ -391,10 +399,7 @@ function buildPluginDatabase(
    * Run `work` with this plugin's surface bound to a transaction core opened,
    * as the in-transaction phase hands it to a handler.
    */
-  bindTo: <T>(
-    tx: TransactionContext,
-    work: (db: PluginTransaction) => Promise<T>
-  ) => Promise<T>;
+  bindTo: DatabaseBinder;
 } {
   const owner: SchemaOwner = plugin
     ? { kind: "plugin", id: bootNameOf(plugin) }
@@ -531,10 +536,12 @@ function buildPluginDatabase(
     transaction: (fn, options) => {
       const run = (tx: AdapterTransactionHandles) => fn(handlesOf(tx));
       const transactions = adapter();
-      // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL
-      // (MySQL's default level already, named so a server configured
-      // otherwise still gives one). SQLite's transactions are serial, so one
-      // is a snapshot already, and nothing is asked of its adapter.
+      // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL,
+      // named on the call, so it holds whatever level the adapter opens its
+      // other transactions at (READ COMMITTED on MySQL unless the site keeps
+      // REPEATABLE READ) and whatever the server is configured for. SQLite's
+      // transactions are serial, so one is a snapshot already, and nothing is
+      // asked of its adapter.
       const adapterOptions: TransactionOptions | undefined =
         options?.isolation === "snapshot" && dialect() !== "sqlite"
           ? { isolationLevel: "repeatable read", readOnly: true }
@@ -551,15 +558,13 @@ function buildPluginDatabase(
       );
     },
   };
-  const surface = createPluginDatabase(deps);
-
-  return {
-    db: Object.assign(surface, { raw: rawDb }),
-    bindTo: (tx, work) =>
-      bindPluginDatabase(deps, handlesOf(tx), work, {
-        method: "ctx.hooks.onInTransaction",
-      }),
-  };
+  const db = Object.assign(createPluginDatabase(deps), { raw: rawDb });
+  const bindTo: DatabaseBinder = (tx, work) =>
+    bindPluginDatabase(deps, handlesOf(tx), work, {
+      method: "ctx.hooks.onInTransaction",
+    });
+  keepDatabaseBinder(db, bindTo);
+  return { db, bindTo };
 }
 
 /**
@@ -1028,11 +1033,15 @@ export function createPluginContext(
                                   ? JobRegistry
                                   : T extends "jobsDatabase"
                                     ? JobsPassDatabase
-                                    : T extends "webhookFastDrainScheduler"
-                                      ? WebhookFastDrainScheduler | null
-                                      : T extends "metaService"
-                                        ? DigestKeyStore
-                                        : never,
+                                    : T extends "dataRuns"
+                                      ? DataRuns
+                                      : T extends "dataRunKinds"
+                                        ? RunKindRegistry
+                                        : T extends "webhookFastDrainScheduler"
+                                          ? WebhookFastDrainScheduler | null
+                                          : T extends "metaService"
+                                            ? DigestKeyStore
+                                            : never,
   hookRegistry: {
     register: (
       hookType: HookContextPhase,
@@ -1752,18 +1761,11 @@ export function createPluginContext(
       get singles() {
         return wrapSinglesForPlugin(getServiceFn("singleRegistryService"));
       },
-      // Queueing work for later. Lazy like its neighbours above and for the same
-      // reason: this module is exported, so a context built by a caller that
-      // never queues a job must not require the runner to be resolved first.
-      //
-      // Reached through `ctx.services` rather than by re-exporting the Direct
-      // API from the SDK. A plugin that declares a job type with `defineJob`
-      // needs somewhere to ASK for one; without this the only route was
-      // importing the core `nextly` entry directly, crossing the boundary the
-      // SDK exists to draw.
-      //
-      // Built for THIS plugin, so running a sweep now is limited to the sweeps
-      // it contributes; see `plugin-jobs`.
+      // Queueing work, and (below) long runs of the plugin's own kinds: lazy
+      // like their neighbours, so a context that never asks resolves no
+      // runner; reached here rather than through the Direct API, which the
+      // SDK does not offer; and built for THIS plugin, so a sweep run now or
+      // a run steered is its own (`plugin-jobs`, `plugin-runs`).
       get jobs() {
         return pluginJobsNamespace(
           plugin?.name,
@@ -1772,6 +1774,9 @@ export function createPluginContext(
             database: () => getServiceFn("jobsDatabase"),
           })
         );
+      },
+      get runs() {
+        return contextRunsService(plugin, getServiceFn);
       },
       plugins: buildPluginServicesNamespace(),
     },

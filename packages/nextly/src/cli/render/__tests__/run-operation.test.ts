@@ -12,6 +12,7 @@
  */
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { readOperation } from "../../../operations/__tests__/fixtures";
 import { addOperationCommands } from "../build";
@@ -23,7 +24,13 @@ import {
   type TerminalFacts,
 } from "../run-operation";
 
-const LIST = readOperation();
+const LIST = readOperation({
+  input: z.object({
+    limit: z.number().optional(),
+    after: z.string().optional(),
+    fields: z.array(z.string()).optional(),
+  }),
+});
 const OUTCOME: RunOutcome<ListResult> = {
   exitCode: 0,
   result: {
