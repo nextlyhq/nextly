@@ -47,17 +47,16 @@ export function pipelineSteps(
     // What only the pipeline knows is whether it can keep the result where
     // the task says, and whether it can send what the task needs a model to
     // see.
-    permissions: run =>
-      Promise.resolve().then(() => {
-        checkResultTarget(run.task);
-        checkAbilities(run.task);
-        checkTarget(run.task, run.request);
-        // A Nextly too old to re-check the run's caller: every run reads or
-        // calls a model, and none goes on with a caller nobody can re-check.
-        if (run.request.recheckCaller === undefined) {
-          throw callerNotRecheckable(`${run.task.owner}/${run.task.name}`);
-        }
-      }),
+    permissions: async run => {
+      checkAbilities(run.task);
+      checkTarget(run.task, run.request);
+      // A Nextly too old to re-check the run's caller: every run reads or
+      // calls a model, and none goes on with a caller nobody can re-check.
+      if (run.request.recheckCaller === undefined) {
+        throw callerNotRecheckable(`${run.task.owner}/${run.task.name}`);
+      }
+      await checkResultTarget(run, deps);
+    },
     budget: run => checkBudget(run, deps),
     data: run => gatherData(run, sources.site),
     instructions: (run, data) => siteInstructions(run, data, deps),
@@ -69,7 +68,8 @@ export function pipelineSteps(
     check: checkWithCore,
     cacheKeep: (run, prepared, handed, answer) =>
       keepInCache(run, prepared, handed, answer, deps),
-    result: (run, handed) => handResult(run, handed, deps),
+    result: (run, _handed, checked, answeredBy) =>
+      handResult(run, checked, answeredBy, deps),
     usage: record => recordUsage(record, deps),
   };
   return { ...steps, ...sources.steps };

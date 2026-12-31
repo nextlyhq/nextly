@@ -22,6 +22,7 @@ import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
 import type { RuleFilter } from "../../../auth/access/rule-answer";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { RequestActor } from "../../../auth/request-actor";
+import { missingSchemaObject } from "../../../database/missing-column";
 import {
   errorFromServiceEnvelope,
   type ServiceErrorEnvelope,
@@ -29,6 +30,7 @@ import {
 import { NextlyError } from "../../../errors/nextly-error";
 import type { StaleVersionPublicData } from "../../../errors/public-data";
 import {
+  copyableBodyOf,
   isStatusOnlyWrite,
   writeGateFor,
 } from "../../../lib/immutable-system-fields";
@@ -422,8 +424,8 @@ interface LegacyBatchState {
   /** Set when the operation's abort policy fired on a thrown error. */
   integrityAbort: boolean;
   /**
-   * Set when an item answered that the database is not migrated for the
-   * collection, which aborts the batch: see {@link notMigratedAnswer}.
+   * Set when an item could not be stored since the database is not migrated
+   * for the collection, which aborts the batch: see {@link notMigratedAnswer}.
    */
   notMigratedAbort?: { error: string; code: string };
 }
@@ -442,10 +444,10 @@ function newLegacyBatchState(): LegacyBatchState {
 }
 
 /**
- * Whether an item's answer says the database is not migrated for the
- * collection (its table or a declared column is missing). That is a fact
- * about the collection, not the item, so no later item can succeed either,
- * and on PostgreSQL the failed statement has already aborted the shared
+ * Whether an item's answer says it could not be stored since the database is
+ * not migrated for the collection (its table or a declared column is missing).
+ * That is a fact about the collection, not the item, so no later item can
+ * succeed either, and on PostgreSQL the failed statement has already aborted the shared
  * transaction: every statement a later item ran would fail with
  * `current transaction is aborted` and be reported as an internal error.
  */
@@ -457,7 +459,11 @@ function notMigratedAnswer(error: unknown, collectionName: string): boolean {
   // entity an item's write reached (through a hook, say) is that item's
   // failure, and the rest of the batch goes on as `stopOnError` says.
   const about = error.publicData as { kind?: unknown; slug?: unknown };
-  return about?.kind === "collection" && about.slug === collectionName;
+  if (about?.kind !== "collection" || about.slug !== collectionName) {
+    return false;
+  }
+  // An item refused for a field it names, with nothing asked of the database, fails alone.
+  return missingSchemaObject(error) !== undefined;
 }
 
 /**
@@ -741,7 +747,8 @@ type DuplicatedField = FieldDefinition;
 
 /**
  * What a duplicate creates from the caller's read of its source: every field
- * but the system ones and the slug, a title-like field marked as a copy, each
+ * but the system ones and the slug, without the keys a read hook added and
+ * the fields the overrides name (`copyableBodyOf`), a title-like field marked as a copy, each
  * value the collection keeps unique made free, and the caller's overrides on
  * top.
  *
@@ -761,7 +768,8 @@ async function duplicateDataOf(
 ): Promise<Record<string, unknown>> {
   const unique = uniqueFieldsByName(fields);
   const duplicateData: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(sourceEntry)) {
+  const copied = copyableBodyOf(sourceEntry, "collection", fields, overrides);
+  for (const [key, value] of Object.entries(copied)) {
     if (UNCOPIED_FIELDS.has(key)) continue;
     const rule = unique.get(key);
     duplicateData[key] =
@@ -1982,8 +1990,8 @@ export class CollectionBulkService extends BaseService {
    * @param entries - Array of entry data to create
    * @param options - Bulk operation options (batchSize, stopOnError, skipHooks)
    * @returns BulkOperationResult with success/failure counts, errors, and created IDs
-   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database is not
-   *   migrated for this collection, whatever `stopOnError` says: no later item
+   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database could not
+   *   take it, not being migrated for this collection, whatever `stopOnError` says: no later item
    *   can be written either. The caller's transaction decides what it keeps.
    *
    * @example
@@ -2354,8 +2362,8 @@ export class CollectionBulkService extends BaseService {
    * @param entries - Array of { id, data } objects to update
    * @param options - Bulk operation options (batchSize, stopOnError, skipHooks)
    * @returns BulkOperationResult with success/failure counts, errors, and updated IDs
-   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database is not
-   *   migrated for this collection, whatever `stopOnError` says: no later item
+   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database could not
+   *   take it, not being migrated for this collection, whatever `stopOnError` says: no later item
    *   can be written either. The caller's transaction decides what it keeps.
    *
    * @example
@@ -2679,8 +2687,8 @@ export class CollectionBulkService extends BaseService {
    * @param ids - Array of entry IDs to delete
    * @param options - Bulk operation options (batchSize, stopOnError, skipHooks)
    * @returns BulkOperationResult with success/failure counts, errors, and deleted IDs
-   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database is not
-   *   migrated for this collection, whatever `stopOnError` says: no later item
+   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database could not
+   *   take it, not being migrated for this collection, whatever `stopOnError` says: no later item
    *   can be written either. The caller's transaction decides what it keeps.
    *
    * @example

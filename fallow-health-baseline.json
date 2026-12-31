@@ -285,11 +285,6 @@
         "count": 1
       }
     },
-    "packages/admin/src/components/features/entries/EntryForm/ShowJSONDialog.tsx": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
     "packages/admin/src/components/features/entries/EntryForm/useEntryForm.ts": {
       "complexity_moderate": {
         "count": 1

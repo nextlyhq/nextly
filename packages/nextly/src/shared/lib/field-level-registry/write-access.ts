@@ -111,12 +111,17 @@ interface WriteLevel {
   told?: RefusedWrites;
 }
 
+/** Where a field stands in a write: the names that lead to it, and the place of a row in its list. */
+export type FieldPlace = readonly (string | number)[];
+
 /** What a caller that asks which fields are refused is told, level by level. */
 interface RefusedWrites {
+  /** Whether sending a field at this level names it to be written, whatever its value. */
+  byName: boolean;
   /** The level as sent, which the pass takes nothing out of. */
   sent: Readonly<Record<string, unknown>>;
-  /** A field refused, by its path from this level. */
-  refused: (path: string) => void;
+  /** A field refused, by its place from this level. */
+  refused: (place: FieldPlace) => void;
   /** What the writer is shown at this level. */
   shown: () => Promise<ShownLevel>;
 }
@@ -128,14 +133,14 @@ interface RefusedWrites {
 type ShownLevel = Readonly<Record<string, unknown>> | "none" | undefined;
 
 /**
- * Tells of a refused field the write sends. An entry's own field is named to be written. A row is
- * written whole, so it names each field in it: one sent as its writer is shown it changes nothing,
- * nor does an empty one in a row the write adds.
+ * Tells of a refused field the write sends. An entry's own field is named to be written. A row, or
+ * an instance of a field group, is sent whole, so it names each field in it: one sent as its writer
+ * is shown it changes nothing, nor does an empty one in a row or an instance the write adds.
  */
 async function tellRefused(level: WriteLevel, name: string): Promise<void> {
   const { told } = level;
   if (!told || !(name in told.sent)) return;
-  if (!level.fieldByField) {
+  if (!told.byName) {
     const value = told.sent[name];
     const shown = await told.shown();
     const changesNothing =
@@ -146,7 +151,7 @@ async function tellRefused(level: WriteLevel, name: string): Promise<void> {
           sentAsShown(value, shown[name]);
     if (changesNothing) return;
   }
-  told.refused(name);
+  told.refused([name]);
 }
 
 /** Whether a value sent holds nothing but what is shown at its place, at every depth. */
@@ -167,9 +172,10 @@ function sentAsShown(sent: unknown, shown: unknown): boolean {
 }
 
 /**
- * What is told of each row of the container `name` (`nestedRows`), by paths from the container's
- * level. The rows are paired with those shown once for them all, where the first is asked for, and
- * as they were sent: the rows being judged lose what is refused, an id among it.
+ * What is told of each row of the container `name` (`nestedRows`), by places from the container's
+ * level: a list's row by where it stands in the list, a group's one row by the group's name. The
+ * rows are paired with those shown once for them all, where the first is asked for, and as they
+ * were sent: the rows being judged lose what is refused, an id among it.
  */
 function toldOfRows(told: RefusedWrites, name: string): RefusedWrites[] {
   const value = told.sent[name];
@@ -181,9 +187,14 @@ function toldOfRows(told: RefusedWrites, name: string): RefusedWrites[] {
     return at => rows[at] ?? "none";
   };
   let paired: ReturnType<typeof pair> | undefined;
+  // An entry of a list that is no row is judged by no rule, and keeps its place.
+  const places: FieldPlace[] = Array.isArray(value)
+    ? value.flatMap((row, at) => (isNestedRow(row) ? [[name, at]] : []))
+    : [[name]];
   return nestedRows(value).map((sent, at) => ({
+    byName: false,
     sent,
-    refused: path => told.refused(`${name}.${path}`),
+    refused: place => told.refused([...(places[at] ?? [name]), ...place]),
     shown: async () => (await (paired ??= pair()))(at),
   }));
 }
@@ -383,21 +394,23 @@ export async function applyFieldWriteAccess(
 
 /**
  * {@link applyFieldWriteAccess}, answering what it refused: each field the
- * write sends that it may not set, at any depth, by its path through named
- * fields (`items.price` for one in a list's rows). A field inside a group or a
- * list sent as the writer is shown it, or left out, is none. `shown` is the
- * document as the writer reads it, null where they may not; asked at most once,
- * and only where such a field is sent.
+ * write sends that it may not set, at any depth, by its place (`["items", 2,
+ * "price"]` for one in a list's third row). A field inside a group or a list,
+ * or of a field group's instance where `kind` names one, is none where it is
+ * sent as the writer is shown it, or left out. `shown` is what is written as
+ * the writer reads it, null where they may not and `"none"` where the write
+ * makes it; asked at most once, and only where such a field is sent.
  */
 export async function fieldWritesRefused(
   opts: FieldWriteAccessInput,
-  shown: () => Promise<Record<string, unknown> | null>
-): Promise<ReadonlySet<string>> {
-  const refused = new Set<string>();
+  shown: () => Promise<Record<string, unknown> | "none" | null>
+): Promise<readonly FieldPlace[]> {
+  const refused: FieldPlace[] = [];
   let read: Promise<ShownLevel> | undefined;
   await judgeFieldWrites(opts, {
+    byName: opts.kind !== "fieldGroup",
     sent: detachData(opts.data),
-    refused: path => refused.add(path),
+    refused: place => refused.push(place),
     shown: () => (read ??= shown().then(document => document ?? undefined)),
   });
   return refused;

@@ -3265,16 +3265,78 @@ describe.each(getConfiguredTestDialects())(
     }, 60_000);
 
     // The span between the save's file and its registry row, held open: the row is written after
-    // the file here, once the translations table is in step. A write sent in that span, setting the
-    // removed field, waits until the row is written, on every database, and nothing of it lands. On
-    // MySQL the file's own try lets the collection go with the file, so the save holds it beside the
-    // file until the row is written. This process's own definition already lacks the field once the
-    // file has run, so the write cannot name it as a field of its collection: it fails on the
-    // column instead, with nothing written. A write from another process, made from the definition
-    // it loaded, is refused naming it (below).
-    it("keeps an entry write sent between the file and its registry row waiting, and lets nothing of it land", async () => {
+    // the file here, once the translations table is in step. A create sent in that span and naming
+    // the removed field is refused naming it, and nothing of it lands. Two answers say so. Where
+    // this process already reads the definition the file left, the field is none of its
+    // collection's. Where the save is still open on a connection of its own, as on PostgreSQL, the
+    // create is made from the definition before it, waits, and is refused by the hold.
+    it("refuses an entry write sent between the file and its registry row and naming the removed field, and lets nothing of it land", async () => {
       const t = await bootPerLanguage();
       for (const note of ["a", "b", "c"]) await write(t, note);
+      const { saved, outcome } = await betweenFileAndRow(t, () =>
+        write(t, "written between the file and the row")
+      );
+      expect(saved).toBe("applied");
+      expect(outcome, told(outcome)).toMatchObject({
+        code: "VALIDATION_ERROR",
+      });
+      const { errors } = (outcome as { publicData: { errors: unknown[] } })
+        .publicData;
+      expect(errors).toHaveLength(1);
+      expect([
+        {
+          path: "note",
+          code: "UNKNOWN_FIELD",
+          message:
+            '"note" is not a field of this collection, so a save cannot set it.',
+        },
+        {
+          path: "fields.note",
+          code: "FIELD_REMOVED",
+          message:
+            "note was removed from this collection while this write waited for a change to it, so nothing was written. Review the entry and save it again.",
+        },
+      ]).toContainEqual(errors[0]);
+      expect(await translatedNotes(t)).toBe("gone");
+      expect(await entryCount(t)).toBe(3);
+    }, 60_000);
+
+    // The hold in that span, on every database: a create of a field the save keeps waits until the
+    // row is written, then lands in the collection as the save left it. On MySQL the file's own try
+    // lets the collection go with the file, so the save holds it beside the file until then.
+    it("keeps an entry write of a kept field sent between the file and its registry row waiting, then creates it", async () => {
+      const t = await bootPerLanguage();
+      for (const note of ["a", "b", "c"]) await write(t, note);
+      const { heldBack, saved, outcome } = await betweenFileAndRow(t, () =>
+        t.nextly.create({
+          collection: SLUG,
+          data: { label: "kept" },
+        } as never)
+      );
+      expect(heldBack).toBe(true);
+      expect(saved).toBe("applied");
+      expect(outcome, told(outcome)).toBe("created");
+      expect(await translatedNotes(t)).toBe("gone");
+      expect(await entryCount(t)).toBe(4);
+    }, 60_000);
+
+    /** How many entries the collection holds. */
+    async function entryCount(t: TestNextly): Promise<number> {
+      const [rows] = await query<{ n: number | string }>(
+        t,
+        `SELECT COUNT(*) AS n FROM ${q(TABLE)}`
+      );
+      return Number(rows?.n);
+    }
+
+    /**
+     * What came of `send`, sent while a save that removes `note` waits between its file and its
+     * registry row, and of that save; `heldBack` says that `send` was still waiting a second later.
+     */
+    async function betweenFileAndRow(
+      t: TestNextly,
+      send: () => Promise<unknown>
+    ): Promise<{ heldBack: boolean; saved: unknown; outcome: unknown }> {
       const { paused, release } = gated(registryWrite);
       const applying = save(t, 3);
       const reached = await Promise.race([
@@ -3282,9 +3344,8 @@ describe.each(getConfiguredTestDialects())(
         applying.then(() => false),
       ]);
       expect(reached || (await applying)).toBe(true);
-
       let settled = false;
-      const writing = write(t, "written between the file and the row")
+      const writing = send()
         .then(
           () => "created",
           (error: unknown) => error
@@ -3295,17 +3356,8 @@ describe.each(getConfiguredTestDialects())(
       await new Promise(resolve => setTimeout(resolve, 1_000));
       const heldBack = !settled;
       release();
-      expect(heldBack).toBe(true);
-      expect(await applying).toBe("applied");
-      const outcome = await writing;
-      expect(outcome, told(outcome)).not.toBe("created");
-      expect(await translatedNotes(t)).toBe("gone");
-      const [rows] = await query<{ n: number | string }>(
-        t,
-        `SELECT COUNT(*) AS n FROM ${q(TABLE)}`
-      );
-      expect(Number(rows?.n)).toBe(3);
-    }, 60_000);
+      return { heldBack, saved: await applying, outcome: await writing };
+    }
 
     // An entry write sent after the save's count, setting the removed field: on either road it
     // waits while the save holds the collection, through the registry write, and is then refused

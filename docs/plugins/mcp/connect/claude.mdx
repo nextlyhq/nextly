@@ -1,0 +1,39 @@
+---
+title: Claude
+description: Connect Claude on the web and in its desktop app to your live Nextly site with an API key.
+---
+
+Claude connects to your live site as a custom connector. This page is for Claude at claude.ai and its desktop app. For the coding tool, see [Claude Code](/docs/plugins/mcp/connect/claude-code).
+
+## Before you start
+
+- [Make a key](/docs/plugins/mcp/connection-keys) for Claude.
+- Your site must be on the public internet, on https. Claude calls it from Anthropic's servers, so it can't reach `localhost`.
+- On the Free plan you can add one custom connector. On a Team or Enterprise plan an Owner adds it, and **everyone in the organization then uses the same key**. Make that key read-only.
+
+## Add your site
+
+1. Open [Connectors](https://claude.ai/customize/connectors) and select **Add**, then **Add custom connector**. On a Team or Enterprise plan, an Owner starts in **Organization settings > Connectors**.
+2. Enter your site's address, such as `https://cms.example.com/admin/api/mcp`, and continue.
+3. Give it a name, such as `My site`.
+4. Give it the key. Claude has more than one form of this dialog:
+   - **It offers "API key":** choose it and paste the key. Under **Send as**, choose **Authorization: Bearer**.
+   - **It doesn't:** choose **No sign-in**. Under **Request headers**, choose `authorization` and enter `Bearer`, a space, and the key.
+5. Select **Add**.
+
+## Check it
+
+In a new chat, select **+** and see that your site is on under **Connectors**. Then ask:
+
+> Use My site to list what you may read.
+
+Claude answers with your collections and Singles.
+
+## When the key ends
+
+You can't change a connector's key. Remove the connector, make a new key and add your site again.
+
+## If it doesn't connect
+
+- **The key is refused:** under **Request headers**, check that the value starts with `Bearer` and a space.
+- **Anything else:** see [Troubleshooting](/docs/plugins/mcp/troubleshooting).

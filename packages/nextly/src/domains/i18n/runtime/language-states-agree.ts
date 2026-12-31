@@ -13,6 +13,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { sql } from "drizzle-orm";
 
 import { NextlyError } from "../../../errors/nextly-error";
+import { statusesDiffer } from "../../../lib/exact-status";
 
 import { companionHasStatusColumn } from "./companion-io";
 
@@ -21,7 +22,7 @@ import { companionHasStatusColumn } from "./companion-io";
  * Nothing to check where the per-language table keeps no `_status`, as one that never had it.
  */
 export async function assertLanguageStatesAgreeWithEntry(
-  adapter: Pick<DrizzleAdapter, "queryStatement" | "tableExists"> &
+  adapter: Pick<DrizzleAdapter, "dialect" | "queryStatement" | "tableExists"> &
     Parameters<typeof companionHasStatusColumn>[0],
   args: { kind: "collection" | "single"; slug: string; tableName: string }
 ): Promise<void> {
@@ -34,8 +35,13 @@ export async function assertLanguageStatesAgreeWithEntry(
   }
   const main = sql.identifier(args.tableName);
   const companion = sql.identifier(companionTable);
+  const differ = statusesDiffer(
+    sql`${companion}.${sql.identifier("_status")}`,
+    sql`${main}.${sql.identifier("status")}`,
+    adapter.dialect
+  );
   const [row] = await adapter.queryStatement<{ n: unknown }>(
-    sql`SELECT COUNT(DISTINCT ${companion}.${sql.identifier("_parent")}) AS n FROM ${companion} JOIN ${main} ON ${main}.${sql.identifier("id")} = ${companion}.${sql.identifier("_parent")} WHERE ${companion}.${sql.identifier("_status")} <> ${main}.${sql.identifier("status")}`
+    sql`SELECT COUNT(DISTINCT ${companion}.${sql.identifier("_parent")}) AS n FROM ${companion} JOIN ${main} ON ${main}.${sql.identifier("id")} = ${companion}.${sql.identifier("_parent")} WHERE ${differ}`
   );
   const disagreeing = Number(row?.n ?? 0);
   if (disagreeing === 0) return;
