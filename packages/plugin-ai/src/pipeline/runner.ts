@@ -55,7 +55,7 @@ export function pipelineSteps(
       if (run.request.recheckCaller === undefined) {
         throw callerNotRecheckable(`${run.task.owner}/${run.task.name}`);
       }
-      await checkResultTarget(run, sources.site);
+      await checkResultTarget(run, deps);
     },
     budget: run => checkBudget(run, deps),
     data: run => gatherData(run, sources.site),
@@ -68,7 +68,8 @@ export function pipelineSteps(
     check: checkWithCore,
     cacheKeep: (run, prepared, handed, answer) =>
       keepInCache(run, prepared, handed, answer, deps),
-    result: (run, handed, checked) => handResult(run, handed, checked, deps),
+    result: (run, _handed, checked, answeredBy) =>
+      handResult(run, checked, answeredBy, deps),
     usage: record => recordUsage(record, deps),
   };
   return { ...steps, ...sources.steps };

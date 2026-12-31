@@ -1,9 +1,24 @@
 import type { FolderRegister } from "../plugin-builder";
 
+import { SUGGESTION_AUDIT_KINDS } from "./activity";
+import { SUGGESTIONS_CLEANUP_SCHEDULE, suggestionsCleanupJob } from "./cleanup";
+import { suggestionRoutes } from "./routes";
+import { startSuggestions } from "./started";
+
 /**
- * AI suggestions waiting for a person to accept or dismiss them.
- *
- * Empty until this folder's work lands; the package's entry already calls it,
- * so adding to it never changes the entry.
+ * AI suggestions waiting beside one field of one entry. Adds their routes,
+ * the activity-log kinds they write, the nightly clean-up job and its
+ * schedule; at start, keeps the plugin's database, activity log and jobs for
+ * the run's result step.
  */
-export const registerSuggestions: FolderRegister = () => {};
+export const registerSuggestions: FolderRegister = (builder, runtime) => {
+  builder.contribute({
+    routes: suggestionRoutes(),
+    audit: { kinds: SUGGESTION_AUDIT_KINDS },
+    jobs: [suggestionsCleanupJob(runtime)],
+    schedules: [SUGGESTIONS_CLEANUP_SCHEDULE],
+  });
+  builder.onInit(ctx => {
+    startSuggestions(runtime, ctx);
+  });
+};

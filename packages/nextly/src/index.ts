@@ -1250,6 +1250,21 @@ export { mayWriteEntry } from "./plugins/entry-write-access";
 // that check does not judge. Here for `@nextlyhq/plugin-sdk` to publish.
 export { fieldPartsHaveEditRules } from "./plugins/field-parts-rules";
 export type { FieldPartsCheck } from "./plugins/field-parts-rules";
+// What somebody is shown of the suggestions AI made for an entry: only one for a field they may
+// change, and are shown the whole of, as of each field it was made from. Here for
+// `@nextlyhq/plugin-sdk` to publish.
+export {
+  aiSuggestionsShownTo,
+  aiSuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+// Which waiting suggestions have nothing left to wait beside, for the clean-up of whoever keeps them.
+export { aiSuggestionsLeftBehind } from "./domains/ai/ai-suggestions-left-behind";
+export type { AISuggestionPlace } from "./domains/ai/ai-suggestions-left-behind";
 // The person a plugin's notice kind reads as, asked about by id: core's own
 // notices' reader, so a plugin's notice and core's are read as one person.
 // Here for `@nextlyhq/plugin-sdk` to publish.

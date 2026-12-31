@@ -160,14 +160,15 @@ describe.each(getConfiguredTestDialects())(
     const run = (
       person: string,
       task: string,
-      agent?: { id: string; name: string }
+      agent?: { id: string; name: string },
+      target: { id?: string; field?: string } = {}
     ) =>
       outcomeOf(
         site.nextly.ai.run({
           user: { id: people[person] ?? "" },
           task: { owner: "@test/posts-ai", name: task },
           input: { image: "red-bicycle.jpg" },
-          target: { collection: "posts" },
+          target: { collection: "posts", ...target },
           ...(agent === undefined ? {} : { agent }),
         })
       );
@@ -190,12 +191,23 @@ describe.each(getConfiguredTestDialects())(
     it(
       "needs the person's edit of the entry too where the task writes its result there",
       async () => {
-        const before = server.requests.length;
-        expect(await run("readingUser", "suggest-alt")).toBe("FORBIDDEN");
-        expect(server.requests.length).toBe(before);
-        expect(await run("editingUser", "suggest-alt")).toEqual({
-          alt: "A red bicycle.",
+        const { item } = await site.nextly.create({
+          collection: "posts",
+          data: { title: "A bicycle" },
+          overrideAccess: true,
         });
+        const target = {
+          id: String((item as { id: string | number }).id),
+          field: "title",
+        };
+        const suggest = (person: string) =>
+          run(person, "suggest-alt", undefined, target);
+        const before = server.requests.length;
+        expect(await suggest("readingUser")).toBe("FORBIDDEN");
+        expect(server.requests.length).toBe(before);
+        // Let in, and ended by core once its answer came: this runner answers
+        // without keeping a suggestion.
+        expect(await suggest("editingUser")).toBe("EXTERNAL_SERVICE_ERROR");
         expect(server.requests.length).toBe(before + 1);
       },
       SLOW
