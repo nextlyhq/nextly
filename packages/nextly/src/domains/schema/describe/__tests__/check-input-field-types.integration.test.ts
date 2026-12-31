@@ -181,6 +181,8 @@ describe.each(getConfiguredTestDialects())(
         data: {},
         texts: [],
         isChanged: false,
+        foreseen: {},
+        needed: [],
         problems: [],
       });
     });

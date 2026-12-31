@@ -299,21 +299,23 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       readable: opened.asked.readable,
     })
   );
-  const { data, links, problems } = await inReadLanguage(undefined, () =>
-    judgeInput({
-      ...source,
-      top: opened.top,
-      asked: opened.asked,
-      given: read.fields,
-      locale,
-      removeRows: input.removeRows ?? [],
-      ...(input.typesToldOfSave === true ? { typesToldOfSave: true } : {}),
-      keepsDraft,
-      inOwnLanguage:
-        languages === undefined ||
-        resolveRequestedLocale(languages, locale) === languages.defaultLocale,
-      ...(entry === undefined ? {} : { entry }),
-    })
+  const { data, links, problems, foreseen } = await inReadLanguage(
+    undefined,
+    () =>
+      judgeInput({
+        ...source,
+        top: opened.top,
+        asked: opened.asked,
+        given: read.fields,
+        locale,
+        removeRows: input.removeRows ?? [],
+        ...(input.typesToldOfSave === true ? { typesToldOfSave: true } : {}),
+        keepsDraft,
+        inOwnLanguage:
+          languages === undefined ||
+          resolveRequestedLocale(languages, locale) === languages.defaultLocale,
+        ...(entry === undefined ? {} : { entry }),
+      })
   );
   const dead = await deadLinks(links, input);
   // A text that can't be used was left out, and is not missing besides.
