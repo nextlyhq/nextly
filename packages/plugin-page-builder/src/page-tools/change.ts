@@ -6,7 +6,7 @@
  * and the lock a person puts on a block. And nothing goes unsaid: a block missing from a whole page
  * is refused until its removal is asked for, since who sends the page may have read only a part of
  * it, and so are a block sent without its props and a text sent back as a read cut it. Any other part
- * of a block that is left out stays.
+ * of a block that is left out stays; a block that becomes another type starts anew.
  *
  * A change is made to the page as it is stored, and who asks for it read the page as it is shown,
  * which a read hook of the site's may make another (`./shown`): what comes back as it was shown
@@ -166,7 +166,8 @@ function withKept<T extends Record<string, unknown>>(
   for (const [name, { code, message }] of Object.entries(kept)) {
     const said = given[name];
     // An unlocked block and one with no CSS store neither, however that is said.
-    const meant = said === false || said === "" ? undefined : said;
+    const isNone = said === false || said === "" || said === null;
+    const meant = isNone ? undefined : said;
     if (said !== undefined && !sameStoredValue(meant, stored[name])) {
       refuse(name, code, message);
     }
@@ -219,13 +220,14 @@ function blockAsStored(
   const [was, is]: Named[] = [{ ...shown }, { ...stored }];
   const parts = [...namesOf(was, is)].filter(name => !NOT_PARTS.has(name));
   const props = given.props ?? {};
-  // What is left out stays, and null takes a part away.
+  // What is left out stays, and null takes a part away, but for what only a person changes.
   const kept = parts.filter(
     name => given[name] === undefined && is[name] !== undefined
   );
   const said = Object.entries(given).filter(
     ([name, part]) =>
-      part !== undefined && (part !== null || NOT_PARTS.has(name))
+      part !== undefined &&
+      (part !== null || NOT_PARTS.has(name) || name in KEPT_OF_A_BLOCK)
   );
   return {
     ...Object.fromEntries(kept.map(name => [name, is[name]])),
@@ -269,6 +271,12 @@ function cutIn(
   return undefined;
 }
 
+const isNone = (value: unknown): value is null | undefined =>
+  value === undefined || value === null;
+
+const PROPS_OF_ANOTHER =
+  "The page has a block with this ID and of another type. One that becomes another type starts anew, with nothing of what it had: give its props, or {} for none.";
+
 /**
  * Why `props`, given for a block that a read shows as `shown`, may not be what they were meant to be:
  * none are given, or the empty ones a read shows where they are too large for it.
@@ -277,15 +285,14 @@ function propsUnsaid(
   props: unknown,
   shown: BlockNode
 ): readonly [code: string, message: string] | undefined {
-  const isNone = props === undefined || props === null;
   const isEmpty = isPlainRecord(props) && Object.keys(props).length === 0;
-  if ((isNone || isEmpty) && partsLeftOut(shown).includes("props")) {
+  if ((isNone(props) || isEmpty) && partsLeftOut(shown).includes("props")) {
     return [
       "CUT_PART",
       "The block has props, which a read left out for their size, and saving the block without them would lose them. Give them, or change the block with changes, where what isn't named stays.",
     ];
   }
-  return isNone
+  return isNone(props)
     ? [
         "PROPS_LEFT_OUT",
         "The block has props, and saving it without them would lose them. Give them all, or {} to empty them, or change the block with changes, where what isn't named stays.",
@@ -336,6 +343,8 @@ function wholeBlock(
       before === undefined ? undefined : sides.shownBlocks.get(before.id);
     const unsaid = shown && propsUnsaid(sent.props, shown);
     if (unsaid !== undefined) tell("props", ...unsaid);
+    else if (known !== undefined && before === undefined && isNone(sent.props))
+      tell("props", "PROPS_LEFT_OUT", PROPS_OF_ANOTHER);
     const cut = cutIn(sent.props, cuts, "props");
     if (cut !== undefined) tell(cut, "CUT_TEXT", CUT_TEXT);
     const value = blockAsStored(sent, shown, before);
@@ -405,8 +414,8 @@ function goneUnsaid(
  * Why a page can't be given whole, or undefined where it can: what was read of it leaves out blocks,
  * or has them in other places, and saving that would do the same to what is stored.
  */
-function notWhole({ hidden, isInPlace }: Sides): PageProblem | undefined {
-  if (isInPlace) return undefined;
+function notWhole({ hidden, isRearranged }: Sides): PageProblem | undefined {
+  if (hidden.size === 0 && !isRearranged) return undefined;
   const [code, what] =
     hidden.size > 0
       ? ["BLOCKS_NOT_SHOWN", "has blocks that this site doesn't show"]
@@ -502,6 +511,9 @@ function usualSlot(parent: BlockNode, blocks: BlockRegistryReader): string {
   return slots.length === 1 ? (slots[0] ?? DEFAULT_SLOT) : DEFAULT_SLOT;
 }
 
+const NO_INDEX =
+  "The page keeps its blocks in other places than this site shows them in when it is read, so no index can be told by what is shown. Leave index out for the end.";
+
 /**
  * The place `at` names on `document`: the end of what is there, less `moved`, unless it says where,
  * which is counted by the blocks that are shown.
@@ -513,6 +525,9 @@ function placeOf(
   moved?: string
 ): OpPosition {
   const { shown, sides, blocks } = using;
+  if (at?.index !== undefined && sides.isRearranged) {
+    throw new NotMade(null, "BLOCKS_SHOWN_ELSEWHERE", NO_INDEX);
+  }
   const indexIn = (
     nodes: readonly BlockNode[],
     listed: readonly BlockNode[] | undefined

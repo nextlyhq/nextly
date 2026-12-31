@@ -30,8 +30,8 @@ export interface Sides {
   readonly shown: BlockDocument;
   /** The IDs of the stored blocks that are not shown. */
   readonly hidden: ReadonlySet<string>;
-  /** Whether each block is shown, and where it is stored, but for those the site adds around them. */
-  readonly isInPlace: boolean;
+  /** Whether those that are shown stand otherwise than they are stored, whatever is around them. */
+  readonly isRearranged: boolean;
 }
 
 /** Every block of a page, by its ID. */
@@ -46,20 +46,20 @@ export function byId(nodes: BlockNode[]): Map<string, BlockNode> {
 const insideOf = ({ slots }: Pick<BlockNode, "slots">): BlockNode[] =>
   Object.values(slots ?? {}).flatMap(held => (Array.isArray(held) ? held : []));
 
-/** The IDs of `nodes` as they stand, with what a block that isn't among `stored` holds in its place. */
-const arrangement = (nodes: readonly BlockNode[], stored: Blocks): unknown[] =>
+/** The IDs of `nodes` as they stand, with what a block that isn't among `both` holds in its place. */
+const arrangement = (nodes: readonly BlockNode[], both: Blocks): unknown[] =>
   nodes.flatMap(node =>
-    stored.has(node.id)
+    both.has(node.id)
       ? [
           [
             node.id,
             Object.entries(node.slots ?? {})
-              .map(([slot, held]) => [slot, arrangement(held, stored)] as const)
+              .map(([slot, held]) => [slot, arrangement(held, both)] as const)
               .filter(([, held]) => held.length > 0)
               .sort(([a], [b]) => (a < b ? -1 : 1)),
           ],
         ]
-      : arrangement(insideOf(node), stored)
+      : arrangement(insideOf(node), both)
   );
 
 /** The sides of the page stored as `before`, which this site shows as `shown`. */
@@ -68,15 +68,16 @@ export function sidesOf(before: BlockDocument, shown: BlockDocument): Sides {
   const hidden = new Set(
     [...storedBlocks.keys()].filter(id => !shownBlocks.has(id))
   );
+  const both = new Map([...storedBlocks].filter(([id]) => shownBlocks.has(id)));
   const [is, was] = [before, shown].map(({ nodes }) =>
-    arrangement(nodes, storedBlocks)
+    arrangement(nodes, both)
   );
   return {
     storedBlocks,
     shownBlocks,
     shown,
     hidden,
-    isInPlace: hidden.size === 0 && sameStoredValue(is, was),
+    isRearranged: !sameStoredValue(is, was),
   };
 }
 

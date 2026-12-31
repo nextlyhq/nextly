@@ -410,14 +410,73 @@ describe("a whole page", () => {
     const emptied = make({ page: { nodes: [{ ...bare, props: {} }] } }, before);
     expect(emptied.problems).toEqual([]);
     expect(emptied.document.nodes[0]?.props).toEqual({});
-    // A new block, and one of another type, have none to lose.
-    const others = make(
-      {
-        page: { nodes: [{ id: "a", type: "acme/box" }, { type: "acme/box" }] },
-      },
+    // A new block has none to lose.
+    const added = make(
+      { page: { nodes: [{ ...text("a", "One") }, { type: "acme/box" }] } },
       before
     );
-    expect(others.problems).toEqual([]);
+    expect(added.problems).toEqual([]);
+  });
+
+  it("starts a block anew that becomes another type, which has to say its props", () => {
+    const before = page([
+      text("a", "One", { name: "Lead", classes: ["c-card"] }),
+    ]);
+    const as = (more: Record<string, unknown>) =>
+      make(
+        { page: { nodes: [{ id: "a", type: "acme/box", ...more }] } },
+        before
+      );
+    expect(as({}).problems).toMatchObject([
+      { block: "a", code: "PROPS_LEFT_OUT", path: "blocks[a].props" },
+    ]);
+    const made = as({ props: {}, name: "Box" });
+    expect(made.problems).toEqual([]);
+    // Nothing of what the text had: its styles and bindings are for its own props.
+    expect(made.document.nodes[0]).toEqual({
+      id: "a",
+      type: "acme/box",
+      version: 1,
+      props: {},
+      name: "Box",
+    });
+  });
+
+  it("refuses to take custom CSS or a lock away, however that is said", () => {
+    const kept = { customCss: "selector {}", locked: true };
+    const before = page([text("a", "One", kept)], { customCss: ".menu {}" });
+    for (const [customCss, locked] of [
+      [null, null],
+      ["", false],
+    ]) {
+      const made = make(
+        {
+          page: {
+            nodes: [{ ...text("a", "One"), customCss, locked }],
+            settings: { customCss },
+          },
+        },
+        before
+      );
+      expect(codes(made).toSorted()).toEqual([
+        [null, "CUSTOM_CSS_IS_A_PERSONS"],
+        ["a", "CUSTOM_CSS_IS_A_PERSONS"],
+        ["a", "LOCK_IS_A_PERSONS"],
+      ]);
+      expect(made.document).toEqual(before);
+    }
+    // The control: where there is none, it takes nothing away.
+    const plain = page([text("a", "One")]);
+    const same = make(
+      {
+        page: {
+          nodes: [{ ...text("a", "One"), customCss: null, locked: null }],
+          settings: { customCss: null },
+        },
+      },
+      plain
+    );
+    expect(same).toEqual({ document: plain, problems: [], added: [] });
   });
 
   it("keeps each other part of a block that is left out, and takes away one given as null", () => {
@@ -710,6 +769,37 @@ describe("a whole page", () => {
       );
       expect(codes(made)).toEqual([[null, "BLOCKS_SHOWN_ELSEWHERE"]]);
       expect(made.document).toEqual(open);
+    });
+
+    it("takes no index where blocks are shown in other places, one of them hidden or not", () => {
+      const open = page([
+        text("a", "One"),
+        text("b", "Two"),
+        text("h", "Three"),
+      ]);
+      const turned = [text("b", "Two"), text("a", "One")];
+      for (const nodes of [[...turned, text("h", "Three")], turned]) {
+        const placed = (at?: { index: number }) =>
+          make(
+            {
+              changes: [
+                {
+                  kind: "insert",
+                  block: { id: "n", type: "acme/box" },
+                  ...(at === undefined ? {} : { at }),
+                },
+              ],
+            },
+            open,
+            new Map(),
+            page(nodes)
+          );
+        const refused = placed({ index: 1 });
+        expect(codes(refused)).toEqual([[null, "BLOCKS_SHOWN_ELSEWHERE"]]);
+        expect(refused.document).toEqual(open);
+        // The end is one place, however the blocks are shown.
+        expect(outline(placed().document.nodes)).toEqual(["a", "b", "h", "n"]);
+      }
     });
 
     it("refuses a whole page where a block isn't shown, and doesn't name it", () => {

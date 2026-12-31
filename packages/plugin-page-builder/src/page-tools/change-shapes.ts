@@ -115,7 +115,7 @@ const ASKED = {
       nodes: z
         .array(NAMED_VALUES)
         .describe(
-          "Every block of the page, one it has by its id and with all its props; any other part of it that is left out stays, and null takes it away"
+          "Every block of the page, one it has by its id and with all its props; any other part of it that is left out stays, and null takes it away. One given another type starts anew"
         ),
       settings: NAMED_VALUES.optional().describe(
         "What the page states as a whole: a part given takes the place of the one it has, null takes it away, and one left out stays"
