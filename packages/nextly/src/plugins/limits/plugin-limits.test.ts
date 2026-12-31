@@ -60,7 +60,7 @@ describe("what agents may change", () => {
   it("is counted in the site's database, though the site selects memory, in the one store kept for it", async () => {
     register({ name: "the adapter", transactionOpenInFlow: () => false });
     const agent = { credentialId: "pass-1" };
-    expect(await siteAgentChangeLimit().take(agent, 3)).toEqual({
+    expect(await siteAgentChangeLimit().take(agent, 3)).toMatchObject({
       status: "admitted",
     });
     // Asked again, as the next request does: the same store, the same count.

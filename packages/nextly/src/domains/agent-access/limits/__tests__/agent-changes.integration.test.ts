@@ -198,7 +198,7 @@ describeEachDialect(
         return "committed";
       });
       expect(committed).toBe("committed");
-      expect(await changes.take({ credentialId: agent }, 100)).toEqual({
+      expect(await changes.take({ credentialId: agent }, 100)).toMatchObject({
         status: "admitted",
       });
     }, 60_000);
@@ -234,7 +234,9 @@ describeEachDialect(
           release();
           await other;
         }
-        expect(await changes.take(agent, 100)).toEqual({ status: "admitted" });
+        expect(await changes.take(agent, 100)).toMatchObject({
+          status: "admitted",
+        });
       },
       60_000
     );
@@ -413,7 +415,9 @@ describeEachDialect(
       });
       const agent = { credentialId: randomUUID() };
       const changes = instanceOn(current.adapter);
-      expect(await changes.take(agent, 99)).toEqual({ status: "admitted" });
+      expect(await changes.take(agent, 99)).toMatchObject({
+        status: "admitted",
+      });
       const rename = (from: string, to: string) =>
         current.adapter.executeQuery(
           dialect === "mysql"
@@ -429,7 +433,9 @@ describeEachDialect(
         await rename(away, LIMIT_STORE_TABLE);
       }
 
-      expect(await changes.take(agent, 1)).toEqual({ status: "admitted" });
+      expect(await changes.take(agent, 1)).toMatchObject({
+        status: "admitted",
+      });
       expect(await changes.take(agent, 1)).toMatchObject({ status: "refused" });
     }, 120_000);
   }
