@@ -197,12 +197,15 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "role_inherits" ("parent_role_id")`,
     // row_level_security_policies table was removed in the RLS cleanup
     // (refactor(nextly): remove RLS, commits 8c61348f + 433927f9).
+    // A folder's creator may be empty and empties itself when its user is
+    // deleted, as in schemas/media/sqlite.ts: the folder and what is filed in
+    // it stay.
     `CREATE TABLE IF NOT EXISTS "media_folders" (
       "id" TEXT PRIMARY KEY,
       "name" TEXT NOT NULL,
       "description" TEXT,
       "parent_id" TEXT REFERENCES "media_folders"("id") ON DELETE CASCADE,
-      "created_by" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "created_by" TEXT REFERENCES "users"("id") ON DELETE SET NULL,
       "created_at" INTEGER NOT NULL DEFAULT (unixepoch()),
       "updated_at" INTEGER NOT NULL DEFAULT (unixepoch())
     )`,
@@ -212,6 +215,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "media_folders" ("created_by")`,
     `CREATE INDEX IF NOT EXISTS "media_folders_created_at_idx"
       ON "media_folders" ("created_at")`,
+    // The uploader empties itself when its user is deleted, keeping the file,
+    // as in schemas/media/sqlite.ts.
     `CREATE TABLE IF NOT EXISTS "media" (
       "id" TEXT PRIMARY KEY,
       "filename" TEXT NOT NULL,
@@ -229,7 +234,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "caption" TEXT,
       "tags" TEXT,
       "folder_id" TEXT REFERENCES "media_folders"("id") ON DELETE SET NULL,
-      "uploaded_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
+      "uploaded_by" TEXT REFERENCES "users"("id") ON DELETE SET NULL,
       "uploaded_at" INTEGER NOT NULL DEFAULT (unixepoch()),
       "updated_at" INTEGER NOT NULL DEFAULT (unixepoch()),
       "sha256" TEXT,

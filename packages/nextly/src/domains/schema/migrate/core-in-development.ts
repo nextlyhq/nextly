@@ -19,6 +19,7 @@ import {
   formatCoreChangeNotRecorded,
   formatCoreRowsLeft,
   formatCoreTablesLeftAlone,
+  NOTHING_MISSING,
   type CoreLeftAlone,
   type MissingCore,
 } from "../../../init/core-schema-drift";
@@ -30,7 +31,6 @@ import {
   resolveRegistryNameFromCatalog,
 } from "../../field-groups/storage/resolve-storage-names";
 import { busyTableBounds, type BusyTableBounds } from "../busy-table/bounds";
-import { runUnitInTries } from "../busy-table/run-unit";
 import { ensureSchemaEventsTable } from "../events/schema-events-ddl";
 import {
   getActiveConfiguredPlugins,
@@ -51,12 +51,18 @@ import {
   inBoundedTransaction,
   readWithin,
 } from "./bounded-database-work";
+import { CHANGED_DELETE_RULES, deleteRulesBehind } from "./core-delete-rules";
+import { missingKeys } from "./core-missing-keys";
 import {
   columnChangesBetween,
   declaredCoreUniques,
   reconcileCore,
   riskyChangesBetween,
 } from "./core-reconcile";
+import {
+  CORE_PUSH_STEP,
+  runCoreStatementsInTries,
+} from "./core-statements-in-tries";
 
 /** What bringing the tables up to date did. */
 export interface CoreUpdate {
@@ -109,6 +115,8 @@ export function boundedReconcileCore(
 ): typeof reconcileCore {
   return async deps => {
     let refused: unknown;
+    // The steps that stand, so that a push stopped on a busy table names them.
+    const done: string[] = [];
     const applyCore: typeof deps.applyCore = async (...push) => {
       try {
         return await freshPushSchema(...push, {
@@ -117,12 +125,11 @@ export function boundedReconcileCore(
           inPlanRead: read =>
             readWithin(adapter, bounds.totalMs, "what its tables hold", read),
           runStatements: (statements, passOver) =>
-            runUnitInTries(
+            runCoreStatementsInTries(
               adapter,
               statements,
-              { source: "Nextly's own tables", transaction: true },
-              () => Promise.resolve(),
-              { bounds, notify, appliedBefore: () => [], passOver, resume }
+              { bounds, notify, passOver, resume },
+              { name: CORE_PUSH_STEP, after: [...done] }
             ),
         });
       } catch (error) {
@@ -134,6 +141,15 @@ export function boundedReconcileCore(
       return await reconcileCore({
         ...deps,
         applyCore,
+        runAsUnit: async (statements, step) => {
+          await runCoreStatementsInTries(
+            adapter,
+            statements,
+            { bounds, notify, resume },
+            step
+          );
+          done.push(step.name);
+        },
         ...(because === undefined
           ? {}
           : {
@@ -167,23 +183,37 @@ const resume =
   "Restart the dev server or run `nextly db:sync` again once the holder ends or the holding session is ended: it finishes what is left.";
 
 /**
- * Compare the core tables with what this version declares: each table and column by name, and each
- * column's type and whether it is required. One catalog read, so every development start can.
+ * Compare the core tables with what this version declares: each table and column by name, each
+ * column's type and whether it is required, and the keys whose delete rule changed, by their rule
+ * and by whether they are there. Two short catalog reads, so every development start can.
  */
 export async function readMissingCore(
   adapter: DrizzleAdapter,
   /** How long the reading may take, in milliseconds; without one, as long as it takes. */
   deadlineMs?: number
 ): Promise<MissingCore> {
+  let withKeys: NextlySchemaSnapshot = { tables: [] };
   const { live, desired } = await readCore(
     adapter,
-    introspectLiveColumns,
+    async (db, dialect, tableNames) => {
+      // The columns alone say nothing of a key; read whole for these tables only.
+      withKeys = await introspectLiveSnapshot(
+        db,
+        dialect,
+        CHANGED_DELETE_RULES.map(({ table }) => table)
+      );
+      return introspectLiveColumns(db, dialect, tableNames);
+    },
     deadlineMs
   );
   return {
     tables: findMissingCoreTables(live, desired),
     columns: findCoreSchemaDrift(live, desired),
     changes: columnChangesBetween(live, desired),
+    rules: deleteRulesBehind(withKeys, desired, adapter.dialect),
+    keys: missingKeys(withKeys, adapter.dialect).map(
+      ({ table, column }) => `${table}.${column} (its foreign key to users)`
+    ),
   };
 }
 
@@ -282,7 +312,8 @@ async function introspectWithEveryUnique(
 
 /**
  * What keeps the core tables of such a database as they are: a change that could break a site
- * still running an earlier version on it (`riskyChangesBetween`). Then nothing is changed, the
+ * still running an earlier version on it (`riskyChangesBetween`), or hold it up, as changing a
+ * delete rule does its media (`deleteRulesBehind`). Then nothing is changed, the
  * harmless part included, so the tables are never left between two versions. Nothing where every
  * change only adds: a hosted development database is stamped production too, and is brought up to
  * date, its rows left as that earlier version reads them (`sayRowsLeft`).
@@ -297,11 +328,15 @@ export async function coreLeftAlone(
     introspectWithEveryUnique,
     deadlineMs
   );
-  const changes = riskyChangesBetween(
-    live,
-    desired,
-    declaredCoreUniques(adapter.dialect, { fieldGroupRegistryTable })
-  );
+  const changes = [
+    ...riskyChangesBetween(
+      live,
+      desired,
+      declaredCoreUniques(adapter.dialect, { fieldGroupRegistryTable })
+    ),
+    // Changing a key holds up a live site's reads and writes of media, unlike a column added.
+    ...deleteRulesBehind(live, desired, adapter.dialect),
+  ];
   return changes.length > 0 ? { because, changes } : undefined;
 }
 
@@ -368,14 +403,15 @@ export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
       : await coreLeftAlone(adapter, because, totalMs);
   if (leftAlone !== undefined) {
     return {
-      added: { tables: [], columns: [], changes: [] },
+      added: NOTHING_MISSING,
       missing: earlier,
       leftAlone,
     };
   }
-  if (earlier.changes.length > 0) {
+  const changing = [...earlier.changes, ...earlier.rules, ...earlier.keys];
+  if (changing.length > 0) {
     args.logger.warn(
-      `Changing Nextly's own tables: ${earlier.changes.join("; ")}. Your site's content tables are not touched by this step.`
+      `Changing Nextly's own tables: ${changing.join("; ")}. Your site's content tables are not touched by this step.`
     );
   }
   let failure: unknown;
@@ -388,7 +424,7 @@ export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
   const missing = await readMissingCore(adapter, totalMs);
   if (coreElementNames(missing).length > 0) {
     return {
-      added: { tables: [], columns: [], changes: [] },
+      added: NOTHING_MISSING,
       missing,
       failure,
     };
@@ -398,7 +434,8 @@ export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
   const tables = earlier.tables.map(t =>
     isFieldGroupRegistry(t) ? registry : t
   );
-  return { added: { ...earlier, tables, changes: [] }, missing, failure };
+  const { columns } = earlier;
+  return { added: { ...NOTHING_MISSING, tables, columns }, missing, failure };
 }
 
 /**
@@ -436,7 +473,8 @@ async function reconcile(
             "which plugin added what to them",
             within => readKeptPluginElements(within, dialect, configured)
           ),
-    logger: { info: debug, warn: debug },
+    // Its rows changed, or a key it could not put back, is said all the same.
+    logger: { info: debug, warn: debug, say: warn },
     allowDestructive: true,
     ensureLedger: () => ensureSchemaEventsTable(adapter),
   });

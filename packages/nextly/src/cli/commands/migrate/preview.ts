@@ -18,7 +18,10 @@ import type {
 } from "../../../domains/schema/extension/build-extension-schema";
 import { appliedChecksums } from "../../../domains/schema/migrate/applied-checksums";
 import { judgeCompanionFiles } from "../../../domains/schema/migrate/companion-drift";
-import { planCoreReconcile } from "../../../domains/schema/migrate/core-reconcile";
+import {
+  planCoreReconcile,
+  type CoreReconcilePlan,
+} from "../../../domains/schema/migrate/core-reconcile";
 import {
   consentToCover,
   describeDeletion,
@@ -311,7 +314,7 @@ export async function previewMigrate(args: {
  * What the run's core upgrade would do that a dry run must name, from the
  * reconcile's own plan (`planCoreReconcile`): the refusal a real run makes
  * before its first statement when drizzle-kit cannot plan the push, and what
- * it would delete, under the heading a real run lists it under, with the
+ * it would delete or put back, under the heading a real run lists it under, with the
  * consent it needs. Nothing when it does neither.
  */
 async function previewCoreDeletions(
@@ -349,9 +352,36 @@ async function previewCoreDeletions(
     );
     return;
   }
-  if (plan.deletions.length === 0) return;
+  if (
+    plan.deletions.length === 0 &&
+    plan.keyRepairs.length === 0 &&
+    plan.idsOfNobody.length === 0
+  ) {
+    return;
+  }
   logger.info(`  • ${CORE_UPGRADE_LABEL}`);
+  for (const line of userKeyLines(plan)) logger.info(`    ${line}`);
   previewDeletions(plan.deletions, logger);
+}
+
+/** What the plan does to the core keys that name a user: each it changes over ids of nobody, then each it puts back. */
+function userKeyLines({
+  idsOfNobody,
+  keyRepairs,
+}: Pick<CoreReconcilePlan, "idsOfNobody" | "keyRepairs">): string[] {
+  const changed = idsOfNobody.map(
+    ({ table, column, rows }) =>
+      `changes the foreign key on ${table}.${column}, where ${rows} ${rows === 1 ? "row names" : "rows name"} a user who no longer exists: the database may refuse it until ${column} there is emptied or names a user`
+  );
+  const putBack = keyRepairs.map(({ table, column, emptied, refused }) => {
+    const key = `the foreign key on ${table}.${column}`;
+    if (refused !== undefined) {
+      return `cannot put back ${key}, which the database refused (${refused}); the rest goes on without it`;
+    }
+    if (emptied === 0) return `puts back ${key}`;
+    return `puts back ${key}, and empties ${column} on ${emptied} ${emptied === 1 ? "row" : "rows"} naming a user who no longer exists`;
+  });
+  return [...changed, ...putBack];
 }
 
 /** Each plugin module a real run reaches, with what it would refuse and what it deletes. */

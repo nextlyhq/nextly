@@ -145,6 +145,26 @@ export async function countNonEmpty(
 }
 
 /**
+ * How many rows of `table` hold a `column` value that `references` has no row for: what a foreign
+ * key between the two refuses to be added over.
+ */
+export async function countDanglingReferences(
+  db: unknown,
+  dialect: SupportedDialect,
+  table: string,
+  column: string,
+  references: { table: string; column: string }
+): Promise<number> {
+  const held = sql`${sql.identifier(table)}.${sql.identifier(column)}`;
+  const target = sql`${sql.identifier(references.table)}.${sql.identifier(references.column)}`;
+  return readCount(
+    db,
+    dialect,
+    sql`SELECT COUNT(*) AS count FROM ${sql.identifier(table)} WHERE ${held} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${sql.identifier(references.table)} WHERE ${target} = ${held})`
+  );
+}
+
+/**
  * A count query's one number, read from each dialect's result shape: SQLite's synchronous `all`,
  * the others' `execute`. A query that returns no row is a broken integration, never a zero.
  */

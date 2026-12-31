@@ -561,6 +561,25 @@ describe.each(getConfiguredTestDialects())(
     const q = (name: string) =>
       dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
 
+    /** The name the database holds the key from \`media.uploaded_by\` under. */
+    async function uploaderKey(): Promise<string> {
+      const adapter = await open();
+      try {
+        const live = await introspectLiveSnapshot(
+          adapter.getDrizzle(),
+          dialect,
+          ["media"]
+        );
+        const key = live.tables[0]?.foreignKeys?.find(each =>
+          each.columns.includes("uploaded_by")
+        );
+        if (key === undefined) throw new Error("media.uploaded_by has no key");
+        return key.name;
+      } finally {
+        await adapter.disconnect();
+      }
+    }
+
     it("a database the migrations just built: exit 0, every declared table compared, nothing written", async () => {
       const before = await fullState();
 
@@ -660,6 +679,35 @@ describe.each(getConfiguredTestDialects())(
         expect(each.table, JSON.stringify(each)).toBe("email_templates");
       }
     }, 240_000);
+
+    // SQLite adds no key to a table that stands, so an upgrade puts none back there.
+    it.skipIf(dialect === "sqlite")(
+      "a key from media to users, gone as a stopped upgrade leaves it: exit 2 naming the add, and none once nextly migrate has run",
+      async () => {
+        const name = await uploaderKey();
+        await run(
+          dialect === "mysql"
+            ? `ALTER TABLE media DROP FOREIGN KEY ${name}`
+            : `ALTER TABLE media DROP CONSTRAINT "${name}"`
+        );
+
+        const checked = await status({ json: true });
+
+        expect(checked.code, checked.said).toBe(2);
+        expect(checked.differences, checked.said).toEqual([
+          expect.objectContaining({
+            table: "media",
+            detail: expect.stringMatching(
+              /`nextly migrate` would run .*ADD CONSTRAINT .*uploaded_by.* ON DELETE SET NULL/
+            ),
+          }),
+        ]);
+
+        await migrate();
+        expect((await status()).code).toBe(0);
+      },
+      240_000
+    );
 
     it("a column the plugin added to a field group's table, dropped: exit 2 naming it", async () => {
       await run(`ALTER TABLE ${q("fg_mss_card")} DROP COLUMN ${q("mss_note")}`);

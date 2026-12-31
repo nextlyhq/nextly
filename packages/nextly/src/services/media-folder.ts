@@ -100,7 +100,10 @@ export interface MediaFolder {
   name: string;
   description: string | null;
   parentId: string | null;
-  createdBy: string;
+  // `null` when no signed-in user made the folder, or once its creator is
+  // deleted; the column's foreign key empties it rather than deleting the
+  // folder.
+  createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -109,7 +112,9 @@ export interface CreateFolderInput {
   name: string;
   description?: string;
   parentId?: string;
-  createdBy: string;
+  // `null` for a folder made with no signed-in user: recorded with no
+  // creator, never under a stand-in id no user row holds.
+  createdBy: string | null;
 }
 
 export interface UpdateFolderInput {
@@ -749,7 +754,9 @@ export class MediaFolderService extends BaseService {
             name: "Media Library",
             description: null,
             parentId: null,
-            createdBy: "",
+            // The library's root is no folder anyone made, so it has no
+            // creator, as a folder whose creator was deleted has none.
+            createdBy: null,
             createdAt: new Date(),
             updatedAt: new Date(),
           },

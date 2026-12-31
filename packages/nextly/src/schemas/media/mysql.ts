@@ -72,9 +72,12 @@ export function mediaColumns() {
     // Ownership and timestamps
     // Nullable: CLI seeds, data imports, and other system-context uploads
     // may not have a user to attribute the upload to.
+    // Deleting the user empties the uploader and keeps the file, whatever
+    // path removes the user row: an asset library is the site's, and only
+    // the attribution belonged to the person.
     uploadedBy: varchar("uploaded_by", { length: 255 }).references(
       () => users.id,
-      { onDelete: "cascade" }
+      { onDelete: "set null" }
     ),
     // DDL-side CURRENT_TIMESTAMP (matching postgres's defaultNow()):
     // a JavaScript `new Date()` default bakes one module-load-time literal
@@ -148,9 +151,13 @@ export const mediaFolders = mysqlTable(
     ),
 
     // Ownership and timestamps
-    createdBy: varchar("created_by", { length: 191 })
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    // Empty when no signed-in user made the folder, or once its creator is
+    // deleted: the folder, its subfolders (whoever made them) and the media
+    // filed in them all stay.
+    createdBy: varchar("created_by", { length: 191 }).references(
+      () => users.id,
+      { onDelete: "set null" }
+    ),
     createdAt: datetime("created_at")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),

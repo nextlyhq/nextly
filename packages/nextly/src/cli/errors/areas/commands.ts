@@ -370,7 +370,7 @@ export function coreTablesLeftAlone(
     what: "Nextly's own tables were left as they are, so nothing was synced.",
     why:
       asSentence(left.because) +
-      ` A site running an earlier version on it could break by: ${left.changes.join("; ")}.` +
+      ` A site running an earlier version on it could break or be held up by: ${left.changes.join("; ")}.` +
       (notAdded.length > 0 ? ` Not added either: ${notAdded.join("; ")}.` : ""),
     next: "On a live site's database, run `nextly migrate` with the deploy that brings the new version. On your development database, run `nextly db:sync --production-database`.",
   });

@@ -140,7 +140,18 @@ describe("migrate --dry-run", () => {
     ]);
   });
 
-  it("names the refusal a real run makes when the core push cannot be planned", async () => {
+  /** A dry run whose core upgrade plans `plan`, and nothing else of its own. */
+  async function previewCorePlan(
+    plan: Partial<
+      Awaited<
+        ReturnType<
+          NonNullable<
+            Parameters<typeof previewMigrate>[0]["planCoreReconcileFn"]
+          >
+        >
+      >
+    >
+  ): Promise<void> {
     await previewMigrate({
       adapter: testDb.adapter as unknown as Parameters<
         typeof previewMigrate
@@ -152,12 +163,13 @@ describe("migrate --dry-run", () => {
       planCoreReconcileFn: () =>
         Promise.resolve({
           statements: [],
+          keyRepairs: [],
+          idsOfNobody: [],
           degraded: false,
           deletions: [],
           retiredDrops: [],
           drops: [],
-          unsupported:
-            "This version of Nextly cannot bring users up to date from this database in one step, so it changed nothing.",
+          ...plan,
         }),
       logger: {
         info: (message: string) => lines.push(message),
@@ -168,10 +180,69 @@ describe("migrate --dry-run", () => {
         debug: () => {},
       } as unknown as Parameters<typeof previewMigrate>[0]["logger"],
     });
+  }
+
+  it("names the refusal a real run makes when the core push cannot be planned", async () => {
+    await previewCorePlan({
+      unsupported:
+        "This version of Nextly cannot bring users up to date from this database in one step, so it changed nothing.",
+    });
 
     expect(lines.slice(1, 3)).toEqual([
       "  • Nextly's own tables (core upgrade)",
       "    ✖ a real run would refuse before applying anything: This version of Nextly cannot bring users up to date from this database in one step, so it changed nothing.",
+    ]);
+  });
+
+  it("names each core key a real run puts back, and the rows it empties for one", async () => {
+    const key = { onDelete: "set null", onUpdate: "no action", statements: [] };
+    await previewCorePlan({
+      keyRepairs: [
+        {
+          ...key,
+          table: "media",
+          column: "uploaded_by",
+          dangling: 3,
+          emptied: 3,
+        },
+        {
+          ...key,
+          table: "media_folders",
+          column: "created_by",
+          dangling: 0,
+          emptied: 0,
+        },
+      ],
+    });
+
+    expect(lines.slice(1, 4)).toEqual([
+      "  • Nextly's own tables (core upgrade)",
+      "    puts back the foreign key on media.uploaded_by, and empties uploaded_by on 3 rows naming a user who no longer exists",
+      "    puts back the foreign key on media_folders.created_by",
+    ]);
+  });
+
+  it("names a core key it cannot put back, and ids of nobody beside one it changes", async () => {
+    await previewCorePlan({
+      idsOfNobody: [{ table: "media_folders", column: "created_by", rows: 1 }],
+      keyRepairs: [
+        {
+          onDelete: "set null",
+          onUpdate: "no action",
+          statements: [],
+          table: "media",
+          column: "uploaded_by",
+          dangling: 0,
+          emptied: 0,
+          refused: "Illegal mix of collations",
+        },
+      ],
+    });
+
+    expect(lines.slice(1, 4)).toEqual([
+      "  • Nextly's own tables (core upgrade)",
+      "    changes the foreign key on media_folders.created_by, where 1 row names a user who no longer exists: the database may refuse it until created_by there is emptied or names a user",
+      "    cannot put back the foreign key on media.uploaded_by, which the database refused (Illegal mix of collations); the rest goes on without it",
     ]);
   });
 

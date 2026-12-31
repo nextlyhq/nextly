@@ -8,6 +8,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { container } from "../../../di/container";
 import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
 import { reconcileCore } from "../../../domains/schema/migrate/core-reconcile";
+import { boundedCoreRunner } from "../../../domains/schema/migrate/core-statements-in-tries";
 import type { Deletion } from "../../../domains/schema/migrate/data-loss-consent";
 import {
   configurationRowsMessage,
@@ -563,6 +564,9 @@ export async function migrateCore(
             }
           : {}),
         ensureLedger: deps.ensureLedger,
+        // What runs before and after the core push waits for a busy table as
+        // this run's files do, within the same bounds.
+        ...boundedCoreRunner(dz, deps.busyTable),
       });
       coreChanged = r.changed;
       await recordNewDatabaseNaming(deps, newSiteNaming);
