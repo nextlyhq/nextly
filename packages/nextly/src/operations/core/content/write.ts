@@ -37,7 +37,10 @@ import type {
 } from "../../../errors/public-data";
 import { isPublicState } from "../../../lib/content-states";
 import { canonicalJson } from "../../../shared/lib/canonical-json";
-import type { ValidatableField } from "../../../shared/lib/entry-validation";
+import {
+  isEmptyRequiredValue,
+  type ValidatableField,
+} from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
 import { getFieldFunctions } from "../../../shared/lib/field-level-registry";
 import { convertRichTextToMarkdown } from "../../../shared/lib/rich-text-markdown";
@@ -675,6 +678,26 @@ function whatIsSaved({ named, names, before, locale }: Looked): string {
   return locale.locale === undefined ? what : `${what} in ${locale.locale}`;
 }
 
+/** How many texts that would go for good a plan has a line for; its `forGood` names them all. */
+const FOR_GOOD_LINES = 100;
+
+/** A plan's lines about the texts that would go for good, the last one counting those left out. */
+function forGoodLines(
+  forGood: readonly TextForGood[],
+  isAsked: boolean
+): string[] {
+  const lines = forGood
+    .slice(0, FOR_GOOD_LINES)
+    .map(
+      ({ path, message, saysNow }) =>
+        `${placeIn(path)}: ${message} ${isAsked ? `It says now: ${saysNow}` : "The run needs --replace-for-good for it, given at a terminal."}`
+    );
+  const more = forGood.length - lines.length;
+  return more > 0
+    ? [...lines, `And ${more} more like these. The answer names each.`]
+    : lines;
+}
+
 /** What the save would do, from the same look the save itself makes first. */
 export async function planSave(
   context: OperationContext,
@@ -697,10 +720,7 @@ export async function planSave(
           `Save ${what} as a draft. ${whenSeen(foretold)}`,
           ...changeLines(foretold),
           ...missingLines(foretold),
-          ...forGood.map(
-            ({ path, message, saysNow }) =>
-              `${placeIn(path)}: ${message} ${isAsked ? `It says now: ${saysNow}` : "The run needs --replace-for-good for it, given at a terminal."}`
-          ),
+          ...forGoodLines(forGood, isAsked),
         ]
       : [`Save nothing: ${what} says all of this already.`],
     triggers: [],
@@ -846,7 +866,7 @@ function answerOf(
       ? {}
       : { goesLiveAt }),
     changed: changedFields(names.fields, before ?? {}, after ?? {}),
-    missing: required.filter(name => isEmpty(after?.[name])),
+    missing: required.filter(name => isEmptyRequiredValue(after?.[name])),
     lost: lostFormatting(checked.texts),
     removed: removedBlocks(checked.texts),
     forGood: forGood.map(({ path }) => placeIn(path)),

@@ -123,7 +123,9 @@ describe("the fields a save changed", () => {
   });
 });
 
-const TEXTS: Pick<ChangedText, "field" | "change">[] = [
+const TEXTS: (Pick<ChangedText, "field"> & {
+  change: Pick<ChangedText["change"], "lost" | "removed">;
+})[] = [
   {
     field: "body",
     change: {
