@@ -15,7 +15,7 @@ import { TASK_NAME_MAX } from "../task-name";
 export const SCHEMA_PREFIX = "ai";
 
 /** Bumped with every migration, so a production start knows it is current. */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /** A person's or a role's id, as core stores them. */
 const PERSON_ID = 36;
@@ -230,6 +230,7 @@ type SuggestionsColumns = Id &
     readonly taskOwner: ColumnBuilder<string, false, false>;
     readonly taskName: ColumnBuilder<string, false, false>;
     readonly runId: ColumnBuilder<string, true, false>;
+    readonly jobId: ColumnBuilder<string, true, false>;
     readonly state: ColumnBuilder<string, false, false>;
     readonly reviewerId: ColumnBuilder<string, true, false>;
     readonly reviewedAt: ColumnBuilder<Date, true, false>;
@@ -247,7 +248,8 @@ type SuggestionsColumns = Id &
  * AI suggestions for tasks whose owner keeps no suggestion store of its own:
  * where it goes (collection, entry, field, language), the proposed value, the
  * target's content hash when the task ran, the fields it was made from, what
- * made it (the task, the model, the person and the agent) and the run. A row
+ * made it (the task, the model, the person and the agent), the run, and the bulk
+ * job it was made in. A row
  * is one that waits: a decision takes it away, and an accepted one goes on in
  * `versionOrigins`. The review's columns are never written.
  */
@@ -265,6 +267,9 @@ export const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
       taskOwner: col.varchar(TASK_OWNER),
       taskName: col.varchar(TASK_NAME),
       runId: col.varchar(36, { nullable: true }),
+      // The bulk job whose entry it is for, written with it: a run's row in
+      // `usage` comes after, and a server can stop between the two.
+      jobId: col.varchar(64, { nullable: true }),
       state: col.varchar(20),
       reviewerId: col.varchar(PERSON_ID, { nullable: true }),
       reviewedAt: col.timestamp({ nullable: true }),
@@ -287,6 +292,7 @@ export const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
         { columns: ["collection", "entryId"] },
         { columns: ["state", "createdAt"] },
         { columns: ["openKey"], unique: true },
+        { columns: ["jobId"] },
       ],
     }
   );

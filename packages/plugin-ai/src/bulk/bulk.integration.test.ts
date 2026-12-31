@@ -643,7 +643,9 @@ describe.each(getConfiguredTestDialects())(
         expect(late.status).toBe(200);
         expect(late.body["item"]).toMatchObject({ id, state: "done", done: 2 });
         expect(asked()).toBe(2);
-        // The same entries again is another job, once it is estimated again.
+        // The same entries again is another job, once it is estimated again: in
+        // a second of its own, as a job's end is kept in whole ones.
+        await new Promise(done => setTimeout(done, 1_100));
         expect(await start(runner.as, entries)).not.toBe(id);
       },
       SLOW

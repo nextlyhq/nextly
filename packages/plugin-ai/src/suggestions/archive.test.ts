@@ -40,6 +40,7 @@ const row = (id: string, state: string): Row => ({
   agentId: null,
   agentName: null,
   runId: null,
+  jobId: null,
   openKey: null,
   createdAt: new Date("2026-12-01T00:00:00Z"),
   updatedAt: new Date("2026-12-01T00:00:00Z"),
@@ -97,6 +98,21 @@ describe("the suggestions in a backup", () => {
     held.rows = [];
     await restore(carried);
     expect(states()).toEqual({ 2: "waiting", 4: "waiting", 5: "waiting" });
+  });
+
+  it("keep the job they are of, and name none where the backup was made before they did", async () => {
+    held.rows = [
+      { ...row("2", "waiting"), jobId: "job-1" },
+      row("4", "waiting"),
+    ];
+    const [named, older] = await backedUp();
+    const { jobId: _none, ...before } = older ?? {};
+    held.rows = [];
+    await restore([named, before] as Row[]);
+    expect(held.rows.map(({ id, jobId }) => [id, jobId])).toEqual([
+      ["2", "job-1"],
+      ["4", null],
+    ]);
   });
 
   it("are refused where a row isn't one of the table's", async () => {

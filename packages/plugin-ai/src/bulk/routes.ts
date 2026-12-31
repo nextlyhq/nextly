@@ -26,7 +26,7 @@ import {
 } from "./access";
 import { assertRoom } from "./budgets";
 import { askedOf, bulkTask, confirmedOf, estimateJob } from "./estimate";
-import { BULK_KIND, type JobTask } from "./job";
+import type { JobTask } from "./job";
 import {
   endedRuns,
   frontOf,

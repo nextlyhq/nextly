@@ -66,22 +66,27 @@ async function sameJobs(
     .map(({ run }) => run);
 }
 
+/** `at` in whole seconds, which is all SQLite keeps of a run's end. */
+const secondOf = (at: Date): number => Math.floor(at.getTime() / 1_000);
+
 /**
- * The {@link isSameJob} job that was done to its end after `since`, when the
- * estimate now confirmed was made: that estimate was of what this job has done,
- * and its confirm may have been answered with it before. An estimate made once
- * the job was done is another matter, and starts a job.
+ * The {@link isSameJob} job that ended in the second `since`, when the estimate
+ * now confirmed was made, or later: done, or stopped before its end, which a
+ * resume goes on with. That estimate was of this very job, and its confirm may
+ * have been answered with it before. An estimate made once the job had ended is
+ * another matter, and starts a job; one of the same second can't be told from
+ * one before, and is taken for it, since the other mistake pays twice.
  */
-async function doneSince(
+async function endedSince(
   runs: StartSite["runs"],
   person: string | null,
   asked: JobInput,
   since: Date
 ): Promise<RunView | undefined> {
-  for await (const run of endedRuns(runs, ["done"])) {
+  for await (const run of endedRuns(runs, ["done", "failed"])) {
     if (
       run.endedAt !== null &&
-      run.endedAt > since &&
+      secondOf(run.endedAt) >= secondOf(since) &&
       isSameJob(run, person, asked)
     ) {
       return run;
@@ -148,7 +153,7 @@ export async function planConfirmed(
 /**
  * Starts the job a person confirmed, where `planConfirmed` lets it. The same
  * job asked for twice is started once: by one estimate for good, at the same
- * instant too, and by another made before the first job was done. A person's
+ * instant too, and by another made before the first job ended. A person's
  * sign-in and each of their API keys start their own. The one way a job starts,
  * for the package's route and its operations.
  */
@@ -169,7 +174,7 @@ export async function startConfirmed(
   const person = by.identity.user.id;
   const same =
     (await sameJobs(runs, person, input))[0] ??
-    (await doneSince(runs, person, input, estimatedAt(confirmed.confirm)));
+    (await endedSince(runs, person, input, estimatedAt(confirmed.confirm)));
   if (same !== undefined) return { run: same, started: false };
   const run = await runs.start({
     kind: BULK_KIND,

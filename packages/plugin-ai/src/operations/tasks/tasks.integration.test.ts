@@ -572,8 +572,6 @@ describe.each(getConfiguredTestDialects())(
         const { job, started } = await start(one);
         expect(started).toBe(true);
         expect(await start(other)).toMatchObject({ job, started: false });
-        // SQLite keeps the end of a run in whole seconds.
-        await new Promise(done => setTimeout(done, 1_100));
         await plugin().services.runs.driveNow(String(job));
         for (const again of [one, other]) {
           expect(await start(again)).toMatchObject({
@@ -597,6 +595,8 @@ describe.each(getConfiguredTestDialects())(
         expect(routed.status).toBe(200);
         expect((routed.body["item"] as Doc)["id"]).toBe(job);
 
+        // Of the second it ended in, an estimate is still taken for its own.
+        await new Promise(done => setTimeout(done, 1_100));
         const anew = await start(await confirmOf(entries, as));
         expect(anew["started"]).toBe(true);
         expect(anew["job"]).not.toBe(job);
