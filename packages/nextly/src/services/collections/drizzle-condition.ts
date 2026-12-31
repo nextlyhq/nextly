@@ -36,6 +36,7 @@ import {
   like,
   isNull,
   isNotNull,
+  not,
   or,
   sql,
 } from "drizzle-orm";
@@ -48,6 +49,7 @@ import {
   buildLocalizedOrderExpr,
 } from "../../domains/i18n/companion-join";
 import { NextlyError } from "../../errors/nextly-error";
+import { statusIs } from "../../lib/exact-status";
 import { toSnakeCase } from "../../shared/lib/case-conversion";
 import { readIsoDateOrInstant } from "../../shared/lib/iso-instant";
 
@@ -240,6 +242,7 @@ export function buildLocalizedWhereExists(
       locale: ctx.locale,
       valueCondition: sql`${t}.${col} IS NOT NULL`,
       statusValues: ctx.statusValues,
+      dialect,
     });
     return sql`NOT ${present}`;
   }
@@ -260,6 +263,7 @@ export function buildLocalizedWhereExists(
     locale: ctx.locale,
     valueCondition,
     statusValues: ctx.statusValues,
+    dialect,
   });
 }
 
@@ -291,6 +295,7 @@ export function buildLocalizedFieldCondition(
     column: field.column,
     localeChain: [...chain],
     statusValues: ctx.statusValues,
+    dialect,
     nonText: field.nonText,
   });
   if (op === "IS NULL") return sql`${shown} IS NULL`;
@@ -347,6 +352,7 @@ function localizedReferenceListExists(
       locale: ctx.locale,
       valueCondition: holds,
       statusValues: ctx.statusValues,
+      dialect,
     });
     return negated ? sql`not ${exists}` : exists;
   };
@@ -547,6 +553,27 @@ function columnCondition(
   }
 }
 
+/**
+ * The condition a lifecycle status makes with the operators that ask for a
+ * whole value, compared exactly (`statusIs`): the row a filter finds is the row
+ * the same comparison in code finds. Undefined for any other operator, or a
+ * value that is no text, which the column's own condition answers.
+ */
+function lifecycleStatusCondition(
+  column: Column,
+  op: string,
+  value: unknown,
+  dialect: SupportedDialect
+): SQL | undefined {
+  const several = op === "IN" || op === "NOT IN";
+  if (!several && op !== "=" && op !== "!=") return undefined;
+  const states: unknown = several ? value : [value];
+  if (!Array.isArray(states) || states.length === 0) return undefined;
+  if (!states.every(state => typeof state === "string")) return undefined;
+  const matches = statusIs(column, states, dialect);
+  return op === "=" || op === "IN" ? matches : not(matches);
+}
+
 export function buildDrizzleCondition(
   whereClause: ReturnType<typeof buildWhereClause>,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Drizzle dynamic schema
@@ -559,7 +586,12 @@ export function buildDrizzleCondition(
    * The fields that keep a list of related entries' ids in their column
    * (`holdsReferenceList`), filtered by membership rather than compared whole.
    */
-  referenceLists?: ReadonlySet<string>
+  referenceLists?: ReadonlySet<string>,
+  /**
+   * Whether the collection has the Draft/Published lifecycle: its `status` is
+   * then the lifecycle's, not a field of the author's, and compared exactly.
+   */
+  lifecycle = false
 ): ReturnType<typeof and> | undefined {
   if (!whereClause) {
     return undefined;
@@ -576,7 +608,8 @@ export function buildDrizzleCondition(
         dialect,
         localizedCtx,
         localizedExists,
-        referenceLists
+        referenceLists,
+        lifecycle
       );
     }
 
@@ -681,7 +714,13 @@ export function buildDrizzleCondition(
         value,
       });
     }
-    return columnCondition(schemaColumn, column, op, value, dialect);
+    const ofLifecycle =
+      lifecycle && schemaColumn.name === "status"
+        ? lifecycleStatusCondition(schemaColumn, op, value, dialect)
+        : undefined;
+    return (
+      ofLifecycle ?? columnCondition(schemaColumn, column, op, value, dialect)
+    );
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Drizzle SQL condition accumulator

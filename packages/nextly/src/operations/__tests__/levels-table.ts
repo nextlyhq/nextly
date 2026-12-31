@@ -241,13 +241,14 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
-  // Read the media library as the person: the list, and one item. On a site's door too.
+  // Read the media library as the person: the list, which agents read too, and one item. On a
+  // site's door too.
   "media.list": {
     level: "read",
     raises: [],
     effects: PLAIN,
-    doors: ["local", "site"],
-    chatExposed: false,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
     personOnly: false,
   },
   "media.get": {

@@ -75,6 +75,7 @@ import {
   pluginDeclarationInvalid,
   pluginNameUnreadable,
   pluginNotOnRegistry,
+  pluginRegistryNotHttps,
   pluginRegistryUnreachable,
   pluginShortNameUnknown,
 } from "../errors/areas/plugins";
@@ -329,6 +330,9 @@ async function registryPackage(
 ): Promise<RegistryPackage> {
   const answer = await registry.read(name);
   if (answer.kind === "missing") throw pluginNotOnRegistry(name);
+  if (answer.kind === "not-https") {
+    throw pluginRegistryNotHttps(name, registry.addressOf(name));
+  }
   if (answer.kind === "unreachable") {
     throw pluginRegistryUnreachable(
       name,

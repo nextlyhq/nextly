@@ -2237,6 +2237,7 @@ export class SingleQueryService extends BaseService {
       revealed,
       localeChain: translations.localeChain,
       mainIdColumn: (translations.mainTable as { id?: unknown }).id,
+      dialect: this.adapter.dialect,
     });
     if (!condition) return true;
     // The id alone: a read that selects some fields reads only those columns,

@@ -957,6 +957,78 @@ const LARGE_ROWS = 100_000;
 const HEAP_BOUND_BYTES = 32 * 1024 * 1024;
 
 describe.each(getConfiguredTestDialects())(
+  "an agent's tool calls in the export and in one row's details (%s)",
+  dialect => {
+    it("name their document to each reader as the list does: the entry, or its collection alone", async () => {
+      const f = await boot(dialect);
+      const create = async (title: string) =>
+        String(
+          (await f.t.nextly.create({ collection: RULES, data: { title } })).item
+            .id
+        );
+      const entries = {
+        "a-call-open": await create("open"),
+        "a-call-hidden": await create("hidden"),
+      };
+      await emptyTheLog(f.t);
+      const about = { scopeKind: "collection", scopeSlug: RULES };
+      await insertActivity(
+        f.t,
+        Object.entries(entries).map(([id, entryId], i) => ({
+          id,
+          createdAt: at(1000 + i),
+          actorType: "user",
+          userId: f.owner,
+          agentName: "Menu assistant",
+          door: "chat-app",
+          action: "read",
+          collection: "operation-runs",
+          subjectKind: "settings",
+          entryId: "get_review_state",
+          entryTitle: "get_review_state",
+          metadata: {
+            tool: "get_review_state",
+            outcome: "done",
+            member: { ...about, entryId },
+          },
+        }))
+      );
+      const memberIn = (item: Item) =>
+        (item.facts as { member?: unknown } | undefined)?.member;
+      const whole = (id: keyof typeof entries) => ({
+        ...about,
+        entryId: entries[id],
+      });
+      for (const [reader, hidden] of [
+        [f.owner, whole("a-call-hidden")],
+        // Their read rule admits the entries titled "open" alone.
+        [f.admin, about],
+      ] as const) {
+        const file = JSON.parse(
+          await fileOf(await exportAs(reader, { format: "json" }))
+        ) as { rows: Item[]; incomplete: boolean };
+        const listed = (await page(reader)).items;
+        for (const [id, expected] of [
+          ["a-call-open", whole("a-call-open")],
+          ["a-call-hidden", hidden],
+        ] as const) {
+          const itemId = `activity:${id}`;
+          const details = (await (
+            await get(reader, ["activity-log", "activity", id])
+          ).json()) as Item;
+          for (const items of [file.rows, listed, [details]]) {
+            const item = items.find(each => each.id === itemId);
+            expect(item, `${reader} ${id}`).toBeDefined();
+            expect(item && memberIn(item)).toEqual(expected);
+          }
+        }
+        expect(file.incomplete).toBe(false);
+      }
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
   "the Activity log's export of a large log (%s)",
   dialect => {
     it.runIf(

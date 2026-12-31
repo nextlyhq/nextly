@@ -85,6 +85,9 @@ export function approvalRunKind(
         stage: "waiting for approval",
         counts: countsOf(0, null),
       }),
+    // How the request ended, in one word, and how many of its items ran:
+    // nothing of what they changed, so whoever follows the run may read it.
+    mayRead: () => Promise.resolve(true),
     async step({ input, position }) {
       const deps = await depsOf();
       const finish = async (end: ApprovalRunEnd) =>

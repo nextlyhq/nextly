@@ -577,7 +577,11 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
           superAdminId,
           KEY_SUPER
         );
-        expect(vi.mocked(isSuperAdmin).mock.calls).toEqual([[superAdminId]]);
+        // On no executor of the key's own: a request's key is resolved on the
+        // process's registered database.
+        expect(vi.mocked(isSuperAdmin).mock.calls).toEqual([
+          [superAdminId, undefined],
+        ]);
       });
     });
     // ── role-based ─────────────────────────────────────────────────────────
@@ -802,7 +806,8 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
         );
 
         expect(vi.mocked(listRoleSlugsForUserOrRefuse)).toHaveBeenCalledWith(
-          userId
+          userId,
+          undefined
         );
         expect(roles).toEqual(["editor"]);
       });
@@ -836,7 +841,8 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
         await service.resolveApiKeyRoles("read-only", null, userId);
 
         expect(vi.mocked(listRoleSlugsForUserOrRefuse)).toHaveBeenCalledWith(
-          userId
+          userId,
+          undefined
         );
         expect(vi.mocked(listRoleSlugsForUser)).not.toHaveBeenCalled();
       });
@@ -884,7 +890,8 @@ describe("ApiKeyService – Token Type Permission Resolution", () => {
         );
 
         expect(vi.mocked(listRoleSlugsForUserOrRefuse)).toHaveBeenCalledWith(
-          userId
+          userId,
+          undefined
         );
         expect(roles).toEqual(["super-admin"]);
       });

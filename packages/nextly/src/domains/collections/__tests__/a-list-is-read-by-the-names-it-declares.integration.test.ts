@@ -180,42 +180,62 @@ describeEachDialect("a list is read by the names it declares", dialect => {
     if (typeof value !== "string" || !/^[[{]/.test(value)) return undefined;
     return JSON.parse(value) as object;
   };
+  /** One stored row of the entry: its table, and whether every language shares it. */
+  interface StoredRow {
+    table: string;
+    shared: boolean;
+    stored: Doc;
+  }
+  /** The entry's row, its languages' rows and its field groups' rows. */
+  const rowsOfEntry = async (
+    slug: string,
+    id: string
+  ): Promise<StoredRow[]> => {
+    const cards = await t.adapter.select<Doc>(`fg_${CARD}`, {});
+    const own = cards.filter(card => card._parent_id === id);
+    const owners = new Set([id, ...own.map(card => String(card.id))]);
+    const rows: StoredRow[] = [];
+    for (const table of tablesOf(slug)) {
+      if (!(await t.adapter.tableExists(table))) continue;
+      const shared = !table.endsWith("_locales");
+      for (const stored of await t.adapter.select<Doc>(table, {})) {
+        const owner = String(shared ? stored.id : stored._parent);
+        if (owners.has(owner)) rows.push({ table, shared, stored });
+      }
+    }
+    return rows;
+  };
+  /** The JSON columns of a stored row as `change` leaves them; none where it holds no JSON. */
+  const columnsChanged = (stored: Doc, change: (held: Doc) => void): Doc =>
+    Object.fromEntries(
+      ["line_rows", "lineRows", "box", "lines"].flatMap(column => {
+        const json = jsonOf(stored[column]);
+        if (json === undefined) return [];
+        changedInside(json, change);
+        const asText = typeof stored[column] === "string";
+        return [[column, asText ? JSON.stringify(json) : json]];
+      })
+    );
+  /** What names one stored row in its table: its id, or a language's row by its two keys. */
+  const keyOf = ({ shared, stored }: StoredRow) =>
+    (shared ? ["id"] : ["_parent", "_locale"]).map(column => ({
+      column,
+      op: "=",
+      value: stored[column],
+    }));
   /**
    * Change the JSON the entry's rows, its languages' rows and its field groups' hold, as an
-   * earlier save left it; `place` is told whether the row is one every language shares.
+   * earlier save left it; `change` is told whether the row is one every language shares.
    */
   const rewrite = async (
     slug: string,
     id: string,
     change: (held: Doc, shared: boolean) => void
   ): Promise<void> => {
-    const cards = (await t.adapter.select<Doc>(`fg_${CARD}`, {})).filter(
-      card => card._parent_id === id
-    );
-    const owners = new Set([id, ...cards.map(card => String(card.id))]);
-    for (const table of tablesOf(slug)) {
-      if (!(await t.adapter.tableExists(table))) continue;
-      const shared = !table.endsWith("_locales");
-      for (const stored of await t.adapter.select<Doc>(table, {})) {
-        if (!owners.has(String(shared ? stored.id : stored._parent))) continue;
-        const next: Doc = {};
-        for (const column of ["line_rows", "lineRows", "box", "lines"]) {
-          const json = jsonOf(stored[column]);
-          if (json === undefined) continue;
-          changedInside(json, held => change(held, shared));
-          next[column] =
-            typeof stored[column] === "string" ? JSON.stringify(json) : json;
-        }
-        if (Object.keys(next).length === 0) continue;
-        await t.adapter.update(table, next, {
-          and: shared
-            ? [{ column: "id", op: "=", value: stored.id }]
-            : [
-                { column: "_parent", op: "=", value: stored._parent },
-                { column: "_locale", op: "=", value: stored._locale },
-              ],
-        } as never);
-      }
+    for (const row of await rowsOfEntry(slug, id)) {
+      const next = columnsChanged(row.stored, held => change(held, row.shared));
+      if (Object.keys(next).length === 0) continue;
+      await t.adapter.update(row.table, next, { and: keyOf(row) } as never);
     }
   };
   /** Put `value` under the column's name in each place, with or without the field's own beside it. */

@@ -6,7 +6,9 @@
  * progress reads `progress`, which sums them, and the command line's fraction is worked out from
  * that sum (`progressFraction`), so the three never disagree. Once a run is done its result is
  * checked against the output schema of the long operation that started it, so a reader is given
- * the operation's own output shape or nothing.
+ * the operation's own output shape or nothing. A run no long operation started, one of a plugin's
+ * own kinds, answers its result and the names of what it counts only on the person's own machine,
+ * or where its kind says the person may read them.
  *
  * @module operations/long/job
  * @experimental
@@ -47,7 +49,10 @@ export interface OperationJob {
   readonly operation: string;
   readonly state: DataRunState;
   readonly stage: string | null;
-  /** Each count, in name order: the same on every dialect. */
+  /**
+   * Each count, in name order: the same on every dialect. Empty where the person may not read
+   * what the run counts (see {@link jobOf}).
+   */
   readonly counts: readonly OperationJobCount[];
   readonly progress?: OperationJobProgress;
   /** Whether a cancel was asked for and the run has not stopped yet. */
@@ -63,7 +68,7 @@ export interface OperationJob {
   readonly startedAt: string | null;
   readonly endedAt: string | null;
   readonly updatedAt: string;
-  /** Once `done`: the long operation's own output. */
+  /** Once `done`: the long operation's own output, where the person may read it. */
   readonly result?: unknown;
   /** Once `failed`: why, as the step that failed said it. */
   readonly failure?: { readonly code: string; readonly message: string };
@@ -116,7 +121,8 @@ export function progressFraction(
 
 /**
  * The run's stored result in `long`'s own output shape: parsed by its output schema. A run whose
- * kind no listed long operation has keeps its result as stored. A result the schema refuses is a
+ * kind no listed long operation has keeps its result as stored; who is shown it is
+ * {@link jobOf}'s question. A result the schema refuses is a
  * defect of the run's kind, answered as an internal error rather than handed on as if it were the
  * operation's output.
  */
@@ -153,15 +159,20 @@ function failureMessageOf(run: DataRunView, door: Door): string {
 
 /**
  * `run` as `door` reports it, its result in the output shape of `long`, the long operation that
- * started it, where the door's list has it.
+ * started it, where the door's list has it. Whoever follows a long operation's run holds the
+ * operation's permission, or manages every run; a run of a kind no long operation has says nothing
+ * of who may read what it was made from. So what it made is left out beyond the person's own
+ * machine, unless `mayRead`: that they may, by its kind's own check. How far it got is still told.
  *
  * @experimental
  */
 export async function jobOf(
   run: DataRunView,
   long: ListedOperation | undefined,
-  door: Door
+  door: Door,
+  mayRead = false
 ): Promise<OperationJob> {
+  const shown = door === "local" || long !== undefined || mayRead;
   const counts = countsOf(run.counts);
   const progress = progressOf(run.stage, counts);
   return {
@@ -169,7 +180,7 @@ export async function jobOf(
     operation: run.kind,
     state: run.state,
     stage: run.stage,
-    counts,
+    counts: shown ? counts : [],
     ...(progress === undefined ? {} : { progress }),
     cancelRequested: run.cancelRequestedAt !== null && run.endedAt === null,
     runnerStopped: run.runnerStopped,
@@ -179,7 +190,9 @@ export async function jobOf(
     startedAt: iso(run.startedAt),
     endedAt: iso(run.endedAt),
     updatedAt: run.updatedAt.toISOString(),
-    ...(run.state === "done" ? { result: await resultOf(run, long) } : {}),
+    ...(run.state === "done" && shown
+      ? { result: await resultOf(run, long) }
+      : {}),
     ...(run.state === "failed"
       ? {
           failure: {
