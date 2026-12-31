@@ -552,14 +552,17 @@ describe("core.removed-from-code", () => {
 
   it("is the only problem asked about a removed entity's documents, whose tables may be gone", async () => {
     // Every read of a document's own tables fails for `old-posts`, as it does
-    // once its tables are dropped; `posts` is declared, and its document is
-    // gone, so `core.exists` still reports that one.
+    // once its tables are dropped, and for `retired-posts`, which a migration
+    // retired; `posts` is declared, and its document is gone. `core.exists`
+    // reports that one, and the retired entity's without reading for it.
     const gone = (scope: { scopeSlug: string }) => {
-      if (scope.scopeSlug === "old-posts") throw new Error("no such table");
+      if (scope.scopeSlug !== "posts") throw new Error("no such table");
     };
     const over = {
       removedFromCode: async (scope: { scopeSlug: string }) =>
         scope.scopeSlug === "old-posts",
+      entityGone: async (scope: { scopeSlug: string }) =>
+        scope.scopeSlug === "retired-posts",
       existing: async (refs: readonly { scopeSlug: string }[]) => {
         refs.forEach(gone);
         return new Set<string>();
@@ -598,6 +601,7 @@ describe("core.removed-from-code", () => {
     } as Parameters<typeof reads>[0];
     const members = [
       member("old", { scopeSlug: "old-posts" }),
+      member("retired", { scopeSlug: "retired-posts" }),
       member("post", { scopeSlug: "posts" }),
     ];
     for (const source of [
@@ -610,6 +614,7 @@ describe("core.removed-from-code", () => {
       expect(await run(source, members, over), source.key).toEqual([]);
     }
     expect(await run(CORE_EXISTS_SOURCE, members, over)).toEqual([
+      { memberId: "retired", code: "DOCUMENT_GONE" },
       { memberId: "post", code: "DOCUMENT_GONE" },
     ]);
   });

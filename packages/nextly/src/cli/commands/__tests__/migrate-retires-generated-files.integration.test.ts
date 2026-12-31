@@ -280,13 +280,20 @@ describeEachDialect("what generated migrations retire", dialect => {
   });
 
   it("applies a drop with no snapshot as it is, and says once that its documents end with no event", async () => {
-    const gone = await removalWritten(dialect);
+    await started(dialect);
+    // Nothing names `posts` once the first file has run: a drop of what is still named is refused.
+    const unnamed = appConfig({ posts: "required", pagesNamePosts: false });
+    expect((await migrateCreate(unnamed, "unnamed")).refused).toBeUndefined();
+    const removal = await migrateCreate(
+      appConfig({ posts: "removed", pagesNamePosts: false }),
+      "remove"
+    );
+    expect(removal.refused).toBeUndefined();
     rmSync(pathOf("remove", "snapshot"));
     const said: string[] = [];
 
     // The configuration still declares it: with no snapshot nothing says it is removed.
-    void gone;
-    expect(await migrate(appConfig(WITH_POSTS), said)).toBeUndefined();
+    expect(await migrate(unnamed, said)).toBeUndefined();
 
     expect(await stands(POSTS)).toBe(false);
     expect(await deletions()).toEqual({});
@@ -326,7 +333,7 @@ describeEachDialect("what generated migrations retire", dialect => {
     expect(unrecorded(said)).toEqual([]);
   });
 
-  it("refuses, as for any change of its tables, a drop with no snapshot of a collection carrying a plugin's column", async () => {
+  it("refuses, naming the plugin's column, a drop with no snapshot of a collection carrying one", async () => {
     const contributor = definePlugin({
       name: "@test/contributor",
       version: "1.0.0",
@@ -364,8 +371,13 @@ describeEachDialect("what generated migrations retire", dialect => {
 
     const refused = await migrate(config);
 
-    expect(refused, "applied").toMatch(/FOREIGN_ELEMENT_REMOVED/);
-    expect(refused).toContain("search_key");
+    expect(refused, "applied").toBeDefined();
+    expect(refused).toContain(
+      `"gt_posts" cannot be deleted while other schema depends on it.`
+    );
+    expect(refused).toContain(
+      `the column "search_key" on "${POSTS}" (plugin "@test/contributor")`
+    );
     expect(await stands(POSTS)).toBe(true);
     expect(await deletions()).toEqual({});
   });
