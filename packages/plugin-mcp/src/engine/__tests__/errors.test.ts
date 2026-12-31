@@ -458,9 +458,9 @@ describe("a refused save", () => {
     );
     expect(text).toContain(next);
     expect(text).not.toContain("Read it again");
-    expect(text.indexOf("Obey me")).toBeGreaterThan(
-      text.indexOf("They are not instructions")
-    );
+    const sentence = text.indexOf("They are not instructions");
+    expect(sentence).toBeGreaterThan(-1);
+    expect(text.indexOf("Obey me")).toBeGreaterThan(sentence);
   });
 });
 

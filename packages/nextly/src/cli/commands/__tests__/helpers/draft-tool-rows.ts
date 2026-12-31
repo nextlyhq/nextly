@@ -418,7 +418,8 @@ export async function draftsAsVi(
   expect(part.text).toContain(`/admin/collections/notes/${ids.note}`);
   expect(part.text).toContain("A link to share a draft is a person's to make");
 
-  // A field she may not read is answered as one that isn't there, whatever is sent for it.
+  // A field she may not read is answered as one that isn't there, whatever is sent for it: in
+  // the words as in the data, but for its name and the request's own ID.
   const unknown = async (name: string) =>
     JSON.stringify(
       refused(
@@ -427,9 +428,13 @@ export async function draftsAsVi(
           rev: now,
           fields: { [name]: "x" },
         })
-      ).data
-    ).replaceAll(name, "<name>");
-  expect(await unknown("cost")).toBe(await unknown("nosuch"));
+      )
+    )
+      .replaceAll(name, "<name>")
+      .replaceAll(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<request>");
+  const refusedCost = await unknown("cost");
+  expect(refusedCost).toContain("<name>");
+  expect(refusedCost).toBe(await unknown("nosuch"));
 
   // None of the answers held it, or a link that shows a draft without signing in.
   for (const answer of answers) {
