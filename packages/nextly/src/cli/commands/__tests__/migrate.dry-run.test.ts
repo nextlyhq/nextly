@@ -197,8 +197,20 @@ describe("migrate --dry-run", () => {
     const key = { onDelete: "set null", onUpdate: "no action", statements: [] };
     await previewCorePlan({
       keyRepairs: [
-        { ...key, table: "media", column: "uploaded_by", emptied: 3 },
-        { ...key, table: "media_folders", column: "created_by", emptied: 0 },
+        {
+          ...key,
+          table: "media",
+          column: "uploaded_by",
+          dangling: 3,
+          emptied: 3,
+        },
+        {
+          ...key,
+          table: "media_folders",
+          column: "created_by",
+          dangling: 0,
+          emptied: 0,
+        },
       ],
     });
 
