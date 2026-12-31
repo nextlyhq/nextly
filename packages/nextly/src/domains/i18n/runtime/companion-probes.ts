@@ -154,10 +154,12 @@ export async function companionTableColumnNames(
   adapter: CompanionIntrospectAdapter,
   companionTableName: string
 ): Promise<string[]> {
-  const { introspectLiveSnapshot } = await import(
+  // The columns alone: the question is which columns the table has, and the full snapshot reads
+  // its indexes and constraints too, several more statements for each table.
+  const { introspectLiveColumns } = await import(
     "../../schema/pipeline/diff/introspect-live"
   );
-  const snapshot = await introspectLiveSnapshot(
+  const snapshot = await introspectLiveColumns(
     adapter.getDrizzle(),
     adapter.dialect,
     [companionTableName]

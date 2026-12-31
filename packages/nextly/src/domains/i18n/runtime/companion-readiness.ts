@@ -224,9 +224,8 @@ async function refuseMissingCompanionColumns(
     column => !cachedCompanionColumn(adapter, companionTableName, column)
   );
   if (unseen.length === 0) return;
-  const { companionTableColumnNames } = await import("./companion-probes");
   const present = new Set(
-    await companionTableColumnNames(adapter, companionTableName)
+    await companionColumnsRead(adapter, companionTableName)
   );
   let seen = columnVerdicts(adapter).get(companionTableName);
   if (!seen) {
@@ -245,6 +244,37 @@ async function refuseMissingCompanionColumns(
   columnsMissingRefusals.add(refusal);
   throw refusal;
 }
+
+/**
+ * The companion's column list, read once for every resolve asking at the same moment on one
+ * connection: requests arriving together after a verdict expired share the read on its way, as
+ * they share the table probe (`isCompanionReady`), rather than each sending its own.
+ */
+function companionColumnsRead(
+  adapter: CompanionIntrospectAdapter,
+  companionTableName: string
+): Promise<string[]> {
+  const scope = connectionOf(adapter);
+  let reads = columnReadsInFlight.get(scope);
+  if (!reads) {
+    reads = new Map<string, Promise<string[]>>();
+    columnReadsInFlight.set(scope, reads);
+  }
+  const inFlight = reads.get(companionTableName);
+  if (inFlight !== undefined) return inFlight;
+  const read = import("./companion-probes")
+    .then(({ companionTableColumnNames }) =>
+      companionTableColumnNames(adapter, companionTableName)
+    )
+    .finally(() => reads.delete(companionTableName));
+  reads.set(companionTableName, read);
+  return read;
+}
+
+const columnReadsInFlight = new WeakMap<
+  object,
+  Map<string, Promise<string[]>>
+>();
 
 /** The refusals `refuseMissingCompanionColumns` threw, so a read that contains failures passes them on. */
 const columnsMissingRefusals = new WeakSet<object>();

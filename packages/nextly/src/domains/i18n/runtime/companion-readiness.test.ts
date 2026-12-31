@@ -158,6 +158,31 @@ describe("companion readiness", () => {
     expect(columnReads.count - before).toBe(1);
   });
 
+  it("sends one column read for resolves that ask together", async () => {
+    // Requests arriving together after the verdict expired share the read on its way, as they
+    // share the table probe, rather than each sending its own.
+    companionColumns.set("dc_together_locales", [
+      "_parent",
+      "_locale",
+      "title",
+    ]);
+    const adapter = countingAdapter(["dc_together_locales"]);
+    const args = {
+      companionTableName: "dc_together_locales",
+      mainTableName: "dc_together",
+      localizedColumns: ["title"],
+    };
+    const before = columnReads.count;
+    expect(
+      await Promise.all([
+        resolveCompanionReadiness(adapter, args),
+        resolveCompanionReadiness(adapter, args),
+        resolveCompanionReadiness(adapter, args),
+      ])
+    ).toEqual(["ready", "ready", "ready"]);
+    expect(columnReads.count - before).toBe(1);
+  });
+
   it("forgets a verdict when the companion goes away", async () => {
     companionColumns.set("dc_posts_locales", ["_parent", "_locale", "title"]);
     const adapter = countingAdapter(["dc_posts_locales"]);
