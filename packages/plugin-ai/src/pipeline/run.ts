@@ -116,7 +116,8 @@ export async function probePipeline(
  * Each step is a function in `steps`, so a step filled in later takes the
  * same place. A run refused before it was gathered, or by the budget before
  * its request was sent, is recorded as refused; one that fails after is
- * recorded as failed, with what the model had used by then. The run's span starts first and ends with the record.
+ * recorded as failed, with what the model had used by then, which core is
+ * told too. The run's span starts first and ends with the record.
  */
 export async function runPipeline(
   run: PipelineRun,
@@ -133,6 +134,7 @@ export async function runPipeline(
   let provider = run.role.provider;
   let leftOutFields = 0;
   let admitted = false;
+  let modelAnswered = false;
   let recorded = false;
 
   // A record that can't be written never fails the run: a run that failed
@@ -194,6 +196,7 @@ export async function runPipeline(
       const request = await steps.spend(run, steps.request(run, prepared));
       admitted = true;
       fresh = await steps.call(run, request, span);
+      modelAnswered = true;
       usage = fresh.usage;
       provider = fresh.answeredBy.provider;
     }
@@ -221,7 +224,7 @@ export async function runPipeline(
     if (fresh !== undefined) {
       await steps.cacheKeep(run, prepared, handed, fresh);
     }
-    await steps.result(run, handed);
+    await steps.result(run, handed, raw);
     await record(ended, null);
     // Core is handed back the answer it checked, never the value its check
     // made: core knows the answer it checked and hands on its own value, so
@@ -233,6 +236,12 @@ export async function runPipeline(
   } catch (error) {
     if (!recorded) {
       await record(admitted ? "failed" : "refused", codeOf(error));
+    }
+    // A failed run hands core no outcome, so what its model used is told on
+    // its own, with the ledger row's cost: the run's usage event then says
+    // what was paid for, whatever failed after the answer.
+    if (modelAnswered) {
+      run.request.used?.(withLeftOut(usage, leftOutFields));
     }
     throw error;
   }

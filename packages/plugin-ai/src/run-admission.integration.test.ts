@@ -34,9 +34,9 @@ import {
 
 const SLOW = 180_000;
 
-/** Two tasks on one entry: one answers the caller, the other writes a draft there. */
+/** Two tasks on one entry: one answers the caller, the other writes a suggestion there. */
 function postTasks(): PluginDefinition {
-  const task = (name: string, resultGoesTo: "caller" | "draft") => ({
+  const task = (name: string, resultGoesTo: "caller" | "suggestion") => ({
     name,
     version: 1,
     title: name,
@@ -52,7 +52,7 @@ function postTasks(): PluginDefinition {
     version: "1.0.0",
     nextly: ">=0.0.0",
     contributes: {
-      aiTasks: [task("describe", "caller"), task("draft-alt", "draft")],
+      aiTasks: [task("describe", "caller"), task("suggest-alt", "suggestion")],
     },
   });
 }
@@ -191,9 +191,9 @@ describe.each(getConfiguredTestDialects())(
       "needs the person's edit of the entry too where the task writes its result there",
       async () => {
         const before = server.requests.length;
-        expect(await run("readingUser", "draft-alt")).toBe("FORBIDDEN");
+        expect(await run("readingUser", "suggest-alt")).toBe("FORBIDDEN");
         expect(server.requests.length).toBe(before);
-        expect(await run("editingUser", "draft-alt")).toEqual({
+        expect(await run("editingUser", "suggest-alt")).toEqual({
           alt: "A red bicycle.",
         });
         expect(server.requests.length).toBe(before + 1);
