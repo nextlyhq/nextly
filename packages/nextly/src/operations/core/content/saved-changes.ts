@@ -20,7 +20,9 @@ import type { ContentItem, SavedOutput } from "./input";
 type Fields = readonly SensitiveFieldSource[];
 
 /** A text that was changed, as far as what became of it goes. */
-type TextOfChange = Pick<ChangedText, "field" | "change">;
+type TextOfChange = Pick<ChangedText, "field"> & {
+  readonly change: Pick<ChangedText["change"], "lost" | "removed">;
+};
 
 /** A look that was in a stored text and is not in the new one. */
 export type LostFormatting = { readonly field: string } & Extract<
