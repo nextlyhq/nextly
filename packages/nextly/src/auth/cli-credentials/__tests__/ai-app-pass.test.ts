@@ -40,7 +40,8 @@ import {
 import { signAccessToken } from "../../jwt/sign";
 import type { PluginAiAccess } from "../../plugin-ai-access";
 import { aiAppAudiences, createAiAppPasses } from "../ai-app-passes";
-import { aiAppPassIdOf, createCliCredentialService } from "../service";
+import { aiAppPassIdOf } from "../access-claims";
+import { createCliCredentialService } from "../service";
 
 import {
   askedBy,

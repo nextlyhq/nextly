@@ -40,21 +40,21 @@
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 
-import { decodeProtectedHeader } from "jose";
-
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
 import { isUniqueViolation } from "../../shared/lib/unique-violation";
 import { signAccessTokenWithExpiry } from "../jwt/sign";
-import { verifyToken } from "../jwt/verify";
 
+import {
+  readAccessToken,
+  refused,
+  type CliCredentialRefusal,
+} from "./access-claims";
 import { aiAppCeilingFrom, type AiAppCeiling } from "./ai-app-ceiling";
 import {
   CLI_CREDENTIAL_LIFETIMES,
   doorOf,
   isRenewed,
-  purposeOfTokenTyp,
-  purposesFor,
   tokenPurposeOf,
   type CliCredentialDoor,
   type CliCredentialPurpose,
@@ -74,6 +74,8 @@ import type {
   EndedCredential,
   StandingFilter,
 } from "./store";
+
+export type { CliCredentialRefusal } from "./access-claims";
 
 /** What a sign-in or a renewal hands the command line. */
 export interface CliSignInTokens {
@@ -123,25 +125,6 @@ export interface AiAppConsent {
   grantCode: string;
   grantExpiresAt: Date;
 }
-
-/** Why a token was refused. Callers answer every reason alike. */
-export type CliCredentialRefusal =
-  /** Not a token this site issued, or its credential is gone. */
-  | "invalid"
-  /** Past its end: the access token's, the idle end, or the sign-in's. */
-  | "expired"
-  /** Its credential, or the sign-in it came from, was revoked. */
-  | "revoked"
-  /** A refresh token already replaced; the sign-in is now revoked. */
-  | "reused"
-  /** A credential for another door. */
-  | "wrong-door"
-  /**
-   * The person is inactive, gone, or had their sessions ended (a new
-   * password set by an administrator, a deactivation) since it was made,
-   * or, for an AI-app pass, no longer holds a role they held at consent.
-   */
-  | "account";
 
 /** A credential an access token was accepted for. */
 export interface VerifiedCliCredential {
@@ -492,25 +475,10 @@ export interface CliCredentialServiceDeps {
   secret: string;
 }
 
-/** The purpose an access token's header names, or null for any other. */
-function purposeOfHeader(token: string): CliCredentialPurpose | null {
-  try {
-    return purposeOfTokenTyp(decodeProtectedHeader(token).typ);
-  } catch {
-    return null;
-  }
-}
-
-type Refused = { ok: false; reason: CliCredentialRefusal };
-
 /** A refused refresh token, and whether presenting it ended its sign-in. */
 interface StaleToken {
   readonly reason: "reused" | "revoked" | "invalid";
   readonly endedNow: boolean;
-}
-
-function refused(reason: CliCredentialRefusal): Refused {
-  return { ok: false, reason };
 }
 
 /**
@@ -540,61 +508,6 @@ function heldOf(row: CliCredentialRow): HeldCliCredential {
     lastUsedAt: row.lastUsedAt === null ? null : new Date(row.lastUsedAt),
     endsAt: new Date(row.endsAt),
   };
-}
-
-/** What an access token claims, once its signature and purpose hold. */
-interface AccessClaims {
-  purpose: CliCredentialPurpose;
-  sub: string;
-  cid: string;
-  /** The audience the token was signed for, as its `aud` claim holds it. */
-  aud: unknown;
-  /** When it expires, from its `exp` claim. */
-  expiresAt: Date;
-}
-
-/**
- * Read an access token presented at a door: its header must name a purpose
- * the door takes, which refuses a token for another door before any row is
- * read, and it must verify as that purpose under the site's secret.
- */
-async function readAccessToken(
-  token: string,
-  door: CliCredentialDoor,
-  secret: string
-): Promise<AccessClaims | Refused> {
-  const purpose = purposeOfHeader(token);
-  if (!purpose) return refused("invalid");
-  if (!purposesFor(door).includes(purpose)) return refused("wrong-door");
-  const verified = await verifyToken(token, secret, tokenPurposeOf(purpose));
-  if (!verified.valid) {
-    return refused(verified.reason === "expired" ? "expired" : "invalid");
-  }
-  const { sub, cid, exp, aud } = verified.payload;
-  if (
-    typeof sub !== "string" ||
-    typeof cid !== "string" ||
-    typeof exp !== "number"
-  ) {
-    return refused("invalid");
-  }
-  return { purpose, sub, cid, aud, expiresAt: new Date(exp * 1000) };
-}
-
-/**
- * The id of the AI-app pass `accessToken` was signed for at `audience`, or null
- * for any other token: read from the token alone, with no database. It says
- * whose calls to count and admits nothing: whether the pass still stands is
- * `verifyAiAppPass`'s to answer. The id stays the same for as long as the
- * connection does, whatever token of it is presented.
- */
-export async function aiAppPassIdOf(
-  accessToken: string,
-  audience: string,
-  secret: string
-): Promise<string | null> {
-  const claims = await readAccessToken(accessToken, "ai-app", secret);
-  return "ok" in claims || claims.aud !== audience ? null : claims.cid;
 }
 
 /**

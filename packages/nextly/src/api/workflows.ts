@@ -506,9 +506,7 @@ async function assertDocumentReadable(
 
 /**
  * The document `ref` names, once the asker may read it in every part named
- * ({@link assertReadable}). The collection or Single is asked about first, before anything of it is
- * looked at: a Single's document is found by its stored row, and one whose table can't be read
- * would otherwise answer a caller who may not read it unlike a name that is not there.
+ * ({@link assertReadable}). It asks about the collection or Single first, then finds the document.
  */
 async function readableDocument(
   asker: WorkflowAsker,
@@ -812,7 +810,8 @@ export const workflowOperations = {
    * document, or one the caller may not read, is not found whether or not a workflow is attached.
    */
   async reviewState(asker: WorkflowAsker, input: unknown) {
-    const document = await readableDocument(asker, parse(DocumentRef, input));
+    const document = await documentOf(parse(DocumentRef, input));
+    await assertReadable(asker, document);
     const review = await reviewStateOf(adapter(), document, callerOf(asker));
     if (asker === null || review.workflow === null) return review;
     // Only the parts in a language the caller may read the document in, and the shared part,
