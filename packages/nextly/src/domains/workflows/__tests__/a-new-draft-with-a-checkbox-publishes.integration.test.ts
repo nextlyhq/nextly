@@ -5,7 +5,8 @@
  *
  * Held for a checkbox, an empty text and the other values an entry holds itself; for an entry made
  * alone, in a batch and in a translated collection; for what the admin's form sends for a new
- * entry and for a new page; and for a Single whose first save creates it.
+ * entry and for a new page; and for a Single whose first save creates it. That version, restored
+ * at once, gives the entry back unchanged.
  *
  * The controls change the checkbox after the approval: that publish is refused.
  */
@@ -292,6 +293,34 @@ describe.each(getConfiguredTestDialects())(
         shared: true,
       });
     });
+
+    it.each([
+      ["values of its own", "ndc_values", VALUES],
+      ["translated values", "ndc_langs", TRANSLATED],
+    ])(
+      "gives a new entry with %s back unchanged when its first version is restored",
+      async (_values, collection, data) => {
+        const entry = await draft(collection, data);
+        const read = async () => {
+          const found = (await t.nextly.findByID({
+            ...entry,
+            draft: true,
+            status: "all",
+          })) as Data;
+          // When it was last saved, and by which save, is the restore's own.
+          const { updatedAt: _at, _rev, ...values } = found;
+          return values;
+        };
+        const before = await read();
+        expect(before).toMatchObject({ title: "New", shown: true });
+        await t.nextly.versions.restore({
+          ...entry,
+          versionNo: 1,
+          _overwrite: true,
+        });
+        expect(await read()).toEqual(before);
+      }
+    );
 
     it("refuses a checkbox changed after the approval, by a save or by the publish", async () => {
       const saved = await draft("ndc_values", { shown: false });
