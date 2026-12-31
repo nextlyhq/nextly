@@ -34,9 +34,13 @@ import {
 import { defineConfig, defineSingle, text } from "../../../config";
 import type { SchemaHook } from "../../../domains/schema/extension/draft";
 import { col, defineTable } from "../../../domains/schema/extension/dsl";
+import { buildExtensionSchema } from "../../../domains/schema/extension/build-extension-schema";
+import { buildPluginMigration } from "../../../domains/schema/migrate-create/generate-plugin";
 import { computeMigrationHash } from "../../../domains/schema/migrate-create/snapshot-io";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import { definePlugin } from "../../../plugins/plugin-context";
 import type { TestDialect } from "../../../plugins/test-nextly";
+import { CORE_TABLE_NAMES } from "../../../schemas/index";
 
 import {
   boot,
@@ -80,6 +84,67 @@ const linksToHome: SchemaHook = ({ schema }) => {
     )
   );
 };
+
+/** A plugin whose own table's key points at the Single's. */
+const LINKER = "@t/dep-linker";
+const LINKER_TABLE = "lk__links";
+
+/**
+ * The plugin, shipping the module that creates its table and key. A key to an entity the
+ * configuration declares is refused, since the plugin's modules run before the app's files create
+ * the entity's table; one to a table the database already holds is not, so this is what a plugin
+ * installed after the Single was removed from code can still ship.
+ */
+async function linkerPlugin() {
+  const links = defineTable(
+    "links",
+    { id: col.id(), homeId: col.shortText({ nullable: true }) },
+    {
+      foreignKeys: [
+        {
+          columns: ["homeId"],
+          references: { table: HOME_TABLE, columns: ["id"] },
+        },
+      ],
+    }
+  );
+  const compiled = async (dialect: TestDialect) =>
+    (
+      await buildExtensionSchema({
+        dialect,
+        coreTableNames: CORE_TABLE_NAMES,
+        entities: [],
+        pluginPrefixes: new Map([[LINKER, "lk"]]),
+        plugins: [{ owner: { kind: "plugin", id: LINKER }, tables: [links] }],
+      })
+    ).specs;
+  const generated = buildPluginMigration({
+    pluginName: LINKER,
+    schemaVersion: 1,
+    name: "links",
+    now: new Date(Date.UTC(2026, 10, 13, 10, 0, 0)),
+    tablesByDialect: {
+      postgresql: await compiled("postgresql"),
+      mysql: await compiled("mysql"),
+      sqlite: await compiled("sqlite"),
+    },
+    existing: [],
+  });
+  if (!generated) throw new Error("no module generated for the plugin");
+  return definePlugin({
+    name: LINKER,
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    schemaVersion: 1,
+    contributes: {
+      schema: {
+        prefix: "lk",
+        tables: [links],
+        migrations: [generated.module],
+      },
+    },
+  });
+}
 
 /** The Single without the field that names TAGS. */
 const settingsWithoutTags = defineSingle({
@@ -231,6 +296,39 @@ describeEachDialect(
       expect(
         await liveForeignKeys(project.adapter, dialect, LINKS_TABLE)
       ).toEqual(keys);
+      expect((await attempted()).join()).not.toContain("dropped_by_hand");
+    });
+
+    it("refuses a drop of a Single a plugin's foreign key points at, on a database that already held it", async () => {
+      await startedWith(
+        dialect,
+        appWith({ collections: [], singles: [home] }),
+        HOME_TABLE
+      );
+      droppedByHand(dialect, {
+        kind: "singles",
+        slug: HOME,
+        table: HOME_TABLE,
+      });
+
+      // The plugin's module, which adds the key, is pending in the same run and runs before the file.
+      const refused = await migrate(
+        appWith({
+          collections: [],
+          singles: [],
+          plugins: [await linkerPlugin()],
+        })
+      );
+
+      expect(refused, "applied").toContain(
+        `"${HOME}" cannot be deleted while other schema depends on it.`
+      );
+      expect(refused).toContain(
+        `Foreign keys that point at its tables: "fk_${LINKER_TABLE}_home_id" on "${LINKER_TABLE}" (plugin "${LINKER}").`
+      );
+      expect(await columnValues(project.adapter, HOME_TABLE, "id")).toEqual([
+        "row1",
+      ]);
       expect((await attempted()).join()).not.toContain("dropped_by_hand");
     });
 
