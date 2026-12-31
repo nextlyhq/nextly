@@ -11,6 +11,13 @@ import { isRichTextValue } from "@nextlyhq/blocks-engine";
 import { isVirtualField } from "../../../collections/fields/virtual";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import { isFieldGroupFieldType } from "../../field-groups/storage/field-group-field-type";
+import {
+  clearFieldGroupType,
+  currentFieldGroupTypeKey,
+  fieldGroupTypeKeys,
+  isFieldGroupTypeKey,
+  readFieldGroupType,
+} from "../../field-groups/storage/field-group-type-key";
 import { getFieldType } from "../field-types/field-type-registry";
 
 import type { Inside, Level, Told } from "./describe-source";
@@ -42,7 +49,7 @@ const ENTRY_KEYS: Readonly<Record<string, string>> = {
 /** What a row or an item of a field group has beside its fields. */
 const ROW_KEYS: ReadonlySet<string> = new Set([
   "id",
-  "_componentType",
+  ...fieldGroupTypeKeys,
   "_order",
   "createdAt",
   "updatedAt",
@@ -74,8 +81,8 @@ const levelsOf =
   (inside: Exclude<Inside, { kind: "nothing" }>) =>
   (item: Item): Level | undefined => {
     if (inside.kind === "level") return inside.level;
-    const { _componentType: type } = item;
-    return typeof type === "string" ? inside.members.get(type) : undefined;
+    const type = readFieldGroupType(item);
+    return type === undefined ? undefined : inside.members.get(type);
   };
 
 /** What was given under `each`, judged and completed: undefined where it can't be used at all. */
@@ -153,15 +160,16 @@ function levelOfItem(
   judging: Judging,
   items: Items
 ): Level | undefined {
-  const typed = { _componentType: seen?._componentType, ...given };
+  const own = readFieldGroupType(seen);
+  // An item that says its field group, rightly or not, is judged by that.
+  const says = fieldGroupTypeKeys.some(key => Object.hasOwn(given, key));
+  const typed = says ? given : { ...given, [currentFieldGroupTypeKey]: own };
   const level = items.levelFor(typed);
-  const keepsItsOwn =
-    seen?._componentType === undefined ||
-    typed._componentType === seen._componentType;
+  const keepsItsOwn = own === undefined || readFieldGroupType(typed) === own;
   if (level !== undefined && keepsItsOwn) return level;
   problem(
     judging,
-    `${absolute(place)}._componentType`,
+    `${absolute(place)}.${currentFieldGroupTypeKey}`,
     "INVALID_OPTION",
     seen === undefined
       ? "This doesn't say which field group the item is."
@@ -352,9 +360,10 @@ async function judgedLevel(
       const held = seen?.[name];
       const result = await judgedValue(each, value, held, where, judging);
       if (result !== undefined) judged[name] = result;
-    } else if (isWholeItem && name === "_componentType") {
+    } else if (isWholeItem && isFieldGroupTypeKey(name)) {
       // Only an item of a field group says which one it is.
-      judged[name] = value;
+      clearFieldGroupType(judged);
+      judged[currentFieldGroupTypeKey] = value;
     } else if (isEntry(place) || !ROW_KEYS.has(name)) {
       tellUnknown(name, fields, place, judging);
     } else if (value !== seen?.[name]) {
