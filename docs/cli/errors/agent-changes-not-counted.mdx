@@ -1,0 +1,24 @@
+---
+title: AGENT_CHANGES_NOT_COUNTED
+description: "A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed."
+---
+
+## Cause
+
+A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed.
+
+[How much one agent may change](/docs/cli/errors/agent-change-limit-reached) on a live site is counted in the site's database, so it holds across all of the site's servers. While the database can't be asked, an agent's change is refused rather than made uncounted. A person's own runs aren't counted.
+
+## Fix
+
+- Try again shortly.
+- If it goes on, whoever runs the site should check its database. A database that hasn't had `nextly migrate` since an upgrade may lack the table the count is kept in.
+
+## Example
+
+```text
+✗ This site can't count agents' changes right now, so nothing was changed. Try again shortly.
+  Why:  How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.
+  Next: Run it again in a minute or two. If it goes on, whoever runs the site should check its database.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-changes-not-counted  (AGENT_CHANGES_NOT_COUNTED)
+```

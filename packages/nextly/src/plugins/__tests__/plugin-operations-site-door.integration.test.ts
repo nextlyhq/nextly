@@ -50,6 +50,7 @@ import { account, minute } from "../../cli/__tests__/helpers/local-people";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
+import { memoryChangeLimit } from "../../domains/agent-access/limits/__tests__/helpers/memory-change-limit";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import { MetaService } from "../../domains/meta/services/meta-service";
@@ -162,6 +163,7 @@ describe.each(getConfiguredTestDialects())(
           meta,
           credentials,
           apiKeys: requireApiKeyAuth,
+          changes: memoryChangeLimit(),
           limits: createCommandDoorLimits({
             store: createMemoryLimitStore(),
             secret: SECRET,
