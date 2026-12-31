@@ -139,14 +139,14 @@ describe("whose changes are counted, and where", () => {
 describe("taking changes", () => {
   it("refuses the 101st in ten minutes, says how many are left, and admits it once they fit", async () => {
     const { changes, pass } = limit();
-    expect(await changes.take(agent, 60)).toEqual({ status: "admitted" });
+    expect(await changes.take(agent, 60)).toMatchObject({ status: "admitted" });
     pass(4 * MINUTE);
-    expect(await changes.take(agent, 36)).toEqual({ status: "admitted" });
+    expect(await changes.take(agent, 36)).toMatchObject({ status: "admitted" });
 
     const refused = await changes.take(agent, 12);
     expect(refused).toMatchObject({ status: "refused", left: 4 });
     // What was left is still there: the refusal took nothing.
-    expect(await changes.take(agent, 4)).toEqual({ status: "admitted" });
+    expect(await changes.take(agent, 4)).toMatchObject({ status: "admitted" });
     expect(await changes.take(agent, 1)).toMatchObject({ left: 0 });
 
     if (refused.status !== "refused") throw new Error("not refused");
@@ -154,7 +154,7 @@ describe("taking changes", () => {
     expect(refused.retryAfterMs).toBeGreaterThan(5 * MINUTE);
     expect(refused.retryAfterMs).toBeLessThan(7 * MINUTE);
     pass(refused.retryAfterMs);
-    expect(await changes.take(agent, 12)).toEqual({ status: "admitted" });
+    expect(await changes.take(agent, 12)).toMatchObject({ status: "admitted" });
   });
 
   it("never takes more than a hundred that run at once, and takes nothing for them", async () => {
@@ -163,7 +163,9 @@ describe("taking changes", () => {
       pass(free);
       expect(await changes.take(agent, 101)).toEqual({ status: "never-fits" });
     }
-    expect(await changes.take(agent, 100)).toEqual({ status: "admitted" });
+    expect(await changes.take(agent, 100)).toMatchObject({
+      status: "admitted",
+    });
   });
 
   it("takes more than a hundred that a person approves as the whole budget: only when all of it is free", async () => {
@@ -180,25 +182,24 @@ describe("taking changes", () => {
     expect(await changes.take(agent, 1)).toMatchObject({ status: "refused" });
   });
 
-  it("gives back what a person was to approve, whole and once, and never what runs at once", async () => {
-    const { changes } = limit();
-    // Exactly this: a run that began has nothing to give back with.
-    expect(await changes.take(agent, 30, "now")).toEqual({
-      status: "admitted",
-    });
-    const kept = await changes.take(agent, 20, "once-approved");
-    const returned = await changes.take(agent, 40, "once-approved");
-    if (returned.status !== "admitted" || returned.giveBack === undefined) {
-      throw new Error("nothing to give back with");
+  it.each(["now", "once-approved"] as const)(
+    "gives back what was counted to run %s, whole and once, and nothing else",
+    async when => {
+      const { changes } = limit();
+      await changes.take(agent, 30, "now");
+      await changes.take(agent, 20, "once-approved");
+      const returned = await changes.take(agent, 40, when);
+      if (returned.status !== "admitted" || returned.giveBack === undefined) {
+        throw new Error("nothing to give back with");
+      }
+      await returned.giveBack();
+      await returned.giveBack();
+      expect(await changes.take(agent, 100)).toMatchObject({
+        status: "refused",
+        left: 50,
+      });
     }
-    await returned.giveBack();
-    await returned.giveBack();
-    expect(kept.status).toBe("admitted");
-    expect(await changes.take(agent, 100, "once-approved")).toMatchObject({
-      status: "refused",
-      left: 50,
-    });
-  });
+  );
 
   it("can't be spent, emptied or read by a plugin of its own name, rules and keys", async () => {
     const store = createMemoryLimitStore();
@@ -221,7 +222,9 @@ describe("taking changes", () => {
     // What the plugin spends is its own.
     const spent = await plugin.reserve([{ ...target, amount: 100 }]);
     expect(spent.status).toBe("admitted");
-    expect(await changes.take(agent, 100)).toEqual({ status: "admitted" });
+    expect(await changes.take(agent, 100)).toMatchObject({
+      status: "admitted",
+    });
     // Nor does its reset give the agent anything back.
     expect(await plugin.reset(target)).toEqual({ status: "done" });
     expect(await changes.take(agent, 1)).toMatchObject({ status: "refused" });
@@ -232,7 +235,7 @@ describe("taking changes", () => {
     const { changes } = limit();
     await changes.take(agent, 100);
     expect(await changes.take(agent, 0)).toEqual({ status: "admitted" });
-    expect(await changes.take({ credentialId: "pass-2" }, 100)).toEqual({
+    expect(await changes.take({ credentialId: "pass-2" }, 100)).toMatchObject({
       status: "admitted",
     });
   });
@@ -286,7 +289,9 @@ describe("the number", () => {
       rules: generous,
     };
     const changes = createAgentChangeLimit(surroundings);
-    expect(await changes.take(agent, 100)).toEqual({ status: "admitted" });
+    expect(await changes.take(agent, 100)).toMatchObject({
+      status: "admitted",
+    });
     expect(await changes.take(agent, 1)).toMatchObject({ status: "refused" });
   });
 });

@@ -314,6 +314,23 @@ const countedRun = (verb: string, level: RiskLevel) =>
 
 /** Runs at Full. */
 const sweep = countedRun("sweep", "change");
+/**
+ * Runs at Full, on what is found changed each time it is planned: one bound to
+ * an earlier plan of it is refused before it begins.
+ */
+const sway: OperationDefinition = (() => {
+  const steady = countedRun("sway", "change");
+  let planned = 0;
+  return {
+    ...steady,
+    plan: async (context, input) => {
+      const plan = await steady.plan?.(context, input);
+      if (plan === undefined) throw new Error("sway makes a plan");
+      planned += 1;
+      return { ...plan, target: { planned } };
+    },
+  };
+})();
 /** Waits for the approval page. */
 const launch = countedRun("launch", "critical");
 
@@ -441,7 +458,18 @@ for (const dialect of getConfiguredTestDialects()) {
       await signIn("ada", "limits");
 
       const list = await assembleOperationList({
-        core: [star, pin, note, unstar, jam, peek, withdraw, sweep, launch],
+        core: [
+          star,
+          pin,
+          note,
+          unstar,
+          jam,
+          peek,
+          withdraw,
+          sweep,
+          sway,
+          launch,
+        ],
       });
       const kinds = new RunKindRegistry();
       const dataRuns = new DataRuns({
@@ -972,6 +1000,39 @@ for (const dialect of getConfiguredTestDialects()) {
       );
       expect(next.status).toBe(429);
       expect(errorOf(next)?.code).toBe("RATE_LIMITED");
+    });
+
+    it("gives a plan's count back when it stops before any operation begins, and keeps all of it once one did", async () => {
+      const [first, second] = [
+        item(sweep, { items: 25, mark: "a" }),
+        item(sway, { items: 25, mark: "b" }),
+      ];
+      /** How many runs of 25 the agent of `pass` still has. */
+      const runsLeft = async (pass: string): Promise<number> => {
+        for (let ran = 0; ran < 5; ran += 1) {
+          const next = item(sweep, { items: 25, mark: `left-${ran}` });
+          const answer = await send(next, pass);
+          if (answer.status !== 200) {
+            expect(errorOf(answer)?.code).toBe("AGENT_CHANGE_LIMIT_REACHED");
+            return ran;
+          }
+        }
+        return 5;
+      };
+      for (const [as, plan, statuses, left] of [
+        ["none-began", [second, first], ["refused"], 4],
+        ["one-began", [first, second], ["done", "refused"], 2],
+      ] as const) {
+        await signIn("ada", as);
+        const pass = tokens[`${as}-pass`] ?? "";
+        const stopped = await send({ plan }, pass);
+        expect(stopped.body).toMatchObject({
+          status: "stopped",
+          results: statuses.map(status => ({ status })),
+        });
+        expect(await runsLeft(pass)).toBe(left);
+      }
+      expect(sway.run).not.toHaveBeenCalled();
     });
 
     it("counts what waits for a person when it is asked for: once, and not again when it runs", async () => {

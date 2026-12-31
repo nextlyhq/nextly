@@ -141,9 +141,10 @@ export type AgentChangesVerdict =
       readonly status: "admitted";
       /**
        * Gives back exactly what was counted, once however often it is called:
-       * for a request that turned out not to be made. Only on changes counted
-       * for a person to approve, since a run that began keeps its count. Where
-       * the store is away the count stays, and nothing is thrown for it.
+       * for a request that turned out not to be made, or a plan none of whose
+       * operations began. A run that began keeps its count. Where the store is
+       * away the count stays, and nothing is thrown for it. Left out where
+       * nothing was counted.
        */
       readonly giveBack?: () => Promise<void>;
     }
@@ -218,7 +219,6 @@ export function createAgentChangeLimit(
         return { status: "refused", left: entries[0]?.left ?? 0, retryAfterMs };
       }
       if (taken.status === "unavailable") return { status: "unavailable" };
-      if (when === "now") return { status: "admitted" };
       const { reservation } = taken;
       return {
         status: "admitted",

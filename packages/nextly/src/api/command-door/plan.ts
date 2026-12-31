@@ -102,6 +102,7 @@ import type { OperationPlan } from "../../operations/definition";
 import type { ListedOperation, OperationList } from "../../operations/list";
 import {
   RUN_EXIT_CODES,
+  type OperationRunDependencies,
   type OperationRunOutcome,
   type OperationRunRequest,
 } from "../../operations/run/request";
@@ -116,6 +117,7 @@ import {
   changesTakenFor,
   neverAtOnce,
   oneRowPerLimit,
+  tellingOfRuns,
   type TakeChanges,
 } from "./count-changes";
 import { PLAN_OPERATIONS } from "./discovery/document";
@@ -641,13 +643,34 @@ async function ranAnswer(
   const { caller, access, origin, deps } = context;
   // The whole plan at once, before its first operation runs: one that would
   // run into the limit half way changes nothing instead.
-  const { error: uncounted } = await take(planned.map(runOf), "now");
-  if (uncounted !== null)
-    return refusedByLimit(uncounted, planned, context, actor);
+  const taken = await take(planned.map(runOf), "now");
+  if (taken.error !== null)
+    return refusedByLimit(taken.error, planned, context, actor);
+  let began = false;
   const dependencies = {
-    approval: siteApprovals(actor.credential, access, environment, null),
+    approval: tellingOfRuns(
+      siteApprovals(actor.credential, access, environment, null),
+      () => {
+        began = true;
+      }
+    ),
     ...runDependenciesOf(actor, list, caller, origin, deps),
   };
+  try {
+    return await ranInOrder(planned, actor, list, dependencies);
+  } finally {
+    // The plan keeps its whole count once one operation was let go ahead.
+    if (!began) await taken.giveBack?.();
+  }
+}
+
+/** Runs `planned` in order, up to the first that does not go on, and answers how it ended. */
+async function ranInOrder(
+  planned: readonly PlannedItem[],
+  actor: CommandDoorActor,
+  list: OperationList,
+  dependencies: OperationRunDependencies
+): Promise<Response> {
   const results: ApprovalItemResult[] = [];
   for (const item of planned) {
     const outcome = await list.run(

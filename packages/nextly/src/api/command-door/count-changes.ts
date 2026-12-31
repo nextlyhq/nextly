@@ -33,7 +33,7 @@ import type { CommandDoorCaller } from "./authenticate";
 
 /**
  * What counting runs came to: why they may not go on, or no error, with how to
- * give the count back where they wait for a person
+ * give the count back where none of them comes to be held or to begin
  * (`AgentChangesVerdict.giveBack`).
  */
 export type TakenChanges =
@@ -154,6 +154,20 @@ export function countingRuns(
       if (answer.kind !== "run" || question.dryRun) return answer;
       const { error } = await take([runAsked(operation, question)], "now");
       return error === null ? answer : { kind: "refuse" as const, error };
+    },
+  });
+}
+
+/** `rules`, telling `began` of each run they let go ahead, before it does. */
+export function tellingOfRuns(
+  rules: ApprovalDecider,
+  began: () => void
+): ApprovalDecider {
+  return Object.freeze({
+    async decide(question: ApprovalQuestion) {
+      const answer = await rules.decide(question);
+      if (answer.kind === "run" && !question.dryRun) began();
+      return answer;
     },
   });
 }
