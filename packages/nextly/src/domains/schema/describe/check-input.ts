@@ -45,6 +45,7 @@ import {
 } from "../../i18n/resolve-locale";
 import { singleEditable } from "../../singles/services/single-document-access";
 
+import { checkedAgainst } from "./checked-entry";
 import { openedSource } from "./describe-source";
 import {
   readTexts,
@@ -101,6 +102,8 @@ export interface InputToCheck {
   readonly id?: string;
   readonly locale?: string;
   readonly removeRows?: readonly string[];
+  /** Whether the type a plugin brings is told who writes and what, as the save tells it. */
+  readonly typesToldOfSave?: boolean;
   /** Changes of rich texts, by the path of each. */
   readonly richText?: Readonly<Record<string, RichTextToChange>>;
 }
@@ -306,6 +309,7 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
         given: read.fields,
         locale,
         removeRows: input.removeRows ?? [],
+        ...(input.typesToldOfSave === true ? { typesToldOfSave: true } : {}),
         keepsDraft,
         inOwnLanguage:
           languages === undefined ||
@@ -316,7 +320,7 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
   const dead = await deadLinks(links, input);
   // A text that can't be used was left out, and is not missing besides.
   const unread = new Set(read.problems.map(({ path }) => path));
-  return {
+  const answer: CheckedInput = {
     kind: "checked",
     data,
     texts: read.texts,
@@ -340,4 +344,5 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       })),
     ],
   };
+  return entry === undefined ? answer : checkedAgainst(answer, entry.seen);
 }

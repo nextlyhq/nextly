@@ -66,11 +66,20 @@ interface Items {
   readonly needs: string;
 }
 
-/** Why `each` is no field that is set here, if it isn't. */
-function notSetHere({ field, stored }: Told): string | undefined {
+/**
+ * Why `each` is no field that is set at `place`, if it isn't. One that keeps a document of its own is
+ * set only by who has its type judge the change as the save does (`typesToldOfSave`), and never
+ * inside a field group, whose types are told of no save here.
+ */
+function notSetHere(
+  { field, stored }: Told,
+  { entity }: Place,
+  { typesToldOfSave }: Judging
+): string | undefined {
   if (isVirtualField(stored as Parameters<typeof isVirtualField>[0])) {
     return "This field's value is worked out by the site. Leave it out.";
   }
+  if (typesToldOfSave && entity.kind !== "fieldGroup") return undefined;
   // A document of its own, whose parts only its own editor knows how to change.
   return getFieldType(field.type)?.storage === "json"
     ? "This kind of field can't be changed here, only in the admin. Leave it out."
@@ -96,7 +105,7 @@ async function judgedValue(
   place: Place,
   judging: Judging
 ): Promise<unknown> {
-  const refusal = notSetHere(each);
+  const refusal = notSetHere(each, place, judging);
   if (refusal !== undefined) {
     problem(judging, absolute(place), "FIELD_NOT_SET_HERE", refusal);
     return undefined;

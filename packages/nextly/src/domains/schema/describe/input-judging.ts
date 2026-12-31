@@ -118,6 +118,8 @@ export interface Judging {
   readonly waits: boolean;
   /** Whether a required field with a value for each language must have one in the language saved. */
   readonly requiresTexts: boolean;
+  /** Whether the type a plugin brings is told who writes and what, as the save tells it. */
+  readonly typesToldOfSave: boolean;
   /** The rows whose removal was asked for, by ID, and those of them that were found. */
   readonly remove: ReadonlySet<string>;
   readonly removed: Set<string>;

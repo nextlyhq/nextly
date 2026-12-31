@@ -102,6 +102,15 @@ export interface DefinitionState {
    * and every pass resolves the API itself.
    */
   installed: BackfillHost | null;
+  /**
+   * What `init` was told of the site that an operation of the plugin's needs
+   * when it runs: its own collections, under the names the site gave them, and
+   * the language content is in unless another is named.
+   */
+  site: {
+    readonly collections: Readonly<Record<string, string | undefined>>;
+    readonly defaultLanguage: string | undefined;
+  } | null;
   // This page builder's named queries: the site's own from the start, so a
   // route built before boot already knows them, and rebuilt with the ones
   // plugins declare on each boot. Its own, so two sites in one process never
@@ -288,6 +297,7 @@ export interface Definition {
 export function createDefinition(opts: PageBuilderOptions): Definition {
   const state: DefinitionState = {
     installed: null,
+    site: null,
     namedQueries: createNamedQueryRegistry(),
     starterPages: [],
     defaultLayoutSetup: null,

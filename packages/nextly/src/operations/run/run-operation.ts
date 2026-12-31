@@ -82,6 +82,7 @@ import type {
   ApprovalQuestion,
   ApprovalRequestRef,
 } from "./approval";
+import { draftsFor, heldDrafts } from "./drafts";
 import { makePlan } from "./plan";
 import { isRefusal } from "./refusal";
 import { boundedSite } from "./site-boundary";
@@ -267,6 +268,9 @@ function contextFor(
     ...(runs === undefined ? {} : { runs }),
     ...(approvals === undefined ? {} : { approvals }),
     ...(apiKeys === undefined ? {} : { apiKeys }),
+    ...(op.savesDraftsOnly === true
+      ? { drafts: draftsFor(op.command, request) }
+      : {}),
     // Only of a run on this machine: no other door has a terminal to speak of.
     ...(request.atTerminal === true && request.door === "local"
       ? { atTerminal: true as const }
@@ -443,7 +447,15 @@ function inPhase<C extends OperationContext>(
     ...(plan?.version === undefined ? {} : { version: plan.version }),
     ...(op.savesDraftsOnly === true ? { savesDraftsOnly: true } : {}),
   });
-  return { context: { ...context, site: handle.site }, close: handle.close };
+  const held = { ...context, site: handle.site };
+  return {
+    context:
+      held.drafts === undefined
+        ? held
+        : // On the handle of this phase, so a save of theirs is held as any other is.
+          { ...held, drafts: heldDrafts(held.drafts, phase, held) },
+    close: handle.close,
+  };
 }
 
 /** A write a plan asked for, which a plan never makes. */
@@ -1164,7 +1176,12 @@ async function stoppedAtChangedTarget(
   }
   const fresh = await planFor(
     op,
-    { door: context.door, access: access.access, site: context.site },
+    {
+      door: context.door,
+      access: access.access,
+      site: context.site,
+      ...(context.drafts === undefined ? {} : { drafts: context.drafts }),
+    },
     input,
     made
   );

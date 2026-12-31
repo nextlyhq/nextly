@@ -56,6 +56,14 @@ export type CheckFieldsArgs = DirectAPIConfig &
      * list, a path counts its rows.
      */
     richText?: Readonly<Record<string, RichTextToChange>>;
+    /**
+     * Have the type a plugin brings to a field judge its value as the save has it do, told which
+     * entry is changed and by whom. Unless `true` it is told of no write, and refuses what only
+     * some may change, whoever asks and whether it changed or not; and a type that keeps a document
+     * of its own (`storage: "json"`) takes no value at all. For a plugin that checks a value of its
+     * own type before it saves it.
+     */
+    typesToldOfSave?: boolean;
   };
 
 /** @experimental */
@@ -144,7 +152,7 @@ export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
       const source = namedSource(args);
       const caller = callerOf(args);
       if (caller === null) return { kind: "no-such-source" };
-      const { id, data, removeRows, richText } = args;
+      const { id, data, removeRows, richText, typesToldOfSave } = args;
       const { locale } = mergeConfig(ctx.defaultConfig, args);
       const { checkInput } = await import(
         "../../domains/schema/describe/check-input"
@@ -157,6 +165,7 @@ export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
         ...(typeof locale === "string" ? { locale } : {}),
         ...(removeRows === undefined ? {} : { removeRows }),
         ...(richText === undefined ? {} : { richText }),
+        ...(typesToldOfSave === true ? { typesToldOfSave } : {}),
       });
     },
   };

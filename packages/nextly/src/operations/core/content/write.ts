@@ -21,6 +21,7 @@ import { container } from "../../../di/container";
 import { getService } from "../../../di/service-access";
 import type { DocumentLockService } from "../../../domains/document-lock";
 import type { CheckedInput } from "../../../domains/schema/describe/check-input";
+import { entryCheckedBy } from "../../../domains/schema/describe/checked-entry";
 import type { ChangedText } from "../../../domains/schema/describe/given-texts";
 import type { InputProblem } from "../../../domains/schema/describe/input-places";
 import { changesSinceStartedFrom } from "../../../domains/versions/recovery-point-changes";
@@ -41,6 +42,7 @@ import { convertRichTextToMarkdown } from "../../../shared/lib/rich-text-markdow
 import { shownText } from "../../../shared/lib/shown-text";
 import type {
   OperationContext,
+  OperationDraftTarget,
   OperationPlan,
   OperationPlanDraft,
   OperationRunContext,
@@ -578,15 +580,16 @@ function refusedInput(
 // Looking, and saving
 // ============================================================
 
-/** Looks at what is there, and has the input checked against it: nothing is changed. */
-async function look(context: OperationContext, input: Input): Promise<Looked> {
-  assertMayAskForGood(context, input);
+/**
+ * The entry or Single a change is made to, as the person reads it, its waiting draft in place: none
+ * for a new one. Refused where it has moved on since the revision given, or somebody has it open.
+ */
+async function openedFor(
+  context: OperationContext,
+  input: Input
+): Promise<Pick<Looked, "nextly" | "named" | "names" | "locale" | "before">> {
   const nextly = contentOf(context);
   const named = namedOf(input);
-  const source =
-    named.single === undefined
-      ? { collection: named.collection ?? "" }
-      : { single: named.single };
   const names = await declaredNames(
     named.single === undefined
       ? { kind: "collection", slug: named.collection ?? "" }
@@ -600,19 +603,32 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     await assertRevision(context, update, names, before);
     await assertNotOpen(context, names, before);
   }
-  const described = await nextly.fields.describe(source);
-  if (described.kind !== "described") throw noSuchContent(named);
-  assertStaysDraft(described.source, before);
-  await assertNotShown(names.source, described.source.keepsDrafts, before);
-  const { richText, removeRows } = input as UpdateInput;
-  const checked = await nextly.fields.check({
-    ...source,
-    ...(named.id === undefined ? {} : { id: named.id }),
+  return { nextly, named, names, locale, before };
+}
+
+/**
+ * The entry a change of its draft is composed on, once nothing stands in the way of one: as it is
+ * stored, without what the person may not read. What they read may be a read hook's, which would be
+ * saved in the place of what is stored.
+ */
+export async function openDraft(
+  context: OperationContext,
+  input: OperationDraftTarget
+): Promise<ContentItem> {
+  const { nextly, named, locale } = await openedFor(context, input);
+  const answer = await nextly.fields.check({
+    collection: input.collection,
+    id: input.id,
     ...locale,
-    data: input.fields ?? {},
-    ...(richText === undefined ? {} : { richText }),
-    ...(removeRows === undefined ? {} : { removeRows }),
-  } as Parameters<Content["fields"]["check"]>[0]);
+    data: {},
+  });
+  const entry = entryCheckedBy(mayBeChecked(named, answer));
+  if (entry === undefined) throw noSuchContent(named);
+  return { ...entry };
+}
+
+/** What the check of a change found, or the refusal of a change this person may not make. */
+function mayBeChecked(named: Named, checked: CheckedInput): Looked["checked"] {
   if (checked.kind === "not-allowed") {
     throw refusal(
       NextlyError.forbidden({
@@ -622,6 +638,47 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
     );
   }
   if (checked.kind !== "checked") throw noSuchContent(named);
+  return checked;
+}
+
+/**
+ * Who asks for a change of a draft, where it isn't this module's own operations: an operation of a
+ * plugin's (`context.drafts`), whose values are of the plugin's own field types. Those are then told
+ * of the change as the save tells them, where a change made by field names is held to less: it may
+ * give a type no value that only some may change.
+ */
+export interface ChangeOfAPlugins {
+  readonly typesToldOfSave: true;
+}
+
+/** Looks at what is there, and has the input checked against it: nothing is changed. */
+async function look(
+  context: OperationContext,
+  input: Input,
+  asked?: ChangeOfAPlugins
+): Promise<Looked> {
+  assertMayAskForGood(context, input);
+  const opened = await openedFor(context, input);
+  const { nextly, named, names, locale, before } = opened;
+  const source =
+    named.single === undefined
+      ? { collection: named.collection ?? "" }
+      : { single: named.single };
+  const described = await nextly.fields.describe(source);
+  if (described.kind !== "described") throw noSuchContent(named);
+  assertStaysDraft(described.source, before);
+  await assertNotShown(names.source, described.source.keepsDrafts, before);
+  const { richText, removeRows } = input as UpdateInput;
+  const answer = await nextly.fields.check({
+    ...source,
+    ...(named.id === undefined ? {} : { id: named.id }),
+    ...locale,
+    data: input.fields ?? {},
+    ...(richText === undefined ? {} : { richText }),
+    ...(removeRows === undefined ? {} : { removeRows }),
+    ...asked,
+  } as Parameters<Content["fields"]["check"]>[0]);
+  const checked = mayBeChecked(named, answer);
   const { status } = before ?? {};
   const waits =
     described.source.keepsDrafts &&
@@ -633,11 +690,7 @@ async function look(context: OperationContext, input: Input): Promise<Looked> {
   ];
   if (problems.length > 0) throw refusedInput(problems);
   return {
-    nextly,
-    named,
-    names,
-    locale,
-    before,
+    ...opened,
     checked,
     forGood: await writtenOverForGood(
       checked,
@@ -700,9 +753,10 @@ function forGoodLines(
 /** What the save would do, from the same look the save itself makes first. */
 export async function planSave(
   context: OperationContext,
-  input: Input
+  input: Input,
+  asked?: ChangeOfAPlugins
 ): Promise<OperationPlanDraft> {
-  const looked = await look(context, input);
+  const looked = await look(context, input, asked);
   const { named, names, before, forGood } = looked;
   const { slug } = names.source;
   const rev = revOf(before);
@@ -867,9 +921,10 @@ async function neededNow(
 /** Creates or changes an entry, or a Single, as a draft. */
 export async function saveContent(
   context: OperationRunContext,
-  input: Input
+  input: Input,
+  asked?: ChangeOfAPlugins
 ): Promise<SavedOutput> {
-  const looked = await look(context, input);
+  const looked = await look(context, input, asked);
   assertMayReplace(input, looked, context.plan);
   const { nextly, named, names, locale, before, checked } = looked;
   if (!checked.isChanged) {
