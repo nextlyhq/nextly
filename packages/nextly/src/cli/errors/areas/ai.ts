@@ -215,7 +215,7 @@ export const AI_CODES = defineCodes({
       "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.",
     from: from(
       "AI_RESULT_TARGET_UNAVAILABLE",
-      "A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.",
+      "A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller or save it as a draft, but not keep a suggestion.",
       "Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again."
     ),
   },

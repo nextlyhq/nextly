@@ -103,6 +103,8 @@ interface Looked {
   /** The entry as the person reads it, its waiting draft in place; none for a new one. */
   readonly before: ContentItem | undefined;
   readonly checked: Extract<CheckedInput, { kind: "checked" }>;
+  /** The names of the fields the person is told of. */
+  readonly told: ReadonlySet<string>;
   /** The fields that must have a value before it can be published. */
   readonly required: readonly string[];
   /** The texts that couldn't be had back, each with why. */
@@ -247,6 +249,9 @@ function staleRevision(
   tellsRevision: boolean
 ): NextlyError {
   const { changedBy, changedAt } = change ?? {};
+  // Who changed it isn't always known; the revision it has now is.
+  const told: StaleVersionPublicData | undefined =
+    change ?? (current === undefined ? undefined : { currentVersion: current });
   const who =
     typeof changedBy?.name === "string" ? `${changedBy.name} changed` : "";
   const when =
@@ -258,7 +263,7 @@ function staleRevision(
   return new NextlyError({
     code: "STALE_VERSION",
     publicMessage: `This change was made from revision ${rev}. ${what} ${READ_AGAIN}`,
-    ...(change === undefined ? {} : { publicData: change }),
+    ...(told === undefined ? {} : { publicData: told }),
     logContext: { reason: "content-update-stale" },
   });
 }
@@ -666,6 +671,7 @@ async function look(
   return {
     ...opened,
     checked,
+    told: new Set(described.source.fields.map(({ name }) => name)),
     required: described.source.fields.flatMap(field =>
       field.required === true ? [field.name] : []
     ),
@@ -819,8 +825,11 @@ const isEmpty = (value: unknown): boolean =>
   value === "" ||
   (Array.isArray(value) && value.length === 0);
 
-/** The entry as the save will leave it, a new one with its defaults; told before it is made. */
-function asSaved({ names, before, checked }: Looked): ContentItem {
+/**
+ * The entry as the save will leave it, a new one with its defaults; told before it is made, so
+ * without a field the person is told nothing of, as the read after a save leaves it out.
+ */
+function asSaved({ names, before, checked, told }: Looked): ContentItem {
   const { kind, slug } = names.source;
   const item: ContentItem = { ...before, ...checked.data };
   if (before !== undefined) return item;
@@ -831,7 +840,9 @@ function asSaved({ names, before, checked }: Looked): ContentItem {
   );
   // The site makes the address of a new entry from its title.
   if (isEmpty(item.slug) && !isEmpty(item.title)) item.slug = item.title;
-  return item;
+  return Object.fromEntries(
+    Object.entries(item).filter(([name]) => told.has(name))
+  );
 }
 
 /** What a run answers, or a dry run in its place: told from the entry before it and `after` it. */

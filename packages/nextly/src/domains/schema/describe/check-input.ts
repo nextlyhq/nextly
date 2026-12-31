@@ -70,7 +70,7 @@ export type CheckedInput =
       readonly problems: readonly InputProblem[];
       /** What became of each rich text that was given as Markdown or changed in part. */
       readonly texts: readonly ChangedText[];
-      /** Whether `data` holds anything else than the entry does. */
+      /** Whether saving it changes anything: `data` holds else than the entry, or none is stored. */
       readonly isChanged: boolean;
     }
   /** No such source, or one the caller may read nothing of. */
@@ -309,9 +309,12 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
     kind: "checked",
     data,
     texts: read.texts,
-    isChanged: Object.entries(data).some(
-      ([name, value]) => !sameStoredValue(entry?.seen[name], value, "json")
-    ),
+    // A Single nobody has saved is read as its defaults, and is made by saving those too.
+    isChanged:
+      entry?.id === undefined ||
+      Object.entries(data).some(
+        ([name, value]) => !sameStoredValue(entry.seen[name], value, "json")
+      ),
     problems: [
       ...read.problems,
       ...read.placesGiven(problems.filter(({ path }) => !unread.has(path))),
