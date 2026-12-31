@@ -17,6 +17,7 @@ import {
   singleGateVerdict,
   type CollectionQuestion,
 } from "./gate-adapters";
+import { schemaListed } from "./route-gate-adapters";
 
 type Departure = { plugin: string } | "kept" | "absent" | Error;
 
@@ -181,6 +182,27 @@ describe("a slug a live entity of the other kind holds", () => {
       refusal: "removed-with-plugin",
       error: { publicData: { kind: "collection" } },
     });
+  });
+
+  it("leaves the departed collection out of the schema list, though a live Single holds its slug", async () => {
+    const grants = [{ slug: "read-posts", action: "read", resource: "posts" }];
+    const listOfKey = () =>
+      schemaListed(
+        {
+          userId: "owner-1",
+          permissions: grants.map(each => each.slug),
+          grants,
+          roles: [],
+          authMethod: "api-key",
+        },
+        [{ slug: "posts" }],
+        registering(liveSingle)
+      );
+    registry.byKind = { single: "kept" };
+    expect(await listOfKey()).toEqual([]);
+    // The read it holds lists the collection once its plugin is declared.
+    registry.byKind = { single: "kept", collection: "kept" };
+    expect((await listOfKey()).map(each => each.slug)).toEqual(["posts"]);
   });
 
   it("judges the live entity at the route's gate, which cannot tell the kind", async () => {

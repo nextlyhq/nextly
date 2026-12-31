@@ -900,19 +900,22 @@ function declaredOf(
  * whose plugin left the configuration, refused to `actor` (`targetRefusal`).
  * Asked ahead of every answer here that is given without the decision (a
  * permission held, a schema list, any one of several permissions), so none
- * passes a caller the decision refuses.
+ * passes a caller the decision refuses. `kind`, where the asker knows it,
+ * reads that kind's departure past a live entity of the other kind under the
+ * same slug; a permission alone names no kind, and goes by the live entity.
  */
 async function departedRefuses(
   actor: Actor,
   action: string,
   resource: string,
-  rules: RouteRules
+  rules: RouteRules,
+  kind?: "collection" | "single"
 ): Promise<boolean> {
   const declared = declaredOf(resource, rules);
   if (!asksTheEntity(action, resource, declared)) return false;
   let target: JudgedTarget;
   try {
-    target = await withDepartedPluginOfSlug(resource, declared);
+    target = await withDepartedPluginOfSlug(resource, declared, ofKind(kind));
   } catch {
     // A registry that cannot be read refuses rather than lets through.
     return true;
@@ -955,22 +958,40 @@ async function withoutDeparted(
 }
 
 /**
+ * The departure lookup's options for an asker that knows the kind: that
+ * kind's departure, read past a live entity of the other kind. None where it
+ * does not, so the live entity the slug names is judged.
+ */
+function ofKind(kind: "collection" | "single" | undefined): {
+  kind?: "collection" | "single";
+  fallback?: boolean;
+} {
+  return kind === undefined ? {} : { kind, fallback: false };
+}
+
+/**
  * The decision's answer for one permission: an entity's operation asked of
  * the target with the rules it declares, whether or not the access-control
  * service is there to read them, and anything else of the permission alone,
- * as {@link gateVerdict} routes them.
+ * as {@link gateVerdict} routes them. `kind` as {@link departedRefuses} reads
+ * it.
  */
 async function decidedOne(
   actor: Actor,
   action: string,
   resource: string,
-  rules: RouteRules
+  rules: RouteRules,
+  kind?: "collection" | "single"
 ): Promise<boolean> {
   const declared = declaredOf(resource, rules);
   if (!asksTheEntity(action, resource, declared)) {
     return decidePermission(actor, action, resource).allowed;
   }
-  const target = await withDepartedPluginOfSlug(resource, declared);
+  const target = await withDepartedPluginOfSlug(
+    resource,
+    declared,
+    ofKind(kind)
+  );
   return allowsSome(
     await decide(actor, action as AccessOperation, target),
     action
@@ -1274,10 +1295,13 @@ async function readByPermission(
   rules: RouteRules
 ): Promise<boolean> {
   // A departed plugin's collection is listed to a super-admin alone, who alone
-  // may read it.
-  if (await departedRefuses(actor, "read", slug, rules)) return false;
+  // may read it. The list holds collections, so a collection's departure is
+  // read even where a live Single holds its slug.
+  if (await departedRefuses(actor, "read", slug, rules, "collection")) {
+    return false;
+  }
   const byPermission = decidePermission(actor, "read", slug).allowed;
   return deviate("schema-list-ignores-rules", byPermission, () =>
-    decidedOne(actor, "read", slug, rules)
+    decidedOne(actor, "read", slug, rules, "collection")
   );
 }
