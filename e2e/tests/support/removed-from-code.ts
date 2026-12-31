@@ -558,21 +558,21 @@ export async function leftoversOf(run: string): Promise<{
   }
 }
 
-/** The step the notice names for each state, as the admin reads it out. */
-export function stepFor(staged: StagedState): string {
+/** The step the notice of one of its entities names for each state, as the admin reads it out. */
+export function stepFor(staged: StagedState, entity: StagedEntity): string {
   switch (staged.state) {
     case "kept":
-      return "To retire it, run nextly migrate:create, then nextly migrate.";
+      return `To retire it, run npx nextly migrate:create retire_${entity.slug.replace(/-/g, "_")}, then npx nextly migrate.`;
     case "pending":
-      return `Run nextly migrate to apply ${staged.migration}.`;
+      return `Run npx nextly migrate to apply ${staged.migration}.`;
     case "half":
-      return "Run nextly prune, which lists what remains.";
+      return "Run npx nextly prune, which lists what remains.";
     case "stopped":
-      return `An attempt to apply ${staged.migration}, which retires it, stopped, or is still running.`;
+      return `An attempt to apply ${staged.migration}, which retires it, stopped, or is still running. If it stopped, there are two ways on:`;
     case "unfinished":
-      return `The migration ${staged.migration} dropped its table, and its retirement is not finished. Run nextly migrate to finish it.`;
+      return `The migration ${staged.migration} dropped its table, and its retirement is not finished. Run npx nextly migrate to finish it.`;
     case "lost":
     case "lostpending":
-      return "Its table was lost outside a migration. Run nextly migrate:status, which reports it.";
+      return "Its table was lost outside a migration. Run npx nextly migrate:status, which reports it.";
   }
 }

@@ -17,6 +17,7 @@ import { FileQuestion } from "@admin/components/icons";
 import { cn } from "@admin/lib/utils";
 import type { RemovedFromCodeState } from "@admin/types/removed-from-code";
 
+import { CopyableCommand } from "./CopyableCommand";
 import {
   noticeAsText,
   removedFromCodeNotice,
@@ -30,10 +31,11 @@ function Parts({ parts }: { parts: readonly NoticePart[] }): JSX.Element {
       {parts.map((part, index) =>
         typeof part === "string" ? (
           <span key={index}>{part}</span>
+        ) : "command" in part ? (
+          <CopyableCommand key={index} command={part.command} />
         ) : (
           // A migration's file name is one long word, wider than a phone's
-          // notice: it may break anywhere, and only where it has to, so a
-          // short command still keeps to one line.
+          // notice: it may break anywhere, and only where it has to.
           <code
             key={index}
             className="rounded-sm border border-border bg-background px-1 py-0.5 font-mono text-xs text-foreground [overflow-wrap:anywhere]"
@@ -66,6 +68,8 @@ export function RemovedFromCodeNotice({
     // something that just went wrong, present on every visit.
     <div
       role="status"
+      // A copied command is said alone, not with the whole notice again.
+      aria-atomic={false}
       data-testid="removed-from-code-notice"
       className={cn(
         "flex flex-wrap items-start gap-3 bg-muted px-4 py-3 text-sm",
@@ -85,6 +89,15 @@ export function RemovedFromCodeNotice({
         <p className="text-muted-foreground">
           <Parts parts={notice.step} />
         </p>
+        {notice.ways && (
+          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+            {notice.ways.map((way, index) => (
+              <li key={index}>
+                <Parts parts={way} />
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );

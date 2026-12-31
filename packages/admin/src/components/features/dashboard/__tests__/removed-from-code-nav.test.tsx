@@ -137,7 +137,7 @@ describe("the Content navigation's removed-from-code mark", () => {
     );
     const removed = screen.getByRole("link", { name: /Pages/ });
     expect(removed).toHaveAccessibleDescription(
-      /Removed from code\..*“pages”.*nextly migrate:create, then nextly migrate/
+      /Removed from code\..*“pages”.*npx nextly migrate:create retire_pages, then npx nextly migrate/
     );
     expect(removed).toHaveTextContent("Removed");
 
@@ -156,7 +156,7 @@ describe("the Content navigation's removed-from-code mark", () => {
     );
     const removed = screen.getByRole("link", { name: /Banner/ });
     expect(removed).toHaveAccessibleDescription(
-      /Removed from code\..*nextly migrate to apply 20261027_drop_banner\.sql/
+      /Removed from code\..*npx nextly migrate to apply 20261027_drop_banner\.sql/
     );
     expect(removed).toHaveTextContent("Removed");
     expect(

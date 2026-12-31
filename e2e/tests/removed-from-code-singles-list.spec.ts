@@ -76,7 +76,7 @@ for (const state of REMOVED_STATES) {
     await expect(
       page
         .locator("main")
-        .getByText(new RegExp(escape(stepFor(entry))))
+        .getByText(new RegExp(escape(stepFor(entry, entry.single))))
         .first()
     ).toBeAttached();
   });

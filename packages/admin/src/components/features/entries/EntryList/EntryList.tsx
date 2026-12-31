@@ -33,6 +33,7 @@ import {
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { TargetSlot } from "@admin/components/shared/target-slot";
 import { usePlaceContributions } from "@admin/components/shared/target-slot/usePlaceContributions";
+import { WayBackLink } from "@admin/components/shared/way-back-link";
 import { useListColumns } from "@admin/components/ui/table/list-view";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import {
@@ -1111,7 +1112,12 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
                 {/* Content — a plugin List override replaces the default table (D23) */}
                 {listViewPath ? (
                   <PluginSlot path={listViewPath} props={injectionProps} />
-                ) : tableGone ? null : lostPluginFilters ? (
+                ) : tableGone ? (
+                  // Nothing to list, so the way out the edit screens give too.
+                  <div>
+                    <WayBackLink list="collections" />
+                  </div>
+                ) : lostPluginFilters ? (
                   <Alert variant="destructive">
                     <AlertDescription>
                       This link chooses a plugin&apos;s filter, and the filters

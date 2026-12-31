@@ -14,14 +14,20 @@ import type {
   RemovedFromCodeState,
 } from "@admin/types/removed-from-code";
 
-/** One piece of a sentence: plain text, or a command or file set as code. */
-export type NoticePart = string | { code: string };
+/**
+ * One piece of a sentence: plain text, a file set as code, or a command, which
+ * the notice offers to copy. A command is written whole, as a terminal in the
+ * project runs it, so what is copied works where it is pasted.
+ */
+export type NoticePart = string | { code: string } | { command: string };
 
 export interface RemovedFromCodeNoticeText {
   /** Names the entity and says it is no longer in the configuration. */
   summary: string;
-  /** The next step for its state, commands and files marked as code. */
+  /** The next step for its state. */
   step: readonly NoticePart[];
+  /** The ways on, where the step leaves a choice: one line each. */
+  ways?: readonly (readonly NoticePart[])[];
 }
 
 export interface RemovedEntity {
@@ -61,15 +67,52 @@ function stateHasNoTable(state: RemovedFromCodeState | undefined): boolean {
   }
 }
 
+/** `nextly <args>`, run through the project's own install of it. */
+const nextly = (args: string): NoticePart => ({
+  command: `npx nextly ${args}`,
+});
+
+/**
+ * The command that writes the migration retiring `slug`, named for it:
+ * `migrate:create` refuses to run without a name.
+ */
+const retireCommand = (slug: string): NoticePart =>
+  nextly(`migrate:create retire_${slug.replace(/[^A-Za-z0-9]+/g, "_")}`);
+
+/** The ways on a state leaves to choose between, or none. */
+function waysFor(
+  state: RemovedFromCodeState | undefined
+): NoticePart[][] | undefined {
+  if (state?.state !== "attempt-stopped") return undefined;
+  const { migration } = state;
+  return [
+    [
+      "Finish its remaining statements by hand, then run ",
+      nextly(`migrate:resolve --applied ${migration}`),
+      ".",
+    ],
+    [
+      "Or reverse the statements that ran, then run ",
+      nextly(`migrate:resolve --failed-cleanup ${migration}`),
+      " and ",
+      nextly("migrate"),
+      ".",
+    ],
+  ];
+}
+
 /** The step a state names. */
-function stepFor(state: RemovedFromCodeState | undefined): NoticePart[] {
+function stepFor(
+  entity: RemovedEntity,
+  state: RemovedFromCodeState | undefined
+): NoticePart[] {
   switch (state?.state) {
     case "not-dropped":
       return [
         "To retire it, run ",
-        { code: "nextly migrate:create" },
+        retireCommand(entity.slug),
         ", then ",
-        { code: "nextly migrate" },
+        nextly("migrate"),
         ". To keep it, declare it again in ",
         { code: "nextly.config.ts" },
         ".",
@@ -77,7 +120,7 @@ function stepFor(state: RemovedFromCodeState | undefined): NoticePart[] {
     case "drop-pending":
       return [
         "A migration that retires it is written but not applied yet. Run ",
-        { code: "nextly migrate" },
+        nextly("migrate"),
         " to apply ",
         { code: state.migration },
         ".",
@@ -86,34 +129,32 @@ function stepFor(state: RemovedFromCodeState | undefined): NoticePart[] {
       return [
         "An attempt to apply ",
         { code: state.migration },
-        ", which retires it, stopped, or is still running. If it stopped, finish or reverse by hand what it ran, then record which with ",
-        { code: "nextly migrate:resolve" },
-        ".",
+        ", which retires it, stopped, or is still running. If it stopped, there are two ways on:",
       ];
     case "retirement-unfinished":
       return [
         "The migration ",
         { code: state.migration },
         " dropped its table, and its retirement is not finished. Run ",
-        { code: "nextly migrate" },
+        nextly("migrate"),
         " to finish it.",
       ];
     case "table-lost":
       return [
         "Its table was lost outside a migration. Run ",
-        { code: "nextly migrate:status" },
-        ", which reports it.",
+        nextly("migrate:status"),
+        ", which reports it. If you still need its content, restore your database from a backup. Otherwise you can leave it: nothing is served from it.",
       ];
     case "half-retired":
       return [
         "An earlier release left it part-retired: a migration dropped its table, and some of its records remain. Run ",
-        { code: "nextly prune" },
+        nextly("prune"),
         ", which lists what remains.",
       ];
     default:
       return [
         "Run ",
-        { code: "nextly migrate:status" },
+        nextly("migrate:status"),
         " to see where its retirement stands.",
       ];
   }
@@ -144,11 +185,13 @@ export function removedFromCodeNotice(
   if (state?.state === "plugin-removed")
     return pluginRemovedNotice(entity, state.plugin);
   const noun = entity.kind === "single" ? "Single" : "collection";
+  const ways = waysFor(state);
   return {
     summary:
       `“${entity.label}” is no longer in the configuration: nextly.config.ts ` +
       `does not declare the ${noun} “${entity.slug}”.${access(entity, state)}`,
-    step: stepFor(state),
+    step: stepFor(entity, state),
+    ...(ways === undefined ? {} : { ways }),
   };
 }
 
@@ -176,8 +219,14 @@ function pluginRemovedNotice(
 
 /** The notice as one plain sentence, for a tooltip or an accessible description. */
 export function noticeAsText(notice: RemovedFromCodeNoticeText): string {
-  const step = notice.step
-    .map(part => (typeof part === "string" ? part : part.code))
-    .join("");
-  return `Removed from code. ${notice.summary} ${step}`;
+  const said = [notice.step, ...(notice.ways ?? [])]
+    .map(line => line.map(partText).join(""))
+    .join(" ");
+  return `Removed from code. ${notice.summary} ${said}`;
+}
+
+/** The words of one piece, however it is drawn. */
+function partText(part: NoticePart): string {
+  if (typeof part === "string") return part;
+  return "command" in part ? part.command : part.code;
 }

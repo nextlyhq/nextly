@@ -63,7 +63,7 @@ describe("removedFromCodeNotice", () => {
   it("names migrate:create then migrate while its tables exist and nothing drops it", () => {
     const said = text(pages, { state: "not-dropped" });
     expect(said).toContain(
-      "To retire it, run nextly migrate:create, then nextly migrate."
+      "To retire it, run npx nextly migrate:create retire_pages, then npx nextly migrate."
     );
     expect(said).not.toContain("nextly prune");
   });
@@ -74,7 +74,7 @@ describe("removedFromCodeNotice", () => {
       migration: "20261027_drop_pages.sql",
     });
     expect(said).toContain(
-      "Run nextly migrate to apply 20261027_drop_pages.sql."
+      "Run npx nextly migrate to apply 20261027_drop_pages.sql."
     );
     expect(said).not.toContain("migrate:create");
     expect(said).not.toContain("nextly prune");
@@ -83,7 +83,7 @@ describe("removedFromCodeNotice", () => {
   it("says a half-retired one was left part-retired and names prune", () => {
     const said = text(banner, { state: "half-retired" });
     expect(said).toContain("An earlier release left it part-retired");
-    expect(said).toContain("Run nextly prune, which lists what remains.");
+    expect(said).toContain("Run npx nextly prune, which lists what remains.");
     expect(said).not.toContain("migrate:create");
     // Its table is gone, so it does not promise a read.
     expect(said).not.toContain("can be read");
@@ -96,8 +96,13 @@ describe("removedFromCodeNotice", () => {
         migration: "20261027_drop_pages.sql",
         mainTablePresent,
       });
-      expect(said).toContain("nextly migrate:resolve");
-      expect(said).toContain("20261027_drop_pages.sql");
+      // Each way on with its own whole command, since the two record opposite things.
+      expect(said).toContain(
+        "Finish its remaining statements by hand, then run npx nextly migrate:resolve --applied 20261027_drop_pages.sql."
+      );
+      expect(said).toContain(
+        "Or reverse the statements that ran, then run npx nextly migrate:resolve --failed-cleanup 20261027_drop_pages.sql and npx nextly migrate."
+      );
       // The ledger cannot tell a process that stopped from one still at work.
       expect(said).toContain("stopped, or is still running");
       expect(said).not.toContain("migrate:create");
@@ -115,7 +120,7 @@ describe("removedFromCodeNotice", () => {
       state: "retirement-unfinished",
       migration: "20261027_drop_banner.sql",
     });
-    expect(said).toContain("Run nextly migrate");
+    expect(said).toContain("Run npx nextly migrate to finish it.");
     expect(said).toContain("20261027_drop_banner.sql");
     expect(said).not.toContain("nextly prune");
     // Its table is gone, so it does not promise a read.
@@ -125,11 +130,46 @@ describe("removedFromCodeNotice", () => {
   it("says the table was lost outside a migration, and names migrate:status alone", () => {
     const said = text(pages, { state: "table-lost" });
     expect(said).toContain("lost outside a migration");
-    expect(said).toContain("nextly migrate:status");
+    expect(said).toContain("Run npx nextly migrate:status, which reports it.");
+    expect(said).toContain("restore your database from a backup");
     expect(said).not.toContain("nextly prune");
     expect(said).not.toContain("migrate:create");
     expect(said).not.toMatch(/nextly migrate(?![:\w])/);
     expect(said).not.toContain("can be read");
+  });
+
+  it("writes every command whole, as a terminal in the project runs it", () => {
+    // Each is offered to copy, so one that lacks what it needs is pasted and refused.
+    const migration = "20261027_drop_pages.sql";
+    const states: Parameters<typeof removedFromCodeNotice>[1][] = [
+      { state: "not-dropped" },
+      { state: "drop-pending", migration },
+      { state: "attempt-stopped", migration, mainTablePresent: true },
+      { state: "retirement-unfinished", migration },
+      { state: "half-retired" },
+      { state: "table-lost" },
+      { state: "other" },
+      undefined,
+    ];
+    const commands = states.flatMap(state => {
+      const { step, ways = [] } = removedFromCodeNotice(
+        { ...pages, slug: "site-pages" },
+        state
+      );
+      return [step, ...ways]
+        .flat()
+        .flatMap(part =>
+          typeof part !== "string" && "command" in part ? [part.command] : []
+        );
+    });
+    expect([...new Set(commands)].sort()).toEqual([
+      "npx nextly migrate",
+      `npx nextly migrate:create retire_site_pages`,
+      `npx nextly migrate:resolve --applied ${migration}`,
+      `npx nextly migrate:resolve --failed-cleanup ${migration}`,
+      "npx nextly migrate:status",
+      "npx nextly prune",
+    ]);
   });
 
   it("knows which states leave no main table to read", () => {

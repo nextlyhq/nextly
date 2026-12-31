@@ -80,16 +80,20 @@ function stateOf(state: StagedState["state"]): StagedState {
 async function expectNotice(
   page: Page,
   staged: StagedState,
-  label: string
+  entity: StagedState["collection"] | StagedState["single"]
 ): Promise<void> {
   const notice = page.getByTestId("removed-from-code-notice").first();
   await expect(notice).toBeVisible({ timeout: 30_000 });
-  await expect(notice).toContainText(`“${label}” ${NOT_IN_CONFIGURATION}`);
-  await expect(notice).toContainText(stepFor(staged));
+  await expect(notice).toContainText(
+    `“${entity.label}” ${NOT_IN_CONFIGURATION}`
+  );
+  await expect(notice).toContainText(stepFor(staged, entity));
   if (staged.state === "lost" || staged.state === "lostpending") {
     // Applying a written drop would fail on the missing table, so the notice
     // names neither it nor any other step.
-    await expect(notice.locator("code")).toHaveText(["nextly migrate:status"]);
+    await expect(notice.locator("code")).toHaveText([
+      "npx nextly migrate:status",
+    ]);
   }
 }
 
@@ -117,7 +121,7 @@ for (const state of REMOVED_STATES) {
         "Removed"
       );
       await expect(link).toHaveAccessibleDescription(
-        new RegExp(escape(stepFor(stateOf(state))))
+        new RegExp(escape(stepFor(stateOf(state), collection)))
       );
     });
 
@@ -126,7 +130,7 @@ for (const state of REMOVED_STATES) {
     }) => {
       const staged = stateOf(state);
       await gotoAdmin(page, `/collections/${staged.collection.slug}`);
-      await expectNotice(page, staged, staged.collection.label);
+      await expectNotice(page, staged, staged.collection);
       await expect(page.getByRole("button", { name: /^new /i })).toHaveCount(0);
       await expect(page.getByRole("checkbox")).toHaveCount(0);
       if (keepsTables(state)) {
@@ -135,6 +139,11 @@ for (const state of REMOVED_STATES) {
         // ("Actions for Removed tag …").
         await expect(
           page.getByRole("cell", { name: `Removed tag ${RUN}`, exact: true })
+        ).toBeVisible();
+      } else {
+        // Nothing to list, so the screen gives the way out.
+        await expect(
+          page.locator("main").getByRole("link", { name: /back to/i })
         ).toBeVisible();
       }
     });
@@ -147,7 +156,7 @@ for (const state of REMOVED_STATES) {
         page,
         `/collections/${staged.collection.slug}/${staged.collection.entryId}`
       );
-      await expectNotice(page, staged, staged.collection.label);
+      await expectNotice(page, staged, staged.collection);
       await expectNoWrites(page);
       if (keepsTables(state)) {
         await expect(
@@ -171,7 +180,7 @@ for (const state of REMOVED_STATES) {
         "Removed"
       );
       await expect(link).toHaveAccessibleDescription(
-        new RegExp(escape(stepFor(staged)))
+        new RegExp(escape(stepFor(staged, staged.single)))
       );
       // The Singles list marks it too, but that list is the Schema Builder's,
       // which a production build does not serve: it is checked on the dev
@@ -183,7 +192,7 @@ for (const state of REMOVED_STATES) {
     }) => {
       const staged = stateOf(state);
       await gotoAdmin(page, `/singles/${staged.single.slug}`);
-      await expectNotice(page, staged, staged.single.label);
+      await expectNotice(page, staged, staged.single);
       await expectNoWrites(page);
     });
   });

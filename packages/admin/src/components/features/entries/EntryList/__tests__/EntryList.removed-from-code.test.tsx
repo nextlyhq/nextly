@@ -61,7 +61,11 @@ vi.mock("@admin/hooks/useSearchParams", () => ({
 }));
 // The list place's contributions, as the server sent them: none unless a
 // test sets them.
-const branding = vi.hoisted(() => ({ contributions: undefined as unknown }));
+const branding = vi.hoisted(() => ({
+  contributions: undefined as unknown,
+  // What the server says of the reader: whether the Builder's lists open for them.
+  workspace: {} as { showBuilder?: boolean; mayChangeSchema?: boolean },
+}));
 vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => {
   const actual =
     await importOriginal<
@@ -72,6 +76,7 @@ vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => {
     useBranding: () => ({
       ...actual.useBranding(),
       contributions: branding.contributions,
+      ...branding.workspace,
     }),
   };
 });
@@ -131,7 +136,7 @@ describe("EntryList for a collection removed from code", () => {
       "“Pages” is no longer in the configuration"
     );
     expect(notice).toHaveTextContent(
-      "To retire it, run nextly migrate:create, then nextly migrate."
+      "To retire it, run npx nextly migrate:create retire_pages, then npx nextly migrate."
     );
     // The entry is still listed.
     expect(screen.getAllByText("About us").length).toBeGreaterThan(0);
@@ -189,7 +194,7 @@ describe("EntryList for a collection removed from code", () => {
     });
     renderWithProviders(<EntryList collectionSlug="pages" />);
     expect(screen.getByTestId("removed-from-code-notice")).toHaveTextContent(
-      "Run nextly migrate to apply 20261027_120000_drop_pages.sql."
+      "Run npx nextly migrate to apply 20261027_120000_drop_pages.sql."
     );
   });
 
@@ -214,7 +219,7 @@ describe("EntryList for a collection removed from code", () => {
     const notice = screen.getByTestId("removed-from-code-notice");
     expect(notice).toHaveTextContent("An earlier release left it part-retired");
     expect(notice).toHaveTextContent(
-      "Run nextly prune, which lists what remains."
+      "Run npx nextly prune, which lists what remains."
     );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/no pages yet/i)).toBeNull();
@@ -247,6 +252,36 @@ describe("EntryList for a collection removed from code", () => {
       expect(entriesAsked.at(-1)?.enabled).toBe(false);
       unmount();
     }
+  });
+
+  it.each([
+    [
+      "the Collections list for a reader who may change the schema",
+      { showBuilder: true, mayChangeSchema: true },
+      "← Back to Collections",
+      "/admin/builder/collections",
+    ],
+    [
+      "the Dashboard for anyone else, whom that list refuses",
+      { showBuilder: true, mayChangeSchema: false },
+      "← Back to Dashboard",
+      "/admin",
+    ],
+  ])(
+    "leads back to %s, where the table is gone",
+    (_to, workspace, name, href) => {
+      branding.workspace = workspace;
+      collection = pages({ state: "table-lost" });
+      renderWithProviders(<EntryList collectionSlug="pages" />);
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    }
+  );
+
+  it("gives no way back beside a list it can show", () => {
+    branding.workspace = { showBuilder: true, mayChangeSchema: true };
+    collection = pages({ state: "not-dropped" });
+    renderWithProviders(<EntryList collectionSlug="pages" />);
+    expect(screen.queryByRole("link", { name: /back to/i })).toBeNull();
   });
 
   it("still asks for the entries of one whose table exists", () => {
