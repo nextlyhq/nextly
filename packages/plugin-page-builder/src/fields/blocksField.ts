@@ -588,7 +588,25 @@ export function blocksFieldType(
     },
   });
   // And the caller's Page Builder switches, on top of every other rule.
-  return withRoleRightsJudged(composition, blocks, judged);
+  return withStoredLook(withRoleRightsJudged(composition, blocks, judged));
+}
+
+/**
+ * The field type, which judges nothing where the check it is asked in is a look at the stored value
+ * alone (`stored-look`). Only a change of an entry can be one, and is judged by a promise anyway.
+ */
+function withStoredLook(type: PluginFieldType): PluginFieldType {
+  const judged = type.validate;
+  if (judged === undefined) return type;
+  return {
+    ...type,
+    validate: (value, args) =>
+      judgesLayersLocks(args)
+        ? import("./stored-look").then(async ({ isLookedAt }) =>
+            (await isLookedAt(args)) ? true : judged(value, args)
+          )
+        : judged(value, args),
+  };
 }
 
 /**

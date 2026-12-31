@@ -27,6 +27,7 @@ import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_CONTENT_FIELD, PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { blocksDocumentOf } from "../composition-route-kit";
+import { storedWhile } from "../fields/stored-look";
 import type { Definition } from "../plugin-definition/state";
 import type { SiteStyleData } from "../site-style";
 import { loadSiteStyle } from "../site-style-load";
@@ -47,6 +48,12 @@ type CheckedPage = Extract<
   Awaited<ReturnType<Content["fields"]["check"]>>,
   { kind: "checked" }
 >;
+
+/** A page by its ID, and the language it is asked for in, where one is. */
+interface PageAsked {
+  readonly id: string;
+  readonly locale?: string | undefined;
+}
 
 /** The handle the run was given, which a door that serves content always gives. */
 export function contentOf({ site }: PlanContext): Content {
@@ -144,12 +151,12 @@ export const noSuchPage = (): NextlyError =>
 /**
  * A page as the person reads it, the draft that waits in place where they may see it. The site's read
  * hooks have made of it what they make of every read, so a change is never made to this
- * (`checkedAs` has the page as it is stored).
+ * (`storedRow` has its blocks as they are stored).
  */
 export async function pageRow(
   context: PlanContext,
   def: Definition,
-  { id, locale }: { readonly id: string; readonly locale?: string | undefined }
+  { id, locale }: PageAsked
 ): Promise<Record<string, unknown>> {
   const language = await languageOf(context, def, locale);
   let found: unknown;
@@ -178,7 +185,7 @@ export async function pageRow(
 export async function checkedAs(
   context: PlanContext,
   def: Definition,
-  { id, locale }: { readonly id: string; readonly locale?: string | undefined },
+  { id, locale }: PageAsked,
   data: Record<string, unknown>
 ): Promise<CheckedPage> {
   const checked = await contentOf(context).fields.check({
@@ -208,6 +215,24 @@ export const emptyPage = (): BlockDocument => ({
   kind: "page",
   nodes: [],
 });
+
+/**
+ * The blocks of a page as they are stored, its waiting draft in place, as a row that holds them alone:
+ * refused where the person may not change the page. None where they may not read its blocks, which the
+ * check of their change then says.
+ */
+export async function storedRow(
+  context: PlanContext,
+  def: Definition,
+  of: PageAsked
+): Promise<Record<string, unknown>> {
+  const stored = await storedWhile(() =>
+    checkedAs(context, def, of, { [PAGES_CONTENT_FIELD]: emptyPage() })
+  );
+  return stored?.kind === "value"
+    ? { [PAGES_CONTENT_FIELD]: stored.value }
+    : {};
+}
 
 /**
  * The blocks of `row`, each at its block's present version, as the editor opens them: what a coding

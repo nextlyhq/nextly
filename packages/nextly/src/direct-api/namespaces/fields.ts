@@ -81,7 +81,7 @@ export interface FieldsNamespace {
    * the entry as the caller reads it, its waiting draft where they may see it. Save that with the
    * `_rev` the change was made from. That `data` is for saving: it can hold fields marked hidden,
    * and values as they are stored, before a read hook changes them or leaves them out, so don't
-   * show it or hand it to an app. The same holds for `entry`, the entry it was checked against.
+   * show it or hand it to an app.
    *
    * A field is judged against what `describe` tells the caller of, so one kept from them is
    * answered as one that isn't there. What a change of a rich text doesn't touch stays as it is

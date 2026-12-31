@@ -169,6 +169,22 @@ describe.each(getConfiguredTestDialects())(
       };
     }
 
+    it("answers with what is to be saved, and nothing else of the entry it was asked about", async () => {
+      const checked = await new Nextly({ user: { id: "pia" } }).fields.check({
+        collection: NOTES,
+        id,
+        data: {},
+        typesToldOfSave: true,
+      });
+      expect(checked).toEqual({
+        kind: "checked",
+        data: {},
+        texts: [],
+        isChanged: false,
+        problems: [],
+      });
+    });
+
     it("lets through what somebody leaves as it is stored, whoever they are", async () => {
       expect(await both({ user: { id: "ed" } }, { by: "Ada" })).toEqual({
         checked: [],

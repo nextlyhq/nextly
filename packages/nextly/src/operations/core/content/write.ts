@@ -21,6 +21,7 @@ import { container } from "../../../di/container";
 import { getService } from "../../../di/service-access";
 import type { DocumentLockService } from "../../../domains/document-lock";
 import type { CheckedInput } from "../../../domains/schema/describe/check-input";
+import { entryCheckedBy } from "../../../domains/schema/describe/checked-entry";
 import type { ChangedText } from "../../../domains/schema/describe/given-texts";
 import type { InputProblem } from "../../../domains/schema/describe/input-places";
 import { changesSinceStartedFrom } from "../../../domains/versions/recovery-point-changes";
@@ -613,15 +614,13 @@ export async function openDraft(
   input: OperationDraftTarget
 ): Promise<ContentItem> {
   const { nextly, named, locale } = await openedFor(context, input);
-  const { entry } = mayBeChecked(
-    named,
-    await nextly.fields.check({
-      collection: input.collection,
-      id: input.id,
-      ...locale,
-      data: {},
-    })
-  );
+  const answer = await nextly.fields.check({
+    collection: input.collection,
+    id: input.id,
+    ...locale,
+    data: {},
+  });
+  const entry = entryCheckedBy(mayBeChecked(named, answer));
   if (entry === undefined) throw noSuchContent(named);
   return { ...entry };
 }

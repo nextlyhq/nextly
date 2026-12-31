@@ -22,7 +22,6 @@ import {
 } from "./change-shapes";
 import { isError, problemsAlone, problemsOf } from "./judge";
 import {
-  checkedAs,
   contentOf,
   documentIn,
   emptyPage,
@@ -30,6 +29,7 @@ import {
   limitsOf,
   pageRow,
   slugsOf,
+  storedRow,
   type PlanContext,
 } from "./site";
 
@@ -96,8 +96,7 @@ export async function checkPage(
   let stored: BlockDocument | undefined;
   if (id !== undefined) {
     shown = documentIn(await pageRow(context, def, { id, locale }), def);
-    const { entry } = await checkedAs(context, def, { id, locale }, {});
-    stored = documentIn(entry, def);
+    stored = documentIn(await storedRow(context, def, { id, locale }), def);
   }
   const { document, problems: notMade } = await changed(
     context,

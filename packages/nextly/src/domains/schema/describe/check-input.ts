@@ -45,6 +45,7 @@ import {
 } from "../../i18n/resolve-locale";
 import { singleEditable } from "../../singles/services/single-document-access";
 
+import { checkedAgainst } from "./checked-entry";
 import { openedSource } from "./describe-source";
 import {
   readTexts,
@@ -67,12 +68,6 @@ export type CheckedInput =
        * so don't show it or hand it to an app.
        */
       readonly data: Record<string, unknown>;
-      /**
-       * The entry the change was checked against, its waiting draft in place, for a further change to
-       * be composed on: without what the caller may not read, and with each value as it is stored, so
-       * not for showing either. None for a new one.
-       */
-      readonly entry?: Readonly<Record<string, unknown>>;
       readonly problems: readonly InputProblem[];
       /** What became of each rich text that was given as Markdown or changed in part. */
       readonly texts: readonly ChangedText[];
@@ -311,10 +306,9 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
   const dead = await deadLinks(links, input);
   // A text that can't be used was left out, and is not missing besides.
   const unread = new Set(read.problems.map(({ path }) => path));
-  return {
+  const answer: CheckedInput = {
     kind: "checked",
     data,
-    ...(entry === undefined ? {} : { entry: entry.seen }),
     texts: read.texts,
     // A Single nobody has saved is read as its defaults, and is made by saving those too.
     isChanged:
@@ -333,4 +327,5 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       })),
     ],
   };
+  return entry === undefined ? answer : checkedAgainst(answer, entry.seen);
 }
