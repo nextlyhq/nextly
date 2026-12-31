@@ -302,8 +302,12 @@ async function ledgerRecords(
  * marked to run outside a transaction, and where the file is no longer the
  * text the attempt ran. Otherwise the database undid the attempt whole.
  *
- * Decided here, not by that module's own predicate, because importing it
- * brings the CLI's commands into the server; a test holds the two equal.
+ * Decided here, not by that module's own predicate, because importing
+ * `unresolved-attempt.ts`, or the `drift-reconcile.ts` it reads by, brings the
+ * CLI's command modules into the server, which this reader must stay off
+ * (`removed-from-code-state-stays-off-the-cli.test.ts`). So the two cannot
+ * part, `removed-from-code-state.integration.test.ts` runs the real refusal
+ * beside this rule in every combination of the three.
  */
 function ledgerStateOf(
   file: MigrationFile,
