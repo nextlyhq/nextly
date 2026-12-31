@@ -174,10 +174,30 @@ describe("taking changes", () => {
       left: 99,
     });
     pass(11 * MINUTE);
-    expect(await changes.take(agent, 140, "once-approved")).toEqual({
+    expect(await changes.take(agent, 140, "once-approved")).toMatchObject({
       status: "admitted",
     });
     expect(await changes.take(agent, 1)).toMatchObject({ status: "refused" });
+  });
+
+  it("gives back what a person was to approve, whole and once, and never what runs at once", async () => {
+    const { changes } = limit();
+    // Exactly this: a run that began has nothing to give back with.
+    expect(await changes.take(agent, 30, "now")).toEqual({
+      status: "admitted",
+    });
+    const kept = await changes.take(agent, 20, "once-approved");
+    const returned = await changes.take(agent, 40, "once-approved");
+    if (returned.status !== "admitted" || returned.giveBack === undefined) {
+      throw new Error("nothing to give back with");
+    }
+    await returned.giveBack();
+    await returned.giveBack();
+    expect(kept.status).toBe("admitted");
+    expect(await changes.take(agent, 100, "once-approved")).toMatchObject({
+      status: "refused",
+      left: 50,
+    });
   });
 
   it("can't be spent, emptied or read by a plugin of its own name, rules and keys", async () => {

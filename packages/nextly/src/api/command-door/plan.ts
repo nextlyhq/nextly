@@ -641,7 +641,7 @@ async function ranAnswer(
   const { caller, access, origin, deps } = context;
   // The whole plan at once, before its first operation runs: one that would
   // run into the limit half way changes nothing instead.
-  const uncounted = await take(planned.map(runOf), "now");
+  const { error: uncounted } = await take(planned.map(runOf), "now");
   if (uncounted !== null)
     return refusedByLimit(uncounted, planned, context, actor);
   const dependencies = {

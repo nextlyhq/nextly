@@ -113,6 +113,14 @@ export interface HoldRequest {
 }
 
 /**
+ * Takes back what was done right before a new request, which was then not
+ * made.
+ *
+ * @experimental
+ */
+export type UndoBeforeNew = () => Promise<void>;
+
+/**
  * A person's decision on the page.
  *
  * @experimental
@@ -226,14 +234,18 @@ export class ApprovalRequests {
    * or, when the same caller holds the same plan already, that request.
    *
    * `beforeNew` is asked once, right before a new request is made and never
-   * for one found waiting: what it throws, nothing is held for.
+   * for one found waiting: what it throws, nothing is held for. It may answer
+   * with how to undo what it did, called when this call makes no request after
+   * all, because an identical one made at the same moment took its place. An
+   * undo that fails is logged and changes no answer, and none is called once
+   * this call's own request is made, or may have been.
    *
    * @throws NextlyError (`INVALID_INPUT`) for a request holding nothing, or
    *   holding an operation that hands a secret over beside any other.
    */
   async hold(
     input: HoldRequest,
-    beforeNew?: () => Promise<void>
+    beforeNew?: () => Promise<UndoBeforeNew | undefined>
   ): Promise<ApprovalRequestRow> {
     if (input.items.length === 0) {
       throw NextlyError.invalidInput({
@@ -254,43 +266,57 @@ export class ApprovalRequests {
       });
     }
     const dedupeKey = dedupeKeyOf(input.caller, input.items);
-    // Twice at most: a request found waiting past its hour is expired first,
-    // which frees its key for this one.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const standing = await this.waitingFor(dedupeKey);
-      // Found waiting, it is finished as a new request is: a long plan whose
-      // run a stop part-way never attached gets it now, so it never runs
-      // inline, and its person gets the Inbox item that stop may have kept
-      // from them (recorded once per request, so never a second).
-      if (standing !== null) return this.afterHold(standing);
-      if (attempt === 0) await beforeNew?.();
-      const now = this.now();
-      const id = randomUUID();
-      const made = await this.repo.insert({
-        id,
-        personId: input.caller.personId,
-        callerKind: input.caller.kind,
-        credentialId: input.caller.credentialId,
-        credentialFamilyId: input.caller.familyId,
-        agentName: input.caller.agentName,
-        door: input.door,
-        machine: input.caller.machine,
-        environment: input.environment,
-        items: input.items,
-        summary: summaryOf(input.items),
-        dedupeKey,
-        createdAt: now,
-        endsAt: now + APPROVAL_REQUEST_LIFETIME_MS,
+    let undo: UndoBeforeNew | undefined;
+    // Whether this call surely has no request of its own to keep `undo` for:
+    // only between an insert the dedupe key refused and the next one, since an
+    // insert that threw may have been stored.
+    let refused = false;
+    try {
+      // Twice at most: a request found waiting past its hour is expired first,
+      // which frees its key for this one.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const standing = await this.waitingFor(dedupeKey);
+        // Found waiting, it is finished as a new request is: a long plan whose
+        // run a stop part-way never attached gets it now, so it never runs
+        // inline, and its person gets the Inbox item that stop may have kept
+        // from them (recorded once per request, so never a second).
+        if (standing !== null) return await this.afterHold(standing);
+        if (attempt === 0) undo = await beforeNew?.();
+        const now = this.now();
+        const id = randomUUID();
+        refused = false;
+        const made = await this.repo.insert({
+          id,
+          personId: input.caller.personId,
+          callerKind: input.caller.kind,
+          credentialId: input.caller.credentialId,
+          credentialFamilyId: input.caller.familyId,
+          agentName: input.caller.agentName,
+          door: input.door,
+          machine: input.caller.machine,
+          environment: input.environment,
+          items: input.items,
+          summary: summaryOf(input.items),
+          dedupeKey,
+          createdAt: now,
+          endsAt: now + APPROVAL_REQUEST_LIFETIME_MS,
+        });
+        if (made) return await this.afterHold(await this.mustGet(id));
+        refused = true;
+      }
+      // Another caller's request took the key twice in a row: read it.
+      const raced = await this.waitingFor(dedupeKey);
+      if (raced !== null) return raced;
+      throw NextlyError.conflict({
+        reason: "state",
+        message: "The approval request changed while it was made. Ask again.",
       });
-      if (made) return this.afterHold(await this.mustGet(id));
+    } finally {
+      // Not before the answer is known: a second attempt that makes a request
+      // keeps what was done for the first, so it can neither be refused for
+      // want of it nor have it done twice.
+      if (refused && undo !== undefined) await this.tell(undo);
     }
-    // Another caller's request took the key twice in a row: read it.
-    const raced = await this.waitingFor(dedupeKey);
-    if (raced !== null) return raced;
-    throw NextlyError.conflict({
-      reason: "state",
-      message: "The approval request changed while it was made. Ask again.",
-    });
   }
 
   /**

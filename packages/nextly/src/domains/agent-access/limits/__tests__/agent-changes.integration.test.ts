@@ -2,7 +2,8 @@
  * What agents may change, counted in the database limit store by two instances
  * of a site on one database, on every dialect: together they admit no more than
  * one would, however the changes are spread over them, and none while the store
- * is away.
+ * is away. Two identical requests for a person's approval made at once, one on
+ * each, are one request and count once.
  *
  * And on a pool of one connection, the usual serverless setting, where a count
  * made inside the change's transaction, or beside it, would wait for the
@@ -19,6 +20,7 @@ import {
   changesTakenFor,
   countingRuns,
 } from "../../../../api/command-door/count-changes";
+import { holdCounted } from "../../../../api/command-door/run";
 import { createAdapter } from "../../../../database/factory";
 import { setNextlyLogger } from "../../../../observability/logger";
 import { writeOperation } from "../../../../operations/__tests__/fixtures";
@@ -35,6 +37,9 @@ import {
   createDatabaseLimitStore,
   type DatabaseLimitStore,
 } from "../../../limits/database-limit-store";
+import { HOLD } from "../../approvals/__tests__/helpers/memory-requests";
+import { ApprovalRequests } from "../../approvals/approval-requests";
+import type { ApprovalRequestsDatabase } from "../../approvals/requests-repository";
 import {
   createAgentChangeLimit,
   type AgentChangeLimit,
@@ -312,6 +317,91 @@ describeEachDialect(
           await instanceOn(adapter).take({ credentialId: agent }, 7)
         ).toMatchObject({ status: "refused", left: 2 });
       }
+    }, 120_000);
+
+    it("counts two identical requests of 40 items made at once over two instances as one, which leaves 60", async () => {
+      const agent = randomUUID();
+      const asked = {
+        ...HOLD,
+        caller: { ...HOLD.caller, credentialId: agent },
+      };
+      // Each instance's first look waits for the other's, so both find no
+      // request, both are counted, and the table's own unique key refuses one.
+      let looks = 0;
+      let bothLooked: () => void = () => undefined;
+      const looked = new Promise<void>(resolve => {
+        bothLooked = resolve;
+      });
+      let inserts = 0;
+      const databaseOn = (adapter: TestAdapter): ApprovalRequestsDatabase => {
+        let first = true;
+        return {
+          insert: (table, data, options) => {
+            inserts += 1;
+            return adapter.insert(table, data, options);
+          },
+          select: async <T>(
+            table: string,
+            options?: Parameters<ApprovalRequestsDatabase["select"]>[1]
+          ) => {
+            const rows = await adapter.select<T>(table, options);
+            if (first) {
+              first = false;
+              looks += 1;
+              if (looks === 2) bothLooked();
+              await looked;
+            }
+            return rows;
+          },
+          count: (table, options) => adapter.count(table, options),
+          updateCount: (table, data, where) =>
+            adapter.updateCount(table, data, where),
+        };
+      };
+      const holdOn = (adapter: TestAdapter) =>
+        holdCounted(
+          new ApprovalRequests({
+            db: databaseOn(adapter),
+            notices: () => ({
+              record: () => Promise.resolve({ created: true, id: "n-1" }),
+              remove: () => Promise.resolve(1),
+            }),
+            credentials: {
+              find: () => Promise.resolve([]),
+              standingOf: () => Promise.resolve(null),
+            },
+          }),
+          asked,
+          changesTakenFor({
+            caller: markedKey(agent),
+            credential: "agent-key",
+            environment: "production",
+            changes: instanceOn(adapter),
+          }),
+          [
+            {
+              operation: { id: "posts.purge", source: { kind: "core" } },
+              level: "critical",
+              items: 40,
+            },
+          ]
+        );
+
+      const [one, two] = await Promise.all([
+        holdOn(current.adapter),
+        holdOn(other),
+      ]);
+      if ("uncounted" in one) throw one.uncounted;
+      if ("uncounted" in two) throw two.uncounted;
+      expect(inserts).toBe(2);
+      expect(two.request.id).toBe(one.request.id);
+      expect(
+        await instanceOn(other).take(
+          { credentialId: agent },
+          100,
+          "once-approved"
+        )
+      ).toMatchObject({ status: "refused", left: 60 });
     }, 120_000);
 
     it("admits no change while the store is taken away, and goes on counting from what it held once it is back", async () => {

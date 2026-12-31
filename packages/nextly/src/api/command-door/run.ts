@@ -414,8 +414,9 @@ function holdAtPage(
 /**
  * Holds `asked`, what `runs` change counted right before a new request is
  * made: the request, or why they may not be counted, with nothing held. Asking
- * again for what waits already is not counted again, since it makes no new
- * request.
+ * again for what waits already is not counted, since it makes no new request;
+ * and where an identical request is made at the same moment, the one answered
+ * with the other's gives its count back.
  *
  * @experimental
  */
@@ -430,8 +431,12 @@ export async function holdCounted(
   const refused: { by: CliError | null } = { by: null };
   try {
     const request = await approvals.hold(asked, async () => {
-      refused.by = await take(runs, "once-approved");
-      if (refused.by !== null) throw refused.by;
+      const taken = await take(runs, "once-approved");
+      if (taken.error !== null) {
+        refused.by = taken.error;
+        throw taken.error;
+      }
+      return taken.giveBack;
     });
     return { request };
   } catch (error) {

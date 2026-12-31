@@ -18,7 +18,9 @@
  *   failed keeps its count, since it may have changed something. A run held
  *   for a person's approval counts when it is asked for, and not again when it
  *   runs: an agent can't queue more than it may change, and a person's yes is
- *   never answered with a limit.
+ *   never answered with a limit. One request is counted once, however many
+ *   identical ones are made at the same moment: those that end up answered with
+ *   another's request give their count back.
  * - **Where** is production, and a site whose environment can't be read, which
  *   the approval policy takes for production.
  * - **When the count can't be made**, the change is refused, not made
@@ -26,7 +28,7 @@
  *
  * Counted in the site's database, whatever limit store the site selects
  * (`siteAgentChangeLimit`), in one step for a whole run, so all of a site's
- * servers admit no more than one would, and a restart gives nothing back. The
+ * servers admit no more than one would, and a restart frees none of it. The
  * count is a transaction of its own, over before the change begins: a change
  * that rolls back stays counted, and none waits on the other.
  *
@@ -135,7 +137,16 @@ export function changesOf(runs: readonly CountedRun[]): number {
 
 /** What taking changes came to. */
 export type AgentChangesVerdict =
-  | { readonly status: "admitted" }
+  | {
+      readonly status: "admitted";
+      /**
+       * Gives back exactly what was counted, once however often it is called:
+       * for a request that turned out not to be made. Only on changes counted
+       * for a person to approve, since a run that began keeps its count. Where
+       * the store is away the count stays, and nothing is thrown for it.
+       */
+      readonly giveBack?: () => Promise<void>;
+    }
   | {
       readonly status: "refused";
       /** How many more would fit now. */
@@ -206,7 +217,15 @@ export function createAgentChangeLimit(
         const { retryAfterMs, entries } = taken;
         return { status: "refused", left: entries[0]?.left ?? 0, retryAfterMs };
       }
-      return { status: taken.status };
+      if (taken.status === "unavailable") return { status: "unavailable" };
+      if (when === "now") return { status: "admitted" };
+      const { reservation } = taken;
+      return {
+        status: "admitted",
+        giveBack: async () => {
+          await limiter.release(reservation);
+        },
+      };
     },
 
     async firstRefusal(agent) {

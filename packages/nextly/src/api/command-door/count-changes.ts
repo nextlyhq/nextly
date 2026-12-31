@@ -32,14 +32,23 @@ import type {
 import type { CommandDoorCaller } from "./authenticate";
 
 /**
+ * What counting runs came to: why they may not go on, or no error, with how to
+ * give the count back where they wait for a person
+ * (`AgentChangesVerdict.giveBack`).
+ */
+export type TakenChanges =
+  | { readonly error: CliError }
+  | { readonly error: null; readonly giveBack?: () => Promise<void> };
+
+/**
  * Counts what `runs`, asked for together, would change, now or once a person
- * approves them: null when they may go on, and otherwise why not. Counts
- * nothing for a caller, or on a site, the limit isn't for.
+ * approves them. Counts nothing for a caller, or on a site, the limit isn't
+ * for.
  */
 export type TakeChanges = (
   runs: readonly CountedRun[],
   when: RunsWhen
-) => Promise<CliError | null>;
+) => Promise<TakenChanges>;
 
 /** What the count needs of a call. */
 export interface CountedCall {
@@ -63,30 +72,34 @@ function credentialOf(caller: CommandDoorCaller): AgentCredential {
 export function changesTakenFor(call: CountedCall): TakeChanges {
   const { caller, credential, environment, changes } = call;
   if (!changesAreCounted(credential, environment)) {
-    return () => Promise.resolve(null);
+    return () => Promise.resolve({ error: null });
   }
   return async (runs, when) => {
     const asked = changesOf(runs);
     const verdict = await changes.take(credentialOf(caller), asked, when);
-    if (verdict.status === "admitted") return null;
-    if (verdict.status === "never-fits") {
-      return toCliError(tooManyAtOnce(asked));
+    if (verdict.status === "admitted") {
+      return { error: null, giveBack: verdict.giveBack };
     }
-    return toCliError(
-      verdict.status === "unavailable"
-        ? NextlyError.agentChangesNotCounted()
-        : NextlyError.agentChangeLimitReached({
-            most: MOST_AGENT_CHANGES,
-            minutes: AGENT_CHANGES_MINUTES,
-            asked,
-            left: verdict.left,
-            // Whole seconds, at least one, as `Retry-After` takes them.
-            retryAfterSeconds: Math.max(
-              1,
-              Math.ceil(verdict.retryAfterMs / 1000)
-            ),
-          })
-    );
+    if (verdict.status === "never-fits") {
+      return { error: toCliError(tooManyAtOnce(asked)) };
+    }
+    return {
+      error: toCliError(
+        verdict.status === "unavailable"
+          ? NextlyError.agentChangesNotCounted()
+          : NextlyError.agentChangeLimitReached({
+              most: MOST_AGENT_CHANGES,
+              minutes: AGENT_CHANGES_MINUTES,
+              asked,
+              left: verdict.left,
+              // Whole seconds, at least one, as `Retry-After` takes them.
+              retryAfterSeconds: Math.max(
+                1,
+                Math.ceil(verdict.retryAfterMs / 1000)
+              ),
+            })
+      ),
+    };
   };
 }
 
@@ -139,7 +152,7 @@ export function countingRuns(
     async decide(question: ApprovalQuestion) {
       const answer = await rules.decide(question);
       if (answer.kind !== "run" || question.dryRun) return answer;
-      const error = await take([runAsked(operation, question)], "now");
+      const { error } = await take([runAsked(operation, question)], "now");
       return error === null ? answer : { kind: "refuse" as const, error };
     },
   });
