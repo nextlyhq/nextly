@@ -122,6 +122,7 @@ import {
   getDashboardRecentEntries,
   getDashboardStats,
 } from "./dashboard";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 function makeReq(url: string): Request {
   return new Request(url);
@@ -761,6 +762,7 @@ describe("dashboard read scope for an API-KEY caller", () => {
       userId: "owner-1",
       authMethod: "api-key",
       permissions,
+      grants: grantsNamed(permissions),
       roles: ["viewer-of-posts"],
       apiKeyId: "key-1",
     });
@@ -783,6 +785,7 @@ describe("dashboard read scope for an API-KEY caller", () => {
       // gone: `canReadEntity` tests membership of `read-{slug}` instead, so a
       // hyphenated resource name needs no special handling to stay whole.
       permissions: ["read-posts", "create-pages"],
+      grants: grantsNamed(["read-posts", "create-pages"]),
       roles: ["viewer-of-posts"],
     });
   });

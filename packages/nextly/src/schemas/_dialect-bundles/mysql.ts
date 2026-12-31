@@ -37,6 +37,7 @@ export {
 } from "../plugin-events/mysql";
 export { nextlyLimitStore } from "../limit-store/mysql";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/mysql";
+export { nextlyCacheTagStaleMarks } from "../cache-tag-stale-marks/mysql";
 export { nextlyCliCredentialsMysql as nextlyCliCredentials } from "../cli-credentials/mysql";
 export { nextlyCliSignInRequestsMysql as nextlyCliSignInRequests } from "../cli-sign-in-requests/mysql";
 export { nextlyDataRunsMysql as nextlyDataRuns } from "../data-runs/mysql";

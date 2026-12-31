@@ -1,11 +1,11 @@
 ---
 title: Transactions and their time limits
-description: Every save Nextly runs through REST, the admin, plugin routes and the Direct API is held to two time limits on PostgreSQL. What they are, how to change them, and how to lift them around work that keeps a transaction open on purpose.
+description: Every save Nextly runs through REST, the admin, plugin routes, proxy handlers and the Direct API is held to two time limits on PostgreSQL. What they are, how to change them, and how to lift them around work that keeps a transaction open on purpose.
 ---
 
 A save runs inside a database transaction and takes its content's locks there. Every later save of the same content waits for them. When the process doing a save stops part way, for example a serverless instance paused after its response, its transaction stays open and keeps those locks, and the saves behind it wait until its connection ends.
 
-So Nextly holds every transaction it opens through REST, the admin, plugin routes and the Direct API to two limits, which the database enforces. That covers every way such work opens one: a save, a core service or repository, and a plugin's `ctx.db` and `ctx.db.raw` handles alike.
+So Nextly holds every transaction it opens through REST, the admin, plugin routes, [proxy handlers](/docs/plugins/proxy) and the Direct API to two limits, which the database enforces. That covers every way such work opens one: a save, a core service or repository, and a plugin's `ctx.db` and `ctx.db.raw` handles alike.
 
 | Limit        | Default | What happens past it                                                                                                                                                                                                                   |
 | ------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -62,12 +62,16 @@ Wrap the one call whose transaction is meant to stay open:
 ```ts
 import { getNextly, withTransactionBounds } from "nextly";
 
-const nextly = await getNextly();
+import config from "../../nextly.config";
 
-// This order's in-transaction hook waits on the payment service.
-await withTransactionBounds({ idleMs: 0 }, () =>
-  nextly.update({ collection: "orders", id, data: { status: "paid" } })
-);
+export async function markPaid(id: string) {
+  const nextly = await getNextly({ config });
+
+  // This order's in-transaction hook waits on the payment service.
+  await withTransactionBounds({ idleMs: 0 }, () =>
+    nextly.update({ collection: "orders", id, data: { status: "paid" } })
+  );
+}
 ```
 
 ### Per entry
@@ -77,11 +81,13 @@ Wrap the body of a job handler, a script or a start-up task, and every transacti
 ```ts title="src/jobs/import-catalogue.ts"
 import { defineJob, getNextly, withTransactionBounds } from "nextly";
 
+import config from "../../nextly.config";
+
 export const importCatalogue = defineJob({
   slug: "import-catalogue",
   handler: () =>
     withTransactionBounds({ idleMs: 0, lockWaitMs: 120_000 }, async () => {
-      const nextly = await getNextly();
+      const nextly = await getNextly({ config });
       // Every save here may sit idle between statements, and may wait up to
       // two minutes for a lock.
       // ...

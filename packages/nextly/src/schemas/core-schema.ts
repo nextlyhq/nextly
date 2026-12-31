@@ -25,6 +25,7 @@ import { approvalRequestsTables } from "./approval-requests";
 import { auditTables } from "./audit";
 import { authTokenTables } from "./auth-tokens";
 import { cacheTagExpiriesTables } from "./cache-tag-expiries";
+import { cacheTagStaleMarksTables } from "./cache-tag-stale-marks";
 import { cliCredentialsTables } from "./cli-credentials";
 import { cliSignInRequestsTables } from "./cli-sign-in-requests";
 import { contentEventsTables } from "./content-events";
@@ -220,6 +221,11 @@ export function getCoreSchema(
     // handlers. Declared here for the same reason as its neighbours: a table
     // outside this set is never created on a real installation.
     ...Object.values(cacheTagExpiriesTables(dialect)),
+    // `nextly_cache_tag_stale_marks` — the cache tags a revalidate profile such
+    // as "max" marked stale, read beside the expiry ledger by every instance's
+    // cache handlers. Declared here for the same reason as its neighbours: a
+    // table outside this set is never created on a real installation.
+    ...Object.values(cacheTagStaleMarksTables(dialect)),
     // `nextly_cli_credentials` — the sign-ins and passes the command line and
     // agents hold. Declared here for the same reason as its neighbours: a table
     // outside this set is never created on a real installation.

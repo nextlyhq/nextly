@@ -122,6 +122,29 @@ describe("normalizeValidationIssues", () => {
     ).toEqual([{ path: "name", code: undefined, message: " Need it. " }]);
   });
 });
+describe("an issue's language", () => {
+  it("is kept where the server names one, and absent where it does not", () => {
+    expect(
+      normalizeValidationIssues([
+        {
+          path: "price",
+          code: "SHARED_EDITS_PENDING",
+          message: "m",
+          locale: "fr",
+        },
+        { path: "name", message: "m" },
+      ])
+    ).toEqual([
+      {
+        path: "price",
+        code: "SHARED_EDITS_PENDING",
+        message: "m",
+        locale: "fr",
+      },
+      { path: "name", code: undefined, message: "m", locale: undefined },
+    ]);
+  });
+});
 
 describe("validationIssues", () => {
   it("hands back what the server said, field by field", () => {

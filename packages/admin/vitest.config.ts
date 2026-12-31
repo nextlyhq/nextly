@@ -6,6 +6,9 @@ import react from "@vitejs/plugin-react";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 // Mirror the tsdown `define` so `adminVersion()` resolves under test.
 const require = createRequire(import.meta.url);
 const { version: adminVersion } = require("./package.json") as {
@@ -46,6 +49,7 @@ export default defineConfig({
     __NEXTLY_ADMIN_VERSION__: JSON.stringify(adminVersion),
   },
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },

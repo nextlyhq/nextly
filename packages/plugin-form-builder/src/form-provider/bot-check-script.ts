@@ -23,6 +23,7 @@
 import type { PluginRoute } from "nextly";
 
 import { CHOICE_SCRIPT } from "./choice-script";
+import { CONDITION_SCRIPT } from "./condition-script";
 import { PREFILL_SCRIPT } from "./prefill-script";
 import { UPLOAD_SCRIPT } from "./upload-script";
 
@@ -40,8 +41,19 @@ export const BOT_CHECK_SCRIPT = `
 // the form (a file still uploading) is asked again; posted directly only in
 // a browser without it.
 function resume(form) {
+  markHeld(form, false);
   if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
   else HTMLFormElement.prototype.submit.call(form);
+}
+// While a send is held, the visitor sees the form as being sent, as the page
+// builder's form marks its own sends: a check can take seconds.
+function markHeld(form, held) {
+  const mark = (element, name) => {
+    if (held) element.setAttribute(name, "true");
+    else element.removeAttribute(name);
+  };
+  mark(form, "aria-busy");
+  for (const button of form.querySelectorAll('[type="submit"]')) mark(button, "aria-disabled");
 }
 // A token is spent by the send it went with: the provider checks it once. A
 // page that answers a send in place, leaving the visitor on the form, would
@@ -199,6 +211,7 @@ function turnstile(input, siteKey) {
   // or not) sends again. A script still loading is given up on too, so a
   // retry loads it again rather than waiting on the same load.
   function abandonHeldSend() {
+    if (held) markHeld(form, false);
     held = false;
     limit.stop();
     attempt++;
@@ -219,6 +232,7 @@ function turnstile(input, siteKey) {
       if (input.value !== "") return;
       event.preventDefault();
       held = true;
+      markHeld(form, true);
       limit.start();
     });
     spentOnSend(form, input, () => {
@@ -280,6 +294,7 @@ function recaptcha(input, siteKey) {
   // As for Turnstile: wherever the visitor is told, the attempt is given up,
   // its late answer ignored, and a script that never arrived forgotten.
   function abandonHeldSend() {
+    if (held) markHeld(form, false);
     held = false;
     limit.stop();
     attempt++;
@@ -299,6 +314,7 @@ function recaptcha(input, siteKey) {
     event.preventDefault();
     if (held) return;
     held = true;
+    markHeld(form, true);
     const mine = ++attempt;
     limit.start();
     start()
@@ -360,7 +376,9 @@ new MutationObserver(ready).observe(document.documentElement, { childList: true,
  * The public route serving the plugin's one page module: the bot check and
  * browser token ({@link BOT_CHECK_SCRIPT}), then the file uploads
  * (`upload-script`), then the choices' order and count (`choice-script`),
- * then the hidden fields filled from the page (`prefill-script`). Each part
+ * then the hidden fields filled from the page (`prefill-script`), then the
+ * conditional fields shown, hidden and required as the visitor answers
+ * (`condition-script`), last so it judges the answers filled. Each part
  * readies only the inputs it is for, so one
  * module serves every form that needs any of them.
  */
@@ -371,7 +389,7 @@ export function botCheckScriptRoute(): PluginRoute {
     public: true,
     handler: () =>
       new Response(
-        `${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}${PREFILL_SCRIPT}`,
+        `${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}${PREFILL_SCRIPT}${CONDITION_SCRIPT}`,
         {
           status: 200,
           headers: {

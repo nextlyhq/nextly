@@ -11,8 +11,13 @@ An experimental MCP plugin, off by default: an agent with an API key can read wh
 read and where documents stand in review, and can submit a document for review. No tool
 approves, publishes or changes content. A person reviews what an agent submits.
 
-It serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
+The endpoint serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
 `list_waiting_for_review` and `submit_for_review`. It offers no resources and no prompts.
+
+A coding tool on your own machine gets seven tools through `nextly mcp`, which only read, as you:
+`find_entries`, `get_entry` and `describe_collection` for content, `list_media` for the media
+library, and `get_workflow`, `get_review_state` and `list_waiting_for_review` for review. See
+[`nextly mcp`](https://nextlyhq.com/docs/cli/mcp).
 
 ## Install
 
@@ -20,8 +25,10 @@ It serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
 npm install --save-exact @nextlyhq/plugin-mcp@alpha @nextlyhq/plugin-sdk@alpha
 ```
 
-Use the same version as your other Nextly packages. `@nextlyhq/plugin-sdk` is a peer dependency
-that a new Nextly project does not have.
+Use the same version as your other Nextly packages. `@nextlyhq/plugin-sdk` is an optional peer
+dependency that the endpoint needs and a new Nextly project does not have. A project that installs
+this package only for a coding tool's `nextly mcp`, which loads its `./stdio` export, needs neither
+the SDK nor the plugin in its config.
 
 ## Usage
 
@@ -82,7 +89,15 @@ The answer names the server and says it offers tools.
   `DELETE` get `405`.
 - **Limits.** A request body may be up to 4 MiB; a larger one gets `413`. One tool call's
   arguments may hold up to 10,000 array elements and object members, counted together at every
-  depth.
+  depth. One credential may make 300 reads and 300 changes a minute, counted apart from the site's
+  REST limit; past that a call answers `RATE_LIMITED`, with `Retry-After`. A person signed in with
+  no key may send 1,200 `POST` requests a minute, refused ones included; past that a request answers
+  `429`. `GET` and `DELETE` count against the site's REST limit.
+- **AI apps signing in: not served yet.** The package holds parts of the OAuth sign-in to come: how
+  an app is identified, apps added by hand, the record of connections, blocking an app, and the
+  authorization server. A site gets none of it before sign-in is served, so the plugin adds no
+  table and no migration to your database, and no address beside the endpoint. The MCP docs say how
+  it will work, with the two route files (`@nextlyhq/plugin-mcp/next`) sign-in will need.
 
 ## Documentation
 

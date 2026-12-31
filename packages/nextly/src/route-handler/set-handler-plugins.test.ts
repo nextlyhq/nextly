@@ -82,6 +82,14 @@ describe("the handler config store", () => {
     store = await import("./auth-handler");
   });
 
+  it("is cleared by null, and holds the next config stored", () => {
+    store.setHandlerConfig(stored);
+    store.setHandlerConfig(null);
+    expect(store.getHandlerConfig()).toBeNull();
+    store.setHandlerConfig(stored);
+    expect(names(store)).toEqual(["@acme/raw"]);
+  });
+
   it("replaces the plugin list when boot runs after the route module", () => {
     store.setHandlerConfig(stored);
 

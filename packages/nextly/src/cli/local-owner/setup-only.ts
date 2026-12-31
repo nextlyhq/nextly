@@ -58,6 +58,9 @@ export type CommandKind =
  */
 export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   add: "setup",
+  // Project work: writes the coding tools' files and adds a package, and opens no database.
+  agents: "setup",
+  "agents setup": "setup",
   ai: "setup",
   // Writes the site's AI settings as the person, who must hold "Manage AI settings"; the package
   // and the env file it adds first are project work, done by `nextly plugins add` and itself.
@@ -84,6 +87,10 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   // keychain and read no database here.
   login: "setup",
   logout: "setup",
+  // The local MCP server: before any administrator exists it serves only the setup tool, as no
+  // one; once one does, every call acts as the person and is held to their permissions by the run
+  // path.
+  mcp: "setup",
   media: "setup",
   // Moves files in the project folder and reads no database.
   "media move-uploads": "setup",
@@ -101,6 +108,10 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "migrate:resolve": "setup",
   "migrate:status": "setup",
   "permissions:cleanup": "super-admin",
+  // Sends a plan to a saved site through its command door alone, where the site's own rules judge
+  // the person; it reads no database here. A group that only leads to it is setup too.
+  plan: "setup",
+  "plan run": "setup",
   plugins: "setup",
   "plugins add": "setup",
   "plugins install": "setup",
@@ -119,7 +130,6 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "trash empty": "person",
   "trash list": "person",
   "trash restore": "person",
-  upgrade: "setup",
   // Makes the first administrator, so it runs before one exists; a group that only leads to it is
   // setup too.
   users: "setup",

@@ -37,6 +37,7 @@ import {
 } from "../../audit/__tests__/security-rows-fixture";
 import { apiKeyPermissionSlugsFor } from "../api-key-policy";
 import type { ApiKeyService } from "../services/api-key-service";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const KEY_KINDS = [
   "api-key-created",
@@ -308,8 +309,10 @@ describe.each(getConfiguredTestDialects())(
         expiresIn: "7d",
       });
 
-      await apiKeys().revokeApiKey(created.doc.id, admin, { allUsers: true });
-      await apiKeys().revokeApiKey(created.doc.id, admin, { allUsers: true });
+      const revoke = () =>
+        apiKeys().revokeApiKey(created.doc.id, admin, { allUsers: true });
+      // Each says whether it was the one that turned the key off.
+      expect([await revoke(), await revoke()]).toEqual([true, false]);
 
       expect((await keyRows()).map(row => row.kind)).toEqual([
         "api-key-created",
@@ -512,7 +515,8 @@ describe.each(getConfiguredTestDialects())(
         await releaseOnceWaitedOn(rename.release, [rename.done, change]);
 
         await expect(rename.done).resolves.toBeUndefined();
-        await expect(change).resolves.toBeUndefined();
+        // It turned the key off itself, once the rename let it go.
+        await expect(change).resolves.toBe(true);
         const revoked = (await keyRows()).filter(
           row => row.kind === "api-key-revoked"
         );
@@ -580,6 +584,11 @@ describe.each(getConfiguredTestDialects())(
           actorType: "apiKey" as const,
           permissions: (["create", "update", "delete"] as const).flatMap(
             operation => apiKeyPermissionSlugsFor(operation)
+          ),
+          grants: grantsNamed(
+            (["create", "update", "delete"] as const).flatMap(operation =>
+              apiKeyPermissionSlugsFor(operation)
+            )
           ),
         },
         overrideAccess: false,
@@ -663,6 +672,7 @@ describe.each(getConfiguredTestDialects())(
         actor: {
           actorType: "apiKey",
           permissions: apiKeyPermissionSlugsFor("update"),
+          grants: grantsNamed(apiKeyPermissionSlugsFor("update")),
         },
       }).update({
         id: made.doc.id,

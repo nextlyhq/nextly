@@ -27,7 +27,9 @@ export const nextlyScheduleWindowsPg = pgTable(
     windowAt: timestamp("window_at", { withTimezone: true }).notNull(),
     // The job enqueued for the window; null for the window a schedule was
     // first seen in, which is recorded without a job so a schedule deployed
-    // after its window opened waits for the next one.
+    // after its window opened waits for the next one. A window that opened
+    // while the schedule's last job was still failing names that job and
+    // enqueued none (`domains/schedules/schedule-windows`).
     jobId: text("job_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .$defaultFn(() => new Date())

@@ -46,7 +46,9 @@ import {
 } from "../../cli/errors/areas/operations";
 import { CliError } from "../../cli/errors/cli-error";
 import { approvalRequestView } from "../../domains/agent-access/approvals/request-view";
-import { failureCode } from "../../domains/audit/system-run";
+import { failureCode } from "../../domains/audit/failure-code";
+import type { DataRunView } from "../../domains/data/runs/data-runs";
+import type { RunSteerer } from "../../domains/data/runs/run-kinds";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
 import type {
@@ -61,6 +63,7 @@ import type {
   OperationRunContext,
 } from "../definition";
 import type { ListedOperation } from "../list";
+import { commandLists } from "../list-commands";
 import { isOperationJob, type OperationJob } from "../long/job";
 import {
   longOperationOf,
@@ -94,6 +97,20 @@ import {
 /** An operation as the list holds it, with its own code, which only this path reads. */
 export type RunnableOperation = ListedOperation &
   Pick<OperationDefinition, "plan" | "run">;
+
+/** What of an operation its run's Activity log row is made from. */
+type RecordedOperation = Pick<
+  ListedOperation,
+  "id" | "command" | "level" | "permission"
+>;
+
+/**
+ * What of a plan its run's Activity log row is made from: its ID, its level, and the fingerprint
+ * a bound run is compared by.
+ *
+ * @experimental
+ */
+export type RecordedPlan = Pick<OperationPlan, "id" | "level" | "fingerprint">;
 
 /**
  * The outcome `status` ends with, its exit code read from the one table. A
@@ -229,7 +246,7 @@ function contextFor(
   dependencies: OperationRunDependencies
 ): OperationContext | { outcome: OperationRunOutcome } {
   const { access } = ready;
-  const runs = runsContextOf(ready.follows, dependencies.runs);
+  const runs = runsContextOf(ready.follows, dependencies.runs, request.caller);
   const approvals = approvalsContextOf(op, dependencies.approvals);
   // The person's keys only for an operation that hands a secret over: no
   // other operation's code is handed a way to make one.
@@ -269,12 +286,14 @@ function contextFor(
 
 /**
  * The runs an operation judged on the run it reads or steers is given: the record (to read and
- * steer only), the long operation each run's kind names, and the runs the access step found this
- * person may follow. None for any other operation, and none on a door that keeps no runs.
+ * steer only), the long operation each run's kind names, the runs the access step found this
+ * person may follow, and whether they may read what one made. None for any other operation, and
+ * none on a door that keeps no runs.
  */
 function runsContextOf(
   follows: FollowedRuns | undefined,
-  runs: OperationRunsDependency | undefined
+  runs: OperationRunsDependency | undefined,
+  caller: RunCaller
 ): OperationRunsContext | undefined {
   if (follows === undefined || runs === undefined) return undefined;
   const { record, operations } = runs;
@@ -286,6 +305,13 @@ function runsContextOf(
       resume: (id: string) => record.resume(id),
     },
     longOperation: (kind: string) => longOperationOf(operations, kind),
+    // Only a person is ever let follow runs; anyone else reads none of what they made.
+    mayRead: async (run: DataRunView) =>
+      caller.kind === "person" &&
+      record.mayRead(run, {
+        id: caller.person.id,
+        holds: permission => caller.holds(permission),
+      }),
     follows,
   });
 }
@@ -352,9 +378,19 @@ function accessReadsOf(
   runs: OperationRunReads | undefined
 ): AccessRunReads | undefined {
   if (runs === undefined) return undefined;
+  const { record } = runs;
+  const steer = record.maySteer;
   return {
-    kindOf: (id: string) => runs.record.kindOf(id),
+    kindOf: (id: string) => record.kindOf(id),
     operations: runs.operations,
+    // Only where the record can ask it: a door's early check, before the
+    // site's services start, knows no kind, and the run asks it again.
+    ...(steer === undefined
+      ? {}
+      : {
+          maySteer: (id: string, steerer: RunSteerer) =>
+            steer.call(record, id, steerer),
+        }),
   };
 }
 
@@ -450,8 +486,11 @@ function readOnlyForPlan<C extends OperationContext>(context: C): C {
  * takes its level from the one the run went ahead on.
  */
 interface PlansMade {
-  /** The latest made: the run's own, or the fresh one a changed target's refusal made. */
-  latest: OperationPlan | null;
+  /**
+   * The latest made: the run's own, or the fresh one a changed target's refusal made; for a
+   * plan's operation a door settled from its dry run, the plan that dry run was asked about.
+   */
+  latest: RecordedPlan | null;
   /**
    * The plan the run went ahead on, once it did. A fresh plan made after it
    * stopped can read lower (a draft the run published now plans as a read),
@@ -1042,12 +1081,12 @@ function isRunPage(value: unknown): value is OperationRunPage {
   );
 }
 
-/** Where a list operation's page ended: its result's `meta`, for a command whose verb is `list`. */
+/** Where a list operation's page ended: its result's `meta`, for a command that lists. */
 function pageOf(
   op: RunnableOperation,
   result: unknown
 ): OperationRunPage | undefined {
-  if (op.command.at(-1) !== "list") return undefined;
+  if (!commandLists(op.command)) return undefined;
   if (typeof result !== "object" || result === null) return undefined;
   const meta = (result as Record<string, unknown>).meta;
   if (!isRunPage(meta)) return undefined;
@@ -1113,7 +1152,7 @@ const OUT_OF_DATE_CODES: ReadonlySet<string> = new Set([
 function activityOutcomeOf(
   outcome: OperationRunOutcome,
   request: OperationRunRequest,
-  latest: OperationPlan | null
+  latest: RecordedPlan | null
 ): OperationRunActivityOutcome | undefined {
   switch (outcome.status) {
     case "planned":
@@ -1162,7 +1201,7 @@ function activityOutcomeOf(
  * what the plan read goes into the row.
  */
 function rowOf(
-  op: RunnableOperation,
+  op: RecordedOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
   made: PlansMade,
@@ -1185,6 +1224,10 @@ function rowOf(
     level,
     reason:
       ended === "done" || ended === "held" ? null : failureCode(outcome.error),
+    // A held run's row leads to the request it waits in.
+    ...(ended === "held" && outcome.approval !== undefined
+      ? { request: outcome.approval.id }
+      : {}),
   };
 }
 
@@ -1195,11 +1238,11 @@ function rowOf(
  * what it did, and is reported in the log instead.
  */
 async function recordRun(
-  op: RunnableOperation,
+  op: RecordedOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
   made: PlansMade,
-  dependencies: OperationRunDependencies
+  dependencies: Pick<OperationRunDependencies, "activity">
 ): Promise<void> {
   const row = rowOf(
     op,
@@ -1219,4 +1262,62 @@ async function recordRun(
       code: failureCode(error),
     });
   }
+}
+
+/**
+ * How a door settled one operation of a plan from its dry run, outside this
+ * path: held for approval with the plan's other operations, in the request
+ * `held` names, on the plan the dry run made; or `stopped`, the dry run's own
+ * refusal or failure, which ends the whole plan before anything changes, with
+ * the plan the rules were asked about (`planned`) where it got that far. A
+ * refusal never carries its plan, so the door hands it over apart, for the
+ * row alone.
+ *
+ * @experimental
+ */
+export type SettledPlanItem =
+  | { readonly held: ApprovalRequestRef; readonly plan: OperationPlan }
+  | {
+      readonly stopped: OperationRunOutcome;
+      readonly planned?: RecordedPlan;
+    };
+
+/**
+ * Writes the Activity log row of one operation of a plan sent to a door as one
+ * call (`api/command-door/plan`), which the door settled from its dry run as
+ * `settled` says, as a run of `op` as `request` asks. The row is the one this
+ * path writes for a run that ends so (`rowOf`): held, naming the request and the
+ * plan; or refused or failed, naming the error's code. Never throws: a row that
+ * can't be written is reported in the log, as for every run.
+ *
+ * @experimental
+ */
+export async function recordPlanItem(
+  op: RecordedOperation,
+  request: OperationRunRequest,
+  settled: SettledPlanItem,
+  dependencies: Pick<OperationRunDependencies, "activity">
+): Promise<void> {
+  // The run the row describes is the real one, not the dry run that planned it.
+  const asked: OperationRunRequest = { ...request, dryRun: false };
+  if ("held" in settled) {
+    const { held, plan } = settled;
+    await recordRun(
+      op,
+      asked,
+      ended("held", { approval: held, plan }),
+      { latest: plan, ran: null },
+      dependencies
+    );
+    return;
+  }
+  // Refused or failed: the row names the plan the rules were asked about and
+  // takes its level, as a run refused here does; none where planning failed.
+  await recordRun(
+    op,
+    asked,
+    settled.stopped,
+    { latest: settled.planned ?? null, ran: null },
+    dependencies
+  );
 }

@@ -32,6 +32,11 @@ import { addOperationCommands, builtOperationOf } from "../render/build";
  */
 const REGISTERED_BY_HAND: readonly string[] = [
   "add",
+  // Writes the coding tools' project files and adds a package on this machine, and reaches no
+  // database, so it runs no operation's run path; its ID is `agents.setup`. Its group answers
+  // to its singular too.
+  "agent setup",
+  "agents setup",
   // Moves onto the list once an operation's run can end with its result and
   // exit 2, as a test whose checks failed does; it keeps the ID `ai.test`.
   "ai test",
@@ -53,6 +58,8 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "init",
   "login",
   "logout",
+  // A server for coding tools that serves many operations over one connection, so not one.
+  "mcp",
   "media make-thumbnails",
   "media move-uploads",
   "media orphans",
@@ -68,6 +75,8 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "migrate:resolve",
   "migrate:status",
   "permissions:cleanup",
+  // Sends several operations in one call, so not one operation itself.
+  "plan run",
   "plugins add",
   "plugins install",
   "plugins uninstall",
@@ -83,7 +92,6 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "trash empty",
   "trash list",
   "trash restore",
-  "upgrade",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",

@@ -43,6 +43,7 @@
 @source "../../../plugin-page-builder/src/admin";
 @source "../../../plugin-seo/src/admin";
 @source "../../../plugin-ai/src/admin";
+@source "../../../plugin-mcp/src/admin";
 
 /*
  * Native controls (scrollbars, inputs, date pickers) follow the admin's own

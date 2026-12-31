@@ -21,7 +21,6 @@ import type {
   ActorAttribution,
   AttributionDoor,
 } from "../../domains/audit/attribution";
-import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
 import type { Door, RiskLevel, RunPerson } from "../definition";
 
 /**
@@ -76,6 +75,12 @@ export interface OperationRunRow {
   readonly level: RiskLevel;
   /** For a run that did not end `done` or `held`: the error's code, never its text. */
   readonly reason: string | null;
+  /**
+   * For a `held` run: the approval request it waits in, by its id, so the row
+   * leads to the request a person decides. Each operation of a plan held as one
+   * request names that one request.
+   */
+  readonly request?: string;
 }
 
 /**
@@ -137,12 +142,16 @@ export const ATTRIBUTION_DOOR_OF: Readonly<Record<Door, AttributionDoor>> =
  * its own row, naming `credential` where the call came with one. A read is
  * recorded as a read, so an agent's reads are filed together; any other
  * level as a run. Throws when it can't be written, so the run path can
- * report that.
+ * report that. What writes it is loaded with the first row, so project work,
+ * which is given none, loads nothing of the site's record.
  */
 async function recordOperationRun(
   row: OperationRunRow,
   credential?: OperationRunCredential
 ): Promise<void> {
+  const { recordSettingsActivity } = await import(
+    "../../domains/audit/record-settings-activity"
+  );
   await recordSettingsActivity({
     // A run, as every run row records one: its own row, which an export
     // names "Ran". A read is recorded only where a door asks for reads.
@@ -156,6 +165,7 @@ async function recordOperationRun(
       outcome: row.outcome,
       level: row.level,
       ...(row.reason === null ? {} : { reason: row.reason }),
+      ...(row.request === undefined ? {} : { request: row.request }),
       ...(credential === undefined ? {} : { credential: credential.kind }),
     },
     actor: {

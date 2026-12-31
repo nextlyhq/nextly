@@ -10,6 +10,7 @@ import type { AIRunContentReader, AIRunDocument } from "nextly/ai-contract";
 import { describe, expect, it } from "vitest";
 
 import { siteOf } from "../site";
+import type { PipelineRun } from "../types";
 
 import { altTextTask, rejection, requestFor } from "./fixtures";
 
@@ -92,6 +93,48 @@ describe("the site's read of a run's target", () => {
     expect(
       await rejection(siteOf(contextOf()).readTarget(unread, "posts", "p1"))
     ).toMatchObject({ code: "AI_RUN_HAS_NO_READER" });
+  });
+});
+
+describe("the activity line of a run's draft", () => {
+  it.each([
+    ["AI (alt-text, small)", null],
+    ["Docs Agent, using the site's AI", { id: "agent-1", name: "Docs Agent" }],
+  ])("is the person's, and says it was made by %s", async (madeBy, agent) => {
+    const written: unknown[] = [];
+    const ctx = {
+      ...contextOf(),
+      audit: {
+        write: (line: unknown) => {
+          written.push(line);
+          return Promise.resolve();
+        },
+      },
+    } as unknown as PluginContext;
+    const task = altTextTask({ resultGoesTo: "draft" });
+    const run = {
+      task,
+      request: {
+        ...requestFor(task),
+        agent,
+        target: { collection: "posts", id: "p1", field: "title" },
+        draft: { entry: { id: "p1", title: "A private title" } },
+      },
+    } as unknown as PipelineRun;
+    await siteOf(ctx).draftSaved(run, { provider: "stub", model: "small" });
+    expect(written).toEqual([
+      {
+        kind: "nextlyhq-plugin-ai.draft-saved",
+        actorUserId: "person-1",
+        metadata: {
+          madeBy,
+          task: "@test/media/alt-text",
+          collection: "posts",
+          entryId: "p1",
+          field: "title",
+        },
+      },
+    ]);
   });
 });
 

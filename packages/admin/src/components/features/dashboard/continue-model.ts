@@ -20,6 +20,12 @@ import type { PinTarget } from "@admin/hooks/queries/useDashboardPins";
 import { describeActivityActor } from "@admin/lib/dashboard";
 import type { DocumentAddressOf } from "@admin/lib/navigation/useDocumentAddress";
 
+/**
+ * What a Continue row names: an entry or a Single. A whole collection's pin
+ * is the Content panel's, never a row here.
+ */
+type DocumentTarget = Exclude<PinTarget, { targetType: "collection-list" }>;
+
 /** The rows the card's `load` read, the one shape this card is drawn from. */
 type ListResult = CoreListWidgetData;
 
@@ -58,7 +64,7 @@ export interface ContinueRow {
   /** On a pinned row, how many pins the reader may read in all. */
   pinCount?: number;
   /** What a pin of it names. */
-  target: PinTarget;
+  target: DocumentTarget;
 }
 
 /**
@@ -122,7 +128,7 @@ function statusLabel(row: Record<string, unknown>): string | undefined {
  * saved; a language other than the default opens the form.
  */
 function editHref(
-  target: PinTarget,
+  target: DocumentTarget,
   locale: string | undefined,
   addressOf: DocumentAddressOf
 ): string {
@@ -140,7 +146,7 @@ function editHref(
 }
 
 /** The document a row names, or `undefined` when it names an entry without its id. */
-function targetOf(row: Record<string, unknown>): PinTarget | undefined {
+function targetOf(row: Record<string, unknown>): DocumentTarget | undefined {
   const slug = text(row.collection);
   if (slug === undefined) return undefined;
   if (row.subjectKind === "single") {

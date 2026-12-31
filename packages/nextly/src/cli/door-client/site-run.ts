@@ -52,6 +52,7 @@ import {
 } from "../errors/areas/sites";
 import { CliError } from "../errors/cli-error";
 import { CLI_ERROR_CODES, type CliErrorCode } from "../errors/registry";
+import { sharedNameIn } from "../errors/shared-name";
 import {
   openSignInStore,
   type SignInStore,
@@ -331,6 +332,14 @@ function errorCodeOf(answer: SiteAnswer): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/** The data of the error a site's answer carries, as it came. */
+function errorDataOf(answer: SiteAnswer): unknown {
+  const error = answer.body.error;
+  return typeof error === "object" && error !== null
+    ? (error as { data?: unknown }).data
+    : undefined;
+}
+
 /**
  * The refusal of an answer from the site's door that is not a run's: a
  * sign-in the site no longer takes, an error naming one of the command
@@ -359,6 +368,7 @@ export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   return siteCallFailed(saved.url, answer.status, {
     code: code === null ? null : terminalText(code).slice(0, 64),
     message,
+    data: sharedNameIn(errorDataOf(answer), terminalText),
   });
 }
 
@@ -412,24 +422,53 @@ async function callerOrRefused(
  *
  * @experimental
  */
-export async function reachSite(
+export function reachSite(
   name: string,
   deps: SiteDoorDeps,
   operation?: { readonly id: string; readonly command: readonly string[] }
 ): Promise<ReachedSite> {
+  return reachSiteChecked(name, deps, (discovery, saved) => {
+    if (
+      operation !== undefined &&
+      !discovery.operations.some(offered => offered.id === operation.id)
+    ) {
+      throw siteOperationNotOffered(
+        operation.command,
+        saved.url,
+        getCoreVersion()
+      );
+    }
+  });
+}
+
+/**
+ * What a run checks of a saved site's discovery document before anything else is asked of the
+ * site: no credential is read, renewed or asked for, and nothing is sent for the run, until it
+ * passes. It throws the refusal that ends the run there.
+ *
+ * @experimental
+ */
+export type DiscoveryCheck = (
+  discovery: DiscoveryDocument,
+  saved: SavedSite
+) => void;
+
+/**
+ * The saved site `name`, reached and ready to take a run once `check` passes on its discovery
+ * document (`reachSite`'s steps, with `check` as step 3), or the refusal that says why not, before
+ * anything is sent for the run. For a run that checks more than one operation, such as a plan.
+ *
+ * @experimental
+ */
+export async function reachSiteChecked(
+  name: string,
+  deps: SiteDoorDeps,
+  check: DiscoveryCheck
+): Promise<ReachedSite> {
   const saved = await savedSiteNamed(name, deps.projectFolder);
   // A door shut (AI access Off) ends the run here: nothing else is tried.
   const discovery = await readDiscovery(saved.url, deps.fetch);
-  if (
-    operation !== undefined &&
-    !discovery.operations.some(offered => offered.id === operation.id)
-  ) {
-    throw siteOperationNotOffered(
-      operation.command,
-      saved.url,
-      getCoreVersion()
-    );
-  }
+  check(discovery, saved);
   const credential = await credentialFor(saved, deps);
   let token = credential.token;
   let answered = await callerOrRefused(saved, token, deps);
@@ -510,6 +549,49 @@ const SiteJobSchema = z.object({
 });
 
 /**
+ * A plan as a site's door answers with one, bounded as every other answer from a site is: the
+ * parts this command line shows, and nothing more. Read for one operation's run and for each
+ * operation of a plan.
+ *
+ * @experimental
+ */
+export const SitePlanSchema = z.object({
+  id: z.string().max(100),
+  fingerprint: z.string().max(200),
+  level: z.enum(RISK_LEVELS),
+  steps: z.array(z.string().max(2000)).max(500),
+  triggers: z
+    .array(
+      z.object({
+        kind: z.enum(["webhook", "email", "search"]),
+        count: z.number().int().min(0).optional(),
+        detail: z.string().max(500).optional(),
+      })
+    )
+    .max(500),
+});
+
+/**
+ * The approval request a held run waits in, as a site's door answers it: for one operation's run
+ * and for a plan held as one request.
+ *
+ * @experimental
+ */
+export const SiteApprovalRefSchema = z.object({
+  id: z.string().max(100),
+  link: z.string().max(2048),
+  expiresAt: z.string().max(64),
+  state: z.literal("waiting"),
+  // What it asks in one line; a site before it sent one sends none. A long one is cut to show,
+  // never a reason to lose the request it names.
+  summary: z
+    .string()
+    .max(20_000)
+    .transform(text => text.slice(0, 500))
+    .optional(),
+});
+
+/**
  * A run's answer from the door, for a run that went ahead, was planned, is held, or started a
  * long operation's background run, whose job it hands back.
  */
@@ -518,38 +600,8 @@ const RunAnswerSchema = z
     status: z.enum(["done", "planned", "held", "started"]),
     exitCode: z.number().int().min(0).max(255),
     result: z.unknown().optional(),
-    plan: z
-      .object({
-        id: z.string().max(100),
-        fingerprint: z.string().max(200),
-        level: z.enum(RISK_LEVELS),
-        steps: z.array(z.string().max(2000)).max(500),
-        triggers: z
-          .array(
-            z.object({
-              kind: z.enum(["webhook", "email", "search"]),
-              count: z.number().int().min(0).optional(),
-              detail: z.string().max(500).optional(),
-            })
-          )
-          .max(500),
-      })
-      .optional(),
-    approval: z
-      .object({
-        id: z.string().max(100),
-        link: z.string().max(2048),
-        expiresAt: z.string().max(64),
-        state: z.literal("waiting"),
-        // What it asks in one line; a site before it sent one sends none. A long one is cut to
-        // show, never a reason to lose the request it names.
-        summary: z
-          .string()
-          .max(20_000)
-          .transform(text => text.slice(0, 500))
-          .optional(),
-      })
-      .optional(),
+    plan: SitePlanSchema.optional(),
+    approval: SiteApprovalRefSchema.optional(),
     job: SiteJobSchema.optional(),
     // A list's page: the cursor goes back to the site as `--after`, so it is bounded like any
     // other text a site sends.
@@ -592,6 +644,9 @@ export function siteRefusalExitCode(error: unknown): 1 | 2 {
     "SITE_OPERATION_NOT_OFFERED",
     "PROTOCOL_VERSION_UNSUPPORTED",
     "AI_ACCESS_LEVEL_EXCEEDED",
+    // Refused before anything was changed: the message says how long to wait.
+    "AGENT_CHANGE_LIMIT_REACHED",
+    "AGENT_CHANGES_NOT_COUNTED",
     "ACTING_PERSON_NOT_PERMITTED",
     "APPROVALS_NOT_AVAILABLE",
     // The approval policy's own refusals, each before anything changed, read from its one list.

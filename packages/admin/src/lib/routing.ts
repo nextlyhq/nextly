@@ -58,6 +58,8 @@ export interface PageProps {
 export interface RouteResult {
   Component: React.ComponentType<PageProps>;
   params: Record<string, string | string[]>;
+  /** The dynamic route (`ROUTES`) the address matched; absent for an exact one. */
+  pattern?: string;
   searchParams: Record<string, string | string[] | undefined>;
   routeType?: "public" | "private";
   requiredPermission?: string | string[];
@@ -74,9 +76,12 @@ export interface RouteResult {
   entityAccess?: EntityAccess;
   /** Route is part of the schema builder, which is disabled in production. */
   requiresBuilder?: boolean;
+  /** The route opens for the site's owners (super admins) alone. */
+  superAdminOnly?: boolean;
   /**
    * `solo` for a private screen drawn outside the admin's frame, as the
-   * route table declares it (`RouteConfig`); absent for every other.
+   * route table (`RouteConfig`) or a plugin's page declares it; absent for
+   * every other.
    */
   frame?: "solo";
   /** Set when the route resolves to a plugin-contributed page (D21). */
@@ -107,18 +112,46 @@ export {
   type SearchParams,
 } from "./search-params";
 
+/** What a route's table entry says of it, as a resolved route carries it. */
+type ConfiguredRoute = Pick<
+  RouteResult,
+  | "routeType"
+  | "requiredPermission"
+  | "requiresBuilder"
+  | "superAdminOnly"
+  | "frame"
+  | "section"
+  | "screenName"
+>;
+
+/**
+ * A route's table entry (`routeConfig`), read one way for an exact address
+ * and a dynamic pattern alike, so the two cannot carry different fields: the
+ * owners-only mark among them.
+ */
+function configuredRoute(pattern: string): ConfiguredRoute {
+  const config = routeConfig[pattern];
+  if (config === undefined) return {};
+  const isPrivate = config.type === "private";
+  return {
+    routeType: config.type,
+    requiredPermission: config.requiredPermission,
+    requiresBuilder: config.requiresBuilder,
+    superAdminOnly: config.superAdminOnly,
+    frame: isPrivate ? config.frame : undefined,
+    section: isPrivate ? config.section : undefined,
+    screenName: config.screenName,
+  };
+}
+
 // Match dynamic routes
-function matchDynamicRoute(pathname: string): {
-  component: React.ComponentType<PageProps>;
-  params: Params;
-  routeType?: "public" | "private";
-  requiredPermission?: string | string[];
-  requiresBuilder?: boolean;
-  frame?: "solo";
-  section?: CarriedRouteSection;
-  screenName?: ScreenName;
-  pattern: string;
-} | null {
+function matchDynamicRoute(pathname: string):
+  | (ConfiguredRoute & {
+      component: React.ComponentType<PageProps>;
+      params: Params;
+      pattern: string;
+    })
+  | null {
   for (const [pattern, Component] of Object.entries(registry)) {
     const { regex, keys } = routePatternRegex(pattern);
     const match = pathname.match(regex);
@@ -135,17 +168,10 @@ function matchDynamicRoute(pathname: string): {
         }
       });
 
-      const config = routeConfig[pattern];
-
       return {
+        ...configuredRoute(pattern),
         component: Component,
         params,
-        routeType: config?.type,
-        requiredPermission: config?.requiredPermission,
-        requiresBuilder: config?.requiresBuilder,
-        frame: config?.type === "private" ? config.frame : undefined,
-        section: config?.type === "private" ? config.section : undefined,
-        screenName: config?.screenName,
         pattern,
       };
     }
@@ -296,6 +322,7 @@ function pluginPageRoute(
     // Registered with the section its place lights; a page placed nowhere
     // lights none.
     section: pluginPage.section ?? NO_RAIL_SECTION,
+    ...(pluginPage.frame === undefined ? {} : { frame: pluginPage.frame }),
     // A plugin declares no name for its other pages; the host names one from
     // what it already holds, the plugin's menu label for it or its address.
     screenName: settings ? settings.label : pluginPageScreen,
@@ -370,17 +397,11 @@ function screenForGroup(
 export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
   // Exact match
   if (registry[pathname]) {
-    const config = routeConfig[pathname];
     return {
+      ...configuredRoute(pathname),
       Component: registry[pathname],
       params: {},
       searchParams: parseSearchParams(rawSearch),
-      routeType: config?.type,
-      requiredPermission: config?.requiredPermission,
-      requiresBuilder: config?.requiresBuilder,
-      frame: config?.type === "private" ? config.frame : undefined,
-      section: config?.type === "private" ? config.section : undefined,
-      screenName: config?.screenName,
     };
   }
 
@@ -421,6 +442,7 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
     return {
       Component: dynamic.component,
       params: dynamic.params,
+      pattern: dynamic.pattern,
       searchParams: parseSearchParams(rawSearch),
       routeType: dynamic.routeType,
       requiredPermission:
@@ -428,9 +450,27 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
       accessSubject: slugAccess?.accessSubject,
       entityAccess: slugAccess?.entityAccess,
       requiresBuilder: dynamic.requiresBuilder,
+      superAdminOnly: dynamic.superAdminOnly,
       frame: dynamic.frame,
       section: dynamic.section,
       screenName: dynamic.screenName,
+    };
+  }
+
+  // A document view's address before plugin views are known, as on a direct load or a reload of
+  // the page builder: the view may yet be one a plugin declares, so it is held rather than called
+  // missing, as a plugin page's address is, with the same error and retry should admin-meta fail.
+  // Never the editor meanwhile: drawn with no view, it would show the plain form and take the
+  // document's lock. Once views are known, an address no plugin declared is not found.
+  // The address names its document either way, so the menu can hold the document's row.
+  if (dynamic && !arePluginPagesKnown()) {
+    return {
+      Component: () => React.createElement(PluginPageHold),
+      params: dynamic.params,
+      pattern: dynamic.pattern,
+      searchParams: parseSearchParams(rawSearch),
+      routeType: "private",
+      section: dynamic.section,
     };
   }
 

@@ -1,5 +1,7 @@
 [
   "add",
+  "agent",
+  "agents",
   "ai",
   "api-key",
   "api-keys",
@@ -9,6 +11,7 @@
   "codemods",
   "commands",
   "completion",
+  "content",
   "db:sync",
   "events",
   "generate:manifest",
@@ -23,6 +26,7 @@
   "jobs",
   "login",
   "logout",
+  "mcp",
   "media",
   "migrate",
   "migrate:baseline",
@@ -34,6 +38,7 @@
   "migrate:resolve",
   "migrate:status",
   "permissions:cleanup",
+  "plan",
   "plugins",
   "prune",
   "repair-columns",
@@ -51,6 +56,8 @@
   "users:create-admin",
   "webhooks:prune",
   "whoami",
+  "workflow",
   "workflow:move-stranded",
-  "workflow:stranded"
+  "workflow:stranded",
+  "workflows"
 ]

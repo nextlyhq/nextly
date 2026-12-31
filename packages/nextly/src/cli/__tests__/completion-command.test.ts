@@ -30,16 +30,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import {
-  CI_MARKERS,
-  DEPLOY_BUILD_MARKERS,
-  detectAgent,
-} from "@nextlyhq/telemetry";
+import { CI_MARKERS, DEPLOY_BUILD_MARKERS } from "@nextlyhq/telemetry";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { COMPLETION_SHELLS } from "../../operations/core/discover/completion-scripts";
 import type { CompletionShell } from "../../operations/core/discover/completion-scripts";
 
+import { asPerson } from "./helpers/person-environment";
 import { ENTRY_ENV, NEXTLY_RUN_TIMEOUT, runNextly } from "./helpers/run-nextly";
 
 const ENTRY = realpathSync(
@@ -60,6 +57,17 @@ const FIRST_LINE: Readonly<Record<CompletionShell, string>> = {
   zsh: "#compdef nextly",
   fish: "# nextly completion for fish",
   powershell: "# nextly completion for PowerShell",
+};
+
+/**
+ * A path as each shell's script must write it, in single quotes: bash and zsh leave the quotes for
+ * a quote in it, fish escapes a quote and every backslash, PowerShell doubles a quote.
+ */
+const WRITTEN: Readonly<Record<CompletionShell, (path: string) => string>> = {
+  bash: path => `'${path.replaceAll("'", "'\\''")}'`,
+  zsh: path => `'${path.replaceAll("'", "'\\''")}'`,
+  fish: path => `'${path.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`,
+  powershell: path => `'${path.replaceAll("'", "''")}'`,
 };
 
 /** The start of each line debug mode prints for a usage event. */
@@ -131,9 +139,9 @@ function usageEnv(imports: string[]): Record<string, string | undefined> {
   ]) {
     for (const name of names) env[name] = undefined;
   }
-  for (const [name, value] of Object.entries(process.env)) {
-    if (detectAgent({ [name]: value }).run_by === "agent")
-      env[name] = undefined;
+  const person = asPerson(process.env);
+  for (const name of Object.keys(process.env)) {
+    if (!(name in person)) env[name] = undefined;
   }
   return env;
 }
@@ -148,7 +156,7 @@ describe("nextly completion <shell>", () => {
       expect(script).toMatch(/^# Install: nextly completion /m);
       expect(script).toContain(`nextly completion ${shell}`);
       // It runs the nextly that printed it, by that entry's real path.
-      expect(script).toContain(ENTRY.replace(/'/g, "'\\''"));
+      expect(script).toContain(WRITTEN[shell](ENTRY));
     }
   );
 
@@ -244,13 +252,23 @@ const SHELL_ENV: NodeJS.ProcessEnv = {
   NEXTLY_TELEMETRY_DISABLED: "1",
 };
 
+/**
+ * The extension a shell needs on a file before it reads the file as a script. PowerShell runs only
+ * a `.ps1` file as one: dot-sourcing a file without it starts the file as a program (a document,
+ * where it is not executable), so the script never runs in the session and no completer is
+ * registered. The installed script is read from `$PROFILE`, a `.ps1` file, so the file here is too.
+ */
+const SCRIPT_EXTENSION: Readonly<Partial<Record<CompletionShell, string>>> = {
+  powershell: ".ps1",
+};
+
 /** `shell` running `code` after loading the script from a file, with the answers it prints. */
 function throughShell(
   program: string,
   args: (file: string) => string[],
   shell: CompletionShell
 ): { status: number | null; stdout: string; stderr: string } {
-  const file = join(scratch, `script-${shell}`);
+  const file = join(scratch, `script-${shell}${SCRIPT_EXTENSION[shell] ?? ""}`);
   writeFileSync(file, scriptFor(shell));
   const run = spawnSync(program, args(file), {
     cwd: throwing,
@@ -489,7 +507,9 @@ describe.skipIf(!installed("pwsh"))("through PowerShell's completion", () => {
         "powershell"
       );
       expect(run.status, run.stderr).toBe(0);
-      expect(run.stdout.trim()).toBe("sites");
+      // PowerShell exits 0 when the script it was asked to load did not run, so what it said
+      // about that goes with this assertion too.
+      expect(run.stdout.trim(), run.stderr).toBe("sites");
     },
     NEXTLY_RUN_TIMEOUT
   );

@@ -31,7 +31,11 @@
  */
 import type { DocumentKind } from "@nextlyhq/blocks-engine";
 import { MESSAGE_WORDS, PROPERTY_WORDS } from "@nextlyhq/builder";
-import type { BuilderShellProps } from "@nextlyhq/builder/shell";
+import {
+  editAllowed,
+  useAllowedEdits,
+  type BuilderShellProps,
+} from "@nextlyhq/builder/shell";
 import {
   useDocumentField,
   useEntryFieldsLayout,
@@ -709,6 +713,7 @@ function usePageCode(
   place: SettingsPlace | null,
   site: SiteSettingsQuery
 ): { showsCode: boolean; holdsHiddenCode: boolean; codeBody: ReactNode } {
+  const allowedEdits = useAllowedEdits();
   const pageCode =
     page && place !== null && holdsPageCode(fieldName) ? place.pageCode : null;
   const shown =
@@ -717,7 +722,10 @@ function usePageCode(
       : pageCodeShown({
           held: pageCode.value,
           css: place?.pageCss.value,
-          mayManageSite: site.data.mayManageSite,
+          // And the role's "Edit code" switch, which the server asks of a
+          // write to a page's code beside the site settings permission.
+          mayManageSite:
+            site.data.mayManageSite && editAllowed(allowedEdits, "code"),
         });
   return {
     showsCode: shown === "tab",

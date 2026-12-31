@@ -5,12 +5,14 @@
  */
 import type { CliErrorCode } from "../../errors";
 
+import { AGENTS_CASES } from "./agents";
 import { AI_CASES } from "./ai";
 import { COMMAND_CASES } from "./commands";
 import { CONFIG_CASES } from "./config";
 import { DATABASE_CASES } from "./database";
 import { GENERAL_CASES } from "./general";
 import { LOCAL_OWNER_CASES } from "./local-owner";
+import { MCP_CASES } from "./mcp";
 import { MIGRATE_CREATE_CASES } from "./migrate-create";
 import { MIGRATION_CASES } from "./migrations";
 import { OPERATION_CASES } from "./operations";
@@ -39,6 +41,8 @@ export const ERROR_CASES = {
   ...SIGN_IN_CASES,
   ...SITE_CASES,
   ...AI_CASES,
+  ...MCP_CASES,
+  ...AGENTS_CASES,
   ...GENERAL_CASES,
 } satisfies Record<CliErrorCode, ErrorCase>;
 

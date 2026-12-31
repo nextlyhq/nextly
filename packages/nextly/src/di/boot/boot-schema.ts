@@ -15,6 +15,11 @@ import {
   createAdapterFromEnv,
   validateDatabaseEnv,
 } from "../../database/factory";
+import {
+  mysqlTransactionIsolationFrom,
+  showTransactionIsolationWarnings,
+  type MysqlTransactionIsolation,
+} from "../../database/mysql-transaction-isolation";
 import type { SchemaRegistry } from "../../database/schema-registry";
 import {
   resolveFieldGroupRegistryName,
@@ -267,8 +272,17 @@ export async function resolveAdapter(
     createsSchema: boolean;
     /** The pool settings the start asks for, over the environment's. */
     pool?: PoolConfig;
+    /**
+     * `db.mysql.transactionIsolation`, as the config gives it: checked here,
+     * before anything connects, and handed to the adapter built from the
+     * environment, which applies it on MySQL.
+     */
+    mysqlTransactionIsolation?: unknown;
   }
 ): Promise<DrizzleAdapter> {
+  const isolation = mysqlTransactionIsolationFrom(
+    options.mysqlTransactionIsolation
+  );
   if (providedAdapter) {
     logger.info?.("Using provided database adapter");
     // An adapter handed in was not made by `createAdapter`, which loads its
@@ -277,6 +291,7 @@ export async function resolveAdapter(
     // Its server names the collation a MySQL slug compares exactly by, as
     // an adapter `createAdapter` makes does (`useServerCollation`).
     useServerCollation(providedAdapter);
+    warnOfTransactionIsolation(providedAdapter, logger, isolation, true);
     return providedAdapter;
   }
 
@@ -306,6 +321,7 @@ export async function resolveAdapter(
           }
         : {}),
       ...(options.pool === undefined ? {} : { pool: options.pool }),
+      ...(isolation === undefined ? {} : { transactionIsolation: isolation }),
     });
   } catch (error) {
     if (schemaReadOnly && carriesSqlState(error, INVALID_SCHEMA_NAME)) {
@@ -314,6 +330,17 @@ export async function resolveAdapter(
     }
     throw error;
   }
+  announceBuiltAdapter(adapter, logger);
+  warnOfTransactionIsolation(adapter, logger, isolation, false);
+  return adapter;
+}
+
+/**
+ * Logs the capabilities of the adapter a start built from the environment.
+ * Its own function, so the start's choice of adapter reads apart from what
+ * it prints about the result.
+ */
+function announceBuiltAdapter(adapter: DrizzleAdapter, logger: Logger): void {
   const capabilities = adapter.getCapabilities();
   logger.info?.(`Database adapter initialized: ${capabilities.dialect}`);
   logger.info?.(`  - JSONB support: ${capabilities.supportsJsonb ? "✓" : "✗"}`);
@@ -323,7 +350,28 @@ export async function resolveAdapter(
   logger.info?.(
     `  - Full-text search: ${capabilities.supportsFts ? "✓" : "✗"}`
   );
-  return adapter;
+}
+
+/**
+ * Prints, as warnings, what the adapter reports it could not keep about the
+ * level its transactions open at, as the adapter wrote it, and where
+ * `db.mysql.transactionIsolation` was given but could not apply
+ * (`showTransactionIsolationWarnings`). Printed here for each adapter a
+ * start uses, provided or built: the adapter reports its warning and logs
+ * none of it itself, and one built from the environment, which has no logger,
+ * still has it shown. A CLI command prints the same for its own adapter
+ * (`createForTarget`), and a start handed that adapter prints none of it
+ * again.
+ */
+function warnOfTransactionIsolation(
+  adapter: DrizzleAdapter,
+  logger: Logger,
+  configured: MysqlTransactionIsolation | undefined,
+  provided: boolean
+): void {
+  showTransactionIsolationWarnings(adapter, configured, provided, warning => {
+    logger.warn?.(warning);
+  });
 }
 
 /** What a start may do to the database's structure. */
@@ -456,20 +504,34 @@ export async function createSchemaRegistry(
 }
 
 /**
+ * Whether `adapter`'s database holds no Nextly table (`databaseIsEmpty`), asked once by a start:
+ * undefined where the probe could not be made, which first-run setup then makes again and
+ * reports.
+ */
+export async function databaseEmptyAtStart(
+  adapter: DrizzleAdapter
+): Promise<boolean | undefined> {
+  const { databaseIsEmpty } = await import(
+    "../../domains/schema/migrate/new-database-naming"
+  );
+  return databaseIsEmpty(adapter).catch(() => undefined);
+}
+
+/**
  * The names an empty database starts its field groups on (`new-database-naming`), or undefined
- * for one already set up. A probe that fails refuses nothing: first-run setup makes the same probe
- * and reports it, and takes the history's names where it answers there.
+ * for one already set up, given what the start's probe found (`databaseEmptyAtStart`). A probe
+ * that failed refuses nothing: first-run setup makes the same probe and reports it, and takes the
+ * history's names where it answers there.
  */
 export async function newSiteNamingAtStart(
-  adapter: DrizzleAdapter,
+  empty: boolean | undefined,
   projectRoot: string,
   config: { db?: { migrationsDir?: string } }
 ): Promise<"legacy" | "current" | undefined> {
-  const { databaseIsEmpty, emptyDatabaseFieldGroupNaming } = await import(
+  if (empty === false) return undefined;
+  const { emptyDatabaseFieldGroupNaming } = await import(
     "../../domains/schema/migrate/new-database-naming"
   );
-  const empty = await databaseIsEmpty(adapter).catch(() => undefined);
-  if (empty === false) return undefined;
   const naming = emptyDatabaseFieldGroupNaming(
     resolve(projectRoot, config.db?.migrationsDir ?? DEFAULT_MIGRATIONS_DIR)
   );
@@ -513,6 +575,11 @@ export async function initializeSchemaRegistry(
      * start sets one up (`ensureFirstRunSetup`). Absent, the current names.
      */
     newSiteFieldGroupNaming?: "legacy" | "current";
+    /**
+     * Whether this start adds what an existing database lacks of Nextly's own
+     * tables (`ensureFirstRunSetup`). Absent, it adds nothing.
+     */
+    updateCoreTables?: boolean;
   }
 ): Promise<SchemaRegistry | undefined> {
   if (registry === undefined) return undefined;
@@ -548,6 +615,11 @@ export async function initializeSchemaRegistry(
         logger: consoleLogger,
         // Several processes may start on the same new database at once.
         holdSchemaLock: firstStartSchemaLock(adapter, consoleLogger),
+        // The configuration's Singles, plugins' folded in, whose tables the
+        // start's check compares for a column an earlier release named with a
+        // leading underscore.
+        declaredSingles: declared.singles,
+        updateCoreTables: options.updateCoreTables === true,
         ...(options.newSiteFieldGroupNaming === undefined
           ? {}
           : { newSiteFieldGroupNaming: options.newSiteFieldGroupNaming }),

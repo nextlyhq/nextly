@@ -54,6 +54,7 @@ import {
   apiKeyScopeFrom,
   type GrantedPermission,
 } from "../authenticated-scope";
+import { requestAuthenticatedAs } from "../caller-scope";
 import { readAccessTokenCookie } from "../cookies/access-token-cookie";
 import { getSession } from "../session";
 import { startServicesForAuthentication } from "../session/session-standing";
@@ -381,7 +382,7 @@ export async function requireApiKeyAuth(req: Request): Promise<
 
   // The key's own id travels with the result so a write can be attributed to
   // the specific key, not just to the user that owns it.
-  return {
+  const caller = {
     userId: keyAuth.userId,
     permissions: grants.map(grant => grant.slug),
     grants,
@@ -396,6 +397,10 @@ export async function requireApiKeyAuth(req: Request): Promise<
     // that takes the key classifies it the same way.
     forAgent: keyAuth.forAgent,
   };
+  // What the request goes on to run is run by this key, whichever door it
+  // came in through.
+  requestAuthenticatedAs(req, apiKeyScopeFrom(caller));
+  return caller;
 }
 
 /**
@@ -458,6 +463,7 @@ export async function requireAuthentication(
   const sessionResult = await getSession(req, env.NEXTLY_SECRET || "");
   if (sessionResult.authenticated) {
     const { user } = sessionResult;
+    requestAuthenticatedAs(req, null);
     return {
       userId: user.id,
       userName: user.name ?? undefined,
@@ -739,8 +745,8 @@ function entryAnsweredAsMissing(
 
 /**
  * Permission-based authorization middleware (any of multiple permissions).
- * Checks the authenticated caller holds at least one of them, a key by its
- * stored slugs and a session by its permissions. No code rule is read, which
+ * Checks the authenticated caller holds at least one of them, a key and a
+ * session each by their own permissions. No code rule is read, which
  * is where it still differs from the one decision.
  */
 export async function requireAnyPermission(
@@ -895,6 +901,8 @@ const OPERATION_LANGUAGES: ReadonlyMap<string, OperationLanguage> = new Map([
   ["discardWorkingDraft", "as-named"],
   ["takeLiveSharedValues", "as-named"],
   ["takeLiveSingleSharedValues", "as-named"],
+  ["discardSharedChanges", "as-named"],
+  ["discardSingleSharedChanges", "as-named"],
   ["autosaveEntry", "as-named"],
   ["updateSingleDocument", "write"],
   ["autosaveSingle", "as-named"],

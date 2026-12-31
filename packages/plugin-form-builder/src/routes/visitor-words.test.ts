@@ -117,7 +117,15 @@ describe("reading one language's words", () => {
       fromCode: false,
       saved: "",
     });
-    expect(read.words).toHaveLength(21);
+    // Every built-in word, the spam check's two and the file size refusal among them.
+    expect(read.words).toHaveLength(24);
+    expect(read.words.map(word => word.key)).toEqual(
+      expect.arrayContaining([
+        "botCheckFailed",
+        "botCheckRetry",
+        "fileTooLarge",
+      ])
+    );
     // Read as the system, without storing an empty document.
     expect(nextly.findSingle).toHaveBeenCalledWith(
       expect.objectContaining({

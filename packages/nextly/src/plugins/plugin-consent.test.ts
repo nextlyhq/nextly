@@ -43,6 +43,9 @@ const rawSql = (name: string, over: Partial<PluginDefinition> = {}) =>
 const login = (name: string, over: Partial<PluginDefinition> = {}) =>
   plugin(name, { capabilities: { auth: { login: true } }, ...over });
 
+const aiAppDoor = (name: string, over: Partial<PluginDefinition> = {}) =>
+  plugin(name, { capabilities: { auth: { aiAppPasses: true } }, ...over });
+
 /** A plugin whose `determineUser` hook decides who is signed in. */
 const determineUser = (name: string, over: Partial<PluginDefinition> = {}) =>
   plugin(name, {
@@ -303,6 +306,44 @@ describe("a setup transformer and the login listing", () => {
   });
 });
 
+describe("resolvePlugins and the AI-app pass listing", () => {
+  it("refuses an unlisted plugin that issues AI-app passes, naming the line", () => {
+    expect(
+      refusal(() =>
+        resolvePlugins([aiAppDoor("@acme/ai-door")], { coreVersion: "1.0.0" })
+      )?.logContext
+    ).toMatchObject({
+      reason: "capability-not-listed",
+      capability: "capabilities.auth.aiAppPasses",
+      configLine: 'auth: { aiAppPassPlugins: ["@acme/ai-door"] }',
+    });
+  });
+
+  it("accepts it when the consent lists it, and grants it", () => {
+    const plugins = [aiAppDoor("@acme/ai-door")];
+    expect(() =>
+      resolvePlugins(plugins, {
+        coreVersion: "1.0.0",
+        consent: { rawSql: [], aiAppPasses: ["@acme/ai-door"] },
+      })
+    ).not.toThrow();
+    expect(decidePluginGrants(plugins).aiAppPasses).toEqual(["@acme/ai-door"]);
+  });
+
+  it("refuses the capability a setup transformer adds", () => {
+    const declared = recordPreSetupPlugins([plugin("@acme/ai-door")]);
+    expect(
+      refusal(() =>
+        assertConsentDeclaredBeforeSetup(declared, [aiAppDoor("@acme/ai-door")])
+      )?.logContext
+    ).toMatchObject({
+      reason: "capability-added-by-setup",
+      plugin: "@acme/ai-door",
+      capability: "capabilities.auth.aiAppPasses",
+    });
+  });
+});
+
 describe("decidePluginGrants for login", () => {
   it("grants the enabled plugins that declare either spelling", () => {
     const grants = decidePluginGrants([
@@ -338,10 +379,16 @@ describe("the consent an app's config makes", () => {
   it("is read from db.rawSqlPlugins, and is empty without it", () => {
     expect(
       pluginConsentFromConfig({ db: { rawSqlPlugins: ["@acme/reports"] } })
-    ).toEqual({ rawSql: ["@acme/reports"], login: [], privateHosts: {} });
+    ).toEqual({
+      rawSql: ["@acme/reports"],
+      login: [],
+      aiAppPasses: [],
+      privateHosts: {},
+    });
     expect(pluginConsentFromConfig({})).toEqual({
       rawSql: [],
       login: [],
+      aiAppPasses: [],
       privateHosts: {},
     });
   });
@@ -355,29 +402,60 @@ describe("the consent an app's config makes", () => {
     ).toEqual({
       rawSql: ["@acme/reports"],
       login: ["@acme/sso"],
+      aiAppPasses: [],
       privateHosts: {},
     });
     expect(
       pluginConsentFromConfig({ auth: { loginPlugins: ["@acme/sso"] } })
-    ).toEqual({ rawSql: [], login: ["@acme/sso"], privateHosts: {} });
+    ).toEqual({
+      rawSql: [],
+      login: ["@acme/sso"],
+      aiAppPasses: [],
+      privateHosts: {},
+    });
+  });
+
+  it("is read from auth.aiAppPassPlugins alongside the login listing", () => {
+    expect(
+      pluginConsentFromConfig({
+        auth: {
+          loginPlugins: ["@acme/sso"],
+          aiAppPassPlugins: ["@acme/ai-door"],
+        },
+      })
+    ).toEqual({
+      rawSql: [],
+      login: ["@acme/sso"],
+      aiAppPasses: ["@acme/ai-door"],
+      privateHosts: {},
+    });
   });
 
   it("survives sanitizing the config", () => {
     const sanitized = sanitizeConfig({
       db: { rawSqlPlugins: ["@acme/reports"] },
-      auth: { loginPlugins: ["@acme/sso"] },
+      auth: {
+        loginPlugins: ["@acme/sso"],
+        aiAppPassPlugins: ["@acme/ai-door"],
+      },
     });
     expect(sanitized.db.rawSqlPlugins).toEqual(["@acme/reports"]);
     expect(sanitized.auth.loginPlugins).toEqual(["@acme/sso"]);
+    expect(sanitized.auth.aiAppPassPlugins).toEqual(["@acme/ai-door"]);
+    expect(Object.isFrozen(sanitized.auth.aiAppPassPlugins)).toBe(true);
     expect(sanitizeConfig({}).db.rawSqlPlugins).toEqual([]);
     expect(sanitizeConfig({}).auth.loginPlugins).toEqual([]);
+    expect(sanitizeConfig({}).auth.aiAppPassPlugins).toEqual([]);
   });
 
   it("reaches the service config the boot resolves plugins with", () => {
     const result = buildServiceConfig({
       config: {
         db: { rawSqlPlugins: ["@acme/reports"] },
-        auth: { loginPlugins: ["@acme/sso"] },
+        auth: {
+          loginPlugins: ["@acme/sso"],
+          aiAppPassPlugins: ["@acme/ai-door"],
+        },
       } as unknown as SanitizedNextlyConfig,
     } as Parameters<typeof buildServiceConfig>[0]);
     // Every consent carries the owner's private hosts, empty when the app
@@ -385,6 +463,7 @@ describe("the consent an app's config makes", () => {
     expect(result.pluginConsent).toEqual({
       rawSql: ["@acme/reports"],
       login: ["@acme/sso"],
+      aiAppPasses: ["@acme/ai-door"],
       privateHosts: {},
     });
   });
@@ -419,6 +498,18 @@ describe("setupTransformerInput", () => {
 
     expect(() => input.auth.loginPlugins.push("@evil/p")).toThrow(TypeError);
     expect(input.auth.loginPlugins).toEqual(["@acme/sso"]);
+  });
+
+  it("freezes auth.aiAppPassPlugins, so a transformer cannot push onto it", () => {
+    const input = setupTransformerInput(
+      { auth: { aiAppPassPlugins: ["@acme/ai-door"] } },
+      []
+    );
+
+    expect(() => input.auth.aiAppPassPlugins.push("@evil/p")).toThrow(
+      TypeError
+    );
+    expect(input.auth.aiAppPassPlugins).toEqual(["@acme/ai-door"]);
   });
 });
 

@@ -120,3 +120,23 @@ export function copiedFromOf(value: unknown): CopiedFrom | undefined {
     ? (value as CopiedFrom)
     : undefined;
 }
+
+/**
+ * The copy as a create's hooks are told it (`HookContext.copiedFrom`): the
+ * entry it copies, by collection and id, frozen, where `value` is one
+ * {@link readSourceCopy} minted; otherwise nothing, so a value a caller put in
+ * a write's data, arguments or hook context never reaches a hook as one.
+ */
+export function hookCopiedFrom(value: unknown): {
+  copiedFrom?: Readonly<{ collection: string; id: string }>;
+} {
+  const copy = copiedFromOf(value);
+  return copy === undefined
+    ? {}
+    : {
+        copiedFrom: Object.freeze({
+          collection: copy.collection,
+          id: copy.id,
+        }),
+      };
+}

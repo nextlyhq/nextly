@@ -79,6 +79,48 @@ describe("assertPluginsInstalled", () => {
     );
   });
 
+  describe("a development start that applies the plugins' schema itself", () => {
+    // Its own schema apply creates a plugin's tables and applies its modules,
+    // so there is nothing for a person to run, and telling them to run
+    // `nextly plugins install` on every start is noise they learn to skip.
+    function judgeApplying(
+      entries: Record<string, PluginLifecycleRecord>,
+      production: boolean
+    ) {
+      const warn = vi.fn();
+      const run = () =>
+        assertPluginsInstalled({
+          plugins,
+          states: states(entries),
+          production,
+          schemaAppliedAtStart: true,
+          warn,
+        });
+      return { run, warn };
+    }
+
+    it("says nothing of a plugin never installed", () => {
+      const { run, warn } = judgeApplying({ auth: installed }, false);
+      expect(run).not.toThrow();
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("still refuses in production, where no start applies a plugin's schema", () => {
+      const { run } = judgeApplying({ auth: installed }, true);
+      expect(thrown(run)).toMatchObject({ code: "PLUGIN_NOT_INSTALLED" });
+    });
+
+    it("still refuses a plugin whose uninstall began and did not finish", () => {
+      const { run } = judgeApplying(
+        { auth: installed, seo: { state: "uninstalling", keepData: false } },
+        false
+      );
+      expect(thrown(run)).toMatchObject({
+        code: "PLUGIN_UNINSTALL_UNFINISHED",
+      });
+    });
+  });
+
   describe("a disabled plugin", () => {
     // `enabled: false` withholds a plugin's hooks, so no install can run its
     // `onInstall`; requiring one would refuse every such production boot.
@@ -134,7 +176,25 @@ describe("assertPluginsInstalled", () => {
           { auth: installed, seo: record },
           production
         );
-        expect(thrown(run)).toMatchObject({ code });
+        // No command changes this state while it is off, so it is told to be
+        // switched on before the one that does.
+        expect(thrown(run)).toMatchObject({
+          code,
+          publicMessage: expect.stringMatching(
+            /Switch it on, then run "nextly plugins (un)?install seo/
+          ),
+        });
+        const on = judgeWith(
+          true,
+          { auth: installed, seo: record },
+          production
+        );
+        expect(thrown(on.run)).toMatchObject({
+          code,
+          publicMessage: expect.stringMatching(
+            /\. Run "nextly plugins (un)?install seo/
+          ),
+        });
       }
     });
   });

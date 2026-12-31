@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, defineSingle, text, upload } from "../../../config";
 import {
   createTestNextly,
@@ -29,6 +30,9 @@ import {
   planMediaUsageReindex,
   reindexMediaUsage,
 } from "../usage/reindex-usage";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 type Doc = Record<string, unknown>;
 
@@ -63,12 +67,12 @@ describe.each(getConfiguredTestDialects())(
       collections: {
         slugs: async () => ["rxposts"],
         rebuild: (slug: string) =>
-          t.getService("collectionService").rebuildMediaUsage(slug),
+          t.getService("collectionService").rebuildMediaUsage(slug, []),
       },
       singles: {
         slugs: async () => ["rxsite"],
         rebuild: (slug: string) =>
-          t.getService("singleEntryService").rebuildMediaUsage(slug),
+          t.getService("singleEntryService").rebuildMediaUsage(slug, []),
       },
     };
 
@@ -113,6 +117,7 @@ describe.each(getConfiguredTestDialects())(
       // The real rebuild reads what the plan named, and keeps the use.
       const result = await reindexMediaUsage({
         adapter: t.adapter,
+        heldLanguages: async () => [],
         ...sources,
         meta: t.getService("metaService"),
       });

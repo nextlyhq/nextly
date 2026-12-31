@@ -52,7 +52,10 @@ export { definePlugin } from "nextly";
  * and Google's controls over how it is shown; experimental with the
  * contract too. `PageArticle` is the answer's `social.article`: an
  * article's dates, authors and tags for its card; experimental with the
- * contract too. Type-only, so importing it pulls no runtime into the plugin.
+ * contract too. `PageRelatedRequest` is one entry of what the resolver's
+ * `related` asks core to read for a page, and `PageRelatedEntries` what it is
+ * handed back as `input.related`; experimental with the contract too.
+ * Type-only, so importing it pulls no runtime into the plugin.
  */
 export type {
   PageArticle,
@@ -65,6 +68,8 @@ export type {
   PageMetadataValues,
   PageListItem,
   PageQuestion,
+  PageRelatedEntries,
+  PageRelatedRequest,
   PageRobots,
   PageStructuredDataHints,
 } from "nextly/runtime";
@@ -380,6 +385,19 @@ export { isLocaleSelector } from "nextly";
 export { previewUrlFromTemplate, readableTitleText } from "nextly/config";
 
 /**
+ * The value a copy of a document is given where its source's would collide.
+ * @experimental `firstFreeCopyValue("Spring sale", isTaken)` answers the
+ *   first of "Spring sale (Copy)", "Spring sale (Copy 2)", … that `isTaken`
+ *   says is free, the same value the core's duplicate gives a required unique
+ *   text, so a plugin naming a copy apart from its siblings spells "a copy"
+ *   as the core does. `copyValue("Spring sale")` is the first of them, the
+ *   title a duplicate gives its copy. Intended to be stable;
+ *   `plugin-page-builder`'s template copies exercise both, and they graduate
+ *   per D55 once that ships in a release.
+ */
+export { copyValue, firstFreeCopyValue } from "nextly/config";
+
+/**
  * Whether a Single's own name is its author's.
  * @experimental `ownIdentityFieldNames` answers which of `title` and `slug`
  *   a Single's author declared as fields of their own, read from its
@@ -495,6 +513,49 @@ export type {
   PluginCapabilities,
   PluginAuditDeclaration,
   PluginHookPointDeclaration,
+} from "nextly";
+
+/**
+ * The parts of a plugin that come only where the app lists it.
+ * @experimental `PluginAllowedParts` (`whenAllowed`), one part
+ *   (`PluginAllowedPart`: its own capability, contributions and `init`) and
+ *   what it may contribute (`PluginAllowedPartContributions`).
+ */
+export type {
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
+} from "nextly";
+
+/**
+ * The passes AI apps hold, for a plugin that opens a door for them.
+ * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
+ *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
+ *   `auth.aiAppPassPlugins`: register its door's
+ *   audience, begin a pass on the signed-in person's consent, exchange its
+ *   one-use code by the app it is bound to, check an access token for that
+ *   audience, renew for that client, revoke by token, end a connection),
+ *   what its calls
+ *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppPassHold` for a
+ *   refusal that ends nothing, `AiAppConsent`, `AiAppPassTokens`), the pass a checked token belongs to
+ *   (`CheckedAiAppPass`) and what its person allowed (`AiAppCeiling`: a level
+ *   and, when they named any, the collections). Core keeps every token and
+ *   stores only hashes; the plugin holds none. Beside it, `ctx.auth.aiAccess`
+ *   answers how the site's AI access stands (`PluginAiAccess`, its level an
+ *   `AIAccessLevel`). Held experimental until the AI apps' door is complete
+ *   (see STABILITY.md).
+ */
+export type {
+  AIAccessLevel,
+  AiAppCeiling,
+  AiAppConsent,
+  AiAppPasses,
+  AiAppPassHold,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  AiAppPassTokens,
+  CheckedAiAppPass,
+  PluginAiAccess,
 } from "nextly";
 
 /**
@@ -1278,6 +1339,16 @@ export { pluginCacheTag } from "nextly";
 export { nextlyTags } from "nextly";
 
 /**
+ * @experimental The entries a page links to, by the page's field, collection
+ * and id, as a visitor reads them: what core hands a page-metadata provider
+ * as `input.related` for the page it asked about. For the provider's own
+ * preview of a page, read as someone who may see more, so the preview states
+ * nobody the page does not. A field or an entry no visitor may read is absent.
+ * Intended to be stable with the page-metadata contract.
+ */
+export { readRelatedEntries } from "nextly";
+
+/**
  * @experimental One entry's own cache tag, `nextly:{collection}:id:{id}`,
  * without its collection's: what a write to that entry expires. For a plugin
  * naming the tag of one record a cached read is built from, such as a form a
@@ -1451,10 +1522,57 @@ export type {
  *   the same of a write: the update gate, the lifecycle gate only where the
  *   status the write names moves the document into or out of published (as
  *   core's update decides it), and each named field's update rule, for an
- *   entry or a Single.
+ *   entry or a Single. A group or a list answers no where the body sends a
+ *   field inside it the person may not set, otherwise than they are shown it.
  */
 export { mayDeleteEntry, mayWriteEntry } from "nextly";
 export type { PluginDeleteCheck, PluginWriteCheck } from "nextly";
+
+/**
+ * @experimental Whether one field of a collection holds a field group, itself
+ *   or at any depth inside it, whose own fields declare a create or update
+ *   rule. The save applies those to each instance by itself, keeping a part
+ *   the person may not set as it is stored, and `mayWriteEntry` does not judge
+ *   them. For a caller that must have a value stored whole. Goes away once a
+ *   write check judges them.
+ */
+export { fieldPartsHaveEditRules } from "nextly";
+export type { FieldPartsCheck } from "nextly";
+
+/**
+ * @experimental What a route's caller is shown of the suggestions AI made for
+ *   one entry (`AISuggestionAsked`: the field, the value proposed, the
+ *   fields it was made from and the person it was made for): the field's value
+ *   now and whether an accept is live at once (`AISuggestionShown`), or null for one they aren't to be told of. They are shown one where
+ *   they may change its field, and are shown the whole of that field and of
+ *   every field it was made from, by today's rules; and where one of those has
+ *   changed since, or its run was given an input, only as the person it was
+ *   made for. Null is the one answer
+ *   for every reason, an entry that isn't there included, so a route passes it
+ *   on as "not found" and never counts it. `aiSuggestionToAccept` answers one of them for its person to
+ *   accept (`AISuggestionToAccept`): the same of it, and a `save` that puts
+ *   the value proposed in the field as their own draft, or as their own live
+ *   save where the entry keeps none (`goesLive`), with what the plugin
+ *   writes of its own in the same transaction. Tell the person before a save that goes live. An API key is
+ *   refused; whether anybody else acts for the person is the route's to ask
+ *   first.
+ */
+export { aiSuggestionsShownTo, aiSuggestionToAccept } from "nextly";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "nextly";
+
+/**
+ * @experimental Which waiting AI suggestions have nothing left to wait beside
+ *   (`AISuggestionPlace`: a collection, an entry id and a field): the field is
+ *   no longer the collection's, or the entry was deleted for good. An entry in
+ *   the trash is still there. For the clean-up of a plugin that keeps
+ *   suggestions; it asks nobody's permission.
+ */
+export { aiSuggestionsLeftBehind } from "nextly";
+export type { AISuggestionPlace } from "nextly";
 
 /**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
@@ -1705,7 +1823,7 @@ export type {
  */
 export { recordAdvisoryNotice, type AdvisoryNotice } from "nextly";
 /**
- * @experimental `defineNoticeKind(kind)` — declare one of the plugin's own
+ * `defineNoticeKind(kind)` — declare one of the plugin's own
  * Inbox kinds, and list it in `contributes.notices`. A kind says what it is
  * for (`intent`, a `NoticeIntent`: `activity`, listed in a person's For you,
  * or `operational`, an alert listed in Alerts until it is fixed), the
@@ -1716,15 +1834,92 @@ export { recordAdvisoryNotice, type AdvisoryNotice } from "nextly";
  * starts with the plugin's admin slug and a dot. There is no `promotional`
  * intent and a plugin's kind is never critical; startup refuses either, a key
  * outside the plugin's namespace or in core's, a key declared twice, an
- * audience the site doesn't have, and more than 10 kinds. `NoticeKind` is the
- * declaration's type. The plugin records and fixes its own items through
- * `ctx.notices`.
+ * audience the site doesn't have, and more than 10 kinds. `NoticeKind<TData>`
+ * is the declaration's type, for a kind whose snapshot is `TData`. The plugin
+ * records and fixes its own items through `ctx.notices`.
+ *
+ * These exports are intended to be stable: their names, what a kind declares
+ * and the startup refusals are a compatibility promise, changed only with a
+ * major version. An alert's `onRepeat`, given to `ctx.notices.record`, is
+ * still experimental.
+ *
+ * @public
  */
 export {
   definePluginNoticeKind as defineNoticeKind,
   type NoticeEmailTiming,
   type NoticeIntent,
   type PluginNoticeKindDeclaration as NoticeKind,
+} from "nextly";
+
+/**
+ * `AnyNoticeKind` — any of the plugin's kinds, whatever its snapshot: the type
+ * `contributes.notices` lists them as, for a helper that takes or returns a
+ * kind without knowing its `TData`. A kind typed `NoticeKind<TData>`, or
+ * returned by `defineNoticeKind`, fits it without a cast.
+ *
+ * This export is intended to be stable: its name and what it accepts are a
+ * compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export type { AnyPluginNoticeKind as AnyNoticeKind } from "nextly";
+
+/**
+ * `noticeReaderFor(userId)` — the person a notice kind's `readable` or
+ * `visible` hook is asked about, as the read path judges them: a
+ * `PluginRouteIdentity` to read as, or `null` for an account that is gone or
+ * deactivated, who is told nothing. Core asks those hooks by user id alone;
+ * this turns the id into the reader core's own notices read as, the stored
+ * account with what a session's user carries, so a read made with it honours
+ * a field rule that reads a claim of the user, such as its role. It is core's
+ * own reader, not a second one: a read with it is judged by the same gate as
+ * any other. A claim only a live session's sign-in adds is not there, as it
+ * is not for core's notices either.
+ *
+ * This export is intended to be stable: its name, its parameter and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { noticeReaderFor } from "nextly";
+
+/**
+ * `withRenamedNoticeKind(plugin, declaredSlug, kindFor)` — `plugin`, whose
+ * `.rename()` also replaces its notice kind (matched by key) with
+ * `kindFor(servedSlug)`, the kind built for the slug the collection named
+ * `declaredSlug` is served under. Core checks a kind's audience against the
+ * renamed collections when the site starts, so a kind still naming the
+ * declared slug would stop a renamed site; the served slug is read by the
+ * same lookup core uses for every other renamed contribution. `kindFor`
+ * should answer the same kind for the same slug.
+ *
+ * This export is intended to be stable: its name, its parameters and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { withRenamedNoticeKind } from "nextly";
+
+/**
+ * @experimental `contributes.connections` — the kinds of connection a plugin
+ * keeps on people's behalf, such as apps they approved, listed and revoked
+ * with the site's own at `/api/ai-access/connected`. Each is a
+ * `PluginConnectionSource`: its `name`, `title`, an optional line `about` it
+ * and its `kinds`, and three functions that take the plugin's `ctx` first.
+ * `list` answers one page of the connections that stand (`ConnectionRow`, with
+ * what each may do as a `ConnectionMay`), `standing` which stand
+ * (`StandingConnection`), and `end` ends exactly the ids it is given. Nextly
+ * decides who may see and end what before it asks, checks every answer,
+ * records each end with who did it, and shows a source that fails as not
+ * loaded without hiding another's. Held experimental until a first-party
+ * plugin uses it in production (see STABILITY.md).
+ */
+export type {
+  ConnectionMay,
+  ConnectionRow,
+  PluginConnectionSource,
+  StandingConnection,
 } from "nextly";
 
 /**
@@ -1961,6 +2156,52 @@ export type {
   PluginJobsNamespace,
   QueueJobArgs,
   QueueJobResult,
+} from "nextly";
+
+/**
+ * @experimental Long-running work a plugin declares: kinds of run.
+ *
+ * A plugin declares a kind with `defineRunKind` in `contributes.runKinds`,
+ * named in its own namespace (`<plugin slug>.<name>`), and starts, reads and
+ * steers runs of its own kinds through `ctx.services.runs`
+ * (`PluginRunsService`). A run does its work in bounded steps on the site's
+ * jobs runner and keeps its place between passes. A step may pause its run
+ * with a reason (`RunStepOutcome.pause`) or put its next pass off
+ * (`retryAt`, at most `RUN_RETRY_AT_MOST_MS` ahead). A kind may run every
+ * step as the person who started the run (`runAs`), judged again before
+ * each step, and may narrow who may steer its runs from the command line
+ * (`maySteer`).
+ *
+ * Held experimental until the first first-party plugin ships a kind: the
+ * step contract is core's own and settled, but the plugin-facing shapes have
+ * no exerciser outside this repository's tests yet. Intended to become
+ * stable once one does. See STABILITY.md.
+ */
+export {
+  defineRunKind,
+  RUN_PAUSE_TEXT_MOST,
+  RUN_RETRY_AT_MOST_MS,
+  RUN_STARTER_NO_LONGER_STANDS,
+  PLUGIN_RUN_DRIVE_NOW_MAX_MS,
+} from "nextly";
+/** @experimental See `defineRunKind`. */
+export type {
+  DataRunState,
+  NoRunner,
+  PluginListRuns,
+  PluginRunsService,
+  PluginStartRun,
+  RunAsCaller,
+  RunAsNeeds,
+  RunCounts,
+  RunJson,
+  RunKind,
+  RunPauseReason,
+  RunStart,
+  RunStepContext,
+  RunStepOutcome,
+  RunSteerer,
+  RunView,
 } from "nextly";
 
 /**

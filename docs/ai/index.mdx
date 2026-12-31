@@ -7,7 +7,23 @@ description: Add AI to a site with the @nextlyhq/plugin-ai package, choose the p
 
 A Nextly site has no AI until you add the `@nextlyhq/plugin-ai` package. The package holds the providers your site may call, which of their models serves each kind of work, and the permissions that decide who may use AI. Plugins that offer AI features, such as alt text or a summary, declare [AI tasks](/docs/plugins/ai-tasks) and leave the calling to this package, so your keys and your spending stay in one place.
 
-Every task's run goes through one pipeline in the package, which sends the model the task's instructions and the site's content as data, never what the site holds back: [How an AI run works](/docs/ai/runs). A run hands its answer back to the caller; streaming a task's text, and saving a result as a suggestion or a draft, come in a later version.
+Every task's run goes through one pipeline in the package, which sends the model the task's instructions and the site's content as data, never what the site holds back: [How an AI run works](/docs/ai/runs). A run hands its answer back to the caller, [saves it as a draft](/docs/plugins/ai-tasks#keep-a-result-as-a-draft), or keeps it as [a suggestion](/docs/ai/suggestions) for a person to decide on.
+
+AI needs your own key from a provider and nothing from Nextly: no account, no license, and nothing sent to Nextly. See [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly).
+
+## This guide
+
+1. [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly): what you need, and where your content goes.
+2. This page: adding the package, the providers, roles, keys, and who may use AI.
+3. Setting AI up, [from the command line](/docs/ai/setup) with `nextly ai setup`, or [in the admin](/docs/ai/settings#set-ai-up-in-the-admin).
+4. [Providers and what they do with your data](/docs/ai/providers): each provider's terms, as read on 23 December 2026.
+5. [Test my key](/docs/ai/test): checking every key and every role's model.
+6. [How an AI run works](/docs/ai/runs): what a model is sent, the never-send list, time limits and errors.
+7. [Brand voice, protected terms and instructions](/docs/ai/instructions): what every run is told about your site.
+8. [Reused AI answers](/docs/ai/cache).
+9. [AI usage, budgets and prices](/docs/ai/usage): the usage ledger and monthly budgets.
+
+For plugin authors, [AI tasks](/docs/plugins/ai-tasks) shows how to write an AI feature of your own.
 
 ## Add the package
 
@@ -59,7 +75,7 @@ export default defineConfig({
 });
 ```
 
-Run `nextly migrate` to create the package's tables, and `nextly migrate:create --name ai_instructions` then `nextly migrate` for the table of the collection your [instructions for AI](/docs/ai/instructions) are kept in, which comes with your app's own migration. Only one package may provide AI to a site: a second one stops the start, naming both.
+Run `nextly migrate:create --name ai_instructions`, then `nextly migrate`. The first writes your app's migration for the table of the collection your [instructions for AI](/docs/ai/instructions) are kept in; the second applies it along with the package's own tables. Run on its own, `nextly migrate` stops while that table has no migration, and changes nothing. Only one package may provide AI to a site: a second one stops the start, naming both.
 
 ### Added but not set up
 
@@ -86,6 +102,8 @@ Its tables and permissions are there all the same, so naming a provider later is
 | `openai-compatible` | Any service that speaks OpenAI's API: Ollama, LM Studio, OpenRouter and others | your `baseURL`, which it needs         |
 
 A provider's `id` defaults to its `kind`. Two providers of the same kind need different ids, so give at least one of them its own `id`.
+
+What each provider does with what you send it, such as whether it trains on it and how long it keeps it, is up to its own terms: [Providers and what they do with your data](/docs/ai/providers).
 
 Your site's requests go only to the providers you list. The package declares their hosts as its outbound hosts, and every request goes through Nextly's [plugin transport](/docs/plugins/security#outbound-requests), which reaches no other host, follows a redirect only to one of them, and refuses an address inside your network. A request it refuses fails with an error naming the provider and its address. Give each address by its host name, not an IP address, with no user name, password or query in it.
 
@@ -206,7 +224,7 @@ If your site has a collection of its own with the slug `ai`, "Use AI" shares tha
 
 ## Turn AI off
 
-Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` still starts, and the package stays quiet: none of its start-up or request code runs, so it makes no request, and its settings and tables are kept for when you turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
+Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/plugin-ai` still starts, and the package stays quiet: none of its start-up or request code runs, so it makes no request, and its settings and tables are kept for when you turn AI back on. The build script stays the same: `nextly migrate` and `nextly plugins install @nextlyhq/plugin-ai` run with AI off too, and keep those tables up to date. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
 
 ## Remove the package
 

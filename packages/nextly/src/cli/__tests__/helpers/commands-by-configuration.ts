@@ -44,6 +44,31 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["jobs", "get", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
   ["jobs", "cancel", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
   ["jobs", "resume", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  // The media library, read and written as the person the command line acts as.
+  ["media", "list"],
+  ["media", "get", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  ["media", "upload", "photo.jpg"],
+  ["media", "delete", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  // Content, read as the person the command line acts as.
+  ["content", "list", "--collection", "posts"],
+  [
+    "content",
+    "get",
+    "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+    "--collection",
+    "posts",
+  ],
+  ["content", "describe", "--collection", "posts"],
+  // Review state, read as the same person.
+  ["workflows", "get", "--collection", "posts"],
+  [
+    "workflows",
+    "status",
+    "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+    "--collection",
+    "posts",
+  ],
+  ["workflows", "waiting"],
 ];
 
 /**
@@ -72,6 +97,10 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["plugins", "info", "@acme/seo"],
   ["plugins", "search"],
   ["whoami"],
+  // On this machine it serves the site's tools from the app's entities, so it reads them first.
+  ["mcp"],
+  // Its rules name the plugins' commands too, so it reads the plugins first.
+  ["agents", "setup", "--tools", "claude-code", "--dry-run"],
 ];
 
 /** The commands the check is not asked of, each with why. */
@@ -129,4 +158,8 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ],
   ["login", "this machine's sign-in to a site alone"],
   ["logout", "this machine's sign-in to a site alone"],
+  [
+    "plan run",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
 ]);

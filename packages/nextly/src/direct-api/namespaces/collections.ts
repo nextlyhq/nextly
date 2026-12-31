@@ -14,6 +14,7 @@ import {
   rewritesSingle,
   type FieldRewriteResult,
 } from "../../domains/versions/field-rewrite";
+import { asksToStayDraft } from "../../domains/versions/stays-draft";
 import { NextlyError } from "../../errors/nextly-error";
 import { collectingWarnings } from "../../hooks/side-effect-warnings";
 import type { HiddenFieldPaths } from "../../shared/lib/filterable-fields";
@@ -49,14 +50,15 @@ import type {
 
 import type { NextlyContext } from "./context";
 import {
-  accessOptions,
   buildMutationMessage,
+  callAccess,
   callerAccess,
+  contentAccess,
   createErrorFromResult,
   createErrorFromSingleResult,
   isNotFoundError,
   mergeConfig,
-  suppliedByCall,
+  writeAccess,
 } from "./helpers";
 import { hiddenFieldRead } from "./hidden-fields";
 
@@ -106,7 +108,7 @@ export async function find<
     sort: args.sort,
     richTextFormat: config.richTextFormat,
     richTextStyles: config.richTextStyles,
-    ...accessOptions(config),
+    ...contentAccess(config),
     // i18n M4: forward the content locale + fallback so localized fields resolve.
     locale: config.locale,
     fallbackLocale: config.fallbackLocale,
@@ -172,7 +174,7 @@ export async function findByID<
       select: args.select,
       richTextFormat: config.richTextFormat,
       richTextStyles: config.richTextStyles,
-      ...accessOptions(config),
+      ...contentAccess(config),
       // Overlay the pending working draft when the caller opts in; the service
       // still gates it on an update-capability probe.
       includeWorkingDraft: args.draft,
@@ -228,12 +230,13 @@ export async function create<TSlug extends CollectionSlug>(
     ctx.collectionsHandler.createEntry(
       {
         collectionName: args.collection,
-        ...accessOptions(config),
+        ...writeAccess(config),
         // Forward the content locale so a localized write lands in the
         // requested language's companion row, not the default locale's.
         locale: config.locale,
         context: config.context,
         disableRevalidate: config.disableRevalidate,
+        staysDraft: asksToStayDraft(args),
       },
       args.data
     )
@@ -292,12 +295,13 @@ export async function update<TSlug extends CollectionSlug>(
         {
           collectionName: args.collection,
           entryId,
-          ...accessOptions(config),
+          ...writeAccess(config),
           // Forward the content locale so a localized update targets the requested
           // language's companion row, not the default locale's.
           locale: config.locale,
           context: config.context,
           disableRevalidate: config.disableRevalidate,
+          staysDraft: asksToStayDraft(args),
         },
         args.data
       )
@@ -315,6 +319,12 @@ export async function update<TSlug extends CollectionSlug>(
   }
 
   if (args.where) {
+    // The update by query carries no such condition, so it isn't made without it.
+    if (asksToStayDraft(args)) {
+      throw NextlyError.internal({
+        logContext: { reason: "stays-draft-needs-an-id" },
+      });
+    }
     // Captured before the closure: the id/where branch above narrows `where`,
     // and that narrowing does not reach inside a callback.
     const where = args.where;
@@ -324,7 +334,7 @@ export async function update<TSlug extends CollectionSlug>(
           collectionName: args.collection,
           where,
           data: args.data,
-          ...accessOptions(config),
+          ...writeAccess(config),
           context: config.context,
           disableRevalidate: config.disableRevalidate,
         },
@@ -393,7 +403,7 @@ async function moveParts(
       {
         collectionName: args.collection,
         entryId: args.id,
-        ...accessOptions(config),
+        ...writeAccess(config),
         context: config.context,
         disableRevalidate: config.disableRevalidate,
         data: args.data,
@@ -468,7 +478,7 @@ export async function deleteEntry<
       ctx.collectionsHandler.deleteEntry({
         collectionName: args.collection,
         entryId,
-        ...accessOptions(config),
+        ...writeAccess(config),
         context: config.context,
         disableRevalidate: config.disableRevalidate,
       })
@@ -494,7 +504,7 @@ export async function deleteEntry<
         {
           collectionName: args.collection,
           where,
-          ...accessOptions(config),
+          ...writeAccess(config),
           context: config.context,
           disableRevalidate: config.disableRevalidate,
         },
@@ -561,7 +571,7 @@ export async function count(
     // Lifecycle scope, from `args` exactly as `find` takes it, so a count and
     // the list beside it describe the same rows.
     status: args.status,
-    ...accessOptions(config),
+    ...contentAccess(config),
     // i18n M4: parity with find() so locale-scoped counts match.
     locale: config.locale,
     fallbackLocale: config.fallbackLocale,
@@ -601,7 +611,7 @@ export async function group(
     // `args`: an inheritable exemption would reach nested reads.
     frameworkFilter: args.frameworkFilter,
     status: args.status,
-    ...accessOptions(config),
+    ...contentAccess(config),
     locale: config.locale,
     fallbackLocale: config.fallbackLocale,
     context: config.context,
@@ -667,7 +677,7 @@ export async function timeseries(
     // `args`: an inheritable exemption would reach nested reads.
     frameworkFilter: args.frameworkFilter,
     status: args.status,
-    ...accessOptions(config),
+    ...contentAccess(config),
     locale: config.locale,
     fallbackLocale: config.fallbackLocale,
     context: config.context,
@@ -699,7 +709,7 @@ export async function bulkDelete(
     ctx.collectionsHandler.bulkDeleteEntries({
       collectionName: args.collection,
       ids: args.ids,
-      ...accessOptions(config),
+      ...writeAccess(config),
       context: config.context,
       disableRevalidate: config.disableRevalidate,
     })
@@ -734,7 +744,7 @@ export async function duplicate<TSlug extends CollectionSlug>(
       collectionName: args.collection,
       entryId: args.id,
       overrides: args.overrides,
-      ...accessOptions(config),
+      ...writeAccess(config),
       context: config.context,
       disableRevalidate: config.disableRevalidate,
     })
@@ -777,7 +787,7 @@ export async function createFromSource<TSlug extends CollectionSlug>(
           : { field: args.source.field }),
       },
       data: args.data,
-      ...accessOptions(config),
+      ...writeAccess(config),
       locale: config.locale,
       context: config.context,
       disableRevalidate: config.disableRevalidate,
@@ -798,9 +808,6 @@ export async function rewriteField(
   ctx: NextlyContext,
   args: RewriteFieldArgs | RewriteSingleFieldArgs
 ): Promise<MutationResult<FieldRewriteResult>> {
-  // Read as the access check reads a call: an `undefined` it forwards keeps
-  // the instance's setting rather than replacing it.
-  const config = mergeConfig(ctx.defaultConfig, suppliedByCall(args));
   // The request is the call's own fields alone: the instance's default
   // language would otherwise reach a shared field, which takes none.
   const request = parseFieldRewrite({
@@ -812,8 +819,11 @@ export async function rewriteField(
     expectedVersion: args.expectedVersion,
     set: args.set,
     reason: args.reason,
+    ...(args.withoutReview === undefined
+      ? {}
+      : { withoutReview: args.withoutReview }),
   });
-  const access = accessOptions(config);
+  const access = callAccess(ctx.defaultConfig, args);
   const caller = {
     user: access.user,
     // Trusted only where asked, as every Direct API call is.

@@ -97,6 +97,28 @@ function readStates(request: Request): JobState[] | undefined {
   return JOB_STATES.filter(state => asked.includes(state));
 }
 
+/**
+ * Whether to narrow to Stuck jobs (`only`), or to add every Stuck job to the
+ * states asked for (`also`, how "everything that needs attention" is asked,
+ * since a Stuck job is stored `pending`). Absent: neither. Refused when it is
+ * anything else, for the reason an unknown state is.
+ */
+function readStuck(request: Request): "only" | "also" | undefined {
+  const raw = new URL(request.url).searchParams.get("stuck");
+  if (raw === null || raw.length === 0) return undefined;
+  if (raw === "only" || raw === "also") return raw;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "stuck",
+        code: "unknown_stuck_filter",
+        message: `Unknown stuck filter "${raw}". Use "only" or "also".`,
+      },
+    ],
+    logContext: { stuck: raw },
+  });
+}
+
 /** Clamped rather than refused: a caller asking for too much gets the ceiling. */
 function readLimit(request: Request): number {
   const raw = new URL(request.url).searchParams.get("limit");
@@ -151,10 +173,14 @@ export const listJobsRoute = withErrorHandler(async (request: Request) => {
    * it does not happen at all.
    */
   const states = readStates(request);
+  // Stuck jobs are narrowed by their mark in the query too, for the reason
+  // the slug is: a window of every pending job would crowd them out.
+  const stuck = readStuck(request);
   const window = await repository.listRecent({
     limit: limit + 1,
     ...(slug === undefined ? {} : { slug }),
     ...(states === undefined ? {} : { states }),
+    ...(stuck === undefined ? {} : { stuck }),
   });
   const hasNext = window.length > limit;
   const rows = hasNext ? window.slice(0, limit) : window;

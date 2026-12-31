@@ -503,10 +503,8 @@ export class DynamicCollectionRegistryService extends BaseService {
         updates.webhooks !== undefined
           ? updates.webhooks
           : existing[0].webhooks;
-      // Once the row's write commits: joined to a transaction that rolls back, it never happened.
-      await this.adapter.afterCommit(() =>
-        moveWebhookRecording(move, stored?.record !== false)
-      );
+      // The rename has committed: it runs in no transaction but its own.
+      moveWebhookRecording(move, stored?.record !== false);
     }
 
     // Mirror the stored change into the live policy so turning the switch off
@@ -517,7 +515,7 @@ export class DynamicCollectionRegistryService extends BaseService {
       updates.webhooks !== undefined &&
       !isConfigOwnedSource(existing[0].source)
     ) {
-      // Once the row's write commits, as the move above.
+      // Once the row's write commits: joined to a transaction that rolls back, it never happened.
       await this.adapter.afterCommit(() =>
         setWebhookRecording(
           "collection",
@@ -1216,6 +1214,8 @@ async function holdEntityWith(
   );
   const own = rowRead === "own-transaction";
   try {
+    // At the session's own level, not the adapter's: it holds one locking read and commits, and a
+    // locking read sees the latest committed row at either level.
     if (own) await rowsOn(sql`START TRANSACTION`);
     await rowsOn(
       sql`SELECT ${sql.identifier("id")} FROM ${sql.identifier(registryTableOf(entity))} WHERE ${sql.identifier("slug")} = ${entity.slug} FOR UPDATE`

@@ -265,6 +265,7 @@ describe("generateMigration's deletions", () => {
         kind: "column",
         table: "dc_docs",
         column: "body",
+        dropped: true,
         reason:
           "translation turned on for docs; its values move to dc_docs_locales first",
       },

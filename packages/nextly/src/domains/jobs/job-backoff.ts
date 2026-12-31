@@ -27,8 +27,17 @@
  * @module domains/jobs/job-backoff
  */
 
-/** The delay before the first retry, and the base the doubling starts from. */
-export const BACKOFF_BASE_MS = 1_000;
+/**
+ * The delay before the first retry, and the base the doubling starts from.
+ *
+ * 30 seconds, so the four retries a default job gets wait 15–30 s, 30–60 s,
+ * 1–2 min and 2–4 min: it gives up after 3.75 to 7.5 minutes of waiting,
+ * long enough to ride out a restart or a short outage of what it calls. A
+ * one-second base spent the whole budget in 7.5 to 15 seconds, so a job hit
+ * by a deploy failed for good before the deploy had finished. A job type can
+ * choose its own (`defineJob({ retry: { baseMs } })`).
+ */
+export const BACKOFF_BASE_MS = 30_000;
 
 /**
  * The longest a retry is ever deferred.
@@ -50,6 +59,10 @@ export interface NextAttemptInput {
   now: Date;
   /** Returns [0, 1]. Injected for determinism in tests. */
   random?: () => number;
+  /** The first retry's delay; {@link BACKOFF_BASE_MS} when absent. */
+  baseMs?: number;
+  /** The longest delay; {@link BACKOFF_CAP_MS} when absent. */
+  capMs?: number;
 }
 
 /**
@@ -62,8 +75,10 @@ export function nextAttempt(input: NextAttemptInput): NextAttempt {
   if (input.attemptCount >= input.maxAttempts) return { outcome: "failed" };
 
   const random = input.random ?? Math.random;
-  const exponential = BACKOFF_BASE_MS * 2 ** (input.attemptCount - 1);
-  const capped = Math.min(exponential, BACKOFF_CAP_MS);
+  const base = input.baseMs ?? BACKOFF_BASE_MS;
+  const cap = input.capMs ?? BACKOFF_CAP_MS;
+  const exponential = base * 2 ** (input.attemptCount - 1);
+  const capped = Math.min(exponential, cap);
 
   // Equal jitter: half the window is guaranteed, the rest is spread.
   const half = capped / 2;
@@ -75,4 +90,22 @@ export function nextAttempt(input: NextAttemptInput): NextAttempt {
     outcome: "retry",
     at: new Date(input.now.getTime() + Math.ceil(delay)),
   };
+}
+
+/**
+ * When work that keeps trying after its attempts ran out (a stuck recurring
+ * job) tries next: `everyMs` from now, give or take a tenth, rounded up.
+ *
+ * Spread for the reason the back-off is: many stuck jobs that failed in one
+ * pass would otherwise all try again in the same later pass, and hit a
+ * recovering dependency together. Never less than nine tenths of `everyMs`,
+ * so a slow schedule stays slow.
+ */
+export function keepTryingAt(
+  now: Date,
+  everyMs: number,
+  random: () => number = Math.random
+): Date {
+  const delay = everyMs * 0.9 + random() * everyMs * 0.2;
+  return new Date(now.getTime() + Math.ceil(delay));
 }

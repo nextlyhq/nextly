@@ -64,6 +64,7 @@ vi.mock("../../ownership/removed-elements", async importOriginal => {
       recordedElements: () => Promise.resolve([]),
       indexColumns: () => Promise.resolve(new Map()),
       indexNames: () => Promise.resolve(new Set()),
+      uniqueIndexNames: () => Promise.resolve(new Set()),
       foreignKeyColumns: () => Promise.resolve(new Map()),
       keysInto: () => Promise.resolve([]),
       tableOwners: () => Promise.resolve(new Map()),

@@ -18,6 +18,7 @@
 import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
+import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { callerHoldsPermission } from "../../auth/entity-read-access";
 import { actorForWrite, type RequestActor } from "../../auth/request-actor";
@@ -247,7 +248,8 @@ async function visibleCollections(
  * The caller's standing on the trash's permission `action` on the
  * collection `slug`: held or lacking, or `another` where a permission of
  * that name is one the trash's own seeding did not make, which the trash
- * does not act on. Trusted code holds every one.
+ * does not act on. Super-admin authority holds none on a collection closed to
+ * it, as it may delete none of its entries. Trusted code holds every one.
  */
 async function standingOn(
   caller: TrashCaller,
@@ -255,6 +257,13 @@ async function standingOn(
   slug: string
 ): Promise<"held" | "lacking" | "another"> {
   if (caller.overrideAccess === true) return "held";
+  const closed = await superAdminRefusedOn(slug, {
+    ...(caller.user === undefined ? {} : { userId: caller.user.id }),
+    ...(caller.authenticatedScope === undefined
+      ? {}
+      : { scope: caller.authenticatedScope }),
+  });
+  if (closed) return "lacking";
   if (await heldByAnother(action, slug)) return "another";
   return (await callerHoldsPermission(
     permissionSlug(action, slug),

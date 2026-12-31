@@ -279,14 +279,18 @@ export async function reportStartSchemaVersion(
  * fail its first query, far from any mention of migrations — so the boot
  * refuses here, naming the command that fixes it. Production refuses;
  * development logs, because dev push reconciles the schema on every reload
- * and a behind state there resolves itself moments later.
+ * and a behind state there resolves itself moments later. On a database this
+ * start set up, nothing is judged in development: no plugin can have applied a
+ * module yet, and the schema apply that follows applies them all.
  */
 export async function assertBootPluginSchemaVersions(
   transformedConfig: NextlyServiceConfig,
   adapter: DrizzleAdapter,
   adapterDrizzleDb: DatabaseInstance,
   logger: Logger,
-  consentRefusal: ConsentRefusal | undefined
+  consentRefusal: ConsentRefusal | undefined,
+  /** Whether this start found the database empty and set it up itself (`init/new-database-at-start`). */
+  newDatabase: boolean
 ): Promise<void> {
   const plugins = transformedConfig.plugins ?? [];
   if (plugins.length === 0) return;
@@ -318,6 +322,10 @@ export async function assertBootPluginSchemaVersions(
       ).listFileApplies(),
     ledgerExists: () => adapter.tableExists("nextly_schema_events"),
     production: process.env.NODE_ENV === "production",
+    // On a database this start set up, its development schema apply, which
+    // runs after this, applies every plugin's modules: none can be behind of
+    // anything before it has.
+    modulesApplyAfterThisCheck: newDatabase && bootApplyEnabled(),
     warn: m => logger.warn?.(m),
     // Where this start's migrations were refused for the data-loss consent,
     // a plugin behind is behind for that, and its refusal says so.
@@ -330,7 +338,8 @@ export async function assertBootPluginSchemaVersions(
  * boot migrations and any plugin initialises.
  *
  * A configured plugin `nextly plugins install` has not recorded is refused in
- * production and warned about in development; one uninstalled, or whose
+ * production, and warned about in a development start that applies no schema
+ * of its own (one that does needs no install to run); one uninstalled, or whose
  * uninstall stopped part way, is refused everywhere
  * (`plugin-install-gate.ts`). Before the migrations, so a boot that refuses
  * a plugin never applies its modules first, and a half-uninstalled plugin's
@@ -385,6 +394,9 @@ export async function assertBootPluginInstallStates(
       new SchemaOwnersRepository(adapterDrizzleDb, adapter.dialect).read(),
     registryExists: () => schemaOwnersTableExists(adapter),
     production: process.env.NODE_ENV === "production",
+    // A development start whose schema apply is on creates the plugins'
+    // tables and applies their modules itself, so it names no install to run.
+    schemaAppliedAtStart: bootApplyEnabled(),
     warn: m => logger.warn?.(m),
   });
   // A plugin whose prefix moved since its tables were created, refused here

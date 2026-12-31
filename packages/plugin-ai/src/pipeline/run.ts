@@ -9,9 +9,12 @@ import {
 import { endRunSpan, startRunSpan } from "./spans";
 import { forgetCachedAnswer } from "./steps/cache";
 import type {
+  KeptSuggestion,
   ModelAnswer,
   PipelineRun,
   PipelineSteps,
+  Prepared,
+  RunData,
   RunEnd,
   RunRecord,
 } from "./types";
@@ -40,6 +43,54 @@ function codeOf(error: unknown): string {
   return NextlyError.is(error) ? String(error.code) : "INTERNAL_ERROR";
 }
 
+/** What a probe reports as used: nothing, since it sends nothing. */
+const NOTHING_USED: AIRunUsage = {
+  model: null,
+  tokensIn: 0,
+  tokensOut: 0,
+  estimatedCostMicroUsd: null,
+};
+
+/**
+ * What a run would send, gathered in the one order: the content first, then the
+ * site's instructions for it, since which of them apply depends on the content.
+ * `told` hears of the content as soon as it is gathered.
+ */
+async function gathered(
+  run: PipelineRun,
+  steps: Pick<PipelineSteps, "data" | "instructions">,
+  told?: (data: RunData) => void
+): Promise<Prepared> {
+  const data = await steps.data(run);
+  told?.(data);
+  return { data, siteInstructions: await steps.instructions(run, data) };
+}
+
+/**
+ * A probe: whether a saved answer exists for this run, found exactly as a run
+ * finds one, with nothing sent, spent or recorded.
+ *
+ * It takes the run's own first steps, in the run's order: the permissions,
+ * then the content and the site's instructions for it, gathered as the run's
+ * caller through core's reader (so a probe can learn of no content the caller
+ * couldn't read, and is refused where a run is), then the cache, keyed on
+ * what would be sent. It stops there: no budget is asked, since nothing is
+ * spent; no model is called; no result is written; and no ledger row is
+ * recorded. A task that may not be cached, or a run that asks for a new
+ * result, has nothing saved to find.
+ */
+export async function probePipeline(
+  run: PipelineRun,
+  steps: Pick<
+    PipelineSteps,
+    "permissions" | "instructions" | "data" | "cacheLook"
+  >
+): Promise<AIProviderRunOutcome> {
+  await steps.permissions(run);
+  const cached = await steps.cacheLook(run, await gathered(run, steps));
+  return { output: { cached: cached !== undefined }, usage: NOTHING_USED };
+}
+
 /**
  * One run, in one order, whoever started it (an admin button, the command
  * line, an agent, a bulk job):
@@ -66,7 +117,8 @@ function codeOf(error: unknown): string {
  * Each step is a function in `steps`, so a step filled in later takes the
  * same place. A run refused before it was gathered, or by the budget before
  * its request was sent, is recorded as refused; one that fails after is
- * recorded as failed, with what the model had used by then. The run's span starts first and ends with the record.
+ * recorded as failed, with what the model had used by then, which core is
+ * told too. The run's span starts first and ends with the record.
  */
 export async function runPipeline(
   run: PipelineRun,
@@ -83,7 +135,9 @@ export async function runPipeline(
   let provider = run.role.provider;
   let leftOutFields = 0;
   let admitted = false;
+  let modelAnswered = false;
   let recorded = false;
+  let suggestion: KeptSuggestion | undefined;
 
   // A record that can't be written never fails the run: a run that failed
   // has its own failure for its caller to see, and one that succeeded has
@@ -112,6 +166,7 @@ export async function runPipeline(
       leftOutFields,
       personId: run.request.personId,
       agentId: run.request.agent?.id ?? null,
+      ...(suggestion === undefined ? {} : { suggestion }),
     };
     try {
       const kept = await steps.usage(ended);
@@ -129,10 +184,9 @@ export async function runPipeline(
     await steps.permissions(run);
     await steps.budget(run);
     admitted = true;
-    const data = await steps.data(run);
-    leftOutFields = data.leftOut.length;
-    const siteInstructions = await steps.instructions(run, data);
-    const prepared = { siteInstructions, data };
+    const prepared = await gathered(run, steps, data => {
+      leftOutFields = data.leftOut.length;
+    });
 
     // The answer, from the cache or from the model. Either goes through
     // core's own check before anything is done with it.
@@ -145,6 +199,7 @@ export async function runPipeline(
       const request = await steps.spend(run, steps.request(run, prepared));
       admitted = true;
       fresh = await steps.call(run, request, span);
+      modelAnswered = true;
       usage = fresh.usage;
       provider = fresh.answeredBy.provider;
     }
@@ -172,7 +227,10 @@ export async function runPipeline(
     if (fresh !== undefined) {
       await steps.cacheKeep(run, prepared, handed, fresh);
     }
-    await steps.result(run, handed);
+    suggestion = await steps.result(run, handed, raw, {
+      provider,
+      model: usage.model ?? run.role.model,
+    });
     await record(ended, null);
     // Core is handed back the answer it checked, never the value its check
     // made: core knows the answer it checked and hands on its own value, so
@@ -180,10 +238,20 @@ export async function runPipeline(
     // be checked again against the shape, and one that is no longer an
     // object (an answer made into a number) can't be told apart from a new
     // answer.
-    return { output: raw, usage: withLeftOut(usage, leftOutFields) };
+    return {
+      output: raw,
+      usage: withLeftOut(usage, leftOutFields),
+      ...(suggestion === undefined ? {} : { suggestionId: suggestion.id }),
+    };
   } catch (error) {
     if (!recorded) {
       await record(admitted ? "failed" : "refused", codeOf(error));
+    }
+    // A failed run hands core no outcome, so what its model used is told on
+    // its own, with the ledger row's cost: the run's usage event then says
+    // what was paid for, whatever failed after the answer.
+    if (modelAnswered) {
+      run.request.used?.(withLeftOut(usage, leftOutFields));
     }
     throw error;
   }

@@ -358,6 +358,36 @@ interface UpdatingDb {
 interface DerivedRow {
   id: SqlParam;
   values: Readonly<Record<string, unknown>>;
+  /** What its declaration's `uniqueColumn` holds until the row is written. */
+  held?: unknown;
+}
+
+/**
+ * The rows in the order they can be written: each group holds the rows whose
+ * new value of the declaration's `uniqueColumn` no row left to write still
+ * holds, since a database checks uniqueness as each row is written. A new
+ * value is the row's own part with the new slug, so following who holds it
+ * never leads back to the same row; were it ever to, the rest are written
+ * together and the database refuses them, moving nothing.
+ */
+function inWriteOrder(
+  { uniqueColumn }: SlugDerivedColumns,
+  rows: readonly DerivedRow[]
+): (readonly DerivedRow[])[] {
+  if (uniqueColumn === undefined) return [rows];
+  const groups: (readonly DerivedRow[])[] = [];
+  let left = rows;
+  while (left.length > 0) {
+    const holders = new Map(left.map(row => [row.held, row]));
+    const free = left.filter(row => {
+      const holder = holders.get(row.values[uniqueColumn]);
+      return holder === undefined || holder === row;
+    });
+    const group = new Set(free.length > 0 ? free : left);
+    groups.push([...group]);
+    left = left.filter(row => !group.has(row));
+  }
+  return groups;
 }
 
 /**
@@ -406,7 +436,13 @@ async function followRename(
           refuseTooWide(column.table, name, value, move);
         }
       }
-      return { id: rowIdOf(column, row[derived.rowId]), values };
+      return {
+        id: rowIdOf(column, row[derived.rowId]),
+        values,
+        ...(derived.uniqueColumn === undefined
+          ? {}
+          : { held: row[derived.uniqueColumn] }),
+      };
     });
     await writeDerived(tx, declared, column, derivedRows, move);
   }
@@ -447,10 +483,9 @@ async function writeDerived(
   const writesJson = derived.columns.some(name =>
     target.sqlColumns.get(name)?.dataType.split(" ").includes("json")
   );
-  if (writesJson) {
-    await writeDerivedEach(tx, target, rows, move);
-  } else {
-    await writeDerivedBatched(tx, target, rows, move);
+  const write = writesJson ? writeDerivedEach : writeDerivedBatched;
+  for (const group of inWriteOrder(derived, rows)) {
+    await write(tx, target, group, move);
   }
 }
 

@@ -370,6 +370,10 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` could not read the plugin from the package registry, so it could not check that the plugin fits before installing it.",
   },
+  PLUGIN_REGISTRY_NOT_HTTPS: {
+    cause:
+      "The package registry's address is plain http to another machine, and your settings hold credentials for it, which are sent only over https or to a registry on this machine. It was not asked.",
+  },
   PLUGIN_ADD_ON_SITE: {
     cause:
       "`nextly plugins add` was aimed at a saved site with `--site`. Plugins are added in code, on your machine, and reach a site when it is deployed.",
@@ -439,14 +443,14 @@ export const PLUGIN_CODES = defineCodes({
   },
   PLUGIN_DISABLED: {
     cause:
-      "The plugin to install or uninstall is disabled in the configuration, so its hooks would not run.",
+      "The plugin to uninstall is disabled in the configuration, so its hooks would not run.",
     from: [
       {
         code: "PLUGIN_DISABLED",
         describe: error =>
           refusal(error.publicMessage, {
             nextFrom: 1,
-            why: "A disabled plugin's hooks do not run, so an install or uninstall of it could record a state its hook never produced. Nothing was changed.",
+            why: "A disabled plugin's hooks do not run, so an uninstall of it would record a state its hook never produced. Nothing was changed.",
           }),
       },
     ],
@@ -1190,6 +1194,18 @@ export function pluginRegistryUnreachable(
   });
 }
 
+/** The registry's credentials would travel over plain http, so it was not asked. */
+export function pluginRegistryNotHttps(
+  pkg: string,
+  registry: string
+): CliError {
+  return new CliError("PLUGIN_REGISTRY_NOT_HTTPS", {
+    what: `"${pkg}" was not read from the package registry, whose address is not https.`,
+    why: `Your settings hold credentials for ${registry}, and they are sent only over https, or over http to a registry on this machine (localhost, 127.0.0.1 or [::1]). The registry was not asked, and nothing was installed or changed.`,
+    next: "Give the registry's address with `https://` where it is set (`.npmrc`, or `npm_config_registry` in the environment), or, if the registry needs no credentials, take its credentials out of those settings. Then run the command again.",
+  });
+}
+
 /**
  * `nextly plugins add` aimed at a saved site: plugins are added in code, on
  * the person's machine, and reach a site through a deploy.
@@ -1229,12 +1245,13 @@ export function pluginAddNeedsApproval(
 const CONSENT_KIND_WORDS = {
   rawSql: "reach the database directly",
   login: "decide who is signed in",
+  aiAppPasses: "let AI apps act for the people who connect them",
 } as const;
 
 /**
  * The plugin asks for access only the app's own config grants, direct
- * database access or deciding who is signed in, and the config does not list
- * it: each kind with the exact line to add. The command never adds the line,
+ * database access, deciding who is signed in or issuing AI-app passes, and
+ * the config does not list it: each kind with the exact line to add. The command never adds the line,
  * so it changed nothing.
  */
 export function pluginAddNeedsConsent(

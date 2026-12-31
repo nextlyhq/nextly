@@ -45,7 +45,8 @@ now sign up through the plugin's REST endpoints, server actions or server functi
 `signOutEverywhere`, `requestPasswordReset`, `resetPassword`, `changePassword`,
 `changeAddress`, `confirmAddressChange`, `cancelAddressChange`, `deleteAccount`,
 `acceptInvitation` and `currentAccount`. For the site's own code only, it adds `invite`,
-`withdrawInvitation`, `endAccountSessions`, `deactivateAccount` and `reactivateAccount`.
+`withdrawInvitation`, `endAccountSessions`, `deactivateAccount`, `reactivateAccount` and
+`accountStatus`.
 Another plugin reaches the same functions with `accountsServices(ctx)`.
 
 Each takes the visitor, read from a request with `server.visitorFrom(request)`, and answers the
@@ -151,6 +152,12 @@ plugins through `nextlyhq-plugin-accounts.invitation.accepted`.
 - **Deactivating** an account ends its sessions, voids its links and codes, cancels a pending
   address change and stops it signing in until `reactivateAccount`. `endAccountSessions` alone
   leaves links already emailed working.
+- **Tell a deleted account from a deactivated one** with `accountStatus({ accountId })`: it
+  answers `{ status: "active", verified }`, `{ status: "deactivated", deactivatedAt }` or
+  `{ status: "deleted" }`. Clear what your site keeps for an account only on `deleted`: a
+  deactivated account may be reactivated. `deleted` is also the answer for an id that never named
+  an account, since deleting one keeps nothing of it. Core's `principals.byId` answers `null` for
+  both, because its answer acts as the person.
 - **Sessions last across browser restarts** until the visitor signs out or the session runs
   out. Say so beside the sign-in button, so a visitor on a shared computer knows to sign out.
 - **Staff access.** Only Admin holds the plugin's `read-accounts` and `manage-accounts`

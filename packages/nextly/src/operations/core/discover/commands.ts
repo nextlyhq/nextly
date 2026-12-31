@@ -262,6 +262,10 @@ type OperationEntry = Extract<CommandEntry, { kind: "operation" }>;
 
 /** The permission an operation needs, or why it needs none. */
 function permissionText(entry: OperationEntry): string {
+  // Made from the collection or Single a run names, so it is shown by its shape.
+  if (entry.permission.action !== undefined) {
+    return `${entry.permission.action}-<the collection or Single named>`;
+  }
   return (
     entry.permission.name ??
     `none (${entry.permission.kind}): ${entry.permission.reason ?? ""}`
@@ -382,6 +386,7 @@ export const commandsListOperation = defineOperation({
   input: INPUT,
   output: CommandsDocumentSchema,
   level: "read",
+  showsSiteData: false,
   effects: READS_ONLY,
   doors: ["local"],
   permission: DISCOVERY_PERMISSION,

@@ -13,6 +13,7 @@
  * reason (the page could not tell the three apart).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import type { AuthContext } from "../../../auth/middleware";
 import { ApprovalRequests } from "../../../domains/agent-access/approvals/approval-requests";
@@ -141,8 +142,46 @@ const ownData = readOperation({
   },
 });
 
+/** A publish of an entry of the collection or Single its input names, spelled in any case. */
+const publishNamed = writeOperation({
+  id: "content.publish",
+  command: ["content", "publish"],
+  level: "critical",
+  input: z
+    .object({
+      collection: z
+        .string()
+        .transform(slug => slug.toLowerCase())
+        .optional(),
+      single: z.string().optional(),
+    })
+    .strict(),
+  examples: [{ summary: "A post", input: { collection: "posts" } }],
+  permission: {
+    kind: "entity",
+    action: "publish",
+    reason: "Needs the permission on the collection or Single it names.",
+  },
+});
+
+/** A read of review state, judged by the service as whoever asks. */
+const reviewRead = readOperation({
+  id: "workflows.peek",
+  command: ["workflows", "peek"],
+  permission: {
+    kind: "review-state",
+    reason: "The workflow service decides what the caller may see.",
+  },
+});
+
 /** Core's operations of the kinds the approver tests below hold a request to. */
-const KIND_OPERATIONS = [keyRequest, upkeep, projectWork];
+const KIND_OPERATIONS = [
+  keyRequest,
+  upkeep,
+  projectWork,
+  publishNamed,
+  reviewRead,
+];
 
 /** A store no test reaches: every read and write is answered by a spy. */
 function unreachable(): Promise<never> {
@@ -170,12 +209,12 @@ const ada: AuthContext = {
 };
 
 /**
- * The page's handlers, with Ada holding `held` permissions, AI access at
+ * The page's handlers, with Ada holding `held` permissions (or any there could be), AI access at
  * `level`, and the lock holding it Off where `lockedBy` names one.
  */
 function handlers(
   options: {
-    held?: readonly string[];
+    held?: readonly string[] | "everything";
     level?: "full" | "off";
     lockedBy?: AIAccessLock;
   } = {}
@@ -203,7 +242,15 @@ function handlers(
     load: () =>
       Promise.resolve({
         runs: () => Promise.resolve(run),
-        holds: () => permission => Promise.resolve(held.includes(permission)),
+        // Judged as the site's door judges a run: Ada's rule on `own` answers a
+        // write with a filter, which the permission alone does not show.
+        mayPerform: () => (action, slug) =>
+          Promise.resolve(
+            slug !== "own" &&
+              (held === "everything" || held.includes(`${action}-${slug}`))
+          ),
+        holds: () => permission =>
+          Promise.resolve(held === "everything" || held.includes(permission)),
         aiAccess: async () =>
           options.lockedBy === undefined
             ? { level: options.level ?? "full", lockedBy: null }
@@ -427,6 +474,7 @@ describe("an approval of a run that asks more than the approver holds", () => {
       ownData.id,
       [],
     ],
+    ["a read of review state, by the person it acts for", reviewRead.id, []],
   ] satisfies [string, string, string[]][])(
     "reaches the decision for %s (control)",
     async (_case, operation, held) => {
@@ -438,6 +486,163 @@ describe("an approval of a run that asks more than the approver holds", () => {
       expect(decided).toHaveBeenCalledTimes(1);
     }
   );
+});
+
+/**
+ * An operation judged on the collection or Single its input names: the approver holds the
+ * permission on what the item's own input names. What separates a correct check from a plausible
+ * broken one: one that reads the declaration alone has no name to ask about; one that judges the
+ * first item lets the second through; and one that reads the input unparsed asks about another
+ * name than the run will.
+ */
+describe("an approval of a run judged on the collection or Single it names", () => {
+  /** Ada's waiting request with an item for each of `inputs`, decided already if it gets that far. */
+  function holding(...inputs: ApprovalItem["input"][]) {
+    vi.spyOn(requests, "peek").mockResolvedValue(
+      row("waiting", {
+        items: inputs.map(input => ({
+          ...item,
+          operation: publishNamed.id,
+          command: publishNamed.command,
+          input,
+        })),
+      })
+    );
+    return vi.spyOn(requests, "decide").mockResolvedValue({
+      decided: false,
+      request: row("refused", { decidedBy: "ada", decidedAt: NOW }),
+    });
+  }
+
+  it.each<[string, ApprovalItem["input"][], string[] | "everything"]>([
+    [
+      "who holds it on another collection",
+      [{ collection: "pages" }],
+      ["publish-posts"],
+    ],
+    [
+      "who holds another action on it",
+      [{ collection: "posts" }],
+      ["read-posts", "update-posts"],
+    ],
+    [
+      "who holds it for the first item alone",
+      [{ collection: "posts" }, { single: "site-settings" }],
+      ["publish-posts"],
+    ],
+    [
+      "who holds it on a collection whose rule refuses the run",
+      [{ collection: "own" }],
+      ["publish-own"],
+    ],
+    ["of an item that names neither", [{}], "everything"],
+    [
+      "of an item that names both",
+      [{ collection: "posts", single: "site-settings" }],
+      "everything",
+    ],
+    ["of an item that names no slug", [{ single: "-posts" }], "everything"],
+    [
+      "of an item its operation can't read",
+      [{ collection: ["posts"] }],
+      "everything",
+    ],
+    ["of an item with no input", [null], "everything"],
+  ])("is refused to a person %s", async (_case, inputs, held) => {
+    const decided = holding(...inputs);
+
+    const refused = await decide(handlers({ held }), true);
+
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toMatchObject({
+      data: { approvalBlocked: "permission" },
+    });
+    expect(decided).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, ApprovalItem["input"][], string[]]>([
+    ["a collection", [{ collection: "posts" }], ["publish-posts"]],
+    ["a Single", [{ single: "site-settings" }], ["publish-site-settings"]],
+    [
+      "a collection as the operation reads its input",
+      [{ collection: "POSTS" }],
+      ["publish-posts"],
+    ],
+    [
+      "each of two",
+      [{ collection: "posts" }, { single: "site-settings" }],
+      ["publish-posts", "publish-site-settings"],
+    ],
+  ])(
+    "reaches the decision for the holder of the permission on %s (control)",
+    async (_case, inputs, held) => {
+      const decided = holding(...inputs);
+
+      const answer = await decide(handlers({ held }), true);
+
+      expect(answer.status).toBe(409);
+      expect(decided).toHaveBeenCalledTimes(1);
+    }
+  );
+});
+
+/**
+ * Approving a request that has ended, its input cleared: told by its state, whatever its operation
+ * asks of the approver, and before anything is decided. A check that reads the cleared input finds
+ * no name in it and would say the person lost a permission they hold.
+ */
+describe("an approval of a request that has ended", () => {
+  const ended = (
+    operation: string,
+    input: ApprovalItem["input"],
+    state: "ran" | "failed" = "ran"
+  ) =>
+    row(state, {
+      items: [
+        {
+          ...item,
+          operation,
+          command: operation.split("."),
+          input,
+          steps: null,
+        },
+      ],
+      decidedBy: "ada",
+      decidedAt: NOW,
+      ranAt: NOW,
+      inputsClearedAt: NOW,
+    });
+
+  it.each([publishNamed.id, star.id])(
+    "answers that %s ran, and decides nothing",
+    async operation => {
+      vi.spyOn(requests, "peek").mockResolvedValue(ended(operation, null));
+      const decided = vi.spyOn(requests, "decide");
+
+      const answer = await decide(handlers({ held: "everything" }), true);
+
+      expect(answer.status).toBe(409);
+      expect(answer.body.error).toMatchObject({
+        code: "CONFLICT",
+        message:
+          "This approval request has already run, so it can't be approved.",
+      });
+      expect(decided).not.toHaveBeenCalled();
+    }
+  );
+
+  it("answers that one failed", async () => {
+    vi.spyOn(requests, "peek").mockResolvedValue(
+      ended(publishNamed.id, null, "failed")
+    );
+
+    const answer = await decide(handlers({ held: "everything" }), true);
+
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toMatchObject({
+      message: "This approval request has failed, so it can't be approved.",
+    });
+  });
 });
 
 /**

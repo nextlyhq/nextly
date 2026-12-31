@@ -4,7 +4,7 @@
  * and what passes is kept as frozen copies by event, so a list a plugin
  * changes after its start changes nothing.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../errors/nextly-error";
 
@@ -193,6 +193,21 @@ describe("the startup check on a plugin's emails to the owners", () => {
       ),
     ]);
     expect(declared.get(PLUGIN)?.size).toBe(SUPER_ADMIN_EMAILS_MAX);
+  });
+});
+
+describe("the declarations a start publishes", () => {
+  it("are read by a copy of the module loaded apart, as a request in another server module graph reads them", async () => {
+    // Next.js can evaluate this module in more than one server module graph:
+    // the start publishes in one, and Settings' request may read in another.
+    publishSuperAdminEmails(collectSuperAdminEmails([plugin([email()])]));
+    vi.resetModules();
+    const apart = await import("./validate-super-admin-emails");
+    expect(apart.publishedSuperAdminEmails).not.toBe(publishedSuperAdminEmails);
+    expect([
+      ...(apart.publishedSuperAdminEmails().get(PLUGIN)?.keys() ?? []),
+    ]).toEqual(["providers-changed"]);
+    publishSuperAdminEmails(new Map());
   });
 });
 

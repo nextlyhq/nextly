@@ -189,6 +189,49 @@ async function entry(
   return id;
 }
 
+/** A change to a page saved in German by trusted code, which waits over the published page. */
+async function saveGermanPage(t: TestNextly, page: string): Promise<void> {
+  await handlerOf(t).updateEntry(
+    {
+      collectionName: "pages",
+      entryId: page,
+      overrideAccess: true,
+      locale: "de",
+    },
+    { title: "DE pending", _overwrite: true }
+  );
+}
+
+/** The notice published in both languages, as a release names it. */
+async function liveNotice(t: TestNextly) {
+  for (const [locale, headline] of [
+    ["en", "EN live"],
+    ["de", "DE live"],
+  ]) {
+    await t.nextly.updateSingle({
+      slug: "notice" as never,
+      locale,
+      data: { headline, status: "published", _overwrite: true } as never,
+    });
+  }
+  const row = await t.adapter.selectOne<{ id: string }>("single_notice", {});
+  if (row === null || row === undefined) throw new Error("no notice row");
+  return {
+    scopeKind: "single" as const,
+    scopeSlug: "notice",
+    entryId: row.id,
+  };
+}
+
+/** A change to the notice's German, which waits over the published one. */
+async function saveGermanNotice(t: TestNextly): Promise<void> {
+  await t.nextly.updateSingle({
+    slug: "notice" as never,
+    locale: "de",
+    data: { headline: "DE pending", _overwrite: true } as never,
+  });
+}
+
 /** The ids an anonymous visitor's ordinary list read returns. */
 async function visibleIds(t: TestNextly, collection: Slug): Promise<string[]> {
   const result = await handlerOf(t).listEntries({
@@ -421,7 +464,34 @@ async function memoTakedown(
 describe.each(getConfiguredTestDialects())(
   "a scheduled release stopped as soon as a hard problem appears (%s)",
   dialect => {
-    it("stops it when a draft saved in another language would refuse its takedown", async () => {
+    it("stops it when a draft saved in another language would refuse its publish", async () => {
+      const t = await boot(dialect);
+      const page = await entry(t, "pages", "published");
+      const other = await entry(t, "articles", "draft");
+      const arranged = await dueRelease(t, [
+        {
+          scopeKind: "collection",
+          scopeSlug: "pages",
+          entryId: page,
+          action: "publish",
+        },
+        {
+          scopeKind: "collection",
+          scopeSlug: "articles",
+          entryId: other,
+          action: "publish",
+        },
+      ]);
+      expect(await visibleIds(t, "articles")).toContain(other);
+
+      await saveGermanPage(t, page);
+
+      expect(await visibleIds(t, "articles")).not.toContain(other);
+      expect(await stateOf(t, arranged.releaseId)).toBe("blocked");
+      expect(await stoppedNotices(t, arranged)).toBe(1);
+    });
+
+    it("goes on taking a page down over a draft saved in another language, which stays a draft", async () => {
       const t = await boot(dialect);
       const page = await entry(t, "pages", "published");
       const arranged = await dueRelease(t, [
@@ -432,59 +502,51 @@ describe.each(getConfiguredTestDialects())(
           action: "unpublish",
         },
       ]);
+      const before = await stateOf(t, arranged.releaseId);
+
+      await saveGermanPage(t, page);
+
       expect(await visibleIds(t, "pages")).not.toContain(page);
+      expect(before).not.toBe("blocked");
+      expect(await stateOf(t, arranged.releaseId)).toBe(before);
+      expect(await stoppedNotices(t, arranged)).toBe(0);
+    });
 
-      await handlerOf(t).updateEntry(
+    it("stops it when a Single's draft saved in another language would refuse its publish", async () => {
+      const t = await boot(dialect);
+      const notice = await liveNotice(t);
+      const other = await entry(t, "articles", "draft");
+      const arranged = await dueRelease(t, [
+        { ...notice, action: "publish" },
         {
-          collectionName: "pages",
-          entryId: page,
-          overrideAccess: true,
-          locale: "de",
+          scopeKind: "collection",
+          scopeSlug: "articles",
+          entryId: other,
+          action: "publish",
         },
-        { title: "DE pending", _overwrite: true }
-      );
+      ]);
+      expect(await visibleIds(t, "articles")).toContain(other);
 
-      expect(await visibleIds(t, "pages")).toContain(page);
+      await saveGermanNotice(t);
+
+      expect(await visibleIds(t, "articles")).not.toContain(other);
       expect(await stateOf(t, arranged.releaseId)).toBe("blocked");
       expect(await stoppedNotices(t, arranged)).toBe(1);
     });
 
-    it("stops it when a Single's draft saved in another language would refuse its takedown", async () => {
+    it("goes on taking a Single down over a draft saved in another language, which stays a draft", async () => {
       const t = await boot(dialect);
-      for (const [locale, headline] of [
-        ["en", "EN live"],
-        ["de", "DE live"],
-      ]) {
-        await t.nextly.updateSingle({
-          slug: "notice" as never,
-          locale,
-          data: { headline, status: "published", _overwrite: true } as never,
-        });
-      }
-      const row = await t.adapter.selectOne<{ id: string }>(
-        "single_notice",
-        {}
-      );
-      if (row === null || row === undefined) throw new Error("no notice row");
       const arranged = await dueRelease(t, [
-        {
-          scopeKind: "single",
-          scopeSlug: "notice",
-          entryId: row.id,
-          action: "unpublish",
-        },
+        { ...(await liveNotice(t)), action: "unpublish" },
       ]);
+      const before = await stateOf(t, arranged.releaseId);
+
+      await saveGermanNotice(t);
+
       expect(await singleVisible(t)).toBe(false);
-
-      await t.nextly.updateSingle({
-        slug: "notice" as never,
-        locale: "de",
-        data: { headline: "DE pending", _overwrite: true } as never,
-      });
-
-      expect(await singleVisible(t)).toBe(true);
-      expect(await stateOf(t, arranged.releaseId)).toBe("blocked");
-      expect(await stoppedNotices(t, arranged)).toBe(1);
+      expect(before).not.toBe("blocked");
+      expect(await stateOf(t, arranged.releaseId)).toBe(before);
+      expect(await stoppedNotices(t, arranged)).toBe(0);
     });
 
     it("stops it when its author loses the role that let them take the document down", async () => {
@@ -735,7 +797,39 @@ describe.each(getConfiguredTestDialects())(
 
     it("stops it when a bulk update leaves a pending change its author may not write", async () => {
       // A field rule, since a required field cannot be emptied by any write:
-      // validation refuses it. The takedown would fold the pending change in.
+      // validation refuses it. The publish would put the pending change live.
+      const t = await boot(dialect);
+      const dossier = await entry(t, "dossiers", "published");
+      const other = await entry(t, "articles", "draft");
+      const arranged = await dueRelease(t, [
+        {
+          scopeKind: "collection",
+          scopeSlug: "dossiers",
+          entryId: dossier,
+          action: "publish",
+        },
+        {
+          scopeKind: "collection",
+          scopeSlug: "articles",
+          entryId: other,
+          action: "publish",
+        },
+      ]);
+      expect(await visibleIds(t, "articles")).toContain(other);
+
+      const written = await handlerOf(t)
+        .getEntryService()
+        .updateEntries({ collectionName: "dossiers", overrideAccess: true }, [
+          { id: dossier, data: { guarded: "secret", _overwrite: true } },
+        ]);
+      expect(written.successful).toBe(1);
+
+      expect(await visibleIds(t, "articles")).not.toContain(other);
+      expect(await stateOf(t, arranged.releaseId)).toBe("blocked");
+      expect(await stoppedNotices(t, arranged)).toBe(1);
+    });
+
+    it("goes on taking a document down over such a change, which its take-down leaves waiting", async () => {
       const t = await boot(dialect);
       const dossier = await entry(t, "dossiers", "published");
       const arranged = await dueRelease(t, [
@@ -747,6 +841,7 @@ describe.each(getConfiguredTestDialects())(
         },
       ]);
       expect(await visibleIds(t, "dossiers")).not.toContain(dossier);
+      const before = await stateOf(t, arranged.releaseId);
 
       const written = await handlerOf(t)
         .getEntryService()
@@ -755,9 +850,10 @@ describe.each(getConfiguredTestDialects())(
         ]);
       expect(written.successful).toBe(1);
 
-      expect(await visibleIds(t, "dossiers")).toContain(dossier);
-      expect(await stateOf(t, arranged.releaseId)).toBe("blocked");
-      expect(await stoppedNotices(t, arranged)).toBe(1);
+      expect(await visibleIds(t, "dossiers")).not.toContain(dossier);
+      expect(await stateOf(t, arranged.releaseId)).toBe(before);
+      expect(before).not.toBe("blocked");
+      expect(await stoppedNotices(t, arranged)).toBe(0);
     });
 
     it("stops it when a bulk delete removes one of its documents", async () => {

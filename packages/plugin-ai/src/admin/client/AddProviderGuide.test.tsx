@@ -110,8 +110,18 @@ describe("the Add provider guide", () => {
         "A free-tier Google key lets Google use what you send to improve its models. Use a paid key for site content."
       )
     ).toBeTruthy();
+    pick("mistral");
+    expect(
+      screen.getByText(
+        "On Mistral’s free plan, Mistral may use what you send to train its models, and it doesn’t say whether paid plans differ. To opt out, turn off “Anonymous improvement data” under Privacy in Mistral’s Admin panel. (Mistral’s terms, read 23 December 2026.)"
+      )
+    ).toBeTruthy();
     pick("gateway");
-    expect(screen.getByText(/falls back to Vercel’s keys/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "With your own key, the Gateway falls back to Vercel’s keys when yours fails, unless “No Fallback to Vercel Keys” is turned on in Vercel."
+      )
+    ).toBeTruthy();
   });
 
   it("asks an OpenAI-compatible service's name and address, warns as the address calls for, and writes them into the line", () => {

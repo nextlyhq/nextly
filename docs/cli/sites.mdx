@@ -107,7 +107,7 @@ Before it sends the command, the command line:
 - reads the site's discovery document. While the site's AI access is Off it stops with "AI access is off on example.com: an owner turns it on in Settings › AI › Access". It never falls back to a database, even with a live `DATABASE_URL` set;
 - checks that the site's command door offers the command. One it doesn't is refused before anything is sent, with "needs Nextly 0.0.2-alpha.90 or later on example.com": upgrade Nextly on the site, or install the plugin that adds the command;
 - finds your sign-in to the site, renewing it when it is due. Without one, it stops and names `nextly login live`. A sign-in is sent only to the address it was made at: a saved site whose address and issuer name different places is refused, and nothing is sent to either.
-- uses your own sign-in only when you run the command at a terminal and no coding agent is running it. When an agent runs it (Claude Code, Cursor, Codex and others are recognised from their environment), or no terminal is attached, it asks the site for an agent pass made from your sign-in and sends only that pass. The pass lasts 4 hours and is named for the agent, or "an agent". It is kept beside your sign-in, so that agent's next commands use the same pass and count as one agent session on the site. A pass the site has revoked is replaced once. While the site's AI access is Off, no pass is issued and the command stops with the site's message.
+- uses your own sign-in only when you run the command at a terminal and no coding agent is running it. When an agent runs it (Claude Code, Grok Build (formerly Cursor), Codex and others are recognised from their environment), or no terminal is attached, it asks the site for an agent pass made from your sign-in and sends only that pass. The pass lasts 4 hours and is named for the agent, or "an agent". It is kept beside your sign-in, so that agent's next commands use the same pass and count as one agent session on the site. A pass the site has revoked is replaced once. While the site's AI access is Off, no pass is issued and the command stops with the site's message.
 
 ### When a run waits for approval
 
@@ -125,6 +125,16 @@ Nothing a terminal can send approves it: no answer, flag or command. The request
 - **Anywhere else** (output that isn't a terminal, `--json` or `NEXTLY_OUTPUT=json`, `--no-wait`, CI, an agent pass, or a coding agent's run, even in a terminal) it prints the summary and the link and ends at once with 5, for you or the agent to follow. An agent is never kept waiting on a person. Under `--json` the document's `approval` carries the request's `id`, `link`, `expiresAt`, `state` and `summary`.
 
 Only an address on the site's own origin is opened or drawn. A link to anywhere else is printed and nothing more.
+
+### Batch your changes into one plan
+
+An agent with several changes to make on a live site, any of which may need a person's approval, should send them as one plan with [`nextly plan run`](/docs/cli/plan-run) rather than one command at a time: the person is asked once, on one approval page, instead of once per change. List the commands in a JSON file (or pipe them in with `-`), each with its `--data`:
+
+```bash
+nextly plan run changes.json --site live
+```
+
+Where any change needs approval, the whole plan waits as one request; otherwise every change runs now, in order, stopping at the first that fails. The changes in one plan must not depend on each other: each is planned against the site as it is before the first runs. Try it with `--dry-run` first to see the combined summary and whether it would run, wait or be refused.
 
 ### When a run asks first
 

@@ -42,6 +42,7 @@ import { isUuid } from "../../../domains/collections/services/collection-id";
 import { extractFieldGroupReferences } from "../../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../../domains/field-groups/storage/field-group-type-key";
 import { isBlank } from "../../../domains/i18n/blank-value";
+import { heldOverlayOf } from "../../../domains/i18n/held-text";
 import { storesPerLanguage } from "../../../domains/i18n/per-language-storage";
 import type { LaidOutEntity } from "../../../domains/i18n/per-language-storage-layout";
 import {
@@ -790,7 +791,11 @@ function structureOfDraftValue(
     state.unkeyed.push(`${key} (${draft.locale ?? "no language"})`);
   }
   const split = splitSharedStructure(held, shape);
-  if (split.overlay !== undefined) keepText(split.overlay);
+  // Kept as a held draft keeps a language's text: a one-instance group's by the id of the instance
+  // this draft holds (`heldOverlayOf`), so it is laid only on that instance.
+  if (split.overlay !== undefined) {
+    keepText(heldOverlayOf(split.overlay, split.structure, shape));
+  }
   return split.structure;
 }
 

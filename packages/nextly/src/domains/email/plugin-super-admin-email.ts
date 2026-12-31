@@ -12,7 +12,8 @@
  * - **Rate-limited:** the event's `perDay` (1 to 3) and 5 per plugin in 24
  *   hours, counted in core's own key space, failing closed. A failed queue
  *   gives the count back. A `dedupeKey` already sent is skipped before
- *   anything is counted, and becomes the provider's idempotency key.
+ *   anything is counted, and becomes the provider's idempotency key; one
+ *   another call is sending is `unavailable` until that call has.
  * - **On the record:** one owners-only Activity log row per email, written as
  *   the System in the same transaction as the queued emails, naming the
  *   plugin, the event and how many owners: never the subject, the body or an
@@ -37,12 +38,14 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { asciiSkeleton } from "../../shared/lib/confusable-skeleton";
 import type {
   AdmittedReservation,
   LimitReservation,
 } from "../limits/plugin-limiter";
 import {
   DEDUPE_RULE,
+  SENDING_RULE,
   type SuperAdminEmailsPerDay,
 } from "../limits/plugin-super-admin-email-limits";
 
@@ -130,7 +133,14 @@ export type SuperAdminEmailProblem =
   | "plugin-name-misleading"
   | "in-transaction";
 
-/** @experimental What `ctx.notify.superAdmins` came to. It never throws. */
+/**
+ * @experimental What `ctx.notify.superAdmins` came to. It never throws.
+ *
+ * `unavailable` means the emails were not sent, or not known to be: the
+ * database did not answer, or another call with the same `dedupeKey` is
+ * sending it and has not finished. Ask again later with the same key: a key
+ * whose emails were sent is `skipped` as a `duplicate`, so none goes twice.
+ */
 export type SuperAdminEmailResult =
   | { status: "queued"; recipients: number }
   | { status: "skipped"; reason: SuperAdminEmailSkipReason }
@@ -370,8 +380,10 @@ function dedupeKeyProblem(key: unknown): boolean {
 
 /**
  * Look-alikes of Latin letters, from the Cyrillic and Greek alphabets and a
- * few symbols, folded to the letter they pass for, so a word spelled with
- * them reads as the word.
+ * few symbols, folded to the letter they pass for before the skeleton is
+ * read. Kept beside Unicode's data because UTS #39 gives some of them a
+ * prototype that is not an ASCII letter (Greek epsilon's is Latin open e),
+ * or none, so the skeleton alone would leave them out of the word.
  */
 const CONFUSABLES: ReadonlyMap<string, string> = new Map(
   Object.entries({
@@ -443,17 +455,19 @@ const CONFUSABLES: ReadonlyMap<string, string> = new Map(
 );
 
 /**
- * `text` as the "Nextly" check reads it: NFKC-normalised (full-width letters
- * become plain ones), invisible characters dropped, look-alikes folded,
- * lower case, and everything but letters and digits removed, so spaced or
- * dotted letters join up.
+ * `text` as the "Nextly" check reads it: full-width letters made plain and
+ * the look-alikes above folded, then its UTS #39 skeleton toward ASCII
+ * (`asciiSkeleton`: every look-alike
+ * Unicode's confusables data names, and the Latin small capitals, read as
+ * the letters they pass for), lower case, and everything but letters and
+ * digits removed, so spaced or dotted letters join up and invisible
+ * (default-ignorable) characters fall out with the rest.
  */
 function wordsOf(text: string): string {
-  // Invisible (default-ignorable) characters fall out with everything else
-  // that is not a letter or digit, at the end.
-  return Array.from(text.normalize("NFKC"))
+  const folded = Array.from(text.normalize("NFKC"))
     .map(character => CONFUSABLES.get(character) ?? character)
-    .join("")
+    .join("");
+  return asciiSkeleton(folded)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 }
@@ -648,7 +662,7 @@ export interface PluginSuperAdminEmailDeps {
   alreadySent(entityId: string): Promise<boolean>;
   /**
    * Count one email against the event's and the plugin's allowances, and
-   * claim its dedupe key, in one update.
+   * hold its dedupe key while it is sent, in one update.
    */
   reserve(
     plugin: string,
@@ -656,6 +670,8 @@ export interface PluginSuperAdminEmailDeps {
     perDay: SuperAdminEmailsPerDay,
     dedupeKey?: string
   ): Promise<LimitReservation>;
+  /** Hold a dedupe key as sent, once its emails are queued. */
+  sent(plugin: string, event: string, dedupeKey: string): Promise<unknown>;
   /** Give a reservation back. */
   release(reservation: AdmittedReservation): Promise<unknown>;
   /** Whether every instance counts in one limit store, for the log. */
@@ -935,20 +951,28 @@ async function queueAll(
 }
 
 /**
- * What a reservation that was not admitted comes to, with its log level: a
- * call refused by its dedupe key alone lost to another with the same key, so
- * it is a duplicate, not over its allowance; any other refusal is the limit;
- * a store that did not answer is unavailable.
+ * What a reservation that was not admitted comes to, with its log level. Its
+ * dedupe key already sent, it is a duplicate, not over its allowance. The key
+ * held by another call, it is one only where that call has sent it by now
+ * (`sentSince`): until then that call may fail, or its process have ended, so
+ * the answer is unavailable, to be asked again. Any other refusal is the
+ * limit; a store that did not answer is unavailable.
  */
-function notAdmitted(
-  reservation: Exclude<LimitReservation, { status: "admitted" }>
-): ["debug" | "warn", SuperAdminEmailResult] {
+async function notAdmitted(
+  reservation: Exclude<LimitReservation, { status: "admitted" }>,
+  sentSince: () => Promise<boolean>
+): Promise<["debug" | "warn", SuperAdminEmailResult]> {
   if (reservation.status === "unavailable") {
     return ["warn", { status: "unavailable" }];
   }
-  if (reservation.refusedBy.includes(DEDUPE_RULE)) {
+  const held = reservation.refusedBy.includes(SENDING_RULE);
+  if (
+    reservation.refusedBy.includes(DEDUPE_RULE) ||
+    (held && (await sentSince()))
+  ) {
     return ["debug", { status: "skipped", reason: "duplicate" }];
   }
+  if (held) return ["warn", { status: "unavailable" }];
   return [
     "warn",
     {
@@ -983,7 +1007,7 @@ async function send(
   }
   // The site as the email names it, read before anything is counted.
   const site = await deps.site();
-  // 9. The count and the dedupe key's claim, in one update, failing closed.
+  // 9. The count and the hold on the dedupe key, in one update, failing closed.
   const reservation = await deps.reserve(
     sender.name,
     call.event,
@@ -991,7 +1015,11 @@ async function send(
     call.dedupeKey
   );
   if (reservation.status !== "admitted") {
-    return line(...notAdmitted(reservation));
+    return line(
+      ...(await notAdmitted(reservation, () =>
+        deps.alreadySent(ready.entityId)
+      ))
+    );
   }
   // 10. The row and the emails, in one transaction.
   const { label } = call;
@@ -1024,5 +1052,12 @@ async function send(
           }),
     }))
   );
+  // Best effort: the row written with the emails says they were sent too, for
+  // as long as the activity log keeps it.
+  if (call.dedupeKey !== undefined) {
+    await deps
+      .sent(sender.name, call.event, call.dedupeKey)
+      .catch(() => undefined);
+  }
   return line("info", { status: "queued", recipients });
 }

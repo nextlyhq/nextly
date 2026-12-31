@@ -10,7 +10,8 @@
  * Every admin user has one. The count is the server's: it is read once on a
  * page load, again when the admin's browser tab regains focus and every minute
  * while it is visible, so it agrees on every browser and device. Nothing else
- * is read until the Inbox is opened, and opening it marks nothing read.
+ * is read until the Inbox is opened, and opening it marks nothing read. The
+ * popover's own code comes as the pointer or the focus reaches the button.
  *
  * On a phone (narrower than 768px) the Inbox is in the menu drawer, where a
  * popover would open over the drawer it came from; there the button leads to
@@ -28,7 +29,7 @@ import { ROUTES } from "@admin/constants/routes";
 import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { cn } from "@admin/lib/utils";
 
-import { InboxPopover } from "./InboxPopover";
+import { LazyInboxPopover, preloadInboxPopover } from "./LazyInboxPopover";
 import { useUnreadNoticeCounts } from "./useNotices";
 
 export interface InboxButtonProps {
@@ -93,6 +94,8 @@ export function InboxButton({
           title="Inbox"
           data-testid="inbox-button"
           className={buttonClass}
+          onPointerEnter={preloadInboxPopover}
+          onFocus={preloadInboxPopover}
         >
           {face}
         </button>
@@ -104,7 +107,7 @@ export function InboxButton({
         className="p-0 w-auto"
         aria-labelledby={headingId}
       >
-        <InboxPopover
+        <LazyInboxPopover
           headingId={headingId}
           onFollowLink={() => setOpen(false)}
         />

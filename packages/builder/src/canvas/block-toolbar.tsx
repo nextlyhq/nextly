@@ -193,8 +193,17 @@ function fadedAside(
     inside: boolean;
     covered: boolean;
     document: EditorState["document"];
+    /**
+     * The bar holds the text buttons. Then it never fades, as it never steps
+     * aside for typing either: the focus is in the words, not the bar, so a
+     * faded bar would let a press on Word style or Turn into through to the
+     * block beneath, and the words' own buttons would vanish under the
+     * pointer.
+     */
+    holdsText: boolean;
   }
 ): { "data-faded"?: ""; "data-lets-through"?: "" } {
+  if (over.holdsText) return {};
   if (hovered === null || selectedIds.includes(hovered)) return {};
   const letsThrough = { "data-faded": "", "data-lets-through": "" } as const;
   if (withinSelection(over.document, hovered, selectedIds)) {
@@ -205,6 +214,18 @@ function fadedAside(
     pathTo(over.document, id).some(node => node.id === hovered)
   );
   return parent ? { "data-faded": "" } : letsThrough;
+}
+
+/**
+ * What a pointer coming onto the bar does: looks beneath it for a block it
+ * covers (`toolbar-beneath`), except while the bar holds the text buttons,
+ * when a pointer coming onto them is heading for one of them.
+ */
+function lookingBeneath(
+  served: unknown,
+  lookBeneath: (event: React.PointerEvent<HTMLElement>) => void
+): ((event: React.PointerEvent<HTMLElement>) => void) | undefined {
+  return served === null ? lookBeneath : undefined;
 }
 
 /**
@@ -1085,6 +1106,7 @@ export function BlockToolbar({
     inside: placement?.side === "inside",
     covered,
     document,
+    holdsText: served !== null,
   });
 
   return (
@@ -1128,7 +1150,7 @@ export function BlockToolbar({
         onBlur={served === null ? undefined : onTextBlur}
         // A block the bar covers whole is reached by coming onto the bar from
         // anywhere but the selection (`toolbar-beneath`).
-        onPointerEnter={lookBeneath}
+        onPointerEnter={lookingBeneath(served, lookBeneath)}
       >
         <BarLockControl
           lock={lock}

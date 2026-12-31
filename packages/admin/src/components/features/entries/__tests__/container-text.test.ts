@@ -121,6 +121,31 @@ describe("withTextFrom", () => {
     expect(withTextFrom(current, source, SLIDES, true)).toEqual(current);
   });
 
+  it("lays no text on a virtual field, which is stored in no language", () => {
+    const cards = {
+      type: "repeater",
+      name: "cards",
+      fields: [
+        { type: "text", name: "caption" },
+        { type: "text", name: "summary", virtual: true },
+        { type: "text", name: "excerpt", options: { virtual: true } },
+      ],
+    };
+    const row = (words: string) => ({
+      id: "r1",
+      caption: words,
+      summary: words,
+      excerpt: words,
+    });
+
+    expect(withTextFrom([row("primero")], [row("first")], cards, true)).toEqual(
+      [{ ...row("primero"), caption: "first" }]
+    );
+    expect(
+      holdsTranslatedText({ ...cards, fields: cards.fields.slice(1) }, true)
+    ).toBe(false);
+  });
+
   it("lays a group's text from the source, keeping its shared values", () => {
     const seo = {
       type: "group",

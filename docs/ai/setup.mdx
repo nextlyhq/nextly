@@ -22,7 +22,7 @@ In order, each step skipped where it is already done:
 
 Running it again asks only what is still open.
 
-It needs "Manage AI settings": at first, only Admin holds it.
+It needs "Manage AI settings": at first, only Admin holds it. To set AI up in the admin instead, see [Set AI up in the admin](/docs/ai/settings#set-ai-up-in-the-admin). Before you choose a provider, read [what it does with your data](/docs/ai/providers). No Nextly account or license is needed: see [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly).
 
 ## The key and the environment file
 
@@ -37,6 +37,7 @@ A file with a quoted value running over several lines can't be edited with certa
 - fills an empty `NAME=` line in place (as `nextly plugins add` writes one);
 - never overwrites a line that holds another value: it stops and names the file and the variable;
 - leaves every other line as it is;
+- makes a new file readable and writable by your user account alone. Windows doesn't keep these file permissions: there the file follows the permissions of its folder;
 - refuses a file git tracks or doesn't ignore, one whose ignore status can't be told because git can't be run, and a link that leads out of the project. A tracked file needs more than an ignore line: `git rm --cached <file>` stops git keeping it.
 
 A key is never a command-line argument, which your shell's history and the process list would keep: `--key` and `--api-key` are refused. No mode prints a key, nor any part of one.

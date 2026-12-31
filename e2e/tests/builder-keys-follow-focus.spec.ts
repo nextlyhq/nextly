@@ -26,6 +26,7 @@ import {
   selection,
   structure,
 } from "./canvas/editor-driver";
+import { appliedStyleRow, blockStyleTiles } from "./support/inspector-top";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -85,7 +86,7 @@ async function showPanel(page: Page, name: string): Promise<void> {
   await expect(item).toHaveAttribute("aria-pressed", "true");
 }
 
-/** Select a block and open the Style tab. */
+/** Select a block and open the Style tab, with its "Applied style" row. */
 async function styleTabOf(page: Page, id: string): Promise<void> {
   await clearSelection(page);
   await clickBlock(page, id);
@@ -93,9 +94,7 @@ async function styleTabOf(page: Page, id: string): Promise<void> {
   await inspector(page)
     .getByRole("tab", { name: "Style", exact: true })
     .click();
-  await expect(
-    inspector(page).getByRole("radiogroup", { name: "Block style" })
-  ).toBeVisible();
+  await expect(appliedStyleRow(page)).toBeVisible();
 }
 
 /**
@@ -205,28 +204,31 @@ test.describe("keys follow focus", () => {
   }) => {
     await openEditorWith(page, [section(FIRST, "First")], FIRST);
     await styleTabOf(page, FIRST);
-    const tiles = inspector(page).getByRole("radiogroup", {
-      name: "Block style",
-    });
-    const hero = tiles.getByRole("radio", { name: /Hero/ });
-    const plain = tiles.getByRole("radio", { name: /Plain/ });
+    // The tiles, in the cards the row's "Change" opens, opened again where
+    // a click elsewhere closed them.
+    const tile = async (name: RegExp) =>
+      (await blockStyleTiles(page)).getByRole("radio", { name });
 
+    const hero = await tile(/Hero/);
     await hero.focus();
     await page.keyboard.press("Space");
+    // The keyboard steps with the cards still open.
     await expect(hero).toHaveAttribute("aria-checked", "true");
     const notice = page.locator(".nx-notices__item");
     await expect(notice).toContainText("Style changed to Hero");
 
     await notice.getByRole("button", { name: "Undo" }).click();
-    await expect(plain).toHaveAttribute("aria-checked", "true");
+    await expect(appliedStyleRow(page)).toContainText("Plain");
+    await expect(await tile(/Plain/)).toHaveAttribute("aria-checked", "true");
     await expect(notice).toHaveCount(0);
 
-    // A click on a tile is meant, and says nothing.
-    await hero.click();
-    await expect(hero).toHaveAttribute("aria-checked", "true");
+    // A click on a tile is meant, and says nothing: it closes the cards,
+    // and the row names the choice.
+    await (await tile(/Hero/)).click();
+    await expect(appliedStyleRow(page)).toContainText("Hero");
     await expect(notice).toHaveCount(0);
 
-    await hero.focus();
+    await (await tile(/Hero/)).focus();
     await page.keyboard.press("Backspace");
     expect(await structure(page)).toContain(FIRST);
   });

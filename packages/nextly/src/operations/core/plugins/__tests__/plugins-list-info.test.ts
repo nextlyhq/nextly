@@ -58,10 +58,12 @@ function info(overrides: Partial<PluginInfo> = {}): PluginInfo {
     adminPageCount: 1,
     hasSettings: true,
     renamed: {},
+    parts: [],
     manifest: {
       outbound: [],
       rawSql: false,
       completesLogins: false,
+      issuesAiAppPasses: false,
       secrets: [],
       provides: [],
       requires: {},
@@ -322,9 +324,9 @@ describe("nextly plugins info", () => {
 
 describe("the first line each prints", () => {
   // The start-up timing stops each command at its first line and holds it to the one the command
-  // declares (`wrongFirstLine`), as a person's run: no coding agent's hint before it. Judged here
-  // on the runs it can meet: a list, an empty list, a page, a plugin's details, and a name no
-  // plugin has, whose refusal is the run's first line.
+  // declares (`wrongFirstLine`), as a person's run: no coding agent's hint before it. Both read
+  // the project's configuration, so both say so first, on standard error, whatever they answer:
+  // a list, an empty list, a page, a plugin's details, and a name no plugin has.
   beforeEach(() => {
     const person = asPerson(process.env);
     for (const key of Object.keys(process.env)) {
@@ -341,11 +343,14 @@ describe("the first line each prints", () => {
   ] as const)("is the line it declares, for %s", async (_case, args, infos) => {
     registered.infos = [...infos];
     const run = await runProgram(args);
-    const line = firstNonBlankLine(run.stdout) ?? firstNonBlankLine(run.stderr);
+    const line = firstNonBlankLine(run.stderr);
     const program = createProgram();
     expect(
       wrongFirstLine(program, commandPathOf(program, [...args]), line)
     ).toBeUndefined();
+    // Never on standard output, which holds the answer alone.
+    expect(line).toBe("Reading this project's plugins...");
+    expect(run.stdout).not.toContain(line);
   });
 });
 
@@ -405,6 +410,7 @@ describe("pluginInfoLines", () => {
           timeoutSeconds: 120,
           rawSql: true,
           completesLogins: true,
+          issuesAiAppPasses: false,
           secrets: ["apiKey"],
           provides: ["acme/payments"],
           requires: { "acme/webhooks": ">=2.0.0" },

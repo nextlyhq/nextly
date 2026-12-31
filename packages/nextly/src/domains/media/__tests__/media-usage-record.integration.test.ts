@@ -23,6 +23,7 @@ import { inspect } from "node:util";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import {
   defineCollection,
   defineFieldGroup,
@@ -51,6 +52,9 @@ import {
   MEDIA_USAGE_RECORDED_KEY,
 } from "../usage/media-usage-store";
 import { reindexMediaUsage } from "../usage/reindex-usage";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 type Doc = Record<string, unknown>;
 
@@ -554,15 +558,20 @@ describe.each(getConfiguredTestDialects())(
 
       const result = await reindexMediaUsage({
         adapter: t.adapter,
+        heldLanguages: async () => [],
         collections: {
           slugs: async () => ["usageposts", "usagenotes"],
-          rebuild: slug =>
-            t.getService("collectionService").rebuildMediaUsage(slug),
+          rebuild: (slug, heldLanguages) =>
+            t
+              .getService("collectionService")
+              .rebuildMediaUsage(slug, heldLanguages),
         },
         singles: {
           slugs: async () => ["usagesite"],
-          rebuild: slug =>
-            t.getService("singleEntryService").rebuildMediaUsage(slug),
+          rebuild: (slug, heldLanguages) =>
+            t
+              .getService("singleEntryService")
+              .rebuildMediaUsage(slug, heldLanguages),
         },
         meta: t.getService("metaService"),
       });
@@ -1136,7 +1145,7 @@ describe.each(getConfiguredTestDialects())(
         and: [{ column: "documentId", op: "=", value: id }],
       });
       await withAdvertisedParameterLimit(() =>
-        t.getService("collectionService").rebuildMediaUsage("usagewide")
+        t.getService("collectionService").rebuildMediaUsage("usagewide", [])
       );
       expect(await recordedFor(t, "collection", "usagewide", id)).toEqual(all);
     });
@@ -1308,7 +1317,7 @@ describe.each(getConfiguredTestDialects())(
 
         const rebuild = t
           .getService("collectionService")
-          .rebuildMediaUsage("usagewide");
+          .rebuildMediaUsage("usagewide", []);
         const waited = await untilAnotherWaitsOnALock();
         release();
         await write;
@@ -1437,7 +1446,7 @@ describe.each(getConfiguredTestDialects())(
       });
       await t
         .getService("collectionService")
-        .rebuildMediaUsage("usagekeptposts");
+        .rebuildMediaUsage("usagekeptposts", []);
       expect(await recordedFor(t, "collection", "usagekeptposts", id)).toEqual(
         both
       );

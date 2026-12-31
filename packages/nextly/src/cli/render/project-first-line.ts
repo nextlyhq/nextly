@@ -3,11 +3,12 @@
  * line is its own output, printed once it has run (`first-line.ts`): the operation's own answer,
  * a dry run's opening line where it offers one, or, under `--json`, its document, which starts
  * with its result shape's name. Each is held to that, so a warning printed while it loads, or
- * another command's answer, is not taken for it.
+ * another command's answer, is not taken for it. One that evaluates the project's configuration,
+ * whose loading takes a second or more, starts with a line saying so instead.
  */
 import type { OperationDefinition } from "../../operations/definition";
 import { DRY_RUN_DONE } from "../dry-run";
-import { ownLine, type FirstLine } from "../first-line";
+import { ownLine, startLine, type FirstLine } from "../first-line";
 
 import { documentSchemaOf } from "./document-schema";
 
@@ -23,16 +24,6 @@ const OWN_ANSWERS: Readonly<Record<string, RegExp>> = {
   // The script's own first line: zsh's must be `#compdef`, the others name their shell.
   completion:
     /(#compdef nextly|# nextly completion for (bash|fish|PowerShell))/,
-  // The table's first column name (`--fields` may lead with any of them), the count when a page
-  // holds none, or an empty list's sentence.
-  "plugins.list":
-    /((name|version|enabled|collections|routes|permissions)\b|\d+ (of \d+|shown)\.|No plugins registered\.)/,
-  // The plugin's name, alone on the line, or the refusal of a name no plugin has.
-  "plugins.info": /([@a-z0-9][\w@/.-]*$|✗ Plugin ".*" not found\.)/,
-  // A plugin's line (short name · package · tier), what a search left out or found nothing of, or
-  // the closing line when nothing else is said.
-  "plugins.search":
-    /(\S+ · \S+ · (Official|Labs|Community)\b|No Official or Labs plugin matches|\d+ plugins? that (doesn't|don't) fit|Plugins made by other people)/,
   // A saved site's name and address, or that none is saved.
   "sites.list": /(No site is saved in |\S+ {2,}\S+)/,
   // The removal, or the refusal of a name no saved site has (a dry run's too).
@@ -41,6 +32,15 @@ const OWN_ANSWERS: Readonly<Record<string, RegExp>> = {
   "telemetry.enable": /Telemetry enabled\./,
   "telemetry.disable": /Telemetry disabled\./,
   "telemetry.reset": /Telemetry consent reset\./,
+  // Said as its plan starts reading the project and the registry, before either answers.
+  upgrade: /Starting the upgrade\.\.\./,
+};
+
+/** What an operation that evaluates the project's configuration says before it loads. */
+const READS_CONFIGURATION: Readonly<Record<string, string>> = {
+  "plugins.list": "Reading this project's plugins...",
+  "plugins.info": "Reading this project's plugins...",
+  "plugins.search": "Reading what this project can use...",
 };
 
 /** `text`, matched as it is written. */
@@ -52,6 +52,8 @@ function literal(text: string): string {
 export function projectFirstLine(
   operation: Pick<OperationDefinition, "id" | "version" | "dryRun">
 ): FirstLine {
+  const starts = READS_CONFIGURATION[operation.id];
+  if (starts !== undefined) return startLine(starts, "no database");
   const own = OWN_ANSWERS[operation.id];
   const forms = [
     ...(own === undefined ? [] : [own.source]),

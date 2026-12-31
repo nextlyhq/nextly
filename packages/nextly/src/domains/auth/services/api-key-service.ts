@@ -45,8 +45,10 @@ import { createHash, randomBytes, randomUUID } from "crypto";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import {
   and,
+  count,
   desc,
   eq,
+  gt,
   inArray,
   isNull,
   lt,
@@ -55,18 +57,21 @@ import {
   type SQL,
 } from "drizzle-orm";
 
+import { keyHoldsPermission } from "../../../auth/access/key-permission";
 import {
-  keyCallerHoldsSuperAdmin,
+  apiKeyScopeFrom,
   type GrantedPermission,
 } from "../../../auth/authenticated-scope";
-import { accountIsActive } from "../../../auth/session/session-standing";
+import {
+  accountIsActive,
+  readSessionStanding,
+} from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
 import { isMissingColumnError } from "../../../database/missing-column";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors/nextly-error";
 import { AGENT_KEY_MUST_END } from "../../../schemas/_zod/api-keys";
-import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { apiKeys as apiKeysMysql } from "../../../schemas/api-keys/mysql";
 import type { apiKeys as apiKeysPg } from "../../../schemas/api-keys/postgres";
 import type { apiKeys as apiKeysSqlite } from "../../../schemas/api-keys/sqlite";
@@ -114,6 +119,7 @@ import {
   rowLockServer,
   type AuditEventKind,
 } from "../../audit/audit-log-writer";
+import type { MetaService } from "../../meta/services/meta-service";
 import type { LastSuperAdminTx } from "../../users/services/last-super-admin";
 import { isPublishWithoutReview } from "../../workflows/permissions";
 import { closeApiKeyExpiryAlert } from "../api-key-expiry-alerts";
@@ -182,6 +188,10 @@ export type ApiKeyStanding =
       roles: readonly string[];
       /** The key's grants, as authentication resolves them. */
       grants: readonly GrantedPermission[];
+      /** Whether an admin marked the key as an agent's. */
+      forAgent: boolean;
+      /** When the key expires, or `null` for a key that never does. */
+      expiresAt: Date | null;
     };
 
 /** The columns a key is judged by, as both of its lookups read them. */
@@ -531,14 +541,11 @@ export async function apiKeyViewer(
     userId: string;
     authMethod: string;
     permissions: readonly string[];
-  } & Parameters<typeof keyCallerHoldsSuperAdmin>[0]
+  } & Parameters<typeof apiKeyScopeFrom>[0]
 ): Promise<(key: ApiKeyMeta) => ApiKeyMeta> {
   const byKey = caller.authMethod === "api-key";
-  // A key carrying its maker's super-admin authority holds every permission,
-  // as every other way in treats it, its grant list notwithstanding.
   const readsUsers = byKey
-    ? keyCallerHoldsSuperAdmin(caller) ||
-      caller.permissions.includes(permissionSlug("read", "users"))
+    ? keyHoldsPermission(apiKeyScopeFrom(caller), "read", "users") === true
     : await hasPermission(caller.userId, "read", "users");
   return key =>
     readsUsers || (!byKey && key.owner?.id === caller.userId)
@@ -636,9 +643,9 @@ function keyGrantsServable(entry: KeyGrantsEntry, now: number): boolean {
 /**
  * Distinct rows, keyed on the slug — the identity a grant is stored under.
  *
- * A key's grants are kept as rows, not slugs: the slug (`read-posts`) is what
- * every check compares and what a rule is handed, and the row also names
- * the `action` and `resource` it grants. A stored slug cannot be decomposed
+ * A key's grants are kept as rows, not slugs: the row names the `action` and
+ * `resource` it grants, which every check asks, and its slug (`read-posts`) is
+ * what a rule is handed. A stored slug cannot be decomposed
  * back into those parts — a deliberately custom one (`manage-api-keys`, on action `update`) is
  * explicitly supported by `RolePermissionService`, so splitting on the hyphen
  * would invent a resource that no row names.
@@ -647,6 +654,18 @@ function dedupeGrants(rows: GrantedPermission[]): GrantedPermission[] {
   const bySlug = new Map<string, GrantedPermission>();
   for (const row of rows) if (!bySlug.has(row.slug)) bySlug.set(row.slug, row);
   return Array.from(bySlug.values());
+}
+
+/**
+ * Whether a read-only key holds this permission of its creator's: one whose
+ * action reads, `read` or a site's own `read-…`, and whose slug says so, since
+ * the slug is what the key's summary shows a person.
+ */
+function readsOnly({ action, slug }: GrantedPermission): boolean {
+  return (
+    (action === "read" || action.startsWith("read-")) &&
+    slug.startsWith("read-")
+  );
 }
 
 /**
@@ -1073,6 +1092,48 @@ export class ApiKeyService extends BaseService {
     return rows.map(row => this.toMeta(row));
   }
 
+  /**
+   * One page of the keys marked for an agent that still work, newest first,
+   * with how many there are: neither revoked nor past their expiry. One
+   * person's, or everybody's with a null `person`, and only those with one of
+   * `ids` when given. None on a database `nextly migrate` has not yet given
+   * the agent mark, which holds no marked key.
+   *
+   * Who may see whose is the caller's to decide first.
+   *
+   * @experimental
+   */
+  async standingAgentKeys(
+    { person, ids }: { person: string | null; ids?: readonly string[] },
+    { limit, offset }: { limit: number; offset: number }
+  ): Promise<{ items: ApiKeyMeta[]; total: number }> {
+    // An empty IN list is not valid SQL on every dialect.
+    if (ids?.length === 0 || !(await this.agentMarkStored())) {
+      return { items: [], total: 0 };
+    }
+    const keys = this.apiKeysTable;
+    const standing = and(
+      eq(keys.isActive, true),
+      eq(keys.forAgent, true),
+      or(isNull(keys.expiresAt), gt(keys.expiresAt, new Date())),
+      person === null ? undefined : eq(keys.userId, person),
+      ids === undefined ? undefined : inArray(keys.id, [...ids])
+    );
+    const rows = (await this.selectMeta(keys.forAgent)
+      .where(standing)
+      .orderBy(desc(keys.createdAt), desc(keys.id))
+      .limit(limit)
+      .offset(offset)) as ApiKeyRow[];
+    const [counted] = await this.db
+      .select({ value: count() })
+      .from(keys)
+      .where(standing);
+    return {
+      items: rows.map(row => this.toMeta(row)),
+      total: Number(counted?.value ?? 0),
+    };
+  }
+
   /** Lock the account of who is making a key change (see {@link lockSecurityActor}). */
   private lockActor(tx: unknown, by: SecurityActor | undefined): Promise<void> {
     return lockSecurityActor(
@@ -1294,6 +1355,7 @@ export class ApiKeyService extends BaseService {
    * @param opts.allUsers - When true, skips the ownership check
    * @param opts.by - Who is making the change, for its security row: omitted,
    *   `userId` is the person acting; `null`, trusted server code.
+   * @returns Whether this call turned the key off: false when it was off.
    *
    * @throws NextlyError(NOT_FOUND) if key doesn't exist or is not owned by userId
    */
@@ -1301,7 +1363,7 @@ export class ApiKeyService extends BaseService {
     id: string,
     userId: string,
     opts?: { allUsers?: boolean; by?: SecurityActor | null }
-  ): Promise<void> {
+  ): Promise<boolean> {
     const read = await this.keyWithMarkById(id, userId, opts);
     if (!read) {
       // Identifier moves to logContext — generic "Not found." in publicMessage.
@@ -1310,6 +1372,7 @@ export class ApiKeyService extends BaseService {
     const existing = read.meta;
 
     const now = new Date();
+    let endedHere = false;
     try {
       // In a transaction of its own, which on SQLite goes through the
       // adapter: a plain update made while another request's transaction is
@@ -1320,7 +1383,7 @@ export class ApiKeyService extends BaseService {
       // the key as active above, and the second's update then finds it
       // already off and changes nothing.
       const by = keyChangeActor(userId, opts?.by);
-      await this.withTransaction(async tx => {
+      endedHere = await this.withTransaction(async tx => {
         await this.lockActor(tx, by);
         const revoked = affectedRowCount(
           await (tx as typeof this.db)
@@ -1334,7 +1397,7 @@ export class ApiKeyService extends BaseService {
             ),
           this.dialect
         );
-        if (revoked === 0) return;
+        if (revoked === 0) return false;
         const left = await this.keyAsLeftIn(tx, id, read.mark);
         await recordApiKeyChange(tx, "api-key-revoked", by, {
           id: existing.id,
@@ -1344,6 +1407,7 @@ export class ApiKeyService extends BaseService {
           expiresAt: existing.expiresAt,
           forAgent: left ? Boolean(left.forAgent) : existing.forAgent === true,
         });
+        return true;
       });
     } catch (error) {
       // Normalise raw driver errors before mapping so the right NextlyError
@@ -1353,6 +1417,7 @@ export class ApiKeyService extends BaseService {
     // A revoked key is no longer about to expire: close its expiry alert for
     // everyone who received it. After the revoke, and never failing it.
     await closeApiKeyExpiryAlert({ id, name: existing.name }, this.logger);
+    return endedHere;
   }
 
   /**
@@ -1411,7 +1476,7 @@ export class ApiKeyService extends BaseService {
    * Rows rather than slugs, because a slug cannot be split back into the
    * action and resource it grants, and the scope keeps both for whatever
    * asks of the key. A rule judging the key is handed each grant's stored
-   * slug, the one its coarse permission check tests.
+   * slug.
    *
    * Returns a COPY. The cached arrays are shared by every request this key
    * makes for the TTL, and the scope built from them is handed to plugin route
@@ -1497,19 +1562,22 @@ export class ApiKeyService extends BaseService {
    *
    * A role-based key grants its role's rows, and one whose role is gone
    * grants nothing. A read-only or full-access key grants its creator's live
-   * permissions, read-only keeping only the `read-*` ones; `validUntil` is
+   * permissions, read-only keeping only the reads ({@link readsOnly}); `validUntil` is
    * when one of the creator's roles lapses, after which the answer must be
-   * read again.
+   * read again. With `executor`, the creator's roles are read on it rather
+   * than on the process's registered database.
    */
   private async resolveGrantRows(
     tokenType: ApiKeyTokenType,
     roleId: string | null,
-    userId: string
+    userId: string,
+    executor?: unknown
   ): Promise<{ rows: GrantedPermission[]; validUntil?: number }> {
     const resolved = await this.resolveGrantRowsOfKind(
       tokenType,
       roleId,
-      userId
+      userId,
+      executor
     );
     // No key holds `publish-without-review-<slug>`, whatever its type, role or creator: publishing
     // past a workflow is a person's act, and a key may act for an agent. Dropped here, where every
@@ -1525,7 +1593,8 @@ export class ApiKeyService extends BaseService {
   private async resolveGrantRowsOfKind(
     tokenType: ApiKeyTokenType,
     roleId: string | null,
-    userId: string
+    userId: string,
+    executor?: unknown
   ): Promise<{ rows: GrantedPermission[]; validUntil?: number }> {
     // A role-based key holds its role directly, not through an assignment that
     // can lapse, so only a user-based key's answer has an end of this kind.
@@ -1549,19 +1618,11 @@ export class ApiKeyService extends BaseService {
     // The owner's next role expiry is read BEFORE the grants. Read after, a
     // role lapsing between the two reads would leave its grants in the entry
     // and its expiry out of it, and the entry would outlive the role.
-    const { validUntil } = await resolveUserRoles(userId);
-    const all = (await isSuperAdmin(userId))
+    const { validUntil } = await resolveUserRoles(userId, executor);
+    const all = (await isSuperAdmin(userId, executor))
       ? await this.resolveCataloguePermissionRows()
       : await this.resolveUserPermissionRows(userId);
-    // Still filtered on the STORED slug rather than on `action === "read"`.
-    // A deliberately custom slug is supported, so the two disagree — a row
-    // named `view-dashboard` on action `read` is excluded by the slug test
-    // and included by the action test, and widening what a read-only key
-    // holds is not this change's business.
-    const rows =
-      tokenType === "read-only"
-        ? all.filter(row => row.slug.startsWith("read-"))
-        : all;
+    const rows = tokenType === "read-only" ? all.filter(readsOnly) : all;
     return { rows, validUntil };
   }
 
@@ -1588,12 +1649,15 @@ export class ApiKeyService extends BaseService {
    * @param tokenType - The key's token type
    * @param roleId - The assigned role ID (only relevant for "role-based" keys)
    * @param userId - The key creator's user ID
+   * @param executor - Reads the creator's roles on it rather than on the
+   *   process's registered database
    * @returns Array of role slugs (e.g. `["editor"]` or `["super-admin", "editor"]`)
    */
   async resolveApiKeyRoles(
     tokenType: ApiKeyTokenType,
     roleId: string | null,
-    userId: string
+    userId: string,
+    executor?: unknown
   ): Promise<string[]> {
     if (tokenType === "role-based") {
       if (!roleId) return [];
@@ -1615,7 +1679,7 @@ export class ApiKeyService extends BaseService {
     // (`!roles.includes("suspended")`) then authorizes the request it exists
     // to refuse. Failing the request is the correct direction: a decision taken
     // on roles nobody could read is not a decision.
-    return listRoleSlugsForUserOrRefuse(userId);
+    return listRoleSlugsForUserOrRefuse(userId, executor);
   }
 
   private async resolveRolePermissionRows(
@@ -1775,27 +1839,46 @@ export class ApiKeyService extends BaseService {
    * Reads the key's row every time, as authentication does, and the creator's
    * standing through the same account-standing cache. Records no use: nothing
    * was presented. A failed read throws.
+   *
+   * With `own`, for work that belongs to one installation while another may be
+   * the one registered in the process, nothing is asked of the process: the
+   * creator's account is read on this service's own database, past the cache,
+   * and the AI access setting through `own.meta`.
    */
-  async keyStandingById(keyId: string): Promise<ApiKeyStanding> {
-    const judged = await this.judgedKey(eq(this.apiKeysTable.id, keyId));
+  async keyStandingById(
+    keyId: string,
+    own?: { meta: Pick<MetaService, "getEntry"> }
+  ): Promise<ApiKeyStanding> {
+    const judged = await this.judgedKey(
+      eq(this.apiKeysTable.id, keyId),
+      own === undefined
+        ? accountIsActive
+        : async userId =>
+            (await readSessionStanding(userId, this.adapter))?.isActive === true
+    );
     if (judged.verdict !== "active") return { verdict: judged.verdict };
-    const { row } = judged;
+    const { row, expiresAt } = judged;
     // A marked key is refused while AI access is Off, as REST authentication
     // refuses it then, so a run it started stops at its next check rather
     // than going on after AI was turned off. Read only for a marked key; a
     // setting that can't be read throws, and the run is refused.
     if (
       Boolean(row.forAgent) &&
-      (await agentKeyRefusalNow(getService("metaService"))) !== null
+      (await agentKeyRefusalNow(own?.meta ?? getService("metaService"))) !==
+        null
     ) {
       return { verdict: "ai-access-off" };
     }
     const tokenType = row.tokenType as ApiKeyTokenType;
     const roleId = row.roleId ?? null;
-    const [grants, roles] = await Promise.all([
-      this.resolveApiKeyGrants(tokenType, roleId, row.userId, row.id),
-      this.resolveApiKeyRoles(tokenType, roleId, row.userId),
+    // Read on this service's own database, and not from the grants kept for
+    // the key's requests, which follow the process's registered one: work that
+    // outlives a registration is judged by the installation it began on.
+    const [{ rows }, roles] = await Promise.all([
+      this.resolveGrantRows(tokenType, roleId, row.userId, this.db),
+      this.resolveApiKeyRoles(tokenType, roleId, row.userId, this.db),
     ]);
+    const grants = dedupeGrants(rows);
     return {
       verdict: "active",
       userId: row.userId,
@@ -1803,6 +1886,8 @@ export class ApiKeyService extends BaseService {
       roleId,
       roles,
       grants,
+      forAgent: Boolean(row.forAgent),
+      expiresAt,
     };
   }
 
@@ -1813,9 +1898,13 @@ export class ApiKeyService extends BaseService {
    *
    * Shared, so the key a raw-key authentication refuses is the key a lookup
    * by id refuses, for the same cause; two copies of these checks would agree
-   * on the day they were written and drift after.
+   * on the day they were written and drift after. `isActive` says how the
+   * creator's account is read.
    */
-  private async judgedKey(where: SQL): Promise<JudgedKey> {
+  private async judgedKey(
+    where: SQL,
+    isActive: (userId: string) => Promise<boolean> = accountIsActive
+  ): Promise<JudgedKey> {
     const rows = await this.keyStandingRows(where);
 
     if (rows.length === 0) return { verdict: "unknown" };
@@ -1839,7 +1928,7 @@ export class ApiKeyService extends BaseService {
     // refused at once on the instance that made it and within the cache's
     // lifetime elsewhere. A failed read throws rather than admitting the key.
     const standingAskedAt = performance.now();
-    if (!(await accountIsActive(row.userId))) {
+    if (!(await isActive(row.userId))) {
       return { verdict: "creator-inactive" };
     }
     return { verdict: "active", row, expiresAt, standingAskedAt };

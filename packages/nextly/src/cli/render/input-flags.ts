@@ -55,6 +55,8 @@ type InputShape =
       readonly open: boolean;
       /** The fields that take a list of text. */
       readonly lists: ReadonlySet<string>;
+      /** The fields the input must be given. */
+      readonly required: ReadonlySet<string>;
     };
 
 /** The shared flags that are input, by the input field each one sets. */
@@ -92,6 +94,11 @@ interface CommandInput {
     /** The hidden flag declared under the field's own name, only to refuse it. */
     readonly refused: { readonly flag: string; readonly attribute: string };
   })[];
+  /**
+   * The fields the command itself decides: the collection a collection's own command is of. Its
+   * schema doesn't name them, so `--data` giving one is refused as a field it does not take.
+   */
+  readonly preset: Readonly<Record<string, string>>;
 }
 
 /**
@@ -191,12 +198,27 @@ function inputShapeOf(input: unknown): InputShape {
     if (isTextList(field)) lists.add(name);
   }
   const extra = json.additionalProperties;
+  const required = new Set(
+    Array.isArray(json.required)
+      ? json.required.filter((name): name is string => typeof name === "string")
+      : []
+  );
   return {
     kind: "object",
     fields,
     open: extra !== undefined && extra !== false,
     lists,
+    required,
   };
+}
+
+/**
+ * Whether an input can take the field `name`: false only for a schema that names its fields and
+ * not this one. The flags every list shares are offered by it, so a command shows none it refuses.
+ */
+export function inputTakes(input: unknown, name: string): boolean {
+  const shape = inputShapeOf(input);
+  return shape.kind !== "object" || shape.open || shape.fields.has(name);
 }
 
 /**
@@ -292,7 +314,7 @@ export function addInputFlags(
   command: Command,
   operation: Partial<
     Pick<OperationDefinition, "input" | "positional" | "secretInputs">
-  >
+  > & { readonly preset?: Readonly<Record<string, string>> }
 ): void {
   if (operation.input === undefined) return;
   const shape = inputShapeOf(operation.input);
@@ -329,7 +351,13 @@ export function addInputFlags(
       refused: { flag, attribute: refused.attributeName() },
     };
   });
-  inputOfCommand.set(command, { shape, fieldFlags, positional, secrets });
+  inputOfCommand.set(command, {
+    shape,
+    fieldFlags,
+    positional,
+    secrets,
+    preset: operation.preset ?? {},
+  });
 }
 
 /** Each field's own description, as the input's JSON Schema publishes it, by its name. */
@@ -365,10 +393,38 @@ function takesTheRest(
 }
 
 /**
+ * Whether `field` is the last of `fields` and one the input may be given without: it may then be
+ * left out (`nextly upgrade [version]`).
+ */
+function mayBeLeftOut(
+  fields: readonly string[],
+  field: string,
+  shape: InputShape
+): boolean {
+  return (
+    fields.at(-1) === field &&
+    shape.kind === "object" &&
+    !shape.required.has(field)
+  );
+}
+
+/** How a command's usage shows the word for `field`: required, optional, or every word left. */
+function argumentSpelling(
+  fields: readonly string[],
+  field: string,
+  shape: InputShape
+): string {
+  const name = argumentName(field);
+  if (takesTheRest(fields, field, shape)) return `[${name}...]`;
+  return mayBeLeftOut(fields, field, shape) ? `[${name}]` : `<${name}>`;
+}
+
+/**
  * Declares each of `fields` as a word `command` takes after its own, in order, each required, with
  * the field's own description where its schema gives one; the last, where the input takes it as a
- * list, takes every word left and may be left out. That each is a text field of the input, or a
- * list of text for the last, is the list's start-up check, made where the list is assembled.
+ * list, takes every word left and may be left out, and otherwise may be left out where the input
+ * may be given without it. That each is a text field of the input, or a list of text for the last,
+ * is the list's start-up check, made where the list is assembled.
  */
 function addPositionalArguments(
   command: Command,
@@ -377,9 +433,8 @@ function addPositionalArguments(
   shape: InputShape
 ): readonly string[] {
   for (const field of fields) {
-    const name = argumentName(field);
     command.argument(
-      takesTheRest(fields, field, shape) ? `[${name}...]` : `<${name}>`,
+      argumentSpelling(fields, field, shape),
       descriptions.get(field) ?? INPUT_FLAG_HELP.field(field)
     );
   }
@@ -498,7 +553,8 @@ export function commandInput(
       { twice }
     );
   }
-  return { ...data, ...flagged };
+  // Last, so what the command is of is never what was typed.
+  return { ...data, ...flagged, ...recorded?.preset };
 }
 
 /**

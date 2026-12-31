@@ -31,19 +31,32 @@ import { CURRENT_PROTOCOL_VERSION, servedProtocolVersions } from "./protocol";
 export const DISCOVERY_PATH = ["command", "discovery"] as const;
 
 /**
+ * How many operations a plan sent to the door holds (`../plan`): two at
+ * least, since one is sent in the single form, and twenty at most, as many as
+ * the approval page shows whole.
+ *
+ * @experimental
+ */
+export const PLAN_OPERATIONS = Object.freeze({ least: 2, most: 20 } as const);
+
+/**
  * The door's limits, as the document states them and the door holds calls
  * to them.
  *
  * - `requestBytes`: the largest body a call may send, refused above it with
- *   413 before it is read.
+ *   413 before it is read. A plan's body is one body, its operations and
+ *   inputs together.
  * - `files`: how files move through the door. `none` while no operation
  *   offered there takes or returns a file.
+ * - `planOperations`: the most operations one plan may hold. A site that
+ *   states none takes no plans.
  *
  * @experimental
  */
 export const COMMAND_DOOR_LIMITS = Object.freeze({
   requestBytes: 1_048_576,
   files: "none",
+  planOperations: PLAN_OPERATIONS.most,
 } as const);
 
 /**
@@ -106,6 +119,8 @@ export const DiscoveryDocumentSchema = z.object({
   limits: z.object({
     requestBytes: z.number().int().min(1),
     files: WORD,
+    // Left out by a site that predates plans, whose door takes none.
+    planOperations: z.number().int().min(2).optional(),
   }),
 });
 

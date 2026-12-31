@@ -5,9 +5,14 @@
  * A plugin is installed once `nextly plugins install` has recorded it
  * (`plugin-lifecycle-state.ts`). Production refuses one that is not, whatever
  * the migration mode: its `onInstall` has not run, and with migrations at
- * boot its modules would otherwise apply without it. Development warns
- * instead, because there a plugin is added to the config and tried before
- * anyone installs it.
+ * boot its modules would otherwise apply without it. Development does not
+ * refuse, because there a plugin is added to the config and tried before
+ * anyone installs it. A development start that applies the schema itself
+ * (its schema apply on, `bootApplyEnabled`) says nothing either: it creates
+ * the plugin's tables and applies its modules, so there is nothing for a
+ * person to run, and a deploy installs the plugin through its build script.
+ * One that applies no schema still warns, naming the install, since nothing
+ * else will bring the plugin's schema in.
  *
  * A DISABLED plugin is not required to be installed. `enabled: false`
  * withholds its behaviour, hooks included, so no install can run its
@@ -45,23 +50,27 @@ function uninstallCommand(name: string, keepData: boolean): string {
 
 /**
  * Refuse a plugin whose recorded state is an uninstall, finished or not —
- * in every environment, enabled or not. An installed record passes.
+ * in every environment, enabled or not. An installed record passes. One
+ * switched off is told to be switched on first: neither its install nor its
+ * uninstall runs a hook while it is off, so neither would change this state.
  */
 function refuseUninstallState(
   name: string,
-  record: PluginLifecycleRecord
+  record: PluginLifecycleRecord,
+  enabled: boolean
 ): void {
+  const run = enabled ? "Run" : "Switch it on, then run";
   if (record.state === "uninstalling") {
     throw new NextlyError({
       code: "PLUGIN_UNINSTALL_UNFINISHED",
-      publicMessage: `The uninstall of the plugin "${name}" began and did not finish. Run "${uninstallCommand(name, record.keepData)}" to finish it, or "nextly plugins install ${name}" to reinstate it.`,
+      publicMessage: `The uninstall of the plugin "${name}" began and did not finish. ${run} "${uninstallCommand(name, record.keepData)}" to finish it, or "nextly plugins install ${name}" to reinstate it.`,
       logContext: { plugin: name, keepData: record.keepData },
     });
   }
   if (record.state === "uninstalled" || record.state === "orphaned") {
     throw new NextlyError({
       code: "PLUGIN_SCHEMA_UNINSTALLED",
-      publicMessage: `The plugin "${name}" has been uninstalled${record.state === "orphaned" ? ", keeping its data," : ""} but is still listed in your config. Run "nextly plugins install ${name}" to reinstate it, or remove it from the config.`,
+      publicMessage: `The plugin "${name}" has been uninstalled${record.state === "orphaned" ? ", keeping its data," : ""} but is still listed in your config. ${run} "nextly plugins install ${name}" to reinstate it, or remove it from the config.`,
       logContext: { plugin: name, state: record.state },
     });
   }
@@ -71,7 +80,7 @@ function refuseUninstallState(
   if (record.state === "removed-from-code") {
     throw new NextlyError({
       code: "PLUGIN_SCHEMA_UNINSTALLED",
-      publicMessage: `The plugin "${name}" was removed from your config with its data kept, and is listed again. Run "nextly plugins install ${name}" to reinstate it with its data, or remove it from the config.`,
+      publicMessage: `The plugin "${name}" was removed from your config with its data kept, and is listed again. ${run} "nextly plugins install ${name}" to reinstate it with its data, or remove it from the config.`,
       logContext: { plugin: name, state: record.state },
     });
   }
@@ -88,6 +97,12 @@ export function assertPluginsInstalled(args: {
   plugins: readonly { name: string; enabled?: boolean }[];
   states: ReadonlyMap<string, PluginLifecycleRecord>;
   production: boolean;
+  /**
+   * Whether this start applies the plugins' schema itself, as a development
+   * start with its schema apply on does: then a plugin not installed is not
+   * warned about outside production. Absent, it is, as before.
+   */
+  schemaAppliedAtStart?: boolean;
   warn: (message: string) => void;
 }): void {
   const notInstalled: string[] = [];
@@ -99,9 +114,12 @@ export function assertPluginsInstalled(args: {
       if (enabled !== false) notInstalled.push(name);
       continue;
     }
-    refuseUninstallState(name, record);
+    refuseUninstallState(name, record, enabled !== false);
   }
   if (notInstalled.length === 0) return;
+  // Development that applies the plugins' schema itself has nothing for a
+  // person to run: see the module note. Production still refuses below.
+  if (!args.production && args.schemaAppliedAtStart === true) return;
 
   const commands = notInstalled.map(name => `nextly plugins install ${name}`);
   const message = `${notInstalled.length === 1 ? "A configured plugin has" : "Configured plugins have"} not been installed on this database: ${notInstalled.join(", ")}. Run ${commands.map(command => `"${command}"`).join(", then ")}.`;
@@ -134,6 +152,8 @@ export async function assertBootPluginsInstalled(args: {
   /** Whether the owner registry exists, asked only when reading it fails. */
   registryExists: () => Promise<boolean>;
   production: boolean;
+  /** See {@link assertPluginsInstalled}. */
+  schemaAppliedAtStart?: boolean;
   warn: (message: string) => void;
 }): Promise<void> {
   if (args.plugins.length === 0) return;
@@ -156,6 +176,9 @@ export async function assertBootPluginsInstalled(args: {
       owners
     ),
     production: args.production,
+    ...(args.schemaAppliedAtStart === undefined
+      ? {}
+      : { schemaAppliedAtStart: args.schemaAppliedAtStart }),
     warn: args.warn,
   });
 }

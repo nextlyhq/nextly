@@ -9,7 +9,7 @@
  * @module operations/long/runs
  * @experimental
  */
-import type { DataRuns } from "../../domains/data/runs/data-runs";
+import type { DataRuns, DataRunView } from "../../domains/data/runs/data-runs";
 import type { ListedOperation } from "../list";
 
 /**
@@ -19,7 +19,14 @@ import type { ListedOperation } from "../list";
  */
 export type OperationRunRecord = Pick<
   DataRuns,
-  "start" | "get" | "list" | "cancel" | "resume" | "kindOf"
+  | "start"
+  | "get"
+  | "list"
+  | "cancel"
+  | "resume"
+  | "kindOf"
+  | "maySteer"
+  | "mayRead"
 >;
 
 /**
@@ -41,7 +48,13 @@ export interface OperationRunsDependency {
  * @experimental
  */
 export interface OperationRunReads {
-  readonly record: Pick<OperationRunRecord, "kindOf">;
+  /**
+   * A run's kind, and, once the site's services have started, whether a
+   * person may steer a run by its kind's own check: before they start no
+   * kind is known, and the run asks it again with the whole record.
+   */
+  readonly record: Pick<OperationRunRecord, "kindOf"> &
+    Partial<Pick<OperationRunRecord, "maySteer">>;
   readonly operations: readonly ListedOperation[];
 }
 
@@ -55,8 +68,8 @@ export type FollowedRuns = "all" | readonly string[];
 
 /**
  * What the run path gives the code of an operation that reads or steers runs: the record, the
- * long operation a run's kind names, and the runs this person may follow, decided at the access
- * step.
+ * long operation a run's kind names, the runs this person may follow, decided at the access step,
+ * and whether they may read what one of a kind of its own made.
  *
  * @experimental
  */
@@ -67,6 +80,8 @@ export interface OperationRunsContext {
   >;
   /** The long operation whose ID is `kind`, where the door's list has one. */
   longOperation(kind: string): ListedOperation | undefined;
+  /** Whether the person asking may read what `run` made, by its kind's own check. */
+  mayRead(run: DataRunView): Promise<boolean>;
   readonly follows: FollowedRuns;
 }
 

@@ -33,7 +33,9 @@
  *    unauthenticated caller learns nothing of the door's shape. A body
  *    declared larger than the door's limit is 413 before it is read.
  * 8. The operation the call names runs through the one run path, as the
- *    caller, under the AI access level read in check 1 (`./run`).
+ *    caller, under the AI access level read in check 1 (`./run`); or the
+ *    plan it sends, several operations approved once (`./plan`), each of
+ *    which counts as a call against the caller's limits of check 6.
  *
  * Every answer carries `Cache-Control: no-store`, and none carries a CORS
  * header, whatever `security.cors` allows elsewhere: the route handler takes
@@ -49,6 +51,7 @@ import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { acceptedOwnOrigin, validateOrigin } from "../../auth/csrf/validate";
 import { requireApiKeyAuth } from "../../auth/middleware";
 import { getService } from "../../di";
+import type { AgentChangeLimit } from "../../domains/agent-access/limits/agent-changes";
 import { aiTurnedOff } from "../../domains/ai/ai-switch";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import {
@@ -64,7 +67,10 @@ import {
 import { NextlyError } from "../../errors/nextly-error";
 import { env } from "../../lib/env";
 import { getCoreVersion } from "../../plugins/core-version";
-import { siteLimiterDeps } from "../../plugins/limits/plugin-limits";
+import {
+  siteAgentChangeLimit,
+  siteLimiterDeps,
+} from "../../plugins/limits/plugin-limits";
 import { ensureServicesInitialized } from "../../route-handler";
 import { approvalRequestsOn } from "../approvals/live";
 import {
@@ -94,7 +100,9 @@ import {
   PROTOCOL_VERSION_HEADER,
   protocolVersionRefusal,
 } from "./discovery/protocol";
+import { runPlanAtCommandDoor } from "./plan";
 import {
+  commandDoorCallOf,
   runAtCommandDoor,
   type CommandDoorAccess,
   type CommandDoorRunDeps,
@@ -114,6 +122,8 @@ export interface CommandDoorDeps
     CommandDoorSiteStateDeps {
   meta: Pick<MetaService, "getEntry">;
   limits: CommandDoorLimits;
+  /** What agents may change on a live site, whichever door they come through. */
+  changes: AgentChangeLimit;
   /** Whether the site's configuration allows phone sign-in, for the discovery document. */
   phoneSignInAllowed: () => boolean;
 }
@@ -263,11 +273,31 @@ async function admittedCaller(
 }
 
 /**
+ * Counts `calls` more against `caller`'s credential and person, one at a
+ * time, and refuses at the first that finds no room, as the admitted call was
+ * counted: a plan of N operations counts as N calls. Calls counted before a
+ * refusal stay counted, as a refused single call's does.
+ */
+async function spendCalls(
+  limits: CommandDoorLimits,
+  caller: CommandDoorCaller,
+  calls: number
+): Promise<void> {
+  for (let counted = 0; counted < calls; counted++) {
+    const spent = limitRefusal(
+      await limits.forCaller(limitedAs(caller)),
+      "caller"
+    );
+    if (spent) throw spent;
+  }
+}
+
+/**
  * The door's answer to an admitted caller: its one path and verb (check 6),
  * then the operation the call names, run as the caller at the AI access
  * level and lock read for this call (check 7).
  */
-function answerAdmitted(
+async function answerAdmitted(
   req: Request,
   params: readonly string[],
   caller: CommandDoorCaller,
@@ -299,7 +329,21 @@ function answerAdmitted(
       logContext: { reason: "command-door-request-too-large" },
     });
   }
-  return runAtCommandDoor(req, caller, access, deps);
+  const call = await commandDoorCallOf(req);
+  const context = {
+    caller,
+    access,
+    origin: acceptedOwnOrigin(req),
+    deps,
+    changes: deps.changes,
+  };
+  if ("plan" in call) {
+    return runPlanAtCommandDoor(call, {
+      ...context,
+      spend: calls => spendCalls(deps.limits, caller, calls),
+    });
+  }
+  return runAtCommandDoor(call, context);
 }
 
 /**
@@ -368,7 +412,10 @@ export function createCommandDoor(
       if (unserved) throw unserved;
       const caller = await admittedCaller(req, site);
       return answerAdmitted(req, params, caller, access, site);
-    }
+    },
+    // A bearer token alone is read (`./authenticate`), and check 2 refuses
+    // another site's browser itself.
+    { readsNoSession: true }
   );
   return async (req, params) => finished(req, await handled(req, params));
 }
@@ -405,6 +452,7 @@ async function liveDeps(): Promise<CommandDoorDeps> {
     }),
     apiKeys: requireApiKeyAuth,
     limits: createCommandDoorLimits(siteLimiterDeps()),
+    changes: siteAgentChangeLimit(),
     // Read per call, so the document follows a configuration reloaded since.
     phoneSignInAllowed: () =>
       getService("config").agents?.phoneSignIn !== false,

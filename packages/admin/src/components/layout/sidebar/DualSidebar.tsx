@@ -26,7 +26,7 @@ import {
 } from "@admin/hooks/queries/useSingles";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
-import { useHostedSettings, useSettingsNav } from "@admin/hooks/useSettingsNav";
+import { useSettingsNav } from "@admin/hooks/useSettingsNav";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
 import { contentAddressFrom } from "@admin/lib/content-address";
 import {
@@ -56,20 +56,21 @@ import {
 import { hasCollectionsSection as hasCollectionsSectionHelper } from "./lib/has-collections-section";
 import { hasPluginsSection } from "./lib/has-plugins-section";
 import {
-  canAccessApiKeys,
-  canAccessWebhooks,
   hasSettingsSection as hasSettingsSectionHelper,
+  settingsNavAccess,
 } from "./lib/has-settings-section";
 import { isPanelReleased, isSubSidebarCategory } from "./lib/has-sub-sidebar";
 import {
   placeStandalonePlugins,
   standaloneEntryId,
 } from "./lib/place-standalone-plugins";
+import { placingInputs } from "./lib/placing-inputs";
 import { KeepSidebarMenu } from "./lib/remembered-menu";
 import { resolveItemHref as resolveItemHrefHelper } from "./lib/resolve-item-href";
 import { resolveActiveSection } from "./lib/resolve-section";
 import { resolveSettingsEntry } from "./lib/resolve-settings-landing";
 import { resolveStandaloneLabel } from "./lib/resolve-standalone-label";
+import { settingsOpenToEveryone } from "./lib/settings-nav";
 import {
   railAnswersIn,
   railAnswersPending,
@@ -241,12 +242,12 @@ export function DualSidebar({
     capabilities,
     permissions,
     hasPermission,
+    isSuperAdmin,
     isLoading: isPermissionsLoading,
     error: permissionsError,
     content,
   } = useCurrentUserPermissions();
   const branding = useBranding();
-  const hostedSettings = useHostedSettings();
   const settingsNav = useSettingsNav();
   const { isPending: isWorkspacePending } = useBrandingStatus();
   const showBuilder = branding?.showBuilder ?? true;
@@ -366,8 +367,9 @@ export function DualSidebar({
   const hasMediaSection = hasPermissionDataPending
     ? true
     : capabilities.canViewMedia;
-  const apiKeysReachable = canAccessApiKeys(hasPermission);
-  const webhooksReachable = canAccessWebhooks(hasPermission);
+  // The answers every Settings gate is asked, built once for the rail's
+  // entry and the panel alike.
+  const navAccess = settingsNavAccess(hasPermission, isSuperAdmin);
   // The plugin menu items placed inside Settings or Users that this reader
   // may open, which the Settings panel alone lists: without the entry, an
   // item a plugin placed there for them would have no way to it.
@@ -382,13 +384,8 @@ export function DualSidebar({
   // Where the Settings entry leads, and whether a plugin's item or a page a
   // plugin hosts in Settings is a way in through it for this reader.
   const settingsEntry = resolveSettingsEntry({
-    access: {
-      hasPermission,
-      canAccessApiKeys: apiKeysReachable,
-      canAccessWebhooks: webhooksReachable,
-    },
+    access: navAccess,
     nav: settingsNav,
-    hosted: hostedSettings,
     coreReachable: coreSettingsReachable,
     pluginItems: settingsPluginItems,
   });
@@ -396,6 +393,7 @@ export function DualSidebar({
     isPending: hasPermissionDataPending,
     hasPermission,
     hasPluginItem: settingsEntry.pluginReachable,
+    openToEveryone: settingsOpenToEveryone(settingsNav),
   });
   const hasBuildersSection = builders.shown;
 
@@ -484,21 +482,35 @@ export function DualSidebar({
     contentSections.singlesLoading,
   ]);
 
+  // What the page is placed by until every answer is in, so that its panel
+  // never closes and opens again meanwhile.
+  const placing = placingInputs({
+    pending: {
+      site: isWorkspacePending,
+      collections: isCollectionsLoading,
+      // A permissions request that failed is an answer, as it is for the rail:
+      // a plugin it leaves hidden must not hold the page for good.
+      access: !isHydrated || isPermissionsLoading || contentAnswerPending,
+    },
+    plugins: standalonePlugins,
+    visiblePlugins: visibleStandalonePlugins,
+    collections: collectionsData?.items,
+  });
   const activeCategory = useMemo(
     () =>
       resolveActiveSection({
         pathname,
         from: route?.searchParams?.from,
-        collections: collectionsData?.items,
+        collections: placing.collections,
         getCollectionPlacement,
-        standalonePlugins: visibleStandalonePlugins,
+        standalonePlugins: placing.standalonePlugins,
         showBuilder,
       }) ?? "dashboard",
     [
       pathname,
-      collectionsData,
+      placing.collections,
       getCollectionPlacement,
-      visibleStandalonePlugins,
+      placing.standalonePlugins,
       route,
       showBuilder,
     ]
@@ -644,7 +656,12 @@ export function DualSidebar({
           settled={rail.settled}
           // The rail's foot: the reader's Inbox and account menu, the same on
           // every page.
-          foot={<RailAccount className="mt-4 shrink-0" />}
+          foot={
+            <RailAccount
+              placement={mobile ? "drawer" : "rail"}
+              className="mt-4 shrink-0"
+            />
+          }
           search={<RailSearchButton />}
         >
           {rail.items.map(item => {
@@ -690,7 +707,10 @@ export function DualSidebar({
           isMobile={mobile}
           {...drawer.backProps}
           selectedMain={shownMain}
-          contentAnswered={content.hasAnswer}
+          // Nor before the site's plugins and the collections are known, which
+          // decide whether the page is in a plugin's own panel instead: until
+          // then a reader of nothing but that plugin's would have no content.
+          contentAnswered={content.hasAnswer && placing.known}
           contentTitleHref={contentTitleHref}
           visibleMenuItemIds={panelIds}
           isFolderTreeVisible={isFolderTreeVisible}
@@ -704,8 +724,7 @@ export function DualSidebar({
             onPluginSearchChange: setPluginSearch,
             isActive,
             hasPermission,
-            canAccessApiKeys: apiKeysReachable,
-            canAccessWebhooks: webhooksReachable,
+            navAccess,
             pluginCollectionsForSection,
             showBuilder,
           }}

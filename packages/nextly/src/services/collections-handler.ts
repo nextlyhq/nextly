@@ -58,7 +58,7 @@ import {
   type WhereFilter,
   type UserContext,
 } from "./collections/index";
-import type { TrustBound } from "./collections/trust-grant";
+import type { HookExemptRead, TrustBound } from "./collections/trust-grant";
 import type { FieldGroupDataService } from "./field-groups/field-group-data-service";
 import type { FieldGroupRegistryService } from "./field-groups/field-group-registry-service";
 import { consoleLogger } from "./shared";
@@ -397,6 +397,23 @@ export class CollectionsHandler {
     locale?: string;
   }): Promise<boolean> {
     return this.entryService.canUpdateEntry(params);
+  }
+
+  /** Fills the slug and the title in `data`, in place, as a create of it does. */
+  async fillSlugAndTitle(params: {
+    collectionName: string;
+    data: Record<string, unknown>;
+    locale?: string;
+  }): Promise<void> {
+    return this.entryService.fillSlugAndTitle(params);
+  }
+
+  /** Whether a save that names no status keeps the entry, or a new one, a draft. */
+  async saveKeepsDraft(params: {
+    collectionName: string;
+    entryId?: string;
+  }): Promise<boolean> {
+    return this.entryService.saveKeepsDraft(params);
   }
 
   /**
@@ -925,6 +942,14 @@ export class CollectionsHandler {
     translations?: "all";
     /** The translation queue's own condition; see the query service. */
     translationQueueFilter?: TranslationQueueWorkFilter;
+    /**
+     * Report the rows the query returned before the read's hooks (`rowsRead`)
+     * whatever the read's condition, for a caller that pages from where the
+     * last row read stands, as the translation queue does over a kind read
+     * without its condition. A read given `translationQueueFilter` reports
+     * them already.
+     */
+    preHookRows?: boolean;
     /** Arbitrary data passed to hooks via context */
     context?: Record<string, unknown>;
     /** The HTTP request behind this operation, when one produced it. */
@@ -979,6 +1004,13 @@ export class CollectionsHandler {
       authenticatedScope?: AuthenticatedScope;
       /** Skip cache revalidation for this write (the outbox drain still runs). */
       disableRevalidate?: boolean;
+      /**
+       * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+       * change included, is refused with nothing written (`refuseSaveGoingLive`).
+       *
+       * @internal
+       */
+      staysDraft?: boolean;
     },
     body: Record<string, unknown>
   ) {
@@ -991,6 +1023,7 @@ export class CollectionsHandler {
         // field-by-field rebuild rather than only via resolveUserParam's rest.
         authenticatedScope: params.authenticatedScope,
         disableRevalidate: params.disableRevalidate,
+        staysDraft: params.staysDraft,
       },
       body,
       params.depth
@@ -1073,6 +1106,8 @@ export class CollectionsHandler {
     details?: boolean;
     /** See `CollectionEntryService.getEntry`. @internal */
     otherLanguagesAskedAlone?: boolean;
+    /** A grant waiving the collection's read hooks; see `CollectionEntryService.getEntry`. */
+    hookExemptRead?: HookExemptRead;
   }) {
     return this.entryService.getEntry(params);
   }
@@ -1251,6 +1286,13 @@ export class CollectionsHandler {
        */
       requireHeldDraft?: boolean;
       /**
+       * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+       * change included, is refused with nothing written (`refuseSaveGoingLive`).
+       *
+       * @internal
+       */
+      staysDraft?: boolean;
+      /**
        * The caller's authenticated scope. For a scoped API-key REST write, the
        * publish/unpublish transition gate judges the key's OWN grants.
        */
@@ -1281,6 +1323,8 @@ export class CollectionsHandler {
           acceptance: params.acceptance,
           // Named for the same reason: dropped, a restore could write live.
           requireHeldDraft: params.requireHeldDraft,
+          // Named for the same reason: dropped, the save could go live.
+          staysDraft: params.staysDraft,
           // The API-key scope gates the publish transition; naming it explicitly
           // (like sourceVersionNo) keeps it from being silently dropped.
           authenticatedScope: params.authenticatedScope,

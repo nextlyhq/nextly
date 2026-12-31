@@ -71,15 +71,46 @@ describe("agent detection", () => {
 
   it.each([
     [{ CLAUDECODE: "1" }, "claude"],
-    [{ CURSOR_TRACE_ID: "3f0c" }, "cursor"],
+    [{ CURSOR_TRACE_ID: "3f0c", PAGER: "head -n 10000 | cat" }, "cursor"],
+    [{ CURSOR_AGENT: "1" }, "cursor-cli"],
+    // The editor's agent, in a terminal that has the editor's trace ID too.
+    [{ CURSOR_TRACE_ID: "3f0c", CURSOR_AGENT: "1" }, "cursor-cli"],
     [{ CODEX_SANDBOX: "seatbelt" }, "codex"],
     [{ GEMINI_CLI: "1" }, "gemini"],
-    [{ OPENCODE_CLIENT: "cli" }, "opencode"],
+    [{ OPENCODE: "1" }, "opencode"],
     [{ CLAUDECODE: "1", CLAUDE_CODE_IS_COWORK: "1" }, "cowork"],
     [{ CURSOR_EXTENSION_HOST_ROLE: "agent-exec" }, "cursor-cli"],
-    [{ COPILOT_MODEL: "x" }, "github-copilot"],
+    [{ REPL_ID: "3f0c", REPLIT_MODE: "assistant" }, "replit"],
+    [{ COPILOT_CLI: "1" }, "github-copilot"],
+    [{ COPILOT_AGENT_SESSION_ID: "3f0c" }, "github-copilot"],
   ])("recognises %j as %s", (env, agent) => {
     expect(detectAgent(env, noFiles)).toEqual({ run_by: "agent", agent });
+  });
+
+  // What a terminal a person types in holds: an editor's or a host's own
+  // variables, and settings its owner exports. Each was taken from the page or
+  // the source that says so, not guessed from its name.
+  it.each([
+    ["Cursor's own terminal", { CURSOR_TRACE_ID: "3f0c", PAGER: "less" }],
+    ["Cursor's own terminal, no pager set", { CURSOR_TRACE_ID: "3f0c" }],
+    ["that pager without Cursor", { PAGER: "head -n 10000 | cat" }],
+    ["a Replit app's Shell", { REPL_ID: "3f0c" }],
+    ["Replit in another mode", { REPL_ID: "3f0c", REPLIT_MODE: "workspace" }],
+    ["Copilot's sign-in token", { COPILOT_GITHUB_TOKEN: "x" }],
+    ["Copilot's model", { COPILOT_MODEL: "x" }],
+    ["Copilot's permissions", { COPILOT_ALLOW_ALL: "true" }],
+    ["OpenCode's client name", { OPENCODE_CLIENT: "cli" }],
+  ])("takes %s for a person's", (_what, env) => {
+    expect(detectAgent(env, noFiles)).toEqual({ run_by: "person" });
+  });
+
+  it("still finds the agent that runs in such a terminal", () => {
+    expect(
+      detectAgent(
+        { CURSOR_TRACE_ID: "3f0c", COPILOT_GITHUB_TOKEN: "x", CLAUDECODE: "1" },
+        noFiles
+      )
+    ).toEqual({ run_by: "agent", agent: "claude" });
   });
 
   it("recognises Devin by its marker file", () => {
@@ -129,7 +160,7 @@ describe("agent detection", () => {
     const answers = [
       detectAgent({ AI_AGENT: "anything" }, noFiles),
       detectAgent({ AI_AGENT: "claude" }, noFiles),
-      detectAgent({ REPL_ID: "x" }, noFiles),
+      detectAgent({ COPILOT_CLI: "1" }, noFiles),
     ];
     for (const answer of answers) {
       expect(AGENT_NAMES).toContain(answer.agent);

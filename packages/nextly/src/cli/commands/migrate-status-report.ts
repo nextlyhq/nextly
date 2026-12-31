@@ -26,6 +26,8 @@ import type { SchemaComparison } from "./migrate-status-schema";
  * - `applied (file missing)`: DB row exists but `.sql` file is gone.
  * - `applied (file removed)`: the same, but its removal was recorded on
  *   purpose (`migrate:resolve --removed`): information, not a problem.
+ * - `applied (part off)`: a plugin's migration (`--plugin`) that belongs to an
+ *   optional part of it the configuration does not turn on: kept, not missing.
  */
 export interface MigrationStatus {
   filename: string;
@@ -34,6 +36,7 @@ export interface MigrationStatus {
     | "applied (modified)"
     | "applied (file missing)"
     | "applied (file removed)"
+    | "applied (part off)"
     | "pending"
     | "failed"
     | "unfinished";
@@ -338,6 +341,8 @@ function formatStatusForDisplay(status: MigrationStatus["status"]): string {
       return "Applied (file missing)";
     case "applied (file removed)":
       return "Applied (file removed)";
+    case "applied (part off)":
+      return "Applied (part off)";
     case "pending":
       return "Pending";
     case "failed":

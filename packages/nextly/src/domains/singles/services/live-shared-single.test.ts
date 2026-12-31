@@ -36,6 +36,7 @@ function compare(
     Promise.resolve(translatedComponents.has(slug))
 ) {
   return sharedComparison({
+    dialect: "sqlite",
     fields: fields(
       { name: "title", type: "text" },
       { name: "banner", type: "component", component: "banner" },
@@ -176,6 +177,7 @@ describe("sharedComparison", () => {
     });
     const base = { panel: panel("w", "c", "warm") };
     const { shared, views } = await sharedComparison({
+      dialect: "sqlite",
       fields: fields({ name: "panel", type: "component", component: "card" }),
       translated: new Set(),
       document: base,
@@ -200,6 +202,44 @@ describe("sharedComparison", () => {
     ).toEqual(["panel"]);
   });
 
+  // A sub-field laid out in a group with no name is stored on the instance's shared row, as the
+  // component's translations table holds none of its fields, whatever it declares.
+  it("compares a translated component's text laid out in a group with no name as shared", async () => {
+    const withLaid = new Map(componentFields);
+    withLaid.set(
+      "laidnote",
+      fields(
+        { name: "body", type: "text" },
+        { type: "group", fields: [{ name: "caption", type: "text" }] }
+      )
+    );
+    const note = (body: string, caption: string) => ({
+      body,
+      caption,
+      _componentType: "laidnote",
+    });
+    const base = { note: note("b", "c") };
+    const { shared, views } = await sharedComparison({
+      dialect: "sqlite",
+      fields: fields({
+        name: "note",
+        type: "component",
+        component: "laidnote",
+      }),
+      translated: new Set(),
+      document: base,
+      componentFields: withLaid,
+      isComponentLocalized: () => Promise.resolve(true),
+    });
+
+    expect(
+      differingFields(shared, base, { note: note("otra", "c") }, views)
+    ).toEqual([]);
+    expect(
+      differingFields(shared, base, { note: note("b", "c2") }, views)
+    ).toEqual(["note"]);
+  });
+
   // A group with no name only lays fields out: the translated component in it is placed directly.
   it("compares a translated component inside a group with no name by its shared parts", async () => {
     const withCard = new Map(componentFields);
@@ -220,6 +260,7 @@ describe("sharedComparison", () => {
     });
     const base = { panel: panel("w", "c") };
     const { shared, views } = await sharedComparison({
+      dialect: "sqlite",
       fields: fields({
         name: "panel",
         type: "component",
@@ -301,6 +342,7 @@ describe("sharedComparison", () => {
     ]);
     const differing = async (other: Record<string, unknown>) => {
       const { shared, views } = await sharedComparison({
+        dialect: "sqlite",
         fields: fields({
           name: "guide",
           type: "component",

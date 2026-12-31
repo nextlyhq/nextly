@@ -16,7 +16,8 @@ vi.mock("../../lib/env", () => ({
 const sessionTokenIsCurrent = vi.hoisted(() =>
   vi.fn<(claims: Record<string, unknown>) => Promise<boolean>>()
 );
-vi.mock("../../auth/session/session-standing", () => ({
+vi.mock("../../auth/session/session-standing", async importOriginal => ({
+  ...(await importOriginal<object>()),
   sessionTokenIsCurrent,
 }));
 

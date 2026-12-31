@@ -10,15 +10,29 @@
  * @module domains/field-groups/one-instance
  */
 
+import type { FieldConfig } from "../../collections/fields/types";
 import type { FieldGroupFieldConfig } from "../../collections/fields/types/component";
 import { NextlyError } from "../../errors";
 import { notAnInstance } from "../../shared/lib/not-an-instance";
 import type { Logger } from "../../shared/types";
 
 import {
+  extractFieldGroupReferences,
+  isFieldGroupFieldType,
+} from "./storage/field-group-field-type";
+import {
   currentFieldGroupTypeKey,
   readFieldGroupType,
 } from "./storage/field-group-type-key";
+
+/** Whether `field` offers several field groups and holds one of them: the field this module is about. */
+export function holdsOneOfSeveral(field: FieldConfig | undefined): boolean {
+  if (field === undefined || !isFieldGroupFieldType(field.type)) return false;
+  return (
+    extractFieldGroupReferences(field).many !== undefined &&
+    (field as { repeatable?: unknown }).repeatable !== true
+  );
+}
 
 /**
  * The instance itself, or `null` for none (an empty list among them). A list of more than one is

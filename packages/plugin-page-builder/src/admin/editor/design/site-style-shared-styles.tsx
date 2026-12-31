@@ -15,10 +15,10 @@ import {
   SharedStylesPanel,
   type PageClassBlocks,
 } from "@nextlyhq/builder/shell";
-import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useMemo } from "react";
 
 import { useSharedStylesClient } from "../../shared-styles-client";
+import { useMayChangeDesign } from "../editor-rights";
 
 import { useDesignBrowse } from "./design-panel";
 import type { ClassSurface } from "./site-style-class-surface";
@@ -55,7 +55,7 @@ export function SharedStylesStudio({
   /** The empty list's first step: the block verbs, and Open Layers. */
   firstStep?: React.ComponentProps<typeof SharedStylesPanel>["firstStep"];
 }): React.JSX.Element {
-  const mayChange = useCan("update-site-style");
+  const mayChange = useMayChangeDesign();
   // Named with what the editor has open, as the inspector's read is: the
   // rows count the open page from `pageBlocks`, in place of its saved share.
   const here = useUsageHere();

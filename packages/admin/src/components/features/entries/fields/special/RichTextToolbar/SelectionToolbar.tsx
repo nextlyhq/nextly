@@ -14,7 +14,9 @@
  * @module components/entries/fields/special/RichTextToolbar/SelectionToolbar
  */
 import { $isCodeNode } from "@lexical/code-core";
-import { DismissableLayer } from "@radix-ui/react-dismissable-layer";
+// The kit's own layer, from the one copy of Radix's layer stack it shares with its popovers and
+// dialogs, so Escape and an outside press reach whichever layer is on top.
+import { DismissableLayer } from "@nextlyhq/ui";
 import {
   $getSelection,
   $isRangeSelection,

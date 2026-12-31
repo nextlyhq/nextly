@@ -31,6 +31,7 @@ import {
   readMediaRouteTemplates,
 } from "./generators/media-routes";
 import { reportGeneratedFiles } from "./generators/report";
+import { configuredTypesFile } from "./generators/types";
 import {
   installDependencies,
   nextlyPackagesToInstall,
@@ -50,15 +51,14 @@ import {
 import {
   FirstFilesError,
   firstFilesCommands,
+  generatedTypesAreEmpty,
+  writeExistingAppTypes,
   writeFirstFiles,
 } from "./installers/first-files";
 import { recordLaunchingPackageManager } from "./installers/package-manager-field";
+import { nextlyCommand } from "./installers/project-cli";
 import { DATABASES, connectionMismatch } from "./lib/choices";
-import {
-  holdsCredentials,
-  redactConnection,
-  scrubbed,
-} from "./lib/connection-string";
+import { holdsCredentials, scrubbed } from "./lib/connection-string";
 // The Next.js / React check an existing app passes before anything is written.
 import {
   frameworkVersionMessage,
@@ -661,13 +661,11 @@ export async function createNextly(
       // it read as the host or the database's name.
       p.cancel(
         scrubbed(
-          redactConnection(
-            tested.cause === "database-missing" && tested.database
-              ? `${tested.message} Create it, then run again.`
-              : tested.message,
-            databaseUrl
-          ),
-          commandArguments
+          tested.cause === "database-missing" && tested.database
+            ? `${tested.message} Create it, then run again.`
+            : tested.message,
+          commandArguments,
+          databaseUrl
         )
       );
       return stopInstall(1, {
@@ -676,12 +674,14 @@ export async function createNextly(
       });
     }
     p.log.success(
-      scrubbed(
-        redactConnection(connectedLine(tested), databaseUrl),
-        commandArguments
-      )
+      scrubbed(connectedLine(tested), commandArguments, databaseUrl)
     );
-    if (tested.variantWarning) p.log.warn(tested.variantWarning);
+    // The server's own words: through the same masking as every line here.
+    if (tested.variantWarning) {
+      p.log.warn(
+        scrubbed(tested.variantWarning, commandArguments, databaseUrl)
+      );
+    }
     if (tested.existingTables) {
       findings.existingTables = tested.existingTables;
       p.log.warn(
@@ -708,7 +708,7 @@ export async function createNextly(
     if (!defaults && options.skills === undefined) {
       const answer = await p.confirm({
         message:
-          "Add Nextly skills for coding agents (Claude Code, Codex, Cursor)?",
+          "Add Nextly skills for coding agents (Claude Code, Codex, Grok Build)?",
         initialValue: true,
       });
       if (p.isCancel(answer)) {
@@ -725,10 +725,7 @@ export async function createNextly(
         agentSkillsVersion = bundledSkillsVersion(agentSkills);
       } catch (error) {
         p.cancel(
-          scrubbed(
-            redactConnection((error as Error).message, databaseUrl),
-            commandArguments
-          )
+          scrubbed((error as Error).message, commandArguments, databaseUrl)
         );
         return stopInstall(1, { step: "review", error_code: "unknown" });
       }
@@ -870,10 +867,7 @@ export async function createNextly(
         }
       }
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       // No message leaves the machine: the error's fixed code only.
       return stopInstall(1, {
@@ -905,10 +899,7 @@ export async function createNextly(
     } catch (error) {
       s.stop("Detection failed");
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       return stopInstall(1, {
         step: "create_files",
@@ -1009,10 +1000,7 @@ export async function createNextly(
     } catch (error) {
       s.stop("Failed to install dependencies");
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       return stopInstall(1, {
         step: "install_dependencies",
@@ -1100,7 +1088,7 @@ export async function createNextly(
       reportGeneratedFiles(
         envResult ? [...reported, envResult.files] : reported,
         [...(envResult?.warnings ?? []), ...warnings].map(warning =>
-          scrubbed(redactConnection(warning, databaseUrl), commandArguments)
+          scrubbed(warning, commandArguments, databaseUrl)
         )
       );
     } catch (error) {
@@ -1180,15 +1168,13 @@ export async function createNextly(
           .map(feature => featureCommand(feature, projectInfo.packageManager));
         p.cancel(
           scrubbed(
-            redactConnection(
-              stepFailedMessage(error.message, cwd, [
-                error.command,
-                ...after,
-                ...stepsAfterFeatures(),
-              ]),
-              databaseUrl
-            ),
-            commandArguments
+            stepFailedMessage(error.message, cwd, [
+              error.command,
+              ...after,
+              ...stepsAfterFeatures(),
+            ]),
+            commandArguments,
+            databaseUrl
           )
         );
         return stopInstall(1, {
@@ -1215,14 +1201,56 @@ export async function createNextly(
       // of a project that has both.
       p.cancel(
         scrubbed(
-          redactConnection(
-            stepFailedMessage(error.message, cwd, [
-              ...error.commands,
-              ...(makesRepository ? firstCommitCommands() : []),
-            ]),
-            databaseUrl
-          ),
-          commandArguments
+          stepFailedMessage(error.message, cwd, [
+            ...error.commands,
+            ...(makesRepository ? firstCommitCommands() : []),
+          ]),
+          commandArguments,
+          databaseUrl
+        )
+      );
+      return stopInstall(1, {
+        step: "finish",
+        error_code: "config_generation_failed",
+      });
+    }
+  }
+
+  // --- An existing app's types ---
+  //
+  // Generated by the app's own CLI now that its packages and config are in,
+  // in place of the placeholder, as a new project's are above. A file there
+  // that is the person's own is kept, and they are told. A failed generation
+  // stops the run as a new project's does (keeping every other change, with
+  // the command to run again), since a caller with no terminal would
+  // otherwise read success and build an app with no types.
+  let typesGenerated = writesFirstFiles && installed;
+  if (!isFreshProject && projectType !== "plugin" && installed) {
+    const typesFile = await configuredTypesFile(cwd);
+    const s = p.spinner();
+    s.start("Generating the types...");
+    activeInstall()?.reach("finish");
+    try {
+      const outcome = await writeExistingAppTypes(
+        cwd,
+        projectInfo.packageManager,
+        typesFile
+      );
+      if (outcome.written) {
+        s.stop(`Generated the types in ${outcome.file}`);
+        typesGenerated = true;
+      } else {
+        s.stop("The types were not generated");
+        p.log.warn(outcome.why);
+      }
+    } catch (error) {
+      if (!(error instanceof FirstFilesError)) throw error;
+      s.stop(`${error.doing} failed`);
+      p.cancel(
+        scrubbed(
+          stepFailedMessage(error.message, cwd, error.commands),
+          commandArguments,
+          databaseUrl
         )
       );
       return stopInstall(1, {
@@ -1245,14 +1273,12 @@ export async function createNextly(
       s.stop("No git repository was made");
       p.log.warn(
         scrubbed(
-          redactConnection(
-            [
-              `No git repository was made: ${commit.why}. The project is ready without one. To make it, run in ${cwd}:`,
-              ...firstCommitCommands().map(command => `  ${command}`),
-            ].join("\n"),
-            databaseUrl
-          ),
-          commandArguments
+          [
+            `No git repository was made: ${commit.why}. The project is ready without one. To make it, run in ${cwd}:`,
+            ...firstCommitCommands().map(command => `  ${command}`),
+          ].join("\n"),
+          commandArguments,
+          databaseUrl
         )
       );
     }
@@ -1341,6 +1367,25 @@ export async function createNextly(
       `  Visit ${pc.cyan("http://localhost:3000/admin/setup")} to create your admin account.`
     );
     lines.push("");
+
+    // Types generated from a schema with nothing in it yet hold only
+    // Nextly's own: said here, with how they fill in, so a near-empty file
+    // reads as expected rather than as a failed step.
+    const typesFile = typesGenerated
+      ? await configuredTypesFile(cwd)
+      : undefined;
+    if (
+      typesFile !== undefined &&
+      (await generatedTypesAreEmpty(cwd, typesFile))
+    ) {
+      lines.push(
+        "  Your generated types are minimal for now: the schema has no collections or Singles yet."
+      );
+      lines.push(
+        `  Add some, in the Schema Builder or in code, then run ${pc.bold(nextlyCommand(pm, ["generate:types"]).shown)} to give them their types.`
+      );
+      lines.push("");
+    }
 
     // The features chosen but not added above, with the command for each. A
     // new project that installed nothing has them in its list above.

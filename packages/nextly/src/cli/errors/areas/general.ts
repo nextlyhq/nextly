@@ -16,6 +16,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { CliError, type CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
 import { forTerminal, operatorMessage, sentences } from "../messages";
+import { sharedNameWhy } from "../shared-name";
 
 /** An input refusal in the refusing check's own words: its first sentence, then the rest. */
 function refusedInput(error: NextlyError): CliErrorParts {
@@ -85,6 +86,21 @@ export const GENERAL_CODES = defineCodes({
         }),
       },
       {
+        // A folder named by a name that several have: the path and ID of each, for the next run.
+        code: "INVALID_INPUT",
+        reason: "media-folder-name-shared",
+        describe: error => {
+          const why = sharedNameWhy(error.publicData);
+          if (why === undefined) return refusedInput(error);
+          return {
+            what: "Several folders of the media library have this name.",
+            why,
+            next: "Run the command again with the ID of the one you mean in place of the name.",
+            data: error.publicData,
+          };
+        },
+      },
+      {
         // What is left of INVALID_INPUT once every code reading a reason or a shape has had it:
         // still a refusal of the input, never a fault in Nextly.
         code: "INVALID_INPUT",
@@ -111,6 +127,46 @@ export const GENERAL_CODES = defineCodes({
           what: "The trash holds no deleted entry by that id, or none of that collection.",
           why: "A deleted entry stays in the trash for 30 days, until it is restored or the trash is emptied.",
           next: "Run `nextly trash list` to see what the trash holds.",
+        }),
+      },
+      {
+        // A content read that has nothing to hand this person: no such entry, one they may not
+        // read, or a Single with no content yet, all in the same words.
+        code: "NOT_FOUND",
+        reason: "content-not-found",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "Content that isn't there and content you may not read are answered alike, and only published content is read unless a status is given.",
+          next: "Check an entry's ID with `nextly content list --collection <slug>`, and give `--status all` to read drafts too.",
+        }),
+      },
+      {
+        // A read of a workflow or a review state that has nothing to hand this person: what it
+        // names isn't there, or they may not read it, in the same words.
+        code: "NOT_FOUND",
+        reason: "review-state-not-found",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "A collection, Single or entry that isn't there and one you may not read are answered alike.",
+          next: "Check the name, and an entry's ID with `nextly content list --collection <slug> --status all`, then run the command again.",
+        }),
+      },
+    ],
+  },
+  IN_TRASH_WITH_OTHERS: {
+    cause:
+      "An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.",
+    from: [
+      {
+        // The restore write's refusal of such an entry (`refuseWriteOverOthers`), one issue on
+        // `id`: a run that ends on it names the entry's own id, never the collections of the
+        // entries kept with it, which the writer may not read.
+        code: "VALIDATION_ERROR",
+        issue: "IN_TRASH_WITH_OTHERS",
+        describe: () => ({
+          what: "An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.",
+          why: "Writing it back would take its record out of the trash, and with it the copies the trash keeps of the entries deleted with it, without emptying their collections being judged. Nothing of the entry was written.",
+          next: "Restore it from the trash with `nextly trash restore <id>`, which brings back the entries deleted with it too, then run the command again.",
         }),
       },
     ],

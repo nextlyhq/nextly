@@ -3,6 +3,8 @@ import {
   isFollowedLink,
   isRichTextNode,
   isRichTextValue,
+  wordStyleClassName,
+  wordStyleOf,
   type RichTextNode,
 } from "@nextlyhq/blocks-engine";
 import type { ReactNode } from "react";
@@ -30,7 +32,7 @@ import type {
   PartsReader,
 } from "./rich-text-draw-settings";
 import { formatted } from "./rich-text-formats";
-import { ImageView, GalleryView } from "./rich-text-media";
+import { ImageView, GalleryView, VideoView } from "./rich-text-media";
 
 /**
  * Drawing stored rich text as React.
@@ -68,9 +70,9 @@ import { ImageView, GalleryView } from "./rich-text-media";
  *
  * That fallback carries content only for nodes that HAVE children. The editor
  * also registers leaf nodes that hold their content in their own fields —
- * `image`, `video`, `gallery` and the button nodes — and those render as nothing
- * here. Each needs a URL and host policy of the kind the media blocks already
- * carry, so they are drawn by that work rather than guessed at here.
+ * `image`, `video`, `gallery` and the button nodes — which the fallback would
+ * draw as nothing, so each has a view of its own in {@link NODE_VIEWS}: the
+ * media through the host policy and provider table the media blocks use.
  *
  * @module rich-text
  */
@@ -557,6 +559,9 @@ const NODE_VIEWS: Readonly<
   // on the page, with nothing anywhere reporting the loss.
   image: (node, draw) => <ImageView node={node} draw={draw} />,
   gallery: (node, draw) => <GalleryView node={node} draw={draw} />,
+  // Saved inside a paragraph as often as not (the editor's video is inline), and drawn as the
+  // Embed block draws a known provider's player.
+  video: node => <VideoView node={node} />,
   "button-link": node => <ButtonLinkView node={node} />,
   "button-group": node => <ButtonGroupView node={node} />,
 };
@@ -567,12 +572,21 @@ const NODE_VIEWS: Readonly<
  * The class comes from the engine so this and the CMS's HTML agree about which
  * class a token type gets; a token whose type the engine rejects renders as
  * bare text rather than in an element that would carry no styling anyway.
+ * A word style on the token is its class around that, as on any other words
+ * (`formatted`), so code an author marked looks on the page as it did while
+ * they edited it.
  */
 function CodeTokenView({ node }: { node: RichTextNode }): ReactNode {
   const text = typeof node.text === "string" ? node.text : "";
   const className = codeTokenClass(node.highlightType);
-  if (className === undefined) return <>{text}</>;
-  return <span className={className}>{text}</span>;
+  const token =
+    className === undefined ? text : <span className={className}>{text}</span>;
+  const wordStyle = wordStyleOf(node);
+  return wordStyle === undefined ? (
+    <>{token}</>
+  ) : (
+    <span className={wordStyleClassName(wordStyle)}>{token}</span>
+  );
 }
 
 function RichTextNodeView({
@@ -639,11 +653,14 @@ function RichTextNodeView({
   }
 
   if (typeof node.text === "string")
+    // The word style by the engine's one reading of the mark, so only an id
+    // the format can draw ever reaches a class name.
     return formatted(
       node.text,
       node.format,
       node.style,
-      draw.host?.tokenPrefix
+      draw.host?.tokenPrefix,
+      wordStyleOf(node)
     );
 
   // Unknown node: keep the words, lose the wrapper. See the module docblock.
