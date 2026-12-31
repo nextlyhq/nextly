@@ -156,6 +156,23 @@ today:
 - **A connection that is ended is over everywhere.** Blocking or removing an app marks
   its connections ended in `mcp__connections`, and every address of your site on the same
   database goes by that, a preview site included.
+- **An app works as the person who allowed it.** Each call may do the least of three things: what
+  that person may do now, what they allowed the app, and what your site's AI access allows now. The
+  person's role, the site's setting and the connection are read again for every call, and the calls
+  of one request are made one after another. An app reads, and submits for review: where the
+  connection or the site allows reading alone, a submit is refused too. It never publishes, deletes
+  or approves, whoever allowed it. What lies outside its connection is answered as something that
+  doesn't exist. What it submits is recorded as that person's.
+- **An app isn't told who works on your site.** A review says that a part is assigned to, waits for
+  or was moved by a person or a role, and an app is told that much and never which one. What people
+  wrote, such as a comment, it reads as they wrote it.
+- **A call that is running when its connection ends is finished and answered.** Every later call is
+  refused. A read that takes more than 2 seconds is answered only if the connection still stands. A
+  submit asks once more just before it is made, and one that has started may still finish. A call is
+  answered within 55 seconds of its turn. Work that goes on after that keeps the next call of the
+  request waiting, and one that has waited 55 seconds for its turn is told so and never begun.
+- **Write access rules by what a caller must hold.** For an app, a rule is given the permissions its
+  call holds, not all of the person's. The user it sees carries an id, a name, an email and roles.
 - **Connections are kept.** A connection's row says who connected which app, what they allowed and
   why it ended. It goes when the person's account is deleted.
 - **Taking the plugin's line out ends no connection.** While `auth.aiAppPassPlugins` doesn't name
@@ -245,6 +262,7 @@ any step that is not a submit.
 | `WORKFLOW_NO_SUBMIT_STEP`  | `409`  | No `step` is named, and no submit step leaves the stage a part stands in.                 |
 | `VALIDATION_ERROR`         | `400`  | With `WORKFLOW_STEP_REQUIRED` in `data.errors`: more than one submit step could be meant. |
 | `FORBIDDEN`                | `403`  | The key does not hold the step's permission, such as `update-posts`.                      |
+| `AI_ACCESS_LEVEL_EXCEEDED` | `403`  | The key is one made for an agent, and the site's AI access is Read only.                  |
 | `NOT_FOUND`                | `404`  | The key may not read the document, or not in a part it named.                             |
 
 A refusal answers with `isError: true` and the error as `structuredContent.error`: the same
@@ -259,7 +277,8 @@ make 300 reads and 300 changes a minute; both numbers are built in.
 
 - **What counts:** each tool call. Connecting and listing the tools count as nothing.
 - **Who is counted:** an API key by its own id, or the signed-in person where a request came on no
-  key. What an agent calls itself, and the address it calls from, make no difference.
+  key. Once sign-in is served, an AI app by its connection. What an agent calls itself, and the
+  address it calls from, make no difference.
 - **`POST` requests** from a signed-in person, with no key, are held to 1,200 a minute, whatever they
   ask, refused ones included. Past it, a request answers `429` with `Retry-After`. A `GET` or `DELETE`
   counts against your site's REST limit instead.

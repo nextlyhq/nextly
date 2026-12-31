@@ -2271,6 +2271,7 @@ export class CollectionRelationshipService extends BaseService {
       revealed,
       localeChain,
       mainIdColumn: schema.id,
+      dialect: this.dialect,
     });
     if (!condition) return null;
     const found = (await this.db

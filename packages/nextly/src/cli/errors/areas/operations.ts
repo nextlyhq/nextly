@@ -54,6 +54,34 @@ export const OPERATION_CODES = defineCodes({
       },
     ],
   },
+  AGENT_CHANGE_LIMIT_REACHED: {
+    cause:
+      "An agent asked to change more items on a live site than one agent may in 10 minutes, so its run was refused before anything was changed.",
+    from: [
+      {
+        code: "AGENT_CHANGE_LIMIT_REACHED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.",
+          next: "Wait as long as the message says, or change fewer items at once.",
+        }),
+      },
+    ],
+  },
+  AGENT_CHANGES_NOT_COUNTED: {
+    cause:
+      "A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed.",
+    from: [
+      {
+        code: "AGENT_CHANGES_NOT_COUNTED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.",
+          next: "Run it again in a minute or two. If it goes on, whoever runs the site should check its database.",
+        }),
+      },
+    ],
+  },
   RUN_REFUSED_AI_ACCESS_OFF: {
     cause:
       "The approval rules refused a run through the site's command door or the AI apps' door while the site's AI access is Off, or held there by the AI lock, so nothing was changed.",

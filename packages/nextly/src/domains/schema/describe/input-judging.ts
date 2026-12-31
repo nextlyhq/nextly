@@ -192,11 +192,17 @@ export function knownField(
 ): Promise<KnownField> {
   const known =
     fields.get(each) ??
-    described(each, asked).then(told => ({
-      told,
-      needs: needsOf(told),
-      inside: insideOf(each),
-    }));
+    described(each, asked).then(told => {
+      const inside = insideOf(each);
+      const itemsSay = inside.kind === "level" ? inside.itemsSay : undefined;
+      return {
+        told,
+        needs: needsOf(
+          itemsSay === undefined ? told : { ...told, accepts: [itemsSay] }
+        ),
+        inside,
+      };
+    });
   fields.set(each, known);
   return known;
 }

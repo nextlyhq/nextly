@@ -204,8 +204,17 @@ async function deadLinks(
   return dead;
 }
 
-/** Whether the caller may make this change, or a new entry, as the save asks it. */
-async function mayBeSaved({
+/**
+ * Whether the caller may make this change, or a new entry, as the save asks it: with the rules told
+ * the one language that is written, the site's own where none is named.
+ */
+const mayBeSaved = (input: InputToCheck): Promise<boolean> =>
+  withRuleLanguage(registeredWriteLanguagesFor(input.locale), () =>
+    allowedByItsGate(input)
+  );
+
+/** The gate of a Single, of a stored entry or of a new one, asked in the language already set. */
+async function allowedByItsGate({
   source: { kind, slug },
   caller,
   id,
@@ -230,11 +239,9 @@ async function mayBeSaved({
       ...(locale === undefined ? {} : { locale }),
     });
   }
-  return withRuleLanguage(registeredWriteLanguagesFor(locale), () =>
-    user === undefined
-      ? visitorMay("create", slug)
-      : callerMayPerform(scope, "create", slug, { id: user.id })
-  );
+  return user === undefined
+    ? visitorMay("create", slug)
+    : callerMayPerform(scope, "create", slug, { id: user.id });
 }
 
 /** Refuses a language the site doesn't have, which a read would take for the site's own. */

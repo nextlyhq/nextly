@@ -697,7 +697,7 @@ describe.each(getConfiguredTestDialects())(
         ).toEqual([["doors[0].pin", "UNKNOWN_FIELD"]]);
       });
 
-      it("refuses an item of a field group whose list of words it can't give back", async () => {
+      it("completes an item of a field group with its list of words whole", async () => {
         const target = {
           collection: PLAIN,
           id: await made(PLAIN, {
@@ -714,12 +714,13 @@ describe.each(getConfiguredTestDialects())(
             wordy: [{ id: rowsIn(seen, "wordy")[0].id, shown: "new" }],
           },
         });
-        expect(problems.map(({ path, code }) => [path, code])).toEqual([
-          ["tagged", "FIELD_NOT_SET_HERE"],
-        ]);
-        // The control: a list in a row of a repeater is given back as it is.
-        expect(data).toMatchObject({
-          wordy: [{ shown: "new", words: ["a", "b"] }],
+        expect(problems).toEqual([]);
+        const whole = { shown: "new", words: ["a", "b"] };
+        expect(data).toMatchObject({ tagged: whole, wordy: [whole] });
+        await saved(target, data);
+        expect(await stored(target)).toMatchObject({
+          tagged: whole,
+          wordy: [whole],
         });
       });
 
@@ -1158,12 +1159,6 @@ describe.each(getConfiguredTestDialects())(
           data: { points: [{ word: "w" }] },
         });
         expect(problems).toEqual([
-          {
-            path: "title",
-            code: "REQUIRED",
-            message: expect.any(String),
-            needs: "text",
-          },
           {
             path: "",
             code: "REQUIRED",

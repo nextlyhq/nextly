@@ -57,12 +57,11 @@ export async function askTheFields(
   const rows = new RowsById();
   const told = [input.refused, judging.unusable];
   for (const each of judging.entities) {
-    const issues = await issuesOf(
-      each,
-      asSaved(each, input, rows),
-      await inGroups(each.entity),
-      judging
-    );
+    const values = asSaved(each, input, rows);
+    const issues = [
+      ...addressIssues(each, values, judging),
+      ...(await issuesOf(each, values, await inGroups(each.entity), judging)),
+    ];
     // The save makes no row of one with nothing in it.
     if (
       refusedOnlyForRequired(issues) &&
@@ -135,7 +134,6 @@ function issuesOf(
   const { top, keepsDraft, requiresTexts, asked, typesToldOfSave } = judging;
   // An item with a table of its own is a row there, which waits for no publishing.
   const isRow = entity.kind === "fieldGroup";
-  // A field's own `validate` is run by the save alone, once.
   return validateEntryData(values, entity.fields as ValidatableField[], {
     mode: isNew ? "create" : "update",
     ...(typesToldOfSave && asked.caller !== undefined
@@ -269,8 +267,6 @@ async function tellOfTheRest(
   judging: Judging
 ): Promise<void> {
   const missing = code === "REQUIRED";
-  // The site makes the address of an entry from its title.
-  if (missing && entity.kind !== "fieldGroup" && path === "slug") return;
   const at = levelAt(entity, path);
   if (at === undefined) return;
   const { holder, level, name } = at;

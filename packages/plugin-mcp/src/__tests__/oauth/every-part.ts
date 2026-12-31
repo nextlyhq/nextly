@@ -18,8 +18,6 @@ export const EVERY_PART: SignInParts = {
   consentPage: "/admin/connect-ai-app",
   fetchDocument: notHere,
   storageHosts: () => [],
-  doorTakesPasses: true,
-  holdToCeiling: notHere,
 };
 
 /** The site's own listing of the plugin, which core asks for with sign-in. */
