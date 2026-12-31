@@ -68,6 +68,8 @@ import {
   text,
 } from "../../../config";
 import { createAdapter } from "../../../database/factory";
+import { getDialectTables } from "../../../database/index";
+import { SchemaRegistry } from "../../../database/schema-registry";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
 import { AI_ACCESS_META_KEY } from "../../../domains/command-door/ai-access-level";
@@ -1171,6 +1173,10 @@ describe.each(getConfiguredTestDialects())(
       const adapter = (await createAdapter({ type: dialect, url } as Parameters<
         typeof createAdapter
       >[0])) as unknown as DrizzleAdapter;
+      // The tables by name, as a booted site's adapter has them.
+      const registry = new SchemaRegistry(dialect);
+      registry.registerStaticSchemas(getDialectTables(dialect));
+      adapter.setTableResolver(registry);
       try {
         await mcpAs("vi", tool =>
           draftsAsVi(

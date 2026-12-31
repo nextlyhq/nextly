@@ -313,9 +313,16 @@ export async function draftsAsVi(
   expect(late.code).toBe("STALE_VERSION");
   expect(late.next).toContain("Read it again");
   expect(late.said).toContain("This change was made from revision");
-  // Not told which it is now, she reads the words before she changes them.
-  const { _rev: current } = await draft(paper);
-  expect(JSON.stringify([late.said, late.data])).not.toContain(String(current));
+  // Not told which it is now, she reads the words before she changes them:
+  // the one revision named is the one she sent.
+  expect((await draft(paper))._rev).not.toBe(rev);
+  expect(
+    [...late.said.matchAll(/revision (\S+?)\. /g)].map(([, named]) => named)
+  ).toEqual([rev]);
+  expect(Object.keys(late.data ?? {}).sort()).toEqual([
+    "changedAt",
+    "changedBy",
+  ]);
 
   // Somebody has it open: named as data, and no advice to try again at once.
   await acquireDocumentLock(
