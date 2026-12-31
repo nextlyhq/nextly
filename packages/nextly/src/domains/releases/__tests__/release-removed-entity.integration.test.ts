@@ -325,6 +325,35 @@ describe.each(getConfiguredTestDialects())(
       { memberId: arranged.members.single, code: "ENTITY_REMOVED_FROM_CODE" },
     ];
 
+    /**
+     * What a retirement leaves of the removed entities, no registry row and no
+     * table, then a server started after it, as a deploy starts one. The engine
+     * has not run since the removal, so nothing stopped the release while the
+     * registry could still say why.
+     */
+    async function retireByHand(): Promise<void> {
+      const quote = (name: string) =>
+        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+      for (const [registry, slug] of [
+        ["dynamic_collections", REMOVED.collection],
+        ["dynamic_singles", REMOVED.single],
+      ] as const) {
+        const where = {
+          and: [{ column: "slug", op: "=" as const, value: slug }],
+        };
+        const row = await caseDb().adapter.selectOne<{ tableName: string }>(
+          registry,
+          { where }
+        );
+        if (!row) throw new Error(`${slug} has no registry row to retire`);
+        await caseDb().adapter.executeQuery(
+          `DROP TABLE ${quote(row.tableName)}`
+        );
+        await caseDb().adapter.delete(registry, where);
+      }
+      await boot(caseDb(), AFTER_REMOVAL);
+    }
+
     it("counts each as a hard problem naming the entity, wherever problems are shown", async () => {
       const expected = [
         {
@@ -571,9 +600,6 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("is stopped by the engine's next run once a migration has retired the entities, and a release of others is not", async () => {
-      // What a retirement leaves of an entity: no registry row and no table. The
-      // engine has not run since the removal, so nothing stopped the release while
-      // the registry could still say it.
       const other = await t().nextly.releases.create({ title: "Other" });
       const kept = await draftEntry(KEPT);
       await t().nextly.releases.addMember({
@@ -590,27 +616,7 @@ describe.each(getConfiguredTestDialects())(
         at: LATER,
         timezone: "UTC",
       });
-      const quote = (name: string) =>
-        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
-      for (const [registry, slug] of [
-        ["dynamic_collections", REMOVED.collection],
-        ["dynamic_singles", REMOVED.single],
-      ] as const) {
-        const where = {
-          and: [{ column: "slug", op: "=" as const, value: slug }],
-        };
-        const row = await caseDb().adapter.selectOne<{ tableName: string }>(
-          registry,
-          { where }
-        );
-        if (!row) throw new Error(`${slug} has no registry row to retire`);
-        await caseDb().adapter.executeQuery(
-          `DROP TABLE ${quote(row.tableName)}`
-        );
-        await caseDb().adapter.delete(registry, where);
-      }
-      // A server started after the migration, as a deploy starts one.
-      await boot(caseDb(), AFTER_REMOVAL);
+      await retireByHand();
 
       const registry = container.get<JobRegistry>("jobRegistry");
       await runJobsPass(t().adapter, registry);
@@ -634,6 +640,26 @@ describe.each(getConfiguredTestDialects())(
 
       // A second run finds nothing more to stop, and tells nobody again.
       await runJobsPass(t().adapter, registry);
+      expect(await stopNotices(arranged.releaseId, arranged.owner)).toBe(1);
+    });
+
+    it("is stopped whole, with nothing of it applied, where it is already due at the first run after they were retired", async () => {
+      // The kept document could still be published: only the stop keeps it a draft.
+      await caseDb().adapter.update(
+        "nextly_releases",
+        { scheduledAt: new Date(Date.now() - 60_000) },
+        { and: [{ column: "id", op: "=", value: arranged.releaseId }] }
+      );
+      await retireByHand();
+
+      await runJobsPass(t().adapter, container.get<JobRegistry>("jobRegistry"));
+
+      expect(
+        (await t().nextly.releases.findByID({ id: arranged.releaseId }))?.state
+      ).toBe("blocked");
+      expect(await storedStatus(`dc_${KEPT}`, arranged.entries.kept)).toBe(
+        "draft"
+      );
       expect(await stopNotices(arranged.releaseId, arranged.owner)).toBe(1);
     });
 
