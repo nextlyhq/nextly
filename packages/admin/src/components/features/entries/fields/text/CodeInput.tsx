@@ -20,6 +20,7 @@ import {
   type Path,
 } from "react-hook-form";
 
+import { codeLanguageSupport } from "@admin/lib/code-language";
 import { fieldLabel } from "@admin/lib/field-label";
 import { cn } from "@admin/lib/utils";
 
@@ -186,6 +187,12 @@ export function CodeInput<TFieldValues extends FieldValues = FieldValues>({
   const language = field.admin?.language || "plaintext";
   const minHeight = editorOptions.minHeight || 200;
   const maxHeight = editorOptions.maxHeight;
+
+  // Fetched beside the editor rather than after it, so the colours are here
+  // sooner; the editor asks for the same file and draws without it meanwhile.
+  useEffect(() => {
+    codeLanguageSupport(language).catch(() => undefined);
+  }, [language]);
 
   // Handle value changes
   const handleChange = useCallback(

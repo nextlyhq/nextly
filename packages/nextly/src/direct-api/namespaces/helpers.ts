@@ -48,6 +48,7 @@ import { assertRunnableAsPrincipal } from "../../plugins/principals/run-as";
 import { withCurrentSchema } from "../../route-handler/schema-version";
 import type { TrustBound } from "../../services/collections/trust-grant";
 import type { RequestContext } from "../../shared/types/index";
+import type { CallerOptionKey } from "../caller-option-keys";
 import { guidedOnRefusal } from "../checked-by-default-guidance";
 import type {
   DirectAPIConfig,
@@ -246,35 +247,6 @@ export function directApiActor(
 /** A key as the actor of a change: by its id, where its scope belongs to one. */
 const keyActor = (scope: AuthenticatedScope): RequestActor =>
   actorOfKey(scope) ?? { type: "apiKey" };
-
-/**
- * Every option of a Direct API call that says who is calling, under which
- * key, as which plugin person or account, with which roles, or with what
- * trust: the keys `accessOptions` and `suppliedByCall` read for a call's
- * access, and those a namespace reads for the account it acts for
- * (`principal`, `userId`, `userRoles`, `apiKeyId`, `authenticatedScope`),
- * which it reads only through `ownCallerOption`. The one list of them: a
- * handle that names its caller itself refuses a call carrying any of these.
- *
- * @experimental
- */
-export const CALLER_OPTION_KEYS = Object.freeze([
-  "user",
-  "overrideAccess",
-  "enforceFieldAccess",
-  "fieldAccessUser",
-  "trusted",
-  "actor",
-  "request",
-  "principal",
-  "userId",
-  "userRoles",
-  "apiKeyId",
-  "authenticatedScope",
-] as const);
-
-/** One of the options that carry a caller (`CALLER_OPTION_KEYS`). */
-export type CallerOptionKey = (typeof CALLER_OPTION_KEYS)[number];
 
 /**
  * Whether a call gives `key`, one of the options that carry a caller, as its

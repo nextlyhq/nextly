@@ -636,6 +636,8 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         "POST /cache/clear": {},
         // Test my key reads no body; it checks every provider and role.
         "POST /test": {},
+        // This site has no suggestion, and a key accepts none.
+        "POST /suggestions/:id/accept": { seenHash: "0".repeat(64) },
         // The owner's instructions: a brand voice, terms, and an
         // instruction, which this site, having no posts, refuses (400).
         "PUT /instructions/brand-voice": { text: "Warm and plain." },
@@ -655,6 +657,8 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         // Clearing the kept answers sends nothing to a provider, and this
         // site keeps none, so nothing needs doing first.
         "POST /cache/clear": () => Promise.resolve(),
+        // Refused before anything is looked up.
+        "POST /suggestions/:id/accept": () => Promise.resolve(),
       };
       const answers: string[] = [];
       const routes = definition.contributes?.routes ?? [];

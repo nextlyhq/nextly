@@ -117,6 +117,7 @@ describe("tools/list", () => {
     );
 
     for (const read of [
+      "get_initial_context",
       "get_workflow",
       "get_review_state",
       "list_waiting_for_review",

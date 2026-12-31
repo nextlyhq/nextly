@@ -46,9 +46,9 @@ async function runWith(
       onKeep(handed);
       return Promise.resolve();
     },
-    result: (_run, handed) => {
+    result: () => {
       reached.push("result");
-      return Promise.resolve(handed.answer);
+      return Promise.resolve(undefined);
     },
     usage: record => {
       records.push(record);

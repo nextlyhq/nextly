@@ -19,6 +19,7 @@ import { z } from "zod";
 import type { PaginationMeta } from "../api/response-shapes";
 import type { WorkflowAsker } from "../api/workflows";
 import { nextlyValidationFromZod } from "../api/zod-to-nextly-error";
+import { personOfScope } from "../auth/authenticated-scope";
 import {
   currentCallerScope,
   currentRouteActor,
@@ -232,7 +233,14 @@ async function asAsker<T>(
         const { workflowAskerOf } = await operations();
         // The read checks are asked as the person resolved, whole (its claims, name and email with
         // it), as the plugin's collection reads for them are; `auth` answers the permission checks.
-        return work(await workflowAskerOf(auth, keyId, resolved.user));
+        return work(
+          await workflowAskerOf(
+            auth,
+            keyId,
+            resolved.user,
+            personOfScope(resolved.authenticatedScope)
+          )
+        );
       },
       resolved.user?.id
     );

@@ -16,6 +16,7 @@
  */
 import type { PaginationMeta } from "../../api/response-shapes";
 import type { NamedRefusal } from "../../api/workflows";
+import { personOfScope } from "../../auth/authenticated-scope";
 import type { WorkflowFallback } from "../../domains/workflows/registry";
 import type {
   DocumentReview,
@@ -232,13 +233,15 @@ export function createWorkflowsNamespace(
     // The trimmed caller answers the permission checks; the read checks are asked as the user the
     // call names, whole, as `nextly.find` and `nextly.versions` read for it, so a read hook deciding
     // on a claim, a name or an email gives one answer through every door.
+    const scope = checkedScope(defaultConfig, args);
     const asker = await operations.workflowAskerOf(
       auth,
-      keyRecordedFor(checkedScope(defaultConfig, args), args.apiKeyId, {
+      keyRecordedFor(scope, args.apiKeyId, {
         reason: "workflow-key-scope-not-from-named-key",
         userId: auth.userId,
       }),
-      accessOptions(mergeConfig(defaultConfig, args)).user
+      accessOptions(mergeConfig(defaultConfig, args)).user,
+      personOfScope(scope)
     );
     return { operations: operations.workflowOperations, asker };
   }

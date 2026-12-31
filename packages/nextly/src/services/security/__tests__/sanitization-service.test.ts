@@ -441,6 +441,49 @@ describe("stripHtmlTags", () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  it("answers one line when nothing else is asked", () => {
+    expect(stripHtmlTags(" 12  High St\r\n\r\nLeeds\n")).toBe(
+      "12 High St Leeds"
+    );
+    expect(stripHtmlTags("a\nb", {})).toBe("a b");
+    // Handed to a list's `map`, which gives each item's place as well.
+    expect(
+      ["a\nb", "c\nd"].map(stripHtmlTags as (text: string) => string)
+    ).toEqual(["a b", "c d"]);
+  });
+
+  it.each([
+    ["a break as each system writes one", "a\nb\r\nc\rd", "a\nb\nc\nd"],
+    ["empty lines, as many as typed", "a\n\n\r\n\r\rb", "a\n\n\n\n\nb"],
+    ["spaces and tabs beside each other", "a  \t b\n\t c", "a b\n c"],
+    ["the ends", " \n\t a\nb \r\n ", "a\nb"],
+    ["a tag across a line break", "<b\n>x</b\r\n>\ny", "x\ny"],
+    ["tags beside line breaks", "a<br>\r<i>\nb", "a\nb"],
+    ["a less-than before a line break", "1 <\nb", "1 <\nb"],
+    ["a tag put together from what is left", "<<b>img\nsrc=x>", "img\nsrc=x>"],
+    ["nothing but line breaks", "\r\n\n", ""],
+  ])("keeps the line breaks when asked: %s", (_, given, kept) => {
+    const lines = { keepLineBreaks: true };
+    expect(stripHtmlTags(given, lines)).toBe(kept);
+    // Cleaned again, it stays as it is.
+    expect(stripHtmlTags(kept, lines)).toBe(kept);
+  });
+
+  it("keeps a textarea's line breaks and makes every other text one line", () => {
+    const types = ["text", "string", "email", "textarea"];
+    const data = Object.fromEntries(types.map(type => [type, "a\r\n b"]));
+    sanitizeEntryData(
+      data,
+      types.map(type => field({ name: type, type }))
+    );
+    expect(data).toEqual({
+      text: "a b",
+      string: "a b",
+      email: "a b",
+      textarea: "a\n b",
+    });
+  });
+
   it("keeps an author's less-than through the write path", () => {
     // Reached the way a write reaches it, so the unit above is not the only
     // thing that has to agree.
