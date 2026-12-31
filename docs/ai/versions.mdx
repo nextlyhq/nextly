@@ -1,0 +1,60 @@
+---
+title: What AI made
+description: "The record kept when an AI run saves a draft or a person accepts a suggestion: the version, the task and model, for whom and by whom, who may read it, and what it leaves out."
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The route and its answer may change between alpha releases.
+
+The AI package records what made a version of an entry in two cases: a task's run saved its result as a [draft](/docs/plugins/ai-tasks#keep-a-result-as-a-draft), or a person accepted a [suggestion](/docs/ai/suggestions). The record names the version that save made. The save and its record stand or fall together, and a refused save leaves none.
+
+**It isn't a list of everything AI wrote on your site.** Nothing is recorded where:
+
+- a task hands its result back to the code that asked for it, and that code or a person saves it;
+- a plugin keeps suggestions of its own;
+- an agent writes an entry itself, over the API or MCP;
+- a person pastes in text they made elsewhere.
+
+## What the entry's history shows
+
+An AI result is saved by an ordinary save, so it is an ordinary version in the entry's [history](/docs/versions):
+
+| How the result got there       | Whose save the history shows |
+| ------------------------------ | ---------------------------- |
+| A run saved it as a draft      | The person the run was for   |
+| A person accepted a suggestion | The person who accepted it   |
+
+You compare it, restore it and publish it like any other. The history itself doesn't say that AI made it: this record does, by the version's number, and the activity log has a line for the draft or the accept.
+
+## Read it
+
+```http
+GET /admin/api/plugins/@nextlyhq/plugin-ai/versions?collection=posts&entry=<entry id>
+```
+
+The answer is a list, newest first, 50 to a page; `page` and `limit` (100 at most) ask for others. Each item has:
+
+| Key            | What it holds                                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `versionNo`    | The version's number in the entry's history, or null where the save made none: the collection keeps no versions, or the save changed nothing. |
+| `field`        | The field the result was saved in.                                                                                                            |
+| `via`          | `draft` for a run's own save, `accepted` for a suggestion a person accepted.                                                                  |
+| `acceptedBy`   | Who accepted it, by id. Null for a draft.                                                                                                     |
+| `suggestionId` | The suggestion's id. Null for a draft.                                                                                                        |
+| `madeBy`       | The task and its version, the provider and model, the person the run was for by id, the agent where one acted for them, and the run.          |
+| `at`           | When it was saved.                                                                                                                            |
+
+It never holds what was written.
+
+A version is recorded for the save that made it. A person's later save or publish of the entry makes a version of its own, with the AI result still in it unless they changed it, and isn't in the list. Nor does a restore of an earlier version add to it.
+
+**An empty list says that nothing was recorded for the fields you may see and change,** never that AI had no part in the entry.
+
+## Who may read it
+
+A signed-in person or an API key is told of the fields of that entry they are shown and may change. Any other field is left out, without a word and without being counted, and an entry they may not read or change is answered as one with nothing recorded.
+
+A field that was renamed or removed since is one nobody is shown, so what was recorded under its old name is no longer shown.
+
+## How long it is kept
+
+For good, as the history's own note of who saved a version is. It stays where the history has let the version itself go: that keeps [the newest ones](/docs/versions#retention), and the record goes on naming the number. When the account of a person it names is deleted, their id stays in it and leads to nobody. A draft that was discarded keeps its record too, as its version stays in the history. The record holds names and ids only, and goes into the site's own backups with the waiting suggestions, never into an export to another site: the exported text carries no mark that AI had a part in it.

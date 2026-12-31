@@ -63,6 +63,7 @@ import {
   type AIRunStartedBy,
   type AIRunTarget,
   type AIRunUsage,
+  type AISaveWithin,
   type AIStatus,
   type AITaskRef,
   type AITaskStatus,
@@ -972,8 +973,10 @@ function providerRequest(
       : {
           draft: Object.freeze({
             entry: draft.entry,
-            save: async (answer: unknown) => {
-              const saved = await draft.save(await resultOf(answer));
+            save: async (answer: unknown, within?: AISaveWithin) => {
+              // Made first: the task's own reads are none of the save's transaction.
+              const result = await resultOf(answer);
+              const saved = await draft.save(result, within);
               run.drafted?.(saved);
               return saved;
             },

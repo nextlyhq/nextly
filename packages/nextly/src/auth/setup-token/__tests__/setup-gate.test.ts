@@ -1,6 +1,7 @@
 /**
  * The request-time pieces of setup: the claim one setup holds at a time, and
- * what a production start says about the token.
+ * what a production start says about the token: one waiting line at warn, and
+ * never a token.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -129,8 +130,14 @@ describe("the setup claim", () => {
 
 describe("what a production start says", () => {
   const logger = () => ({ warn: vi.fn(), info: vi.fn() });
+  const said = (log: ReturnType<typeof logger>) =>
+    [...log.warn.mock.calls, ...log.info.mock.calls].map(call =>
+      String(call[0])
+    );
+  /** A generated token's shape: 43 base64url characters. */
+  const TOKEN_SHAPE = /[A-Za-z0-9_-]{43}/;
 
-  it("issues and prints nothing while `next build` prerenders", async () => {
+  it("says nothing and writes nothing while `next build` prerenders", async () => {
     const log = logger();
     const meta = memoryMeta();
     await issueSetupTokenAtBoot({
@@ -146,18 +153,53 @@ describe("what a production start says", () => {
     });
   });
 
-  it("prints a new token as a warning, so it shows in every host's logs", async () => {
+  it("logs one waiting line at warn, with the prefix and the command, and stores nothing", async () => {
     const log = logger();
+    const meta = memoryMeta();
     await issueSetupTokenAtBoot({
-      meta: memoryMeta(),
+      meta,
       hasAdministrator: async () => false,
       logger: log,
       env: {},
     });
+    // At warn, so it shows in every host's default view of the logs.
     expect(log.warn).toHaveBeenCalledTimes(1);
-    expect(
-      String(log.warn.mock.calls[0][0]).startsWith(`${SETUP_TOKEN_LOG_PREFIX} `)
-    ).toBe(true);
+    expect(log.info).not.toHaveBeenCalled();
+    const line = String(log.warn.mock.calls[0][0]);
+    expect(line.startsWith(SETUP_TOKEN_LOG_PREFIX)).toBe(true);
+    expect(line).toContain("`nextly setup token --reveal`");
+    expect(line).not.toMatch(TOKEN_SHAPE);
+    expect(await meta.getEntry(SETUP_TOKEN_META_KEY)).toEqual({
+      present: false,
+    });
+  });
+
+  it("says the same on every start while setup waits, never pointing at earlier output", async () => {
+    const meta = memoryMeta();
+    for (const _start of [1, 2]) {
+      const log = logger();
+      await issueSetupTokenAtBoot({
+        meta,
+        hasAdministrator: async () => false,
+        logger: log,
+        env: {},
+      });
+      expect(said(log)).toHaveLength(1);
+      expect(said(log)[0]).toContain("setup is waiting for a token");
+      expect(said(log)[0]).not.toMatch(/earlier output/);
+    }
+  });
+
+  it("writes no token in anything it says while the operator's variable sets one", async () => {
+    const log = logger();
+    const value = "Zq3".repeat(15);
+    await issueSetupTokenAtBoot({
+      meta: memoryMeta(),
+      hasAdministrator: async () => false,
+      logger: log,
+      env: { [SETUP_TOKEN_ENV]: value },
+    });
+    expect(said(log).join("\n")).not.toContain(value);
   });
 
   it("says a weak variable keeps setup closed, without echoing it", async () => {
@@ -173,32 +215,7 @@ describe("what a production start says", () => {
     expect(message).not.toContain("weak-value");
   });
 
-  it("points at the earlier line, and the command, when a token was already issued", async () => {
-    const meta = memoryMeta();
-    await issueSetupTokenAtBoot({
-      meta,
-      hasAdministrator: async () => false,
-      logger: logger(),
-      env: {},
-    });
-    const log = logger();
-    await issueSetupTokenAtBoot({
-      meta,
-      hasAdministrator: async () => false,
-      logger: log,
-      env: {},
-    });
-    expect(log.warn).not.toHaveBeenCalled();
-    // The line points at the earlier output and names the command that prints
-    // a new token, by its current name: `nextly setup token --reveal`.
-    const said = String(log.info.mock.calls[0][0]);
-    expect(said).toContain(
-      `Find the line that starts with "${SETUP_TOKEN_LOG_PREFIX} "`
-    );
-    expect(said).toContain("`nextly setup token --reveal`");
-  });
-
-  it("never throws, and says setup stays closed, when the token's row cannot be reached", async () => {
+  it("never throws, and says how to get a token, when the token's row cannot be reached", async () => {
     const log = logger();
     const broken = {
       ...memoryMeta(),
@@ -214,7 +231,9 @@ describe("what a production start says", () => {
         env: {},
       })
     ).resolves.toBeUndefined();
-    expect(String(log.warn.mock.calls[0][0])).toMatch(/stays closed/);
+    const line = String(log.warn.mock.calls[0][0]);
+    expect(line).toMatch(/could not check its state \(db down\)/);
+    expect(line).toContain("`nextly setup token --reveal`");
   });
 
   it("says nothing once the install has an administrator", async () => {
