@@ -602,22 +602,12 @@ export function refusalOf(error: unknown): NextlyError {
   // The command line's reading of one of Nextly's own errors: that error goes
   // out, with what it says for a program, such as when to try again.
   const { cause } = error;
-  const own = NextlyError.is(cause) && cause.code === error.code ? cause : null;
+  if (NextlyError.is(cause) && cause.code === error.code) return cause;
   if (
-    own !== null ||
     Object.hasOwn(NEXTLY_ERROR_STATUS, error.code) ||
     !(error instanceof CliError)
   ) {
-    const said = own ?? error;
-    return new NextlyError({
-      code: said.code,
-      publicMessage: said.publicMessage,
-      publicData: { ...said.publicData, runRefused: true },
-      statusCode: said.statusCode,
-      ...(said.messageKey === undefined ? {} : { messageKey: said.messageKey }),
-      logContext: said.logContext,
-      cause: said,
-    });
+    return error;
   }
   return new NextlyError({
     code: error.code,
