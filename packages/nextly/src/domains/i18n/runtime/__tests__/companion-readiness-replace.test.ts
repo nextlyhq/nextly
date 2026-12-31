@@ -9,12 +9,15 @@
  *   the verdicts put in place after it;
  * - a table the listing of the current schema does not name, which a
  *   statement naming it reaches on the search path, is ready, at the boot
- *   warm-up and at the reload.
+ *   warm-up and at the reload;
+ * - a table remembered missing is looked for again while it is missing, by one
+ *   listing for every missing one, at most once per read of the stored schema
+ *   version, and by none once nothing is missing.
  *
  * In production, with the probes faked: a probe paused part way is the case,
  * and no database pauses one on demand.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const probes = {
   companionTableExists: vi.fn<(table: string) => Promise<boolean>>(),
@@ -32,8 +35,28 @@ vi.mock("../companion-probes", () => ({
   companionHasColumn: async () => false,
 }));
 
+/** What a statement reaches, as the catalogue's listing answers: a case sets it. */
+const catalogue = {
+  listed: vi.fn<() => Promise<string[]>>(),
+};
+vi.mock("../../../schema/pipeline/diff/start-catalog", () => ({
+  readStartCatalog: () => ({
+    relations: catalogue.listed().then(names =>
+      names.map(name => ({
+        name,
+        baseTable: true,
+        listed: true,
+        reachable: true,
+      }))
+    ),
+    caseRules: Promise.resolve({ tables: "preserve", columns: "fold-unicode" }),
+  }),
+}));
+
 const {
   cachedCompanionReadiness,
+  isCompanionReady,
+  recordStartReadiness,
   replaceCompanionReadiness,
   resolveCompanionReadiness,
   resolveCompanionsReady,
@@ -53,7 +76,11 @@ function database() {
   const listTables = vi.fn<() => Promise<string[]>>();
   return {
     listTables,
-    adapter: { dialect: "postgresql", listTables } as unknown as Adapter,
+    adapter: {
+      dialect: "postgresql",
+      listTables,
+      getDrizzle: () => ({}),
+    } as unknown as Adapter,
   };
 }
 
@@ -69,6 +96,7 @@ function paused<T>() {
 beforeEach(() => {
   probes.companionTableExists.mockReset();
   probes.mainTableHasColumns.mockReset();
+  catalogue.listed.mockReset();
 });
 
 describe("a production reload's translation-table verdicts", () => {
@@ -132,5 +160,104 @@ describe("a production reload's translation-table verdicts", () => {
     atReload.listTables.mockResolvedValue([]);
     await replaceCompanionReadiness(atReload.adapter, [COMPANION]);
     expect(cachedCompanionReadiness(atReload.adapter, COMPANION)).toBe("ready");
+  });
+});
+
+describe("a translation table remembered missing in production", () => {
+  const OTHER = "dc_pages_locales";
+  /** How often the tables may be listed, as the stored schema version is read. */
+  const INTERVAL_MS = 2_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["performance", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A server whose start found both tables missing. */
+  function startedWithout() {
+    const { adapter } = database();
+    recordStartReadiness(adapter, COMPANION, false);
+    recordStartReadiness(adapter, OTHER, false);
+    return adapter;
+  }
+
+  it("is found by one listing for every missing one, however many reads ask, and none is made after", async () => {
+    const adapter = startedWithout();
+    const readBoth = () =>
+      Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          isCompanionReady(adapter, at % 2 === 0 ? COMPANION : OTHER)
+        )
+      );
+
+    // Within the interval of the start's own listing: answered from memory.
+    vi.advanceTimersByTime(INTERVAL_MS - 1);
+    expect(new Set(await readBoth())).toEqual(new Set([false]));
+    expect(catalogue.listed).not.toHaveBeenCalled();
+
+    // Due, with one of the two made: one listing answers for both.
+    vi.advanceTimersByTime(1);
+    catalogue.listed.mockResolvedValue([COMPANION]);
+    await readBoth();
+    await readBoth();
+    expect(catalogue.listed).toHaveBeenCalledTimes(1);
+    expect(await isCompanionReady(adapter, COMPANION)).toBe(true);
+    expect(await isCompanionReady(adapter, OTHER)).toBe(false);
+
+    // Due again, with the other made: nothing is missing, so nothing is listed any more.
+    vi.advanceTimersByTime(INTERVAL_MS);
+    catalogue.listed.mockResolvedValue([COMPANION, OTHER]);
+    expect(await isCompanionReady(adapter, OTHER)).toBe(true);
+    vi.advanceTimersByTime(INTERVAL_MS * 10);
+    expect(new Set(await readBoth())).toEqual(new Set([true]));
+    expect(catalogue.listed).toHaveBeenCalledTimes(2);
+    // And no read asked for either by name.
+    expect(probes.companionTableExists).not.toHaveBeenCalled();
+  });
+
+  it("stays as remembered where the listing fails, and is listed again after the interval", async () => {
+    const adapter = startedWithout();
+    vi.advanceTimersByTime(INTERVAL_MS);
+    catalogue.listed.mockRejectedValueOnce(new Error("Connection terminated"));
+    expect(await isCompanionReady(adapter, COMPANION)).toBe(false);
+    expect(await isCompanionReady(adapter, COMPANION)).toBe(false);
+    expect(catalogue.listed).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(INTERVAL_MS);
+    catalogue.listed.mockResolvedValue([COMPANION]);
+    expect(await isCompanionReady(adapter, COMPANION)).toBe(true);
+  });
+
+  it("is not listed for by a read inside a transaction, which could wait for its own connection", async () => {
+    const adapter = startedWithout();
+    vi.advanceTimersByTime(INTERVAL_MS);
+    const inTransaction = Object.assign(adapter as object, {
+      transactionOpenInFlow: () => true,
+    }) as Adapter;
+
+    expect(await isCompanionReady(inTransaction, COMPANION)).toBe(false);
+    expect(catalogue.listed).not.toHaveBeenCalled();
+  });
+
+  it("keeps a reload's answer over a listing that began before it", async () => {
+    const adapter = startedWithout();
+    vi.advanceTimersByTime(INTERVAL_MS);
+    const listing = paused<string[]>();
+    catalogue.listed.mockReturnValueOnce(listing.promise);
+    const asked = isCompanionReady(adapter, COMPANION);
+    await vi.waitFor(() => expect(catalogue.listed).toHaveBeenCalledTimes(1));
+
+    // The reload finds the table gone, after the listing had named it.
+    probes.companionTableExists.mockResolvedValue(false);
+    (
+      adapter as unknown as { listTables: ReturnType<typeof vi.fn> }
+    ).listTables.mockResolvedValueOnce([]);
+    await replaceCompanionReadiness(adapter, [COMPANION]);
+    listing.settle([COMPANION]);
+
+    expect(await asked).toBe(false);
+    expect(cachedCompanionReadiness(adapter, COMPANION)).toBeUndefined();
   });
 });

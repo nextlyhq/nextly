@@ -15,6 +15,9 @@
  *   release from before their text was kept apart left the text in them, so a save in the default
  *   language is taken there until the table is made, from what is there then.
  *
+ * The server answers reads while the migration runs, so the save made as soon as the table is there
+ * falls between two of its looks for missing tables.
+ *
  * The migration runs as a process of its own (`runNextly`), since a server's memory is its own
  * too: made in this process, the table could reach the server through it. What was saved is read
  * by a server started afterwards, which remembers nothing.
@@ -95,7 +98,7 @@ describe.each(getConfiguredTestDialects())(
     const seen = {
       versionMoved: undefined as boolean | undefined,
       before: {} as Record<string, Ended>,
-      /** The first save after the command ended, with nothing waited for. */
+      /** The first save once the table was made and filled, while the server was answering reads. */
       firstFaqSave: undefined as Ended | undefined,
       postSaves: {} as Record<string, Ended>,
       stored: {} as Record<string, unknown>,
@@ -256,10 +259,30 @@ describe.each(getConfiguredTestDialects())(
       };
       const versionBefore = await version();
 
-      await nextly("migrate");
-      const made = Date.now();
-
-      // At once, before the server can have looked again.
+      // The server answers reads all the while, as a busy one does, so it has always looked for its
+      // missing tables a moment ago: the save made as soon as the table is there and filled falls
+      // before it looks again. On an idle server the save itself would be what makes it look.
+      let made: number | undefined;
+      const migrated = nextly("migrate");
+      let ended = false;
+      const over = migrated.finally(() => {
+        ended = true;
+      });
+      over.catch(() => undefined);
+      await connected(async watching => {
+        const filled = async () =>
+          (await watching.tableExists(`${tableOf(FAQS)}_locales`)) &&
+          (
+            await watching.executeQuery(
+              `SELECT ${quoted("_parent")} FROM ${quoted(`${tableOf(FAQS)}_locales`)} WHERE ${quoted("_locale")} = 'en'`
+            )
+          ).length > 0;
+        while (made === undefined && !ended) {
+          await read(server, FAQS, faqId, "en");
+          if (await filled()) made = Date.now();
+          else await new Promise(resolve => setTimeout(resolve, 25));
+        }
+      });
       seen.firstFaqSave = await save(
         server,
         FAQS,
@@ -267,18 +290,21 @@ describe.each(getConfiguredTestDialects())(
         "en",
         question("How low?")
       );
+      await over;
+      expect(made).toBeDefined();
       for (const [locale, title] of [
         ["en", "Pier"],
         ["es", "Puerto"],
       ] as const) {
-        let ended: Ended;
+        const from = Date.now();
+        let outcome: Ended;
         do {
-          ended = await save(server, POSTS, postId, locale, { title });
-          if (ended !== "saved") {
+          outcome = await save(server, POSTS, postId, locale, { title });
+          if (outcome !== "saved") {
             await new Promise(resolve => setTimeout(resolve, 200));
           }
-        } while (ended !== "saved" && Date.now() - made < WITHIN_MS);
-        seen.postSaves[locale] = ended;
+        } while (outcome !== "saved" && Date.now() - from < WITHIN_MS);
+        seen.postSaves[locale] = outcome;
       }
       seen.versionMoved =
         JSON.stringify(await version()) !== JSON.stringify(versionBefore);

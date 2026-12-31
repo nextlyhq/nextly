@@ -1334,7 +1334,7 @@ export class FieldGroupMutationService extends BaseService {
     return {
       dialect: this.adapter.dialect,
       executeQuery: <T = unknown>(sql: string, params?: unknown[]) =>
-        tx.execute<T>(sql, params),
+        tx.execute<T>(sql, params as never),
     };
   }
 

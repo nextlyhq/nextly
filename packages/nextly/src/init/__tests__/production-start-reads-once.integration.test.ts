@@ -4,10 +4,12 @@
  *
  * - **Per-language readiness.** Whether each translated entity's per-language
  *   table exists is answered from one listing of the database's tables at
- *   start, and remembered, a missing table included: no request probes a
- *   per-language table again. Another process migrating the table into place
- *   is taken up without a restart, within the five seconds a running server
- *   has to take up a schema change.
+ *   start, and remembered: no request asks about a per-language table by
+ *   name. While one is missing, the tables are listed again on a request, once
+ *   for every missing one and at most once per read of the stored schema
+ *   version, so a table made by another process is taken up without a restart,
+ *   within the five seconds a running server has to take up a schema change,
+ *   whether or not the version moved. Once none is missing, none is listed.
  * - **Registry rows.** The collection, Single and field-group registries are
  *   read at start, and ten requests after it read none of them.
  * - **Plugin settings.** A plugin's stored settings are read at start, not on
@@ -128,13 +130,17 @@ const READS_SETTINGS =
   /\bselect\b[\s\S]*\bvalue\b[\s\S]*\bfrom\s+["`]?nextly_plugin_settings["`]?(?!\w)/i;
 
 /**
- * A statement listing every table of the database, as `listTables` sends it:
- * the catalogue, with no table named, unlike a check that one table exists.
+ * A statement listing every table of the database, as `listTables`, a start's
+ * catalogue and the listing for missing tables send it: the catalogue, each
+ * table with its kind, and no table named, unlike a check that one exists.
  */
 const listsTables = (text: string): boolean =>
-  /\bfrom\s+(information_schema\.tables|sqlite_master)\b[\s\S]*(base table|type\s*=\s*'table')/i.test(
-    text
-  ) && !/\b(table_)?name\s*(=|in\b|like\b)/i.test(text);
+  /\bfrom\s+(information_schema\.tables|sqlite_master)\b/i.test(text) &&
+  /\b(base table|table_type|type\s*(=|in\b))/i.test(text) &&
+  !/\b(table_)?name\s*(=|in\b|like\b)/i.test(text);
+
+/** How often the tables may be listed again while one is missing. */
+const LISTED_EVERY_MS = 2_000;
 
 /**
  * A statement asking about one table by name: selecting nothing from it, or
@@ -332,15 +338,21 @@ describe.each(getConfiguredTestDialects())(
     const texts = (filter: (call: { context?: unknown }) => boolean) =>
       (recorder?.calls ?? []).filter(filter).map(call => call.text);
 
-    it("lists the tables once, and probes no missing per-language table, at the start or on any request", async () => {
+    it("lists the tables once at the start, then at most once an interval while one is missing, and asks about none by name", async () => {
       const nextly = await productionStart(await deployed());
+      const started = performance.now();
       await tenRequests(nextly);
+      const elapsed = performance.now() - started;
 
       const calls = recorder!.calls;
-      // The catalogue listed whole at most once.
-      expect(
-        calls.map(call => call.text).filter(text => listsTables(text)).length
-      ).toBeLessThanOrEqual(1);
+      const listings = (atStart: boolean) =>
+        calls.filter(
+          call => (call.context === true) === atStart && listsTables(call.text)
+        ).length;
+      expect(listings(true)).toBe(1);
+      expect(listings(false)).toBeLessThanOrEqual(
+        Math.floor(elapsed / LISTED_EVERY_MS) + 1
+      );
       // No per-language table asked about by name, at the start or after.
       for (const table of [companionOf(MISSING), companionOf(KEPT)]) {
         expect(
@@ -568,6 +580,39 @@ describe.each(getConfiguredTestDialects())(
           interval: 250,
         }
       );
+    }, 180_000);
+
+    it("serves a per-language table made with no version to tell of it, within five seconds, and then lists no tables", async () => {
+      const nextly = await productionStart(await deployed({ holdAside: true }));
+      const spanishTitle = async () =>
+        (
+          (await nextly.find({
+            collection: MISSING,
+            locale: "es",
+            overrideAccess: true,
+          })) as { items: Array<{ title?: unknown }> }
+        ).items[0]?.title;
+      expect(await spanishTitle()).not.toBe("Puerto");
+
+      await probe!.executeQuery(
+        `ALTER TABLE ${quoted(HELD)} RENAME TO ${quoted(companionOf(MISSING))}`
+      );
+      await vi.waitFor(
+        async () => expect(await spanishTitle()).toBe("Puerto"),
+        { timeout: 5_000, interval: 250 }
+      );
+      // The control: a listing after the start found it.
+      const listed = (from: number) =>
+        recorder!.calls
+          .slice(from)
+          .filter(call => call.context !== true && listsTables(call.text));
+      expect(listed(0)).not.toEqual([]);
+
+      // Nothing is missing now, so past the interval nothing is listed.
+      const found = recorder!.calls.length;
+      await new Promise(resolve => setTimeout(resolve, LISTED_EVERY_MS + 200));
+      await tenRequests(nextly);
+      expect(listed(found)).toEqual([]);
     }, 180_000);
   }
 );
