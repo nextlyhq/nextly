@@ -75,7 +75,11 @@ describe("what makes the page and the list differ", () => {
     ["a title", ([tool]) => (tool.title = "Another title")],
     ["a description", ([tool]) => (tool.description += " One more sentence.")],
     ["a name", ([tool]) => (tool.name = "renamed")],
-    ["a hint", ([tool]) => (tool.annotations.readOnlyHint = false)],
+    [
+      "a hint",
+      ([tool]) =>
+        (tool.annotations.readOnlyHint = !tool.annotations.readOnlyHint),
+    ],
     [
       "an input's words",
       ([tool]) =>
@@ -175,6 +179,7 @@ describe("the tools' words on the page", () => {
 
   it("are text, whatever they hold, and never code of the page", async () => {
     expect(prose("a {b} `{c}`")).toBe("a \\{b\\} `{c}`");
+    expect(prose("_rev of a_b, `_rev`")).toBe("\\_rev of a_b, `_rev`");
     const list = listOf({
       title: hostile,
       description: hostile,
@@ -268,6 +273,35 @@ describe("the tools' words on the page", () => {
       },
       "`{ id, part }` (`id`: text; `part`, if given: `true` or `false`) or `{ at }` (`at`, if given: `true` or `false`; other keys: anything).",
     ],
+    [
+      {
+        type: "object",
+        propertyNames: { type: "string" },
+        additionalProperties: {},
+      },
+      "an object; each key takes anything.",
+    ],
+    [
+      {
+        type: "object",
+        propertyNames: { type: "string" },
+        additionalProperties: { type: "boolean" },
+      },
+      "an object; each key takes `true` or `false`.",
+    ],
+    [
+      {
+        type: "object",
+        properties: { at: { type: "boolean" } },
+        required: ["at"],
+        additionalProperties: { type: "string", minLength: 1 },
+      },
+      "`{ at }` (`at`: `true` or `false`; other keys: text).",
+    ],
+    [
+      { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      "a whole number, at least 1.",
+    ],
   ])("say what an input takes: %j", (schema, words) => {
     expect(renderTools(taking(schema))).toContain(`- **\`thing\`**: ${words}`);
   });
@@ -303,8 +337,19 @@ describe("what the page has no words for", () => {
     ],
     [
       "a rule on a value's other keys",
-      taking({ type: "object", additionalProperties: { type: "string" } }),
-      /`find_things.thing` takes \(additionalProperties\)/,
+      taking({
+        type: "object",
+        additionalProperties: { type: "string", pattern: "^a" },
+      }),
+      /`find_things.thing\.\*` takes \(pattern\)/,
+    ],
+    [
+      "a rule on the names of a value's keys",
+      taking({
+        type: "object",
+        propertyNames: { type: "string", pattern: "^a" },
+      }),
+      /`find_things.thing` takes \(propertyNames\)/,
     ],
   ])("%s is refused by name", (_, list, message) => {
     expect(() => renderTools(list)).toThrow(message);
