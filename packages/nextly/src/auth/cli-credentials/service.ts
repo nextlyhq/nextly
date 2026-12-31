@@ -49,7 +49,6 @@ import {
   readAccessToken,
   refused,
   type CliCredentialRefusal,
-  type Refused,
 } from "./access-claims";
 import { aiAppCeilingFrom, type AiAppCeiling } from "./ai-app-ceiling";
 import {
