@@ -1564,7 +1564,7 @@ export type {
   RunStepOutcome,
   RunSteerer,
 } from "./domains/data/runs/run-kinds";
-export { RUN_STARTER_NO_LONGER_STANDS } from "./domains/data/runs/run-as";
+export { RUN_STARTER_NO_LONGER_STANDS } from "./domains/data/runs/starter-fell";
 export type { RunView } from "./domains/data/runs/run-view";
 export type { NoRunner } from "./domains/data/runs/data-runs";
 export type { DataRunState } from "./schemas/data-runs/types";

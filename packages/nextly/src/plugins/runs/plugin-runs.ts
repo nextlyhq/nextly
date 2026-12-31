@@ -66,13 +66,14 @@ export interface PluginStartRun {
   /** The run's input: a JSON object, stored as given. */
   input: RunJson;
   /**
-   * Who starts it, as an enforced read takes them: a route's
-   * `await ctx.caller.identity()`. Required for a kind that declares
-   * `runAs`, whose every step acts as them, and then it is that very answer:
-   * one written by hand or copied is refused, since a run goes on after its
-   * request, for somebody who was signed in when it began. The run keeps only
-   * the person's id and, for a caller on an API key, the key's id. Optional
-   * otherwise, where it only says who started the run.
+   * Who starts it: a route's `await ctx.caller.identity()`, that very answer.
+   * One written by hand or copied is refused, since the run goes on after its
+   * request, held to whoever was signed in when it began: it stops once their
+   * account, their session or their API key no longer stands. The run keeps
+   * only the person's id with the key's id or their session's epoch. Required
+   * for a kind that declares `runAs`, whose every step acts as them. Left out
+   * of a run nobody asked for, such as one a sweep starts, which is held to
+   * nobody.
    */
   as?: ReadCaller;
   /**
@@ -276,14 +277,10 @@ export function pluginRunsService(
           message: "A run's input is a JSON object.",
         });
       }
-      if (
-        host.kinds().get(kind)?.runAs !== undefined &&
-        request.as !== undefined &&
-        !isMadeByAuthentication(request.as)
-      ) {
+      if (request.as !== undefined && !isMadeByAuthentication(request.as)) {
         throw NextlyError.invalidInput({
           message:
-            "A run that acts as the person who starts it is started with the route's own `await ctx.caller.identity()`, as it was answered.",
+            "A run somebody starts is started with the route's own `await ctx.caller.identity()`, as it was answered.",
           logContext: {
             reason: "run-starter-not-authenticated",
             plugin: pluginName,

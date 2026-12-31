@@ -3,7 +3,7 @@
  * a kind's steer check. Derived from the full view core's own readers get
  * (`DataRunView`), keeping what a run says about itself and its progress and
  * leaving out how core holds it (its runner, its hold, its fences) and what
- * core keeps on its input for itself (`run-as`).
+ * it was started with (`run-credential`).
  *
  * @module domains/data/runs/run-view
  */
@@ -11,7 +11,6 @@
 import type { DataRunState } from "../../../schemas/data-runs/types";
 
 import type { DataRunView, NoRunner } from "./data-runs";
-import { inputWithoutRunAs } from "./run-as";
 import type { RunCounts, RunJson } from "./run-kinds";
 
 /**
@@ -62,7 +61,7 @@ export function runViewOf(run: DataRunView): RunView {
     counts: run.counts,
     step: run.step,
     position: run.position,
-    input: run.input === null ? null : inputWithoutRunAs(run.input),
+    input: run.input,
     result: run.result,
     error: run.error,
     startedBy: run.startedBy,

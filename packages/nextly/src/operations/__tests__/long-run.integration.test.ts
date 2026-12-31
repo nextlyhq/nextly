@@ -265,6 +265,10 @@ function run(
       approval: door === "site" ? SITE_RULES : LOCAL_AND_DEPLOY_APPROVALS,
       site: LOCAL_SITE,
       runs: site.runs,
+      // What a site's door resolves its caller from, and says for a run to be held to.
+      ...(door === "site"
+        ? { startedWith: { kind: "session", sessionEpoch: 0 } as const }
+        : {}),
     }
   );
 }
@@ -330,6 +334,24 @@ describe.each(getConfiguredTestDialects())("long runs (%s)", dialect => {
     );
     expect(noRuns).toMatchObject({ status: "failed", exitCode: 1 });
     expect(noRuns.job).toBeUndefined();
+
+    // Nor can one that doesn't say what the person asked with: nothing could stop their run.
+    const unbound = await site.list.run(
+      {
+        operation: STUB_EXPORT,
+        input: { items: 3 },
+        door: "site",
+        caller: site.ed,
+      },
+      {
+        activity: NO_ROWS,
+        approval: SITE_RULES,
+        site: LOCAL_SITE,
+        runs: site.runs,
+      }
+    );
+    expect(unbound).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(unbound.job).toBeUndefined();
     expect(await site.record.list({ limit: 10 })).toHaveLength(2);
   });
 
@@ -499,6 +521,7 @@ describe.each(getConfiguredTestDialects())("long runs (%s)", dialect => {
       kind: STEERED_KIND,
       input: {},
       startedBy: "ed",
+      startedWith: { kind: "local-owner" },
       waitForApproval: true,
     });
 
@@ -555,6 +578,7 @@ describe.each(getConfiguredTestDialects())("long runs (%s)", dialect => {
         kind: READ_KIND,
         input: { answers },
         startedBy: "ed",
+        startedWith: { kind: "local-owner" },
       });
       await site.passOf(id);
       return id;
@@ -607,6 +631,7 @@ describe.each(getConfiguredTestDialects())("long runs (%s)", dialect => {
         input: { answers },
         // Ada herself: a check that answered plainly would let her.
         startedBy: "ada",
+        startedWith: { kind: "local-owner" },
         waitForApproval: true,
       });
       expect(

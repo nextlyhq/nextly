@@ -18,6 +18,10 @@ import {
   countsByName,
   type RunCounts,
 } from "../../domains/data/runs/run-kinds";
+import {
+  STARTED_WITH_UNKNOWN_ERROR,
+  STARTER_FELL_ERROR,
+} from "../../domains/data/runs/starter-fell";
 import { NextlyError } from "../../errors/nextly-error";
 import type { DataRunState } from "../../schemas/data-runs/types";
 import type { Door } from "../definition";
@@ -149,13 +153,20 @@ const BACKGROUND_RUN_FAILED_MESSAGE = "The background run failed.";
  * What a failed run's job says of its failure through `door`. A run's stored failure is the
  * thrown message of its step, which can carry a driver's words, table names or rejected values:
  * it is told on the person's own machine, whose site and logs they already hold, and kept on the
- * site's record for every other door, which is told a fixed message.
+ * site's record for every other door, which is told a fixed message. The two sentences core itself
+ * stops a run with hold nothing of a step's, and are told everywhere: they say what to do next.
  */
 function failureMessageOf(run: DataRunView, door: Door): string {
-  return door === "local" && run.error !== null
+  return run.error !== null && (door === "local" || CORES_OWN.has(run.error))
     ? run.error
     : BACKGROUND_RUN_FAILED_MESSAGE;
 }
+
+/** What core itself stops a run with, compared whole: a step's own text is never one of them. */
+const CORES_OWN: ReadonlySet<string> = new Set([
+  STARTER_FELL_ERROR,
+  STARTED_WITH_UNKNOWN_ERROR,
+]);
 
 /**
  * `run` as `door` reports it, its result in the output shape of `long`, the long operation that

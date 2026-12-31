@@ -17,6 +17,12 @@
  *   say what was planned, by whom, for whom, with what role, and which backup
  *   was taken first. The people are ids without a foreign key: a run's record
  *   outlives an account deleted later, as an activity record does.
+ * - `started_with` (JSON) is the credential a person started it with, by kind
+ *   and id (or the session epoch of an admin session, which has no id), and
+ *   the rights the run goes on needing: what every pass judges again before
+ *   its first step. Never a token. Null where no person's credential started
+ *   it. Beside a `started_by`, null means a version of Nextly that recorded
+ *   no credential wrote the row, and such a run takes no step.
  * - `runs_in` is `jobs` (the site's jobs runner) or `local` (the CLI's own
  *   process). `runner_id` names the one runner allowed to take its steps
  *   while it runs, unique to one execution: a jobs pass's job id, the
@@ -69,6 +75,7 @@ export const nextlyDataRunsPg = pgTable(
     step: integer("step").notNull().default(0),
     planDigest: text("plan_digest"),
     startedBy: text("started_by"),
+    startedWith: jsonb("started_with"),
     onBehalfOf: text("on_behalf_of"),
     siteRole: text("site_role"),
     backupId: text("backup_id"),

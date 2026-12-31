@@ -9,7 +9,9 @@
  * @module operations/run/ai-caller
  * @experimental
  */
+import { madeByAuthentication } from "../../auth/authenticated-caller";
 import { AI_CAPABILITY } from "../../domains/ai/ai-contract";
+import type { RunCredential } from "../../domains/data/runs/run-credential";
 import { databaseRunAs, type UsersReadDb } from "../../domains/jobs/job-run-as";
 import { NextlyError } from "../../errors/nextly-error";
 import { capabilityProvider } from "../../plugins/capabilities";
@@ -34,11 +36,13 @@ export function onlyForAI(
 /**
  * The person `userId` as they stand now, read from their row with their roles,
  * as a job made as them is: an access rule that reads a role finds it. Refused
- * for an account that is gone or no longer active.
+ * for an account that is gone or no longer active. `credential` is what the
+ * door resolved them from, which a job they start is held to.
  */
 export async function personIdentity(
   db: UsersReadDb,
-  userId: string
+  userId: string,
+  credential: RunCredential
 ): Promise<PluginRouteIdentity> {
   const person = await resolveRunAs(databaseRunAs(db), userId);
   if (!person.ok || person.user === null) {
@@ -46,5 +50,5 @@ export async function personIdentity(
       logContext: { reason: "operation-ai-caller-no-longer-stands" },
     });
   }
-  return { user: person.user };
+  return madeByAuthentication({ user: person.user }, credential);
 }

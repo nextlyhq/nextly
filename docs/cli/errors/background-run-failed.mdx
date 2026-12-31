@@ -9,10 +9,13 @@ A background run the command was waiting for failed at a step; what its earlier 
 
 A long operation, such as a backup or an import, does its work as a background run in steps, and each step saves where it got to. When a step fails, the run stops there as `failed`: the steps before it stay done, and the failed step changed nothing. The command that was waiting for it ends with exit code 1.
 
+A run also fails, before its next step, once whoever started it may no longer run it: their account is deactivated, they lost the permission the operation needs, or the sign-in, agent pass or API key they started it with was revoked or has ended. The failure then begins `RUN_STARTER_NO_LONGER_STANDS`. A run recorded by a version of Nextly that didn't keep what it was started with stops the same way.
+
 ## Fix
 
 - Read the failure in the message, and fix what it names.
 - Run `nextly jobs resume <id>` to go on from the step that failed. Nothing done before it is done again.
+- Where the failure begins `RUN_STARTER_NO_LONGER_STANDS`, start the operation again as somebody who may run it: resuming the run stops it again. The Activity log, under Operation runs, says why it stopped.
 - Run `nextly jobs get <id>` to see how far the run got.
 
 ## Example

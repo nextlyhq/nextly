@@ -1,16 +1,16 @@
 /**
- * Whose grants and keys judge a run's starter where one process holds two
- * installations, each on its own database: the run's own, never those of the
- * one registered in the process.
+ * Whose grants and credentials judge a run's starter where one process holds
+ * two installations, each on its own database: the run's own, never those of
+ * the one registered in the process.
  *
  * What separates a correct judgement from a plausible broken one: a person
  * admitted on what the other installation grants the same id, or stopped for
  * what it doesn't; a rule the other installation declares read for this one's
  * collection; a key taken for a super-admin's because its maker is one
- * elsewhere; a key that ended here let go on because it stands there, or
- * stopped here because its maker is deactivated there; an agent held to the
- * other installation's AI access; and a run record first asked for after the
- * process moved on, built on whatever is registered by then.
+ * elsewhere; a session, a sign-in, a pass or a key that ended here let go on
+ * because it stands there, or stopped here because it ended there; an agent
+ * held to the other installation's AI access; and a run record first asked for
+ * after the process moved on, built on whatever is registered by then.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,6 +21,10 @@ import {
 } from "../../../../__tests__/fixtures/db";
 import { madeByAuthentication } from "../../../../auth/authenticated-caller";
 import { apiKeyScopeFrom } from "../../../../auth/authenticated-scope";
+import {
+  cliCredentialStore,
+  type CliCredentialRow,
+} from "../../../../auth/cli-credentials/store";
 import { resetSessionStandingForTests } from "../../../../auth/session/session-standing";
 import { container, type Container } from "../../../../di/container";
 import { registerJobServices } from "../../../../di/registrations/register-jobs";
@@ -35,9 +39,13 @@ import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
 import { MetaService } from "../../../meta";
 import type { DataRuns, StartDataRun } from "../data-runs";
 import { liveRunAsReads, runAsResolver } from "../run-as";
+import type { RunCredential } from "../run-credential";
 import { defineRunKind } from "../run-kinds";
 
 const NEEDS = { permissions: ["read-posts"] };
+
+/** An admin session `u1` signed in with before their sessions were ever ended. */
+const SESSION: RunCredential = { kind: "session", sessionEpoch: 0 };
 
 /** One installation: its database, its services and its access rules. */
 interface Installation {
@@ -93,15 +101,16 @@ function register(site: Installation): void {
   container.registerSingleton("rbacAccessControlService", () => site.rules);
 }
 
-/** Judges `u1`, on a key or none, for a run `site` holds. */
-async function judged(site: Installation, keyId: string | null = null) {
+/** Judges `u1`, by what they started it with, for a run `site` holds. */
+async function judged(site: Installation, credential: RunCredential = SESSION) {
   const answer = await runAsResolver(
     liveRunAsReads(site.db.adapter, {
       keys: site.keys,
+      credentials: cliCredentialStore(site.db.adapter),
       meta: site.meta,
       rules: site.rules,
     })
-  ).resolve({ startedBy: "u1", keyId }, NEEDS);
+  ).resolve({ startedBy: "u1", credential }, NEEDS);
   return answer.stands ? "stands" : answer.cause;
 }
 
@@ -110,7 +119,7 @@ async function keyIn(
   site: Installation,
   id: string,
   mark: { isActive?: boolean; forAgent?: boolean } = {}
-): Promise<string> {
+): Promise<RunCredential> {
   await site.db.db.insert(site.db.schema.apiKeys).values({
     id,
     name: id,
@@ -122,7 +131,46 @@ async function keyIn(
     expiresAt: new Date(Date.now() + 3_600_000),
     ...mark,
   });
-  return id;
+  return { kind: "api-key", id };
+}
+
+/** Keeps in `site` a sign-in or an agent's pass of `u1`'s by one id, ended or not. */
+async function passIn(
+  site: Installation,
+  kind: "cli-sign-in" | "agent-pass",
+  state: "standing" | "revoked"
+): Promise<RunCredential> {
+  const now = Date.now();
+  const row: CliCredentialRow = {
+    id: `one-${kind}`,
+    purpose: kind,
+    userId: "u1",
+    familyId: `one-${kind}`,
+    parentId: null,
+    agentName: null,
+    door: "command",
+    machine: null,
+    refreshTokenHash: null,
+    refreshGeneration: 0,
+    sessionEpoch: 0,
+    createdAt: now,
+    lastUsedAt: null,
+    idleEndsAt: null,
+    endsAt: now + 3_600_000,
+    revokedAt: state === "revoked" ? now : null,
+    revokedReason: state === "revoked" ? "revoked" : null,
+    connectionId: null,
+    allowedByRoles: null,
+    audience: null,
+    clientId: null,
+    redirectUri: null,
+    codeChallenge: null,
+    scope: null,
+    ceiling: null,
+    issuedBy: null,
+  };
+  await cliCredentialStore(site.db.adapter).insert(row);
+  return { kind, id: row.id };
 }
 
 /** Sets `site`'s AI access, as Settings stores it. */
@@ -202,7 +250,35 @@ describe("a starter judged while another installation is registered", () => {
   });
 });
 
-describe("the key a run was started on, judged while another installation is registered", () => {
+describe("what a run was started with, judged while another installation is registered", () => {
+  it("holds an admin session to its person's sessions in the run's installation", async () => {
+    await bothGranting();
+    const { users } = own.db.schema;
+    await own.db.db.update(users).set({ sessionEpoch: 1 });
+    expect(await judged(own)).toBe("session-ended");
+    expect(await judged(other)).toBe("stands");
+    expect(await judged(own, { kind: "session", sessionEpoch: 1 })).toBe(
+      "stands"
+    );
+  });
+
+  it.each(["cli-sign-in", "agent-pass"] as const)(
+    "judges a %s by its row in the run's installation, whichever it ended in",
+    async kind => {
+      await bothGranting();
+      await aiAccess(own, "full");
+      await aiAccess(other, "full");
+      const credential = await passIn(own, kind, "revoked");
+      await passIn(other, kind, "standing");
+      expect(await judged(own, credential)).toBe("credential-revoked");
+      expect(await judged(other, credential)).toBe("stands");
+      // And the other way round: ended there alone, it goes on here.
+      register(own);
+      expect(await judged(own, credential)).toBe("credential-revoked");
+      expect(await judged(other, credential)).toBe("stands");
+    }
+  );
+
   it("judges a key by its row in the run's installation", async () => {
     await bothGranting();
     const key = await keyIn(own, "one-key", { isActive: false });
@@ -222,16 +298,22 @@ describe("the key a run was started on, judged while another installation is reg
     expect(await judged(other, key)).toBe("account-inactive");
   });
 
-  it("holds an agent's key to the AI access of the run's installation", async () => {
+  it("holds an agent's pass and an agent's key to the AI access of the run's installation", async () => {
     await bothGranting();
+    const pass = await passIn(own, "agent-pass", "standing");
+    await passIn(other, "agent-pass", "standing");
     const key = await keyIn(own, "one-key", { forAgent: true });
     await keyIn(other, "one-key", { forAgent: true });
     await aiAccess(own, "off");
     await aiAccess(other, "full");
-    expect(await judged(own, key)).toBe("ai-access-off");
-    expect(await judged(other, key)).toBe("stands");
+    for (const credential of [pass, key]) {
+      expect(await judged(own, credential)).toBe("ai-access-off");
+      expect(await judged(other, credential)).toBe("stands");
+    }
     register(own);
-    expect(await judged(other, key)).toBe("stands");
+    for (const credential of [pass, key]) {
+      expect(await judged(other, credential)).toBe("stands");
+    }
   });
 });
 
@@ -320,19 +402,21 @@ describe("a run started from a registration the process has moved on from", () =
   }
 
   /**
-   * Starts a run as `u1`, signed in to the admin unless `as` says otherwise,
+   * Starts a run as `u1`, signed in to the admin unless `by` says otherwise,
    * on the run record `services` holds, asked for only now.
    */
   async function started(
     services: Container,
-    as: StartDataRun["as"] = madeByAuthentication({ user: { id: "u1" } })
+    by: Pick<StartDataRun, "as" | "startedBy" | "startedWith"> = {
+      as: madeByAuthentication({ user: { id: "u1" } }, SESSION),
+    }
   ): Promise<string> {
     const runs = services.get<DataRuns>("dataRuns");
     return runs
       .start({
         kind: "acme-billing.export",
         input: {},
-        as,
+        ...by,
       })
       .then(
         run => run.state,
@@ -360,14 +444,32 @@ describe("a run started from a registration the process has moved on from", () =
     expect(await started(container)).toBe("queued");
   });
 
+  it("holds a starter to the credential, and the AI access, of the installation the run began on", async () => {
+    own = await installation("reader");
+    other = await installation("reader");
+    registerRuns(own);
+    const earlier = container.detach();
+    registerRuns(other);
+    await aiAccess(own, "full");
+    await aiAccess(other, "full");
+    const startedWith = await passIn(own, "agent-pass", "standing");
+    await passIn(other, "agent-pass", "revoked");
+    const by = { startedBy: "u1", startedWith };
+    expect(await started(earlier, by)).toBe("queued");
+    expect(await started(container, by)).toBe("FORBIDDEN");
+    await aiAccess(own, "off");
+    expect(await started(earlier, by)).toBe("FORBIDDEN");
+  });
+
   it("holds a starter on an agent's key to the AI access of the installation the run began on", async () => {
     own = await installation("reader");
     other = await installation("reader");
     registerRuns(own);
     const earlier = container.detach();
     registerRuns(other);
-    const apiKeyId = await keyIn(own, "one-key", { forAgent: true });
-    await keyIn(other, "one-key", { forAgent: true });
+    const apiKeyId = "one-key";
+    await keyIn(own, apiKeyId, { forAgent: true });
+    await keyIn(other, apiKeyId, { forAgent: true });
     const onKey = () =>
       madeByAuthentication({
         user: { id: "u1" },
@@ -379,11 +481,11 @@ describe("a run started from a registration the process has moved on from", () =
       });
     await aiAccess(own, "full");
     await aiAccess(other, "off");
-    expect(await started(earlier, onKey())).toBe("queued");
-    expect(await started(container, onKey())).toBe("FORBIDDEN");
+    expect(await started(earlier, { as: onKey() })).toBe("queued");
+    expect(await started(container, { as: onKey() })).toBe("FORBIDDEN");
     await aiAccess(own, "off");
     await aiAccess(other, "full");
-    expect(await started(earlier, onKey())).toBe("FORBIDDEN");
-    expect(await started(container, onKey())).toBe("queued");
+    expect(await started(earlier, { as: onKey() })).toBe("FORBIDDEN");
+    expect(await started(container, { as: onKey() })).toBe("queued");
   });
 });

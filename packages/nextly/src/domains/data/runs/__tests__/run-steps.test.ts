@@ -19,11 +19,12 @@ import {
 } from "../../../../auth/caller-scope";
 import { createDataRunJob, passRunner } from "../data-run-job";
 import { LONGEST_STEP_MS, RUN_HOLD_MS } from "../run-hold";
-import {
-  RUN_AS_INPUT_KEY,
-  STARTER_FELL_ERROR,
-  type RunAsResolver,
-} from "../run-as";
+import type { RunAsRefusal, RunAsResolver } from "../run-as";
+import type {
+  RunCredential,
+  RunStartedWith,
+  RunStarter,
+} from "../run-credential";
 import {
   defineRunKind,
   RUN_RETRY_AT_MOST_MS,
@@ -35,6 +36,10 @@ import {
 } from "../run-kinds";
 import { runSteps, type RunRunner, type RunsStore } from "../run-steps";
 import type { DataRunRow, RunFence, SavedStep } from "../runs-repository";
+import {
+  STARTED_WITH_UNKNOWN_ERROR,
+  STARTER_FELL_ERROR,
+} from "../starter-fell";
 
 const START = Date.parse("2026-12-03T10:00:00.000Z");
 
@@ -60,6 +65,7 @@ function row(overrides: Partial<DataRunRow> = {}): DataRunRow {
     step: 0,
     planDigest: null,
     startedBy: null,
+    startedWith: null,
     onBehalfOf: null,
     siteRole: null,
     backupId: null,
@@ -76,6 +82,16 @@ function row(overrides: Partial<DataRunRow> = {}): DataRunRow {
     ...overrides,
   };
 }
+
+const ON_KEY: RunCredential = { kind: "api-key", id: "key-1" };
+
+/** What a run keeps of its start, on the key `key-1` unless told. */
+const startedWith = (over: Partial<RunStartedWith> = {}): RunStartedWith => ({
+  credential: ON_KEY,
+  needs: [],
+  actsAs: false,
+  ...over,
+});
 
 /** A runner that takes a run over from no one. */
 const runner = (id: string): RunRunner => ({ id, mayTakeOver: () => false });
@@ -1201,7 +1217,7 @@ describe("runSteps, for a kind that runs as its starter", () => {
 
   /** A resolver that answers `stands`, and records what it was asked. */
   function resolver(stands: boolean) {
-    const asked: Array<{ startedBy: string; keyId: string | null }> = [];
+    const asked: RunStarter[] = [];
     const runAs: RunAsResolver = {
       resolve: async starter => {
         asked.push(starter);
@@ -1217,13 +1233,14 @@ describe("runSteps, for a kind that runs as its starter", () => {
     row({
       position: { i: 0 },
       startedBy: "u1",
-      input: { total: 1, [RUN_AS_INPUT_KEY]: { keyId: "key-1" } },
+      startedWith: startedWith({ actsAs: true }),
+      input: { total: 1 },
     });
 
   /** A run its person started for a kind that acts as nobody. */
-  const nobodys = () => row({ ...started(), input: { total: 1 } });
+  const nobodys = () => row({ ...started(), startedWith: startedWith() });
 
-  it("hands each step the starter rebuilt from the run's record, and the input without core's key", async () => {
+  it("hands each step the starter rebuilt from the run's record, and the run's input as it was given", async () => {
     const memory = memoryStore(started());
     const { runAs, asked } = resolver(true);
     const { kinds, seen } = kindAnswering(
@@ -1237,7 +1254,7 @@ describe("runSteps, for a kind that runs as its starter", () => {
     );
 
     expect(result.outcome).toBe("done");
-    expect(asked).toEqual([{ startedBy: "u1", keyId: "key-1" }]);
+    expect(asked).toEqual([{ startedBy: "u1", credential: ON_KEY }]);
     expect(seen[0].runAs).toBe(CALLER);
     expect(seen[0].input).toEqual({ total: 1 });
   });
@@ -1264,12 +1281,13 @@ describe("runSteps, for a kind that runs as its starter", () => {
     });
   });
 
-  it("asks about the person alone where the run was started on no key", async () => {
+  it("asks about the session the run was started on where it was no key", async () => {
+    const credential: RunCredential = { kind: "session", sessionEpoch: 2 };
     const memory = memoryStore(
       row({
         position: { i: 0 },
         startedBy: "u1",
-        input: { [RUN_AS_INPUT_KEY]: { keyId: null } },
+        startedWith: startedWith({ credential, actsAs: true }),
       })
     );
     const { runAs, asked } = resolver(true);
@@ -1280,7 +1298,7 @@ describe("runSteps, for a kind that runs as its starter", () => {
       { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
       { runId: "run-1", runner: runner("runner-1"), deadline: null }
     );
-    expect(asked).toEqual([{ startedBy: "u1", keyId: null }]);
+    expect(asked).toEqual([{ startedBy: "u1", credential }]);
   });
 
   it("never runs such a step with nothing to judge the starter, or for a run that keeps none to act as", async () => {
@@ -1292,15 +1310,10 @@ describe("runSteps, for a kind that runs as its starter", () => {
         resolver(true).runAs,
       ],
       [
-        // Started before its kind ran as its starter: nobody judged them, and
-        // whether they came on a key wasn't kept.
+        // Started before its kind ran as its starter: nobody judged them
+        // for what its steps do now.
         "a starter it was not started to act as",
-        row({ ...started(), input: { total: 1 } }),
-        resolver(true).runAs,
-      ],
-      [
-        "a key kept in another shape",
-        row({ ...started(), input: { [RUN_AS_INPUT_KEY]: "key-1" } }),
+        nobodys(),
         resolver(true).runAs,
       ],
     ] as const) {
@@ -1323,32 +1336,18 @@ describe("runSteps, for a kind that runs as its starter", () => {
     }
   });
 
-  it("stops a run that keeps a starter once its kind runs as nobody, and takes the step of one that keeps none", async () => {
-    for (const [what, input, outcome] of [
-      ["a key", { [RUN_AS_INPUT_KEY]: { keyId: "key-1" } }, "failed"],
-      ["no key", { [RUN_AS_INPUT_KEY]: { keyId: null } }, "failed"],
-      ["another shape", { [RUN_AS_INPUT_KEY]: "key-1" }, "failed"],
-      ["none", { total: 1 }, "done"],
-    ] as const) {
-      const memory = memoryStore(row({ ...started(), input }));
-      const { runAs, asked } = resolver(true);
-      const { kinds, seen } = kindAnswering(() => ({
-        finished: { result: {} },
-      }));
-      const result = await runSteps(
-        { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
-        { runId: "run-1", runner: runner("runner-1"), deadline: null }
-      );
-      expect(result.outcome, what).toBe(outcome);
-      expect(asked, what).toEqual([]);
-      expect(
-        seen.map(step => step.runAs),
-        what
-      ).toEqual(outcome === "done" ? [undefined] : []);
-      expect(memory.read().error, what).toBe(
-        outcome === "done" ? null : STARTER_FELL_ERROR
-      );
-    }
+  it("stops a run started to act as somebody once its kind runs as nobody, asking nothing", async () => {
+    const memory = memoryStore(started());
+    const { runAs, asked } = resolver(true);
+    const { kinds, seen } = kindAnswering(() => ({}));
+    const result = await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+    expect(result.outcome).toBe("failed");
+    expect(asked).toEqual([]);
+    expect(seen).toEqual([]);
+    expect(memory.read().error).toBe(STARTER_FELL_ERROR);
   });
 
   /** What a call that names only a person is judged by, in the step's code and in its writes. */
@@ -1385,17 +1384,15 @@ describe("runSteps, for a kind that runs as its starter", () => {
             store,
             kinds,
             heldEffects: heldEffects(),
-            ...(caller === undefined
-              ? {}
-              : {
-                  runAs: {
-                    resolve: async () => ({
-                      stands: true,
-                      caller,
-                      actor: KEYS_ACTOR,
-                    }),
-                  },
-                }),
+            runAs: {
+              resolve: async () => ({
+                stands: true,
+                // A kind that runs as nobody is judged all the same, and
+                // acts as nobody.
+                caller: caller ?? CALLER,
+                actor: KEYS_ACTOR,
+              }),
+            },
           },
           { runId: "run-1", runner: runner("runner-1"), deadline: null }
         ),
@@ -1469,5 +1466,201 @@ describe("runSteps, for a kind that runs as its starter", () => {
     const starter = { userId: CALLER.user.id, actor: KEYS_ACTOR };
     expect(await taken(true)).toEqual([starter, starter]);
     expect(await taken(false)).toEqual([undefined, undefined]);
+  });
+});
+
+describe("runSteps, for a run a person started, whatever its kind", () => {
+  /**
+   * A judge that answers `answers` in turn, the last one from then on: that
+   * they stand, why they don't, or the error that leaves it unanswered.
+   */
+  function judge(...answers: Array<"stands" | RunAsRefusal | Error>) {
+    const asked: Array<{
+      starter: RunStarter;
+      permissions: readonly string[];
+      samePass: boolean;
+    }> = [];
+    const runAs: RunAsResolver = {
+      resolve: async (starter, needs, options) => {
+        const answer = answers[Math.min(asked.length, answers.length - 1)];
+        asked.push({
+          starter,
+          permissions: needs.permissions,
+          samePass: options?.samePass === true,
+        });
+        if (answer instanceof Error) throw answer;
+        return answer === "stands"
+          ? {
+              stands: true,
+              caller: { user: { id: "u1", roles: [] } },
+              actor: { type: "user", id: "u1" },
+            }
+          : { stands: false, cause: answer };
+      },
+    };
+    return { runAs, asked };
+  }
+
+  const persons = (over: Partial<DataRunRow> = {}) =>
+    row({
+      startedBy: "u1",
+      startedWith: startedWith({
+        credential: { kind: "agent-pass", id: "pass-1" },
+        needs: ["update-posts"],
+      }),
+      ...over,
+    });
+
+  /** One pass over `memory`'s run, of a counting kind whose steps cost `costMs`. */
+  async function pass(
+    memory: ReturnType<typeof memoryStore>,
+    runAs: RunAsResolver | undefined,
+    { costMs = 100, deadline = null as Date | null } = {}
+  ) {
+    const time = clock();
+    const fell: unknown[] = [];
+    const unchecked: unknown[] = [];
+    const taken: number[] = [];
+    const result = await runSteps(
+      {
+        store: memory.store,
+        kinds: countingKinds(time, costMs, ({ position }) =>
+          taken.push(position.i)
+        ),
+        heldEffects: heldEffects(),
+        now: time.now,
+        onStarterFell: async (run, cause) => void fell.push([run.id, cause]),
+        onStarterUnchecked: (_run, error) => void unchecked.push(error),
+        ...(runAs === undefined ? {} : { runAs }),
+      },
+      { runId: "run-1", runner: runner("runner-1"), deadline }
+    );
+    return { result, taken, fell, unchecked };
+  }
+
+  it("asks once a pass, however many steps it takes, for the credential and the right the run was started with", async () => {
+    const { runAs, asked } = judge("stands");
+    const { result, taken } = await pass(memoryStore(persons()), runAs);
+    expect(result).toEqual({ outcome: "done", steps: 5 });
+    expect(taken).toHaveLength(5);
+    expect(asked).toEqual([
+      {
+        starter: {
+          startedBy: "u1",
+          credential: { kind: "agent-pass", id: "pass-1" },
+        },
+        permissions: ["update-posts"],
+        samePass: false,
+      },
+    ]);
+  });
+
+  it("asks again in a pass that goes on past a minute, and stops there once they no longer stand", async () => {
+    const { runAs, asked } = judge("stands", "credential-revoked");
+    const memory = memoryStore(persons());
+    // Steps at 0, 25 and 50 seconds; by the fourth the answer is 75 old.
+    const { result, taken } = await pass(memory, runAs, { costMs: 25_000 });
+    expect(result).toEqual({ outcome: "failed", steps: 3 });
+    expect(taken).toEqual([0, 1, 2]);
+    expect(asked.map(each => each.samePass)).toEqual([false, false]);
+    // What it had done is kept.
+    expect(memory.read()).toMatchObject({ state: "failed", step: 3 });
+  });
+
+  it("asks before every step of a kind that runs as its starter, saying it is the same pass", async () => {
+    const memory = memoryStore(
+      persons({
+        position: { i: 0 },
+        startedWith: startedWith({ actsAs: true, needs: ["update-posts"] }),
+      })
+    );
+    const { runAs, asked } = judge("stands", "stands", "missing-permission");
+    const { kinds, seen } = kindAnswering(() => ({}), {
+      runAs: { permissions: ["read-posts", "update-posts"] },
+    });
+    const result = await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), runAs },
+      { runId: "run-1", runner: runner("runner-1"), deadline: null }
+    );
+    expect(result).toEqual({ outcome: "failed", steps: 2 });
+    expect(seen).toHaveLength(2);
+    expect(asked.map(each => each.samePass)).toEqual([false, true, true]);
+    // The run's own needs and its kind's, each once.
+    expect(asked[0].permissions).toEqual(["update-posts", "read-posts"]);
+  });
+
+  it("fails the run before any step once they no longer stand, and tells why apart from the run", async () => {
+    const memory = memoryStore(persons());
+    const { runAs } = judge("credential-revoked");
+    const { result, taken, fell } = await pass(memory, runAs);
+    expect(result).toEqual({ outcome: "failed", steps: 0 });
+    expect(taken).toEqual([]);
+    expect(memory.read()).toMatchObject({
+      state: "failed",
+      step: 0,
+      error: STARTER_FELL_ERROR,
+    });
+    expect(fell).toEqual([["run-1", "credential-revoked"]]);
+  });
+
+  it("takes no step where it can't be told, leaves the run as it was, and goes on once it can", async () => {
+    const memory = memoryStore(persons());
+    const busy = new Error("the database is busy");
+    const { runAs } = judge(busy, "stands");
+    const before = memory.read();
+    const first = await pass(memory, runAs);
+    expect(first.result).toEqual({ outcome: "unchecked", steps: 0 });
+    expect(first.taken).toEqual([]);
+    expect(first.unchecked).toEqual([busy]);
+    expect(first.fell).toEqual([]);
+    expect(memory.read()).toEqual(before);
+
+    const next = await pass(memory, runAs);
+    expect(next.result).toEqual({ outcome: "done", steps: 5 });
+  });
+
+  it("stops a run recorded without what it was started with, in words of its own, and never asks about the person alone", async () => {
+    for (const recorded of [null, { credential: { kind: "agent-pass" } }]) {
+      const memory = memoryStore(persons({ startedWith: recorded }));
+      const { runAs, asked } = judge("stands");
+      const { result, taken, fell } = await pass(memory, runAs);
+      expect(result).toEqual({ outcome: "failed", steps: 0 });
+      expect(taken).toEqual([]);
+      expect(asked).toEqual([]);
+      expect(memory.read().error).toBe(STARTED_WITH_UNKNOWN_ERROR);
+      expect(fell).toEqual([["run-1", "started-with-unknown"]]);
+    }
+  });
+
+  it("takes no step of such a run with nothing to judge it by, and every step of a run nobody started (control)", async () => {
+    const memory = memoryStore(persons());
+    expect((await pass(memory, undefined)).result.outcome).toBe("failed");
+
+    const { runAs, asked } = judge("account-gone");
+    const { result } = await pass(memoryStore(row()), runAs);
+    expect(result).toEqual({ outcome: "done", steps: 5 });
+    expect(asked).toEqual([]);
+  });
+
+  it("leaves a run another runner took over while it was judged to that runner", async () => {
+    const memory = memoryStore(persons());
+    const runAs: RunAsResolver = {
+      resolve: async () => {
+        memory.change({ runnerId: "runner-2" });
+        return { stands: false, cause: "credential-revoked" };
+      },
+    };
+    const { result, fell } = await pass(memory, runAs);
+    expect(result).toEqual({ outcome: "lost", steps: 0 });
+    expect(memory.read().state).toBe("running");
+    expect(fell).toEqual([]);
+  });
+
+  it("stops a run a person asked to stop before asking anything", async () => {
+    const memory = memoryStore(persons({ cancelRequestedAt: new Date(START) }));
+    const { runAs, asked } = judge(new Error("the database is busy"));
+    const { result } = await pass(memory, runAs);
+    expect(result.outcome).toBe("cancelled");
+    expect(asked).toEqual([]);
   });
 });

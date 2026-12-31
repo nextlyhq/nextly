@@ -21,6 +21,7 @@ import type { AuthContext } from "../auth/middleware";
 import { isErrorResponse, requireAuthentication } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { buildUserContext } from "../auth/user-context";
+import type { RunCredential } from "../domains/data/runs/run-credential";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
 import { resolveRoleSlugs } from "../services/lib/permissions";
 
@@ -105,7 +106,7 @@ export async function readCaller(auth: AuthContext): Promise<ReadCaller> {
     email: auth.userEmail,
     roles,
   });
-  return madeByAuthentication({
+  const caller: ReadCaller = {
     user,
     // `satisfies` makes the field name a COMPILE-TIME boundary, and the
     // return annotation alone does NOT: TypeScript exempts properties
@@ -122,7 +123,20 @@ export async function readCaller(auth: AuthContext): Promise<ReadCaller> {
           authenticatedScope: apiKeyScopeFrom(auth),
         } satisfies Required<Pick<ReadCaller, "authenticatedScope">>)
       : {}),
-  });
+  };
+  return madeByAuthentication(caller, credentialOf(auth));
+}
+
+/** What a request came with, as work that goes on after it is held to: a key, or a session's epoch. */
+function credentialOf(auth: AuthContext): RunCredential | undefined {
+  if (auth.authMethod === "api-key") {
+    return auth.apiKeyId === undefined
+      ? undefined
+      : { kind: "api-key", id: auth.apiKeyId };
+  }
+  return auth.sessionEpoch === undefined
+    ? undefined
+    : { kind: "session", sessionEpoch: auth.sessionEpoch };
 }
 
 /**

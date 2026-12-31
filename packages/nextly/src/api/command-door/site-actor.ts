@@ -26,6 +26,7 @@ import {
   callerMayPerform,
   holdsPermissionAnswer,
 } from "../../auth/access/route-gate-adapters";
+import { madeByAuthentication } from "../../auth/authenticated-caller";
 import {
   apiKeyScopeFrom,
   scopeHoldsSuperAdmin,
@@ -43,6 +44,7 @@ import {
   apiKeyCallerKind,
 } from "../../domains/agent-access/caller/agent-key";
 import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
+import type { RunCredential } from "../../domains/data/runs/run-credential";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
 import type {
@@ -66,7 +68,7 @@ import { findSlugOwner } from "../../services/lib/resource-slug-guard";
 
 import { apiKeysForRun } from "./api-keys-for-run";
 import type { CommandDoorCaller } from "./authenticate";
-import type { CommandDoorActor } from "./run";
+import { runCredentialOf, type CommandDoorActor } from "./run";
 
 /** A caller as the door acts for them: who, and with what. */
 interface Acting {
@@ -253,11 +255,13 @@ function runCallerOf(
  * The handle to the site's data for `acting`: the Direct API checked as the
  * person, and for a key on the key's own scope. The run path gives this door
  * no other access: maintenance and project work run only elsewhere. An AI run
- * is made as the same caller, and names the agent whose credential it is.
+ * is made as the same caller, and names the agent whose credential it is; a job
+ * of many is held to that credential (`startedWith`) for as long as it goes on.
  */
 function siteFor(
   adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">,
-  acting: Acting
+  acting: Acting,
+  startedWith: RunCredential
 ): SiteHandles {
   const { scope, credential } = acting;
   return Object.freeze<SiteHandles>({
@@ -278,11 +282,16 @@ function siteFor(
       onlyForAI(source, {
         identity: () =>
           scope === undefined
-            ? personIdentity(adapter, person.id)
-            : Promise.resolve({
-                user: { id: person.id, roles: [...(acting.roles ?? [])] },
-                authenticatedScope: scope,
-              }),
+            ? personIdentity(adapter, person.id, startedWith)
+            : Promise.resolve(
+                madeByAuthentication(
+                  {
+                    user: { id: person.id, roles: [...(acting.roles ?? [])] },
+                    authenticatedScope: scope,
+                  },
+                  startedWith
+                )
+              ),
         agent:
           credential.agent === undefined
             ? null
@@ -316,7 +325,7 @@ export function siteActorFor(
     return {
       credential: acting.kind,
       caller: runCallerOf(adapter, acting, person),
-      site: siteFor(adapter, acting),
+      site: siteFor(adapter, acting, runCredentialOf(caller)),
       activity: siteActivityLogFor(
         approval === undefined
           ? acting.credential

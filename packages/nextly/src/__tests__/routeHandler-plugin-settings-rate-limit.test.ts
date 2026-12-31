@@ -53,7 +53,7 @@ const dispatched = vi.hoisted(
 );
 
 vi.mock("../auth/session", () => ({
-  getSession: async () => ({ authenticated: false }),
+  readSession: async () => ({ authenticated: false }),
 }));
 
 vi.mock("../route-handler", async importOriginal => ({

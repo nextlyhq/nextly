@@ -3,14 +3,15 @@
  * against a model server on this machine: an estimate first, a run held to the
  * budgets, a job that starts only once its estimate is agreed to, and a
  * suggestion only a person accepts. Each operation's own code is called as the
- * run path calls it; the last case goes the whole way, through the site's
- * command door on a real API key.
+ * run path calls it; the last cases go the whole way, through the site's
+ * command door, on a real API key, sign-in and agent pass.
  *
  * Every case counts what the model server was asked, since that is what the
  * owner pays for. What separates a right operation from a plausible wrong one:
  * a dry run that asks a model, a budget asked after the request, an estimate
- * taken for the cost, a job started by whoever was told no price, and an accept
- * by whoever acts for a person.
+ * taken for the cost, a job started by whoever was told no price, an accept by
+ * whoever acts for a person, and a job that goes on, or starts, once what it was
+ * asked with was taken away, its person still standing.
  */
 process.env["NEXTLY_SECRET"] =
   process.env["NEXTLY_SECRET"] ??
@@ -133,7 +134,7 @@ describe.each(getConfiguredTestDialects())(
       });
 
     const call = async (
-      method: "GET" | "PUT" | "PATCH" | "POST",
+      method: "GET" | "PUT" | "PATCH" | "POST" | "DELETE",
       path: string,
       as: Who,
       sent?: unknown,
@@ -751,6 +752,190 @@ describe.each(getConfiguredTestDialects())(
           code: "AI_BUDGET_USED_UP",
         });
         expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+
+    /** Sets the site's AI access as its owner does. */
+    const aiAccess = async (to: "drafts" | "off") => {
+      const { body } = await call("GET", "ai-access", owner);
+      if (body["level"] === to) return;
+      const { status } = await call("PATCH", "ai-access", owner, {
+        from: body["level"],
+        to,
+      });
+      expect(status).toBe(200);
+    };
+    /** A command-line sign-in of `who`'s, approved from their admin session. */
+    const signInOf = async (who: Person) => {
+      const begun = await call("POST", "cli-sign-in/phone", who, {});
+      expect(begun.status, JSON.stringify(begun.body)).toBe(201);
+      const approved = await call("POST", "cli-sign-in/phone/approve", who, {
+        code: begun.body["userCode"],
+      });
+      expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+      const { body } = await call("POST", "cli-sign-in/phone/token", who, {
+        pollToken: begun.body["pollToken"],
+      });
+      expect(body["status"]).toBe("signed-in");
+      return { bearer: String(body["accessToken"]) };
+    };
+    /** An agent's pass made from a sign-in of `who`'s. */
+    const passOf = async (who: Person) => {
+      const signIn = await signInOf(who);
+      const { status, body } = await call(
+        "POST",
+        "cli-sign-in/agent-pass",
+        signIn,
+        { agentName: AGENT.name }
+      );
+      expect(status, JSON.stringify(body)).toBe(201);
+      const item = body["item"] as Doc;
+      return {
+        signIn,
+        id: String(item["credentialId"]),
+        bearer: String(item["accessToken"]),
+      };
+    };
+    const signOut = (as: Who) => call("POST", "cli-sign-in/sign-out", as, {});
+
+    /** What a job is started with, and what then stops it. */
+    interface Started {
+      readonly bearer: string;
+      readonly end: () => Promise<unknown>;
+    }
+    const starters: readonly [string, (who: Person) => Promise<Started>][] = [
+      [
+        "an agent's pass, revoked",
+        async who => {
+          const pass = await passOf(who);
+          return {
+            bearer: pass.bearer,
+            end: () => call("DELETE", `cli-sign-ins/${pass.id}`, who),
+          };
+        },
+      ],
+      [
+        "an agent's pass, the sign-in it came from signed out",
+        async who => {
+          const { signIn, bearer } = await passOf(who);
+          return { bearer, end: () => signOut(signIn) };
+        },
+      ],
+      [
+        "an agent's pass, AI access turned off",
+        async who => ({
+          bearer: (await passOf(who)).bearer,
+          end: () => aiAccess("off"),
+        }),
+      ],
+      [
+        "a person's sign-in, signed out",
+        async who => {
+          const signIn = await signInOf(who);
+          return { ...signIn, end: () => signOut(signIn) };
+        },
+      ],
+      [
+        "a person's sign-in, one AI permission it needs taken from them",
+        async who => ({
+          ...(await signInOf(who)),
+          end: async () => {
+            const { items } = await site.nextly.permissions.find({
+              overrideAccess: true,
+              limit: 1000,
+            });
+            return site.nextly.roles.setPermissions({
+              roleId: who.roleId,
+              permissionIds: items
+                .filter(
+                  ({ slug }) => slug !== "use-ai" && who.holds.includes(slug)
+                )
+                .map(({ id }) => String(id)),
+            });
+          },
+        }),
+      ],
+      [
+        "an API key, revoked",
+        async who => {
+          const made = await site.nextly.apiKeys.create({
+            userId: who.id,
+            name: "jobs",
+            tokenType: "role-based",
+            roleId: who.roleId,
+            expiresIn: "30d",
+          });
+          return {
+            bearer: made.key,
+            end: () => site.nextly.apiKeys.revoke({ id: String(made.doc.id) }),
+          };
+        },
+      ],
+    ];
+    it.each(starters)(
+      "start a job through the command door that stops with what it was started with: %s",
+      async (_what, startedWith) => {
+        await aiAccess("drafts");
+        const who = await person([...EDITS, "run-bulk-ai-jobs"]);
+        const ask = async (bearer: string, body: Doc) => {
+          const answer = await call("POST", "command", { bearer }, body, {
+            "nextly-protocol-version": "1",
+          });
+          expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+          return answer.body;
+        };
+        /** Estimates a job over `count` entries and starts it, on `bearer`; its id. */
+        const start = async (bearer: string, count: number) => {
+          const entries = await posts(count);
+          const { plan } = await ask(bearer, {
+            operation: jobId("alt"),
+            input: over(entries),
+            dryRun: true,
+          });
+          const [, confirm] =
+            /--confirm (\S+)/.exec(
+              ((plan as Doc)["steps"] as string[]).join("\n")
+            ) ?? [];
+          const { result } = await ask(bearer, {
+            operation: jobId("alt"),
+            input: over(entries, confirm),
+          });
+          expect(result).toMatchObject({ started: true, entries: count });
+          return String((result as Doc)["job"]);
+        };
+        const { runs } = plugin().services;
+
+        // While it stands, its job runs to the end (the control). On one of its
+        // own: a job's start takes all that one agent may change in 10 minutes.
+        const first = await start((await startedWith(who)).bearer, 1);
+        await runs.driveNow(first);
+        expect(await runs.get(first)).toMatchObject({
+          state: "done",
+          startedBy: who.id,
+        });
+        expect(asked()).toBe(1);
+
+        const { bearer, end } = await startedWith(who);
+        const second = await start(bearer, 2);
+        await end();
+        expect(await runs.driveNow(second)).toEqual({ ran: true });
+        const stopped = await runs.get(second);
+        expect(stopped?.state).toBe("failed");
+        expect(stopped?.error).toContain("RUN_STARTER_NO_LONGER_STANDS");
+        // Nothing of it was sent, so nothing of it is paid for.
+        expect(asked()).toBe(1);
+
+        // Nor does another start with it: the door itself refuses.
+        const refused = await call(
+          "POST",
+          "command",
+          { bearer },
+          { operation: jobId("alt"), input: over(await posts(1)) },
+          { "nextly-protocol-version": "1" }
+        );
+        expect([401, 403, 404]).toContain(refused.status);
+        expect(await jobs()).toEqual([]);
       },
       SLOW
     );

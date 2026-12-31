@@ -82,7 +82,7 @@ vi.mock("../../di/container", () => ({
 }));
 
 vi.mock("../session", () => ({
-  getSession: async () => ({ authenticated: false }),
+  readSession: async () => ({ authenticated: false }),
 }));
 
 vi.mock("./rate-limiter", () => ({

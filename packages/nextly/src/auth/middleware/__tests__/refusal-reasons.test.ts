@@ -59,7 +59,7 @@ vi.mock("../../../middleware/rest-limit-gate", async importOriginal => ({
 }));
 
 vi.mock("../../session", () => ({
-  getSession: async () => ({ authenticated: false }),
+  readSession: async () => ({ authenticated: false }),
 }));
 
 vi.mock("../rate-limiter", () => ({

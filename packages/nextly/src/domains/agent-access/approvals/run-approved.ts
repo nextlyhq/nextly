@@ -43,6 +43,7 @@ import type {
 } from "../../../operations/run/request";
 import type { OperationList } from "../../../operations/list";
 import type { OperationRunRecord } from "../../../operations/long/runs";
+import type { RunCredential } from "../../data/runs/run-credential";
 
 import type {
   ApprovalLongRuns,
@@ -73,6 +74,8 @@ export interface ApprovedRunCaller {
   readonly site: SiteHandles;
   readonly activity: OperationRunActivity;
   readonly approval: ApprovalDecider;
+  /** The credential the request was made with, which a background run an item starts is held to. */
+  readonly startedWith?: RunCredential;
   /** The person's API keys, for an item that hands a key over; absent where none are made. */
   readonly apiKeys?: OperationApiKeysContext;
 }
@@ -329,6 +332,7 @@ export async function itemRunnerFor(
     approval: as.approval,
     activity: as.activity,
     site: as.site,
+    ...(as.startedWith === undefined ? {} : { startedWith: as.startedWith }),
     ...(as.apiKeys === undefined ? {} : { apiKeys: as.apiKeys }),
     ...(deps.runs === undefined
       ? {}

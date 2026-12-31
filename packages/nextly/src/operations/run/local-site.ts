@@ -30,7 +30,10 @@ export const LOCAL_SITE: SiteHandles = Object.freeze<SiteHandles>({
   },
   aiCallerFor: (source, person) =>
     onlyForAI(source, {
-      identity: () => personIdentity(getService("adapter"), person.id),
+      identity: () =>
+        personIdentity(getService("adapter"), person.id, {
+          kind: "local-owner",
+        }),
       agent: null,
     }),
 });
