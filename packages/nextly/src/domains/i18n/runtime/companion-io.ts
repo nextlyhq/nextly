@@ -1194,6 +1194,12 @@ interface ReconcileRun {
   present: ReadonlySet<string>;
   /** Reports a failure, after which the run leaves the companion's columns as they are. */
   fail: (error: unknown) => void;
+  /**
+   * The copies an earlier run recorded as owed before this one added anything, with the language
+   * it recorded them in (`addMissingColumns`): a column of them this run adds is copied in that
+   * language, not in today's default, which may have changed since.
+   */
+  owedBefore?: { sourceLocale: string; columns: ReadonlySet<string> };
 }
 
 /**
@@ -1488,6 +1494,19 @@ async function addMissingColumns(
     companionExists: true,
   });
   if (args.transitionStore && args.kind && args.defaultLocale !== undefined) {
+    // What an earlier run left owed, read before this run's columns join the record, which keeps
+    // the language it was first recorded in for every column it names.
+    const before = await readI18nSeedPending(
+      args.transitionStore,
+      args.kind,
+      args.slug
+    );
+    if (before !== undefined && before.seeded !== true && before.sourceLocale) {
+      run.owedBefore = {
+        sourceLocale: before.sourceLocale,
+        columns: new Set(before.columns),
+      };
+    }
     await recordI18nSeedPending(
       args.transitionStore,
       args.kind,
@@ -1533,18 +1552,31 @@ async function seedAddedColumns(
     "../migration/generate-up"
   );
   if (added.length === 0) return;
+  // A column an earlier run recorded as owed is copied in the language it recorded; any other in
+  // today's default.
+  const owed = run.owedBefore;
+  const byLocale = new Map<string, string[]>();
+  for (const column of seeded) {
+    const locale =
+      owed !== undefined && owed.columns.has(column)
+        ? owed.sourceLocale
+        : defaultLocale;
+    byLocale.set(locale, [...(byLocale.get(locale) ?? []), column]);
+  }
   try {
-    for (const stmt of buildOverlaySeedStatements(
-      {
-        dialect: args.dialect,
-        mainTable: args.tableName,
-        companionTable: run.companionTableName,
-        defaultLocale,
-      },
-      seeded,
-      { status: hasStatus && onMain.has("status") }
-    )) {
-      await run.adapter.executeQuery(stmt);
+    for (const [locale, columns] of byLocale) {
+      for (const stmt of buildOverlaySeedStatements(
+        {
+          dialect: args.dialect,
+          mainTable: args.tableName,
+          companionTable: run.companionTableName,
+          defaultLocale: locale,
+        },
+        columns,
+        { status: hasStatus && onMain.has("status") }
+      )) {
+        await run.adapter.executeQuery(stmt);
+      }
     }
     // Every column this run added leaves the pending record, whatever its seed had to do: one
     // whose field is brand new has no main column to copy from, and a record naming it would

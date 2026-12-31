@@ -615,5 +615,57 @@ describeEachDialect(
       ).toBeUndefined();
       expect(await companionColumns(adapter)).toContain("b");
     });
+
+    // A run recorded `a`'s copy as owed in English and stopped before adding its column; the
+    // site's default language is German by the retry. The copy is the record's: the value written
+    // in English becomes the English row's, not the German one's.
+    it("copies a column whose add a run stopped before in the language its record names", async () => {
+      const t = await bootUnlocalized([text({ name: "title" })]);
+      const adapter = t.adapter as unknown as {
+        executeQuery: <T = unknown>(sql: string) => Promise<T[]>;
+      };
+      const store = await resolveTransitionStore(
+        t.adapter as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      await adapter.executeQuery(
+        `INSERT INTO ${q("dc_seedsrc")} (${q("id")}, ${q("slug")}, ${q("title")}) ` +
+          `VALUES ('row1', 'r1', 'Title')`
+      );
+      await ensureCompanionTable(
+        t.adapter as Parameters<typeof ensureCompanionTable>[0],
+        {
+          builtBy: "codeFirst" as const,
+          slug: "seedsrc",
+          tableName: "dc_seedsrc",
+          fields: [TITLE],
+          dialect,
+          sourceLocale: "en",
+        }
+      );
+      await adapter.executeQuery(
+        `ALTER TABLE ${q("dc_seedsrc")} ADD COLUMN ${q("a")} text`
+      );
+      await adapter.executeQuery(
+        `UPDATE ${q("dc_seedsrc")} SET ${q("a")} = 'Written in English' WHERE ${q("id")} = 'row1'`
+      );
+      await recordI18nSeedPending(store, "collection", "seedsrc", ["a"], "en");
+
+      await reconcileCompanionColumns(
+        t.adapter as Parameters<typeof reconcileCompanionColumns>[0],
+        {
+          ...reconcileArgs(t, store, [
+            TITLE,
+            { name: "a", type: "text", localized: true },
+          ]),
+          defaultLocale: "de",
+        }
+      );
+
+      const rows = await adapter.executeQuery<{ locale: string; a: unknown }>(
+        `SELECT ${q("_locale")} AS ${q("locale")}, ${q("a")} AS ${q("a")} FROM ${q("dc_seedsrc_locales")} WHERE ${q("_parent")} = 'row1' ORDER BY ${q("_locale")}`
+      );
+      expect(rows.find(r => r.locale === "en")?.a).toBe("Written in English");
+      expect(rows.find(r => r.locale === "de")?.a ?? null).toBeNull();
+    });
   }
 );
