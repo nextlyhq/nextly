@@ -1,0 +1,296 @@
+/**
+ * A bulk delete of collections takes those that can go and names each that can't, with why, on
+ * every configured dialect.
+ *
+ * A person selects collections in the Schema Builder's list and confirms later, and meanwhile one
+ * may have been deleted, replaced by another of the same address, moved into code, or put to use by
+ * a collection that stays. One such collection used to stop the whole set. Each now stays, untouched
+ * and named, and the rest go in one operation: their tables, their registry rows, a migration for
+ * each, and their entries in the definition file, and nothing else's.
+ *
+ * The control is the delete without this: asked for the same set, it is refused whole.
+ */
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { NextlyError } from "../../../errors/nextly-error";
+import { getConfiguredTestDialects } from "../../../plugins/test-nextly";
+import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import { BuilderProject } from "../../schema/builder-save/__tests__/helpers/builder-project";
+
+vi.mock("../../../cli/utils/config-loader", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../../../cli/utils/config-loader")
+  >()),
+  loadConfig: async () => {
+    const config = (
+      await import(
+        "../../schema/builder-save/__tests__/helpers/builder-project"
+      )
+    ).builderProjectConfig();
+    return { config, appConfig: config, dependencies: [] };
+  },
+}));
+
+const NOTE = { name: "note", type: "text", label: "Note" };
+/** A field pointing at `target`, as the Builder sends one. */
+const pointsAt = (target: string) => ({
+  name: "linked",
+  type: "relationship",
+  label: "Linked",
+  relationTo: target,
+  options: { target, relationType: "manyToOne" },
+});
+
+type Chosen = { slug: string; id: string };
+
+describe.each(getConfiguredTestDialects())(
+  "a bulk delete of collections (%s)",
+  dialect => {
+    let project: BuilderProject;
+
+    /** Makes a collection in the Builder, with a note field and `more`. */
+    const make = (name: string, more: readonly object[] = []) =>
+      project.create("collection", {
+        name,
+        label: name,
+        icon: "Link",
+        fields: [NOTE, ...more],
+      });
+
+    /** `slugs` as the list holds them when a person selects them: with their ids. */
+    async function chosen(...slugs: string[]): Promise<Chosen[]> {
+      const rows = await project.adapter.select<{ slug: string; id: string }>(
+        "dynamic_collections",
+        { columns: ["slug", "id"] }
+      );
+      return slugs.map(slug => {
+        const row = rows.find(each => each.slug === slug);
+        if (row === undefined) throw new Error(`${slug} is not registered`);
+        return { slug, id: String(row.id) };
+      });
+    }
+
+    /** Whether each of `slugs` still has its table and its entry in the definition file. */
+    async function standing(...slugs: string[]) {
+      const listed = project.listed("collection");
+      return Object.fromEntries(
+        await Promise.all(
+          slugs.map(async slug => [
+            slug,
+            {
+              table: await project.tableExists(`dc_${slug}`),
+              listed: listed.includes(slug),
+            },
+          ])
+        )
+      ) as Record<string, { table: boolean; listed: boolean }>;
+    }
+    const STANDS = { table: true, listed: true };
+    const GONE = { table: false, listed: false };
+
+    /** Every deleted collection has its migration, and the project has nothing left to write. */
+    async function written(deleted: number, filesBefore: number) {
+      expect(project.migrationFiles()).toHaveLength(filesBefore + deleted);
+      const checked = await project.check();
+      expect(checked.code, checked.said).toBe(0);
+    }
+
+    beforeEach(async () => {
+      project = await BuilderProject.open(dialect);
+    }, 180_000);
+    afterEach(() => project.close(), 180_000);
+
+    it("deletes the rest where one was deleted already, and names it", async () => {
+      for (const name of ["posts", "tags", "notes"]) await make(name);
+      const set = await chosen("posts", "tags", "notes");
+      await project.deleteCollections(["posts"]);
+      const files = project.migrationFiles().length;
+
+      const { items, errors } = await project.deleteWhatCanGo(set);
+
+      expect(items).toEqual([set[1], set[2]]);
+      expect(errors).toEqual([
+        {
+          ...set[0],
+          outcome: "already-deleted",
+          code: "NOT_FOUND",
+          message: '"posts" had been deleted already.',
+        },
+      ]);
+      expect(await standing("tags", "notes")).toEqual({
+        tags: GONE,
+        notes: GONE,
+      });
+      await written(2, files);
+    }, 300_000);
+
+    it("leaves another collection made since under the same address, and names it", async () => {
+      for (const name of ["posts", "tags"]) await make(name);
+      const set = await chosen("posts", "tags");
+      await project.deleteCollections(["posts"]);
+      await make("posts");
+      const files = project.migrationFiles().length;
+
+      const { items, errors } = await project.deleteWhatCanGo(set);
+
+      expect(items).toEqual([set[1]]);
+      expect(errors).toEqual([
+        {
+          ...set[0],
+          outcome: "kept",
+          code: "CONFLICT",
+          message:
+            '"posts" was deleted and another collection made under its address, which stays as it is.',
+        },
+      ]);
+      expect(await standing("posts", "tags")).toEqual({
+        posts: STANDS,
+        tags: GONE,
+      });
+      await written(1, files);
+    }, 300_000);
+
+    it("leaves a collection that is defined in code by now, and names it", async () => {
+      for (const name of ["posts", "tags"]) await make(name);
+      const set = await chosen("posts", "tags");
+      await project.adapter.update(
+        "dynamic_collections",
+        { locked: dialect === "postgresql" ? true : 1 },
+        { and: [{ column: "slug", op: "=", value: "posts" }] }
+      );
+      clearRegistryRowCache();
+
+      const { items, errors } = await project.deleteWhatCanGo(set);
+
+      expect(items).toEqual([set[1]]);
+      expect(errors).toEqual([
+        {
+          ...set[0],
+          outcome: "kept",
+          code: "FORBIDDEN",
+          message: '"posts" is defined in code, so it can\'t be deleted here.',
+        },
+      ]);
+      expect(await standing("posts", "tags")).toEqual({
+        posts: STANDS,
+        tags: GONE,
+      });
+    }, 300_000);
+
+    it("leaves a collection that one outside the selection uses, naming the use, and what that one uses in turn", async () => {
+      // `kept` points at `posts`, which points at `tags`: with `posts` staying, `tags` is in use too.
+      await make("tags");
+      await make("posts", [pointsAt("tags")]);
+      await make("kept", [pointsAt("posts")]);
+      await make("notes");
+      const set = await chosen("tags", "posts", "notes");
+      const files = project.migrationFiles().length;
+
+      const { items, errors } = await project.deleteWhatCanGo(set);
+
+      expect(items).toEqual([set[2]]);
+      expect(
+        errors.map(({ slug, outcome, code }) => ({ slug, outcome, code }))
+      ).toEqual([
+        { slug: "tags", outcome: "kept", code: "CONFLICT" },
+        { slug: "posts", outcome: "kept", code: "CONFLICT" },
+      ]);
+      expect(errors[0].message).toContain(
+        "Fields that point at it: posts.linked."
+      );
+      expect(errors[1].message).toContain(
+        "Fields that point at it: kept.linked."
+      );
+      expect(await standing("tags", "posts", "kept", "notes")).toEqual({
+        tags: STANDS,
+        posts: STANDS,
+        kept: STANDS,
+        notes: GONE,
+      });
+      await written(1, files);
+    }, 300_000);
+
+    it("deletes a collection together with the selected one that uses it", async () => {
+      await make("tags");
+      await make("posts", [pointsAt("tags")]);
+      const set = await chosen("tags", "posts");
+
+      const { items, errors } = await project.deleteWhatCanGo(set);
+
+      expect(errors).toEqual([]);
+      expect(items).toEqual(set);
+      expect(await standing("tags", "posts")).toEqual({
+        tags: GONE,
+        posts: GONE,
+      });
+    }, 300_000);
+
+    it("changes nothing where none can go", async () => {
+      await make("tags");
+      await make("kept", [pointsAt("tags")]);
+      const set = await chosen("tags");
+      const files = project.migrationFiles();
+
+      const { items, errors } = await project.deleteWhatCanGo(set);
+
+      expect(items).toEqual([]);
+      expect(errors).toHaveLength(1);
+      expect(project.migrationFiles()).toEqual(files);
+      expect(await standing("tags", "kept")).toEqual({
+        tags: STANDS,
+        kept: STANDS,
+      });
+    }, 300_000);
+
+    it("is refused whole where it isn't asked for, as before", async () => {
+      await make("tags");
+      await make("kept", [pointsAt("tags")]);
+      await make("notes");
+      const files = project.migrationFiles();
+
+      const refused = await project.deleteCollections(["tags", "notes"]).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      expect(NextlyError.is(refused) && refused.code).toBe("CONFLICT");
+      expect(project.migrationFiles()).toEqual(files);
+      expect(await standing("tags", "notes")).toEqual({
+        tags: STANDS,
+        notes: STANDS,
+      });
+    }, 300_000);
+
+    it.each([
+      ["no collection", []],
+      ["one without the id it was selected by", [{ slug: "tags" }]],
+      [
+        "the same collection twice",
+        [
+          { slug: "tags", id: "a" },
+          { slug: "tags", id: "a" },
+        ],
+      ],
+    ])(
+      "refuses a request naming %s",
+      async (_what, collections) => {
+        const refused = await project
+          .deleteWhatCanGo(collections as Chosen[])
+          .then(
+            () => undefined,
+            (error: unknown) => error
+          );
+
+        expect(NextlyError.is(refused) && refused.code).toBe(
+          "VALIDATION_ERROR"
+        );
+      },
+      300_000
+    );
+  }
+);

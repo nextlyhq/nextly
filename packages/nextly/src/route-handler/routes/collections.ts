@@ -166,6 +166,22 @@ export function parseCollectionRoutes(
     };
   }
 
+  // POST /api/collections/schema/bulk-delete → delete those of the named collections that can go.
+  // A POST, as the entries' bulk delete is, for the body that names each by its slug and id.
+  if (
+    id === "schema" &&
+    subresource === "bulk-delete" &&
+    !subId &&
+    httpMethod === "POST"
+  ) {
+    return {
+      service: "collections",
+      operation: "delete",
+      method: "bulkDeleteCollections",
+      routeParams,
+    };
+  }
+
   if (id === "schema" && subresource && httpMethod === "GET") {
     // GET /api/collections/schema/course → get collection schema with enriched component fields
     routeParams.collectionName = subresource;

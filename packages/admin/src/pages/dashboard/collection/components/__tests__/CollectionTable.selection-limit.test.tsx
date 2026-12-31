@@ -40,7 +40,7 @@ vi.mock("@admin/services/collectionApi", async importOriginal => {
 vi.mock("@admin/hooks/queries", () => ({
   collectionKeys: { lists: () => ["collections", "list"] },
   useDeleteCollection: () => ({ mutate: vi.fn(), isPending: false }),
-  useBulkDeleteCollections: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteSelectedCollections: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));

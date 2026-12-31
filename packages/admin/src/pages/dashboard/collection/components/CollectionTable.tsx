@@ -26,7 +26,7 @@ import { useBranding } from "@admin/context/providers/BrandingProvider";
 import {
   collectionKeys,
   useDeleteCollection,
-  useBulkDeleteCollections,
+  useDeleteSelectedCollections,
 } from "@admin/hooks/queries";
 import { useDebouncedValue } from "@admin/hooks/useDebouncedValue";
 import { usePagination } from "@admin/hooks/usePagination";
@@ -197,8 +197,10 @@ export default function CollectionTable(): JSX.Element {
     });
   const selectedNames = selectedRows.map(collection => collection.name);
 
-  const { mutate: bulkDeleteCollections, isPending: isBulkDeleting } =
-    useBulkDeleteCollections();
+  const { mutate: deleteSelected, isPending: isBulkDeleting } =
+    useDeleteSelectedCollections();
+  // Which of a bulk delete stayed, and why, said in its dialog until it closes.
+  const [keptBecause, setKeptBecause] = useState<string>();
   // The rule the Schema Builder's screens open on (`SchemaChangeGuard`): one who may change the
   // schema may delete collections, so the bulk bar offers Delete by it. The bar's own entry
   // permission names a collection, which a list of collections has none of.
@@ -271,33 +273,31 @@ export default function CollectionTable(): JSX.Element {
       toast.error("No collections selected");
       return;
     }
+    setKeptBecause(undefined);
     setBulkDeleteDialogOpen(true);
   };
 
   const handleConfirmBulkDelete = () => {
-    void bulkDeleteCollections(selectedNames, undefined, {
-      onSuccess: result => {
-        if (result.failed === 0) {
-          toast.success("Collections deleted", {
-            description: `${result.succeeded} collections deleted successfully.`,
-          });
-        } else {
-          toast.warning("Partially completed", {
-            description: `${result.succeeded} deleted, ${result.failed} failed.`,
-          });
-          console.error("Failed to delete collections:", result.failedIds);
+    const selected = selectedRows.map(({ id, name }) => ({ id, slug: name }));
+    deleteSelected(selected, {
+      onSuccess: ({ message, items, errors }) => {
+        // One deleted by somebody else is gone as asked: said, and selected no more.
+        const gone = errors.filter(
+          ({ outcome }) => outcome === "already-deleted"
+        );
+        deselect([...items, ...gone].map(({ id }) => id));
+        const reasons = errors.map(error => error.message).join(" ");
+        if (errors.length > gone.length) {
+          // The rest stay selected, and the dialog open on them, with why.
+          setKeptBecause(`${message} ${reasons}`);
+          return;
         }
         setBulkDeleteDialogOpen(false);
-        clearSelection();
+        if (gone.length > 0) toast.info(message, { description: reasons });
+        else toast.success(message);
       },
-      onError: result => {
-        toast.error("Deletion failed", {
-          // The server's reason: which collection stopped it, and why.
-          description:
-            result.results.find(item => item.error !== undefined)?.error
-              ?.message ?? `Failed to delete ${result.failed} collections.`,
-        });
-        console.error("Failed collections:", result.failedIds);
+      onError: err => {
+        toast.error("Deletion failed", { description: err.message });
       },
     });
   };
@@ -551,6 +551,7 @@ export default function CollectionTable(): JSX.Element {
         }))}
         onConfirm={handleConfirmBulkDelete}
         isLoading={isBulkDeleting}
+        error={keptBecause}
         confirmDisabled={bulkDeleteImpact.resolving}
       >
         <CollectionDeleteImpact impact={bulkDeleteImpact} />

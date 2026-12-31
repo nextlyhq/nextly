@@ -84,6 +84,7 @@ const BUILDER_METHODS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       "createCollection",
       "updateCollection",
       "deleteCollection",
+      "bulkDeleteCollections",
       // The delete dialog's dry run, for the reason the previews are here.
       "previewCollectionDelete",
       "previewSchemaChanges",

@@ -3,7 +3,11 @@ import type { ListResponse, TableParams } from "@nextlyhq/ui";
 import { buildQuery as buildQueryUtil } from "../lib/api/buildQuery";
 import { fetcher } from "../lib/api/fetcher";
 import { protectedApi } from "../lib/api/protectedApi";
-import type { MutationResponse } from "../lib/api/response-types";
+import type {
+  BulkResponse,
+  MutationResponse,
+  PerItemError,
+} from "../lib/api/response-types";
 import type {
   Collection,
   CreateCollectionPayload,
@@ -144,6 +148,41 @@ export const deleteCollection = async (collectionId: string): Promise<void> => {
   );
 };
 
+/** A collection as it was selected: by its slug, and the id it had then. */
+export interface SelectedCollection {
+  slug: string;
+  id: string;
+}
+
+/**
+ * One that was not deleted, and why. `outcome` is `already-deleted` where it is
+ * gone, and `kept` where it stays; any other says it may still be there.
+ */
+export type NotDeletedCollection = PerItemError & {
+  slug: string;
+  outcome: string;
+};
+
+/** What a delete of the selected collections did, one by one. */
+export type SelectedCollectionsDeleted = Omit<
+  BulkResponse<SelectedCollection>,
+  "errors"
+> & { errors: NotDeletedCollection[] };
+
+/**
+ * Delete those of `collections` that can go, in one operation: `items` are the
+ * deleted ones, and `errors` names each other one with why (deleted already,
+ * replaced under its slug, defined in code, or in use). A failure of the whole
+ * delete rejects.
+ */
+export const deleteSelectedCollections = (
+  collections: readonly SelectedCollection[]
+): Promise<SelectedCollectionsDeleted> =>
+  protectedApi.post<SelectedCollectionsDeleted>(
+    "/collections/schema/bulk-delete",
+    { collections }
+  );
+
 /** What one plugin says deleting collections takes with it. */
 export interface CollectionDeleteImpactGroup {
   /** The plugin's name, which the dialog lists the items under. */
@@ -176,6 +215,7 @@ export const fetchCollectionDeleteImpact = async (
 type CollectionApiType = {
   readonly fetchCollections: typeof fetchCollections;
   readonly deleteCollection: typeof deleteCollection;
+  readonly deleteSelectedCollections: typeof deleteSelectedCollections;
   readonly list: () => Promise<Collection[]>;
   readonly get: (collectionName: string) => Promise<Collection>;
   readonly getSchema: (collectionName: string) => Promise<Collection>;
@@ -211,6 +251,7 @@ type CollectionApiType = {
 export const collectionApi: CollectionApiType = {
   fetchCollections,
   deleteCollection,
+  deleteSelectedCollections,
   list: async (): Promise<Collection[]> => {
     const result =
       await protectedApi.get<ListResponse<Collection>>("/collections");

@@ -40,7 +40,11 @@ import { useCallback, useState } from "react";
 
 import { fetcher } from "@admin/lib/api/fetcher";
 import type { MutationResponse } from "@admin/lib/api/response-types";
-import { collectionApi } from "@admin/services/collectionApi";
+import {
+  collectionApi,
+  type SelectedCollection,
+  type SelectedCollectionsDeleted,
+} from "@admin/services/collectionApi";
 import type {
   Collection,
   CreateCollectionPayload,
@@ -564,6 +568,29 @@ export function useDeleteCollection(): UseMutationResult<
     },
     onSuccess: () => {
       // Invalidate all collections queries using query key factory
+      void queryClient.invalidateQueries({ queryKey: collectionKeys.all() });
+    },
+  });
+}
+
+/**
+ * Delete the collections selected in a list, those that can go: resolves to
+ * which went and why each other one stayed. Rejects where the delete as a whole
+ * was refused, with nothing removed.
+ *
+ * @see useBulkDeleteCollections - The delete that takes all of them or none
+ */
+export function useDeleteSelectedCollections(): UseMutationResult<
+  SelectedCollectionsDeleted,
+  Error,
+  readonly SelectedCollection[]
+> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (collections: readonly SelectedCollection[]) =>
+      collectionApi.deleteSelectedCollections(collections),
+    // Refused or not: what the list showed may be what changed meanwhile.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all() });
     },
   });

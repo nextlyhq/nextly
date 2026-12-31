@@ -497,6 +497,30 @@ function parseTogetherParam(value: string | undefined): string[] {
   return value === undefined ? [] : parseQueryParam(TogetherParam, value);
 }
 
+/**
+ * The body of a bulk delete of collections: each by its slug and the id it had
+ * when it was selected, once, and at most as many as one delete takes.
+ */
+const BulkDeleteBody = z.object({
+  collections: z
+    .array(
+      z.object({
+        slug: z
+          .string()
+          .regex(SLUG_PATTERN, "Each collection must be named by its slug."),
+        id: z.string().min(1).max(64),
+      })
+    )
+    .min(1)
+    .max(COLLECTION_DELETE_LIMIT)
+    .refine(
+      collections =>
+        new Set(collections.map(({ slug }) => slug)).size ===
+        collections.length,
+      "Each collection must be named once."
+    ),
+});
+
 /** The delete's `confirmedEntries`, or undefined where it sent none. */
 function parseConfirmedEntriesParam(
   value: string | undefined
@@ -506,8 +530,8 @@ function parseConfirmedEntriesParam(
     : parseQueryParam(ConfirmedEntriesParam, value);
 }
 
-/** A query parameter read by `schema`, refused as a validation error naming what is wrong. */
-function parseQueryParam<T>(schema: z.ZodType<T>, value: string): T {
+/** What a request sent, read by `schema`, refused as a validation error naming what is wrong. */
+function parseQueryParam<T>(schema: z.ZodType<T>, value: unknown): T {
   try {
     return schema.parse(value);
   } catch (error) {
@@ -1029,6 +1053,29 @@ const COLLECTIONS_METHODS: Record<
         result.message ?? "Collection deleted.",
         collection
       );
+    },
+  },
+  // Deletes those of the named collections that can go, in one operation, and
+  // names each other one with why it stayed: deleted already, replaced under its
+  // address, defined in code by now, or used by something that stays. Status 200
+  // for a partial success, as the entries' bulk delete answers one. Each error
+  // says its `outcome`; a caller takes one it does not know for a collection that
+  // may still be there.
+  bulkDeleteCollections: {
+    execute: async (svc, _p, body) => {
+      const { collections } = parseQueryParam(BulkDeleteBody, body);
+      const result = await svc.deleteCollectionsThatCanGo({ collections });
+      const { deleted, notDeleted } = unwrapServiceResult<{
+        deleted: { id: string; slug: string }[];
+        notDeleted: {
+          id: string;
+          slug: string;
+          outcome: string;
+          code: string;
+          message: string;
+        }[];
+      }>(result);
+      return respondBulk(result.message, deleted, notDeleted);
     },
   },
   // What deleting a collection takes with it besides its own entries, by the

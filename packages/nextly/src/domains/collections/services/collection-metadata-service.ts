@@ -65,6 +65,7 @@ import { withSystemTextFields } from "../system-text-fields";
 import type { ConfirmedEntries } from "./collection-entry-counts";
 import { collectionSaveIssuesDdl } from "./collection-save-issues-ddl";
 import { collectionTableName } from "./collection-utils";
+import type { ChosenCollection } from "./collections-that-can-go";
 import { slugLettersOf } from "./slug-as-stored";
 import type { TeardownAdapter } from "./teardown-adapter-in-transaction";
 
@@ -1797,6 +1798,8 @@ export class CollectionMetadataService extends BaseService {
    * Collections deleted together are checked as one set, so two that point
    * only at each other can go, where deleting either alone is refused.
    *
+   * The whole delete holds the schema lock (`withDeleteExcluded`).
+   *
    * @param params - The collection to delete, and those deleted with it
    * @returns Deletion result
    */
@@ -1811,14 +1814,49 @@ export class CollectionMetadataService extends BaseService {
      */
     confirmedEntries?: readonly ConfirmedEntries[];
   }): Promise<MetadataServiceResult> {
-    // The whole delete holds the schema lock: the rows it reads, the dependents it asks about,
-    // the teardown and the drop. Each of those reads describes storage a migration could be
-    // moving, and the delete acts on what they found.
+    return this.withDeleteExcluded(
+      `delete collection "${params.collectionName}"`,
+      () => this.deleteCollectionExcluded(params)
+    );
+  }
+
+  /**
+   * Delete those of `collections` that can go, in one operation, and answer
+   * which went and why each other one stayed (`collectionsThatCanGo`).
+   *
+   * Each is named by its slug and the id it had when it was selected, so a
+   * collection made since under a deleted one's address is never taken for it.
+   * What is set aside is judged under the schema lock and before anything is
+   * removed; the rest is then deleted as {@link deleteCollection} deletes
+   * several. What concerns the whole operation still refuses it whole.
+   *
+   * @returns `data.deleted`, each as it was named, and `data.notDeleted`, each
+   *   with its outcome and the code and message of why
+   */
+  async deleteCollectionsThatCanGo(params: {
+    collections: readonly ChosenCollection[];
+  }): Promise<MetadataServiceResult> {
+    return this.withDeleteExcluded(
+      `delete ${params.collections.length} collections`,
+      () => this.deleteThoseThatCanGo(params.collections)
+    );
+  }
+
+  /**
+   * Run a delete holding the schema lock throughout: the rows it reads, the
+   * dependents it asks about, the teardown and the drop. Each of those reads
+   * describes storage a migration could be moving, and the delete acts on what
+   * they found.
+   */
+  private withDeleteExcluded(
+    label: string,
+    work: () => Promise<MetadataServiceResult>
+  ): Promise<MetadataServiceResult> {
     return withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
-        label: `delete collection "${params.collectionName}"`,
+        label,
         migrationsDir: this.builderSave?.migrationsDir,
         // The table drop runs here only in development; elsewhere the delete writes a drop
         // migration and removes rows. Its one DDL outside development, dropping a localized
@@ -1826,8 +1864,88 @@ export class CollectionMetadataService extends BaseService {
         // exists; a path that otherwise issues no DDL does not create it.
         issuesDdl: this.isDevelopment(),
       },
-      () => this.deleteCollectionExcluded(params)
+      work
     );
+  }
+
+  private async deleteThoseThatCanGo(
+    chosen: readonly ChosenCollection[]
+  ): Promise<MetadataServiceResult> {
+    try {
+      const [
+        { collectionsThatCanGo },
+        { databaseDependentsSources, unreadableFieldsRefusal },
+        { collectionOwnTables },
+      ] = await Promise.all([
+        import("./collections-that-can-go"),
+        import("./collection-dependents"),
+        import("../../schema/services/field-column-descriptor"),
+      ]);
+      // Rows another process changed can be served from memory for a moment, and
+      // whether each collection is still there is judged from them.
+      clearRegistryRowCache();
+      const { going, staying } = await collectionsThatCanGo({
+        chosen,
+        load: slug => this.registeredRow(slug),
+        tablesOf: (row, slug) => {
+          // As for a delete of it alone: a stored field list that is not a list
+          // names no junction tables, so what depends on them would go unasked.
+          if (row.fields != null && !Array.isArray(row.fields)) {
+            throw unreadableFieldsRefusal(
+              chosen.map(each => each.slug),
+              slug
+            );
+          }
+          return collectionOwnTables(row.tableName, row.fields ?? []);
+        },
+        sources: databaseDependentsSources(this.adapter, () =>
+          Promise.resolve(getActiveExtensionSchema(this.dialect))
+        ),
+      });
+      if (going.length > 0) {
+        await this.removeJudged(
+          going.map(({ chosen: { slug }, row }) => ({ slug, collection: row })),
+          undefined
+        );
+      }
+      return {
+        success: true,
+        statusCode: 200,
+        message: bulkDeleteMessage(going.length, chosen.length),
+        data: {
+          deleted: going.map(({ chosen: { id, slug } }) => ({ id, slug })),
+          notDeleted: staying.map(
+            ({ chosen: { id, slug }, outcome, reason }) => ({
+              id,
+              slug,
+              outcome,
+              code: String(reason.code),
+              message: reason.publicMessage,
+            })
+          ),
+        },
+      };
+    } catch (error: unknown) {
+      return errorToMetadataResult(
+        error,
+        { statusCode: 500, defaultMessage: "Failed to delete the collections" },
+        this.dialect
+      );
+    }
+  }
+
+  /** A collection's registry row, or null where none is registered. */
+  private async registeredRow(
+    slug: string
+  ): Promise<DeletedCollectionRow | null> {
+    try {
+      return (await this.collectionService.getCollection(
+        slug
+      )) as DeletedCollectionRow;
+    } catch (error) {
+      if (NextlyError.isNotFound(error)) return null;
+      throw error;
+    }
   }
 
   /**
@@ -1911,11 +2029,9 @@ export class CollectionMetadataService extends BaseService {
           databaseDependentsSources,
           unreadableFieldsRefusal,
         },
-        { dropOrder },
         { collectionOwnTables },
       ] = await Promise.all([
         import("./collection-dependents"),
-        import("./collection-drop-order"),
         import("../../schema/services/field-column-descriptor"),
       ]);
       const slugs = [
@@ -1974,31 +2090,10 @@ export class CollectionMetadataService extends BaseService {
         )
       );
 
-      // Holder first, so no database refuses a drop over a key another
-      // member of the set still holds; refused here, still before anything
-      // is removed, when no such order exists (`collection-drop-order`). A key
-      // to a renamed member references the table it kept, which the registry
-      // names, so the keys are described against the registry's tables.
-      // The keys each table really carries, as the database reports them: a relationship the
-      // admin made now has one, one made before it was keyed has none (which orders nothing and
-      // is no cycle), and an older key points where the database says, whatever its field reads.
-      const heldKeys = await Promise.all(
-        collections.map(collection =>
-          this.collectionService.heldRelationshipKeys(collection.tableName)
-        )
+      await this.removeJudged(
+        slugs.map((slug, index) => ({ slug, collection: collections[index] })),
+        params.confirmedEntries
       );
-      const order = dropOrder(
-        slugs.map((slug, index) => ({
-          slug,
-          tableName: collections[index].tableName,
-          keys: heldKeys[index],
-        }))
-      );
-      const ordered = order.map(index => ({
-        slug: slugs[index],
-        collection: collections[index],
-      }));
-      await this.removeTogether(ordered, params.confirmedEntries);
 
       return {
         success: true,
@@ -2022,6 +2117,36 @@ export class CollectionMetadataService extends BaseService {
         this.dialect
       );
     }
+  }
+
+  /** Remove collections judged as one set, nothing outside which depends on any of them. */
+  private async removeJudged(
+    judged: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
+    confirmedEntries: readonly ConfirmedEntries[] | undefined
+  ): Promise<void> {
+    const { dropOrder } = await import("./collection-drop-order");
+    // Holder first, so no database refuses a drop over a key another
+    // member of the set still holds; refused here, still before anything
+    // is removed, when no such order exists (`collection-drop-order`). A key
+    // to a renamed member references the table it kept, which the registry
+    // names, so the keys are described against the registry's tables.
+    // The keys each table really carries, as the database reports them: a relationship the
+    // admin made now has one, one made before it was keyed has none (which orders nothing and
+    // is no cycle), and an older key points where the database says, whatever its field reads.
+    const heldKeys = await Promise.all(
+      judged.map(({ collection }) =>
+        this.collectionService.heldRelationshipKeys(collection.tableName)
+      )
+    );
+    const order = dropOrder(
+      judged.map(({ slug, collection }, index) => ({
+        slug,
+        tableName: collection.tableName,
+        keys: heldKeys[index],
+      }))
+    );
+    const ordered = order.map(index => judged[index]);
+    await this.removeTogether(ordered, confirmedEntries);
   }
 
   /**
@@ -2450,6 +2575,14 @@ function definitionOfRow(
     labels: row.labels ?? { singular: slug, plural: slug },
     fields: row.fields ?? [],
   };
+}
+
+/** What a bulk delete says it did, for the list to show. */
+function bulkDeleteMessage(deleted: number, asked: number): string {
+  const noun = asked === 1 ? "collection" : "collections";
+  return deleted === asked
+    ? `Deleted ${deleted} ${noun}.`
+    : `Deleted ${deleted} of ${asked} ${noun}.`;
 }
 
 /** A statement that changes the schema: on MySQL it commits what ran before it. */

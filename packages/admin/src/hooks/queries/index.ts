@@ -69,6 +69,7 @@ export {
   useUpdateCollection,
   // Bulk collection mutation hooks
   useBulkDeleteCollections,
+  useDeleteSelectedCollections,
   useBulkUpdateCollections,
 } from "./useCollections";
 

@@ -843,6 +843,15 @@ export class CollectionsHandler {
     return this.metadataService.deleteCollection(params);
   }
 
+  /** Delete those of `collections` that can go, and answer why each other one stayed. */
+  async deleteCollectionsThatCanGo(
+    params: Parameters<
+      CollectionMetadataService["deleteCollectionsThatCanGo"]
+    >[0]
+  ) {
+    return this.metadataService.deleteCollectionsThatCanGo(params);
+  }
+
   /**
    * List entries in a collection with pagination.
    * @param params - Collection name, pagination options, and query filters

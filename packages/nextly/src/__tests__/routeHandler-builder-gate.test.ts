@@ -173,6 +173,7 @@ describe("builder gate over HTTP", () => {
         ["PATCH", ["collections", "posts"]],
         ["DELETE", ["collections", "posts"]],
         ["GET", ["collections", "schema", "posts", "delete-impact"]],
+        ["POST", ["collections", "schema", "bulk-delete"]],
         ["POST", ["collections", "schema", "posts", "preview"]],
         ["POST", ["collections", "schema", "posts", "apply"]],
         ["POST", ["singles"]],

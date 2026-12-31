@@ -8,6 +8,9 @@
  * the bar counted, and nothing at all while the rows were loading: the confirm
  * then sent no request and said nothing.
  *
+ * The delete takes what can go. What stays is named in the dialog with why, and
+ * stays selected; one that somebody else deleted is selected no more.
+ *
  * The rows here are served by page and by search, as the server serves them,
  * and the delete is watched at the hook that sends it.
  */
@@ -42,7 +45,10 @@ vi.mock("@admin/services/collectionApi", async importOriginal => {
 vi.mock("@admin/hooks/queries", () => ({
   collectionKeys: { lists: () => ["collections", "list"] },
   useDeleteCollection: () => ({ mutate: deleteOne, isPending: false }),
-  useBulkDeleteCollections: () => ({ mutate: bulkDelete, isPending: false }),
+  useDeleteSelectedCollections: () => ({
+    mutate: bulkDelete,
+    isPending: false,
+  }),
 }));
 
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
@@ -139,7 +145,24 @@ async function confirm(dialog: HTMLElement, name: string): Promise<void> {
 }
 
 /** What the delete was asked to take. */
-const asked = () => bulkDelete.mock.calls.map(call => call[0] as string[]);
+const asked = () =>
+  bulkDelete.mock.calls.map(call =>
+    (call[0] as { slug: string; id: string }[]).map(
+      ({ slug, id }) => `${slug}:${id}`
+    )
+  );
+
+type Answer = {
+  message: string;
+  items: { id: string; slug: string }[];
+  errors: { id: string; outcome: string; message: string }[];
+};
+/** The server's answer to the next delete. */
+const answers = (answer: Answer) =>
+  bulkDelete.mockImplementation(
+    (_selected: unknown, on: { onSuccess: (answer: Answer) => void }) =>
+      on.onSuccess(answer)
+  );
 
 beforeEach(() => {
   localStorage.clear();
@@ -172,7 +195,7 @@ describe("CollectionTable's bulk delete takes what its bar counts", () => {
       expect(fetchImpact).toHaveBeenCalledWith(["c0", "c11"])
     );
     await confirm(dialog, "Delete 2 Collections");
-    expect(asked()).toEqual([["c0", "c11"]]);
+    expect(asked()).toEqual([["c0:col_0", "c11:col_11"]]);
   }, 30_000);
 
   it("names and deletes a selected collection a search now hides", async () => {
@@ -197,7 +220,7 @@ describe("CollectionTable's bulk delete takes what its bar counts", () => {
 
     expect(dialog.textContent).toContain("Collection 3 (c3)");
     await confirm(dialog, "Delete 1 Collection");
-    expect(asked()).toEqual([["c3"]]);
+    expect(asked()).toEqual([["c3:col_3"]]);
   }, 30_000);
 
   it("names every collection it takes, however many", async () => {
@@ -231,29 +254,15 @@ describe("CollectionTable's bulk delete takes what its bar counts", () => {
       expect((await bar()).textContent).toContain("1 collection selected")
     );
     await confirm(await openDelete(), "Delete 1 Collection");
-    expect(asked()).toEqual([["c1"]]);
+    expect(asked()).toEqual([["c1:col_1"]]);
   }, 30_000);
 
   it("says why the server refused, and keeps the selection", async () => {
     const reason = '"c0" cannot be deleted while other schema depends on it.';
     bulkDelete.mockImplementation(
-      (
-        ids: string[],
-        _context: unknown,
-        on: { onError: (result: unknown) => void }
-      ) =>
-        on.onError({
-          succeeded: 0,
-          failed: ids.length,
-          failedIds: ids,
-          results: ids.map(id => ({
-            id,
-            status: "rejected",
-            error: new Error(reason),
-          })),
-        })
+      (_selected: unknown, on: { onError: (error: Error) => void }) =>
+        on.onError(new Error(reason))
     );
-    vi.spyOn(console, "error").mockImplementation(() => {});
     await select("Collection 0");
     await confirm(await openDelete(), "Delete 1 Collection");
 
@@ -261,5 +270,52 @@ describe("CollectionTable's bulk delete takes what its bar counts", () => {
       description: reason,
     });
     expect(screen.queryByRole("dialog")).not.toBeNull();
+  }, 30_000);
+
+  // The second is one this list does not know: such a collection may still be there.
+  it.each(["kept", "unfinished"])(
+    "names in the dialog what is %s and why, and keeps only that selected",
+    async outcome => {
+      const reason = '"c1" is defined in code, so it can\'t be deleted here.';
+      answers({
+        message: "Deleted 1 of 2 collections.",
+        items: [{ id: "col_0", slug: "c0" }],
+        errors: [{ id: "col_1", outcome, message: reason }],
+      });
+      await select("Collection 0");
+      await select("Collection 1");
+      await confirm(await openDelete(), "Delete 2 Collections");
+
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain(
+        `Deleted 1 of 2 collections. ${reason}`
+      );
+      expect(
+        within(dialog)
+          .getAllByRole("listitem")
+          .map(item => item.textContent)
+      ).toEqual(["• Collection 1 (c1)"]);
+    },
+    30_000
+  );
+
+  it("closes, and selects nothing, where the others had been deleted already", async () => {
+    answers({
+      message: "Deleted 1 of 2 collections.",
+      items: [{ id: "col_0", slug: "c0" }],
+      errors: [
+        {
+          id: "col_1",
+          outcome: "already-deleted",
+          message: '"c1" had been deleted already.',
+        },
+      ],
+    });
+    await select("Collection 0");
+    await select("Collection 1");
+    await confirm(await openDelete(), "Delete 2 Collections");
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
   }, 30_000);
 });

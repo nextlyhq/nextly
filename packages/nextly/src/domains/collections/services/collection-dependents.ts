@@ -932,6 +932,21 @@ function dependentsRefusal(
 }
 
 /**
+ * The refusal of one collection for what depends on it, for a delete that leaves
+ * it and goes on with the others: the words a delete of it alone is refused with.
+ */
+export function dependentsRefusalOf(
+  slug: string,
+  dependents: EntityDependents
+): NextlyError {
+  return dependentsRefusal(
+    new Map([[slug, dependents]]),
+    [slug],
+    [dependents.kind]
+  );
+}
+
+/**
  * Refuse, before anything is removed, to delete collections, Singles or
  * field groups something still depends on, or whose dependents cannot be read.
  *

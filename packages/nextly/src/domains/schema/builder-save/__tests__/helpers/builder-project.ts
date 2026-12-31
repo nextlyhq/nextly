@@ -118,6 +118,12 @@ export class BuilderProject {
     return this.developedOn;
   }
 
+  /** The development instance's own connection, for what a test reads or changes behind the Builder. */
+  get adapter(): TestNextly["adapter"] {
+    if (this.instance === undefined) throw new Error("not running");
+    return this.instance.adapter;
+  }
+
   /** Whether `table` exists in `url`, or in the instance's own database. */
   async tableExists(table: string, url?: string): Promise<boolean> {
     const own = url === undefined ? this.instance?.adapter : undefined;
@@ -257,6 +263,33 @@ export class BuilderProject {
       },
       undefined
     );
+  }
+
+  /**
+   * Deletes what can go of `collections`, as the Builder's list asks for those a person selected,
+   * each by its address and the id it had then. Answers what went and what stayed, and why.
+   */
+  async deleteWhatCanGo(
+    collections: readonly { slug: string; id: string }[]
+  ): Promise<{
+    items: { id: string; slug: string }[];
+    errors: {
+      id: string;
+      slug: string;
+      outcome: string;
+      code: string;
+      message: string;
+    }[];
+  }> {
+    const answer = (await dispatchCollections(
+      {} as ServiceContainer,
+      "bulkDeleteCollections",
+      {},
+      { collections }
+    )) as Response;
+    return (await answer.json()) as Awaited<
+      ReturnType<BuilderProject["deleteWhatCanGo"]>
+    >;
   }
 
   /** A save of changed fields, as the Builder previews and then applies one, with its `answers`. */
