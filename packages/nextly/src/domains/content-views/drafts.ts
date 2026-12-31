@@ -258,24 +258,29 @@ function isAfter(draft: FoundDraft, after: DraftPosition | undefined): boolean {
  * but no one drafted anything in it, so it is left out: the trail's record of
  * a save (`singlesWithRecordedSaves`, one read for all of them) tells the two
  * apart, as it does for the dashboard's setup steps.
+ *
+ * The saves are read first, and only a saved Single's heading after them, so
+ * a Single nobody saved costs no read of its document.
  */
 async function singleDrafts(
   caller: ReadCaller,
   slugs: readonly string[]
 ): Promise<FoundDraft[]> {
   if (slugs.length === 0) return [];
-  const refs: DocumentRef[] = slugs.map(slug => ({
-    kind: "single",
-    slug,
-    entryId: "",
-  }));
-  const [headings, saved] = await Promise.all([
-    readableHeadings(refs, caller, bootedHeadingRegistries()),
-    getService("activityLogService").singlesWithRecordedSaves(slugs),
-  ]);
+  const saved =
+    await getService("activityLogService").singlesWithRecordedSaves(slugs);
+  const refs: DocumentRef[] = slugs
+    .filter(slug => saved.has(slug))
+    .map(slug => ({ kind: "single", slug, entryId: "" }));
+  if (refs.length === 0) return [];
+  const headings = await readableHeadings(
+    refs,
+    caller,
+    bootedHeadingRegistries()
+  );
   return refs.flatMap(ref => {
     const heading = headings.get(headingKey(ref));
-    if (heading?.status !== "draft" || !saved.has(ref.slug)) return [];
+    if (heading?.status !== "draft") return [];
     const at = isoOf(heading.updatedAt);
     return at === undefined
       ? []

@@ -11,6 +11,7 @@ import { type JSX, useEffect, useId, useRef } from "react";
 import { Clock } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
+import { useKeepLastListOf } from "@admin/hooks/queries/useMyPreferences";
 import {
   type RecentItem,
   recentItemHref,
@@ -49,19 +50,31 @@ export function RecentItems({
   isActive: (href?: string, exact?: boolean) => boolean;
 }): JSX.Element | null {
   useReadAgainOnNavigation();
+  const keepLastListOf = useKeepLastListOf();
   const room = useRecentRoom(waiting);
   const drawn = waiting ? null : recentRows(items, opened, room);
   useRememberedRecentRows(drawn);
-  return <RecentRows rows={drawn ?? waitingRows(room)} isActive={isActive} />;
+  return (
+    <RecentRows
+      rows={drawn ?? waitingRows(room)}
+      isActive={isActive}
+      // Show all opens a View, which Content reopens next as it does a View
+      // chosen in the panel's Views; the recent documents are not kept.
+      onShowAll={() => keepLastListOf(ROUTES.CONTENT_RECENT)}
+    />
+  );
 }
 
 /** The block's heading over its rows; nothing where it has none. */
 export function RecentRows({
   rows,
   isActive,
+  onShowAll,
 }: {
   rows: readonly RecentRow[];
   isActive: (href?: string, exact?: boolean) => boolean;
+  /** Told when Show all is followed; never stops or delays the link. */
+  onShowAll?: () => void;
 }): JSX.Element | null {
   const labelId = useId();
   if (rows.length === 0) return null;
@@ -103,6 +116,7 @@ export function RecentRows({
         href={ROUTES.CONTENT_RECENT}
         // Named for where it leads; the name keeps the words it draws.
         aria-label="Show all recently edited"
+        onClick={onShowAll}
         className="block rounded-md px-3 py-1 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         Show all

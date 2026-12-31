@@ -52,7 +52,6 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import { ATTENTION_MAX_COLLECTIONS } from "../../../services/dashboard/attention-source";
 import { sanitizeConfig } from "../../../shared/types/config";
 import { releaseMemberKey } from "../../releases/release-member-key";
-import { ReleasesRepository } from "../../releases/releases-repository";
 import {
   RELEASE_MEMBERS_TABLE,
   RELEASES_TABLE,
@@ -526,6 +525,12 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     expect((await walk("drafts", admin)).map(row => row.entryId)).toEqual([
       draft,
     ]);
+    expect((await counts(admin)).drafts.count).toBe(1);
+    // Listing and counting the drafts stored nothing for the unsaved Single:
+    // a read that creates one would have written its defaults.
+    expect(
+      await t.nextly.findSingle({ slug: ABOUT, createIfMissing: false })
+    ).toBeNull();
     // Saved now, not dated back: a save from before the Single was
     // registered is not one of its own.
     await singles.update(
@@ -811,6 +816,75 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
    */
   const forged = (position: unknown) => encodePosition(position);
 
+  it("reads a Single nobody has stored, in Recently edited, Scheduled and Drafts, without storing it, and never as a draft", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    // A release member and a save in the trail, each naming the Single,
+    // which has no stored document: one never saved, or whose row is gone.
+    const scheduled = await release(t, {
+      title: "About page",
+      kind: "release",
+      when: new Date(Date.now() + DAY),
+      members: [],
+    });
+    const ref = {
+      scopeKind: "single" as const,
+      scopeSlug: ABOUT,
+      entryId: "",
+      locale: null,
+    };
+    await t.adapter.insert(RELEASE_MEMBERS_TABLE, {
+      id: crypto.randomUUID(),
+      releaseId: scheduled,
+      ...ref,
+      action: "publish",
+      memberKey: releaseMemberKey(scheduled, ref),
+      singleSlot: null,
+      createdBy: ANA.id,
+      createdAt: new Date(),
+    });
+    await t.adapter.insert("activity_log", {
+      id: crypto.randomUUID(),
+      actor_type: "user",
+      user_id: BEN.id,
+      user_name: BEN.name,
+      user_email: BEN.email,
+      action: "update",
+      collection: ABOUT,
+      entry_id: crypto.randomUUID(),
+      entry_title: "About us",
+      subject_kind: "single",
+      locale: null,
+      metadata: JSON.stringify({ changedFields: ["headline"] }),
+      // Since the Single was registered, so the save is one of its own.
+      created_at: new Date(),
+    });
+
+    const listed = (rows: ViewRow[]) =>
+      rows.map(row => [row.kind, row.slug, row.title]);
+    // Each View in turn, and after each the Single is still not stored: a
+    // read that creates it would have written its defaults.
+    const unstored = async () =>
+      expect(
+        await t.nextly.findSingle({ slug: ABOUT, createIfMissing: false })
+      ).toBeNull();
+    // The trail shows a save only of a document it finds stored, so the
+    // save is withheld here, and reading it stores nothing.
+    expect(await walk("recent", admin)).toEqual([]);
+    await unstored();
+    // 🔴 Listed under its title, read without storing it.
+    expect(listed(await walk("scheduled", admin))).toEqual([
+      ["single", ABOUT, "About us"],
+    ]);
+    await unstored();
+    // 🔴 Saved, but with no document stored it is no one's draft: never
+    // listed or counted with a status or an edit time it does not have.
+    expect(await walk("drafts", admin)).toEqual([]);
+    expect((await counts(admin)).drafts.count).toBe(0);
+    await unstored();
+  });
+
   it("leaves out of Scheduled a member in a language the site does not configure", async () => {
     const t = await boot();
     const admin = await sessionOf(await owner(t));
@@ -900,14 +974,15 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     }
   });
 
-  it("resumes a Scheduled walk stopped at its bound without naming a member the reader may not open", async () => {
+  it("resumes a Scheduled walk stopped at its bound past the member it stopped on, sealed, though an earlier member is removed before the next page", async () => {
     const t = await boot();
     const admin = await sessionOf(await owner(t));
     await people(t);
     const ids = await seedDrafts(t);
     const now = Date.now();
-    // A release holding one document the reader may open, then more members
-    // than one walk reads, each naming a document no one may open.
+    // A release holding two documents the reader may open, then as many
+    // members as one walk reads after the second, each naming a document no
+    // one may open, then one more the reader may open.
     const crowded = await release(t, {
       title: "Crowded",
       kind: "release",
@@ -929,7 +1004,7 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
         },
       }
     );
-    const hidden = Array.from({ length: 1_000 }, (_, i) => {
+    const hidden = Array.from({ length: 999 }, (_, i) => {
       const ref = {
         scopeKind: "collection" as const,
         scopeSlug: POSTS,
@@ -951,6 +1026,23 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     for (const member of hidden) {
       await t.adapter.insert(RELEASE_MEMBERS_TABLE, member);
     }
+    // Added after every hidden member: past where the second page stops.
+    const afterRef = {
+      scopeKind: "collection" as const,
+      scopeSlug: POSTS,
+      entryId: ids.teamDraft,
+      locale: null,
+    };
+    await t.adapter.insert(RELEASE_MEMBERS_TABLE, {
+      id: crypto.randomUUID(),
+      releaseId: crowded,
+      ...afterRef,
+      action: "publish",
+      memberKey: releaseMemberKey(crowded, afterRef),
+      singleSlot: null,
+      createdBy: ANA.id,
+      createdAt: new Date(now + 60_000 + hidden.length * 1000),
+    });
     await release(t, {
       title: "Later",
       kind: "release",
@@ -968,113 +1060,56 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     expect(decoded(first.nextBefore!)).toMatchObject({ member: shown!.id });
 
     // The next page shows the second member, then reads to its bound among
-    // members no one may open, and stops on one of them.
+    // members no one may open, and stops on the last of them.
     let second: { items: ViewRow[]; nextBefore?: string } = { items: [] };
     const statements = await statementsOf(dialect, async () => {
       second = await onePage("scheduled", admin, 1, first.nextBefore);
     });
     expect(second.items.map(row => row.entryId)).toEqual([ids.publicDraft]);
-    // 🔴 The position names the release and how many of its members come up
-    // to where it stopped, counted, never a member's id or when one was
-    // added.
-    const position = decoded(second.nextBefore!);
-    expect(position).toMatchObject({ release: crowded, skip: 1_001 });
-    expect(position).not.toHaveProperty("member");
-    expect(position).not.toHaveProperty("added");
-    expect(JSON.stringify(position)).not.toMatch(
-      new RegExp(hiddenIds.join("|"))
-    );
+    // The position is past the member the walk stopped on, by its own
+    // values, though the reader may not open it (its added instant as the
+    // database keeps it, to the second on SQLite).
+    const stoppedOn = hidden[hidden.length - 1]!;
+    expect(decoded(second.nextBefore!)).toMatchObject({
+      release: crowded,
+      member: stoppedOn.id,
+    });
+    // 🔴 Sealed: the position the reader is handed carries no member's id in
+    // a form they can read.
+    // Its body is read as bytes, as anyone holding it can: a position merely
+    // encoded, not sealed, would show the member's id there.
+    const body = Buffer.from(
+      second.nextBefore!.split(".")[1]!,
+      "base64url"
+    ).toString("latin1");
+    expect(body).not.toContain(stoppedOn.id);
+    expect(body).not.toMatch(new RegExp(hiddenIds.join("|")));
     // 🔴 Every read of the members is a bounded window, never a release's
     // members whole.
     const memberReads = statements.filter(
       statement =>
         /^\s*select/i.test(statement) &&
-        statement.includes(RELEASE_MEMBERS_TABLE) &&
-        !/count\s*\(/i.test(statement)
+        statement.includes(RELEASE_MEMBERS_TABLE)
     );
     expect(memberReads.length).toBeGreaterThan(0);
     for (const read of memberReads) expect(read).toMatch(/\blimit\b/i);
 
-    // The page after reads on from there and reaches the release after it.
+    // Two members before the stop are removed before the next page is asked,
+    // as an editor removes documents from a release.
+    for (const removed of [shown!.id, hidden[0]!.id]) {
+      await t.adapter.delete(RELEASE_MEMBERS_TABLE, {
+        and: [{ column: "id", op: "=", value: removed }],
+      });
+    }
+
+    // 🔴 The page after reads on from the member it stopped on, so the
+    // member added after it is listed, then the release after that.
     const third = await onePage("scheduled", admin, 1, second.nextBefore);
-    expect(third.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
-    expect(third.nextBefore).toBeUndefined();
+    expect(third.items.map(row => row.entryId)).toEqual([ids.teamDraft]);
+    const fourth = await onePage("scheduled", admin, 1, third.nextBefore);
+    expect(fourth.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
+    expect(fourth.nextBefore).toBeUndefined();
   }, 120_000);
-
-  it("counts a release's members up to a member: the first, the last, and one of another release", async () => {
-    const t = await boot();
-    await owner(t);
-    await people(t);
-    const ids = await seedDrafts(t);
-    const now = Date.now();
-    const counted = await release(t, {
-      title: "Counted",
-      kind: "release",
-      when: new Date(now + DAY),
-      members: [
-        { slug: POSTS, entryId: ids.publicDraft, action: "publish" },
-        { slug: POSTS, entryId: ids.teamDraft, action: "publish" },
-        { slug: PAGES, entryId: ids.pageDraft, action: "publish" },
-      ],
-    });
-    const other = await release(t, {
-      title: "Other",
-      kind: "release",
-      when: new Date(now + 2 * DAY),
-      members: [{ slug: POSTS, entryId: ids.published, action: "unpublish" }],
-    });
-    const repository = new ReleasesRepository(t.adapter);
-    const [first] = await repository.listMembers(counted);
-    // A member added in the same instant as the first, with a later id (the
-    // largest a UUID can be): the first's place counts it out.
-    const TIED = "ffffffff-ffff-4fff-bfff-ffffffffffff";
-    const ref = {
-      scopeKind: "collection" as const,
-      scopeSlug: PAGES,
-      entryId: "tied",
-      locale: null,
-    };
-    await t.adapter.insert(RELEASE_MEMBERS_TABLE, {
-      id: TIED,
-      releaseId: counted,
-      ...ref,
-      action: "publish",
-      memberKey: releaseMemberKey(counted, ref),
-      singleSlot: null,
-      createdBy: ANA.id,
-      createdAt: first!.createdAt,
-    });
-    const own = await repository.listMembers(counted);
-    const [outside] = await repository.listMembers(other);
-    expect(own).toHaveLength(4);
-    expect(own[1]!.id).toBe(TIED);
-    const point = (member: { createdAt: Date; id: string }) => ({
-      createdAt: member.createdAt,
-      id: member.id,
-    });
-
-    // The first member is the first counted, even with another added in the
-    // same instant after it; the last counts them all.
-    const through = (member: { createdAt: Date; id: string }) =>
-      repository.countMembersThrough(counted, point(member));
-    expect(await through(own[0]!)).toBe(1);
-    expect(await through(own[1]!)).toBe(2);
-    expect(await through(own[3]!)).toBe(4);
-    // A member of another release counts only this release's own members up
-    // to its place: none before them all, all of them past the last.
-    expect(
-      await repository.countMembersThrough(counted, {
-        createdAt: new Date(own[0]!.createdAt.getTime() - 60_000),
-        id: outside!.id,
-      })
-    ).toBe(0);
-    expect(
-      await repository.countMembersThrough(counted, {
-        createdAt: new Date(own[3]!.createdAt.getTime() + 60_000),
-        id: outside!.id,
-      })
-    ).toBe(4);
-  });
 
   it("answers a forged Scheduled position with nothing the reader's own walk does not list, and refuses one of another shape", async () => {
     const t = await boot();

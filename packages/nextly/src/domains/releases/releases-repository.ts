@@ -3408,7 +3408,7 @@ export class ReleasesRepository {
   /**
    * At most `limit` of one release's members, in the order
    * {@link listMembers} reads them: those added after `after` (an added
-   * instant and an id) when it is given, otherwise from the `offset`-th on.
+   * instant and an id) when it is given, otherwise from the first.
    * The bounded read of a release, for a reader that walks it a window at a
    * time rather than loading every member it holds.
    */
@@ -3416,7 +3416,6 @@ export class ReleasesRepository {
     releaseId: string,
     window: {
       after?: { createdAt: Date; id: string };
-      offset?: number;
       limit: number;
     }
   ): Promise<ReleaseMemberRow[]> {
@@ -3433,36 +3432,6 @@ export class ReleasesRepository {
         { column: "id", direction: "asc" },
       ],
       limit: window.limit,
-      ...(window.after === undefined && window.offset
-        ? { offset: window.offset }
-        : {}),
-    });
-  }
-
-  /**
-   * How many of a release's members come at or before `through` in the order
-   * {@link listMembers} reads them: that member's place, counted, without
-   * reading the members.
-   */
-  async countMembersThrough(
-    releaseId: string,
-    through: { createdAt: Date; id: string }
-  ): Promise<number> {
-    const upTo: ReleasesWhere = {
-      or: [
-        { column: "createdAt", op: "<", value: through.createdAt },
-        {
-          and: [
-            { column: "createdAt", op: "=", value: through.createdAt },
-            { column: "id", op: "<=", value: through.id },
-          ],
-        },
-      ],
-    };
-    return this.db.count(MEMBERS, {
-      where: {
-        and: [{ column: "releaseId", op: "=", value: releaseId }, upTo],
-      },
     });
   }
 

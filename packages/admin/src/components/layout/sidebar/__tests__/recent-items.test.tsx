@@ -39,6 +39,14 @@ const router = vi.hoisted(() => ({ pathname: "/admin/collections/posts" }));
 vi.mock("@admin/hooks/useRouter", () => ({
   useRouter: () => ({ pathname: router.pathname }),
 }));
+/** What keeps the list Content opens next, watched for which links it keeps. */
+const keepLastListOf = vi.hoisted(() => vi.fn());
+vi.mock("@admin/hooks/queries/useMyPreferences", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useMyPreferences")
+  >()),
+  useKeepLastListOf: () => keepLastListOf,
+}));
 vi.mock("@admin/components/ui/link", () => ({
   Link: ({
     href,
@@ -111,6 +119,7 @@ const items: RecentItem[] = [
 afterEach(() => {
   cleanup();
   addressOf.mockClear();
+  keepLastListOf.mockClear();
   vi.restoreAllMocks();
 });
 
@@ -137,6 +146,22 @@ describe("Recent in the Content panel", () => {
     ).getByRole("link", { name: "Show all recently edited" });
     expect(showAll).toHaveAttribute("href", "/admin/content/recent");
     expect(showAll).toHaveTextContent("Show all");
+  });
+
+  it("keeps Recently edited as the list Content opens next when Show all is followed, and never a recent document", () => {
+    render(<RecentItems items={items} isActive={() => false} />);
+    const recent = screen.getByRole("navigation", { name: "Recent" });
+
+    fireEvent.click(
+      within(recent).getByRole("link", { name: "Spring launch" })
+    );
+    expect(keepLastListOf).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(recent).getByRole("link", { name: "Show all recently edited" })
+    );
+    expect(keepLastListOf).toHaveBeenCalledTimes(1);
+    expect(keepLastListOf).toHaveBeenCalledWith("/admin/content/recent");
   });
 
   it("opens each item where every other link to it opens", () => {
