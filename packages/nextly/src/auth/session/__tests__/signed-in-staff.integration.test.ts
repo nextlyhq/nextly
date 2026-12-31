@@ -241,6 +241,21 @@ describe.each(getConfiguredTestDialects())(
       expect(await signedInStaffFrom(marker, SECRET)).toBeNull();
     });
 
+    it("answers no one once the account's sessions are ended, while the marker is still held", async () => {
+      const { jar, t, userId } = await signedIn();
+      const marker = markerSentTo(jar, PAGE);
+      expect(await signedInStaffFrom(marker, SECRET)).not.toBeNull();
+      // A password an administrator sets ends every session and leaves the
+      // account active, and nothing clears this browser's cookie: only the
+      // session epoch the marker was signed at can refuse it.
+      await t.nextly.users.update({
+        id: userId,
+        data: { password: "N3w-Str0ng-P@ss!" },
+      });
+      expect(markerSentTo(jar, PAGE)).toBe(marker);
+      expect(await signedInStaffFrom(marker, SECRET)).toBeNull();
+    });
+
     it("is renewed with the access token on refresh, and ends when it does", async () => {
       const { jar, deps } = await signedIn();
       const refreshed = await handleRefresh(post(jar, "refresh", {}), deps);
