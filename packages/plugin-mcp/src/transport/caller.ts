@@ -43,11 +43,15 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
+import type { CallRecord } from "./call-record-types";
+
 /** One request, as everything that serves it can read it. */
 interface Serving {
   readonly ctx: PluginRouteContext;
   /** What each of its tool calls is answered with instead of running, or null. */
   readonly refusal: CallToolResult | null;
+  /** The record of its tool calls, or null where none is kept. */
+  readonly record: CallRecord | null;
 }
 
 const asking = new AsyncLocalStorage<Serving>();
@@ -60,14 +64,16 @@ const asking = new AsyncLocalStorage<Serving>();
  * resolves.
  *
  * `refusal` is the answer to every tool call of a request the endpoint's limits
- * have no room for, decided before the protocol layer sees the request.
+ * have no room for, decided before the protocol layer sees the request. `record`
+ * is told of each call.
  */
 export function whileServing<T>(
   ctx: PluginRouteContext,
   operation: () => Promise<T>,
-  refusal: CallToolResult | null = null
+  refusal: CallToolResult | null = null,
+  record: CallRecord | null = null
 ): Promise<T> {
-  return asking.run({ ctx, refusal }, operation);
+  return asking.run({ ctx, refusal, record }, operation);
 }
 
 /**
@@ -92,6 +98,16 @@ export function callerNow(): PluginRouteContext {
 /** What this request's tool calls are answered with instead of running, or null to run them. */
 export function refusalNow(): CallToolResult | null {
   return servingNow().refusal;
+}
+
+/** The record this request's tool calls are kept in, or null for none. */
+export function recordNow(): CallRecord | null {
+  return servingNow().record;
+}
+
+/** The ID this request goes by in its answer, or undefined outside of one. */
+export function requestIdNow(): string | undefined {
+  return asking.getStore()?.record?.requestId;
 }
 
 function servingNow(): Serving {

@@ -33,6 +33,7 @@ import type {
 } from "./activity-log-types";
 import type { RowView } from "./activity-row-model";
 import {
+  calledDocumentOf,
   roleWords,
   targetSlugOf,
   type SentenceTarget,
@@ -193,6 +194,21 @@ function targetLines(row: RowView, context: DetailContext): DetailLine[] {
   ];
 }
 
+/** The document an agent's call was about, linked as a row's own target is. */
+function calledLines(
+  item: ActivityLogItem,
+  context: DetailContext
+): DetailLine[] {
+  const called = calledDocumentOf(item, context);
+  if (!called) return [];
+  return [
+    {
+      term: TARGET_TERMS[called.kind],
+      value: <TargetText target={called.target} hrefOf={context.hrefOf} />,
+    },
+  ];
+}
+
 /** The row's declared facts, each in its words and tone. */
 function factDetailLines(
   item: ActivityLogItem,
@@ -228,6 +244,7 @@ function whatLines(row: RowView, context: DetailContext): DetailLine[] {
   return [
     { term: "Action", value: actionOf(item, context) },
     ...targetLines(row, context),
+    ...calledLines(item, context),
     ...factDetailLines(item, context),
     {
       term: "When",

@@ -29,6 +29,7 @@ import { signInForNavigation } from "../../auth/redirect/sign-in-for-navigation"
 import { actorFromAuthContext } from "../../auth/request-actor";
 import { getSession } from "../../auth/session/get-session";
 import { container } from "../../di/container";
+import { apiKeyCallerKind } from "../../domains/agent-access/caller/agent-key";
 import { errorFromServiceEnvelope } from "../../errors/from-service-envelope";
 import { NextlyError } from "../../errors/nextly-error";
 import { runWithRequestScope } from "../../hooks/request-scope";
@@ -44,6 +45,7 @@ import {
   type RestLimitTarget,
 } from "../../middleware/rest-limit-gate";
 import { getNextlyLogger } from "../../observability/logger";
+import type { ToolCaller } from "../../operations/run/tool-call";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import { SKIP_TIMEZONE_FORMAT_HEADER } from "../../shared/lib/date-formatting";
 import type { AuthUser } from "../../types/auth";
@@ -1191,6 +1193,51 @@ function refusedAuth(
 }
 
 /**
+ * Who a tool call of this request is recorded as: the person behind an AI app's
+ * pass, or the key or person the request authenticated as. Null where it names
+ * neither.
+ */
+function toolCallerOf({ app, routeActor }: RouteAuth): ToolCaller | null {
+  if (app !== undefined) {
+    const { userId, appName, credentialId } = app.agent.pass;
+    return {
+      actor: { type: "user", id: userId },
+      agentName: appName,
+      credential: { kind: "ai-app-pass", id: credentialId },
+    };
+  }
+  if (routeActor === undefined) return null;
+  const { type, id, attribution } = routeActor.actor;
+  return {
+    actor: { type, id },
+    agentName: attribution?.agent?.name ?? null,
+    ...(type === "apiKey" && id !== undefined
+      ? {
+          credential: {
+            kind: apiKeyCallerKind(attribution?.agent !== undefined),
+            id,
+          },
+        }
+      : {}),
+  };
+}
+
+/** `ctx.recordToolCall` for a request that names somebody. */
+function toolCallRecorder(
+  auth: RouteAuth
+): Pick<PluginRouteContext, "recordToolCall"> {
+  const caller = toolCallerOf(auth);
+  if (caller === null) return {};
+  return {
+    recordToolCall: async call => {
+      // Loaded by the first call there is one of: it reaches the content reads.
+      const { recordToolCall } = await import("../../operations/run/tool-call");
+      await recordToolCall(caller, call);
+    },
+  };
+}
+
+/**
  * Run a matched plugin route. Enforces secure-by-default auth,
  * builds the per-request {@link PluginRouteContext} (the plugin's boot context
  * plus `user`/`params`), and invokes the handler, isolating any thrown error
@@ -1271,6 +1318,7 @@ export async function runPluginRoute(
     caller: auth.caller,
     principal: auth.principal,
     ...(auth.app === undefined ? {} : { agent: auth.app.agent }),
+    ...toolCallRecorder(auth),
     params: matched.params,
   };
 

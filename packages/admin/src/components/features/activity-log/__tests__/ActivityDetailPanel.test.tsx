@@ -795,3 +795,80 @@ describe("focus", () => {
     ).toBeTruthy();
   });
 });
+
+describe("an agent's call of a tool", () => {
+  /** A read an AI app made at the site's tools, about `member`. */
+  const toolCall = (
+    member: Record<string, unknown> | undefined,
+    facts: Record<string, unknown> = {}
+  ) =>
+    agentByKey({
+      type: { id: "agents", label: "Agents and AI access" },
+      kind: { id: "agent-read", label: "Agent reads" },
+      what: { action: "read" },
+      target: {
+        kind: "settings",
+        slug: "operation-runs",
+        label: "get_review_state",
+      },
+      changedFields: undefined,
+      facts: {
+        tool: "get_review_state",
+        outcome: "refused",
+        level: "read",
+        reason: "FORBIDDEN",
+        inputs: ["document"],
+        otherInputs: 2,
+        requestId: "5b1c7f0e-9f0a-4b7e-8a52-0f6d3c1e2a4b",
+        address: "menu.example.com",
+        ...(member === undefined ? {} : { member }),
+        ...facts,
+      },
+    });
+  const what = (dialog: HTMLElement) =>
+    within(dialog).getByRole("region", { name: "What happened" });
+
+  it("says the tool, the inputs' names, how it ended and the request, and links the entry", () => {
+    const { dialog } = open(
+      toolCall({
+        scopeKind: "collection",
+        scopeSlug: "posts",
+        entryId: "p-1",
+      })
+    );
+    expect(terms(what(dialog))).toMatchObject({
+      Tool: "get_review_state",
+      Result: "Refused",
+      Reason: "FORBIDDEN",
+      Inputs: "document",
+      "Other inputs": "2",
+      "Request ID": "5b1c7f0e-9f0a-4b7e-8a52-0f6d3c1e2a4b",
+      Address: "menu.example.com",
+      Entry: "an entry in Blog posts",
+    });
+    expect(
+      within(what(dialog))
+        .getByRole("link", { name: "an entry in Blog posts" })
+        .getAttribute("href")
+    ).toBe("/admin/collections/posts/p-1");
+  });
+
+  it("names a collection or a Single alone, and nothing for a call about neither", () => {
+    let { dialog } = open(
+      toolCall({ scopeKind: "collection", scopeSlug: "posts" })
+    );
+    expect(terms(what(dialog))).toMatchObject({ Collection: "Blog posts" });
+    expect(within(what(dialog)).queryByRole("link")).toBeNull();
+    cleanup();
+    ({ dialog } = open(
+      toolCall({ scopeKind: "single", scopeSlug: "homepage" })
+    ));
+    expect(terms(what(dialog))).toMatchObject({ Single: "homepage" });
+    cleanup();
+    ({ dialog } = open(toolCall(undefined)));
+    const none = terms(what(dialog));
+    for (const term of ["Entry", "Single", "Collection"]) {
+      expect(none).not.toHaveProperty(term);
+    }
+  });
+});
