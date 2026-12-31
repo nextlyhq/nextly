@@ -52,6 +52,7 @@ import {
   PAPERS,
   POSTS,
   richTextOf,
+  TEXTS,
   UNOPENED,
   type ContentSite,
   type Reader,
@@ -291,6 +292,16 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
       _rev: rev,
     });
     expect(writes).toEqual([]);
+  });
+
+  it("names no field with a default that the person is told nothing of, before a create or after", async () => {
+    const input = { collection: TEXTS, fields: { title: "New" } };
+    const dry = await site.run(ed, "content.create", input, { dryRun: true });
+    const made = await site.run(ed, "content.create", input);
+    expect((dry.result as SavedOutput).changed).toEqual(savedBy(made).changed);
+    // The control: a default she is shown is named.
+    expect(savedBy(made).changed).toContain("kind");
+    expect(JSON.stringify([dry, made])).not.toMatch(/filedBy|shelf/);
   });
 
   it("makes an entry, or a Single's first document, of nothing but its defaults", async () => {
