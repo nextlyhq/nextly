@@ -52,6 +52,8 @@ let dir = "";
 const typesFile = (index: number) => `types-${index}.ts`;
 const zodFile = (index: number) => `zod-${index}.ts`;
 const ALL_FILE = "types-all.ts";
+/** A file with a name TypeScript refuses, planted beside the generated ones as the control. */
+const PLANTED_FILE = "planted-error.ts";
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "nextly-identifiers-"));
@@ -72,6 +74,7 @@ beforeAll(() => {
     ).code
   );
   for (const [name, code] of files) writeFileSync(join(dir, name), code);
+  writeFileSync(join(dir, PLANTED_FILE), "export interface 2faCodes {}\n");
   // One compiler run over every file: the command line is slow to start.
   const diagnostics = compile(
     [
@@ -83,6 +86,7 @@ beforeAll(() => {
       "bundler",
       "--skipLibCheck",
       ...files.keys(),
+      PLANTED_FILE,
     ],
     dir
   ) as Array<{ file?: string; code: string; message: string }>;
@@ -120,8 +124,9 @@ describe("generated identifiers, whatever the slug", () => {
     expect(syntaxErrors.get(ALL_FILE) ?? []).toEqual([]);
   });
 
-  it("the compiler was asked about every file", () => {
-    // The control: a run that read none of them would report no error.
+  it("the compiler read the files and reports a name it refuses (the control)", () => {
+    // A run that read nothing, or whose errors were not understood, would report none here either.
     expect(files.size).toBe(SLUGS.length * 2 + 1);
+    expect(syntaxErrors.get(PLANTED_FILE) ?? []).not.toEqual([]);
   });
 });
