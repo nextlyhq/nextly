@@ -26,6 +26,8 @@ import {
 } from "../../../schemas/limit-store";
 import { _resetEnvCache, env } from "../../../shared/lib/env";
 import { sanitizeConfig } from "../../../shared/types/config";
+import type { JobRegistry } from "../../jobs/job-registry";
+import { runJobsPass } from "../../jobs/jobs-runner";
 import { DATABASE_LIMIT_STORE_SWEEP_INTERVAL_MS } from "../database-limit-store";
 import type { LimitStore } from "../limit-store";
 import type { LimitStoreSweep } from "../limit-store-setting";
@@ -157,6 +159,17 @@ describeEachDialect("who sweeps the database limit store", dialect => {
     );
 
     expect(response.status).toBe(200);
+    expect(await entryRows(site)).toBe(0);
+    expect(sweepTimerStarted()).toBe(false);
+  });
+
+  it('with "jobs", a pass the site runs itself, with runJobsPass, removes them too', async () => {
+    const site = await boot("jobs");
+    await writeExpired(site);
+    expect(await entryRows(site)).toBe(2);
+
+    await runJobsPass(site.adapter, container.get<JobRegistry>("jobRegistry"));
+
     expect(await entryRows(site)).toBe(0);
     expect(sweepTimerStarted()).toBe(false);
   });

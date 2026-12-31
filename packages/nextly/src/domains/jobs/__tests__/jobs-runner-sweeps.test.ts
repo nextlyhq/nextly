@@ -7,8 +7,10 @@
  * nothing to do.
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { container } from "../../../di/container";
+import type { LimitStoreSweep } from "../../limits/limit-store-setting";
 import {
   JobRegistry,
   MAX_JOB_SLUG_LENGTH,
@@ -191,28 +193,62 @@ describe("running a sweep now", () => {
   });
 });
 
-describe("the site's housekeeping on a pass", () => {
-  it("runs the limit store's sweep when the site said a pass does it", async () => {
-    const sweepLimits = vi.fn(async () => undefined);
+describe("the limit store's sweep on a pass", () => {
+  const sweep = vi.fn(async () => 0);
 
-    await runJobsPass(adapterSpy() as never, registryWith(noop), {
+  /** A started site whose `rateLimit.sweep` is `setting`. */
+  function siteSweptBy(setting: LimitStoreSweep | undefined): void {
+    container.registerSingleton("config", () => ({
+      rateLimit: { sweep: setting },
+    }));
+    container.registerSingleton("limitStore", () => ({ sweep }));
+  }
+
+  const pass = () =>
+    runJobsPass(adapterSpy() as never, registryWith(noop), {
       retentionMs: null,
-      sweepLimits,
     });
 
-    expect(sweepLimits).toHaveBeenCalledTimes(1);
+  beforeEach(() => {
+    sweep.mockReset().mockResolvedValue(0);
   });
 
-  it("never fails a pass that ran its jobs, however the sweep fails", async () => {
-    const result = await runJobsPass(
-      adapterSpy() as never,
-      registryWith(noop),
-      {
-        retentionMs: null,
-        sweepLimits: () => Promise.reject(new Error("connection cut")),
-      }
-    );
+  afterEach(() => {
+    container.clear();
+  });
 
-    expect(result).toMatchObject({ failed: 0 });
+  it("sweeps on each pass where the site said the job runner does, whoever calls the pass", async () => {
+    siteSweptBy("jobs");
+
+    await pass();
+    expect(sweep).toHaveBeenCalledTimes(1);
+
+    await pass();
+    expect(sweep).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([undefined, "timer", "app"] as const)(
+    "leaves the store alone where something else sweeps it (%s)",
+    async setting => {
+      siteSweptBy(setting);
+
+      await pass();
+
+      expect(sweep).not.toHaveBeenCalled();
+    }
+  );
+
+  it("never fails a pass that ran its jobs, however the sweep fails", async () => {
+    siteSweptBy("jobs");
+    sweep.mockRejectedValue(new Error("connection cut"));
+
+    await expect(pass()).resolves.toMatchObject({ failed: 0 });
+    expect(sweep).toHaveBeenCalledTimes(1);
+
+    // A store that cannot even be made fails no pass either.
+    container.registerSingleton("limitStore", () => {
+      throw new Error("no store");
+    });
+    await expect(pass()).resolves.toMatchObject({ failed: 0 });
   });
 });
