@@ -36,6 +36,7 @@ The admin's notice on a collection or Single removed from code now gives the rig
 - **Its table was lost outside a migration:** the notice says so and names `nextly migrate:status`, whether or not an unapplied migration drops the table.
 
 In each of these the list and edit screens show the notice in place of a failed read where the main table is gone.
+
 **Fixed on SQLite:** a migration that rebuilds a removed entity's table (copies it, drops the old one and renames the copy) was taken for one that drops the entity. The notice could then name that migration as the one that retires it, or call an entity whose table was lost part-retired. A rebuild is no longer counted as a drop.
 
 `removedFromCodeState`, on the collection and Single listings and schema reads, has three new values for `state`: `attempt-stopped` (with `migration` and `mainTablePresent`), `retirement-unfinished` (with `migration`) and `table-lost`.
