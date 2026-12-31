@@ -25,6 +25,7 @@ vi.mock("../build-output", async importOriginal => ({
 import { clearStart, publishStart } from "../../../init/start-in-flight";
 import type { Nextly } from "../../../init/nextly-instance";
 import IncrementalHandler from "../incremental-cache-handler";
+import { resumeDataTags } from "../resume-data-tags";
 import type { TagExpiryLedger } from "../tag-expiry-ledger";
 import { expireTags, publishTagExpiryLedger } from "../tag-expiry-view";
 
@@ -36,17 +37,18 @@ const SITE_STYLE = "nextly:single:site-style";
  * A route's shell the build filled from another page: its header names the
  * route alone, its postponed reads name the site style.
  */
-function fallbackShell() {
+function fallbackShell(html: string = PAGE.html, life: object = {}) {
   const resumeData = JSON.stringify({
     store: {
       fetch: {},
-      cache: { styles: { entry: { value: "", tags: [SITE_STYLE] } } },
+      cache: { styles: { entry: { value: "", tags: [SITE_STYLE], ...life } } },
       encryptedBoundArgs: {},
     },
   });
   const postponed = '11["slug"]null';
   return {
     ...PAGE,
+    html,
     headers: { "x-next-cache-tags": "_N_T_/[[...slug]]/page" },
     postponed: `${postponed.length}:${postponed}${deflateSync(resumeData).toString("base64")}`,
   };
@@ -135,6 +137,35 @@ describe("a miss in a new process", () => {
 
     await expireTags([SITE_STYLE]);
     expect(await handler.get("/[[...slug]]", { kind: "APP_PAGE" })).toBeNull();
+  });
+
+  it("serves an empty shell without a read whose own time passed since the build", async () => {
+    const life = { timestamp: BUILT_AT, revalidate: 30, expire: 3600 };
+    built.read.mockResolvedValue({
+      lastModified: BUILT_AT,
+      value: fallbackShell("", life),
+    });
+    const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
+
+    const answer = await handler.get("/[[...slug]]", { kind: "APP_PAGE" });
+    expect(answer).not.toBeNull();
+    expect(resumeDataTags(answer?.value)).toEqual([]);
+  });
+
+  it("serves an empty shell without a read a write expired since the build", async () => {
+    built.read.mockResolvedValue({
+      lastModified: BUILT_AT,
+      value: fallbackShell(""),
+    });
+    publishTagExpiryLedger(ledgerSaying({ [SITE_STYLE]: BUILT_AT + 30_000 }));
+    const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
+
+    const answer = await handler.get("/[[...slug]]", { kind: "APP_PAGE" });
+    expect(answer).not.toBeNull();
+    expect(resumeDataTags(answer?.value)).toEqual([]);
+    expect((answer?.value as { postponed: string }).postponed).toMatch(
+      /^14:11\["slug"\]null/
+    );
   });
 
   it("is expired by a write made since the build", async () => {
@@ -233,6 +264,35 @@ describe("a miss while the start has not yet connected", () => {
     built.read.mockResolvedValue({
       lastModified: BUILT_AT,
       value: fallbackShell(),
+    });
+    const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
+
+    expect(await handler.get("/[[...slug]]", { kind: "APP_PAGE" })).toBeNull();
+  });
+
+  it("serves an empty shell without its tagged reads, since Next.js can't draw one", async () => {
+    built.read.mockResolvedValue({
+      lastModified: BUILT_AT,
+      value: fallbackShell(""),
+    });
+    const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
+
+    const answer = await handler.get("/[[...slug]]", { kind: "APP_PAGE" });
+    expect(answer).not.toBeNull();
+    expect(resumeDataTags(answer?.value)).toEqual([]);
+    // The state that resumes the page is all there but for the reads.
+    expect((answer?.value as { postponed: string }).postponed).toMatch(
+      /^14:11\["slug"\]null/
+    );
+  });
+
+  it("is a miss for an empty shell whose own tags name content", async () => {
+    built.read.mockResolvedValue({
+      lastModified: BUILT_AT,
+      value: {
+        ...fallbackShell(""),
+        headers: { "x-next-cache-tags": `_N_T_/layout,${SITE_STYLE}` },
+      },
     });
     const handler = new IncrementalHandler({ fs, serverDistDir: "/app/.next" });
 

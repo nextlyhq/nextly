@@ -40,6 +40,8 @@ interface RouteContributor {
   name: string;
   enabled?: boolean;
   setup?: unknown;
+  /** Its optional parts are merged by now, so this says what the app listed. */
+  capabilities?: { auth?: { aiAppPasses?: boolean } };
   contributes?: { routes?: PluginRoute[] };
 }
 
@@ -137,7 +139,12 @@ export function declaredPluginRoute(
   plugins: readonly RouteContributor[] | undefined,
   request: Pick<BootDecisionRequest, "method" | "path">,
   mount: PluginRouteMount
-): { pluginName: string; route: PluginRoute } | null {
+): {
+  pluginName: string;
+  route: PluginRoute;
+  /** Whether the route may take AI apps' passes on this site. */
+  takesPasses: boolean;
+} | null {
   const all = plugins ?? [];
   if (!mountCouldReach(mount, request.path) || couldTransformRoutes(all)) {
     return null;
@@ -152,6 +159,9 @@ export function declaredPluginRoute(
     : {
         pluginName: selected.candidate.plugin.name,
         route: selected.candidate.route,
+        takesPasses:
+          selected.candidate.route.acceptsPass !== undefined &&
+          selected.candidate.plugin.capabilities?.auth?.aiAppPasses === true,
       };
 }
 
@@ -184,6 +194,11 @@ export function pluginRouteBootDecision(
   // on a booted app, so refusing here would refuse every person on a cold
   // worker and serve them once it was warm.
   if (route.principal !== undefined) return BOOT;
+
+  // A door for AI apps answers a caller carrying nothing with where to sign in,
+  // which its plugin knows once it has started: refused from here, the first
+  // app to ask a cold worker would be told nothing it can use.
+  if (declared.takesPasses) return BOOT;
 
   // A permission resolver names one of the plugin's own collections, so it can
   // only be computed against a booted `ctx.self`. Warm dispatch runs it BEFORE

@@ -136,6 +136,7 @@ interface PluginContext {
     versions: PluginVersionsService;
     singles: PluginSinglesService; // @experimental
     jobs: JobsNamespace; // @experimental
+    runs: PluginRunsService; // @experimental; runs of the plugin's own kinds, see Long-running work
     plugins: Record<string, Record<string, unknown>>; // @experimental
   };
   db: PluginDatabase & { raw: PluginRawDatabase }; // typed, owner-checked; .raw = Drizzle builder + transaction, the live instance only with capabilities.db.rawSql AND db.rawSqlPlugins
@@ -918,7 +919,11 @@ any of lowercase letters, digits, `.`, `_` and `-`; a kind outside that, longer
 than the audit column, or declared twice fails boot. Undeclared kinds and keys
 are dropped rather than stored. The key `values` is reserved for core's own
 before-and-after of a setting: a kind that declares it starts without it, and
-a warning names the plugin and the kind. `targetUserId` must name an existing user; a
+a warning names the plugin and the kind. A plugin's records are read with Read
+settings. Where each record of a kind names one entry, by the keys `collection`
+and `entryId`, declare the kind with `heldToEntry: true`: it is then shown only
+to who may read that entry too. Once the plugin is disabled or removed, every
+record of its kinds that names an entry is shown so. `targetUserId` must name an existing user; a
 row naming one that does not exist is stored without its metadata, and a
 warning is logged. A [person your plugin signs in](/docs/plugins/signed-in-people#record-what-a-person-does)
 goes in `actorPrincipal` or `targetPrincipal`, never in the user ids.

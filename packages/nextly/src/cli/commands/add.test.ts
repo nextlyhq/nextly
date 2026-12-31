@@ -2169,6 +2169,16 @@ export default defineConfig({ plugins });
   });
 
   describe("without the registry", () => {
+    /** Puts `version` of the helper in the project's `node_modules`. */
+    async function helperInstalled(version: string): Promise<void> {
+      const dir = join(project, "node_modules", "@acme", "helper");
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "@acme/helper", version })
+      );
+    }
+
     it("checks an Official plugin against the declaration this release ships, and says so", async () => {
       registry = fixtureRegistry({ unreachable: true });
       const { plan } = await run("seo", { plan: true, json: true });
@@ -2186,5 +2196,164 @@ export default defineConfig({ plugins });
       });
       expect(install.runs).toEqual([]);
     });
+
+    it.each([
+      ["a companion", { companions: { "@acme/helper": "^1.0.0" } }, {}],
+      ["a dependency", {}, { dependencies: { "@acme/helper": "^1.0.0" } }],
+      [
+        "an optional dependency",
+        {},
+        { optionalDependencies: { "@acme/helper": "^1.0.0" } },
+      ],
+      [
+        "a dependency under another name",
+        {},
+        { dependencies: { "@acme/helper": "NPM:@acme/helper@^1.0.0" } },
+      ],
+      [
+        "a peer the project has none of, which the package manager adds,",
+        {},
+        { peerDependencies: { "@acme/helper": "^1.0.0" } },
+      ],
+      [
+        "a peer the project has in a version the plugin does not take",
+        {},
+        { peerDependencies: { "@acme/helper": "^2.0.0" } },
+        "1.0.0",
+      ],
+      [
+        "a peer the project has in a prerelease its range leaves out",
+        {},
+        { peerDependencies: { "@acme/helper": "^1.0.0" } },
+        "1.1.0-beta.1",
+      ],
+      [
+        "an optional dependency its archive does not carry, though it carries the others,",
+        {},
+        {
+          bundleDependencies: true,
+          optionalDependencies: { "@acme/helper": "^1.0.0" },
+        },
+      ],
+    ])(
+      "refuses %s from a registry whose credentials would travel over http, though the plugin's own is https",
+      async (_what, declared, manifest, has = "") => {
+        if (has !== "") await helperInstalled(has);
+        registry = fixtureRegistry({
+          packages: {
+            "@acme/p": {
+              name: "@acme/p",
+              "dist-tags": { latest: "1.0.0" },
+              versions: {
+                "1.0.0": {
+                  ...PLAIN.manifest,
+                  ...manifest,
+                  nextly: {
+                    format: 1,
+                    core: ">=0.0.2-alpha.0",
+                    databases: ["sqlite"],
+                    ...declared,
+                  },
+                },
+              },
+            },
+          },
+          notHttps: "http://npm.acme.example/",
+          notHttpsFor: ["@acme/helper"],
+        });
+        await expect(run("@acme/p")).rejects.toMatchObject({
+          code: "PLUGIN_REGISTRY_NOT_HTTPS",
+          what: expect.stringContaining("@acme/helper") as string,
+          why: expect.stringContaining("http://npm.acme.example/") as string,
+        });
+        expect(install.runs).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+      }
+    );
+
+    it.each([
+      [
+        "comes from elsewhere",
+        {
+          dependencies: {
+            "@acme/helper": "https://files.acme.example/helper-1.0.0.tgz",
+          },
+        },
+      ],
+      [
+        "is in the plugin's own archive",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          bundleDependencies: ["@acme/helper"],
+        },
+      ],
+      [
+        "is in the plugin's own archive with all its dependencies",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          bundleDependencies: true,
+        },
+      ],
+      [
+        "is in the plugin's own archive with all its dependencies, and named as optional too",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          optionalDependencies: { "@acme/helper": "^1.0.0" },
+          bundleDependencies: true,
+        },
+      ],
+      [
+        "is named twice, and comes from elsewhere where it is optional",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          optionalDependencies: {
+            "@acme/helper": "https://files.acme.example/helper-1.0.0.tgz",
+          },
+        },
+      ],
+      [
+        "is a peer it can do without",
+        {
+          peerDependencies: { "@acme/helper": "^1.0.0" },
+          peerDependenciesMeta: { "@acme/helper": { optional: true } },
+        },
+      ],
+      [
+        "is a peer the project has",
+        { peerDependencies: { "@acme/helper": "^1.0.0" } },
+        true,
+      ],
+    ])(
+      "plans a plugin whose package of such a registry's scope %s",
+      async (_how, manifest, has = false) => {
+        registry = fixtureRegistry({
+          packages: {
+            "@acme/p": {
+              name: "@acme/p",
+              "dist-tags": { latest: "1.0.0" },
+              versions: { "1.0.0": { ...PLAIN.manifest, ...manifest } },
+            },
+          },
+          notHttps: "http://npm.acme.example/",
+          notHttpsFor: ["@acme/helper"],
+        });
+        if (has) await helperInstalled("1.0.0");
+        const { plan } = await run("@acme/p", { plan: true, json: true });
+        expect(plan.packages.map(each => each.name)).toEqual(["@acme/p"]);
+      }
+    );
+
+    it.each(["@acme/p", "seo"])(
+      "refuses %s where the registry's credentials would travel over http, naming the registry and installing nothing",
+      async given => {
+        registry = fixtureRegistry({ notHttps: "http://npm.acme.example/" });
+        await expect(run(given)).rejects.toMatchObject({
+          code: "PLUGIN_REGISTRY_NOT_HTTPS",
+          why: expect.stringContaining("http://npm.acme.example/") as string,
+        });
+        expect(install.runs).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+      }
+    );
   });
 });

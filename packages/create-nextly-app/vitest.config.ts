@@ -128,6 +128,8 @@ export default defineConfig({
         "**/index.ts",
       ],
     },
-    testTimeout: 10000,
+    // Many cases make a whole project: some four seconds on a Windows runner, three times that on
+    // a busy one.
+    testTimeout: 30_000,
   },
 });

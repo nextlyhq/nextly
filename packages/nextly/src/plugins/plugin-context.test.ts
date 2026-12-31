@@ -469,6 +469,7 @@ describe("createPluginContext (P1 reshape)", () => {
       "media",
       "ownCollections",
       "plugins",
+      "runs",
       "singles",
       "users",
       "versions",

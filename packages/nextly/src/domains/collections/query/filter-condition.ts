@@ -51,6 +51,7 @@ import {
 } from "../../field-groups/storage/resolve-storage-names";
 import { activeExtensionSchema } from "../../schema/extension/active-schema";
 import { resolveComponentTableName } from "../../schema/utils/resolve-table-name";
+import { hasLifecycle } from "../../versions/recorded-status";
 import {
   collectionTableName,
   isJsonFieldType,
@@ -163,6 +164,7 @@ export async function prepareFilterCondition(
   const { dialect } = sources.adapter;
   // The fields keeping a list of related entries' ids, which a filter matches by membership.
   const referenceLists = referenceListFields(declaredFields(collection));
+  const lifecycle = hasLifecycle(collection);
 
   return {
     componentTables,
@@ -189,7 +191,8 @@ export async function prepareFilterCondition(
           dialect,
           localizedCtx,
           buildLocalizedWhereExists,
-          referenceLists
+          referenceLists,
+          lifecycle
         );
         if (whereCondition) parts.push(whereCondition);
       }

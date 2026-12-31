@@ -89,6 +89,7 @@ describe("keeping an answer for reuse", () => {
             readTarget: vi.fn(),
             neverSend: vi.fn(),
             collectionFacts: vi.fn(),
+            draftSaved: vi.fn(),
           },
         }
       )

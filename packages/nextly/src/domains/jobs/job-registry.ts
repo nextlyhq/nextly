@@ -196,6 +196,13 @@ export interface JobDefinition<TInput extends JobInput = JobInput> {
    * and a handler that nothing enqueues is a handler that never runs.
    */
   sweep: boolean;
+  /**
+   * Set on a job that goes on for as long as its pass lets it and queues the
+   * rest of its work as another: while other jobs are due it is given at most
+   * half the pass, and what is left once they ran. Core's own long runs are
+   * such a job; {@link defineJob} doesn't offer it.
+   */
+  sharesPass?: true;
 }
 
 /**
