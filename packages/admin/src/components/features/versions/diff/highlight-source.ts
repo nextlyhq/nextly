@@ -15,9 +15,9 @@
  * mode a comparison can least afford — confidently wrong colour on text the
  * reader is scanning for a change.
  *
- * Loaded on demand by its caller. The grammars are the heaviest thing the
- * versions view could pull in, and a comparison of a plain text field must not
- * pay for them.
+ * Loaded on demand by its caller, and the one grammar a comparison needs with
+ * it. They are the heaviest things the versions view could pull in, and a
+ * comparison of a plain text field must not pay for them.
  *
  * @module components/features/versions/diff/highlight-source
  */
@@ -98,12 +98,12 @@ function lineSpans(
  * bound — both meaning "render this uncoloured" rather than "there is nothing
  * here", which the caller keeps distinct.
  */
-export function highlightSource(
+export async function highlightSource(
   text: string,
   language: string
-): ConstructSpan[][] | null {
+): Promise<ConstructSpan[][] | null> {
   if (text.length > MAX_PARSED) return null;
-  const support = codeLanguageSupport(language);
+  const support = await codeLanguageSupport(language);
   if (support === null) return null;
 
   // Marked per character, then run-length encoded per line. A construct can

@@ -35,10 +35,12 @@ import {
   hasFieldAccessRule,
 } from "../../../shared/lib/field-level-registry";
 import type { UserContext } from "../../collections/services/collection-types";
+import type { StoredFieldGroupsInLanguages } from "../../field-groups/field-group-write-access";
 import {
   resolveSingleDocumentId,
   singleDocumentEditable,
 } from "../../singles/services/single-document-access";
+import { appLocalization } from "../configured-locales";
 import {
   AUTHORIZATION_CONCURRENCY,
   inBoundedBatches,
@@ -130,6 +132,8 @@ export interface DocumentReadOptions {
    * still runs.
    */
   hooksWaived?: boolean;
+  /** For a Single with no document yet, the one its first save starts from: its defaults. */
+  orItsDefaults?: boolean;
 }
 
 /**
@@ -183,11 +187,17 @@ export async function readDocumentIn(
         );
       }
       // Asked of the stored row first: a Single's read gives it a document.
-      if ((await resolveSingleDocumentId(document.slug)) === null) return null;
+      if (
+        options.orItsDefaults !== true &&
+        (await resolveSingleDocumentId(document.slug)) === null
+      ) {
+        return null;
+      }
       return documentOf(
         await getService("singleEntryService").get(document.slug, {
           ...asked,
           createIfMissing: false,
+          ...(options.orItsDefaults === true ? { whenAbsent: "default" } : {}),
         })
       );
     }
@@ -211,6 +221,23 @@ export async function storedForWriteRules(
     // With its held change in place, as the save it stands for adds to that change or publishes it.
     draft: true,
   });
+}
+
+/**
+ * The live document in each of the site's languages, without a waiting change, as a save reads what
+ * a removal takes from all of them.
+ */
+export function storedInEachLanguage(
+  document: TranslatedDocument
+): StoredFieldGroupsInLanguages {
+  const { locales } = appLocalization() ?? {};
+  return {
+    locales: locales?.map(({ code }) => code) ?? [],
+    read: async locale =>
+      (await readDocumentIn(document, { overrideAccess: true }, locale, {
+        hooksWaived: true,
+      })) ?? {},
+  };
 }
 
 /** The document's id, or null for a Single with none yet. */

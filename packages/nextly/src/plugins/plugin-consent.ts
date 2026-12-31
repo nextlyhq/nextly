@@ -534,6 +534,23 @@ export const NO_PLUGIN_GRANTS: PluginGrants = Object.freeze({
 });
 
 /**
+ * The grants the boot registered, or none when the container holds no boot:
+ * a context built without one is granted nothing.
+ */
+export function readPluginGrants(
+  getService: (name: string) => unknown
+): PluginGrants {
+  try {
+    return (
+      (getService("pluginGrants") as PluginGrants | undefined) ??
+      NO_PLUGIN_GRANTS
+    );
+  } catch {
+    return NO_PLUGIN_GRANTS;
+  }
+}
+
+/**
  * The grants a resolved plugin list holds: every enabled plugin that declares
  * a capability needing consent. Called on a list resolution has already
  * checked (`resolveTransformedPlugins`), where each such plugin is listed by

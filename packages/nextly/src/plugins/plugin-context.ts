@@ -33,6 +33,8 @@ import type { CollectionRegistryService } from "../domains/collections/services/
 import { collectionFields } from "../domains/collections/services/collection-utils";
 import type { StoredReads } from "../domains/collections/services/stored-field-read";
 import type { ContentEventSubject } from "../domains/content-events/record";
+import type { DataRuns } from "../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../domains/data/runs/run-kinds";
 import {
   type ForgetSendsInput,
   forgetPluginSends,
@@ -96,7 +98,6 @@ import type { MediaService } from "../services/media/media-service";
 import type { Logger } from "../services/shared";
 import type { UserService } from "../services/users/user-service";
 import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
-import { runReadsInTransaction } from "../shared/lib/read-transaction-scope";
 import {
   adapterAfterCommit,
   afterCommit as holdUntilCommit,
@@ -158,6 +159,10 @@ import {
   privateHostsFor,
   type PluginGrants,
 } from "./plugin-consent";
+import {
+  keepDatabaseBinder,
+  type DatabaseBinder,
+} from "./plugin-database-binder";
 import { currentDependencies } from "./plugin-dependencies";
 import { createPluginFetchFor } from "./plugin-fetch-provider";
 import { createPluginFiles, declaresFiles } from "./plugin-files";
@@ -172,6 +177,7 @@ import { usersForPlugin } from "./plugin-users";
 import { pluginVersionReads, pluginVersionWrites } from "./plugin-versions";
 import { pluginWorkflowsService } from "./plugin-workflows";
 import { createPluginPrincipals } from "./principals/api";
+import { contextRunsService } from "./runs/plugin-runs";
 import {
   createKeyedDigests,
   type DigestKeyAdapter,
@@ -393,10 +399,7 @@ function buildPluginDatabase(
    * Run `work` with this plugin's surface bound to a transaction core opened,
    * as the in-transaction phase hands it to a handler.
    */
-  bindTo: <T>(
-    tx: TransactionContext,
-    work: (db: PluginTransaction) => Promise<T>
-  ) => Promise<T>;
+  bindTo: DatabaseBinder;
 } {
   const owner: SchemaOwner = plugin
     ? { kind: "plugin", id: bootNameOf(plugin) }
@@ -531,20 +534,7 @@ function buildPluginDatabase(
     withTransactionBounds: (bounds, work) =>
       withTransactionBounds(bounds, work),
     transaction: (fn, options) => {
-      // The core services the work calls read on the transaction too
-      // (`runReadsInTransaction`), as plain reads that take no row lock, as
-      // they take none made outside one. On PostgreSQL and MySQL a read from
-      // the pool runs on another connection: blind to what the transaction
-      // wrote, and on a pool of one connection waiting for the connection
-      // the transaction holds until the pool gives up. A check a write makes
-      // under its row lock reads on its transaction already, with the lock.
-      const run = (tx: AdapterTransactionHandles) => {
-        const context = asTransactionContext(tx);
-        const work = () => fn(handlesOf(tx));
-        return context === undefined
-          ? work()
-          : runReadsInTransaction(context, work, "none");
-      };
+      const run = (tx: AdapterTransactionHandles) => fn(handlesOf(tx));
       const transactions = adapter();
       // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL,
       // named on the call, so it holds whatever level the adapter opens its
@@ -568,15 +558,13 @@ function buildPluginDatabase(
       );
     },
   };
-  const surface = createPluginDatabase(deps);
-
-  return {
-    db: Object.assign(surface, { raw: rawDb }),
-    bindTo: (tx, work) =>
-      bindPluginDatabase(deps, handlesOf(tx), work, {
-        method: "ctx.hooks.onInTransaction",
-      }),
-  };
+  const db = Object.assign(createPluginDatabase(deps), { raw: rawDb });
+  const bindTo: DatabaseBinder = (tx, work) =>
+    bindPluginDatabase(deps, handlesOf(tx), work, {
+      method: "ctx.hooks.onInTransaction",
+    });
+  keepDatabaseBinder(db, bindTo);
+  return { db, bindTo };
 }
 
 /**
@@ -1045,11 +1033,15 @@ export function createPluginContext(
                                   ? JobRegistry
                                   : T extends "jobsDatabase"
                                     ? JobsPassDatabase
-                                    : T extends "webhookFastDrainScheduler"
-                                      ? WebhookFastDrainScheduler | null
-                                      : T extends "metaService"
-                                        ? DigestKeyStore
-                                        : never,
+                                    : T extends "dataRuns"
+                                      ? DataRuns
+                                      : T extends "dataRunKinds"
+                                        ? RunKindRegistry
+                                        : T extends "webhookFastDrainScheduler"
+                                          ? WebhookFastDrainScheduler | null
+                                          : T extends "metaService"
+                                            ? DigestKeyStore
+                                            : never,
   hookRegistry: {
     register: (
       hookType: HookContextPhase,
@@ -1769,18 +1761,11 @@ export function createPluginContext(
       get singles() {
         return wrapSinglesForPlugin(getServiceFn("singleRegistryService"));
       },
-      // Queueing work for later. Lazy like its neighbours above and for the same
-      // reason: this module is exported, so a context built by a caller that
-      // never queues a job must not require the runner to be resolved first.
-      //
-      // Reached through `ctx.services` rather than by re-exporting the Direct
-      // API from the SDK. A plugin that declares a job type with `defineJob`
-      // needs somewhere to ASK for one; without this the only route was
-      // importing the core `nextly` entry directly, crossing the boundary the
-      // SDK exists to draw.
-      //
-      // Built for THIS plugin, so running a sweep now is limited to the sweeps
-      // it contributes; see `plugin-jobs`.
+      // Queueing work, and (below) long runs of the plugin's own kinds: lazy
+      // like their neighbours, so a context that never asks resolves no
+      // runner; reached here rather than through the Direct API, which the
+      // SDK does not offer; and built for THIS plugin, so a sweep run now or
+      // a run steered is its own (`plugin-jobs`, `plugin-runs`).
       get jobs() {
         return pluginJobsNamespace(
           plugin?.name,
@@ -1789,6 +1774,9 @@ export function createPluginContext(
             database: () => getServiceFn("jobsDatabase"),
           })
         );
+      },
+      get runs() {
+        return contextRunsService(plugin, getServiceFn);
       },
       plugins: buildPluginServicesNamespace(),
     },

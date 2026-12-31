@@ -106,6 +106,7 @@ plugin `ctx` (services/db/events/logger/self/…) **plus** per-request fields:
 | `ctx.user` | The authenticated `AuthUser`, or `null` for a `public` route reached without a session. |
 | `ctx.authenticatedScope` | The caller's own grants when they arrived on an API key; `undefined` for a session or a `public` route. |
 | `ctx.principal` | `@experimental` The signed-in person of the kind the route asks for in `principal`, or `null`. See [Signed-in people of your own kind](/docs/plugins/signed-in-people). |
+| `ctx.recordToolCall` | `@experimental` For a route that serves tools to AI agents: records one call in the [Activity log](/docs/audit-log/recorded#agents-tool-calls). Core names who called; the route says which tool, the names of the inputs it declares, the document, how the call ended and the request ID it answered with. It never throws, and answers within two seconds. Absent where the request names nobody. |
 
 ### How a permission is spelled
 

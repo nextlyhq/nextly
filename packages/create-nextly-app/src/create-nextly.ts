@@ -709,7 +709,7 @@ export async function createNextly(
     if (!defaults && options.skills === undefined) {
       const answer = await p.confirm({
         message:
-          "Add Nextly skills for coding agents (Claude Code, Codex, Cursor)?",
+          "Add Nextly skills for coding agents (Claude Code, Codex, Grok Build)?",
         initialValue: true,
       });
       if (p.isCancel(answer)) {

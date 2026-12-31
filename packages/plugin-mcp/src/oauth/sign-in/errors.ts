@@ -22,7 +22,8 @@ export type SignInErrorCode =
   | "MCP_SIGN_IN_DETAILS_CHANGED"
   | "MCP_SIGN_IN_LEVEL_NOT_OFFERED"
   | "MCP_SIGN_IN_CONTENT_NOT_OFFERED"
-  | "MCP_SIGN_IN_CLOSED";
+  | "MCP_SIGN_IN_CLOSED"
+  | "MCP_SIGN_IN_OFF";
 
 /** Each code's status and message. */
 const CODES: Readonly<Record<SignInErrorCode, readonly [number, string]>> = {
@@ -82,6 +83,8 @@ const CODES: Readonly<Record<SignInErrorCode, readonly [number, string]>> = {
   ],
   /** `data.reason` says `off` or `paused`. */
   MCP_SIGN_IN_CLOSED: [403, "AI apps can't connect right now."],
+  /** The site's config doesn't list the plugin, so it serves no sign-in. */
+  MCP_SIGN_IN_OFF: [403, "No AI app can connect to this site yet."],
 };
 
 /** The error for `code`; `reason` is for the log, `data` for the page. */

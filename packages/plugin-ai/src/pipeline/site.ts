@@ -7,6 +7,9 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
+import { madeByWords } from "../suggestions/activity";
+
+import { DRAFT_AUDIT_KINDS } from "./audit";
 import { runHasNoReader } from "./errors";
 import {
   holdsSubmissions,
@@ -14,6 +17,7 @@ import {
   type NeverSendField,
 } from "./never-send";
 import { createNeverSendStore } from "./never-send-store";
+import type { AnsweredBy, PipelineRun } from "./types";
 
 /**
  * What the site's registry says of a collection or Single a run or the
@@ -63,6 +67,8 @@ export interface PipelineSite {
   ): Promise<Record<string, unknown> | null>;
   neverSend(): Promise<readonly NeverSendField[]>;
   collectionFacts(collection: string): Promise<CollectionFacts>;
+  /** Writes the activity line of a run's draft: what made it, the task and the entry, never the text. */
+  draftSaved(run: PipelineRun, answeredBy: AnsweredBy): Promise<void>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -148,6 +154,25 @@ export function siteOf(ctx: PluginContext): PipelineSite {
       return isRecord(entry) ? entry : null;
     },
     neverSend: () => store.read(),
+    draftSaved: async ({ task, request }, { model }) => {
+      const { collection = "", field = "" } = request.target ?? {};
+      await ctx.audit?.write({
+        kind: DRAFT_AUDIT_KINDS.saved,
+        actorUserId: request.personId,
+        metadata: {
+          madeBy: madeByWords({
+            taskName: task.name,
+            model,
+            agentId: request.agent?.id ?? null,
+            agentName: request.agent?.name ?? null,
+          }),
+          task: `${task.owner}/${task.name}`,
+          collection,
+          entryId: request.draft?.entry.id ?? "",
+          field,
+        },
+      });
+    },
     collectionFacts: async slug => {
       // The components the site declares in code, by slug: what a component
       // field's fields are judged by.

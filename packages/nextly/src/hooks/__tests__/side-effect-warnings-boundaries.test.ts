@@ -34,6 +34,26 @@ function failure() {
 }
 
 describe("the bulk envelopes carry post-commit warnings", () => {
+  it("names no field of a collection the hook wrote", async () => {
+    const { result } = await withSideEffectWarnings(async () => {
+      recordSideEffectWarning({
+        ...failure(),
+        error: NextlyError.notMigrated({
+          kind: "collection",
+          slug: "private-audit",
+          reason: "column",
+          field: "private-field",
+        }),
+      });
+      return respondBulk("Deleted.", [{ id: "1" }], []);
+    });
+
+    const body = await result.text();
+    expect(body).toContain("ENTITY_NOT_MIGRATED");
+    expect(body).toContain("has not been migrated");
+    expect(body).not.toContain("private-");
+  });
+
   it("respondBulk includes them when a hook failed", async () => {
     const { result } = await withSideEffectWarnings(async () => {
       recordSideEffectWarning(failure());

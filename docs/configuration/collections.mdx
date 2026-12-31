@@ -307,7 +307,7 @@ Description displayed in the admin UI. Falls back to `admin.description` when re
 | **Type** | `boolean` |
 | **Default** | `true` |
 
-When enabled, the global sanitization hook strips HTML tags from plain-text fields (`text`, `textarea`, `email`) before storage. Set to `false` only if the collection intentionally stores HTML in those fields.
+When enabled, the global sanitization hook strips HTML tags from plain-text fields (`text`, `textarea`, `email`) before storage, trims their ends, and makes spaces and tabs beside each other one space. A `textarea` keeps its line breaks, stored as `\n`; the others are stored as one line. Set to `false` only if the collection intentionally stores HTML in those fields.
 
 ### `search`
 
