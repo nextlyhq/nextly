@@ -26,6 +26,14 @@
  * next tick continues from them. This is the same shape the webhook drain
  * already uses, and the reason it can be triggered the same three ways.
  *
+ * ## A long job leaves room for the others
+ *
+ * A job that goes on for as long as its pass lets it (`sharesPass`) would
+ * otherwise take every pass whole for as long as its work lasts. While another
+ * job is due after it, it is given at most the first half of the pass, and one
+ * whose turn comes later waits until the others ran. What the pass has left
+ * then is theirs: the rows due are read again, the rest of its work among them.
+ *
  * ## The contract is AT-LEAST-ONCE, and saying otherwise would be a lie
  *
  * The lease makes two runners unable to claim one job AT THE SAME INSTANT, and
@@ -267,7 +275,8 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
   // budget when it starts. A per-job budget would be a promise the runner cannot
   // keep: the invocation dies at this instant whatever a later job was told, so
   // a job starting late genuinely has little time, and saying otherwise is how a
-  // handler gets killed mid-write believing it had room.
+  // handler gets killed mid-write believing it had room. A job that shares the
+  // pass is told an earlier one while others are due, never a later.
   const deadline = new Date(startedAt + maxDurationMs);
   const result: RunJobsResult = {
     claimed: 0,
@@ -279,25 +288,66 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
   };
 
   const alerts = deps.failureAlerts ?? jobFailureAlerts(runnerLogger());
+  const sharesPass = (job: JobRow) =>
+    deps.registry.get(job.slug)?.sharesPass === true;
+  // Checked before the claim, not after: claiming a row and then abandoning
+  // it would leave a lease held by a runner that has already returned, and
+  // the row would wait out the lease for no reason.
+  const timeLeft = () => now().getTime() - startedAt < maxDurationMs;
+  const half = new Date(startedAt + maxDurationMs / 2);
 
-  const due = await deps.store.findDue({ now: now(), limit: batchSize });
-
-  for (const candidate of due) {
-    // Checked before the claim, not after: claiming a row and then abandoning
-    // it would leave a lease held by a runner that has already returned, and
-    // the row would wait out the lease for no reason.
-    if (now().getTime() - startedAt >= maxDurationMs) break;
-
-    await runCandidate(
-      deps,
-      candidate,
-      { runnerId, now, deadline, leaseMs },
-      alerts,
-      result
-    );
+  let taken = 0;
+  let again = true;
+  while (again && timeLeft() && taken < batchSize) {
+    again = false;
+    const due = await deps.store.findDue({
+      now: now(),
+      limit: batchSize - taken,
+    });
+    const firstHalf = () => now().getTime() < half.getTime();
+    for (const { job, capped } of inTurn(due, sharesPass, firstHalf)) {
+      if (!timeLeft()) break;
+      taken += 1;
+      again ||= capped;
+      await runCandidate(
+        deps,
+        job,
+        { runnerId, now, deadline: capped ? half : deadline, leaseMs },
+        alerts,
+        result
+      );
+    }
   }
 
   return result;
+}
+
+/**
+ * The due jobs in the order a pass takes them, oldest first, each asked for as
+ * its turn comes. While another job is due after it, one that shares the pass
+ * is `capped` to the pass's first half, and past that half it waits until the
+ * others had their turn.
+ */
+function* inTurn(
+  due: readonly JobRow[],
+  sharesPass: (job: JobRow) => boolean,
+  firstHalf: () => boolean
+): Generator<{ job: JobRow; capped: boolean }> {
+  const waiting: JobRow[] = [];
+  let others = due.filter(job => !sharesPass(job)).length;
+  for (const job of due) {
+    if (!sharesPass(job)) {
+      others -= 1;
+      yield { job, capped: false };
+    } else if (others === 0) {
+      yield { job, capped: false };
+    } else if (firstHalf()) {
+      yield { job, capped: true };
+    } else {
+      waiting.push(job);
+    }
+  }
+  for (const job of waiting) yield { job, capped: false };
 }
 
 /** What one pass hands each candidate it runs. */
@@ -626,7 +676,7 @@ async function runOne(
   job: JobRow,
   runnerId: string,
   now: () => Date,
-  /** The pass's wall-clock deadline, handed to the handler on its context. */
+  /** When this job should stop, handed to the handler: the pass's own deadline at the latest. */
   deadline: Date,
   /** The job's run, which the handler's writes are counted into. */
   run: SystemRun | undefined
