@@ -20,6 +20,7 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { KEEP_MONTHS } from "../ledger/rollup";
 import { usageTable } from "../ledger/tables";
 import { suggestions } from "../schema/tables";
 
@@ -313,6 +314,86 @@ describe.each(getConfiguredTestDialects())(
         expect(anew.status).toBe(201);
         expect(idOf(anew)).not.toBe(id);
         expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+
+    it(
+      "answer a start that looked before they were begun, and was recorded once they were done",
+      async () => {
+        const { runner } = started();
+        const entries = await posts(1);
+        const confirmed = async () => ({
+          ...ask(entries),
+          confirm: (await estimate(runner.as, entries)).body["confirm"],
+        });
+        const [one, other] = [await confirmed(), await confirmed()];
+        const press = (body: unknown) => call("POST", "jobs", runner.as, body);
+        const idOf = ({ body }: { body: Doc }) =>
+          String((body["item"] as Doc)["id"]);
+        let first = "";
+        on.recording = async () => {
+          on.recording = () => Promise.resolve();
+          first = idOf(await press(one));
+          await driveOn(first);
+        };
+        const late = await press(other);
+        expect(await job(first)).toMatchObject({ state: "done" });
+        expect(late.status).toBe(200);
+        expect(idOf(late)).toBe(first);
+        const left = await plugin().services.runs.list({
+          states: ["queued", "running", "paused"],
+        });
+        expect(left).toEqual([]);
+        expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+
+    it(
+      "say what they cost once the ledger's rows of them are rolled up, and don't go on without those",
+      async () => {
+        const { site, runner } = started();
+        await price();
+        const id = await start(runner.as, await posts(1));
+        await driveOn(id);
+        const cost = (await job(id))["costMicroUsd"];
+        expect(cost).toBe(COST);
+        const { db } = plugin();
+        await db.delete(usageTable).where(eq(db.table(usageTable).jobId, id));
+        expect(await job(id)).toMatchObject({ costMicroUsd: cost });
+
+        const [young, old] = [
+          await start(runner.as, await posts(1)),
+          await start(runner.as, await posts(1)),
+        ];
+        const long = new Date();
+        long.setUTCMonth(long.getUTCMonth() - KEEP_MONTHS - 1);
+        for (const [each, startedAt] of [
+          [young, new Date()],
+          [old, long],
+        ] as const) {
+          const run = await plugin().services.runs.get(each);
+          const position = {
+            ...(run?.position as object),
+            startedAt: startedAt.toISOString(),
+          };
+          await site.adapter.update(
+            "nextly_data_runs",
+            {
+              state: "paused",
+              stage: "budget: Used up.",
+              position: JSON.stringify(position),
+            },
+            { and: [{ column: "id", op: "=", value: each }] }
+          );
+        }
+        const refused = await steer(old, "resume", runner.as);
+        expect(refused.status).toBe(409);
+        expect(JSON.stringify(refused.body)).toContain("13 months ago");
+        expect(await job(old)).toMatchObject({ state: "paused" });
+        // The control: a young one goes on.
+        expect((await steer(young, "resume", runner.as)).status).toBe(200);
       },
       SLOW
     );

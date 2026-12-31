@@ -14,6 +14,8 @@ import { z } from "zod";
 
 import { TASK_NAMED } from "../budgets/rules";
 import { jsonBody } from "../keys/routes";
+import { monthOf } from "../ledger/month";
+import { KEEP_MONTHS, oldestKeptMonth } from "../ledger/rollup";
 import type { AIRuntime } from "../runtime";
 
 import {
@@ -171,16 +173,19 @@ const secondOf = (at: Date): number => Math.floor(at.getTime() / 1_000);
  * resume goes on with. That estimate was of this very job, and its confirm may
  * have been answered with it before. An estimate made once the job had ended is
  * another matter, and starts a job; one of the same second can't be told from
- * one before, and is taken for it, since the other mistake pays twice.
+ * one before, and is taken for it, since the other mistake pays twice. Never
+ * the one just `started`.
  */
 async function endedSince(
   ctx: PluginRouteContext,
   person: string | null,
   asked: JobInput,
-  since: Date
+  since: Date,
+  started?: string
 ): Promise<RunView | undefined> {
   for await (const run of endedRuns(ctx, ["done", "failed"])) {
     if (
+      run.id !== started &&
       run.endedAt !== null &&
       secondOf(run.endedAt) >= secondOf(since) &&
       isSameJob(run, person, asked)
@@ -196,20 +201,25 @@ async function endedSince(
  * Two estimates of one job can be confirmed at the same instant, as from two
  * windows, and neither start then finds the other's. Each looks again once its
  * own is recorded, so the later look finds both, and cancels every one but the
- * first.
+ * first. The other may be over by then, begun and done between the two looks:
+ * the one just started would do its work again, and is cancelled.
  */
 async function onlyOne(
   ctx: PluginRouteContext,
   started: RunView,
-  asked: JobInput
+  asked: JobInput,
+  since: Date
 ): Promise<RunView> {
-  const [first, ...others] = await sameJobs(ctx, started.startedBy, asked);
-  if (first === undefined) return started;
-  for (const { id } of others) {
+  const person = started.startedBy;
+  // Those that go on first: one that ends after that look is found by the next.
+  const [first, ...others] = await sameJobs(ctx, person, asked);
+  const over = await endedSince(ctx, person, asked, since, started.id);
+  const extra = over === undefined ? others.map(({ id }) => id) : [started.id];
+  for (const id of extra) {
     // One that ended meanwhile, or that the other start cancelled, is over.
     await ctx.services.runs.cancel(id).catch(() => undefined);
   }
-  return first;
+  return over ?? first ?? started;
 }
 
 /**
@@ -254,9 +264,10 @@ async function startJob(
     startedOn: ctx.caller?.apiKeyId ?? null,
     entryCost: costKept(plan.entryCost),
   };
+  const since = estimatedAt(confirm);
   const same =
     (await sameJobs(ctx, caller.user.id, input))[0] ??
-    (await endedSince(ctx, caller.user.id, input, estimatedAt(confirm)));
+    (await endedSince(ctx, caller.user.id, input, since));
   if (same !== undefined) {
     return { detail: await detailOf(ctx, same), started: false };
   }
@@ -272,8 +283,24 @@ async function startJob(
   if (jobInputOf(run.input)?.startId !== input.startId) {
     return { detail: await detailOf(ctx, run), started: false };
   }
-  const first = await onlyOne(ctx, run, input);
+  const first = await onlyOne(ctx, run, input, since);
   return { detail: await detailOf(ctx, first), started: first.id === run.id };
+}
+
+/**
+ * Refuses to go on with a job so old that the ledger's rows of its first
+ * entries may be rolled up into the monthly totals, which name no job: what it
+ * spent couldn't be told any more.
+ */
+function assertCounted({ run, position }: Job): void {
+  if (monthOf(new Date(position.startedAt)) >= oldestKeptMonth(new Date())) {
+    return;
+  }
+  throw NextlyError.conflict({
+    reason: "state",
+    message: `This job was started more than ${KEEP_MONTHS} months ago, and what it spent is no longer kept by job, so it can't go on. Cancel it, then start a new one with the entries that are left.`,
+    logContext: { reason: "ai-bulk-too-old", runId: run.id },
+  });
 }
 
 /** A resume's body: nothing, or the new price it agrees to. */
@@ -315,6 +342,7 @@ async function resumeJob(
     });
   }
   bulkTask(input.task);
+  assertCounted(job);
   await assertRoom(ctx.db, runtime, input.task, run.startedBy);
   // The job as it was judged above: one that paused anew since asks again.
   const { step } = run;
