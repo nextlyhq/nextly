@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
-import { CONSENT_PAGE } from "../admin/contract";
+import { AI_APPS_PAGE, CONSENT_PAGE } from "../admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "../blocks/routes";
 import { CALL_LIMIT_RULES } from "../limits/call-limits";
 import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
@@ -151,15 +151,17 @@ describe("the plugin is published and inert", () => {
     expect(unlisted.capabilities).toBeUndefined();
     expect(unlisted.schemaVersion).toBeUndefined();
     expect(unlisted.init).toBeUndefined();
-    // The endpoint's own three, and the one the consent page asks first.
+    // The endpoint's own three, and the one each page of the admin asks first.
     expect(unlisted.contributes?.routes?.map(route => route.path)).toEqual([
       "/mcp",
       "/mcp",
       "/mcp",
       "/mcp/oauth/request",
+      "/ai-apps-page",
     ]);
     // The admin is the same either way, so its pages are built once: the page
-    // a person allows an app on, which only an app's request opens.
+    // a person allows an app on, which only an app's request opens, and the
+    // page in Settings, which every reader is offered.
     expect(Object.keys(unlisted.contributes ?? {})).toEqual([
       "routes",
       "limits",
@@ -168,6 +170,8 @@ describe("the plugin is published and inert", () => {
     // What the endpoint counts its callers by, and none of sign-in's.
     expect(unlisted.contributes?.limits).toEqual(CALL_LIMIT_RULES);
     expect(unlisted.contributes?.admin).toEqual({
+      settingsGroups: [{ id: "ai", label: "AI", after: "people" }],
+      settingsPages: [{ ...AI_APPS_PAGE, group: "ai" }],
       pages: [
         {
           ...CONSENT_PAGE,
@@ -386,5 +390,13 @@ describe("the plugin's face in the admin", () => {
     // agent.
     expect(mcpPlugin().admin?.appearance?.icon).toBe("Bot");
     expect(iconsTheAdminCannotDraw(mcpPlugin())).toEqual([]);
+  });
+
+  it("gives its page in Settings an icon the admin can draw", () => {
+    const plugin = buildMcpPlugin({ enabled: true }, EVERY_PART);
+    expect(plugin.contributes?.admin?.settingsPages?.[0]?.icon).toBe(
+      "LayoutGrid"
+    );
+    expect(iconsTheAdminCannotDraw(plugin)).toEqual([]);
   });
 });

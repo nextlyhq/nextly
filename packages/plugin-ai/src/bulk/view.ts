@@ -171,7 +171,10 @@ export type JobDetail = JobView & {
   waitingForReview: number;
   /** Whether a model answered at a cost nobody knows, having no price. */
   unpriced: boolean;
-  /** What the caller may do about it: cancel and resume it, and change budgets, keys and models. */
+  /**
+   * What the caller may do about it: cancel it and, signed in, resume it; and
+   * change budgets, keys and models.
+   */
   maySteer: boolean;
   managesSettings: boolean;
   /** Whether the caller started it, so that its results are theirs to review. */

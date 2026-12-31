@@ -106,6 +106,20 @@ export async function bulkCaller(
   return identity;
 }
 
+/**
+ * Refuses a resume to whoever isn't signed in themselves: an API key resumes no
+ * job, its own included, as `nextly jobs resume` is refused to every key. A
+ * resume spends again after a pause, so a person decides it; a key may still
+ * cancel the jobs it may steer.
+ */
+export function onlyPersonResumes(ctx: PluginRouteContext): void {
+  if (callerOf(ctx).authMethod === "session") return;
+  throw NextlyError.personOnly({
+    doing: "resume an AI job",
+    logContext: { reason: "ai-bulk-resume-not-a-person" },
+  });
+}
+
 /** The job the path names, where `reader` is shown it; any other isn't there. */
 export async function shownJob(
   ctx: PluginRouteContext,

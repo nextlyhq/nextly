@@ -1,6 +1,8 @@
 // The setup token against a real database: two instances starting at once
-// against one empty install print one token between them, and setups racing
-// with that token leave exactly one administrator.
+// against one empty install each say setup is waiting and how to get a token,
+// neither says a token, and none is stored; the command's token is then the
+// one setup accepts. Setups racing with that token leave exactly one
+// administrator.
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -14,9 +16,12 @@ import {
 } from "../../../plugins/test-nextly";
 import { buildAuthRouterDeps } from "../../handlers/deps-bridge";
 import { handleSetup } from "../../handlers/setup";
+import { issueSetupTokenAtBoot } from "../setup-gate";
 import {
-  ensureSetupTokenAtBoot,
+  SETUP_TOKEN_LOG_PREFIX,
+  SETUP_TOKEN_META_KEY,
   readSetupTokenRecord,
+  replaceSetupToken,
   verifySetupToken,
   type SetupTokenMeta,
 } from "../setup-token";
@@ -60,27 +65,43 @@ function setupRequest(email: string, setupToken: string): Request {
 describe.each(getConfiguredTestDialects())(
   "the setup token (%s)",
   (dialect: TestDialect) => {
-    it("is printed once between two instances starting at once against one empty install", async () => {
+    it("is neither printed nor stored by two instances starting at once against one empty install", async () => {
       const t = await boot(dialect);
       const meta = t.getService("metaService") as unknown as SetupTokenMeta;
       const deps = buildAuthRouterDeps(
         t.getService as unknown as (name: string) => unknown
       );
-      const starts = await Promise.all(
-        [1, 2].map(() =>
-          ensureSetupTokenAtBoot({
+      const outputs: string[][] = [[], []];
+      // The boot's own step, once per instance, each with its own output.
+      await Promise.all(
+        outputs.map(output =>
+          issueSetupTokenAtBoot({
             meta,
             hasAdministrator: deps.hasAdministrator,
+            logger: {
+              warn: line => output.push(line),
+              info: line => output.push(line),
+            },
             env: {},
           })
         )
       );
-      const printed = starts.filter(s => s.kind === "printed");
-      expect(printed).toHaveLength(1);
-      expect(starts.filter(s => s.kind === "already-issued")).toHaveLength(1);
-      const token = /TOKEN (\S+) /.exec(
-        printed[0].kind === "printed" ? printed[0].line : ""
-      )?.[1];
+      for (const output of outputs) {
+        expect(output).toHaveLength(1);
+        expect(output[0].startsWith(SETUP_TOKEN_LOG_PREFIX)).toBe(true);
+        expect(output[0]).toContain("`nextly setup token --reveal`");
+        // No 43-character base64url run: a generated token's shape.
+        expect(output[0]).not.toMatch(/[A-Za-z0-9_-]{43}/);
+      }
+      expect(await meta.getEntry(SETUP_TOKEN_META_KEY)).toEqual({
+        present: false,
+      });
+
+      // The control that the row is read at all: the command's token is stored
+      // where a start would have stored one, and setup accepts it.
+      const made = await replaceSetupToken({ meta, env: {} });
+      const token = made.kind === "printed" ? made.token : "";
+      expect((await meta.getEntry(SETUP_TOKEN_META_KEY)).present).toBe(true);
       expect(
         await verifySetupToken({
           presented: token,
@@ -101,14 +122,9 @@ describe.each(getConfiguredTestDialects())(
         ...bridged,
         setupToken: { ...bridged.setupToken, required: true },
       };
-      const start = await ensureSetupTokenAtBoot({
-        meta,
-        hasAdministrator: deps.hasAdministrator,
-        env: {},
-      });
-      const token =
-        /TOKEN (\S+) /.exec(start.kind === "printed" ? start.line : "")?.[1] ??
-        "";
+      // The token `nextly setup token` makes: a start makes none.
+      const made = await replaceSetupToken({ meta, env: {} });
+      const token = made.kind === "printed" ? made.token : "";
 
       const responses = await Promise.all(
         ["one@example.com", "two@example.com", "three@example.com"].map(email =>

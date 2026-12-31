@@ -159,7 +159,9 @@ export function WhoAsks({
       <Heading>{heading}</Heading>
       <PublishedBy app={app} />
       <ul className="m-0 grid list-none gap-2 p-0 text-[13px] leading-[19px]">
-        <Fact icon="info">{words.NOT_VERIFIED}</Fact>
+        <Fact icon="info">
+          {app.kind === "by-hand" ? words.NAMED_HERE : words.NOT_VERIFIED}
+        </Fact>
         {returnsToThisComputer && publishedBy !== null ? (
           <Fact icon="info">
             {words.PUBLISHED_BY} <Host place={publishedBy} />
