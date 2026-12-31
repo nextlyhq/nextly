@@ -93,7 +93,7 @@ Each limit decides what "unavailable" means for its own request (core's own: [ab
 A host that freezes an instance between requests, such as a serverless function, never fires the 5-minute timer, so expired entries stay until something removes them. `rateLimit.sweep` says who does:
 
 - `"timer"` (the default): each instance's own timer, as above.
-- `"jobs"`: each pass of the [job runner](/docs/jobs), for a site that runs one. The store runs no timer.
+- `"jobs"`: each pass of the [job runner](/docs/jobs), for a site that runs one, whether your scheduler calls `/api/jobs/run` or your code calls `runJobsPass`. The store runs no timer. The cleanup comes after the jobs and is not part of the time you give the pass, so allow for up to `storeTimeoutMs` more, 5 seconds unless you set it, before the pass answers. A cleanup that fails never fails the pass.
 - `"app"`: your app, which calls `nextly.rateLimit.sweep()` from a scheduled task or a request's after-response work. The store runs no timer.
 
 ```typescript title="nextly.config.ts"

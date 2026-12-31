@@ -11,11 +11,15 @@
  */
 
 import { runDetachedFromRequest } from "../../auth/caller-scope";
+import type { NextlyServiceConfig } from "../../di/boot/service-config";
+import { container } from "../../di/container";
 import { nextly } from "../../direct-api/nextly";
 import { NextlyError } from "../../errors";
 import type { RunAsDeps } from "../../shared/lib/resolve-run-as";
 import { systemRunTargetFor } from "../audit/system-run";
 import { recordJobsPassStarted } from "../health/scheduled-work-times";
+import type { LimitStore } from "../limits/limit-store";
+import { sweepAndReport } from "../limits/limit-sweep-report";
 
 import type { JobRegistry } from "./job-registry";
 import { DEFAULT_RETENTION_MS, resolveRetentionMs } from "./job-retention";
@@ -59,12 +63,6 @@ export interface RunJobsPassOptions {
   retentionMs?: number | null;
   /** Rows one pass may remove. */
   pruneLimit?: number;
-  /**
-   * Housekeeping the site runs from each pass rather than on a timer: the
-   * limit store's sweep, where `rateLimit.sweep` is `"jobs"`. Run after the
-   * drain and the prune, and never in a way that fails the pass.
-   */
-  sweepLimits?: () => Promise<void>;
   /** Told when a sweep could not be queued; the pass proceeds regardless. */
   onSweepError?: (error: unknown, slug: string) => void;
 }
@@ -330,11 +328,29 @@ async function passAsNobody(
     )
     .catch(() => 0);
 
-  // The site's own housekeeping, where it said a pass does it: last, and
-  // never able to fail a pass that ran its jobs.
-  await options?.sweepLimits?.().catch(() => undefined);
+  // Last, and never able to fail a pass that ran its jobs.
+  await sweepLimitStore().catch(() => undefined);
 
   return result;
+}
+
+/**
+ * The limit store's sweep, where the site said the job runner does it
+ * (`rateLimit.sweep: "jobs"`), since the store then runs no timer of its own.
+ *
+ * Read here rather than handed in by the trigger, so a site that runs its own
+ * pass with `runJobsPass` is swept as one that calls the route is. It runs
+ * past the pass's own time, for as long as a store call may take. A failure
+ * is reported, a store that could not be made included, and the next pass
+ * sweeps again.
+ */
+async function sweepLimitStore(): Promise<void> {
+  if (!container.has("config")) return;
+  const { rateLimit } = container.get<NextlyServiceConfig>("config");
+  if (rateLimit?.sweep !== "jobs") return;
+  await sweepAndReport({
+    sweep: async () => container.get<LimitStore>("limitStore").sweep(),
+  });
 }
 
 /**
