@@ -12,7 +12,17 @@ import { versionOrigins } from "../schema/tables";
 import { TASK_NAME } from "../task-name";
 
 /** What made a stored result, as an archive holds it, read as any outside input. */
-export const ARCHIVED_ATTRIBUTION = {
+export const ARCHIVED_ATTRIBUTION: {
+  taskOwner: z.ZodType<string>;
+  taskName: z.ZodType<string>;
+  taskVersion: z.ZodType<number | null>;
+  provider: z.ZodType<string | null>;
+  model: z.ZodType<string | null>;
+  personId: z.ZodType<string | null>;
+  agentId: z.ZodType<string | null>;
+  agentName: z.ZodType<string | null>;
+  runId: z.ZodType<string | null>;
+} = {
   taskOwner: z.string().min(1).max(214),
   taskName: TASK_NAME,
   taskVersion: z.number().int().nullable(),

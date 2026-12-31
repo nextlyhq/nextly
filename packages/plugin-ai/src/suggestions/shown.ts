@@ -35,16 +35,22 @@ export interface AISuggestionView {
 export const proposedOf = (row: SuggestionRow): unknown =>
   (row.proposedValue as { value?: unknown } | null)?.value ?? null;
 
+/** One field a suggestion was made from, as it is kept. */
+interface ReadField {
+  field: string;
+  mark: string;
+}
+
 /** The fields a suggestion was made from, as they are kept. */
-export const READS = z.array(z.object({ field: z.string(), mark: z.string() }));
+export const READS: z.ZodType<ReadField[]> = z.array(
+  z.object({ field: z.string(), mark: z.string() })
+);
 
 /**
  * The fields a suggestion was made from, as it was kept. A row that doesn't
  * say answers undefined, and is shown to nobody.
  */
-export function readFieldsOf(
-  row: SuggestionRow
-): z.infer<typeof READS> | undefined {
+export function readFieldsOf(row: SuggestionRow): ReadField[] | undefined {
   return READS.safeParse(row.readFields).data;
 }
 
