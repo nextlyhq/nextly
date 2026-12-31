@@ -69,13 +69,30 @@ export const COST: z.ZodType<Cost> = z.object({
   costMicroUsd: MICRO_USD,
 });
 
+/** The longest title a line gives whole. */
+const TITLE_MOST = 100;
+
 /** A task as a line names it: its title where it has one, and both of its names. */
 export function titleOf({ owner, name, title }: AITaskOfPlugin): string {
   const oneLine = (text: unknown): string =>
     typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
-  const shown = oneLine(title);
+  const shown = [...oneLine(title)].slice(0, TITLE_MOST).join("").trim();
   const both = oneLine(`${owner}/${String(name)}`);
   return shown === "" ? both : `"${shown}" (${both})`;
+}
+
+/**
+ * `value` as lines of JSON a person reads in a terminal. What a model answered
+ * may hold anything, so a character that steers a terminal or turns the reading
+ * order around is written by its code, as JSON writes the ones below a space.
+ */
+export function jsonLines(value: unknown): string[] {
+  return JSON.stringify(value ?? null, null, 2)
+    .replace(
+      /[\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
+      each => `\\u${each.charCodeAt(0).toString(16).padStart(4, "0")}`
+    )
+    .split("\n");
 }
 
 /** What a task says it does, as its operation's description takes it. */

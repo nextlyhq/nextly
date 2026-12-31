@@ -13,13 +13,13 @@ Each AI task your plugins declare is also an operation: a script or a coding age
 
 A task is named by the plugin that declares it and by its own name, so two plugins may each have an `alt-text`. For the task `summary` of `@acme/summaries`:
 
-| Operation                        | What it does                                                                                                   | Needs                          |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `ai.tasks.acme-summaries.summary` | Runs the task once.                                                                                            | "Use AI"                       |
-| `ai.jobs.acme-summaries.summary`  | Runs it over up to 1,000 entries [in a background job](/docs/ai/jobs), for a task that may run in one.         | "Use AI", "Run bulk AI jobs"   |
-| `ai.suggestions.list`             | Lists the [suggestions](/docs/ai/suggestions) that wait beside one entry, as you are shown them.               | "Use AI"                       |
-| `ai.suggestions.accept`           | Accepts one. [A person alone](#only-a-person-accepts) may.                                                    | "Use AI", your own sign-in     |
-| `ai.suggestions.dismiss`          | Dismisses one. An agent or an API key dismisses only those made for its own person.                            | "Use AI"                       |
+| Operation                         | What it does                                                                                           | Needs                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `ai.tasks.acme-summaries.summary` | Runs the task once.                                                                                    | "Use AI"                     |
+| `ai.jobs.acme-summaries.summary`  | Runs it over up to 1,000 entries [in a background job](/docs/ai/jobs), for a task that may run in one. | "Use AI", "Run bulk AI jobs" |
+| `ai.suggestions.list`             | Lists the [suggestions](/docs/ai/suggestions) that wait beside one entry, as you are shown them.       | "Use AI"                     |
+| `ai.suggestions.accept`           | Accepts one. [A person alone](#only-a-person-accepts) may.                                             | "Use AI", your own sign-in   |
+| `ai.suggestions.dismiss`          | Dismisses one. An agent or an API key dismisses only those made for its own person.                    | "Use AI"                     |
 
 A task whose name isn't lower-case words joined by hyphens keeps as much of it as fits, with a short code that tells it apart. `nextly commands` shows the exact ID.
 
@@ -46,12 +46,22 @@ A dry run says which model would be asked, and what that is estimated to cost. I
   "result": { "summary": "…" },
   "suggestion": { "id": "…" },
   "draft": null,
-  "estimate": { "provider": "openai", "model": "…", "costMicroUsd": 1200, "saved": false },
-  "cost": { "model": "…", "tokensIn": 812, "tokensOut": 40, "costMicroUsd": 900 }
+  "estimate": {
+    "provider": "openai",
+    "model": "…",
+    "costMicroUsd": 1200,
+    "saved": false
+  },
+  "cost": {
+    "model": "…",
+    "tokensIn": 812,
+    "tokensOut": 40,
+    "costMicroUsd": 900
+  }
 }
 ```
 
-`costMicroUsd` is `null` where the model has no price. `saved` says that a [saved answer](/docs/ai/cache) was used, which costs nothing.
+`costMicroUsd` is `null` where the model has no price. `saved` says that a [saved answer](/docs/ai/cache) was used, which costs nothing. The same run sent twice runs twice, and is paid for twice where no answer is saved, so look at what waits beside the entry before you send one again.
 
 A run that a monthly budget has no room for is refused before anything is sent, with [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up) and the day the budget starts again. So is one a budget applies to whose model has no price, with [`AI_MODEL_NOT_PRICED`](/docs/cli/errors/ai-model-not-priced). On the command line each ends with exit code 2, where any other failed run ends with 1.
 
@@ -66,6 +76,8 @@ The answer holds the job's ID. `jobs.get` says how far it is, and what it cost s
 - An agent works as the person whose [pass](/docs/cli/login) or key it uses: their permissions, and their share of every budget. The usage ledger names the agent beside them.
 - The site's AI access has to be at Drafts or above. At Read only an agent runs no AI task, since each spends money, and at Off none reaches the site.
 - An agent needs its person to hold "Run bulk AI jobs" to start a job, and starts one only by giving back the estimate it was shown. The ledger records the job's runs under the job; the activity log names the agent that started it.
+- A job that paused is [resumed by a person](/docs/ai/jobs#who-may-and-as-whom), signed in themselves. No operation here resumes one, and `jobs.resume` is refused to every agent and API key.
+- On a live site one agent [changes at most 100 items in 10 minutes](/docs/cli/errors/agent-change-limit-reached). A run of a task counts as one, and so does a dismissal. The start of a job takes all 100, so an agent starts one job in 10 minutes. A dry run counts as nothing, nor does a job that is refused because nobody agreed to its estimate.
 - [AI apps](/docs/plugins/mcp) such as Claude and ChatGPT aren't offered these operations at all: they look and read alone. Nor are they tools of [`nextly mcp`](/docs/cli/mcp).
 
 ## Only a person accepts

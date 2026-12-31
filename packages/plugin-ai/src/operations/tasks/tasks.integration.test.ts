@@ -197,7 +197,7 @@ describe.each(getConfiguredTestDialects())(
         throw new Error(JSON.stringify(parsed.issues));
       }
       if (op.plan === undefined) throw new Error("it has no plan");
-      return op.plan(context, parsed.value);
+      return op.plan({ ...context, dryRun: true }, parsed.value);
     };
     /** A run of `id`: planned, then run, as the run path does it. */
     const run = async (id: string, input: Doc, context: Context) => {

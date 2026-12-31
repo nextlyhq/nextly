@@ -68,6 +68,14 @@ const EFFECTS = {
   spendsAi: false,
 } as const;
 
+/** What a decision's plan counts: the one suggestion it is about. */
+const summaryOf = (action: string, { field }: { readonly field: string }) => ({
+  action,
+  count: 1,
+  unit: { one: "AI suggestion", other: "AI suggestions" },
+  detail: field,
+});
+
 /** Each asks for "Use AI"; what a person may see and change is asked of the entry, as the routes ask it. */
 const USE = { kind: "permission", name: USE_PERMISSION } as const;
 
@@ -149,7 +157,7 @@ export function suggestionOperations(
     aliases: [],
     summary: "Accept an AI suggestion, as a person",
     description:
-      "Puts an AI suggestion's value in its field, as the person's own draft. Kept for a person: refused to every agent and API key. Never publishes a draft; an entry that keeps no drafts takes it live at once, which the accept has to say it knows.",
+      "Puts an AI suggestion's value in its field, as the person's own draft. Kept for a person: refused to every agent and API key. Never publishes a draft. An entry that keeps no drafts takes it live at once, which the accept has to say it knows (goesLive), and which a site that isn't on this machine refuses here, as it needs a safety copy first.",
     input: z.strictObject({ id: SUGGESTION_ID, ...SEEN }),
     output: z.object({
       id: z.string(),
@@ -192,6 +200,7 @@ export function suggestionOperations(
         // A draft's earlier value stays in the entry's history; a live one of
         // an entry that keeps none is gone.
         removesForGood: found.goesLive,
+        summary: summaryOf("Accept", row),
       };
     },
     run: async (context, { id, ...seen }) => {
@@ -239,6 +248,7 @@ export function suggestionOperations(
         target: { id: row.id },
         // A proposal nobody took up: running its task again makes another.
         removesForGood: false,
+        summary: summaryOf("Dismiss", row),
       };
     },
     run: async (context, { id }) =>

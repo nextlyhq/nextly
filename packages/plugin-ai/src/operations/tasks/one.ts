@@ -26,6 +26,7 @@ import {
   ENTRY_ID,
   ESTIMATE,
   FIELD,
+  jsonLines,
   published,
   titleOf,
   type Cost,
@@ -174,7 +175,7 @@ export function taskText({
               ? []
               : [`Left as it was: ${draft.keptBack.join(", ")}.`]),
           ]
-        : JSON.stringify(result ?? null, null, 2).split("\n");
+        : jsonLines(result);
   const usd = (micro: number | null): string =>
     micro === null
       ? "unknown (the model has no price)"
@@ -267,6 +268,13 @@ export function runTaskOperation(
         triggers: [],
         target: { task: { ...name, version: task.version }, estimate: before },
         removesForGood: false,
+        // One result, which is what an agent's limit on a live site counts.
+        summary: {
+          action: "Run",
+          count: 1,
+          unit: { one: "AI task", other: "AI tasks" },
+          detail: titleOf(task),
+        },
       };
     },
     run: async (context, input) => {

@@ -23,6 +23,7 @@ import { costKept } from "../../bulk/price";
 import { planConfirmed, startConfirmed } from "../../bulk/start";
 import { bulkSiteOf } from "../../bulk/started";
 import { jobOf, jobView } from "../../bulk/view";
+import { BUDGET_WORDS } from "../../pipeline/errors";
 import type { AIRuntime } from "../../runtime";
 import { aiCallerOf } from "../caller";
 
@@ -74,10 +75,14 @@ const PLANNED = z.object({
 });
 type Planned = z.infer<typeof PLANNED>;
 
+const NO_PRICE = "at a cost nobody can estimate, since the model has no price";
 const money = (micro: number | null): string =>
+  micro === null ? NO_PRICE : `estimated at $${microToUsd(micro)}`;
+/** What a job may cost, each of its entries sent. */
+const mostMoney = (micro: number | null): string =>
   micro === null
-    ? "at a cost nobody can estimate, since the model has no price"
-    : `estimated at $${microToUsd(micro)}`;
+    ? NO_PRICE
+    : `estimated at $${microToUsd(micro)} at the most, of the site's AI budget`;
 
 const entriesOf = (count: number): string =>
   count === 1 ? "1 entry" : `${count.toLocaleString("en-US")} entries`;
@@ -112,14 +117,14 @@ async function estimated(
   ] as const;
   return {
     steps: [
-      `Send ${entriesOf(toSend)} of ${told.entries} to ${told.provider} · ${told.model}, one at a time in the background, ${money(costMicroUsd)} of the site's AI budget`,
+      `Send ${entriesOf(toSend)} of ${told.entries} to ${told.provider} · ${told.model}, one at a time in the background, ${mostMoney(costMicroUsd)}`,
       ...counts
         .filter(([count]) => count > 0)
         .map(([count, what]) => `Of the rest, ${entriesOf(count)} ${what}`),
       ...(told.overBudget === null
         ? []
         : [
-            `This is more than a monthly budget has left (${told.overBudget}): the job pauses there, and keeps what is done`,
+            `This is more than ${BUDGET_WORDS[told.overBudget]} has left: the job pauses there, and keeps what is done`,
           ]),
       "Keep each result as a suggestion, for a person to accept or dismiss",
       `To start it, run this again with --confirm ${confirm}`,
@@ -147,7 +152,7 @@ async function agreed(
   const costMicroUsd = entry === null ? null : entry * count;
   return {
     steps: [
-      `Start the job that was estimated, over ${entriesOf(count)} on ${plan.role.provider} · ${plan.role.model}: at the most, ${money(costMicroUsd)} of the site's AI budget`,
+      `Start the job that was estimated, over ${entriesOf(count)} on ${plan.role.provider} · ${plan.role.model}, ${mostMoney(costMicroUsd)}`,
       "Keep each result as a suggestion, for a person to accept or dismiss",
     ],
     planned: { costMicroUsd, toSend: count, confirm },
@@ -216,11 +221,18 @@ export function runJobOperation(
         input.confirm === undefined
           ? await estimated(runtime, caller, asked)
           : await agreed(runtime, caller, asked, input.confirm);
+      // Before the run is let go ahead and counted, not as it starts: an agent
+      // told to agree first can then start the job it agrees to.
+      if (input.confirm === undefined && context.dryRun !== true) {
+        throw notAgreed(planned);
+      }
       return {
         steps,
         triggers: [],
-        // No count of items: a job changes no entry, so it is no bulk change
-        // that a copy of the site has to come before.
+        // No count of items. A job changes no entry, so it is no bulk change
+        // that a copy of the site has to come before; and an agent's start of
+        // one on a live site takes all it may change in 10 minutes, as a plan
+        // of a plugin's that names no count does.
         target: { task: name, planned },
       };
     },
@@ -256,7 +268,7 @@ export function runJobOperation(
     },
     text: ({ job, started, entries, estimate, noRunner }) => [
       started
-        ? `Started job ${job} over ${entriesOf(entries)}: at the most, ${money(estimate.costMicroUsd)}.`
+        ? `Started job ${job} over ${entriesOf(entries)}, ${mostMoney(estimate.costMicroUsd)}.`
         : `This job was started already: ${job}, over ${entriesOf(entries)}.`,
       `See how far it is and what it cost: nextly jobs get ${job}`,
       ...(noRunner === null
