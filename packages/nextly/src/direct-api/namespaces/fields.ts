@@ -59,8 +59,9 @@ export type CheckFieldsArgs = DirectAPIConfig &
     /**
      * Have the type a plugin brings to a field judge its value as the save has it do, told which
      * entry is changed and by whom. Unless `true` it is told of no write, and refuses what only
-     * some may change, whoever asks and whether it changed or not. For a plugin that checks a value
-     * of its own type before it saves it.
+     * some may change, whoever asks and whether it changed or not; and a type that keeps a document
+     * of its own (`storage: "json"`) takes no value at all. For a plugin that checks a value of its
+     * own type before it saves it.
      */
     typesToldOfSave?: boolean;
   };

@@ -1,7 +1,8 @@
 /**
  * `nextly.fields.check` over a field whose type a plugin brings, asked to tell the type of the change
  * as the save does (`typesToldOfSave`): then both say the same. Not asked, it tells it of no write,
- * so that a type which lets only some change a value lets nobody do it that way.
+ * so that a type which lets only some change a value lets nobody do it that way, and takes no value
+ * of a type that keeps a document of its own.
  *
  * The type here lets a stamp be changed only by who may publish, and only from the one stored. What
  * separates a correct check from a plausible broken one: one that tells the type of no write lets
@@ -10,6 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import {
   account,
   minute,
@@ -29,10 +31,15 @@ import {
   role,
 } from "../../../workflows/__tests__/helpers/step-harness";
 
+perLanguageStorageSuite();
+
 const NOTES = "cft_notes";
 
 /** Every write a stamp was judged for. */
 const writes: PluginFieldValidateArgs["write"][] = [];
+
+/** What a seal, a type kept as text, was told of who writes it. */
+const sealed: PluginFieldValidateArgs["write"][] = [];
 
 const stamps = definePlugin({
   name: "@test/stamps",
@@ -64,6 +71,15 @@ const stamps = definePlugin({
           );
         },
       },
+      {
+        type: "seal",
+        storage: "text",
+        component: "@test/stamps/admin#Seal",
+        validate: (_value: unknown, args: PluginFieldValidateArgs) => {
+          sealed.push(args.write);
+          return args.write !== undefined || "Nobody says who seals this";
+        },
+      },
     ],
   },
 });
@@ -85,6 +101,7 @@ describe.each(getConfiguredTestDialects())(
             fields: [
               text({ name: "title" }),
               pluginField({ name: "stamp", type: "stamp" }),
+              pluginField({ name: "seal", type: "seal" }),
             ],
           }),
         ],
@@ -177,16 +194,31 @@ describe.each(getConfiguredTestDialects())(
       expect(writes).not.toContain(undefined);
     });
 
-    it("tells the type of no write unless it is asked to", async () => {
-      const checked = await new Nextly({ user: { id: "pia" } }).fields.check({
-        collection: NOTES,
-        id,
-        data: { stamp: { by: "Pia" } },
-      });
-      expect(checked).toMatchObject({
+    it("tells the type of no write unless it is asked to, and takes no document of a type's own", async () => {
+      const check = (typesToldOfSave: boolean) =>
+        new Nextly({ user: { id: "pia" } }).fields.check({
+          collection: NOTES,
+          id,
+          data: { stamp: { by: "Pia" }, seal: "wax" },
+          typesToldOfSave,
+        });
+      expect(await check(true)).toMatchObject({
         kind: "checked",
-        problems: [{ path: "stamp", message: "Nobody says who stamps this." }],
+        problems: [],
+        data: { stamp: { by: "Pia" }, seal: "wax" },
       });
+      expect(sealed.at(-1)).toMatchObject({ slug: NOTES, id });
+
+      const asked = writes.length;
+      expect(await check(false)).toMatchObject({
+        kind: "checked",
+        problems: [
+          { path: "stamp", code: "FIELD_NOT_SET_HERE" },
+          { path: "seal", message: "Nobody says who seals this." },
+        ],
+      });
+      expect(writes).toHaveLength(asked);
+      expect(sealed.at(-1)).toBeUndefined();
     });
 
     it("judges a key by what the key may do, and not by what its owner may", async () => {

@@ -11,6 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { perLanguageStorageSuite } from "../../__tests__/storage-layout";
 import {
   account,
   adapterOf,
@@ -42,6 +43,8 @@ import { localCaller } from "../run/local-door";
 import { LOCAL_SITE } from "../run/local-site";
 
 import { NO_ROWS } from "./run-fixtures";
+
+perLanguageStorageSuite();
 
 const PADS = "dop_pads";
 const POSTS = "dop_posts";
