@@ -25,7 +25,7 @@ import type {
 import type { requireApiKeyAuth } from "../../auth/middleware";
 import { refusalError } from "../../auth/middleware/error-response";
 import type { NextlyError } from "../../errors/nextly-error";
-import { presentedApiKey } from "../../middleware/rest-callers";
+import { isSignedToken, presentedApiKey } from "../../middleware/rest-callers";
 
 /**
  * An API key the door accepted, as API key authentication resolved it: the
@@ -67,14 +67,6 @@ export interface CommandDoorAuthenticators {
   credentials: Pick<CliCredentialService, "verify">;
   /** API key authentication, as the REST API runs it on a request. */
   apiKeys: (request: Request) => ReturnType<typeof requireApiKeyAuth>;
-}
-
-/**
- * Whether `token` has a signed token's shape: three dot-separated parts. An
- * API key has no dot in it, so the two can't be taken for each other.
- */
-function isSignedToken(token: string): boolean {
-  return token.split(".").length === 3;
 }
 
 /**

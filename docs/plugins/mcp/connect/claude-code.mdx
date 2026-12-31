@@ -1,0 +1,41 @@
+---
+title: Claude Code
+description: Connect Claude Code to your Nextly project on your own computer, and to your live site with an API key.
+---
+
+## Your project, on your computer
+
+1. In your project's folder, run:
+
+   ```bash
+   npx --no nextly agents setup --tools claude-code
+   ```
+
+2. Read the plan it shows, and answer yes. It writes `.mcp.json` and Claude Code's permission rules: [what it writes](/docs/cli/agents-setup).
+3. Start `claude` in the same folder, and approve the `nextly` server when it asks.
+
+To check it, type `/mcp`: `nextly` is connected. Then ask:
+
+> Use nextly to list the newest posts.
+
+## Your live site
+
+1. [Make a key](/docs/plugins/mcp/connection-keys) and [put it in your terminal](/docs/plugins/mcp/connection-keys#keep-the-key-out-of-files) as `NEXTLY_API_KEY`.
+2. In the same terminal, add your site. Keep the single quotes: with them, Claude Code saves the variable's name and not the key.
+
+   ```bash
+   claude mcp add --transport http my-site https://cms.example.com/admin/api/mcp \
+     --header 'Authorization: Bearer ${NEXTLY_API_KEY}'
+   ```
+
+3. Run `claude mcp get my-site`. It says whether Claude Code connected.
+
+This adds your site for you, in this project. Add `--scope user` before `my-site` to have it in all your projects.
+
+Give your site a name other than `nextly`, which is your project's own server.
+
+## If it doesn't connect
+
+- **`Failed to connect`:** `claude mcp get my-site` shows the status your site answered with. Look it up in [Troubleshooting](/docs/plugins/mcp/troubleshooting).
+- **A warning about a missing variable:** start `claude` from the terminal that has the key.
+- **`Pending approval`:** start `claude` in the project's folder and approve the server.

@@ -109,16 +109,23 @@ function useSourceSpans(node: SourceFieldDiff): SourceSpans | null {
   useEffect(() => {
     if (before === null || after === null) return;
     let live = true;
-    void import("./highlight-source").then(({ highlightSource }) => {
-      if (!live) return;
-      const painted = {
-        before: highlightSource(before, node.language),
-        after: highlightSource(after, node.language),
-      };
-      if (painted.before !== null && painted.after !== null) {
-        setSpans({ before: painted.before, after: painted.after });
-      }
-    });
+    import("./highlight-source")
+      .then(({ highlightSource }) =>
+        Promise.all([
+          highlightSource(before, node.language),
+          highlightSource(after, node.language),
+        ])
+      )
+      .then(
+        ([paintedBefore, paintedAfter]) => {
+          if (live && paintedBefore !== null && paintedAfter !== null) {
+            setSpans({ before: paintedBefore, after: paintedAfter });
+          }
+        },
+        // Colour is the one thing lost where its file can't be fetched: the
+        // lines are drawn already.
+        () => undefined
+      );
     return () => {
       live = false;
     };

@@ -39,6 +39,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: null,
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: ["e1"], hide: [] },
       })
@@ -50,6 +51,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["published"], isPublicRead: true },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: [], hide: [] },
       })
@@ -65,6 +67,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["published"], isPublicRead: true },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: ["e1", "e2"], hide: [] },
       })
@@ -86,6 +89,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["published"], isPublicRead: true },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: [], hide: ["gone"] },
       })
@@ -105,6 +109,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["published"], isPublicRead: true },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: ["new"], hide: ["gone"] },
       })
@@ -122,6 +127,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["draft"], isPublicRead: false },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: [], hide: ["gone"] },
       })
@@ -138,6 +144,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["draft"], isPublicRead: false },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: ["e1"], hide: [] },
       })
@@ -157,6 +164,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["live"], isPublicRead: true },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: ["e1"], hide: ["gone"] },
       })
@@ -178,6 +186,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["published", "featured"], isPublicRead: true },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: [], hide: [] },
       })
@@ -199,6 +208,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: [], isPublicRead: false },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: [], hide: [] },
       })
@@ -218,6 +228,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["published"], isPublicRead: true },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: [], hide: [] },
       })
@@ -234,6 +245,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["working"], isPublicRead: false },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: table.id,
         decisions: { reveal: ["e1"], hide: ["gone"] },
       })
@@ -250,6 +262,7 @@ describe("statusCondition", () => {
       statusCondition({
         filter: { values: ["published"], isPublicRead: true },
         statusColumn: table.status,
+        dialect: "postgresql",
         idColumn: undefined,
         decisions: { reveal: ["e1"], hide: [] },
       })

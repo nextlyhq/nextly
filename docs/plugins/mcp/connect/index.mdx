@@ -1,0 +1,38 @@
+---
+title: Connect an AI app
+description: Choose your AI app or coding tool, and see how it connects to your project on your own computer or to your live site.
+---
+
+There are two ways to connect, and they reach different content:
+
+- **Your project, on your own computer.** A coding tool starts [`nextly mcp`](/docs/cli/mcp) in your project's folder and reads the content of your local database. It needs no key.
+- **Your live site.** The app calls your site's [MCP endpoint](/docs/plugins/mcp) with an [API key](/docs/plugins/mcp/connection-keys) you make for it.
+
+The two have different tools: see [what agents can do](/docs/plugins/mcp/what-agents-can-do) on your computer, and [the endpoint's tools](/docs/plugins/mcp#the-tools) on your site.
+
+## Choose your app
+
+| App                                                                  | Your project | Your live site |
+| -------------------------------------------------------------------- | ------------ | -------------- |
+| [Claude](/docs/plugins/mcp/connect/claude), on the web and desktop   | No           | Yes            |
+| [Claude Code](/docs/plugins/mcp/connect/claude-code)                 | Yes          | Yes            |
+| [Codex](/docs/plugins/mcp/connect/codex) and the ChatGPT desktop app | Yes          | Yes            |
+| [Grok Build](/docs/plugins/mcp/connect/grok-build), formerly Cursor  | Yes          | Yes            |
+| [VS Code](/docs/plugins/mcp/connect/vs-code) with GitHub Copilot     | Yes          | Yes            |
+| [Devin Desktop](/docs/plugins/mcp/connect/devin-desktop)             | Yes          | Yes            |
+| [Antigravity](/docs/plugins/mcp/connect/antigravity)                 | Yes          | Yes            |
+| [Gemini CLI](/docs/plugins/mcp/connect/gemini-cli)                   | Yes          | Yes            |
+| [Perplexity](/docs/plugins/mcp/connect/perplexity)                   | No           | Yes            |
+
+## Another app
+
+Any app that speaks MCP over Streamable HTTP and can send a header can reach your site. Give it:
+
+- **The address:** `https://cms.example.com/admin/api/mcp`, with your own site's name.
+- **The header:** `Authorization`, with the value `Bearer`, a space, and the key.
+
+An app that has no place for a key or a header can't connect to your site.
+
+## If it doesn't connect
+
+Look up what the app shows in [Troubleshooting](/docs/plugins/mcp/troubleshooting).
