@@ -32,6 +32,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { parsedValue } from "../../../shared/lib/json-column-value";
+import { liveColumnsOf } from "../runtime/companion-io";
 import type { CollectionService } from "../../collections/services/collection-service";
 
 perLanguageStorageSuite();
@@ -179,7 +180,8 @@ describe.each(getConfiguredTestDialects())(
       );
       return id;
     };
-    const migratePass = () =>
+    // `nextly migrate` runs it supervised; a start runs it unattended.
+    const migratePass = (supervised = true) =>
       ensureLocalizedCompanions(
         defineConfig({ localization: LOCALIZATION, collections: [] }) as never,
         t!.adapter as never,
@@ -188,7 +190,7 @@ describe.each(getConfiguredTestDialects())(
           options: {},
         } as unknown as CommandContext,
         "afterApply",
-        { supervised: true }
+        { supervised }
       );
     const englishRow = async (id: string) =>
       (
@@ -301,6 +303,124 @@ describe.each(getConfiguredTestDialects())(
       for (const statement of planned.statements) await run(statement);
 
       expect(await englishRow(id)).toBe("Edited");
+    }, 120_000);
+
+    // A Builder collection `breq` with a translations table already, whose required field
+    // `subtitle` sits inside a group with no name: an earlier release kept it on the main row,
+    // NOT NULL, with the value "Kept". The pass adds and seeds its translation column.
+    const REQ = "dc_breq";
+    const requiredOnMain = async () =>
+      (await liveColumnsOf(t!.adapter as never, REQ)).find(
+        c => c.name === "subtitle"
+      );
+    const englishSubtitle = async (id: string) =>
+      (
+        (await run(
+          `SELECT ${q("subtitle")} AS subtitle FROM ${q(`${REQ}_locales`)} WHERE ${q("_parent")} = '${id}' AND ${q("_locale")} = 'en'`
+        )) as { subtitle: unknown }[]
+      )[0]?.subtitle;
+    const legacyRequired = async (): Promise<string> => {
+      t = await createTestNextly({
+        dialect,
+        basePath,
+        db: DB,
+        localization: LOCALIZATION,
+      });
+      const shared = [
+        { name: "title", type: "text", localized: false },
+        { name: "subtitle", type: "text", required: true, localized: false },
+      ];
+      // As an earlier release stored it: `subtitle` shared and required on the main row.
+      await t.getService("collectionService").createCollection(
+        {
+          name: "breq",
+          label: "Required",
+          localized: true,
+          fields: shared,
+        } as Parameters<CollectionService["createCollection"]>[0],
+        {}
+      );
+      const created = await t.nextly.create({
+        collection: "breq",
+        locale: "en",
+        data: { title: "One", subtitle: "Kept" },
+      });
+      // A Builder save makes `title` translated, which makes its translations table; `subtitle`
+      // stays shared and required.
+      await dispatchCollections(
+        {} as unknown as Parameters<typeof dispatchCollections>[0],
+        "applySchemaChanges",
+        { collectionName: "breq" },
+        {
+          fields: [{ name: "title", type: "text" }, shared[1]],
+          confirmed: true,
+          schemaVersion: 1,
+        }
+      );
+      expect(
+        (await liveColumnsOf(t.adapter as never, `${REQ}_locales`)).map(
+          c => c.name
+        )
+      ).not.toContain("subtitle");
+      expect((await requiredOnMain())?.nullable).toBe(false);
+      // The field as the registry holds it: inside a group with no name, so it is translated now.
+      await run(
+        `UPDATE ${q("dynamic_collections")} SET ${q("fields")} = '${JSON.stringify(
+          [
+            { name: "title", type: "text", localized: true },
+            {
+              type: "group",
+              fields: [{ name: "subtitle", type: "text", required: true }],
+            },
+          ]
+        )}' WHERE ${q("slug")} = 'breq'`
+      );
+      return (created.item as { id: string }).id;
+    };
+
+    // The main column must stop being required, or every create fails: the value is written to
+    // the translations table and the main insert leaves the column out.
+    it("leaves a required field inside a group with no name writable when the translations table it joins already stands", async () => {
+      const id = await legacyRequired();
+
+      // As a start runs it, unattended, which leaves the main column standing.
+      await migratePass(false);
+
+      expect(await englishSubtitle(id)).toBe("Kept");
+      // Gone from the main row, or no longer required there: a create that leaves it out is taken.
+      const after = await requiredOnMain();
+      expect(after === undefined || after.nullable !== false).toBe(true);
+    }, 120_000);
+
+    // The copy ran and the main column was released, then marking the copy done failed. The
+    // translation column holds the value, which on SQLite is its only copy now, so the failure
+    // must not take that column back out: the next pass keeps the value readable.
+    it("keeps the copied value of a required field inside a group with no name when marking its copy done fails", async () => {
+      const id = await legacyRequired();
+      const set = MetaService.prototype.set;
+      const failing = vi
+        .spyOn(MetaService.prototype, "set")
+        .mockImplementation(function (this: MetaService, key, value) {
+          if (
+            value !== null &&
+            typeof value === "object" &&
+            (value as { seeded?: unknown }).seeded === true
+          ) {
+            return Promise.reject(new Error("meta write failed"));
+          }
+          return set.call(this, key, value);
+        });
+      try {
+        await migratePass(false);
+      } catch {
+        // The pass reports the failure; what matters is what it leaves behind.
+      } finally {
+        failing.mockRestore();
+      }
+
+      await migratePass(false);
+
+      expect(await englishSubtitle(id)).toBe("Kept");
     }, 120_000);
   }
 );
