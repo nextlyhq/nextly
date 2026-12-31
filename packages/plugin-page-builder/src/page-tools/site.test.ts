@@ -1,14 +1,23 @@
 /**
- * The language a page tool is asked for: taken only where a page's blocks have a value for each.
+ * What the page tools read of a site: the language one is asked for, taken only where a page's blocks
+ * have a value for each, and the blocks of a page.
  *
  * What separates it from a plausible broken one: one that asks only whether the site has the language
- * takes German for blocks every language shares, and a change of them shows in English too.
+ * takes German for blocks every language shares, and a change of them shows in English too; and one
+ * that reads what it can't make out as an empty page saves one block in the place of all of it.
  */
+import { createBlockRegistry } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
 import type { Definition } from "../plugin-definition/state";
 
-import { keptPerLanguage, languageOf, type PlanContext } from "./site";
+import {
+  documentIn,
+  emptyPage,
+  keptPerLanguage,
+  languageOf,
+  type PlanContext,
+} from "./site";
 
 /** A site with `locales`, whose pages keep `translated` per language. */
 function siteWith(locales: readonly string[], translated: readonly string[]) {
@@ -66,5 +75,35 @@ describe("the language a page tool is asked for", () => {
     expect(await languageOf(site.context, site.def, undefined)).toEqual({});
     expect(site.asked).toEqual([]);
     expect(await refusalOf("en", siteWith([], []))).toBe("UNKNOWN_LANGUAGE");
+  });
+});
+
+describe("the blocks of a stored page", () => {
+  const def = {
+    blocks: createBlockRegistry(),
+  } as unknown as Definition;
+  const nodes = [{ id: "a", type: "acme/text", version: 1, props: {} }];
+  const page = { formatVersion: 1, kind: "page", nodes };
+
+  it("are read as they are, and none where nothing is stored", () => {
+    expect(documentIn({ content: page }, def).nodes).toEqual(nodes);
+    for (const row of [{}, { content: null }, { content: "" }]) {
+      expect(documentIn(row, def), JSON.stringify(row)).toEqual(emptyPage());
+    }
+  });
+
+  it("are refused where what is stored is no list of blocks, and never read as none", () => {
+    for (const content of [
+      { formatVersion: 1, kind: "page" },
+      { ...page, nodes: { a: nodes[0] } },
+      [],
+      "<p>Written before</p>",
+      7,
+    ]) {
+      expect(
+        () => documentIn({ content }, def),
+        JSON.stringify(content)
+      ).toThrow("can't be read as blocks");
+    }
   });
 });

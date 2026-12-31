@@ -237,12 +237,25 @@ export async function storedRow(
 /**
  * The blocks of `row`, each at its block's present version, as the editor opens them: what a coding
  * tool is shown is what the blocks' descriptions say, and what it sends back is compared with it.
+ * Refused where something is there that holds no list of blocks: read as an empty page, all of it would
+ * go with the first block put there.
  */
-export function documentIn(row: unknown, def: Definition): BlockDocument {
+export function documentIn(
+  row: Readonly<Record<string, unknown>>,
+  def: Definition
+): BlockDocument {
   const stored = blocksDocumentOf(row, PAGES_CONTENT_FIELD);
-  return stored === null
-    ? emptyPage()
-    : migrateDocument(stored, def.blocks.migrationSource()).doc;
+  if (stored !== null) {
+    return migrateDocument(stored, def.blocks.migrationSource()).doc;
+  }
+  const value = row[PAGES_CONTENT_FIELD];
+  if (value === undefined || value === null || value === "") return emptyPage();
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "What this page holds can't be read as blocks, so it is neither shown nor changed here. A person looks at it in the admin.",
+    logContext: { reason: "page-tools-unreadable-content" },
+  });
 }
 
 /** How large a page of this site may be: the bounds its pages are saved and drawn under. */
