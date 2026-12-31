@@ -254,6 +254,14 @@ function companionColumnsRead(
   adapter: CompanionIntrospectAdapter,
   companionTableName: string
 ): Promise<string[]> {
+  // A read on a transaction's connection reads on that connection and never waits for a read on
+  // the pool, as `isCompanionReady` probes: on a pool of one, that read waits for the very
+  // connection the transaction holds.
+  if (asksOnTransaction(adapter)) {
+    return import("./companion-probes").then(({ companionTableColumnNames }) =>
+      companionTableColumnNames(adapter, companionTableName)
+    );
+  }
   const scope = connectionOf(adapter);
   let reads = columnReadsInFlight.get(scope);
   if (!reads) {

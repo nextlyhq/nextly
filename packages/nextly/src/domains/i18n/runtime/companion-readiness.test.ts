@@ -21,10 +21,20 @@ import {
 // is stood in for; the table probe still goes through each test's adapter.
 const companionColumns = vi.hoisted(() => new Map<string, string[]>());
 const columnReads = vi.hoisted(() => ({ count: 0 }));
+// A table whose column read on the pool is sent and never answered, as on a pool of one whose
+// connection a transaction holds.
+const poolNeverAnswers = vi.hoisted(() => new Set<string>());
 vi.mock("./companion-probes", async original => ({
   ...(await original<typeof import("./companion-probes")>()),
-  companionTableColumnNames: (_adapter: unknown, table: string) => {
+  companionTableColumnNames: (adapter: unknown, table: string) => {
     columnReads.count += 1;
+    const onTransaction =
+      (
+        adapter as { transactionOpenInFlow?: () => boolean }
+      ).transactionOpenInFlow?.() === true;
+    if (poolNeverAnswers.has(table) && !onTransaction) {
+      return new Promise<string[]>(() => {});
+    }
     return Promise.resolve(companionColumns.get(table) ?? []);
   },
 }));
@@ -156,6 +166,33 @@ describe("companion readiness", () => {
     expect(await resolveCompanionReadiness(adapter, args)).toBe("ready");
     expect(await resolveCompanionReadiness(adapter, args)).toBe("ready");
     expect(columnReads.count - before).toBe(1);
+  });
+
+  it("never makes a read on a transaction wait for a column read on the pool", async () => {
+    // A read in a transaction joining the pool's column read would wait for the connection the
+    // transaction holds; it reads the columns on its own connection instead.
+    companionColumns.set("dc_txcols_locales", ["_parent", "_locale", "title"]);
+    poolNeverAnswers.add("dc_txcols_locales");
+    let inTransaction = false;
+    const adapter = {
+      ...countingAdapter(["dc_txcols_locales"]),
+      tableExists: () => Promise.resolve(true),
+      transactionOpenInFlow: () => inTransaction,
+    };
+    const args = {
+      companionTableName: "dc_txcols_locales",
+      mainTableName: "dc_txcols",
+      localizedColumns: ["title"],
+    };
+    const before = columnReads.count;
+    void resolveCompanionReadiness(adapter, args);
+    await vi.waitFor(() => expect(columnReads.count - before).toBe(1));
+    inTransaction = true;
+    const answer = await Promise.race([
+      resolveCompanionReadiness(adapter, args),
+      new Promise(resolve => setTimeout(() => resolve("waited"), 500)),
+    ]);
+    expect(answer).toBe("ready");
   });
 
   it("sends one column read for resolves that ask together", async () => {
