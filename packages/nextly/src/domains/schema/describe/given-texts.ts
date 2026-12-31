@@ -18,6 +18,7 @@ import type { RichTextValue } from "@nextlyhq/blocks-engine";
 import type { MarkdownBudget } from "../../../shared/lib/rich-text-from-markdown-parse";
 import type { writeRichTextMarkdown } from "../../../shared/lib/rich-text-markdown";
 import { sameStoredValue } from "../../../shared/lib/same-stored-value";
+import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import type {
   ChangeProblem,
   editRichText,
@@ -200,12 +201,10 @@ class TextsReader {
     const inside = insideOf(field);
     if (inside.kind === "nothing") return undefined;
     if (inside.kind === "level") return inside.level;
-    const kinds = items.flatMap(item =>
-      isItem(item) && typeof item._componentType === "string"
-        ? [item._componentType]
-        : []
-    );
-    return inside.members.get(kinds[0] ?? "");
+    const kind = items
+      .map(item => readFieldGroupType(item))
+      .find(each => each !== undefined);
+    return kind === undefined ? undefined : inside.members.get(kind);
   }
 
   // ------------------------------------------------------------
