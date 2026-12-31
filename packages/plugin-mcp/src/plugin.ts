@@ -41,6 +41,8 @@ import {
 
 import { CONSENT_PAGE, type McpClientConfig } from "./admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
+import { connectionFilters } from "./connections/log-filters";
+import { appHostOf } from "./connections/recorder";
 import { connectedAppsSource } from "./connections/source";
 import { CALL_LIMIT_RULES } from "./limits/call-limits";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
@@ -298,6 +300,8 @@ function aiAppsOf(
             ...SIGN_IN_AUDIT.kinds,
             ...BLOCKS_AUDIT.kinds,
           ],
+          // The log narrowed to one app, or to one connection.
+          filters: connectionFilters(() => started),
         },
       },
     },
@@ -378,7 +382,9 @@ export function buildMcpPlugin(
                 allowedHosts,
                 path,
                 version: PLUGIN_VERSION,
-                ...(aiApps === null ? {} : { acceptsPass: aiApps.acceptsPass }),
+                ...(aiApps === null
+                  ? {}
+                  : { acceptsPass: aiApps.acceptsPass, appAddress: appHostOf }),
               }),
               ...(aiApps?.routes ?? []),
             ],
