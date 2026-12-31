@@ -41,6 +41,7 @@ import {
   pluginArchived,
   pluginDoesNotFit,
   pluginNotOnRegistry,
+  pluginRegistryNotHttps,
   pluginRegistryUnreachable,
   pluginAddOnSite,
   pluginAddNeedsApproval,
@@ -202,6 +203,8 @@ export const PLUGIN_CASES = {
       "https://registry.npmjs.org/",
       "fetch failed"
     ),
+  PLUGIN_REGISTRY_NOT_HTTPS: () =>
+    pluginRegistryNotHttps(PLUGIN, "http://npm.acme.example/"),
   PLUGIN_ADD_ON_SITE: () => pluginAddOnSite("production"),
   // Retired: `--json` now applies the plan with `--yes`. As the last release
   // that raised it printed it.

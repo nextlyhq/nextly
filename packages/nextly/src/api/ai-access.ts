@@ -4,7 +4,8 @@
  *   GET   /api/ai-access → how it reads: the level in force and whether AI is
  *         turned off where the site is deployed, for anyone who may use the
  *         admin; and for a holder of `manage-ai-access` also the level stored,
- *         the switch holding it at Off, and when it last changed
+ *         the switch holding it at Off, when it last changed, and whether AI
+ *         apps can connect to this site at all
  *   PATCH /api/ai-access → change it: `{ "from": level, "to": level }`, where
  *         `from` is the level the person saw, so a change made from a level
  *         someone else has changed since is refused rather than applied
@@ -71,6 +72,7 @@ import {
 } from "../domains/command-door/ai-app-connectors";
 import { changeAIAppConnectors } from "../domains/command-door/ai-app-connectors-setting";
 import { getCachedNextly } from "../init";
+import { readPluginGrants } from "../plugins/plugin-consent";
 import { SUPER_ADMIN_SLUG } from "../services/access/super-admin";
 import { getPublicOrigin } from "../shared/lib/get-base-url";
 
@@ -119,9 +121,27 @@ function shownOf(state: AIAccessState): AIAccessShown {
   return { level: state.level, turnedOff: state.lockedBy !== null };
 }
 
-/** What a holder of `manage-ai-access` is told: the record, and what others see. */
-function recordOf(state: AIAccessState): AIAccessState & AIAccessShown {
-  return { ...state, ...shownOf(state) };
+/** How it reads to a holder of `manage-ai-access`: the record, and what others see. */
+interface AIAccessRecord extends AIAccessState, AIAccessShown {
+  /**
+   * Whether AI apps can connect to this site at all: whether the boot let a
+   * plugin issue their passes. Who may connect them matters only then.
+   *
+   * @experimental
+   */
+  aiAppsCanConnect: boolean;
+}
+
+/** What a holder of `manage-ai-access` is told of `state`. */
+function recordOf(state: AIAccessState): AIAccessRecord {
+  const { aiAppPasses = [] } = readPluginGrants(
+    getService as (name: string) => unknown
+  );
+  return {
+    ...state,
+    ...shownOf(state),
+    aiAppsCanConnect: aiAppPasses.length > 0,
+  };
 }
 
 /**

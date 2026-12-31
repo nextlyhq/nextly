@@ -37,7 +37,10 @@ import {
 } from "../../domains/data/runs/data-run-job";
 import { DataRuns } from "../../domains/data/runs/data-runs";
 import { NO_HELD_EFFECTS } from "../../domains/data/runs/run-held-effects";
-import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
+import {
+  defineRunKind,
+  type RunKindRegistry,
+} from "../../domains/data/runs/run-kinds";
 import { JobRegistry } from "../../domains/jobs/job-registry";
 import {
   giveRole,
@@ -74,6 +77,12 @@ import {
 import { NO_ROWS } from "./run-fixtures";
 
 const CONFIG = { collections: FIXTURE_COLLECTIONS };
+
+/** A kind no long operation starts, which narrows who may steer its runs. */
+const STEERED_KIND = "test-steered.run";
+
+/** A kind no long operation starts, whose runs answer who may read what they made by their input. */
+const READ_KIND = "test-read.run";
 
 let t: TestNextly | undefined;
 
@@ -148,6 +157,52 @@ async function install(
     clock.advance(1_000);
     await onStep?.(step);
   });
+  // A kind that narrows who may steer its runs: their starter, or someone who may update the
+  // posts, on top of whoever may follow them.
+  kinds.register(
+    defineRunKind({
+      kind: STEERED_KIND,
+      start: async () => ({ position: {}, stage: "waiting", counts: {} }),
+      step: async () => ({
+        position: {},
+        stage: "done",
+        counts: {},
+        finished: { result: {} },
+      }),
+      maySteer: async (steerer, run) => {
+        if (run.input?.answers === "throws") {
+          throw new Error("nobody could be asked");
+        }
+        if (run.input?.answers === "yes") return "yes" as unknown as boolean;
+        return (
+          steerer.id === run.startedBy ||
+          steerer.holds(`update-${FIXTURE_POSTS}`)
+        );
+      },
+    })
+  );
+  kinds.register(
+    defineRunKind<{ answers: "holder" | "throws" | "yes" }, { at: number }>({
+      kind: READ_KIND,
+      start: async () => ({
+        position: { at: 0 },
+        stage: "reading",
+        counts: {},
+      }),
+      step: async () => ({
+        position: { at: 1 },
+        stage: "done",
+        counts: { "unread-letters": { done: 2, total: 2 } },
+        finished: { result: { found: "only an editor may read this" } },
+      }),
+      mayRead: async (reader, asked) => {
+        const answers = asked.input?.answers;
+        if (answers === "throws") throw new Error("nobody could be asked");
+        if (answers === "yes") return "yes" as unknown as boolean;
+        return reader.holds(`update-${FIXTURE_POSTS}`);
+      },
+    })
+  );
   const adapter = adapterOf(n);
   const record = new DataRuns({
     adapter,
@@ -179,6 +234,7 @@ async function install(
     runs,
     steps,
     clock,
+    runPass,
     /** Runs the pass the run waits on now, here. */
     passOf: async (id: string) => {
       const run = await record.get(id);
@@ -307,18 +363,21 @@ describe.each(getConfiguredTestDialects())("long runs (%s)", dialect => {
     );
 
     const cancel = await run(site, "jobs.cancel", { id: job.id }, site.ed);
-    // Asked, between steps of a run its runner still holds: it stops at its next safe point,
-    // and says what it had done.
+    // Asked between passes, handed to a pass that has not taken it up: no step is in flight, so
+    // it stops now, and says what it had done.
     expect(cancel).toMatchObject({
       status: "done",
       result: {
-        state: "running",
-        cancelRequested: true,
+        state: "cancelled",
+        cancelRequested: false,
         counts: [{ name: "items", done: 2, total: 5 }],
       },
     });
 
-    await site.passOf(job.id);
+    // The pass it was handed to then finds it over, and takes no step.
+    const handedTo = passJobOf(row?.runnerId ?? null);
+    if (handedTo === null) throw new Error("the run was handed to no pass");
+    await site.runPass(handedTo);
     const after = await run(site, "jobs.get", { id: job.id }, site.ed);
     expect(after.result).toMatchObject({
       state: "cancelled",
@@ -426,6 +485,136 @@ describe.each(getConfiguredTestDialects())("long runs (%s)", dialect => {
     expect(carol).toMatchObject({ status: "refused", exitCode: 2 });
     expect(codeOf(carol)).toBe("ACTING_PERSON_NOT_PERMITTED");
     expect((carol.error as CliError).what).toContain("manage-background-jobs");
+  });
+
+  it("asks a run's kind who may steer it on top of who may follow it: a cancel by someone who is neither its starter nor a manager is refused", async () => {
+    const site = await install(dialect);
+    // Carol may follow every run, and may not update the posts.
+    await giveRole(
+      site.n,
+      "carol",
+      await role(site.n, "jobs-manager", [["manage", "background-jobs"]])
+    );
+    const steered = await site.record.start({
+      kind: STEERED_KIND,
+      input: {},
+      startedBy: "ed",
+      waitForApproval: true,
+    });
+
+    // She follows it, but the kind refuses her steering it: nothing changes.
+    expect(
+      await run(site, "jobs.get", { id: steered.id }, site.carol)
+    ).toMatchObject({ status: "done", result: { id: steered.id } });
+    for (const operation of ["jobs.cancel", "jobs.resume"]) {
+      const refused = await run(
+        site,
+        operation,
+        { id: steered.id },
+        site.carol
+      );
+      expect(refused, operation).toMatchObject({
+        status: "refused",
+        exitCode: 2,
+      });
+      expect(codeOf(refused), operation).toBe("BACKGROUND_RUN_STEER_REFUSED");
+    }
+    const untouched = await site.record.get(steered.id);
+    expect(untouched).toMatchObject({
+      state: "waiting_for_approval",
+      cancelRequestedAt: null,
+    });
+
+    // It only narrows: Ed started it, but may not follow it, so it is not there for him.
+    expect(
+      codeOf(await run(site, "jobs.cancel", { id: steered.id }, site.ed))
+    ).toBe("BACKGROUND_RUN_NOT_FOUND");
+
+    // A run of a kind that declares no check is steered by whoever follows it, as before.
+    const plain = await started(site, STUB_EXPORT, 2, site.ada);
+    expect(
+      await run(site, "jobs.cancel", { id: plain.id }, site.carol)
+    ).toMatchObject({ status: "done", result: { state: "cancelled" } });
+
+    // Ada follows it and may update the posts: her cancel goes ahead.
+    expect(
+      await run(site, "jobs.cancel", { id: steered.id }, site.ada)
+    ).toMatchObject({ status: "done", result: { state: "cancelled" } });
+  });
+
+  it("shows what a plugin's run made only to whoever its kind lets read it, though they follow every run", async () => {
+    const site = await install(dialect);
+    // Carol may follow every run, and may not update the posts.
+    await giveRole(
+      site.n,
+      "carol",
+      await role(site.n, "jobs-manager", [["manage", "background-jobs"]])
+    );
+    const done = async (answers: "holder" | "throws" | "yes") => {
+      const { id } = await site.record.start({
+        kind: READ_KIND,
+        input: { answers },
+        startedBy: "ed",
+      });
+      await site.passOf(id);
+      return id;
+    };
+    const seenBy = async (
+      caller: RunCaller,
+      id: string,
+      door: "local" | "site"
+    ) => {
+      const got = await run(site, "jobs.get", { id }, caller, door);
+      expect(got).toMatchObject({ status: "done", result: { state: "done" } });
+      const listing = await run(site, "jobs.list", {}, caller, door);
+      return { got: got.result, listed: JSON.stringify(listing.result) };
+    };
+
+    const id = await done("holder");
+    const carols = await seenBy(site.carol, id, "site");
+    expect(carols.got).not.toHaveProperty("result");
+    expect(carols.got).toMatchObject({ counts: [], progress: { done: 2 } });
+    expect(carols.listed).toContain(id);
+    expect(carols.listed).not.toContain("unread-letters");
+
+    // Ada may update the posts, and Carol's own machine holds the site already (controls).
+    for (const [caller, door] of [
+      [site.ada, "site"],
+      [site.carol, "local"],
+    ] as const) {
+      const seen = await seenBy(caller, id, door);
+      expect(seen.got, door).toMatchObject({
+        result: { found: "only an editor may read this" },
+        counts: [{ name: "unread-letters" }],
+      });
+      expect(seen.listed, door).toContain("unread-letters");
+    }
+
+    // A check that throws, or answers anything but true, is a no: to Ada too.
+    for (const answers of ["throws", "yes"] as const) {
+      const other = await done(answers);
+      const seen = await seenBy(site.ada, other, "site");
+      expect(seen.got, answers).not.toHaveProperty("result");
+      expect(seen.got, answers).toMatchObject({ counts: [] });
+    }
+  });
+
+  it("refuses a steer where the kind's own check throws or answers anything but true", async () => {
+    const site = await install(dialect);
+    for (const answers of ["throws", "yes"] as const) {
+      const steered = await site.record.start({
+        kind: STEERED_KIND,
+        input: { answers },
+        // Ada herself: a check that answered plainly would let her.
+        startedBy: "ada",
+        waitForApproval: true,
+      });
+      expect(
+        codeOf(await run(site, "jobs.cancel", { id: steered.id }, site.ada)),
+        answers
+      ).toBe("BACKGROUND_RUN_STEER_REFUSED");
+      expect((await site.record.get(steered.id))?.cancelRequestedAt).toBeNull();
+    }
   });
 
   it("lists runs newest first, a page at a time by its cursor, as items and meta", async () => {

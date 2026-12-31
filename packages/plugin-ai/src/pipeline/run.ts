@@ -9,6 +9,7 @@ import {
 import { endRunSpan, startRunSpan } from "./spans";
 import { forgetCachedAnswer } from "./steps/cache";
 import type {
+  KeptSuggestion,
   ModelAnswer,
   PipelineRun,
   PipelineSteps,
@@ -116,7 +117,8 @@ export async function probePipeline(
  * Each step is a function in `steps`, so a step filled in later takes the
  * same place. A run refused before it was gathered, or by the budget before
  * its request was sent, is recorded as refused; one that fails after is
- * recorded as failed, with what the model had used by then. The run's span starts first and ends with the record.
+ * recorded as failed, with what the model had used by then, which core is
+ * told too. The run's span starts first and ends with the record.
  */
 export async function runPipeline(
   run: PipelineRun,
@@ -133,7 +135,9 @@ export async function runPipeline(
   let provider = run.role.provider;
   let leftOutFields = 0;
   let admitted = false;
+  let modelAnswered = false;
   let recorded = false;
+  let suggestion: KeptSuggestion | undefined;
 
   // A record that can't be written never fails the run: a run that failed
   // has its own failure for its caller to see, and one that succeeded has
@@ -162,6 +166,7 @@ export async function runPipeline(
       leftOutFields,
       personId: run.request.personId,
       agentId: run.request.agent?.id ?? null,
+      ...(suggestion === undefined ? {} : { suggestion }),
     };
     try {
       const kept = await steps.usage(ended);
@@ -194,6 +199,7 @@ export async function runPipeline(
       const request = await steps.spend(run, steps.request(run, prepared));
       admitted = true;
       fresh = await steps.call(run, request, span);
+      modelAnswered = true;
       usage = fresh.usage;
       provider = fresh.answeredBy.provider;
     }
@@ -221,7 +227,10 @@ export async function runPipeline(
     if (fresh !== undefined) {
       await steps.cacheKeep(run, prepared, handed, fresh);
     }
-    await steps.result(run, handed);
+    suggestion = await steps.result(run, handed, raw, {
+      provider,
+      model: usage.model ?? run.role.model,
+    });
     await record(ended, null);
     // Core is handed back the answer it checked, never the value its check
     // made: core knows the answer it checked and hands on its own value, so
@@ -229,10 +238,20 @@ export async function runPipeline(
     // be checked again against the shape, and one that is no longer an
     // object (an answer made into a number) can't be told apart from a new
     // answer.
-    return { output: raw, usage: withLeftOut(usage, leftOutFields) };
+    return {
+      output: raw,
+      usage: withLeftOut(usage, leftOutFields),
+      ...(suggestion === undefined ? {} : { suggestionId: suggestion.id }),
+    };
   } catch (error) {
     if (!recorded) {
       await record(admitted ? "failed" : "refused", codeOf(error));
+    }
+    // A failed run hands core no outcome, so what its model used is told on
+    // its own, with the ledger row's cost: the run's usage event then says
+    // what was paid for, whatever failed after the answer.
+    if (modelAnswered) {
+      run.request.used?.(withLeftOut(usage, leftOutFields));
     }
     throw error;
   }

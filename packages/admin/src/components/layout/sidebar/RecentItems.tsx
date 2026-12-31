@@ -53,7 +53,9 @@ export function RecentItems({
   const keepLastListOf = useKeepLastListOf();
   const room = useRecentRoom(waiting);
   const drawn = waiting ? null : recentRows(items, opened, room);
-  useRememberedRecentRows(drawn);
+  // What the list holds, not what this page had room for: a page that waited
+  // with one row would otherwise leave room for one on every page after it.
+  useRememberedRecentRows(waiting ? null : recentRows(items, opened));
   return (
     <RecentRows
       rows={drawn ?? waitingRows(room)}

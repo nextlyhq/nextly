@@ -276,7 +276,10 @@ async function* scheduledWindows(
  * The scheduled releases, soonest first, from `after`'s scheduled instant on,
  * {@link RELEASES_PER_RUN} a read and at most {@link MAX_RELEASE_RUNS} reads;
  * `reach` says when the reads ran out before the releases did. A run is read
- * only once the one before has been walked.
+ * only once the one before has been walked, and starts past the last release
+ * the run before read, by its own values: a release in an earlier run that
+ * publishes or is cancelled meanwhile leaves the set without moving where the
+ * next run starts, so no release is passed over unread.
  */
 async function* scheduledReleases(
   repository: ReleasesRepository,
@@ -286,16 +289,24 @@ async function* scheduledReleases(
   const from =
     after === undefined || after.at === null
       ? {}
-      : { scheduledAfter: new Date(after.at) };
+      : { from: new Date(after.at) };
+  let last: ReleaseRow | undefined;
   for (let run = 0; run < MAX_RELEASE_RUNS; run++) {
-    const batch = await repository.findReleases({
-      state: "scheduled",
-      order: "soonest",
+    const batch = await repository.listScheduledWindow({
       ...from,
+      ...(last === undefined
+        ? {}
+        : {
+            after: {
+              scheduledAt: last.scheduledAt,
+              createdAt: last.createdAt,
+              id: last.id,
+            },
+          }),
       limit: RELEASES_PER_RUN,
-      offset: run * RELEASES_PER_RUN,
     });
     yield* batch;
+    last = batch.at(-1);
     if (batch.length < RELEASES_PER_RUN) return;
   }
   reach.exhausted = true;

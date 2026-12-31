@@ -95,6 +95,7 @@ import {
   companionsOf,
   buildSection,
   dependencyBuildScripts,
+  refuseInstallInTheClear,
   pinnedName,
 } from "./add/plan-sections";
 import {
@@ -231,6 +232,7 @@ export async function planAdd(
   const declared: Partial<PluginPackageDeclaration> =
     check.reading.kind === "declared" ? check.reading.declaration : {};
   const { parse } = await import("@babel/parser");
+  await refuseInstallInTheClear(check, read, cwd, registry);
   const plan = pluginAddPlan({
     package: read.name,
     version: read.version,

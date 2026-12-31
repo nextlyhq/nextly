@@ -23,7 +23,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import {
@@ -52,6 +52,7 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import { ATTENTION_MAX_COLLECTIONS } from "../../../services/dashboard/attention-source";
 import { sanitizeConfig } from "../../../shared/types/config";
 import { releaseMemberKey } from "../../releases/release-member-key";
+import { ReleasesRepository } from "../../releases/releases-repository";
 import {
   RELEASE_MEMBERS_TABLE,
   RELEASES_TABLE,
@@ -1109,6 +1110,62 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     const fourth = await onePage("scheduled", admin, 1, third.nextBefore);
     expect(fourth.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
     expect(fourth.nextBefore).toBeUndefined();
+  }, 120_000);
+
+  it("reads the next batch of releases past the last one read, though a release in the batch before publishes while the walk reads it", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const ids = await seedDrafts(t);
+    const now = Date.now();
+    // A full batch of releases, each scheduling only a document no one may
+    // open, then one release after them the reader may open.
+    const crowd: string[] = [];
+    for (let i = 0; i < 100; i++) {
+      crowd.push(
+        await release(t, {
+          title: `Hidden ${i}`,
+          kind: "release",
+          when: new Date(now + DAY + i * 60_000),
+          members: [{ slug: POSTS, entryId: `gone-${i}`, action: "publish" }],
+        })
+      );
+    }
+    await release(t, {
+      title: "Last",
+      kind: "release",
+      when: new Date(now + DAY + 100 * 60_000),
+      members: [{ slug: POSTS, entryId: ids.teamDraft, action: "publish" }],
+    });
+    // While the walk reads the first batch's members, one release of that
+    // batch publishes, leaving the scheduled releases one fewer.
+    const read = ReleasesRepository.prototype.listMembersWindow;
+    let published = false;
+    const spy = vi
+      .spyOn(ReleasesRepository.prototype, "listMembersWindow")
+      .mockImplementation(async function (
+        this: ReleasesRepository,
+        ...args: Parameters<ReleasesRepository["listMembersWindow"]>
+      ) {
+        if (!published) {
+          published = true;
+          await t.adapter.update(
+            RELEASES_TABLE,
+            { state: "published" },
+            { and: [{ column: "id", op: "=", value: crowd[1]! }] }
+          );
+        }
+        return read.apply(this, args);
+      });
+    try {
+      // 🔴 The second batch starts past the last release the first read, so
+      // the release that moved up into the first hundred is still read.
+      const page = await onePage("scheduled", admin, 1);
+      expect(published).toBe(true);
+      expect(page.items.map(row => row.entryId)).toEqual([ids.teamDraft]);
+    } finally {
+      spy.mockRestore();
+    }
   }, 120_000);
 
   it("answers a forged Scheduled position with nothing the reader's own walk does not list, and refuses one of another shape", async () => {

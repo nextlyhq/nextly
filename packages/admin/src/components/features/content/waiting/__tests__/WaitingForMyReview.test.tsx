@@ -184,9 +184,17 @@ describe("WaitingForMyReview", () => {
 
     // 🔴 Still reading: announced as loading, with neither a "0 waiting"
     // count nor a table named for the view, so it never reads as empty.
-    expect(
-      screen.getByRole("status", { name: "Loading Waiting for my review" })
-    ).toBeInTheDocument();
+    const loading = screen.getByRole("status", {
+      name: "Loading Waiting for my review",
+    });
+    // The placeholder itself: eight body rows, each with a cell for every
+    // column the list draws.
+    const [, placeholderBody] = within(loading).getAllByRole("rowgroup");
+    const placeholderRows = within(placeholderBody!).getAllByRole("row");
+    expect(placeholderRows).toHaveLength(8);
+    for (const row of placeholderRows) {
+      expect(within(row).getAllByRole("cell")).toHaveLength(5);
+    }
     expect(
       screen.queryByRole("table", { name: "Waiting for my review" })
     ).not.toBeInTheDocument();

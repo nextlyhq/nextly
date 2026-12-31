@@ -39,6 +39,7 @@ import {
   type ActivitySubjectKind,
 } from "../../domains/audit/activity-subject";
 import type { MachineActorType } from "../../domains/audit/actor-kinds";
+import { NOT_AGENT_READ_ROWS } from "../../domains/audit/agent-read-rows";
 import {
   storedAttribution,
   storedId,
@@ -442,6 +443,8 @@ function feedConditions(
   // Activity log's, not the dashboard's: the feed and its count show what
   // people changed, and a run row has no entry or settings change to show.
   conditions.push({ column: "action", op: "!=", value: RUN_ACTIVITY_ACTION });
+  // Nor is what agents read, which is many times what anyone changes.
+  conditions.push(NOT_AGENT_READ_ROWS);
   const singlesClause = singlesKeptOffClause(singles);
   if (singlesClause !== undefined) conditions.push(singlesClause);
   const collectionsClause = collectionsKeptOffClause(

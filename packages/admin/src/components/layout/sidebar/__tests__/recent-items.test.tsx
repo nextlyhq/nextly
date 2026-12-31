@@ -300,6 +300,32 @@ describe("Recent in the Content panel", () => {
     expect(rows()).toBe(3);
   });
 
+  it("shows every item on the next page, where this page had room for fewer", () => {
+    resetDeviceMemoryForTests();
+    rememberLayout("recent-rows", 1);
+    const isActive = () => false;
+    const { rerender } = render(
+      <RecentItems items={[]} waiting isActive={isActive} />
+    );
+    const rows = () => document.querySelectorAll("li");
+    rerender(<RecentItems items={items} isActive={isActive} />);
+    // This page keeps the room it waited with, so nothing below it moves.
+    expect(rows()).toHaveLength(1);
+
+    // The person goes on, or loads the next page whole.
+    router.pathname = "/admin/collections/pages";
+    rerender(<RecentItems items={[]} waiting isActive={isActive} />);
+    expect(rows()).toHaveLength(3);
+    rerender(<RecentItems items={items} isActive={isActive} />);
+    // Every item, and Show all after them.
+    expect(screen.getAllByRole("link").map(link => link.textContent)).toEqual([
+      "Spring launch",
+      "Homepage",
+      "About us",
+      "Show all",
+    ]);
+  });
+
   it("records the item a click opens, wherever it opens", () => {
     render(<RecentItems items={items} isActive={() => false} />);
 

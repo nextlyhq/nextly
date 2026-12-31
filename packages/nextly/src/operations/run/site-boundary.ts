@@ -36,7 +36,7 @@
  * @module operations/run/site-boundary
  * @experimental
  */
-import { CALLER_OPTION_KEYS } from "../../direct-api/namespaces/helpers";
+import { CALLER_OPTION_KEYS } from "../../direct-api/caller-option-keys";
 import { NextlyError } from "../../errors/nextly-error";
 import type {
   OperationAccess,
@@ -108,6 +108,8 @@ const NAMED_READS: ReadonlySet<string> = new Set([
   "media.copiesOf",
   "versions.compare",
   "fields.describe",
+  // Judges what would be saved, and saves none of it.
+  "fields.check",
   "translations.sourceChange",
   "translations.units",
   "workflows.reviewState",

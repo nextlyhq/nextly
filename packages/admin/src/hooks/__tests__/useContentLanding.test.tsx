@@ -277,6 +277,32 @@ describe("where a click on Content lands, as the page has it", () => {
     });
   });
 
+  it("waits for the permission list before turning away a kept Scheduled View, and falls back only once it answers no or its read fails", () => {
+    state.preferences.data.contentLastList = "view:scheduled";
+    // Releases not readable yet only because the list is still on its way:
+    // settling now would open the first item instead of Scheduled.
+    state.readsReleases = false;
+    state.permissionList = { hasAnswer: false, retrying: false, error: null };
+    expect(landing()).toEqual({ status: "pending" });
+    state.readsReleases = true;
+    state.permissionList = { hasAnswer: true, retrying: false, error: null };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/content/scheduled" },
+    });
+    // A read that failed, and is not asked again, is the end of the wait.
+    state.readsReleases = false;
+    state.permissionList = {
+      hasAnswer: false,
+      retrying: false,
+      error: new Error("offline"),
+    };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
   it("does not open a kept list the server has not answered for this session", () => {
     // The device's copy of the person last confirmed here, drawn before the
     // server answered: after another person signed in, it is theirs.

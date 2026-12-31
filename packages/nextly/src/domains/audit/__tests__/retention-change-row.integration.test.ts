@@ -453,7 +453,8 @@ describe.each(getConfiguredTestDialects())(
         expect(windows).toEqual({
           activity: second?.metadata.activityAfter,
           auth: 180,
-          agentReads: 30,
+          // Agents' reads go with the activity log where it is kept shorter.
+          agentReads: second?.metadata.activityAfter === 7 ? 7 : 30,
         });
       },
       300_000

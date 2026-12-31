@@ -12,7 +12,7 @@
  *
  * The list answers `{ items, meta }`, walked by cursor: `meta.nextBefore` is
  * the `before` that reads the next page, `meta.hasNext` says whether there is
- * one, and `meta.incomplete` says some rows were left out because a check
+ * one, and `meta.incomplete` says some rows were left out, or name no document, because a check
  * could not be answered. There is no total: a count of the rows a reader may
  * see would mean judging every row of a table that only grows.
  *

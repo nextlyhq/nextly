@@ -166,5 +166,7 @@ export function queuedStubRun(): DataRunView {
     updatedAt: at,
     noRunner: null,
     runnerStopped: false,
+    // Queued, so a cancel stops it at once.
+    cancelsAtOnce: true,
   };
 }

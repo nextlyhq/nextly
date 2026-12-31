@@ -240,9 +240,17 @@ describe("ContentViewList", () => {
 
     // 🔴 Still reading: announced as loading, and no table named for the
     // View yet, so the page never reads as an empty list.
-    expect(
-      await screen.findByRole("status", { name: "Loading Drafts" })
-    ).toBeInTheDocument();
+    const loading = await screen.findByRole("status", {
+      name: "Loading Drafts",
+    });
+    // The placeholder itself: eight body rows, each with a cell for every
+    // column Drafts draws (title, collection, who edited, when).
+    const [, placeholderBody] = within(loading).getAllByRole("rowgroup");
+    const placeholderRows = within(placeholderBody!).getAllByRole("row");
+    expect(placeholderRows).toHaveLength(8);
+    for (const row of placeholderRows) {
+      expect(within(row).getAllByRole("cell")).toHaveLength(4);
+    }
     expect(
       screen.queryByRole("table", { name: "Drafts" })
     ).not.toBeInTheDocument();

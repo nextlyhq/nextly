@@ -253,9 +253,10 @@ export type ContentLanding =
   | { kind: "choose" }
   | { kind: "nothing-to-open" }
   // The landing reached a step whose answer is not in yet: the reader's pins
-  // (`pinsKnown`), or which plugin items they may open (`pluginItemsKnown`).
+  // (`pinsKnown`), which plugin items they may open (`pluginItemsKnown`), or
+  // whether a kept Scheduled View is theirs to open (`scheduledKnown`).
   // The caller waits, or, where that read failed, says it cannot tell.
-  | { kind: "unknown"; on: "pins" | "plugin-items" };
+  | { kind: "unknown"; on: "pins" | "plugin-items" | "scheduled" };
 
 /**
  * The Single a person is leaving, as its back link names it on Content's own
@@ -460,6 +461,7 @@ export function contentLanding({
   available,
   reviewsOffered,
   scheduledOffered = false,
+  scheduledKnown = true,
   pinned = [],
   leaving = null,
   pluginItemHrefs = [],
@@ -480,6 +482,12 @@ export function contentLanding({
   reviewsOffered: boolean;
   /** Whether the Scheduled View is offered to this reader: a reader of releases. */
   scheduledOffered?: boolean;
+  /**
+   * Whether `scheduledOffered` is an answer: it is judged by the permission
+   * list, a read of its own. A kept Scheduled View waits for it, so a
+   * permission still on its way never reads as one refused.
+   */
+  scheduledKnown?: boolean;
   /**
    * The reader's pins, oldest first, as the panel draws them under Pinned
    * (`usePinnedItems`), above every heading and not again in their group.
@@ -525,6 +533,9 @@ export function contentLanding({
     lastList !== left &&
     keptListReadable(lastList, lists, available)
   ) {
+    if (lastList === "view:scheduled" && !scheduledKnown) {
+      return { kind: "unknown", on: "scheduled" };
+    }
     const href = lastListHref(
       lastList,
       { reviews: reviewsOffered, scheduled: scheduledOffered },

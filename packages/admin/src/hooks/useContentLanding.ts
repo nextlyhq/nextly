@@ -171,8 +171,14 @@ function settledOrAsking(
   const permissionsError = permissionList.retrying
     ? null
     : permissionList.error;
-  // The pins are read just after the first render: waited for, never failed.
-  if (landing.on === "pins" || permissionsError === null) {
+  // The pins are read just after the first render, and a kept Scheduled View
+  // is asked about only while the permission read has not failed: waited
+  // for, never failed.
+  if (
+    landing.on === "pins" ||
+    landing.on === "scheduled" ||
+    permissionsError === null
+  ) {
     return { status: "pending" };
   }
   return {
@@ -310,6 +316,10 @@ export function useContentLanding({
       reviewsOffered: reviewsOfferedIn(waiting),
       // The admin's one releases capability, as the panel offers Scheduled by it.
       scheduledOffered: capabilities.canViewReleases,
+      // An answer once the permission list has given one, or its read has
+      // failed and is not being asked again: a kept Scheduled View then falls
+      // back as for a reader of no releases, rather than waiting for ever.
+      scheduledKnown: permissionsAnswered || (error !== null && !retrying),
       pinned,
       leaving,
       singleHref: singleAddress(addressOf, singles),
