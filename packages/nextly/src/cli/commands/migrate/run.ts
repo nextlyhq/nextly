@@ -31,6 +31,7 @@ import {
   recordedBeforeTheRun,
   serviceLoggerOf,
 } from "../../../domains/schema/migrate/deploy-step-deps";
+import { extensionSchemaWithRemoved } from "../../../domains/schema/migrate/drops-in-use";
 import {
   isNewDatabaseHistoryUnreadable,
   newDatabaseFieldGroupNaming,
@@ -605,6 +606,12 @@ export async function runMigrate(
           // Asked again under the run's lock, before its first file.
           recheckSaveRecords: recheckBeforeFiles(saveSettle, leftSaves),
           extensionSchema,
+          extensionSchemaWith: extensionSchemaWithRemoved({
+            config: configResult.config,
+            dialect,
+            fieldGroupTables: fieldGroups?.tables,
+            fieldGroupTypeColumns: fieldGroups?.typeColumns,
+          }),
           dialect,
           db,
           adapter,

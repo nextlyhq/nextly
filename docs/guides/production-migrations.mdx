@@ -184,6 +184,13 @@ the file is recorded applied it records one `deleted` event for each. A document
 way meanwhile keeps the one event it already has. `nextly migrate:down` does the same for a DOWN that
 drops a collection or Single: each document gets its event as soon as the DOWN commits.
 
+The run refuses to drop a collection or Single that something still uses, as the Schema Builder and
+`migrate:create` do. It stops before the first app migration, with nothing dropped, and names each
+use: a field that points at the entity, a foreign key a plugin or the app declares into its tables,
+or a column, index, foreign key or check another owner added to them. Remove what it names first,
+in a migration of its own or earlier in the same run, then run `nextly migrate` again. A migration
+written by hand with no snapshot beside it is judged the same way.
+
 If you edit the generated file, or run a dialect's own variant of it (`<name>.mysql.sql`), keep the drop a plain `DROP TABLE` of that table, with no rename to or from it. A file whose
 snapshot says an entity is deleted, but which does not plainly drop its table, is refused before any
 statement runs, naming the file and the entity. Line endings are not an edit.
@@ -605,6 +612,9 @@ export default defineConfig({
 - **A migration that deletes data** (a dropped collection, table or column) needs the same consent
   as the command: set `NEXTLY_ACCEPT_DATA_LOSS` to the tables it may delete from. Without it the
   start refuses that file, logs why, and serves the database as it is.
+- **A migration that drops a collection or Single something still uses** applies nothing, as with the
+  command. The start logs the refusal, which names each use and what to remove first, and the app
+  continues on the database as it is.
 - **An older build** whose migrations folder lacks a migration the database records applied (a
   rollback, or an old preview sharing the database) writes nothing, logs a warning naming each
   missing migration, and starts, serving the database as the newer build left it.

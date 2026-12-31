@@ -26,6 +26,7 @@ import {
 } from "../domains/schema/busy-table/bounds";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import type { DeployStepDeps } from "../domains/schema/migrate/deploy-step-deps";
+import type { ExtensionSchemaWithRemoved } from "../domains/schema/migrate/drops-in-use";
 import {
   pluginMigrationArgs,
   type PluginMigrationSet,
@@ -61,6 +62,8 @@ interface MigrateCoreLike {
   (deps: {
     /** See `MigrateCoreDeps.extensionSchema`. */
     extensionSchema: ExtensionSchema | undefined;
+    /** See `MigrateCoreDeps.extensionSchemaWith`. */
+    extensionSchemaWith?: ExtensionSchemaWithRemoved;
     dialect: AdapterLike["dialect"];
     db: unknown;
     adapter: AdapterLike;
@@ -422,6 +425,9 @@ async function applyBootMigrations(
         migrationsDir: run.migrationsDir,
       })
   );
+  const { extensionSchemaWithRemoved } = await import(
+    "../domains/schema/migrate/drops-in-use"
+  );
   const extensionSchema = await compileExtensionSchema({
     ...(fieldGroups === undefined
       ? {}
@@ -449,6 +455,12 @@ async function applyBootMigrations(
       });
     },
     extensionSchema,
+    extensionSchemaWith: extensionSchemaWithRemoved({
+      config: args.config,
+      dialect: adapter.dialect,
+      fieldGroupTables: fieldGroups?.tables,
+      fieldGroupTypeColumns: fieldGroups?.typeColumns,
+    }),
     dialect: adapter.dialect,
     db: adapter.getDrizzle(),
     adapter,

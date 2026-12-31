@@ -180,14 +180,18 @@ export function command(said: string[] = []): {
   };
 }
 
-/** Runs `nextly migrate:create --name=<name>` over `config`; answers the SQL it wrote, or its refusal. */
+/**
+ * Runs `nextly migrate:create --name=<name>` over `config`; answers the SQL it wrote, or its refusal.
+ * The file is named after the ones before it, or by `at`.
+ */
 export async function migrateCreate(
   config: unknown,
-  name: string
+  name: string,
+  at?: Date
 ): Promise<{ sql: string; refused?: string }> {
   loaded.config = config;
   clock += 1;
-  vi.setSystemTime(new Date(Date.UTC(2026, 10, 13, 12, 0, 0, clock)));
+  vi.setSystemTime(at ?? new Date(Date.UTC(2026, 10, 13, 12, 0, 0, clock)));
   const { context, said } = command();
   const printed = vi.spyOn(console, "error").mockImplementation(message => {
     said.push(String(message));

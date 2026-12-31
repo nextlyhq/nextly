@@ -8,6 +8,9 @@
  * at its table, or its table holds a plugin's column and index. The refusal names that use, and the
  * entity, its rows and the plugin's column, values and index stay whole.
  *
+ * A production start that runs the migrations drops nothing either: it logs the refusal and serves
+ * the database as it is.
+ *
  * What the run itself takes away first is no use: a file that stops naming the entity, applied by
  * the same run before the drop, lets it through.
  */
@@ -27,7 +30,6 @@ import {
   columnValues,
   liveForeignKeys,
   liveIndexes,
-  markerPlugin,
   plainTags,
   settings,
 } from "../../../domains/collections/__tests__/helpers/collection-dependents-fixtures";
@@ -38,6 +40,11 @@ import { buildExtensionSchema } from "../../../domains/schema/extension/build-ex
 import { buildPluginMigration } from "../../../domains/schema/migrate-create/generate-plugin";
 import { computeMigrationHash } from "../../../domains/schema/migrate-create/snapshot-io";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import {
+  _resetBootMigrationsGateForTest,
+  assertBootMigrationsNotRefused,
+} from "../../../init/boot-migrations-gate";
+import { runProdMigrationsIfEnabled } from "../../../init/prod-migrations";
 import { definePlugin } from "../../../plugins/plugin-context";
 import type { TestDialect } from "../../../plugins/test-nextly";
 import { CORE_TABLE_NAMES } from "../../../schemas/index";
@@ -145,6 +152,30 @@ async function linkerPlugin() {
     },
   });
 }
+
+/**
+ * A plugin that adds a hidden column and an index to TAGS's table wherever that table is there. Once
+ * the configuration drops the collection, its hook says nothing of them, while the database holds
+ * both, with the column's values.
+ */
+const markerWhereTagsAre = definePlugin({
+  name: MARKER_PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    schema: {
+      extend: [
+        ({ schema }) => {
+          if (schema.getTable(TAGS_TABLE) === undefined) return;
+          schema.extendTable(TAGS_TABLE, {
+            columns: { [MARKER_COLUMN]: col.shortText({ nullable: true }) },
+            indexes: [{ columns: [MARKER_COLUMN] }],
+          });
+        },
+      ],
+    },
+  },
+});
 
 /** The Single without the field that names TAGS. */
 const settingsWithoutTags = defineSingle({
@@ -335,7 +366,7 @@ describeEachDialect(
     it("refuses a drop of a collection whose table holds a plugin's column and index, naming them", async () => {
       await startedWith(
         dialect,
-        appWith({ collections: [plainTags], plugins: [markerPlugin] }),
+        appWith({ collections: [plainTags], plugins: [markerWhereTagsAre] }),
         TAGS_TABLE
       );
       const quote = (name: string) =>
@@ -349,7 +380,7 @@ describeEachDialect(
       droppedByHand(dialect, TAGS_ENTITY);
 
       const refused = await migrate(
-        appWith({ collections: [], plugins: [markerPlugin] })
+        appWith({ collections: [], plugins: [markerWhereTagsAre] })
       );
 
       expect(refused, "applied").toContain(
@@ -366,17 +397,128 @@ describeEachDialect(
       expect((await attempted()).join()).not.toContain("dropped_by_hand");
     });
 
-    it("applies a drop of a collection nothing uses", async () => {
+    it("drops nothing at a production start, which logs the refusal and serves on", async () => {
+      await startedWith(
+        dialect,
+        appWith({ collections: [plainTags], singles: [settings] }),
+        TAGS_TABLE
+      );
+      droppedByHand(dialect, TAGS_ENTITY);
+      const logged: { level: string; line: string }[] = [];
+      const keep = (level: string) => (line: unknown) => {
+        logged.push({ level, line: String(line) });
+      };
+      const config = appWith({ collections: [], singles: [settings] });
+      const started = {
+        ...config,
+        db: {
+          ...config.db,
+          runMigrationsOnBoot: true,
+          migrationsDir: join(project.dir, "migrations"),
+          uiSchemaFile: join(project.dir, "ui-schema.json"),
+        },
+      } as never;
+      vi.stubEnv("NODE_ENV", "production");
+      // The operator has agreed to the deletion: the use is all that refuses it.
+      vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", TAGS_TABLE);
+      try {
+        const migrated = await runProdMigrationsIfEnabled({
+          config: started,
+          served: started,
+          adapter: Object.assign(project.adapter, { dialect }) as never,
+          logger: {
+            debug: keep("debug"),
+            info: keep("info"),
+            warn: keep("warn"),
+            error: keep("error"),
+          },
+        });
+
+        expect(migrated).toBe(false);
+        // The start is let through, and so is every later one of the process.
+        expect(() => assertBootMigrationsNotRefused()).not.toThrow();
+      } finally {
+        vi.unstubAllEnvs();
+        _resetBootMigrationsGateForTest();
+      }
+
+      const refusals = logged.filter(({ line }) =>
+        line.includes(
+          `"${TAGS}" cannot be deleted while other schema depends on it.`
+        )
+      );
+      expect(
+        refusals.map(({ level }) => level),
+        logged.map(({ line }) => line).join("\n")
+      ).toEqual(["error"]);
+      expect(refusals[0].line).toContain(`the Single ${SETTINGS}.featured`);
+      expect(refusals[0].line).toContain("The app will continue");
+      expect(await columnValues(project.adapter, TAGS_TABLE, "id")).toEqual([
+        "row1",
+      ]);
+      expect((await attempted()).join()).not.toContain("dropped_by_hand");
+    });
+
+    it("applies a drop of a collection nothing uses, and its table and rows are gone", async () => {
       await startedWith(
         dialect,
         appWith({ collections: [plainTags] }),
         TAGS_TABLE
       );
+      expect(await columnValues(project.adapter, TAGS_TABLE, "id")).toEqual([
+        "row1",
+      ]);
       droppedByHand(dialect, TAGS_ENTITY);
 
       expect(await migrate(appWith({ collections: [] }))).toBeUndefined();
 
       expect(await stands(TAGS_TABLE)).toBe(false);
+      await expect(
+        columnValues(project.adapter, TAGS_TABLE, "id")
+      ).rejects.toThrow();
+      const rows = await project.adapter.select<{ slug: string }>(
+        "dynamic_collections",
+        {}
+      );
+      expect(rows.map(row => row.slug)).not.toContain(TAGS);
+      expect((await attempted()).join()).toContain("dropped_by_hand");
+    });
+
+    it("applies the whole history to a new database, a drop of what today's configuration keys to again included", async () => {
+      const config = appWith({ collections: [], singles: [home] }, [
+        linksToHome,
+      ]);
+      await boot(dialect);
+      expect(
+        (
+          await migrateCreate(
+            appWith({ collections: [], singles: [home] }),
+            "start"
+          )
+        ).refused
+      ).toBeUndefined();
+      droppedByHand(dialect, {
+        kind: "singles",
+        slug: HOME,
+        table: HOME_TABLE,
+      });
+      // Written after the drop: the Single is made again, now with the key into it.
+      expect(
+        (
+          await migrateCreate(
+            config,
+            "again",
+            new Date(Date.UTC(2026, 10, 13, 14))
+          )
+        ).refused
+      ).toBeUndefined();
+
+      expect(await migrate(config)).toBeUndefined();
+
+      expect(await stands(HOME_TABLE)).toBe(true);
+      expect(
+        (await liveForeignKeys(project.adapter, dialect, LINKS_TABLE)).join()
+      ).toContain(HOME_TABLE);
     });
 
     it("applies a drop once an earlier file of the same run stops naming the collection", async () => {

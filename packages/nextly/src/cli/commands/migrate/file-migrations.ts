@@ -25,6 +25,10 @@ import {
   runRecordedAttempt,
   snapshotsEquivalent,
 } from "../../../domains/schema/migrate/drift-reconcile";
+import type {
+  ExtensionSchemaWithRemoved,
+  JudgedFile,
+} from "../../../domains/schema/migrate/drops-in-use";
 import {
   isFieldGroupTransition,
   refuseFieldGroupTransitionOnLegacy,
@@ -73,6 +77,7 @@ import {
   runFileHistories,
 } from "../../../domains/schema/ownership/going-indexes";
 import { judgeIndexDrops } from "../../../domains/schema/ownership/index-drop-targets";
+import type { OwnerRecord } from "../../../domains/schema/ownership/owner-registry";
 import { withoutRecordedPluginElements } from "../../../domains/schema/ownership/recorded-drift";
 import {
   readingOthersElements,
@@ -113,6 +118,7 @@ import type { ParsedMigration } from "./options";
 import {
   changeFilesFrom,
   retirementContextOf,
+  retirementsOfFile,
   withApplied,
 } from "./pending-files";
 
@@ -301,6 +307,47 @@ async function upWithoutUniquesAlreadyThere(
   };
 }
 
+/** Refuses the run, before its first file, where one of `files` drops an entity still in use. */
+async function refuseFilesDroppingInUse(
+  args: Parameters<typeof runFileMigrations>[0],
+  run: {
+    files: readonly ParsedMigration[];
+    runs: ReadonlySet<ParsedMigration>;
+    metaDir: string;
+    ownerRows: readonly OwnerRecord[];
+  }
+): Promise<void> {
+  const { dialect } = args;
+  const judged: JudgedFile[] = [];
+  let before: SnapshotFile | null = null;
+  for (const file of run.files) {
+    const snapshot = await loadTargetSnapshot(run.metaDir, file.name);
+    judged.push({
+      name: file.name,
+      statements: splitSqlStatements(file.upSql, dialect, file),
+      snapshot,
+      runs: run.runs.has(file),
+      retirements: retirementsOfFile(file, before, snapshot, dialect),
+    });
+    before = snapshot ?? before;
+  }
+  const { refuseDropsInUse } = await import(
+    "../../../domains/schema/migrate/drops-in-use"
+  );
+  await refuseDropsInUse({
+    files: judged,
+    adapter: args.adapter as unknown as DrizzleAdapter,
+    db: args.db,
+    dialect,
+    extensionSchema: args.extensionSchema ?? null,
+    ...(args.extensionSchemaWith === undefined
+      ? {}
+      : { extensionSchemaWith: args.extensionSchemaWith }),
+    configuredPlugins: args.configuredPlugins,
+    ownerRows: run.ownerRows,
+  });
+}
+
 /** An app migration file `runFileMigrations` has just applied, with the point before it. */
 export interface AppliedAppMigration {
   /** Its base name. */
@@ -376,6 +423,8 @@ export async function runFileMigrations(args: {
    * the app's tables, read by the check that a file removes none of it.
    */
   extensionSchema?: ExtensionSchema;
+  /** As `MigrateCoreDeps.extensionSchemaWith`. */
+  extensionSchemaWith?: ExtensionSchemaWithRemoved;
   /**
    * Every plugin the configuration lists, whatever it declares (`MigrateCoreDeps.declaredPlugins`):
    * a plugin among them removes its own parts with a file, one not among them is gone and removes
@@ -476,6 +525,16 @@ export async function runFileMigrations(args: {
     pending: all.filter(m => !plan.done.has(m)),
     runs: new Set(all.filter(m => plan.runs.has(m)).map(m => m.name)),
     snapshotOf: name => loadTargetSnapshot(metaDir, name),
+  });
+
+  // No file drops a collection or Single something still uses (`drops-in-use.ts`). Asked before the
+  // check below, which would name only the parts another owner built on the table: this names the
+  // entity, every use of it, and what to do about each.
+  await refuseFilesDroppingInUse(args, {
+    files: all.filter(m => plan.done.has(m) || plan.runs.has(m)),
+    runs: plan.runs,
+    metaDir,
+    ownerRows: fileOwnerRows,
   });
 
   // What the run's files remove takes no element another owner built on the app's tables: an

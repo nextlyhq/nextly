@@ -9,6 +9,7 @@ import type {
   reconcileCore,
 } from "../../../domains/schema/migrate/core-reconcile";
 import type { DataLossConsent } from "../../../domains/schema/migrate/data-loss-consent";
+import type { ExtensionSchemaWithRemoved } from "../../../domains/schema/migrate/drops-in-use";
 import type { MigrationOrphanScope } from "../../../domains/schema/migrate/permission-orphans";
 import type { PluginEntitySources } from "../../../domains/schema/migrate/plugin/plugin-collection-sources";
 import type { PluginMigrationSet } from "../../../domains/schema/migrate/plugin/run-plugin-migrations";
@@ -52,6 +53,12 @@ export interface MigrateCoreDeps {
    * cannot forget it; compile with `compileExtensionSchema`.
    */
   extensionSchema: ExtensionSchema | undefined;
+  /**
+   * The same configuration compiled with entities removed from it seeded back, so what a plugin
+   * still adds to a table a file drops is named (`drops-in-use.ts`). Without it, only what
+   * `extensionSchema` and the database's own record say is.
+   */
+  extensionSchemaWith?: ExtensionSchemaWithRemoved;
   /**
    * Plugin ids that ship migration modules.
    *

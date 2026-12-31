@@ -383,7 +383,7 @@ function retypedByFiles(
 }
 
 /** What `file` retires between the newest snapshot before it and its own (`fileRetirements`). */
-function retirementsOfFile(
+export function retirementsOfFile(
   file: ParsedMigration,
   before: SnapshotFile | null,
   target: SnapshotFile | null,

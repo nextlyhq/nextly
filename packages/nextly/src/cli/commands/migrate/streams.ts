@@ -275,6 +275,9 @@ export async function runMigrationStreams(
     ...(deps.extensionSchema === undefined
       ? {}
       : { extensionSchema: deps.extensionSchema }),
+    ...(deps.extensionSchemaWith === undefined
+      ? {}
+      : { extensionSchemaWith: deps.extensionSchemaWith }),
     ...(deps.declaredPlugins === undefined
       ? {}
       : { configuredPlugins: deps.declaredPlugins }),
