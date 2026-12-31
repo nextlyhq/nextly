@@ -160,6 +160,25 @@ describe("a whole text among the fields", () => {
     expect(markdown(card.body)).toBe("Fresh.");
   });
 
+  it("is read in the one item of a field that takes several, which a read gives as a list", async () => {
+    const pull = document(paragraph(text("Pull.")), VIDEO);
+    const second = String(markdown(pull)).split("\n\n")[1];
+    // Of the field group it is of already, whether or not that is said again.
+    for (const said of [{}, { _componentType: "pull" }]) {
+      const { fields, problems } = await read({
+        top: { ...top, fields: [EITHER] },
+        entry: { either: [{ id: "e1", _componentType: "pull", quote: pull }] },
+        fields: { either: { ...said, quote: `Push.\n\n${second}` } },
+      });
+      expect(problems).toEqual([]);
+      const { root } = (fields.either as Item).quote as {
+        root: { children: object[] };
+      };
+      expect(root.children[0]).toMatchObject({ children: [{ text: "Push." }] });
+      expect(root.children[1]).toEqual(VIDEO);
+    }
+  });
+
   it("is told with what the change could not keep", async () => {
     const { texts } = await read({
       richText: { body: { markdown: "On Monday.", removeBlocks: [1] } },

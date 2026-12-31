@@ -976,6 +976,39 @@ describe.each(getConfiguredTestDialects())(
       expect(now).toContain("first");
     });
 
+    it("looks for many texts in the versions with as many statements as for two", async () => {
+      /** How many statements a dry run sends that removes all of `count` rows but the first. */
+      const statementsFor = async (count: number): Promise<number> => {
+        const parts = Array.from({ length: count }, (_, at) => ({
+          words: plain(`Part ${at}.`),
+        }));
+        const id = await made(TEXTS, { title: "T", parts, status: "draft" });
+        const now = JSON.parse(await stored(TEXTS, id)) as {
+          parts: { id: string }[];
+        };
+        const [first, ...rest] = now.parts;
+        const recorder = await recordStatements(adapterOf(site.t), dialect);
+        try {
+          const dry = await update(
+            TEXTS,
+            id,
+            {
+              fields: { parts: [{ id: first.id }] },
+              removeRows: rest.map(row => row.id),
+            },
+            { dryRun: true }
+          );
+          expect(dry.status).toBe("planned");
+          return recorder.statements.length;
+        } finally {
+          recorder.uninstall();
+        }
+      };
+      // The first fills what is kept between runs.
+      await statementsFor(3);
+      expect(await statementsFor(20)).toBe(await statementsFor(3));
+    });
+
     it("says what a draft can't empty as a whole, and what empties it", async () => {
       const id = await waitingWith(
         { seo: { line: "l" }, parts: [{ words: plain("w") }] },

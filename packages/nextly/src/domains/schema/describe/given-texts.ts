@@ -250,7 +250,9 @@ class TextsReader {
           )
         : value;
     }
-    if (!Array.isArray(value)) return this.#itemOf(value, held, field, at);
+    if (!Array.isArray(value)) {
+      return this.#itemOf(value, theOneOf(held), field, at);
+    }
     const known = byId(held);
     const rows: unknown[] = [];
     for (const [index, row] of value.entries()) {
@@ -477,9 +479,13 @@ type Step =
     }
   | { readonly refusal: Refusal };
 
+/** The one item of a field that holds one, which is read as a list of it where it may be of several field groups. */
+const theOneOf = (held: unknown): unknown =>
+  Array.isArray(held) ? held[0] : held;
+
 /** The group `name` of `into`: a part of one is given as it is. */
 function groupAt(into: Item, name: string, value: unknown): Step {
-  const held: unknown = Array.isArray(value) ? value[0] : value;
+  const held = theOneOf(value);
   if (Object.hasOwn(into, name)) {
     const given = into[name];
     return isItem(given) ? { into: given, held } : { refusal: NO_TEXT };
