@@ -13,6 +13,7 @@ import {
   validateEntryData,
   type ValidatableField,
 } from "../../../shared/lib/entry-validation";
+import { slugAsStored } from "../../collections/services/slug-as-stored";
 import { containedComponentResolver } from "../../versions/tag-component-types";
 
 import {
@@ -50,12 +51,11 @@ export async function askTheFields(
   const rows = new RowsById();
   const told = [input.refused, judging.unusable];
   for (const each of judging.entities) {
-    const issues = await issuesOf(
-      each,
-      asSaved(each, input, rows),
-      await inGroups(each.entity),
-      judging
-    );
+    const values = asSaved(each, input, rows);
+    const issues = [
+      ...addressIssues(each, values, judging),
+      ...(await issuesOf(each, values, await inGroups(each.entity), judging)),
+    ];
     // The save makes no row of one with nothing in it.
     if (
       refusedOnlyForRequired(issues) &&
@@ -68,6 +68,23 @@ export async function askTheFields(
       await tellIssue(each.entity, issue, judging);
     }
   }
+}
+
+/**
+ * What is wrong with an entry's address, by the rule its save stores one by. The address the entry
+ * is saved at is kept as it is.
+ */
+function addressIssues(
+  { entity: { kind, slug: collection } }: JudgedEntity,
+  { slug }: Item,
+  { entry }: Judging
+): Issue[] {
+  if (kind !== "collection" || typeof slug !== "string") return [];
+  if (slug.trim() === "" || slug === entry?.stored.slug) return [];
+  const read = slugAsStored(collection, slug);
+  return "problem" in read
+    ? [{ path: "slug", code: "INVALID_FORMAT", message: read.problem }]
+    : [];
 }
 
 /** What the save's own validation says of `values`, those of one entity. */

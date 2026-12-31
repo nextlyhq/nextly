@@ -10,6 +10,7 @@
  *   what that holds;
  * - a decimal of an item is read as its own row holds it;
  * - a title and an address nobody gave are those the create makes, for the rules and the fields too;
+ * - an address the collection can't store is told of, given to a new entry or to one that is stored;
  * - an item of a field that offers field groups by a list says which it is, where the list has one;
  * - a field's own `validate` is run by the save alone, at every depth.
  *
@@ -60,6 +61,7 @@ const WRAP = "cnt-wrap";
 const VOUCHED = "cnt-vouched";
 const NAMED = "cnt-named";
 const LOCKED = "cnt-locked";
+const PATHS = "cnt-paths";
 const NOT_YOURS = "FIELD_NOT_YOURS_TO_CHANGE";
 
 /** How often a field's own `validate` was run. */
@@ -159,6 +161,12 @@ describe.each(getConfiguredTestDialects())(
             ],
           }),
           defineCollection({
+            slug: PATHS,
+            dbName: "cnt_paths",
+            db: { slugPaths: true },
+            fields: [text({ name: "title" })],
+          }),
+          defineCollection({
             slug: RULED,
             dbName: "cnt_ruled",
             fields: [
@@ -237,7 +245,7 @@ describe.each(getConfiguredTestDialects())(
       await account(t, "ada", "Ada", minute(1));
       await makeSuperAdmin(t, "ada");
       await account(t, "ed", "Ed", minute(2));
-      const may = [RULED, BLOCKS, DRAFTS, NAMED, LOCKED].flatMap(
+      const may = [RULED, BLOCKS, DRAFTS, NAMED, LOCKED, PATHS].flatMap(
         (slug): [string, string][] => [
           ["read", slug],
           ["create", slug],
@@ -442,6 +450,29 @@ describe.each(getConfiguredTestDialects())(
         told: [["title", "TOO_LONG"]],
         refused: [["title", "TOO_LONG"]],
       });
+    });
+
+    it("tells of an address the collection can't store, given to a new entry or to one that is stored", async () => {
+      const { item } = await ed().create({
+        collection: PATHS,
+        data: { title: "T", slug: "docs/install" },
+      });
+      const id = String((item as { id: unknown }).id);
+      for (const slug of ["docs//install", "admin/pages"]) {
+        for (const on of [undefined, id]) {
+          expect(await both(PATHS, { title: "T", slug }, on)).toEqual({
+            told: [["slug", "INVALID_FORMAT"]],
+            refused: [["slug", "INVALID_FORMAT"]],
+          });
+        }
+      }
+      // The control: one it can store, and the entry's own sent back.
+      expect(
+        await both(PATHS, { title: "T", slug: "docs/start" })
+      ).toMatchObject({ told: [], saved: { slug: "docs/start" } });
+      expect(
+        await both(PATHS, { title: "T2", slug: "docs/install" }, id)
+      ).toMatchObject({ told: [], saved: { slug: "docs/install" } });
     });
 
     it("tells of an address the rules take from a new entry", async () => {
