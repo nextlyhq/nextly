@@ -23,6 +23,11 @@
  * and every later call answers that module. On such a host the engine loads
  * with the boot rather than on first use, as much as before it was deferred.
  *
+ * On `globalThis`, as the rest of the start's state is, so the engine one copy
+ * of this module loaded is found by another: a server that bundles Nextly, or
+ * installs it twice, can hold several, and only the copy that registers the
+ * services runs the boot's step.
+ *
  * @module shared/lib/blocks-engine-on-demand
  */
 import { createRequire } from "node:module";
@@ -36,7 +41,9 @@ type BlocksEngine = typeof BlocksEngineModule;
 
 const load = createRequire(import.meta.url);
 
-let engine: BlocksEngine | undefined;
+const globalForEngine = globalThis as unknown as {
+  __nextly_blocksEngine?: BlocksEngine;
+};
 
 /** Whether this Node loads an ES module through `require`. */
 function requireLoadsModules(): boolean {
@@ -50,13 +57,21 @@ function requireLoadsModules(): boolean {
  * boot, before any service can ask for the engine.
  */
 export async function loadBlocksEngineWhereRequireCannot(): Promise<void> {
-  if (engine !== undefined || requireLoadsModules()) return;
-  engine = await import("@nextlyhq/blocks-engine");
+  if (
+    globalForEngine.__nextly_blocksEngine !== undefined ||
+    requireLoadsModules()
+  ) {
+    return;
+  }
+  globalForEngine.__nextly_blocksEngine = await import(
+    "@nextlyhq/blocks-engine"
+  );
 }
 
 /** The blocks engine's root entry, loaded on the first call. */
 export function blocksEngine(): BlocksEngine {
-  if (engine !== undefined) return engine;
+  const loaded = globalForEngine.__nextly_blocksEngine;
+  if (loaded !== undefined) return loaded;
   if (!requireLoadsModules()) {
     // Only before the boot has run on a host without `require(esm)`: named
     // here, rather than left to `require`'s ERR_REQUIRE_ESM, which would not
@@ -72,6 +87,7 @@ export function blocksEngine(): BlocksEngine {
         "services start, and cannot be loaded on demand before that.",
     });
   }
-  engine = load("@nextlyhq/blocks-engine") as BlocksEngine;
+  const engine = load("@nextlyhq/blocks-engine") as BlocksEngine;
+  globalForEngine.__nextly_blocksEngine = engine;
   return engine;
 }
