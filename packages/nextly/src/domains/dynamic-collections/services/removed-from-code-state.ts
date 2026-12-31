@@ -341,7 +341,7 @@ async function recordedDrops(
   try {
     const source = await readRegistrySource({
       migrationsDir,
-      isApplied: async name => ledger.get(name)?.applied === true,
+      isApplied: name => Promise.resolve(ledger.get(name)?.applied === true),
     });
     if (source.kind === "none" && source.reason === "unreadable") {
       return "unread";
