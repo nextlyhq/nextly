@@ -1419,8 +1419,13 @@ export async function ensureLocalizedCompanions(
   const groups = localizableConfigEntities(owned, fieldGroupTable);
 
   // How a companion created here takes what the main table already holds, for the configuration's
-  // entities and the Schema Builder's alike.
-  const seededCreation = (kind: I18nTransitionKind, slug: string) => ({
+  // entities and the Schema Builder's alike. `repairUntracked` is the configuration's alone: a
+  // Builder table with no record is one the Builder made itself, which owes nothing.
+  const seededCreation = (
+    kind: I18nTransitionKind,
+    slug: string,
+    repairUntracked = options.repairUntracked === true
+  ) => ({
     // Turns creation into a transition: content already on the main table is
     // copied in as this locale's rows, instead of being left behind an empty
     // companion that reads null.
@@ -1446,7 +1451,7 @@ export async function ensureLocalizedCompanions(
             defaultLocale: transitions.defaultLocale,
             // Only under supervision. A from-birth localized entity is untracked too and
             // owes nothing, so an unattended pass must not read absence as a debt.
-            repairUntracked: options.repairUntracked === true,
+            repairUntracked,
           })
       : undefined,
     settleTransition: transitions
@@ -1649,7 +1654,9 @@ export async function ensureLocalizedCompanions(
   // and seeded with the default language's text, here, by `nextly migrate` and a start alike. The
   // Builder makes and drops those tables itself; the one it never made is that of an entity whose
   // only translated fields sit inside a group with no name, which an earlier release did not see,
-  // and that one is created here, seeded with the default language's text from the main table.
+  // and that one is created here, seeded with the default language's text from the main table. A
+  // run that made it and stopped before its copy left the record at `enabling`; the next pass
+  // finds the table and finishes the copy, as it does for the configuration's.
   if (phase === "afterApply") {
     const [{ readLayoutScanEntities }, { builtByFor }] = await Promise.all([
       import("../../di/layout-scan-entities"),
@@ -1676,28 +1683,21 @@ export async function ensureLocalizedCompanions(
         dialect,
         status: publishesPerLanguage(entity),
       };
-      if (
-        !(await (adapter as unknown as DrizzleAdapter).tableExists(
-          companionTableName
-        ))
-      ) {
-        let created = true;
-        await ensureCompanionTable(
-          adapter as unknown as DrizzleAdapter,
-          { ...builderEntityArgs, ...seededCreation(kind, entity.slug) },
-          error => {
-            logger.error(
-              `Could not create the translations table for "${entity.slug}" (${companionTableName}). ` +
-                `Writes in a non-default locale will be refused until it exists: ` +
-                `${error instanceof Error ? error.message : String(error)}`
-            );
-            failures.push(entity.slug);
-            created = false;
-          }
-        );
-        // Created whole from the entity's fields, with nothing left to bring into step.
-        if (!created) continue;
-      }
+      let prepared = true;
+      await ensureCompanionTable(
+        adapter as unknown as DrizzleAdapter,
+        { ...builderEntityArgs, ...seededCreation(kind, entity.slug, false) },
+        error => {
+          logger.error(
+            `Could not prepare the translations table for "${entity.slug}" (${companionTableName}). ` +
+              `Writes in a non-default locale will be refused until it is: ` +
+              `${error instanceof Error ? error.message : String(error)}`
+          );
+          failures.push(entity.slug);
+          prepared = false;
+        }
+      );
+      if (!prepared) continue;
       await reconcileCompanionColumns(
         adapter as unknown as DrizzleAdapter,
         {

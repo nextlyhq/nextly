@@ -20,6 +20,11 @@ import { ensureLocalizedCompanions } from "../../../cli/commands/dev-build";
 import type { CommandContext } from "../../../cli/program";
 import { createLogger } from "../../../cli/utils/logger";
 import { defineConfig } from "../../../config";
+import { MetaService } from "../../meta/services/meta-service";
+import {
+  beginI18nTransition,
+  readI18nTransitionState,
+} from "../migration/transition-state";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import {
   createTestNextly,
@@ -210,6 +215,100 @@ describe.each(getConfiguredTestDialects())(
         ).subtitle;
       expect(await read("en")).toBe("Kept");
       expect(await read("es")).toBe("Conservado");
+    }, 120_000);
+
+    // A run that made that table stopped before its copy: the table stands, the record says
+    // `enabling`, and no default-language row was copied. The next pass finishes the copy.
+    it("finishes the copy into the translations table an interrupted run made for one whose only translated field is inside a group with no name", async () => {
+      const NOTES = "dc_bnotes";
+      t = await createTestNextly({
+        dialect,
+        basePath,
+        db: DB,
+        localization: LOCALIZATION,
+      });
+      const title = { name: "title", type: "text", localized: false };
+      await t.getService("collectionService").createCollection(
+        {
+          name: "bnotes",
+          label: "Note",
+          localized: true,
+          fields: [title],
+        } as Parameters<CollectionService["createCollection"]>[0],
+        {}
+      );
+      await dispatchCollections(
+        {} as unknown as Parameters<typeof dispatchCollections>[0],
+        "applySchemaChanges",
+        { collectionName: "bnotes" },
+        {
+          fields: [
+            title,
+            { type: "group", fields: [{ name: "subtitle", type: "text" }] },
+          ],
+          confirmed: true,
+          schemaVersion: 1,
+        }
+      );
+      const created = await t.nextly.create({
+        collection: "bnotes",
+        locale: "en",
+        data: { title: "Note", subtitle: "Kept" },
+      });
+      const id = (created.item as { id: string }).id;
+
+      const run = (statement: string) => t!.adapter.executeQuery(statement);
+      const [mainBefore] = await t.adapter.executeQuery<{ n: number }>(
+        dialect === "sqlite"
+          ? `SELECT COUNT(*) AS n FROM pragma_table_info('${NOTES}') WHERE name = 'subtitle'`
+          : `SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_name = '${NOTES}' AND column_name = 'subtitle'`
+      );
+      if (Number(mainBefore?.n) === 0) {
+        await run(`ALTER TABLE ${q(NOTES)} ADD COLUMN ${q("subtitle")} text`);
+      }
+      await run(
+        `UPDATE ${q(NOTES)} SET ${q("subtitle")} = 'Kept' WHERE ${q("id")} = '${id}'`
+      );
+      // The table made, its copy not run, and the record left at `enabling`.
+      await run(`DELETE FROM ${q(`${NOTES}_locales`)}`);
+      const meta = new MetaService(t.adapter as never, {
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+        debug: () => {},
+      });
+      const store: Parameters<typeof readI18nTransitionState>[0] = {
+        getEntry: key => meta.getEntry(key),
+        set: (key, v) => meta.set(key, v),
+        insertIfAbsent: (key, v) => meta.insertIfAbsent(key, v),
+        compareAndSet: (key, expected, next) =>
+          meta.compareAndSet(key, expected, next),
+        delete: key => meta.delete(key),
+      };
+      await beginI18nTransition(store, {
+        kind: "collection",
+        slug: "bnotes",
+        sourceLocale: "en",
+      });
+
+      await ensureLocalizedCompanions(
+        defineConfig({ localization: LOCALIZATION, collections: [] }) as never,
+        t.adapter as never,
+        {
+          logger: createLogger({ quiet: true }),
+          options: {},
+        } as unknown as CommandContext,
+        "afterApply",
+        { supervised: true }
+      );
+
+      const [english] = (await run(
+        `SELECT ${q("subtitle")} AS subtitle FROM ${q(`${NOTES}_locales`)} WHERE ${q("_parent")} = '${id}' AND ${q("_locale")} = 'en'`
+      )) as { subtitle: unknown }[];
+      expect(english?.subtitle).toBe("Kept");
+      await expect(
+        readI18nTransitionState(store, "collection", "bnotes")
+      ).resolves.toMatchObject({ status: "seeded", sourceLocale: "en" });
     }, 120_000);
   }
 );
