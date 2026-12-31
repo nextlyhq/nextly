@@ -129,15 +129,26 @@ const SETTINGS_PLUGIN = definePlugin({
 const READS_SETTINGS =
   /\bselect\b[\s\S]*\bvalue\b[\s\S]*\bfrom\s+["`]?nextly_plugin_settings["`]?(?!\w)/i;
 
+/** A statement naming one table of the catalogue, as a check that it exists does. */
+const NAMES_ONE_TABLE = /\b(table_)?name\s*(=|in\b|like\b)/i;
+
 /**
- * A statement listing every table of the database, as `listTables`, a start's
- * catalogue and the listing for missing tables send it: the catalogue, each
- * table with its kind, and no table named, unlike a check that one exists.
+ * A statement listing every table of the database, as `listTables` sends it:
+ * the catalogue, with no table named, unlike a check that one table exists.
  */
 const listsTables = (text: string): boolean =>
-  /\bfrom\s+(information_schema\.tables|sqlite_master)\b/i.test(text) &&
-  /\b(base table|table_type|type\s*(=|in\b))/i.test(text) &&
-  !/\b(table_)?name\s*(=|in\b|like\b)/i.test(text);
+  /\bfrom\s+(information_schema\.tables|sqlite_master)\b[\s\S]*(base table|type\s*=\s*'table')/i.test(
+    text
+  ) && !NAMES_ONE_TABLE.test(text);
+
+/**
+ * The statement a start's catalogue is read with, and the listing for missing
+ * per-language tables after it: every relation, each with its kind.
+ */
+const readsCatalogue = (text: string): boolean =>
+  /\b(table_type as kind|name, type)\b[\s\S]*\bfrom\s+(information_schema\.tables|sqlite_master)\b/i.test(
+    text
+  ) && !NAMES_ONE_TABLE.test(text);
 
 /** How often the tables may be listed again while one is missing. */
 const LISTED_EVERY_MS = 2_000;
@@ -345,14 +356,21 @@ describe.each(getConfiguredTestDialects())(
       const elapsed = performance.now() - started;
 
       const calls = recorder!.calls;
-      const listings = (atStart: boolean) =>
+      // What the readiness is answered from: the start's one reading of the
+      // catalogue, then the listings for what is missing.
+      const readings = (atStart: boolean) =>
         calls.filter(
-          call => (call.context === true) === atStart && listsTables(call.text)
+          call =>
+            (call.context === true) === atStart && readsCatalogue(call.text)
         ).length;
-      expect(listings(true)).toBe(1);
-      expect(listings(false)).toBeLessThanOrEqual(
+      expect(readings(true)).toBe(1);
+      expect(readings(false)).toBeLessThanOrEqual(
         Math.floor(elapsed / LISTED_EVERY_MS) + 1
       );
+      // And the catalogue listed whole at most once by anything else.
+      expect(
+        calls.map(call => call.text).filter(text => listsTables(text)).length
+      ).toBeLessThanOrEqual(1);
       // No per-language table asked about by name, at the start or after.
       for (const table of [companionOf(MISSING), companionOf(KEPT)]) {
         expect(
@@ -605,7 +623,7 @@ describe.each(getConfiguredTestDialects())(
       const listed = (from: number) =>
         recorder!.calls
           .slice(from)
-          .filter(call => call.context !== true && listsTables(call.text));
+          .filter(call => call.context !== true && readsCatalogue(call.text));
       expect(listed(0)).not.toEqual([]);
 
       // Nothing is missing now, so past the interval nothing is listed.

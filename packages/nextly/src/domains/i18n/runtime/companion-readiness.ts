@@ -55,10 +55,12 @@
  * the stored count ({@link listMissingAgain}): a table is seen as soon as a running server copy
  * sees any other schema change, whatever made it. Nothing is listed once none is missing.
  *
- * That still leaves the moment before the next listing, and a default-language write would spend
- * it on the main table, whose values the new companion was already made from: the edit would be
- * lost. So a write about to rely on a remembered missing companion asks for that one table
- * first ({@link ReadinessAsk}). A read never asks for a missing companion by name.
+ * That still leaves the moment before the next listing. A repeater or a group keeps its rows on
+ * the main table, and an entity whose only text is inside one is `pre-migration` until its
+ * companion is made: a default-language save goes to the main table. Made since, the companion
+ * holds that text already, so the save would be lost. So a write about to rely on a remembered
+ * missing companion asks for that one table first ({@link ReadinessAsk}). A read never asks for
+ * a missing companion by name.
  *
  * One rule decides whether a companion is there, wherever it is asked: a statement naming it
  * reaches it, on PostgreSQL through the connection's whole search path. The listing of the
