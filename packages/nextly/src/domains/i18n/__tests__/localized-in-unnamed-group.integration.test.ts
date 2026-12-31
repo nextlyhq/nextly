@@ -19,6 +19,10 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+
+// As every installation stores translations: per language (`storage-layout`).
+perLanguageStorageSuite();
 
 interface Entries {
   createEntry(

@@ -44,6 +44,10 @@ import {
 } from "../../../schema/migrate-create/generate";
 import { introspectLiveSnapshot } from "../../../schema/pipeline/diff/introspect-live";
 import type { ColumnSpec } from "../../../schema/pipeline/diff/types";
+import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
+
+// As every installation stores translations: per language (`storage-layout`).
+perLanguageStorageSuite();
 
 interface TestAdapter {
   connect(): Promise<void>;

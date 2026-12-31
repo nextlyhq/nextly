@@ -31,6 +31,10 @@ import {
   localizedColumnsOnMain,
   reconcileCompanionColumns,
 } from "./runtime/companion-io";
+// On the earlier storage layout, which a site with `experimental.perLanguageStorage` off still
+// keeps: there an entity turning translation on holds its values on its main table, which is what
+// these cases copy from. On the current layout they never are; its upgrade of such values is in
+// `cli/commands/__tests__/builder-nameless-group-upgrade.integration.test.ts`.
 
 let current: TestNextly | undefined;
 

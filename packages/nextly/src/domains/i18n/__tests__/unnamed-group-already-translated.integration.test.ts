@@ -48,6 +48,10 @@ import {
 } from "../migration/transition-state";
 import { reconcileCompanionColumns } from "../runtime/companion-io";
 import { expireCompanionReadiness } from "../runtime/companion-readiness";
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+
+// As every installation stores translations: per language (`storage-layout`).
+perLanguageStorageSuite();
 
 interface Entries {
   createEntry(
