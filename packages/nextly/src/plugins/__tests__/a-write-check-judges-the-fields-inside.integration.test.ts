@@ -3,7 +3,7 @@
  * answers no where the body sends one its person may not set, at any depth, and yes where the body
  * sends such a field as they are shown it, or leaves it out. The write it checked does what it said. And a field that holds a field group whose own fields have edit rules says so
  * (`fieldPartsHaveEditRules`). A collection or a Single the site hasn't got holds no document, so the
- * check of one answers no.
+ * check of one answers no, and so does the check of a delete (`mayDeleteEntry`).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +25,7 @@ import {
 import { getService } from "../../di";
 import { dispatchCollections } from "../../dispatcher/handlers/collection-dispatcher";
 import type { ServiceContainer } from "../../services";
+import { mayDeleteEntry } from "../entry-delete-access";
 import { mayWriteEntry } from "../entry-write-access";
 import { fieldPartsHaveEditRules } from "../field-parts-rules";
 import {
@@ -396,6 +397,22 @@ describe.each(getConfiguredTestDialects())(
         expect(
           await mayWriteEntry(owner, { ...asked, id: String(item.id) })
         ).toBe(true);
+      }, 60_000);
+
+      it("answers no of a delete too, and judges one of an entry that is there", async () => {
+        const t = await boot(dialect);
+        const { item } = await t.nextly.create({
+          collection: PAGES,
+          data: VALUES,
+        });
+        const id = String(item.id);
+        const owner = identityOf(await superAdminUser(t, "inside-owner"));
+        for (const collection of ["no_such_collection", HOME]) {
+          expect(await mayDeleteEntry(owner, { collection, id })).toBe(false);
+        }
+        expect(await mayDeleteEntry(owner, { collection: PAGES, id })).toBe(
+          true
+        );
       }, 60_000);
 
       it("doesn't answer no because the site couldn't say what it has", async () => {
