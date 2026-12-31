@@ -1597,6 +1597,9 @@ async function seedAddedColumns(
     "../migration/generate-up"
   );
   if (added.length === 0) return;
+  // The columns whose main column this run dropped (`releaseRequiredOnMain`): from then on the
+  // translations table holds their only copy.
+  let dropped: string[] = [];
   try {
     for (const stmt of buildOverlaySeedStatements(
       {
@@ -1610,7 +1613,7 @@ async function seedAddedColumns(
     )) {
       await run.adapter.executeQuery(stmt);
     }
-    const dropped = await releaseRequiredOnMain(run, seeded);
+    dropped = await releaseRequiredOnMain(run, seeded);
     // Every column this run added leaves the pending record, whatever its seed had to do: one
     // whose field is brand new has no main column to copy from, and a record naming it would
     // spend the next reconcile clearing itself instead of adding the columns that run owes, and
@@ -1623,12 +1626,14 @@ async function seedAddedColumns(
   } catch (error) {
     // Not left to the reconcile's catch, which takes the columns' presence as success: here the
     // columns are present and the seed they were added for is not done. The pending record
-    // stays, so the next run seeds them again after taking them out.
+    // stays, so the next run seeds them again after taking them out. A column whose main column
+    // was dropped stays: its copy is done and is the only one, and the next run clears its
+    // record, its main column gone.
     run.fail(
       await withdrawUnseededOverlays(
         run.adapter,
         run.companionTableName,
-        seeded,
+        seeded.filter(column => !dropped.includes(column)),
         args.dialect,
         error
       )
