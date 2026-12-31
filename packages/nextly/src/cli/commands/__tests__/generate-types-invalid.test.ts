@@ -2,13 +2,15 @@
  * `generate:types` given a configuration it cannot generate from: it writes
  * nothing and reports every problem, whether the problem is in one entity
  * (a slug with a space, a field named twice, a type nothing offers) or
- * between two whose names would give one generated type.
+ * between two whose names would give one generated type. `build`, which writes
+ * the same types, refuses such a pair the same way.
  *
  * Run in-process through the program the `nextly` binary runs, with the
  * configuration's bundle stubbed, as the command-wide validation test does:
  * everything under test runs after it.
  */
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
@@ -20,6 +22,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { reviewWorkflow } from "../../../domains/workflows/preset";
 import { clearConfigCache } from "../../utils/config-loader";
 
 const exported = vi.hoisted(() => ({ config: {} as unknown }));
@@ -64,8 +67,8 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** What `nextly generate:types` ends with in `dir`: its exit status, and its output. */
-async function generate(): Promise<{
+/** What `nextly <command>` ends with in `dir`: its exit status, and its output. */
+async function generate(command = "generate:types"): Promise<{
   status: number | undefined;
   output: string;
 }> {
@@ -100,7 +103,7 @@ async function generate(): Promise<{
   try {
     await createProgram()
       .exitOverride()
-      .parseAsync(["node", "nextly", "generate:types", "--cwd", dir]);
+      .parseAsync(["node", "nextly", command, "--cwd", dir]);
     status = typeof process.exitCode === "number" ? process.exitCode : 0;
   } catch (error) {
     if (!(error instanceof Exited)) throw error;
@@ -151,48 +154,182 @@ describe("generate:types with an invalid configuration", () => {
     expect(ran.output).not.toContain("Blog postsSchema");
     expect(writtenFiles()).toEqual([]);
   });
-
-  it("refuses a collection and a field group whose names give one generated type, naming both and the type, and writes nothing", async () => {
-    // Distinct slugs, distinct tables: `seo` as a field group is named
-    // `SeoFieldGroup`, which is also the name the collection
-    // `seo-field-group` is given.
-    exported.config = {
-      collections: [
-        {
-          slug: "seo-field-group",
-          fields: [{ name: "title", type: "text" }],
-        },
-      ],
-      fieldGroups: [
-        { slug: "seo", fields: [{ name: "summary", type: "text" }] },
-      ],
-    };
-
-    const ran = await generate();
-
-    expect(ran.status).toBe(1);
-    expect(ran.output).toContain("CONFIG_INVALID");
-    expect(ran.output).toContain("seo-field-group");
-    expect(ran.output).toContain("'seo'");
-    expect(ran.output).toContain("SeoFieldGroup");
-    // Neither is renamed: no file is written at all.
-    expect(writtenFiles()).toEqual([]);
-  });
-
-  it("reports two addresses with one table name once, by the address rule alone", async () => {
-    exported.config = {
-      collections: [
-        { slug: "blog-posts", fields: [{ name: "title", type: "text" }] },
-        { slug: "blog_posts", fields: [{ name: "title", type: "text" }] },
-      ],
-    };
-
-    const ran = await generate();
-
-    expect(ran.status).toBe(1);
-    expect(ran.output).toContain("SLUG_DUPLICATE");
-    expect(ran.output).toMatch(/1 problem\b/);
-    expect(ran.output).not.toContain("GENERATED_TYPE_NAME_COLLISION");
-    expect(writtenFiles()).toEqual([]);
-  });
 });
+
+/** A collection named `slug` with one text field, and what `more` gives it. */
+const named = (slug: string, more: Record<string, unknown> = {}) => ({
+  slug,
+  fields: [{ name: "title", type: "text" }],
+  ...more,
+});
+
+/** The Builder's definition file, holding `collections`. */
+function builderDefines(collections: unknown[]): void {
+  writeFileSync(
+    join(dir, "ui-schema.json"),
+    JSON.stringify({ version: 1, collections, singles: [], components: [] })
+  );
+}
+
+/** Files besides the configuration and the Builder's definitions, which the project came with. */
+const generatedFiles = () =>
+  writtenFiles().filter(file => file !== "ui-schema.json");
+
+describe.each(["generate:types", "build"])(
+  "%s with two names that give one generated type",
+  command => {
+    /** Each pair: what declares it, the two names, and the type both give. */
+    const pairs: Array<{
+      pair: string;
+      declare: () => void;
+      names: [string, string];
+      type: string;
+    }> = [
+      {
+        // Distinct slugs, distinct tables: a field group's type ends in `FieldGroup`.
+        pair: "a collection and a field group",
+        declare: () => {
+          exported.config = {
+            collections: [named("seo-field-group")],
+            fieldGroups: [named("seo")],
+          };
+        },
+        names: ["'seo-field-group'", "'seo'"],
+        type: "SeoFieldGroup",
+      },
+      {
+        // A collection with drafts also has a type for its drafts.
+        pair: "a collection and another's drafts",
+        declare: () => {
+          exported.config = {
+            collections: [named("post", { status: true }), named("post-draft")],
+          };
+        },
+        names: ["'post'", "'post-draft'"],
+        type: "PostDraft",
+      },
+      {
+        // One with a workflow has a type for its stages and one for its steps.
+        pair: "a collection and another's workflow",
+        declare: () => {
+          exported.config = {
+            collections: [
+              named("post", {
+                status: true,
+                versions: { drafts: true },
+                workflow: reviewWorkflow(),
+              }),
+              named("post-workflow-stage"),
+            ],
+          };
+        },
+        names: ["'post'", "'post-workflow-stage'"],
+        type: "PostWorkflowStage",
+      },
+      {
+        pair: "a configuration collection and a Builder definition",
+        declare: () => {
+          exported.config = { fieldGroups: [named("seo")] };
+          builderDefines([named("seo-field-group")]);
+        },
+        names: ["'seo-field-group'", "'seo'"],
+        type: "SeoFieldGroup",
+      },
+    ];
+
+    it.each(pairs)(
+      "refuses $pair, naming both and the type, and writes nothing",
+      async ({ declare, names, type }) => {
+        declare();
+
+        const ran = await generate(command);
+
+        expect(ran.status, ran.output).toBe(1);
+        expect(ran.output).toContain("CONFIG_INVALID");
+        for (const name of names) expect(ran.output).toContain(name);
+        expect(ran.output).toContain(`'${type}'`);
+        // Neither is renamed: no file is written at all.
+        expect(generatedFiles()).toEqual([]);
+      }
+    );
+
+    it("goes on where the names give two types (the control)", async () => {
+      exported.config = {
+        collections: [named("post"), named("post-draft")],
+      };
+
+      const ran = await generate(command);
+
+      expect(ran.status, ran.output).toBe(0);
+      expect(generatedFiles().length).toBeGreaterThan(0);
+    });
+  }
+);
+
+/** A migration snapshot recording the collections `slugs`, as `migrate:create` records them. */
+const snapshotOf = (slugs: string[]) => ({
+  version: 1,
+  migrationHash: "0".repeat(64),
+  snapshot: { tables: [] },
+  entities: {
+    collections: Object.fromEntries(slugs.map(slug => [slug, {}])),
+    singles: {},
+    fieldGroups: {},
+  },
+});
+
+describe.each(["generate:types", "build"])(
+  "%s with two addresses that share one snake_case form",
+  command => {
+    /** A snapshot of the history recording the collections `slugs`. */
+    function recorded(slugs: string[]): void {
+      mkdirSync(join(dir, "migrations/meta"), { recursive: true });
+      writeFileSync(
+        join(dir, "migrations/meta/20260101_000000_000_base.snapshot.json"),
+        JSON.stringify(snapshotOf(slugs))
+      );
+      exported.config = {
+        ...(exported.config as object),
+        db: { migrationsDir: "./migrations" },
+      };
+    }
+    const outsideHistory = () =>
+      generatedFiles().filter(file => !file.startsWith("migrations/"));
+
+    it("refuses a new pair by the address rule alone, as migrate:check does, and writes nothing", async () => {
+      exported.config = {
+        collections: [named("blog-posts"), named("blog_posts")],
+      };
+
+      const ran = await generate(command);
+
+      expect(ran.status, ran.output).toBe(1);
+      expect(ran.output).toContain("SLUG_SAME_SNAKE_CASE");
+      expect(ran.output).toContain("'blog-posts'");
+      expect(ran.output).toContain("'blog_posts'");
+      expect(ran.output).not.toContain("BlogPosts'");
+      expect(generatedFiles()).toEqual([]);
+    });
+
+    it("refuses a new address sharing the form of one the history still records", async () => {
+      exported.config = { collections: [named("blog-posts")] };
+      recorded(["blog_posts"]);
+
+      const ran = await generate(command);
+
+      expect(ran.status, ran.output).toBe(1);
+      expect(ran.output).toContain("SLUG_SAME_SNAKE_CASE");
+      expect(outsideHistory()).toEqual([]);
+    });
+
+    it("does not judge the address of an entity the history records (the control)", async () => {
+      exported.config = { collections: [named("blog-posts")] };
+      recorded(["blog-posts"]);
+
+      const ran = await generate(command);
+
+      expect(ran.status, ran.output).toBe(0);
+      expect(outsideHistory().length).toBeGreaterThan(0);
+    });
+  }
+);
