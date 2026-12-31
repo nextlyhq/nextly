@@ -213,8 +213,10 @@ recorded when that attempt ends.
 
 Each run of one of Nextly's operations that could change something is recorded once, whichever door
 it came through: the person's own machine, the site's command door, an AI app or a deploy. Refused
-runs are recorded too. A dry run is not. An operation that only reads is recorded when it came
-through the site's command door, and not when it ran on the person's own machine.
+runs are recorded too, except that an agent that keeps running into
+[the limit on what it may change](/docs/cli/errors/agent-change-limit-reached) gets one record in 10
+minutes, not one for each try. A dry run is not recorded. An operation that only reads is recorded
+when it came through the site's command door, and not when it ran on the person's own machine.
 
 | Fact | What it says |
 |---|---|

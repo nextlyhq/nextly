@@ -17,14 +17,13 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { createAdapter } from "nextly/database";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildMcpPlugin } from "../../plugin";
 import { MCP_TABLES, SCHEMA_PREFIX } from "../../schema/tables";
 import { bearer, ownerOf } from "../helpers";
-import { scratchDatabase } from "../scratch-database";
+import { scratchDatabase, siteAt, type KeptSite } from "../scratch-database";
 
 import { EVERY_PART } from "./every-part";
 import {
@@ -40,7 +39,6 @@ import {
   sessionOf,
   standing,
   type Credential,
-  type KeptSite,
   type SignInInstall,
 } from "./sign-in-install";
 
@@ -133,19 +131,7 @@ describe.each(getConfiguredTestDialects())(
       const database = await scratchDatabase(dialect, basePath);
       after.push(database.drop);
       /** The site's database, for one more start: a start closes its adapter. */
-      const site = async (): Promise<KeptSite> => {
-        // A start on an adapter it is given reads the dialect from the
-        // environment, which is kept from the first time it is read: a start
-        // on a database of its own puts that back.
-        await (await createTestNextly()).destroy();
-        vi.stubEnv("DB_DIALECT", dialect);
-        vi.stubEnv("DATABASE_URL", database.url);
-        const adapter = await createAdapter({
-          type: dialect,
-          url: database.url,
-        });
-        return { adapter: adapter as KeptSite["adapter"], basePath };
-      };
+      const site = () => siteAt(dialect, database.url, basePath);
       const connections = (adapter: KeptSite["adapter"]) =>
         // In plain SQL: a start without the line doesn't know the table.
         adapter.executeQuery<Record<string, unknown>>(
@@ -180,6 +166,8 @@ describe.each(getConfiguredTestDialects())(
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       });
       expect(called.status).toBe(401);
+      // As a site that never signed an app in: it says of nowhere to sign in.
+      expect(called.headers.get("www-authenticate")).toBeNull();
       const renewed = await call(unlisted, "POST", "/oauth/token", {
         type: "application/x-www-form-urlencoded",
         body: new URLSearchParams({

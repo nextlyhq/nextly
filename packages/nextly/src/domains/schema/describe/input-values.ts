@@ -13,6 +13,7 @@ import {
   validateEntryData,
   type ValidatableField,
 } from "../../../shared/lib/entry-validation";
+import { slugAsStored } from "../../collections/services/slug-as-stored";
 import { containedComponentResolver } from "../../versions/tag-component-types";
 
 import {
@@ -50,12 +51,11 @@ export async function askTheFields(
   const rows = new RowsById();
   const told = [input.refused, judging.unusable];
   for (const each of judging.entities) {
-    const issues = await issuesOf(
-      each,
-      asSaved(each, input, rows),
-      await inGroups(each.entity),
-      judging
-    );
+    const values = asSaved(each, input, rows);
+    const issues = [
+      ...addressIssues(each, values, judging),
+      ...(await issuesOf(each, values, await inGroups(each.entity), judging)),
+    ];
     // The save makes no row of one with nothing in it.
     if (
       refusedOnlyForRequired(issues) &&
@@ -70,6 +70,23 @@ export async function askTheFields(
   }
 }
 
+/**
+ * What is wrong with an entry's address, by the rule its save stores one by. The address the entry
+ * is saved at is kept as it is.
+ */
+function addressIssues(
+  { entity: { kind, slug: collection } }: JudgedEntity,
+  { slug }: Item,
+  { entry }: Judging
+): Issue[] {
+  if (kind !== "collection" || typeof slug !== "string") return [];
+  if (slug.trim() === "" || slug === entry?.stored.slug) return [];
+  const read = slugAsStored(collection, slug);
+  return "problem" in read
+    ? [{ path: "slug", code: "INVALID_FORMAT", message: read.problem }]
+    : [];
+}
+
 /** What the save's own validation says of `values`, those of one entity. */
 function issuesOf(
   { entity, isNew }: JudgedEntity,
@@ -79,13 +96,14 @@ function issuesOf(
 ): Promise<Issue[]> {
   // An item with a table of its own is a row there, which waits for no publishing.
   const isRow = entity.kind === "fieldGroup";
-  // A field's own `validate` is run by the save alone, once.
   return validateEntryData(values, entity.fields as ValidatableField[], {
     mode: isNew ? "create" : "update",
     draft: !isRow && keepsDraft,
     localizedFieldNames: new Set(isRow ? [] : top.translates.texts),
     enforceLocalizedRequired: requiresTexts,
     write: NOT_AN_ENTRY_WRITE,
+    // Run by the save alone, once.
+    ownValidators: false,
     componentFields,
     fieldGroupRow: isRow,
     dialect: getService("adapter").dialect,
@@ -210,8 +228,6 @@ async function tellOfTheRest(
   judging: Judging
 ): Promise<void> {
   const missing = code === "REQUIRED";
-  // The site makes the address of an entry from its title.
-  if (missing && entity.kind !== "fieldGroup" && path === "slug") return;
   const at = levelAt(entity, path);
   if (at === undefined) return;
   const { holder, level, name } = at;

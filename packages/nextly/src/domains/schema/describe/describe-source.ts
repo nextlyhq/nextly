@@ -44,6 +44,7 @@ import {
 import { registeredContentSnapshot } from "../../../services/lib/registered-content-slugs";
 import { addressableFields } from "../../../shared/addressable-fields";
 import {
+  extractFieldGroupReferences,
   fieldGroupSlugList,
   isFieldGroupFieldType,
 } from "../../field-groups/storage/field-group-field-type";
@@ -158,10 +159,18 @@ export interface Told extends ReadableField {
   readonly translates: TranslatedInside;
 }
 
-/** What is inside a field: nothing, one level, or a level for each field group an item may be. */
+/**
+ * What is inside a field: nothing, one level, or a level for each field group an item may be.
+ * `itemsSay` is the field group each item has to say it is, where the field offers its field groups
+ * by a list that has this one alone.
+ */
 export type Inside =
   | { readonly kind: "nothing" }
-  | { readonly kind: "level"; readonly level: Level }
+  | {
+      readonly kind: "level";
+      readonly level: Level;
+      readonly itemsSay?: string;
+    }
   | { readonly kind: "zone"; readonly members: ReadonlyMap<string, Level> };
 
 const NOTHING: Inside = { kind: "nothing" };
@@ -197,7 +206,12 @@ export function insideOf(told: Told): Inside {
     translates: translatedInMember(translates, slug),
   });
   if (slugs.length === 1) {
-    return { kind: "level", level: levelOf(only, fields, path) };
+    const { many } = extractFieldGroupReferences(stored);
+    return {
+      kind: "level",
+      level: levelOf(only, fields, path),
+      ...(many === undefined ? {} : { itemsSay: only }),
+    };
   }
   const members = new Map<string, Level>();
   for (const slug of slugs) {

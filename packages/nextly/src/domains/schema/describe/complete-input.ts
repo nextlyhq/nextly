@@ -80,8 +80,11 @@ function notSetHere({ field, stored }: Told): string | undefined {
 const levelsOf =
   (inside: Exclude<Inside, { kind: "nothing" }>) =>
   (item: Item): Level | undefined => {
-    if (inside.kind === "level") return inside.level;
     const type = readFieldGroupType(item);
+    if (inside.kind === "level") {
+      const { itemsSay, level } = inside;
+      return itemsSay === undefined || itemsSay === type ? level : undefined;
+    }
     return type === undefined ? undefined : inside.members.get(type);
   };
 
@@ -140,18 +143,6 @@ async function plainValue(
     : given;
 }
 
-/** The definition of a field that holds a list, as far as telling one takes. */
-const holdsList = (field: unknown): field is { name: string } =>
-  isItem(field) &&
-  typeof field.name === "string" &&
-  (field.type === "chips" || field.hasMany === true);
-
-/** Whether `seen` gives a list of its own as text, which is no list a save takes back. */
-const givesAListAsText = (level: Level, seen: Item | undefined): boolean =>
-  level.fields.some(
-    field => holdsList(field) && typeof seen?.[field.name] === "string"
-  );
-
 /** The fields the item `given` has, over the one it changes: told of where it doesn't say. */
 function levelOfItem(
   given: Item,
@@ -198,15 +189,6 @@ async function judgedItem(
   const slug = level.within?.component;
   if (items.fieldGroup === undefined || slug === undefined) {
     return judgedLevel(level, given, seen, place, judging);
-  }
-  if (givesAListAsText(level, seen)) {
-    problem(
-      judging,
-      absolute(place),
-      "FIELD_NOT_SET_HERE",
-      "This holds a list that can't be saved from here, so none of it can be changed here."
-    );
-    return undefined;
   }
   // One in a group or a list is a value of that, saved and validated with what holds it.
   const names = place.steps.filter(step => typeof step === "string");
