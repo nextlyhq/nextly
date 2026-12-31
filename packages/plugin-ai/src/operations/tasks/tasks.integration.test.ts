@@ -22,6 +22,7 @@ import {
   type OperationDefinition,
   type PluginContext,
   type PluginDefinition,
+  type PluginRouteIdentity,
 } from "@nextlyhq/plugin-sdk";
 import { isNotNull } from "@nextlyhq/plugin-sdk/db";
 import {
@@ -109,6 +110,8 @@ describe.each(getConfiguredTestDialects())(
     let ctx: PluginContext | undefined;
     let operations: ReadonlyMap<string, OperationDefinition>;
     let before = 0;
+    /** Who last asked the words plugin's own route who they are. */
+    let me: PluginRouteIdentity | undefined;
     let owner: Person;
     let editor: Person;
     let bulkEditor: Person;
@@ -176,7 +179,15 @@ describe.each(getConfiguredTestDialects())(
       },
       site: null,
       aiCaller: {
-        identity: () => Promise.resolve({ user: { id: who.id } }),
+        // As authentication made it: a job goes on only as somebody who was
+        // signed in to ask for it.
+        identity: async () => {
+          const { status } = await call("POST", `plugins/${OWNER}/me`, who, {});
+          if (status !== 200 || me === undefined) {
+            throw new Error("nobody was signed in");
+          }
+          return me;
+        },
         agent,
         holds: (permission: string) =>
           Promise.resolve(who.holds.includes(permission)),
@@ -278,12 +289,12 @@ describe.each(getConfiguredTestDialects())(
         cookie: `nextly_session=${token}`,
       };
     };
-    const posts = async (count: number) => {
+    const posts = async (count: number, more: Doc = {}) => {
       const ids: string[] = [];
       for (let at = 0; at < count; at += 1) {
         const { item } = await site.nextly.create({
           collection: "posts",
-          data: { title: `Post ${at}`, summary: "Before" },
+          data: { title: `Post ${at}`, summary: "Before", ...more },
           overrideAccess: true,
         } as never);
         ids.push(String((item as { id: string | number }).id));
@@ -333,6 +344,17 @@ describe.each(getConfiguredTestDialects())(
             task("fill", { resultGoesTo: "draft" }),
             task("answer", { resultGoesTo: "caller", toResult: undefined }),
           ] as never,
+          routes: [
+            {
+              method: "POST",
+              path: "/me",
+              checksAccess: true,
+              handler: async (_req, { caller }) => {
+                me = await caller?.identity();
+                return Response.json({});
+              },
+            },
+          ],
         },
       });
       operations = new Map(
@@ -445,9 +467,11 @@ describe.each(getConfiguredTestDialects())(
           draft: { keptBack: [] },
         });
         expect(await summaryOf(entry)).toBe("From AI");
+        // Somebody who may only read is shown what is published.
+        const [live] = await posts(1, { status: "published" });
         const answered = await run(
           taskId("answer"),
-          { collection: "posts", id: entry },
+          { collection: "posts", id: live },
           contextOf(reader)
         );
         expect(answered).toMatchObject({
@@ -532,6 +556,75 @@ describe.each(getConfiguredTestDialects())(
         ).toMatchObject({ job: started["job"], started: false });
         expect((await jobs()).map(each => each.id)).toEqual([started["job"]]);
         expect(asked()).toBe(0);
+      },
+      SLOW
+    );
+
+    it(
+      "answer a confirm that comes again once its job is done, by the route's start too, and start anew for an estimate made since",
+      async () => {
+        const entries = await posts(1);
+        const as = contextOf(bulkEditor);
+        const start = (confirm: string) =>
+          run(jobId("alt"), over(entries, confirm), as);
+        const one = await confirmOf(entries, as);
+        const other = await confirmOf(entries, as);
+        const { job, started } = await start(one);
+        expect(started).toBe(true);
+        expect(await start(other)).toMatchObject({ job, started: false });
+        // SQLite keeps the end of a run in whole seconds.
+        await new Promise(done => setTimeout(done, 1_100));
+        await plugin().services.runs.driveNow(String(job));
+        for (const again of [one, other]) {
+          expect(await start(again)).toMatchObject({
+            job,
+            started: false,
+            state: "done",
+          });
+        }
+        // The confirm a dry run gives is the one the package's route takes.
+        const routed = await call(
+          "POST",
+          "plugins/@nextlyhq/plugin-ai/bulk/jobs",
+          bulkEditor,
+          {
+            task: { owner: OWNER, name: "alt" },
+            target: { collection: "posts", field: "summary" },
+            entries,
+            confirm: other,
+          }
+        );
+        expect(routed.status).toBe(200);
+        expect((routed.body["item"] as Doc)["id"]).toBe(job);
+
+        const anew = await start(await confirmOf(entries, as));
+        expect(anew["started"]).toBe(true);
+        expect(anew["job"]).not.toBe(job);
+        expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+
+    it(
+      "start a person's job and their key's own, though both send one confirm",
+      async () => {
+        const entries = await posts(1);
+        const person = contextOf(bulkEditor);
+        const onKey = {
+          ...person,
+          aiCaller: { ...person.aiCaller, apiKeyId: "key-1" },
+        };
+        const confirm = await confirmOf(entries, person);
+        const ids = new Set<unknown>();
+        for (const as of [person, onKey]) {
+          const begun = await run(jobId("alt"), over(entries, confirm), as);
+          expect(begun["started"]).toBe(true);
+          expect(
+            await run(jobId("alt"), over(entries, confirm), as)
+          ).toMatchObject({ job: begun["job"], started: false });
+          ids.add(begun["job"]);
+        }
+        expect(ids.size).toBe(2);
       },
       SLOW
     );

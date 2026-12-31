@@ -5,6 +5,7 @@ import {
   respondMutation,
   type PluginRoute,
   type PluginRouteContext,
+  type RunSteerer,
   type RunView,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
@@ -25,8 +26,18 @@ import {
 } from "./access";
 import { assertRoom } from "./budgets";
 import { askedOf, bulkTask, confirmedOf, estimateJob } from "./estimate";
-import { BULK_KIND } from "./job";
-import { frontOf, jobInFront, liveJobs, type LiveJob } from "./queue";
+import { BULK_KIND, type JobTask } from "./job";
+import {
+  endedRuns,
+  frontOf,
+  inTurn,
+  jobInFront,
+  liveJobs,
+  queueOf,
+  queuesOf,
+  sameTask,
+  startedBefore,
+} from "./queue";
 import { startConfirmed } from "./start";
 import {
   jobDetail,
@@ -41,10 +52,8 @@ import {
 /** A job is its starter's and the managers' to see: no cache keeps an answer. */
 const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
 
-/** The most jobs a list answers, and how many of the newest runs it looks among. */
+/** The most jobs a list answers. */
 const LIST_MOST = 20;
-const PAGE = 100;
-const PAGES = 5;
 
 /** One task, by both of its names, or every task. */
 const LIST_QUERY = z
@@ -142,14 +151,13 @@ async function resumeJob(
   }
   bulkTask(input.task);
   await assertRoom(ctx.db, runtime, input.task, run.startedBy);
-  return detailOf(ctx, await ctx.services.runs.resume(run.id));
+  // The job as it was judged above: one that paused anew since asks again.
+  const { step } = run;
+  return detailOf(ctx, await ctx.services.runs.resume(run.id, { step }));
 }
 
-/** The newest jobs the caller is shown, of one task where `req` names it. */
-async function listJobs(
-  req: Request,
-  ctx: PluginRouteContext
-): Promise<readonly Job[]> {
+/** The task a list is asked for, by both of its names, or undefined for every task. */
+function taskAsked(req: Request): JobTask | undefined {
   const query = LIST_QUERY.safeParse(
     Object.fromEntries(new URL(req.url).searchParams)
   );
@@ -159,55 +167,81 @@ async function listJobs(
       logContext: { reason: "ai-bulk-query-invalid" },
     });
   }
-  const reader = readerOf(ctx);
-  const asked = query.data;
-  const jobs: Job[] = [];
-  let last: RunView | undefined;
-  for (let page = 0; page < PAGES && jobs.length < LIST_MOST; page += 1) {
-    const runs = await ctx.services.runs.list({
-      kind: BULK_KIND,
-      limit: PAGE,
-      ...(last === undefined
-        ? {}
-        : { after: { queuedAt: last.queuedAt, id: last.id } }),
-    });
-    for (const run of runs) {
-      const job = (await mayReadJob(reader, run)) ? jobOf(run) : null;
-      if (
-        job !== null &&
-        (asked.owner === undefined ||
-          (job.input.task.owner === asked.owner &&
-            job.input.task.name === asked.name))
-      ) {
-        jobs.push(job);
-      }
-    }
-    last = runs.at(-1);
-    if (runs.length < PAGE) break;
-  }
-  return jobs.slice(0, LIST_MOST);
+  const { owner, name } = query.data;
+  return owner === undefined || name === undefined
+    ? undefined
+    : { owner, name };
 }
 
-/** `jobs` as a list answers them, the queue of each task read once. */
-async function viewsOf(
+/**
+ * The newest jobs that are over, of `task` where one is asked for, that
+ * `reader` is shown: `most` at the most, none of `listed`, which ended since
+ * they were read.
+ */
+async function endedJobs(
   ctx: PluginRouteContext,
-  jobs: readonly Job[]
-): Promise<JobView[]> {
-  const queues = new Map<string, readonly LiveJob[]>();
-  const views: JobView[] = [];
-  for (const job of jobs) {
-    if (!mayWait(job)) {
-      views.push(jobView(job, null));
-      continue;
+  reader: RunSteerer,
+  task: JobTask | undefined,
+  listed: ReadonlySet<string>,
+  most: number
+): Promise<readonly Job[]> {
+  const jobs: Job[] = [];
+  if (most === 0) return jobs;
+  for await (const run of endedRuns(ctx.services.runs, [
+    "done",
+    "failed",
+    "cancelled",
+  ])) {
+    const job = (await mayReadJob(reader, run)) ? jobOf(run) : null;
+    if (
+      job !== null &&
+      !listed.has(run.id) &&
+      (task === undefined || sameTask(job.input.task, task))
+    ) {
+      jobs.push(job);
+      if (jobs.length === most) break;
     }
-    const { task } = job.input;
-    const key = JSON.stringify([task.owner, task.name]);
-    const live = queues.get(key) ?? (await liveJobs(ctx.services.runs, task));
-    queues.set(key, live);
-    const { startedAt } = job.position;
-    views.push(jobView(job, frontOf(live, { id: job.run.id, startedAt })));
   }
-  return views;
+  return jobs;
+}
+
+/**
+ * The jobs the caller is shown, of one task where `req` names it, newest first.
+ * Where there are more than a list answers, those that aren't over go before
+ * those that are, and among them the one each queue waits for before any other:
+ * left out, nobody could resume or cancel it, and nothing behind it would move.
+ */
+async function listJobs(
+  req: Request,
+  ctx: PluginRouteContext
+): Promise<JobView[]> {
+  const task = taskAsked(req);
+  const reader = readerOf(ctx);
+  // Read once: the list and each job's place are of the same moment.
+  const queues = queuesOf(await liveJobs(ctx.services.runs, task));
+  const jobs: Job[] = [];
+  for (const { run } of inTurn(queues)) {
+    if (jobs.length === LIST_MOST) break;
+    const job = (await mayReadJob(reader, run)) ? jobOf(run) : null;
+    if (job !== null) jobs.push(job);
+  }
+  const listed = new Set(jobs.map(({ run }) => run.id));
+  const most = LIST_MOST - jobs.length;
+  jobs.push(...(await endedJobs(ctx, reader, task, listed, most)));
+  const place = ({ run, position }: Job) => ({
+    id: run.id,
+    startedAt: position.startedAt,
+  });
+  return jobs
+    .sort((a, b) => (startedBefore(place(a), place(b)) ? 1 : -1))
+    .map(job =>
+      jobView(
+        job,
+        mayWait(job)
+          ? frontOf(queueOf(queues, job.input.task), place(job))
+          : null
+      )
+    );
 }
 
 /**
@@ -215,7 +249,7 @@ async function viewsOf(
  *
  * - `POST /bulk/estimate`: what a job would do and cost, with nothing sent;
  * - `POST /bulk/jobs`: starts the one estimated, by its `confirm`;
- * - `GET /bulk/jobs?owner=&name=`: the newest the caller is shown;
+ * - `GET /bulk/jobs?owner=&name=`: those the caller is shown;
  * - `GET /bulk/jobs/:id`: one, with what waits for review and its cost now;
  * - `POST /bulk/jobs/:id/cancel` and `/resume`: stop it, or go on from where it
  *   stopped, by its starter or whoever manages the AI settings. A resume is a
@@ -262,7 +296,7 @@ export function bulkRoutes(runtime: AIRuntime): PluginRoute[] {
       path: "/bulk/jobs",
       checksAccess: true,
       handler: async (req, ctx) => {
-        const jobs = await viewsOf(ctx, await listJobs(req, ctx));
+        const jobs = await listJobs(req, ctx);
         return respondList(
           jobs,
           {

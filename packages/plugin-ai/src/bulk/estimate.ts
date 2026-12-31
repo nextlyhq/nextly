@@ -106,6 +106,26 @@ export function confirmedOf(body: unknown): JobConfirmed {
   };
 }
 
+/** Digits of a confirm's time: milliseconds in hexadecimal, enough for any date. */
+const TIME_DIGITS = 12;
+
+/**
+ * What an estimate made at `now` is confirmed by: the digest of what it showed,
+ * then what is its alone, so that sent twice, by a second press of the button,
+ * it starts one job. That begins with when it was made ({@link estimatedAt}).
+ */
+const confirmOf = (shown: string, now: Date): string =>
+  `${shown}.${now.getTime().toString(16).padStart(TIME_DIGITS, "0")}${randomBytes(10).toString("hex")}`;
+
+/** When the estimate that `confirm` confirms was made. */
+export const estimatedAt = (confirm: string): Date =>
+  new Date(
+    Number.parseInt(
+      confirm.slice(confirm.indexOf(".") + 1).slice(0, TIME_DIGITS),
+      16
+    )
+  );
+
 /** The task `name` names, refused where this site has none by that name. */
 export function knownTask(name: JobTask): AITaskDescribed {
   const task = describeAITask(name);
@@ -119,23 +139,22 @@ export function knownTask(name: JobTask): AITaskDescribed {
 }
 
 /**
- * Whether a job may run a task: one that says it may run in bulk, and whose
- * results wait for a person as suggestions.
+ * Whether a job may run a task: it says it may run over many entries, and its
+ * results wait for a person as suggestions. The one rule: for the operation a
+ * task gets, for a job's start, and for each of its entries, since a deployment
+ * can change the task meanwhile.
  */
-export function mayRunInBulk(task: {
+export const mayRunInJob = (task: {
   readonly bulk?: boolean;
   readonly resultGoesTo: string;
-}): boolean {
-  return task.bulk === true && task.resultGoesTo === "suggestion";
-}
+}): boolean => task.bulk === true && task.resultGoesTo === "suggestion";
 
 /** The task `name` names, refused where it isn't one a job may run. */
 export function bulkTask(name: JobTask): AITaskDescribed {
   const task = knownTask(name);
-  const { bulk } = task.declaration;
-  if (!mayRunInBulk(task.declaration)) {
+  if (!mayRunInJob(task.declaration)) {
     throw NextlyError.invalidInput({
-      message: bulk
+      message: task.declaration.bulk
         ? `The AI task "${name.owner}/${name.name}" can't run over many entries: only a task whose results wait for review as suggestions can.`
         : `The AI task "${name.owner}/${name.name}" can't run over many entries: it doesn't say that it may.`,
       logContext: { reason: "ai-bulk-task-not-bulk" },
@@ -342,8 +361,6 @@ export async function estimateJob(
     costMicroUsd,
     budgets: budgetsTold(budgets, managesSettings),
     overBudget: budgets.find(each => each.over)?.budget ?? null,
-    // The digest, and what is this estimate's alone: sent twice, by a second
-    // press of the button, it starts one job.
-    confirm: `${shown}.${randomBytes(16).toString("hex")}`,
+    confirm: confirmOf(shown, now),
   };
 }

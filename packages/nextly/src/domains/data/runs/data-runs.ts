@@ -377,9 +377,25 @@ export class DataRuns {
    * running run, or a queued one handed to a pass that never came. A run for
    * the jobs runner gets its next pass queued with it; a local run is taken
    * up again by the CLI.
+   *
+   * With `step`, only a run that still stands at that step: whoever decided on
+   * the resume decided on what the run said there, and one that went on and
+   * paused anew says something else. The write is fenced on the run as read
+   * here, so the two are of one moment.
    */
-  async resume(id: string): Promise<DataRunView> {
+  async resume(
+    id: string,
+    { step }: { step?: number } = {}
+  ): Promise<DataRunView> {
     const run = await this.row(id);
+    if (step !== undefined && run.step !== step) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "The run went on since it was read, so it wasn't resumed. Look at it again, then resume it.",
+        logContext: { runId: id, asked: step, stands: run.step },
+      });
+    }
     const now = this.now();
     const stopped = runnerStopped(run, now);
     // A precondition, before any write: a run its runner still holds is

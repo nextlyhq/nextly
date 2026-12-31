@@ -1,6 +1,6 @@
 import type { AITaskOfPlugin, OperationDefinition } from "@nextlyhq/plugin-sdk";
 
-import { mayRunInBulk } from "../../bulk/estimate";
+import { mayRunInJob } from "../../bulk/estimate";
 import type { FolderRegister } from "../../plugin-builder";
 import type { AIRuntime } from "../../runtime";
 
@@ -14,7 +14,7 @@ export function taskOperations(
 ): OperationDefinition[] {
   return tasks.flatMap(task => [
     runTaskOperation(runtime, task),
-    ...(mayRunInBulk(task) ? [runJobOperation(runtime, task)] : []),
+    ...(mayRunInJob(task) ? [runJobOperation(runtime, task)] : []),
   ]);
 }
 

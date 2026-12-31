@@ -134,9 +134,11 @@ export interface PluginRunsService {
   cancel(id: string): Promise<RunView>;
   /**
    * Resume one of the plugin's runs that paused, failed or whose runner
-   * stopped, from where it stopped. `NOT_FOUND` for another's.
+   * stopped, from where it stopped. `NOT_FOUND` for another's. With `step`, a
+   * run's own as it was read, `CONFLICT` where the run went on since: whoever
+   * agrees to what a pause asked agrees to nothing a later one asks.
    */
-  resume(id: string): Promise<RunView>;
+  resume(id: string, options?: { step?: number }): Promise<RunView>;
   /**
    * Run the pass one of the plugin's runs waits on now, from the request
    * that asked, starting steps for at most `maxDurationMs` (capped at
@@ -328,9 +330,9 @@ export function pluginRunsService(
       return runViewOf(await host.record().cancel(id));
     },
 
-    async resume(id) {
+    async resume(id, { step } = {}) {
       await ownRun(id);
-      return runViewOf(await host.record().resume(id));
+      return runViewOf(await host.record().resume(id, { step }));
     },
 
     async driveNow(id, options) {

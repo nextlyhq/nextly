@@ -68,6 +68,12 @@ export const UNAVAILABLE_PAUSE: RunPauseReason = {
   text: "AI can't run this task on this site now. Check the AI settings, then resume.",
 };
 
+/** Why a job paused where its task is no longer one a job may run. */
+export const NOT_FOR_JOBS_PAUSE: RunPauseReason = {
+  code: "task_changed",
+  text: "This task changed and can't run over many entries any more. What's done is kept. Cancel the job, or resume it once the task allows it again.",
+};
+
 /** Why a job paused after its provider failed several times in a row. */
 export function outagePause(lastCode: string): RunPauseReason {
   return lastCode === "AI_PROVIDER_REFUSED"

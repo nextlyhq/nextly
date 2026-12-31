@@ -443,7 +443,7 @@ function openJobs(jobs: readonly JobView[]): readonly JobView[] {
 
 /**
  * The jobs a panel draws, by id: every one that isn't over, with one just
- * started that the list doesn't have yet; then those that stopped before their
+ * started that the list doesn't have yet, until it is put away; then those that stopped before their
  * end, and the newest that ended where none is left to go on, each until it is
  * put away.
  */
@@ -453,7 +453,11 @@ function jobsDrawn(
   dismissed: readonly string[]
 ): readonly string[] {
   const open = openJobs(jobs).map(job => job.id);
-  if (started !== null && !jobs.some(job => job.id === started)) {
+  if (
+    started !== null &&
+    !dismissed.includes(started) &&
+    !jobs.some(job => job.id === started)
+  ) {
     open.push(started);
   }
   const ended = jobs.filter(

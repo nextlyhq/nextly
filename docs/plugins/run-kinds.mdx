@@ -60,14 +60,14 @@ Each step starts from the position the last saved step returned, does a bounded 
 
 `ctx.services.runs` sees only your plugin's own kinds:
 
-| Method                             | Does                                                                                                                                        |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start({ kind, input, as, once })` | Records a run queued for the jobs runner. `as` is who starts it, and `once` keeps a repeated start from making two (below).                 |
-| `get(id)`                          | One of your runs, or `null`.                                                                                                                |
-| `list({ kind, states })`           | Your runs, newest first, 20 at a time unless told (at most 100).                                                                            |
-| `cancel(id)`                       | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.                             |
-| `resume(id)`                       | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped.                                                    |
-| `driveNow(id, { maxDurationMs })`  | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due. |
+| Method                             | Does                                                                                                                                                                              |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start({ kind, input, as, once })` | Records a run queued for the jobs runner. `as` is who starts it, and `once` keeps a repeated start from making two (below).                                                       |
+| `get(id)`                          | One of your runs, or `null`.                                                                                                                                                      |
+| `list({ kind, states })`           | Your runs, newest first, 20 at a time unless told (at most 100).                                                                                                                  |
+| `cancel(id)`                       | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.                                                                   |
+| `resume(id, { step })`             | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped. With the `step` of the run as you read it, refused as `CONFLICT` where it went on since. |
+| `driveNow(id, { maxDurationMs })`  | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due.                                       |
 
 A run of another plugin's kind, or of Nextly's own, reads as not there: `get` answers `null`, `list` leaves it out, and `cancel`, `resume` and `driveNow` refuse it as `NOT_FOUND`. Starting a kind that isn't yours is refused as `FORBIDDEN`.
 

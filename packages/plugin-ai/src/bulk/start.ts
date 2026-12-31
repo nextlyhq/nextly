@@ -9,10 +9,15 @@ import {
 import type { AIRuntime } from "../runtime";
 
 import { budgetsLeft } from "./budgets";
-import { planOf, type JobConfirmed, type JobPlan } from "./estimate";
+import {
+  estimatedAt,
+  planOf,
+  type JobConfirmed,
+  type JobPlan,
+} from "./estimate";
 import { BULK_KIND, jobInputOf, type JobInput } from "./job";
 import { costKept } from "./price";
-import { liveJobs, startedBefore, type LiveJob } from "./queue";
+import { endedRuns, liveJobs, startedBefore, type LiveJob } from "./queue";
 import type { BulkSite } from "./started";
 
 /** What starting a job reaches: the package's database and its own runs. */
@@ -27,10 +32,25 @@ export interface Starter {
 }
 
 /**
- * The jobs `person` has going for the same estimate as `asked`, on the same API
- * key or signed in alike, the first started first. One asked to stop isn't
- * among them: it does no more than the entry under way.
+ * Whether `run` is the job `asked` asks for: `person`'s own, of the same
+ * estimate, on the same API key or signed in alike. One asked to stop isn't: it
+ * does no more than the entry under way.
  */
+function isSameJob(
+  run: RunView,
+  person: string | null,
+  asked: JobInput
+): boolean {
+  const input = jobInputOf(run.input);
+  return (
+    run.startedBy === person &&
+    !run.cancelRequested &&
+    input?.confirm === asked.confirm &&
+    input.startedOn === asked.startedOn
+  );
+}
+
+/** The {@link isSameJob} jobs `person` has going, the first started first. */
 async function sameJobs(
   runs: StartSite["runs"],
   person: string | null,
@@ -41,17 +61,33 @@ async function sameJobs(
     startedAt: position.startedAt,
   });
   return (await liveJobs(runs, asked.task))
-    .filter(({ run }) => {
-      const input = jobInputOf(run.input);
-      return (
-        run.startedBy === person &&
-        !run.cancelRequested &&
-        input?.confirm === asked.confirm &&
-        input.startedOn === asked.startedOn
-      );
-    })
+    .filter(({ run }) => isSameJob(run, person, asked))
     .sort((a, b) => (startedBefore(place(a), place(b)) ? -1 : 1))
     .map(({ run }) => run);
+}
+
+/**
+ * The {@link isSameJob} job that was done to its end after `since`, when the
+ * estimate now confirmed was made: that estimate was of what this job has done,
+ * and its confirm may have been answered with it before. An estimate made once
+ * the job was done is another matter, and starts a job.
+ */
+async function doneSince(
+  runs: StartSite["runs"],
+  person: string | null,
+  asked: JobInput,
+  since: Date
+): Promise<RunView | undefined> {
+  for await (const run of endedRuns(runs, ["done"])) {
+    if (
+      run.endedAt !== null &&
+      run.endedAt > since &&
+      isSameJob(run, person, asked)
+    ) {
+      return run;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -112,8 +148,9 @@ export async function planConfirmed(
 /**
  * Starts the job a person confirmed, where `planConfirmed` lets it. The same
  * job asked for twice is started once: by one estimate for good, at the same
- * instant too, and by another while the first job goes on. The one way a job
- * starts, for the package's route and its operations.
+ * instant too, and by another made before the first job was done. A person's
+ * sign-in and each of their API keys start their own. The one way a job starts,
+ * for the package's route and its operations.
  */
 export async function startConfirmed(
   { db, runs }: StartSite,
@@ -129,13 +166,17 @@ export async function startConfirmed(
     startedOn: by.apiKeyId,
     entryCost: costKept(plan.entryCost),
   };
-  const [same] = await sameJobs(runs, by.identity.user.id, input);
+  const person = by.identity.user.id;
+  const same =
+    (await sameJobs(runs, person, input))[0] ??
+    (await doneSince(runs, person, input, estimatedAt(confirmed.confirm)));
   if (same !== undefined) return { run: same, started: false };
   const run = await runs.start({
     kind: BULK_KIND,
     input,
     as: by.identity,
-    once: confirmed.confirm,
+    // Core knows a start by its person alone, and a job is its key's too.
+    once: JSON.stringify([input.startedOn, confirmed.confirm]),
   });
   // One found under this estimate may be well on its way, or over. Its own,
   // which a runner may have taken up already, is held to the others.

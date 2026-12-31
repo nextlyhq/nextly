@@ -341,7 +341,8 @@ function runsContextOf(
       get: (id: string) => record.get(id),
       list: (input: Parameters<typeof record.list>[0]) => record.list(input),
       cancel: (id: string) => record.cancel(id),
-      resume: (id: string) => record.resume(id),
+      resume: (id: string, options?: { step?: number }) =>
+        record.resume(id, options),
     },
     longOperation: (kind: string) => longOperationOf(operations, kind),
     // Only a person is ever let follow runs; anyone else reads none of what they made.

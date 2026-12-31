@@ -1,6 +1,7 @@
 import type { BudgetNamed } from "../pipeline/errors";
 
 import type { FailedEntries, JobPosition, PutBack, RowEntry } from "./job";
+import type { RunTally } from "./ledger";
 import { TOO_LONG } from "./words";
 
 /** How many failures alike in a row pause a job, their entries put back. */
@@ -25,7 +26,7 @@ export type EntrySettled =
 
 /** The job's ledger as it now stands. */
 interface Spent {
-  readonly runs: number;
+  readonly tally: RunTally;
   readonly costMicroUsd: number;
 }
 

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { TASK_NAMED } from "../budgets/rules";
 import type { BudgetNamed } from "../pipeline/errors";
 
+import type { RunTally } from "./ledger";
+
 /** The kind a bulk job's run is of, as `nextly jobs` shows it. */
 export const BULK_KIND = "nextlyhq-plugin-ai.bulk";
 
@@ -88,8 +90,8 @@ export type JobPosition = {
   /** Of `done`, how many used a saved answer and cost nothing. */
   cached: number;
   failed: FailedEntries;
-  /** The job's rows in the ledger when this was saved, and what they cost. */
-  runs: number;
+  /** The job's rows in the ledger when this was saved: what they were, and what they cost. */
+  tally: RunTally;
   costMicroUsd: number;
 };
 
@@ -132,7 +134,7 @@ const JOB_POSITION = z.object({
     z.string(),
     z.object({ entries: COUNT, costMicroUsd: COUNT, unpriced: COUNT })
   ),
-  runs: COUNT,
+  tally: z.object({ saved: COUNT, answered: COUNT, unpriced: COUNT }),
   costMicroUsd: COUNT,
 });
 
@@ -163,7 +165,7 @@ export function firstPosition(
     done: 0,
     cached: 0,
     failed: {},
-    runs: 0,
+    tally: { saved: 0, answered: 0, unpriced: 0 },
     costMicroUsd: 0,
   };
 }

@@ -190,14 +190,18 @@ async function open(page: Page, job: Job | null, theme: Theme = "light") {
   return state;
 }
 
-/** Nothing on the page runs past its right edge. */
+/**
+ * Nothing runs past the right edge: neither of the page, where a dialog is
+ * drawn, nor of the admin's own content region, which scrolls by itself, so
+ * that a card too wide for it never widens the page.
+ */
 async function expectNoSidewaysScroll(page: Page) {
-  const past = await page.evaluate(
-    () =>
-      document.documentElement.scrollWidth -
-      document.documentElement.clientWidth
-  );
-  expect(past).toBeLessThanOrEqual(0);
+  for (const region of ["html", "main"]) {
+    const past = await page
+      .locator(region)
+      .evaluate(each => each.scrollWidth - each.clientWidth);
+    expect(past, region).toBeLessThanOrEqual(0);
+  }
 }
 
 test("the question is asked, answered and started by keyboard alone, and starts one job", async ({
@@ -291,8 +295,8 @@ for (const theme of THEMES) {
       await expect(
         dialog.getByRole("button", { name: "Start" })
       ).toBeInViewport();
+      await expectNoAxeViolations(page, { include: '[role="dialog"]' });
     }
-    await expectNoAxeViolations(page, { include: '[role="dialog"]' });
   });
 
   for (const [name, job] of Object.entries(STATES)) {
@@ -308,8 +312,8 @@ for (const theme of THEMES) {
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 900 });
         await expectNoSidewaysScroll(page);
+        await expectNoAxeViolations(page);
       }
-      await expectNoAxeViolations(page);
     });
   }
 }

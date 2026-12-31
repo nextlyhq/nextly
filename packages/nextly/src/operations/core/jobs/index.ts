@@ -524,7 +524,14 @@ const jobsResumeOperation = defineOperation({
   },
   run: async (context, input) => {
     const runs = runsOf(context);
-    const run = await resumeRun(runs.record, input.id, context.door);
+    // As its plan was told: a run that went on and paused anew may ask something else now.
+    const step = context.plan?.target["step"];
+    const run = await resumeRun(
+      runs.record,
+      input.id,
+      context.door,
+      typeof step === "number" ? { step } : {}
+    );
     return toldOf(runs, run, context.door);
   },
   text: job => jobLines(job),

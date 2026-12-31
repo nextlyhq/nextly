@@ -41,19 +41,19 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/jobs
 { "task": …, "target": …, "entries": […], "confirm": "<confirm>" }
 ```
 
-Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started. Another estimate of the same job answers the one you have going, unless that one was asked to stop. A job you started on an API key and one you started signed in are two.
+Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started. Another estimate of the same job answers the one you have going, unless that one was asked to stop, and an estimate made before that job was done still answers it afterwards. A job you started on an API key and one you started signed in are two, though both send one `confirm`.
 
 A script or a coding agent estimates and starts the same job as [an operation](/docs/ai/operations#over-many-entries).
 
 ## Follow and steer a job
 
-| Route                         | What it does                                                                                                                                         |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /bulk/jobs?owner=&name=` | The newest jobs you are shown, up to 20, of one task where you name it.                                                                              |
-| `GET /bulk/jobs/:id`          | One of them, with what waits for review and its cost now.                                                                                            |
-| `POST /bulk/jobs/:id/cancel`  | Stops it: at once, or once the entry under way ends. What is done is kept and waits for review.                                                      |
-| `POST /bulk/jobs/:id/resume`  | Goes on with a paused or stopped job from where it is. `{}`, or the [new price](#when-the-price-changes) it asks about. Only a signed-in person can. |
-| `POST /bulk/jobs/:id/advance` | Moves it along now, for a page that watches it.                                                                                                      |
+| Route                         | What it does                                                                                                                                                               |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /bulk/jobs?owner=&name=` | The jobs you are shown, newest first, of one task where you name it. Up to 20: those not over come before those that are, and the one the others wait for is always there. |
+| `GET /bulk/jobs/:id`          | One of them, with what waits for review and its cost now.                                                                                                                  |
+| `POST /bulk/jobs/:id/cancel`  | Stops it: at once, or once the entry under way ends. What is done is kept and waits for review.                                                                            |
+| `POST /bulk/jobs/:id/resume`  | Goes on with a paused or stopped job from where it is. `{}`, or the [new price](#when-the-price-changes) it asks about. Only a signed-in person can.                       |
+| `POST /bulk/jobs/:id/advance` | Moves it along now, for a page that watches it.                                                                                                                            |
 
 A job says how many entries are `done`, `failed` and `left`, which always add up, what it cost so far, and in `failures` why entries failed, how many of each, and what those cost. It never holds an entry's title or text. It shows in [`nextly jobs`](/docs/plugins/run-kinds) too.
 
@@ -75,6 +75,7 @@ A paused job keeps what is done and says why in `pause`. It never goes on by its
 | The provider failed 5 times in a row, the last time by refusing the request                                  | `provider_refuses`                                                    | Check the provider's key. Those 5 entries are run again last.          |
 | An entry costs more than was agreed to, or has a price where none was known                                  | `price_changed`                                                       | Agree to [the new price](#when-the-price-changes), or cancel.          |
 | A budget applies and the model has no price                                                                  | `model_not_priced`                                                    | Give the model a price.                                                |
+| A deployment changed the task: it no longer declares `bulk`, or no longer keeps its result as a suggestion   | `task_changed`                                                        | Let the task run over many entries again, or cancel.                   |
 | AI can't run the task now: turned off, or no model for the task's role                                       | `ai_not_available`                                                    | Check the AI settings.                                                 |
 
 An entry with a [saved answer](/docs/ai/cache) costs nothing, so a used-up budget doesn't stop it: the job does those first and then pauses with only the paid ones left. An entry longer than what is left of a budget, where one of the task's usual length still fits, fails alone and the job goes on. Five such in a row pause it.

@@ -35,7 +35,7 @@ import type { JobDetail } from "../contract";
 import { doneJob, job, TASK, WORDS } from "./__tests__/bulk";
 import { expectThemeColours, MODES, renderIn } from "./__tests__/theme";
 import { AIBulkJobPanel, JobCard } from "./BulkJob";
-import { LOOK_AGAIN_MS } from "./use-bulk-job";
+import { LOOK_AGAIN_MS, STANDS_LOOK_MS } from "./use-bulk-job";
 
 const read = vi.mocked(readPluginRoute);
 const write = vi.mocked(writePluginRoute);
@@ -446,7 +446,7 @@ describe("a task's panel", () => {
     expect(written()).toEqual([]);
   });
 
-  it("asks nothing while the page isn't in view, nor about a paused job", async () => {
+  it("asks nothing while the page isn't in view, and seldom about a paused job, which it only reads", async () => {
     read.mockResolvedValue(job());
     const seen = vi
       .spyOn(document, "visibilityState", "get")
@@ -458,11 +458,34 @@ describe("a task's panel", () => {
     read.mockResolvedValue(job({ state: "paused", pause: BUDGET_PAUSE }));
     await wait(LOOK_AGAIN_MS);
     expect(title()).toContain("Paused");
-    await wait(5 * LOOK_AGAIN_MS);
+    await wait(STANDS_LOOK_MS - 1);
     expect(read).toHaveBeenCalledTimes(1);
+    await wait(1 + 3 * STANDS_LOOK_MS);
+    expect(read).toHaveBeenCalledTimes(5);
     expect(written()).toEqual([]);
     seen.mockRestore();
   });
+
+  it.each<[string, Partial<JobDetail>]>([
+    ["paused", { state: "paused", pause: BUDGET_PAUSE }],
+    ["stopped", { state: "failed", error: "Gone." }],
+  ])(
+    "sees a %s job that was resumed elsewhere, and moves it along again",
+    async (_state, stands) => {
+      read.mockResolvedValue(job(stands));
+      write.mockResolvedValue({ item: job() });
+      panel([job(stands)]);
+      await wait();
+      expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+      read.mockResolvedValue(job());
+      await wait(STANDS_LOOK_MS);
+      expect(title()).toBe("Writing alt text for 214 images");
+      expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+      expect(written()).toEqual([]);
+      await wait(LOOK_AGAIN_MS);
+      expect(written()).toEqual(["/bulk/jobs/job-1/advance"]);
+    }
+  );
 
   it("keeps the job as last seen when a look fails, and says so", async () => {
     read.mockResolvedValueOnce(job({ maySteer: false }));
@@ -600,6 +623,57 @@ describe("a task's panel", () => {
     ]);
     expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
     expect(screen.getByText(/The job in front of it is paused/)).toBeTruthy();
+  });
+
+  it("puts away a job just started here that ended before the list had it", async () => {
+    read.mockResolvedValue(doneJob());
+    panel([], "job-1");
+    await wait();
+    expect(titles()).toEqual(["Alt text is ready for review"]);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(titles()).toEqual([]);
+  });
+
+  /** Cancels the one job drawn, as a person does, and answers it when `answer` is called. */
+  const cancelling = async () => {
+    let answer: (sent: { item: JobDetail }) => void = () => undefined;
+    write.mockReturnValueOnce(new Promise(done => (answer = done)) as never);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel job" }));
+    await wait();
+    return () => answer({ item: job({ state: "cancelled" }) });
+  };
+
+  it("keeps what a cancel answered though an older look is answered right after it", async () => {
+    read.mockResolvedValue(job());
+    let look: (sent: { item: JobDetail }) => void = () => undefined;
+    write.mockReturnValueOnce(new Promise(done => (look = done)) as never);
+    panel([job()]);
+    await wait();
+    await wait(LOOK_AGAIN_MS);
+    const answer = await cancelling();
+    await act(async () => {
+      answer();
+      look({ item: job({ done: 150, left: 62 }) });
+      await Promise.resolve();
+    });
+    await wait();
+    expect(title()).toBe("Cancelled");
+  });
+
+  it("no longer says that a look failed once a cancel answered the job", async () => {
+    read.mockResolvedValueOnce(job());
+    write.mockRejectedValueOnce(new Error("The site can't be reached."));
+    panel([job()]);
+    await wait();
+    await wait(LOOK_AGAIN_MS);
+    expect(screen.getByRole("alert").textContent).toContain("can't be reached");
+    const answer = await cancelling();
+    answer();
+    await wait();
+    expect(title()).toBe("Cancelled");
+    expect(screen.queryByText(/can't be reached/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Look again" })).toBeNull();
   });
 
   it("reads the task's jobs again as one is first seen and as it ends, to find the next in front", async () => {

@@ -67,7 +67,7 @@ A run that a monthly budget has no room for is refused before anything is sent, 
 
 ### Over many entries
 
-A job takes two calls, so nobody spends on many entries at a cost they weren't told. The first, a dry run, gives the estimate and a `--confirm` value. The second gives that value back as `confirm` and starts the job. Without it nothing is started, and the refusal carries the estimate. Where the entries, the model or its price differ from what was estimated, the start is refused, and the same `confirm` sent twice starts one job.
+A job takes two calls, so nobody spends on many entries at a cost they weren't told. The first, a dry run, gives the estimate and a `--confirm` value. The second gives that value back as `confirm` and starts the job. Without it nothing is started, and the refusal carries the estimate. Where the entries, the model or its price differ from what was estimated, the start is refused, and the same `confirm` sent twice starts one job, for you and for each of your API keys apart. It answers that job once it is done too.
 
 The answer holds the job's ID. `jobs.get` says how far it is, and what it cost so far.
 
