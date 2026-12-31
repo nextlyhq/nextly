@@ -280,11 +280,14 @@ export async function runGenerateTypes(
   );
   // Before anything below writes: the block manifest and the import map are settled before the types
   // are generated, and a run that cannot write the types writes nothing.
-  const refusal = await oneTypeNameRefusal(
-    records,
-    resolve(options.cwd ?? process.cwd(), configResult.config.db.migrationsDir),
-    line => logger.warn(line)
-  );
+  const refusal = await oneTypeNameRefusal(records, {
+    migrationsDir: resolve(
+      options.cwd ?? process.cwd(),
+      configResult.config.db.migrationsDir
+    ),
+    writesTypes: true,
+    say: line => logger.warn(line),
+  });
   if (refusal !== undefined) {
     if (reportedAsRefusal(logger, refusal, dryRun)) return;
     exitWithError(logger, refusal);
@@ -298,6 +301,19 @@ export async function runGenerateTypes(
   logger.keyValue("Field groups", componentCount);
   if (userFieldCount > 0) {
     logger.keyValue("User Fields", userFieldCount);
+  }
+
+  // Planned before the first write too: a configuration the generators refuse, such as two plugins'
+  // field types importing one name from two modules, leaves every file as it was. An app with
+  // nothing to generate from has no plan, and returns below once its manifest and map are settled.
+  const generationStart = Date.now();
+  let plan: GenerationPlan | undefined;
+  if (collectionCount + singleCount + componentCount + userFieldCount > 0) {
+    try {
+      plan = planGeneration(configResult, records, options, context);
+    } catch (error) {
+      return exitWithError(logger, error);
+    }
   }
 
   // User fields alone are enough to generate for: the `User` interface carries
@@ -425,12 +441,7 @@ export async function runGenerateTypes(
     }
   }
 
-  if (
-    collectionCount === 0 &&
-    singleCount === 0 &&
-    componentCount === 0 &&
-    userFieldCount === 0
-  ) {
+  if (plan === undefined) {
     logger.warn(
       "No collections, singles, or components defined in config or the Schema Builder"
     );
@@ -447,8 +458,6 @@ export async function runGenerateTypes(
   logger.info("Generating types...");
 
   try {
-    const generationStart = Date.now();
-    const plan = planGeneration(configResult, records, options, context);
     if (dryRun) {
       reportDryRun(logger, {
         changes: [
@@ -1021,7 +1030,8 @@ function writesElsewhere(
 
 /**
  * Lists every file the run wrote or removed, each by its path in the project, in the order the run
- * changed them; a file already as it should be is left out, since nothing was written to it.
+ * changed them. The types and the Zod schemas are written on every run, so they are always listed;
+ * a manifest or import map already as it should be is not written, so it is left out.
  */
 function listChanges(logger: Logger, changes: readonly DryRunChange[]): void {
   if (changes.length === 0) {

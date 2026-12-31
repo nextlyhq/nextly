@@ -420,14 +420,14 @@ export async function runBuild(
     (options.types !== false ||
       writesZodSchemas(options.zod, configResult.config))
   ) {
-    const refusal = await oneTypeNameRefusal(
-      records,
-      resolve(
+    const refusal = await oneTypeNameRefusal(records, {
+      migrationsDir: resolve(
         options.cwd ?? process.cwd(),
         configResult.config.db.migrationsDir
       ),
-      line => logger.warn(line)
-    );
+      writesTypes: options.types !== false,
+      say: line => logger.warn(line),
+    });
     if (refusal !== undefined) {
       result.success = false;
       failures.push(refusal);

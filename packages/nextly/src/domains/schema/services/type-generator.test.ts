@@ -312,3 +312,29 @@ describe("TypeGenerator — the site's languages", () => {
     );
   });
 });
+
+describe("TypeGenerator — two entities that give one input type", () => {
+  const title = [{ name: "title", type: "text" }];
+  const pair = [
+    collection(title, "post"),
+    collection(title, "post-create-input"),
+  ];
+
+  it("names both and the type they share", () => {
+    expect(new TypeGenerator().typeNameClash(pair, [], [])).toEqual({
+      first: "collection 'post-create-input'",
+      second: "the create input of collection 'post'",
+      typeName: "PostCreateInput",
+    });
+  });
+
+  it("finds none in a run that writes no input types", () => {
+    const generator = new TypeGenerator({ generateInputTypes: false });
+    expect(generator.typeNameClash(pair, [], [])).toBeUndefined();
+  });
+
+  // `db:sync --types` generates without asking first, and has always written such a pair.
+  it("is not refused by the generator itself", () => {
+    expect(() => new TypeGenerator().generateTypesFile(pair)).not.toThrow();
+  });
+});

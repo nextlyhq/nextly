@@ -75,6 +75,35 @@ import { typeIdentifierOf } from "./type-identifiers";
 // Types
 // ============================================================
 
+/** A name the types file declares for an entity. */
+interface EntityTypeName {
+  typeName: string;
+  /** Whose it is, as a sentence names it. */
+  owner: string;
+  /** Whether it is a create or update input's. */
+  input?: boolean;
+}
+
+/** Two owners of one type name, each as a sentence names it. */
+interface TypeNameClash {
+  first: string;
+  second: string;
+  typeName: string;
+}
+
+/** The first of `names` an earlier one already has, or undefined where every name is its own. */
+function firstNameClash(
+  names: Iterable<EntityTypeName>
+): TypeNameClash | undefined {
+  const owners = new Map<string, string>();
+  for (const { typeName, owner } of names) {
+    const first = owners.get(typeName);
+    if (first !== undefined) return { first, second: owner, typeName };
+    owners.set(typeName, owner);
+  }
+  return undefined;
+}
+
 /**
  * The version a read gives a document, which an update sends back so a save
  * made since refuses it. Optional: a server that issues none leaves it off.
@@ -1931,31 +1960,76 @@ ${properties}
     // interface is generated.
     const names = new Set<string>(["User"]);
     if (this.generateConfig) names.add("Config");
-
-    for (const collection of collections) {
-      const name = this.toPascalCase(collection.slug);
-      names.add(name);
-      if (hasLifecycleStatus(collection)) {
-        names.add(this.toDraftInterfaceName(collection.slug));
-      }
-      if (this.generateInputTypes) {
-        names.add(`${name}CreateInput`);
-        names.add(`${name}UpdateInput`);
-      }
-    }
-    for (const single of singles) {
-      const name = this.toPascalCase(single.slug);
-      names.add(name);
-      // Singles are update-only; there is no create input for them.
-      if (this.generateInputTypes) names.add(`${name}UpdateInput`);
-    }
-    for (const component of components) {
-      names.add(this.toComponentInterfaceName(component.slug));
-    }
-    for (const { slug } of this.attachedSlugs(collections, singles)) {
-      for (const name of this.workflowAliasNames(slug)) names.add(name);
+    for (const { typeName } of this.entityTypeNames(
+      collections,
+      singles,
+      components
+    )) {
+      names.add(typeName);
     }
     return names;
+  }
+
+  /**
+   * Every name this run declares for an entity, with whose it is, as a sentence names it: the one
+   * list both `declaredInterfaceNames` and `typeNameClash` read, so neither can miss a name the
+   * other knows. The input aliases come last and are marked, and only a run that writes them has
+   * them. `User` and `Config` are the file's own and belong to no entity, so they are not here.
+   */
+  private *entityTypeNames(
+    collections: DynamicCollectionRecord[],
+    singles: DynamicSingleRecord[],
+    components: DynamicFieldGroupRecord[]
+  ): Generator<EntityTypeName> {
+    for (const { slug } of collections) {
+      yield {
+        typeName: this.toPascalCase(slug),
+        owner: `collection '${slug}'`,
+      };
+    }
+    for (const collection of collections) {
+      if (!hasLifecycleStatus(collection)) continue;
+      yield {
+        typeName: this.toDraftInterfaceName(collection.slug),
+        owner: `the draft type of collection '${collection.slug}'`,
+      };
+    }
+    for (const { slug } of singles) {
+      yield { typeName: this.toPascalCase(slug), owner: `single '${slug}'` };
+    }
+    for (const { slug } of components) {
+      yield {
+        typeName: this.toComponentInterfaceName(slug),
+        owner: `field group '${slug}'`,
+      };
+    }
+    for (const { kind, slug } of this.attachedSlugs(collections, singles)) {
+      for (const typeName of this.workflowAliasNames(slug)) {
+        yield { typeName, owner: `the workflow of ${kind} '${slug}'` };
+      }
+    }
+    if (!this.generateInputTypes) return;
+    for (const { slug } of collections) {
+      const name = this.toPascalCase(slug);
+      yield {
+        typeName: `${name}CreateInput`,
+        owner: `the create input of collection '${slug}'`,
+        input: true,
+      };
+      yield {
+        typeName: `${name}UpdateInput`,
+        owner: `the update input of collection '${slug}'`,
+        input: true,
+      };
+    }
+    // Singles are update-only; there is no create input for them.
+    for (const { slug } of singles) {
+      yield {
+        typeName: `${this.toPascalCase(slug)}UpdateInput`,
+        owner: `the update input of single '${slug}'`,
+        input: true,
+      };
+    }
   }
 
   /**
@@ -2057,15 +2131,21 @@ ${properties}
   }
 
   /**
-   * Fails when two entities would generate the same interface name
-   * (`typeNameClash`), before a file is made of them.
+   * Fails when two entities would generate the same interface name, before a
+   * file is made of them. A clash with an input alias is left to
+   * `typeNameClash`, which `generate:types` and `build` ask first: `db:sync
+   * --types` asks nothing first, and goes on with such a pair.
    */
   private assertNoInterfaceNameCollisions(
     collections: DynamicCollectionRecord[],
     singles: DynamicSingleRecord[],
     components: DynamicFieldGroupRecord[]
   ): void {
-    const clash = this.typeNameClash(collections, singles, components);
+    const clash = firstNameClash(
+      [...this.entityTypeNames(collections, singles, components)].filter(
+        ({ input }) => input !== true
+      )
+    );
     if (clash === undefined) return;
     throw NextlyError.validation({
       errors: [
@@ -2103,43 +2183,10 @@ ${properties}
     collections: DynamicCollectionRecord[],
     singles: DynamicSingleRecord[],
     components: DynamicFieldGroupRecord[]
-  ): { first: string; second: string; typeName: string } | undefined {
-    const owners = new Map<string, string>();
-    let clash: { first: string; second: string; typeName: string } | undefined;
-    const claim = (typeName: string, kind: string, slug: string): void => {
-      const second = `${kind} '${slug}'`;
-      const first = owners.get(typeName);
-      if (first === undefined) owners.set(typeName, second);
-      else clash ??= { first, second, typeName };
-    };
-
-    for (const collection of collections) {
-      claim(this.toPascalCase(collection.slug), "collection", collection.slug);
-    }
-    for (const collection of collections) {
-      if (!hasLifecycleStatus(collection)) continue;
-      claim(
-        this.toDraftInterfaceName(collection.slug),
-        "the draft type of collection",
-        collection.slug
-      );
-    }
-    for (const single of singles) {
-      claim(this.toPascalCase(single.slug), "single", single.slug);
-    }
-    for (const component of components) {
-      claim(
-        this.toComponentInterfaceName(component.slug),
-        "field group",
-        component.slug
-      );
-    }
-    for (const { kind, slug } of this.attachedSlugs(collections, singles)) {
-      for (const name of this.workflowAliasNames(slug)) {
-        claim(name, `the workflow of ${kind}`, slug);
-      }
-    }
-    return clash;
+  ): TypeNameClash | undefined {
+    return firstNameClash(
+      this.entityTypeNames(collections, singles, components)
+    );
   }
 
   /**

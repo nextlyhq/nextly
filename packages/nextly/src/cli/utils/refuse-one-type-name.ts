@@ -1,7 +1,8 @@
 /**
  * What stops the generated types from being written, asked by `generate:types` and `build` before
  * they write any file: two addresses that differ only by `-` and `_`, and two names that give one
- * generated type. The site itself works with either, so no other command refuses it for them.
+ * generated type. The site itself works with either, so a start and a command that writes no types
+ * accept both.
  *
  * @module cli/utils/refuse-one-type-name
  */
@@ -29,15 +30,25 @@ interface TypedEntities {
  * The refusal of `entities` that cannot be given distinct type names, naming both of the two that
  * clash, or undefined where each can.
  * The addresses are asked first: such a pair gives one type name too, and the address is what
- * there is to change. `migrationsDir` is absolute; `say` is told of a check that could not be made.
+ * there is to change. The types are asked about only by a run that writes them: a build that writes
+ * the Zod schemas alone has no types file for two names to meet in.
  */
 export async function oneTypeNameRefusal(
   entities: TypedEntities,
-  migrationsDir: string,
-  say: (line: string) => void
+  {
+    migrationsDir,
+    writesTypes,
+    say,
+  }: {
+    /** Absolute. */
+    migrationsDir: string;
+    writesTypes: boolean;
+    /** Told of a check that could not be made. */
+    say: (line: string) => void;
+  }
 ): Promise<CliError | undefined> {
   const addresses = await oneAddressFormRefusal(entities, migrationsDir, say);
-  if (addresses !== undefined) return addresses;
+  if (addresses !== undefined || !writesTypes) return addresses;
   const clash = new TypeGenerator().typeNameClash(
     entities.collections,
     entities.singles,
@@ -46,8 +57,8 @@ export async function oneTypeNameRefusal(
   if (clash === undefined) return undefined;
   return new CliError("CONFIG_INVALID", {
     what: `No types were written: ${clash.first} and ${clash.second} both generate the type '${clash.typeName}'.`,
-    why: "TypeScript would read the two as one type with the fields of both, so neither would describe what it is given.",
-    next: "Rename one of the two, then run the command again. Every other command still accepts this configuration.",
+    why: "TypeScript would merge the two into one type or refuse the file, so neither would describe what it is given.",
+    next: "Rename one of the two, then run the command again. The site still starts, and a command that writes no types still accepts this configuration.",
   });
 }
 
@@ -69,7 +80,7 @@ async function oneAddressFormRefusal(
   } catch (error) {
     if (!(error instanceof SnapshotFileError)) throw error;
     say(
-      "Addresses that differ only by `-` and `_` were not checked: the newest migration snapshot could not be read, so a new address can't be told from an existing one. The types are not affected."
+      "Addresses that differ only by `-` and `_` were not checked: the newest migration snapshot is in a form this check does not read, so a new address can't be told from an existing one. A site made from a template starts with such a snapshot, until its first migration of its own. The generated files are not affected."
     );
     return undefined;
   }
@@ -79,7 +90,7 @@ async function oneAddressFormRefusal(
   );
   if (refused.length === 0) return undefined;
   return new CliError("CONFIG_INVALID", {
-    what: "No types were written: an address differs from another only by `-` and `_`.",
+    what: "No files were written: an address differs from another only by `-` and `_`.",
     why: refused
       .map(({ refusal }) => `${refusal.code}: ${refusal.message}`)
       .join("\n"),

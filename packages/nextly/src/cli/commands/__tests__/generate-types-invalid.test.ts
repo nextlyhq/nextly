@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { reviewWorkflow } from "../../../domains/workflows/preset";
+import { definePlugin } from "../../../plugins/define-plugin";
 import { clearConfigCache } from "../../utils/config-loader";
 
 const exported = vi.hoisted(() => ({ config: {} as unknown }));
@@ -67,8 +68,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** What `nextly <command>` ends with in `dir`: its exit status, and its output. */
-async function generate(command = "generate:types"): Promise<{
+/** What `nextly <command> <flags>` ends with in `dir`: its exit status, and its output. */
+async function generate(
+  command = "generate:types",
+  flags: string[] = []
+): Promise<{
   status: number | undefined;
   output: string;
 }> {
@@ -103,7 +107,7 @@ async function generate(command = "generate:types"): Promise<{
   try {
     await createProgram()
       .exitOverride()
-      .parseAsync(["node", "nextly", command, "--cwd", dir]);
+      .parseAsync(["node", "nextly", command, "--cwd", dir, ...flags]);
     status = typeof process.exitCode === "number" ? process.exitCode : 0;
   } catch (error) {
     if (!(error instanceof Exited)) throw error;
@@ -152,6 +156,51 @@ describe("generate:types with an invalid configuration", () => {
     expect(ran.output).toContain("acme-rating");
     // The identifier that slug would have made is never written.
     expect(ran.output).not.toContain("Blog postsSchema");
+    expect(writtenFiles()).toEqual([]);
+  });
+
+  it("writes nothing where two plugins' field types import one name from two modules", async () => {
+    /** A plugin whose field type `type` is typed as the `Rating` that `from` exports. */
+    const ratingPlugin = (name: string, type: string, from: string) =>
+      definePlugin({
+        name,
+        version: "1.0.0",
+        nextly: "*",
+        contributes: {
+          fieldTypes: [
+            {
+              type,
+              storage: "number",
+              component: `${name}/admin#Rating`,
+              codegen: {
+                tsImports: [{ names: ["Rating"], from }],
+                tsType: () => "Rating",
+              },
+            },
+          ],
+        },
+      });
+    exported.config = {
+      plugins: [
+        ratingPlugin("@acme/stars", "star-rating", "@acme/stars/types"),
+        ratingPlugin("@acme/hearts", "heart-rating", "@acme/hearts/types"),
+      ],
+      collections: [
+        {
+          slug: "reviews",
+          fields: [
+            { name: "stars", type: "star-rating" },
+            { name: "hearts", type: "heart-rating" },
+          ],
+        },
+      ],
+    };
+
+    const ran = await generate();
+
+    expect(ran.status, ran.output).toBe(1);
+    expect(ran.output).toContain("@acme/stars/types");
+    expect(ran.output).toContain("@acme/hearts/types");
     expect(writtenFiles()).toEqual([]);
   });
 });
@@ -227,6 +276,29 @@ describe.each(["generate:types", "build"])(
         type: "PostWorkflowStage",
       },
       {
+        // The types file has a type for what each collection is created with.
+        pair: "a collection and another's create input",
+        declare: () => {
+          exported.config = {
+            collections: [named("post"), named("post-create-input")],
+          };
+        },
+        names: ["'post'", "'post-create-input'"],
+        type: "PostCreateInput",
+      },
+      {
+        // And one for what each collection and Single is updated with.
+        pair: "a collection and a Single's update input",
+        declare: () => {
+          exported.config = {
+            collections: [named("home-update-input")],
+            singles: [named("home")],
+          };
+        },
+        names: ["'home'", "'home-update-input'"],
+        type: "HomeUpdateInput",
+      },
+      {
         pair: "a configuration collection and a Builder definition",
         declare: () => {
           exported.config = { fieldGroups: [named("seo")] };
@@ -263,8 +335,54 @@ describe.each(["generate:types", "build"])(
       expect(ran.status, ran.output).toBe(0);
       expect(generatedFiles().length).toBeGreaterThan(0);
     });
+
+    it("goes on with a Single named as a type Nextly declares itself", async () => {
+      // One entity, not two: `Config` is the file's own, so there is no pair to refuse.
+      exported.config = {
+        collections: [named("post")],
+        singles: [named("config")],
+      };
+
+      const ran = await generate(command);
+
+      expect(ran.status, ran.output).toBe(0);
+      expect(generatedFiles().length).toBeGreaterThan(0);
+    });
   }
 );
+
+describe("build that writes the Zod schemas and no types", () => {
+  const ZOD_ALONE = ["--no-types", "--zod"];
+
+  it("goes on with two names that give one type, since it writes neither", async () => {
+    exported.config = {
+      collections: [named("seo-field-group")],
+      fieldGroups: [named("seo")],
+    };
+
+    const ran = await generate("build", ZOD_ALONE);
+
+    expect(ran.status, ran.output).toBe(0);
+    const files = generatedFiles();
+    expect(files.some(file => file.endsWith("seo-field-group.zod.ts"))).toBe(
+      true
+    );
+    expect(files.some(file => file.endsWith("nextly-types.ts"))).toBe(false);
+  });
+
+  it("refuses two new addresses that differ only by - and _, without speaking of types", async () => {
+    exported.config = {
+      collections: [named("blog-posts"), named("blog_posts")],
+    };
+
+    const ran = await generate("build", ZOD_ALONE);
+
+    expect(ran.status, ran.output).toBe(1);
+    expect(ran.output).toContain("SLUG_SAME_SNAKE_CASE");
+    expect(ran.output).not.toContain("No types were written");
+    expect(generatedFiles()).toEqual([]);
+  });
+});
 
 /** A migration snapshot recording the collections `slugs`, as `migrate:create` records them. */
 const snapshotOf = (slugs: string[]) => ({
