@@ -1640,9 +1640,7 @@ describe.each(getConfiguredTestDialects())(
         ).retention;
       const DAY = 24 * 60 * 60 * 1000;
       // This test app configures no retention, so nothing is pruned: kept
-      // forever, the agents' reads' built-in window aside.
-      // Agents' reads are content activity, kept as long as it is: no pass
-      // prunes them apart, so no window of their own is claimed.
+      // forever, agents' reads among them.
       expect(await retentionOf()).toEqual({
         activityMaxAgeMs: false,
         securityMaxAgeMs: false,
@@ -1651,12 +1649,13 @@ describe.each(getConfiguredTestDialects())(
       // The windows the site was configured with, defaults included.
       const config = f.t.getService("config");
       config.auditRetention = resolveAuditRetentionConfig({
-        activityMaxAgeMs: 30 * DAY,
+        activityMaxAgeMs: 7 * DAY,
       });
       expect(await retentionOf()).toEqual({
-        activityMaxAgeMs: 30 * DAY,
+        activityMaxAgeMs: 7 * DAY,
         securityMaxAgeMs: DEFAULT_AUTH_MAX_AGE_MS,
-        agentReadsMaxAgeMs: 30 * DAY,
+        // Never longer than the activity log they are part of.
+        agentReadsMaxAgeMs: 7 * DAY,
       });
       // A configuration saved since boot is the one the passes prune with.
       setAuditRetention(
@@ -1668,7 +1667,8 @@ describe.each(getConfiguredTestDialects())(
       expect(await retentionOf()).toEqual({
         activityMaxAgeMs: 365 * DAY,
         securityMaxAgeMs: false,
-        agentReadsMaxAgeMs: 365 * DAY,
+        // Their own window, built in.
+        agentReadsMaxAgeMs: 30 * DAY,
       });
     });
 

@@ -12,6 +12,11 @@
  * the editor, where the `LanguageSupport` returned here supplies the parser
  * they hang off.
  *
+ * Each grammar is a file of its own, fetched when its language is first asked
+ * for: a field is written in one language, and the others would be downloaded
+ * for nothing. So the answer comes a moment later than the text, and whoever
+ * draws the text draws it at once, uncoloured.
+ *
  * A language absent from the table answers null rather than falling back to a
  * near neighbour. Colouring SQL with a JavaScript grammar paints some of it
  * wrongly, and a reader has no way to tell which parts — worse than leaving it
@@ -20,17 +25,20 @@
  * @module lib/code-language
  */
 
-import { css } from "@codemirror/lang-css";
-import { html } from "@codemirror/lang-html";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { markdown } from "@codemirror/lang-markdown";
-import { python } from "@codemirror/lang-python";
-import { sql } from "@codemirror/lang-sql";
-import { xml } from "@codemirror/lang-xml";
-import { yaml } from "@codemirror/lang-yaml";
 import type { LanguageSupport } from "@codemirror/language";
 import type { CodeLanguage } from "nextly/config";
+
+const css = () => import("@codemirror/lang-css").then(m => m.css());
+const html = () => import("@codemirror/lang-html").then(m => m.html());
+const json = () => import("@codemirror/lang-json").then(m => m.json());
+const markdown = () =>
+  import("@codemirror/lang-markdown").then(m => m.markdown());
+const python = () => import("@codemirror/lang-python").then(m => m.python());
+const sql = () => import("@codemirror/lang-sql").then(m => m.sql());
+const xml = () => import("@codemirror/lang-xml").then(m => m.xml());
+const yaml = () => import("@codemirror/lang-yaml").then(m => m.yaml());
+const javascript = (options: { jsx?: boolean; typescript?: boolean }) =>
+  import("@codemirror/lang-javascript").then(m => m.javascript(options));
 
 /**
  * Constructed on demand rather than held as values: a `LanguageSupport` carries
@@ -47,23 +55,28 @@ const GRAMMARS = {
   jsx: () => javascript({ jsx: true }),
   typescript: () => javascript({ typescript: true }),
   tsx: () => javascript({ typescript: true, jsx: true }),
-  json: () => json(),
-  html: () => html(),
+  json,
+  html,
   // scss and less are supersets: the CSS grammar reads the parts they share and
   // leaves their own syntax uncoloured, which is the honest half-answer. A
   // wrong grammar would colour that syntax as something it is not.
-  css: () => css(),
-  scss: () => css(),
-  less: () => css(),
-  python: () => python(),
-  sql: () => sql(),
-  yaml: () => yaml(),
-  markdown: () => markdown(),
-  xml: () => xml(),
-} satisfies Partial<Record<CodeLanguage, () => LanguageSupport>>;
+  css,
+  scss: css,
+  less: css,
+  python,
+  sql,
+  yaml,
+  markdown,
+  xml,
+} satisfies Partial<Record<CodeLanguage, () => Promise<LanguageSupport>>>;
 
-/** The grammar for a language, or null when nothing here reads it. */
-export function codeLanguageSupport(language: string): LanguageSupport | null {
-  const table: Record<string, (() => LanguageSupport) | undefined> = GRAMMARS;
-  return table[language]?.() ?? null;
+/**
+ * The grammar for a language once its file is here, or null when nothing here
+ * reads it. A later call for the same language fetches nothing.
+ */
+export async function codeLanguageSupport(
+  language: string
+): Promise<LanguageSupport | null> {
+  const table: Record<string, () => Promise<LanguageSupport>> = GRAMMARS;
+  return Object.hasOwn(table, language) ? table[language]() : null;
 }

@@ -16,6 +16,7 @@ import {
   pluginNameUnreadable,
   pluginNotOnRegistry,
   pluginPackageNotInstalled,
+  pluginRegistryNotHttps,
   pluginRegistryUnreachable,
   pluginShortNameUnknown,
 } from "../../errors/areas/plugins";
@@ -207,6 +208,11 @@ async function readFromRegistry(
       : undefined;
   const answer = await registry.read(name);
   if (answer.kind === "missing") throw pluginNotOnRegistry(name);
+  // Refused for a catalogue plugin too: the package manager would install it
+  // from this same registry, with the same credentials.
+  if (answer.kind === "not-https") {
+    throw pluginRegistryNotHttps(name, registry.addressOf(name));
+  }
   if (answer.kind === "unreachable") {
     const fallback =
       target.entry &&

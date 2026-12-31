@@ -208,6 +208,10 @@ export function createMockComponentDataService(): MockRecord {
     // save resolved, and otherwise through its definition. null = no
     // definition registered for this slug in the mock, so none does.
     getComponentDefinition: vi.fn().mockResolvedValue(null),
+    // A save asks which columns are named other than their fields: undefined, as the service
+    // answers where it must read the definitions to know; and no field here is kept per language.
+    getColumnsNamedApart: vi.fn().mockResolvedValue(undefined),
+    getTranslatedFieldNames: vi.fn().mockResolvedValue(undefined),
   };
 }
 
