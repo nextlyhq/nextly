@@ -311,7 +311,7 @@ export async function previewMigrate(args: {
  * What the run's core upgrade would do that a dry run must name, from the
  * reconcile's own plan (`planCoreReconcile`): the refusal a real run makes
  * before its first statement when drizzle-kit cannot plan the push, and what
- * it would delete, under the heading a real run lists it under, with the
+ * it would delete or put back, under the heading a real run lists it under, with the
  * consent it needs. Nothing when it does neither.
  */
 async function previewCoreDeletions(
@@ -349,8 +349,16 @@ async function previewCoreDeletions(
     );
     return;
   }
-  if (plan.deletions.length === 0) return;
+  if (plan.deletions.length === 0 && plan.keyRepairs.length === 0) return;
   logger.info(`  • ${CORE_UPGRADE_LABEL}`);
+  for (const { table, column, emptied } of plan.keyRepairs) {
+    logger.info(
+      `    puts back the foreign key on ${table}.${column}` +
+        (emptied === 0
+          ? ""
+          : `, and empties ${column} on ${emptied} ${emptied === 1 ? "row" : "rows"} naming a user who no longer exists`)
+    );
+  }
   previewDeletions(plan.deletions, logger);
 }
 

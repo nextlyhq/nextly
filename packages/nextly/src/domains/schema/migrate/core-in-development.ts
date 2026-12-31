@@ -133,7 +133,7 @@ export function boundedReconcileCore(
       return await reconcileCore({
         ...deps,
         applyCore,
-        runBeforePush: statements =>
+        runAsUnit: statements =>
           runCoreStatementsInTries(adapter, statements, {
             bounds,
             notify,

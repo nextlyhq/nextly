@@ -565,12 +565,12 @@ export async function migrateCore(
             }
           : {}),
         ensureLedger: deps.ensureLedger,
-        // What goes before the core push waits for a busy table as this run's
-        // files do, within the same bounds.
+        // What runs before and after the core push waits for a busy table as
+        // this run's files do, within the same bounds.
         ...(busyTable === undefined
           ? {}
           : {
-              runBeforePush: (statements: readonly string[]) =>
+              runAsUnit: (statements: readonly string[]) =>
                 runCoreStatementsInTries(dz, statements, {
                   resume: "Run `nextly migrate` again once the table is free.",
                   ...busyTable,

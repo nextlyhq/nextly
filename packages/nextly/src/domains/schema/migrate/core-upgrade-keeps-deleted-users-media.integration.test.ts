@@ -23,6 +23,11 @@
  * table another session holds no longer than the rest of the upgrade does,
  * and a dry run or a status names it among what the upgrade would run.
  *
+ * On MySQL, which commits each statement, an upgrade stopped between a key's
+ * drop and its add leaves the table without it: the next run puts it back,
+ * emptying first the name of a user deleted meanwhile, and a database that
+ * refuses the key still gets the rest of the upgrade.
+ *
  * And on SQLite, an upgrade stopped after its first statement changes
  * nothing (it runs in one transaction), and the next run finishes it. The
  * same stop on PostgreSQL leaves nothing either, and on MySQL each statement
@@ -84,6 +89,9 @@ const failingAdd = vi.hoisted(() => ({
   table: undefined as string | undefined,
 }));
 
+/** Set, a missing key's add refers to a table that does not exist: a database that refuses it. */
+const refusedKeys = vi.hoisted(() => ({ on: false }));
+
 vi.mock(
   "../pipeline/sql-templates/foreign-key-action",
   async importOriginal => {
@@ -93,6 +101,14 @@ vi.mock(
       >();
     return {
       ...actual,
+      addForeignKeySql: (
+        ...args: Parameters<typeof actual.addForeignKeySql>
+      ): string => {
+        const add = actual.addForeignKeySql(...args);
+        return refusedKeys.on
+          ? add.replace(/(REFERENCES .)users/, "$1no_such_table")
+          : add;
+      },
       changeForeignKeyActionStatements: (
         ...args: Parameters<typeof actual.changeForeignKeyActionStatements>
       ): readonly [string, string] => {
@@ -110,6 +126,7 @@ vi.mock(
 afterEach(() => {
   beforeStatement.hook = undefined;
   failingAdd.table = undefined;
+  refusedKeys.on = false;
 });
 
 /** The 0.45 upgrade also drops the retired access rules, which needs this. */
@@ -631,6 +648,192 @@ describe.each(availableDialects())(
         expect((await plan()).statements).toEqual([]);
       });
     });
+  }
+);
+
+/** `logger`, keeping each warning. */
+function heardLogger() {
+  const lines: string[] = [];
+  const warn = (line: unknown) => void lines.push(String(line));
+  return { lines, logger: { ...logger, warn } as typeof logger };
+}
+
+/** The core upgrade's plan, as a dry run and a status read it. */
+const planOf = (connection: Connection, dialect: SupportedDialect) =>
+  planCoreReconcile({ db: connection.db, dialect, planWithoutDiff: true });
+
+/** Drops both changed keys, as a stopped upgrade or another host leaves them. */
+async function dropBothKeys(
+  connection: Connection,
+  dialect: SupportedDialect
+): Promise<void> {
+  for (const [table, column] of [
+    ["media", "uploaded_by"],
+    ["media_folders", "created_by"],
+  ] as const) {
+    const name = await keyNameOf(connection, dialect, table, column);
+    await connection.run(
+      dialect === "mysql"
+        ? `ALTER TABLE ${table} DROP FOREIGN KEY ${name}`
+        : `ALTER TABLE ${table} DROP CONSTRAINT "${name}"`
+    );
+  }
+}
+
+/** A library's rows with the deleted user's id emptied. */
+const withoutLeaver = (library: { folders: unknown[]; media: unknown[] }) => {
+  const emptied = (rows: unknown[], key: string) =>
+    (rows as Array<Record<string, unknown>>).map(row => ({
+      ...row,
+      [key]: row[key] === "u-leaving" ? null : row[key],
+    }));
+  return {
+    folders: emptied(library.folders, "created_by"),
+    media: emptied(library.media, "uploaded_by"),
+  };
+};
+
+/** The name the database holds the key on `column` under. */
+async function keyNameOf(
+  connection: Connection,
+  dialect: SupportedDialect,
+  table: string,
+  column: string
+): Promise<string> {
+  const live = await shapeOf(connection, dialect);
+  const key = live.tables
+    .find(each => each.name === table)
+    ?.foreignKeys?.find(each => each.columns.includes(column));
+  if (key === undefined) throw new Error(`no key on ${table}.${column}`);
+  return key.name;
+}
+
+// MySQL commits each statement as it runs, so an upgrade stopped between a
+// key's drop and its add leaves the table without the key. SQLite's and
+// PostgreSQL's upgrades leave no such state, and PostgreSQL is held to the
+// same repair for a key lost any other way.
+describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
+  "a table left without a changed key (%s)",
+  dialect => {
+    it.each([
+      ["with every user still there", false],
+      ["after a user was deleted meanwhile", true],
+    ])("has it put back by the next run, %s", async (_name, userDeleted) => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        await migrate();
+        // Everything else is up to date, so nothing but the keys is left for
+        // the next run to see.
+        await dropBothKeys(connection, dialect);
+        expect((await rulesOf(connection, dialect)).uploader).toBeUndefined();
+        if (userDeleted) {
+          // With no key, the deletion leaves the user's id behind.
+          await connection.run("DELETE FROM users WHERE id = 'u-leaving'");
+        }
+        const before = await libraryOf(connection);
+        expect(before.media).toHaveLength(4);
+
+        const next = await migrate();
+
+        expect(next.coreChanged).toBe(true);
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+        expect(await libraryOf(connection)).toEqual(
+          userDeleted ? withoutLeaver(before) : before
+        );
+        expect((await migrate()).coreChanged).toBe(false);
+        // The push itself finds nothing to change in the key put back.
+        expect((await planOf(connection, dialect)).statements).toEqual([]);
+      });
+    });
+
+    it("is named by a plan, with the rows it would empty, which changes nothing", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        await migrate();
+        await dropBothKeys(connection, dialect);
+        await connection.run("DELETE FROM users WHERE id = 'u-leaving'");
+        const before = await libraryOf(connection);
+
+        const { keyRepairs, statements } = await planOf(connection, dialect);
+
+        expect(
+          keyRepairs.map(({ table, emptied }) => [table, emptied])
+        ).toEqual([
+          ["media", 3],
+          ["media_folders", 2],
+        ]);
+        expect(statements).toHaveLength(4);
+        expect(await libraryOf(connection)).toEqual(before);
+      });
+    });
+
+    it("upgrades all the same where the database refuses the key, saying what that means", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        // From an earlier release, so the whole upgrade is still to run.
+        await dropBothKeys(connection, dialect);
+        refusedKeys.on = true;
+        const heard = heardLogger();
+
+        const first = await migrate({ logger: heard.logger });
+
+        expect(first.coreChanged).toBe(true);
+        expect((await rulesOf(connection, dialect)).creatorMayBeEmpty).toBe(
+          true
+        );
+        const said = heard.lines.filter(line =>
+          line.includes("no foreign key to users")
+        );
+        expect(said).toHaveLength(2);
+        expect(said[0]).toContain("media.uploaded_by");
+        // Nor is a later run refused; and it has the key once it may.
+        expect((await migrate()).coreChanged).toBe(false);
+        refusedKeys.on = false;
+        expect((await migrate()).coreChanged).toBe(true);
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+      });
+    });
+  }
+);
+
+describe.each(availableDialects().filter(dialect => dialect === "mysql"))(
+  "an upgrade stopped for real while a changed key is gone (%s)",
+  dialect => {
+    it.each(["uploader", "creator"] as const)(
+      "is finished by the next run, stopped once the %s's key is dropped and a user deleted since",
+      async stopOnce => {
+        await withMigrated045Site(
+          dialect,
+          async ({ connection, migrate, beside }) => {
+            const other = await beside();
+            try {
+              let stopped = false;
+              // Asked before each statement: the run ends at the first that
+              // finds the key gone, with everything before it committed.
+              beforeStatement.hook = async () => {
+                if (stopped) return;
+                const rules = await rulesOf(connectionOf(other), dialect);
+                if (rules[stopOnce] !== undefined) return;
+                stopped = true;
+                throw new Error("stopped by the test");
+              };
+              await expect(migrate()).rejects.toThrow();
+              expect(stopped).toBe(true);
+              expect(
+                (await rulesOf(connection, dialect))[stopOnce]
+              ).toBeUndefined();
+              await connection.run("DELETE FROM users WHERE id = 'u-leaving'");
+              const left = await libraryOf(connection);
+
+              await migrate();
+
+              expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+              expect(await libraryOf(connection)).toEqual(withoutLeaver(left));
+              expect((await migrate()).coreChanged).toBe(false);
+            } finally {
+              await other.disconnect();
+            }
+          }
+        );
+      }
+    );
   }
 );
 

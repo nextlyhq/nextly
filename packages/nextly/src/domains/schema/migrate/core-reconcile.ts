@@ -68,6 +68,14 @@ import {
   runInOneTransaction,
 } from "./core-delete-rules";
 import {
+  bundleWithoutKeys,
+  missingKeys,
+  plannedKeyRepairs,
+  repairMissingKeys,
+  type MissingKey,
+  type PlannedKeyRepair,
+} from "./core-missing-keys";
+import {
   bundleCarryingRetiredColumns,
   carriedColumnBuilders,
   CORE_UPGRADE_STEPPING_STONE,
@@ -224,11 +232,12 @@ export interface ReconcileCoreDeps {
     schema: Record<string, unknown>
   ) => Promise<{ statementsExecuted: string[] }>;
   /**
-   * Runs what goes before the push (`beforeCorePush`) as one transaction, for a
-   * caller that bounds how long a statement waits for a table another session
-   * holds. Absent, they run in a transaction of `db`'s with no bound.
+   * Runs what goes before the push (`beforeCorePush`), and each missing key's
+   * repair after it (`repairMissingKeys`), as one transaction, for a caller
+   * that bounds how long a statement waits for a table another session holds.
+   * Absent, they run in a transaction of `db`'s with no bound.
    */
-  runBeforePush?: (statements: readonly string[]) => Promise<unknown>;
+  runAsUnit?: (statements: readonly string[]) => Promise<unknown>;
   /**
    * Injectable for tests. Default: `planFreshPush` over the same bundle: the
    * statements the push would run, which a dry run names.
@@ -312,7 +321,7 @@ export async function reconcileCore(
   deps: ReconcileCoreDeps
 ): Promise<{ changed: boolean }> {
   const { db, dialect, logger } = deps;
-  const { ops, bundle } = await diffCore(deps);
+  const { ops, bundle, keysMissing } = await diffCore(deps);
   const applyCore =
     deps.applyCore ??
     ((
@@ -322,6 +331,7 @@ export async function reconcileCore(
     ) => freshPushSchema(d, database, schema, { refuseUnplannable: true }));
 
   if (ops.length === 0) {
+    const repaired = await repairKeys(deps, keysMissing);
     // Rows are not schema, so "up to date" says nothing about them either: a
     // column added by an earlier run, or by a dev push, still needs its rows
     // filled in.
@@ -340,7 +350,7 @@ export async function reconcileCore(
         ? `Core schema up to date; dropped retired auth tables: ${dropped.join(", ")}.`
         : "Core schema up to date."
     );
-    return { changed: filled || dropped.length > 0 };
+    return { changed: repaired || filled || dropped.length > 0 };
   }
 
   // Destructive changes are refused, or agreed to, before anything is applied.
@@ -361,9 +371,7 @@ export async function reconcileCore(
       // cannot carry it on a database an earlier release made.
       const { statements: first } = beforeCorePush(dialect, pushOps);
       if (first.length > 0) {
-        await (deps.runBeforePush ?? (all => runInOneTransaction(db, all)))(
-          first
-        );
+        await runAsUnit(deps, first);
       }
       const result = await applyCore(dialect, db, bundle);
       const executed = first.length + result.statementsExecuted.length;
@@ -391,6 +399,9 @@ export async function reconcileCore(
     // Every declared column is there, or the run says which are not.
     await assertCoreComplete(deps);
   }
+
+  // Once the push has let each column be empty.
+  const repaired = await repairKeys(deps, keysMissing);
 
   // After the apply, which is what adds the columns being filled. Outside the
   // `try`, so a failure here is reported as itself rather than as a failed
@@ -420,9 +431,34 @@ export async function reconcileCore(
     changed:
       pushOps.length > 0 ||
       drops.length > 0 ||
+      repaired ||
       filled ||
       retiredTables.length > 0,
   };
+}
+
+/** `statements` in one transaction, bounded where the caller bounds them. */
+async function runAsUnit(
+  deps: ReconcileCoreDeps,
+  statements: readonly string[]
+): Promise<void> {
+  if (deps.runAsUnit !== undefined) await deps.runAsUnit(statements);
+  else await runInOneTransaction(deps.db, statements);
+}
+
+/** `repairMissingKeys`, reading, writing and speaking as `deps` has the run do. */
+function repairKeys(
+  deps: ReconcileCoreDeps,
+  keys: readonly MissingKey[]
+): Promise<boolean> {
+  return repairMissingKeys(keys, {
+    dialect: deps.dialect,
+    leaveRows: deps.leaveRows !== undefined,
+    logger: deps.logger,
+    read: work => readingCatalog(deps, work),
+    runAsUnit: statements => runAsUnit(deps, statements),
+    record: count => recordCoreApply(deps, count),
+  });
 }
 
 /**
@@ -922,7 +958,15 @@ async function diffCore(deps: ReconcileCoreDeps) {
     ],
     dialect
   );
-  return { ops, bundle };
+  // A listed key the database lacks is left off too: it is put back after the
+  // push (`repairMissingKeys`), which so never fails over it. Last, since a
+  // table rebuilt above is declared afresh, its keys with it.
+  const keysMissing = missingKeys(introspected, dialect);
+  return {
+    ops,
+    bundle: bundleWithoutKeys(bundle, keysMissing, dialect),
+    keysMissing,
+  };
 }
 
 /**
@@ -960,9 +1004,11 @@ function leftInPlaceMessage(leftInPlace: readonly Operation[]): string {
 export interface CoreReconcilePlan {
   /**
    * The statements it would run, in order: what goes before the push
-   * (`beforeCorePush`), then the push's.
+   * (`beforeCorePush`), the push's, then each missing key's repair.
    */
   statements: string[];
+  /** Each missing key it would put back, and the rows it would empty first. */
+  keyRepairs: readonly PlannedKeyRepair[];
   /**
    * Whether the push would degrade and take a second pass once the first has
    * run, whose statements are not planned here.
@@ -1000,7 +1046,13 @@ export interface CoreReconcilePlan {
 export async function planCoreReconcile(
   deps: ReconcileCoreDeps
 ): Promise<CoreReconcilePlan> {
-  const { ops, bundle } = await diffCore(deps);
+  const { ops, bundle, keysMissing } = await diffCore(deps);
+  const keyRepairs = await plannedKeyRepairs(
+    deps.db,
+    deps.dialect,
+    keysMissing
+  );
+  const repairStatements = keyRepairs.flatMap(repair => repair.statements);
   const retiredDrops = await decideRetiredDrops(deps);
   const { deletions } = await coreDeletionsAmong(deps, ops);
   const drops = ops.filter(isCoreDrop).map(coreDeletionOf);
@@ -1008,7 +1060,14 @@ export async function planCoreReconcile(
     deps.planWithoutDiff !== true &&
     ops.filter(op => !isCoreDrop(op)).length === 0
   ) {
-    return { statements: [], degraded: false, deletions, retiredDrops, drops };
+    return {
+      statements: repairStatements,
+      keyRepairs,
+      degraded: false,
+      deletions,
+      retiredDrops,
+      drops,
+    };
   }
   // What the run does first, and the push planned as it will meet the database
   // then: planned against the database as it stands, it would read as refused.
@@ -1025,6 +1084,7 @@ export async function planCoreReconcile(
     // What the run would refuse with, as it refuses: the same named error.
     return {
       statements: [],
+      keyRepairs: [],
       degraded: false,
       deletions,
       retiredDrops,
@@ -1036,7 +1096,8 @@ export async function planCoreReconcile(
     };
   }
   return {
-    statements: [...first.statements, ...push.runnable],
+    statements: [...first.statements, ...push.runnable, ...repairStatements],
+    keyRepairs,
     degraded: push.degraded,
     deletions,
     retiredDrops,

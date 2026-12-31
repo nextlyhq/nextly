@@ -35,6 +35,8 @@ On an existing database a development start or `npx nextly db:sync` changes the 
 
 On PostgreSQL, `nextly migrate` checks the two keys again against every media item and folder as it changes them, which briefly blocks writes to media on a large site while it runs.
 
+On PostgreSQL and MySQL, `nextly migrate` also puts either key back where a table lacks it, as an upgrade stopped part-way on MySQL can leave it. An uploader or creator naming a user who no longer exists is emptied first; `nextly migrate --dry-run` says how many. A database that refuses the key still gets the rest of the upgrade.
+
 A folder made with no signed-in user records no creator, where it recorded `anonymous`, a user that does not exist.
 
 `MediaFolder.createdBy` is now `string | null`, in nextly's types and the admin's: code that reads it handles a folder with no creator, as it already handles a media item with no `uploadedBy`.

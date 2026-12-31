@@ -41,7 +41,7 @@ import { changeForeignKeyActionStatements } from "../pipeline/sql-templates/fore
  * made used to be deleted with the user, and now stay with the uploader or
  * creator emptied.
  */
-const CHANGED_DELETE_RULES = [
+export const CHANGED_DELETE_RULES = [
   { table: "media", key: "media", column: "uploaded_by" },
   { table: "media_folders", key: "mediaFolders", column: "created_by" },
 ] as const;
@@ -59,7 +59,7 @@ interface DeclaredRules {
  * A switch rather than a lookup, because each dialect's accessor is generic
  * over its own table type and the three share no callable signature.
  */
-function declaredRules(
+export function declaredRules(
   table: Table,
   dialect: SupportedDialect,
   column: string
@@ -85,8 +85,7 @@ function declaredRules(
 /**
  * Each listed key the live database holds with another delete rule than its
  * table declares, as the change that brings it in line. A key the database
- * does not hold, or holds on more than one column, is left to the rest of the
- * upgrade: there is no rule of it to compare.
+ * does not hold has no rule to compare: `core-missing-keys` puts it back.
  */
 export function deleteRuleChanges(
   live: NextlySchemaSnapshot,
@@ -229,7 +228,7 @@ function withKeysAsHeld(
 
 /**
  * Runs `statements` in one transaction of `db`'s, for a caller that sets no
- * bound on a wait for a busy table (`ReconcileCoreDeps.runBeforePush`).
+ * bound on a wait for a busy table (`ReconcileCoreDeps.runAsUnit`).
  */
 export async function runInOneTransaction(
   db: unknown,
