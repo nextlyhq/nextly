@@ -138,6 +138,7 @@ export async function runPipeline(
   let provider = run.role.provider;
   let leftOutFields = 0;
   let admitted = false;
+  let modelAnswered = false;
   let recorded = false;
   let kept: KeptResult | undefined;
 
@@ -201,6 +202,7 @@ export async function runPipeline(
       const request = await steps.spend(run, steps.request(run, prepared));
       admitted = true;
       fresh = await steps.call(run, request, span);
+      modelAnswered = true;
       usage = fresh.usage;
       provider = fresh.answeredBy.provider;
     }
@@ -248,6 +250,12 @@ export async function runPipeline(
   } catch (error) {
     if (!recorded) {
       await record(admitted ? "failed" : "refused", codeOf(error));
+    }
+    // A failed run hands core no outcome, so what its model used is told on
+    // its own, with the ledger row's cost: the run's usage event then says
+    // what was paid for, whatever failed after the answer.
+    if (modelAnswered) {
+      run.request.used?.(withLeftOut(usage, leftOutFields));
     }
     throw error;
   }

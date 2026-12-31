@@ -35,7 +35,8 @@ interface PluginAuditKindBase {
    * keys `collection` and `entryId`, and is to be read only by who may read
    * that entry, beside the settings read every plugin's kind asks. An owner is
    * shown the row of an entry that is gone without its id. Set `metadataKeys`
-   * to carry both keys.
+   * to carry both keys. While no running plugin declares the kind, every row
+   * of it that names an entry is read so.
    */
   heldToEntry?: true;
 }

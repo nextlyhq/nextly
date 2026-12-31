@@ -179,9 +179,10 @@ test.describe("a form on a page whose answer is slow", () => {
       ).toBe("nx-form-sending");
       expect(posts.count).toBe(1);
       await letGo();
-      await expect(visitorPage.locator("#form-once-invalid")).toBeFocused({
-        timeout: 30_000,
-      });
+      // The visible one: Next.js can keep a page left behind in the document, hidden.
+      await expect(
+        visitorPage.locator("#form-once-invalid:visible")
+      ).toBeFocused({ timeout: 30_000 });
       await expect(form).not.toHaveAttribute("aria-busy", "true");
       expect(await entriesOf(page, formId)).toBe(0);
 

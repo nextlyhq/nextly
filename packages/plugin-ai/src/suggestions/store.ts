@@ -275,8 +275,8 @@ export async function settleRun(
 
 /**
  * Puts suggestions of a backup back, each in place of the one held here under
- * its id or waiting for its field, whose run is discarded: all in one
- * transaction, so none is taken away without the one that replaces it.
+ * its id or waiting for its field, whose run is discarded where it waited: all
+ * in one transaction, so none is taken away without the one that replaces it.
  */
 export async function restoreWaiting(
   db: Db,
@@ -297,8 +297,12 @@ export async function restoreWaiting(
       .where(or(inArray(table.id, ids), byKey) ?? byKey)
       .all();
     for (const row of held) {
+      // One decided on has its run settled, and leaves its id alone.
+      if (row.state !== WAITING) {
+        await tx.delete(suggestions).where(eq(table.id, row.id));
+      }
       // The run of a suggestion put back goes on waiting with it.
-      if (runs.has(row.runId)) await take(tx, row.id);
+      else if (runs.has(row.runId)) await take(tx, row.id);
       else await discard(tx, row);
     }
     await tx.insert(suggestions, restored);

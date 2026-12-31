@@ -74,6 +74,7 @@ import {
   LIFECYCLE_STATUSES,
   isLifecycleStatus,
   transitionGrantNeeded,
+  statusWordRefusal,
   stripUndefinedStatus,
   unknownStatusRefusal,
 } from "../../../lib/status-transition";
@@ -552,7 +553,7 @@ import {
 } from "./ensure-runtime-table";
 import {
   liveSharedSingle,
-  type SharedComparison,
+  type LiveSharedSingle,
   withLiveStructures,
 } from "./live-shared-single";
 import {
@@ -916,10 +917,11 @@ export class SingleMutationService extends BaseService {
     entryId: string,
     companion: CompanionSchema | null,
     locale: string | null
-  ): Promise<SharedComparison & { live: Record<string, unknown> }> {
+  ): Promise<LiveSharedSingle> {
     return liveSharedSingle(
       tx,
       {
+        dialect: this.dialect,
         fieldGroupDataService: this.fieldGroupDataService,
         deserialize: row =>
           this.queryService.deserializeJsonFields(
@@ -963,9 +965,7 @@ export class SingleMutationService extends BaseService {
         links: Record<string, string[]>;
       };
       /** The live document's read, shared by every check of one save; read here if not given. */
-      liveShared?: () => Promise<
-        SharedComparison & { live: Record<string, unknown> }
-      >;
+      liveShared?: () => Promise<LiveSharedSingle>;
       /**
        * The field groups the save sends as the field-group save stores them, each child its
        * writer may not set kept at its value in `stored`, so a value kept is no change; as sent
@@ -1025,7 +1025,7 @@ export class SingleMutationService extends BaseService {
     }
   ): Promise<string[]> {
     const { values, touched } = args;
-    const { live, shared, views } = args.liveShared
+    const { live, asRecorded, shared, views } = args.liveShared
       ? await args.liveShared()
       : await this.liveSharedDocument(
           tx,
@@ -1041,15 +1041,18 @@ export class SingleMutationService extends BaseService {
     const components = args.fieldGroupsAsSaved
       ? await args.fieldGroupsAsSaved(args.save.components, base, live)
       : args.save.components;
-    const intended = mergeComponentPatches(
-      { ...base, ...values },
-      tagComponentTypes(
-        components,
+    // As the live document and a held draft hold it, its field groups inside containers too.
+    const intended = asRecorded(
+      mergeComponentPatches(
+        { ...base, ...values },
+        tagComponentTypes(
+          components,
+          args.fieldConfigs,
+          slug => args.componentSchemas?.get(slug)?.fields
+        ),
         args.fieldConfigs,
-        slug => args.componentSchemas?.get(slug)?.fields
-      ),
-      args.fieldConfigs,
-      args.componentSchemas
+        args.componentSchemas
+      )
     );
     // Each structured container by its shared structure alone: its text is its language's.
     return [
@@ -1061,24 +1064,14 @@ export class SingleMutationService extends BaseService {
         live,
         views
       ),
-      // Each container's shape read with the components it places, as the write splits it, and
-      // both copies with the field groups inside their containers tagged with their types, as a
-      // held draft records them.
+      // Each container's shape read with the components it places, as the write splits it.
       ...structuredSharesChanged(
         await withComponentShapes(
           args.companion?.localizedFields ?? [],
           tx.getDrizzle()
         ),
-        tagNestedComponentTypes(
-          intended,
-          args.fieldConfigs,
-          slug => args.componentSchemas?.get(slug)?.fields
-        ) as Record<string, unknown>,
-        tagNestedComponentTypes(
-          live,
-          args.fieldConfigs,
-          slug => args.componentSchemas?.get(slug)?.fields
-        ) as Record<string, unknown>,
+        intended,
+        live,
         judged
       ),
     ];
@@ -1490,6 +1483,36 @@ export class SingleMutationService extends BaseService {
       )
     );
     return statuses.get(args.locale) ?? null;
+  }
+
+  /**
+   * `statusWordRefusal` for a save of this Single, judged against the status it writes over: the
+   * Single's own, or, for a save in another language, that language's own where it keeps one. That
+   * one is read only for a value that would be refused without it, so other saves ask the database
+   * nothing more.
+   */
+  private async refusedStatusWord(args: {
+    singleMeta: DynamicSingleRecord;
+    data: Record<string, unknown>;
+    document: Record<string, unknown>;
+    locale: string | undefined;
+  }): Promise<NextlyError | null> {
+    const { singleMeta, data, document, locale } = args;
+    if (
+      locale === undefined ||
+      locale === this.localization?.defaultLocale ||
+      this.translationsOf(singleMeta)?.hasStatus !== true
+    ) {
+      return statusWordRefusal(data, true, document.status);
+    }
+    if (statusWordRefusal(data, true) === null) return null;
+    const own = await this.ownLanguageStatusBeforeTransaction({
+      singleMeta,
+      documentId: String(document.id),
+      locale,
+      mainStatus: document.status,
+    });
+    return statusWordRefusal(data, true, own ?? document.status);
   }
 
   /**
@@ -4792,11 +4815,20 @@ export class SingleMutationService extends BaseService {
       // without the gate.
       stripUndefinedStatus(currentData);
       // Under a workflow, a status it cannot place is refused after every hook, trusted code
-      // included; a Single with none stores any value, as before.
-      const unknownStatus = unknownStatusRefusal(
-        currentData,
-        workflowAttachedTo("single", slug) !== undefined
-      );
+      // included; with none, `statusWordRefusal` answers.
+      const unknownStatus =
+        unknownStatusRefusal(
+          currentData,
+          workflowAttachedTo("single", slug) !== undefined
+        ) ??
+        (singleHasStatus
+          ? await this.refusedStatusWord({
+              singleMeta,
+              data: currentData,
+              document: existingDoc,
+              locale: writeLocale,
+            })
+          : null);
       if (unknownStatus) throw unknownStatus;
 
       // A status-only write was judged by its publish or unpublish gate in
@@ -5891,9 +5923,7 @@ export class SingleMutationService extends BaseService {
           const lockedSingleId = existingDoc.id;
           // One read of the live document for every shared check of this save, made only where
           // one needs it.
-          let liveSharedRead:
-            | Promise<SharedComparison & { live: Record<string, unknown> }>
-            | undefined;
+          let liveSharedRead: Promise<LiveSharedSingle> | undefined;
           const liveShared = () =>
             (liveSharedRead ??= this.liveSharedDocument(
               tx,
@@ -6461,7 +6491,13 @@ export class SingleMutationService extends BaseService {
               // would be put back by this write, so the publish is refused,
               // naming it. Judged on the shared fields the change carries
               // (`sharedFieldsJudged`): every one, or kept by part, the
-              // language's copy of a translated component's shared parts.
+              // language's copy of a translated component's shared parts. Asked
+              // of a translated Single, as it is of a translated entry: in one
+              // without translations a change saved in another language has no
+              // base in this one, and would be taken for somebody else's. Text
+              // an earlier restore left in the shared part is no language's:
+              // the publish would drop it with the change, so it refuses, for
+              // every Single.
               if (companion) {
                 const { live, shared, views, byHand } =
                   await this.liveSharedDocument(
@@ -6515,22 +6551,25 @@ export class SingleMutationService extends BaseService {
                 // A request that retypes the live value of a field the
                 // change is behind on publishes nothing behind live, so it
                 // goes through in one step.
-                const stale = await outOfDateSharedFields(tx, {
-                  ref: {
-                    scopeKind: "single",
-                    scopeSlug: slug,
-                    entryId: existingDoc.id,
-                  },
-                  locale: singleDraftLocale ?? null,
-                  shared: sharedFieldsJudged(shared, byHand),
-                  live,
-                  pending: {
-                    ...snapshotRecord(pendingDraft.snapshot),
-                    ...currentData,
-                    ...promotedComponents,
-                  },
-                  views,
-                });
+                const stale =
+                  singleMeta.localized === true
+                    ? await outOfDateSharedFields(tx, {
+                        ref: {
+                          scopeKind: "single",
+                          scopeSlug: slug,
+                          entryId: existingDoc.id,
+                        },
+                        locale: singleDraftLocale ?? null,
+                        shared: sharedFieldsJudged(shared, byHand),
+                        live,
+                        pending: {
+                          ...snapshotRecord(pendingDraft.snapshot),
+                          ...currentData,
+                          ...promotedComponents,
+                        },
+                        views,
+                      })
+                    : [];
                 if (stale.length > 0) {
                   throw await sharedValuesConflict({
                     kind: "single",
@@ -8109,7 +8148,9 @@ export class SingleMutationService extends BaseService {
             // retention pass then keeps it.
             // Kept by part, the change begins when its language's draft does:
             // that draft keeps a copy of a translated component's shared
-            // parts, judged against this base when it is published.
+            // parts, judged against this base when it is published. Recorded for
+            // a Single without translations too: publishing every language at
+            // once judges its changes against it.
             const begins = singleParts
               ? singleParts.language === undefined
               : !existingDraft;
