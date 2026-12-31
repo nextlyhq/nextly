@@ -39,8 +39,10 @@ export function storedByReadColumns(at: Date): Record<string, unknown> {
  * The counter is asked as well as the changer: it only goes up, so a row whose
  * changer a script cleared is not taken for one nobody saved.
  */
-export function neverSaved(row: Record<string, unknown> | undefined): boolean {
-  if (row === undefined) return false;
+export function neverSaved(
+  row: Record<string, unknown> | null | undefined
+): boolean {
+  if (row === null || row === undefined) return false;
   const stored = row[CHANGED_AT_COLUMN];
   const changer = row._changed_by_kind;
   return (

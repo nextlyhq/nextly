@@ -271,7 +271,7 @@ describeEachDialect("a plugin hears a Single's first save", dialect => {
         actor: { type: "user", id: "editor" },
         data: { _overwrite: true },
       },
-      { direction: "unpublish" }
+      { direction: "unpublish", locales: "all" }
     );
     expect(taken).toMatchObject({ success: true });
     expect(told).toHaveLength(1);
