@@ -12,6 +12,7 @@
  *
  * @module domains/i18n/read-in-language
  */
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
 
 import type { StatusFilter } from "../../lib/status-filter";
@@ -53,6 +54,8 @@ export function publishedInLanguageCondition(args: {
   /** The read's language chain; its first language is the one requested. */
   localeChain: readonly string[] | null | undefined;
   mainIdColumn: unknown;
+  /** The database read, which decides how `_status` is compared exactly. */
+  dialect: SupportedDialect;
 }): SQL | undefined {
   const asked = languagePublicationAsked(args);
   if (asked === undefined) return undefined;
@@ -63,6 +66,7 @@ export function publishedInLanguageCondition(args: {
     valueCondition: sql`1 = 1`,
     // Every state the workflow calls public, as the read's own bound does.
     statusValues: asked.publicStates,
+    dialect: args.dialect,
   });
   if (!args.revealed?.length) return inLanguage;
   return sql`(${inLanguage} OR ${args.mainIdColumn} IN (${sql.join(

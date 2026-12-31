@@ -345,17 +345,39 @@ function liveBuckets(
 const total = (counts: WindowCounts) =>
   counts.buckets.reduce((sum, [, count]) => sum + count, 0);
 
-/** Whether the rule has room for one more attempt at `now`. */
+/**
+ * The most attempts one reservation can ever take under `rule`: what its
+ * smallest window admits, or one at a time for a backoff rule, which counts
+ * attempts in a row.
+ */
+export function mostAtOnce(rule: LimitRule): number {
+  return rule.type === "window"
+    ? Math.min(...rule.windows.map(window => window.max))
+    : 1;
+}
+
+/** How many more attempts a window rule has room for now. */
+export function windowRoomLeft(rule: WindowRule, state: WindowState): number {
+  return Math.max(
+    0,
+    Math.min(
+      ...rule.windows.map(
+        (window, index) =>
+          window.max - total(state.windows[index] ?? { base: 0, buckets: [] })
+      )
+    )
+  );
+}
+
+/** Whether the rule has room for `amount` more attempts at `now`. */
 export function hasRoom(
   rule: LimitRule,
   state: RuleState,
-  now: number
+  now: number,
+  amount = 1
 ): boolean {
   if (rule.type === "window" && state.kind === "window") {
-    return rule.windows.every(
-      (window, index) =>
-        total(state.windows[index] ?? { base: 0, buckets: [] }) < window.max
-    );
+    return amount <= windowRoomLeft(rule, state);
   }
   if (rule.type === "backoff" && state.kind === "backoff") {
     if (rule.waitsMs.length === 0) return state.count < rule.free;
@@ -364,14 +386,18 @@ export function hasRoom(
   return true;
 }
 
-/** How long from `now` until a window has room again. */
+/**
+ * How long from `now` until a window has room for `amount`: when enough of what
+ * it holds has left it. For an amount it never admits, its whole span.
+ */
 function windowRetry(
   window: WindowRule["windows"][number],
   counts: WindowCounts,
-  now: number
+  now: number,
+  amount: number
 ): number {
   const width = bucketWidth(window.perMs);
-  const excess = total(counts) - window.max + 1;
+  const excess = total(counts) - window.max + amount;
   if (excess <= 0) return 0;
   let gone = 0;
   const ordered = [...counts.buckets].sort(([a], [b]) => a - b);
@@ -384,13 +410,14 @@ function windowRetry(
   return window.perMs;
 }
 
-/** How long from `now` until the rule has room again; 0 when it has room. */
+/** How long from `now` until the rule has room for `amount`; 0 when it has. */
 export function retryAfterMs(
   rule: LimitRule,
   state: RuleState,
-  now: number
+  now: number,
+  amount = 1
 ): number {
-  if (hasRoom(rule, state, now)) return 0;
+  if (hasRoom(rule, state, now, amount)) return 0;
   if (rule.type === "window" && state.kind === "window") {
     return Math.max(
       0,
@@ -398,7 +425,8 @@ export function retryAfterMs(
         windowRetry(
           window,
           state.windows[index] ?? { base: 0, buckets: [] },
-          now
+          now,
+          amount
         )
       )
     );
@@ -411,11 +439,12 @@ export function retryAfterMs(
   return 0;
 }
 
-/** Add one attempt at `at` to a window's buckets. */
+/** Add `amount` attempts at `at` to a window's buckets. */
 function addToWindow(
   counts: WindowCounts,
   perMs: number,
-  at: number
+  at: number,
+  amount: number
 ): WindowCounts {
   const index = Math.floor(at / bucketWidth(perMs));
   const base = counts.buckets.length === 0 ? index : counts.base;
@@ -425,13 +454,14 @@ function addToWindow(
     count,
   ]);
   const bucket = buckets.find(([existing]) => existing === offset);
-  if (bucket) bucket[1] += 1;
-  else buckets.push([offset, 1]);
+  if (bucket) bucket[1] += amount;
+  else buckets.push([offset, amount]);
   return { base, buckets };
 }
 
 /**
- * The entry once one attempt is counted on it at `now` for reservation `id`.
+ * The entry once an attempt is counted on it at `now` for reservation `id`:
+ * `amount` of them in a window, and always one on a backoff count.
  * Counted with room, an attempt sets the next wait as an admitted one would;
  * counted without room, it never moves the wait in force, and only makes the
  * next wait longer.
@@ -441,13 +471,14 @@ export function countAttempt(
   state: RuleState,
   now: number,
   withRoom: boolean,
-  id: string
+  id: string,
+  amount = 1
 ): RuleState {
   if (rule.type === "window" && state.kind === "window") {
     return {
       ...state,
       windows: state.windows.map((counts, index) =>
-        addToWindow(counts, rule.windows[index]?.perMs ?? 1, now)
+        addToWindow(counts, rule.windows[index]?.perMs ?? 1, now, amount)
       ),
     };
   }
@@ -478,8 +509,9 @@ export function countAttempt(
  * windows.
  *
  * Nothing needs the entry to remember what it counted, so a reservation is
- * given back however many others were counted after it: a window takes one
- * from the bucket `at` falls in, and a backoff takes one from its count.
+ * given back however many others were counted after it: a window takes the
+ * `amount` it counted from the bucket `at` falls in, and a backoff takes one
+ * from its count.
  *
  * A backoff count given back also lifts the wait it set, but only while that
  * wait is still the one in force and nothing has been counted since: a wait
@@ -492,7 +524,8 @@ export function releaseAttempt(
   state: RuleState,
   id: string,
   at: number,
-  epoch: string
+  epoch: string,
+  amount = 1
 ): RuleState | undefined {
   if (
     epoch !== state.epoch ||
@@ -504,7 +537,7 @@ export function releaseAttempt(
   const { released, releasedThrough } = remembered(state, id, at);
   if (rule.type === "window" && state.kind === "window") {
     const windows = state.windows.map((counts, index) =>
-      takeFromWindow(counts, rule.windows[index]?.perMs ?? 1, at)
+      takeFromWindow(counts, rule.windows[index]?.perMs ?? 1, at, amount)
     );
     const took = windows.some(
       (counts, index) => total(counts) < total(state.windows[index] ?? counts)
@@ -563,18 +596,19 @@ export function holdsNothing(state: RuleState, now: number): boolean {
   return state.count === 0 && state.waitUntil <= now;
 }
 
-/** Take back one attempt counted at `at` from a window's buckets. */
+/** Take back `amount` attempts counted at `at` from a window's buckets. */
 function takeFromWindow(
   counts: WindowCounts,
   perMs: number,
-  at: number
+  at: number,
+  amount: number
 ): WindowCounts {
   const offset = Math.floor(at / bucketWidth(perMs)) - counts.base;
   return {
     base: counts.base,
     buckets: counts.buckets
       .map(([existing, count]): [number, number] =>
-        existing === offset ? [existing, count - 1] : [existing, count]
+        existing === offset ? [existing, count - amount] : [existing, count]
       )
       .filter(([, count]) => count > 0),
   };

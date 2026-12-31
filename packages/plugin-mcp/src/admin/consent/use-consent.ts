@@ -166,7 +166,7 @@ export function useConsent(path: string | undefined): ConsentActions {
 
   const decide = (decision: Decision) => {
     if (consent.state !== "asks") return;
-    const { app, content, details } = consent.answer;
+    const { app, content, details, tools } = consent.answer;
     setConsent({ ...consent, sending: decision });
     writePluginRoute<{ redirectTo: string }>({
       plugin: MCP_PLUGIN,
@@ -192,6 +192,7 @@ export function useConsent(path: string | undefined): ConsentActions {
           granted: decision.allow
             ? {
                 level: decision.ceiling.level,
+                tools,
                 chosen: decision.ceiling.collections.length,
                 all: content.length,
               }

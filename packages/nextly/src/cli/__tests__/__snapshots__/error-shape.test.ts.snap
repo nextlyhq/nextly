@@ -552,6 +552,20 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > AGENT_CHANGE_LIMIT_REACHED 1`] = `
+"✗ Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run counts as 12, and 4 are left. Nothing was changed. Try again in 3 minutes (180 seconds), or change fewer items.
+  Why:  One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.
+  Next: Wait as long as the message says, or change fewer items at once.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-change-limit-reached  (AGENT_CHANGE_LIMIT_REACHED)"
+`;
+
+exports[`each code, as a command ends with it > AGENT_CHANGES_NOT_COUNTED 1`] = `
+"✗ This site can't count agents' changes right now, so nothing was changed. Try again shortly.
+  Why:  How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.
+  Next: Run it again in a minute or two. If it goes on, whoever runs the site should check its database.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-changes-not-counted  (AGENT_CHANGES_NOT_COUNTED)"
+`;
+
 exports[`each code, as a command ends with it > AGENTS_CONFIG_OUTSIDE_PROJECT 1`] = `
 "✗ The configuration file ../shared/nextly.config.ts is outside the project, so the coding tools were not set up. Nothing was changed.
   Why:  Each coding tool starts \`nextly mcp\` from the project's root and names the configuration file from there, so it must be one of the project's own files, committed with it.
@@ -742,8 +756,8 @@ exports[`each code, as a command ends with it > AI_RATE_LIMITED 1`] = `
 `;
 
 exports[`each code, as a command ends with it > AI_RESULT_TARGET_UNAVAILABLE 1`] = `
-"✗ The AI task "@acme/seo/meta-description" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.
-  Why:  A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.
+"✗ The AI task "@acme/seo/meta-description" keeps its result as a suggestion, and this version of Nextly gives it no place to. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model, and nothing was written.
+  Why:  A task's result is kept only where core gives the run a place for it, judged before a model is asked: one field of one entry, as the person the run is for, and never published. The site's Nextly gives this run none, as one older than its AI package does.
   Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-result-target-unavailable  (AI_RESULT_TARGET_UNAVAILABLE)"
 `;
@@ -889,6 +903,13 @@ exports[`each code, as a command ends with it > BACKGROUND_RUN_NOT_FOUND 1`] = `
   Why:  A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.
   Next: Run \`nextly jobs list\` for the runs you may follow, and check the ID.
   Docs: https://nextlyhq.com/docs/cli/errors/background-run-not-found  (BACKGROUND_RUN_NOT_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_STEER_REFUSED 1`] = `
+"✗ \`nextly jobs cancel\` may not steer background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10. Nothing was changed.
+  Why:  You may follow this run, but the kind of run it is lets only some people cancel or resume it, such as the person who started it.
+  Next: Ask the person who started the run, or someone who manages what it does, to steer it.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-steer-refused  (BACKGROUND_RUN_STEER_REFUSED)"
 `;
 
 exports[`each code, as a command ends with it > BACKGROUND_RUN_STOPPED 1`] = `
@@ -2583,6 +2604,13 @@ exports[`each code, as a command ends with it > PLUGIN_REGISTRATION_UNKNOWN 1`] 
   Why:  It has no \`nextly.plugin\` declaration, and its entry exports no plugin definition as it is; a function that makes one is not called to find out. A package that declares nothing is registered by the one plugin its entry exports.
   Next: Add it to \`plugins\` in nextly.config.ts as the package's README shows, then run \`nextly plugins install\` with the plugin's name.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-registration-unknown  (PLUGIN_REGISTRATION_UNKNOWN)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_REGISTRY_NOT_HTTPS 1`] = `
+"✗ "@acme/seo" was not read from the package registry, whose address is not https.
+  Why:  Your settings hold credentials for http://npm.acme.example/, and they are sent only over https, or over http to a registry on this machine (localhost, 127.0.0.1 or [::1]). The registry was not asked, and nothing was installed or changed.
+  Next: Give the registry's address with \`https://\` where it is set (\`.npmrc\`, or \`npm_config_registry\` in the environment), or, if the registry needs no credentials, take its credentials out of those settings. Then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-registry-not-https  (PLUGIN_REGISTRY_NOT_HTTPS)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_REGISTRY_UNREACHABLE 1`] = `

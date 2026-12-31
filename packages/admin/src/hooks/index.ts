@@ -87,10 +87,6 @@ export type {
   EntryFormShortcutsOptions,
 } from "./useKeyboardShortcuts";
 
-// Utility hooks - Entry JSON Viewer
-export { useEntryJSON, MAX_DEPTH, MIN_DEPTH } from "./useEntryJSON";
-export type { UseEntryJSONOptions, UseEntryJSONReturn } from "./useEntryJSON";
-
 // Utility hooks - Sidebar Pins
 export { useSidebarPins } from "./useSidebarPins";
 

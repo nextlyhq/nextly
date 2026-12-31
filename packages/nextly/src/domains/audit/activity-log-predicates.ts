@@ -8,7 +8,7 @@
  * Types from the kinds' own declarations (`security-kinds.ts`,
  * `settings-activity-namespaces.ts`, `record-activity.ts`, the running
  * plugins'), the Sources from `actor-kinds.ts`' table of stored actor values,
- * the agent's read from `kind-readings.ts`. None keeps a list of its own, so a
+ * the agent's read from `kind-readings.ts` and `agent-read-rows.ts`. None keeps a list of its own, so a
  * kind or an actor value added there is filtered here as it is read there.
  *
  * A condition is a `WhereClause`, `undefined` for one every row meets, or
@@ -47,6 +47,7 @@ import {
   type ActivitySource,
   type ActorKind,
 } from "./actor-kinds";
+import { AGENT_READ_ROWS, NOT_AGENT_READ_ROWS } from "./agent-read-rows";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
 import { AGENT_READ_KIND_READING } from "./kind-readings";
 import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
@@ -153,22 +154,6 @@ function securityTypeCondition(types: readonly ActivityType[]): Condition {
   );
 }
 
-/** An activity row that is an agent's read (`isAgentRead`). */
-const agentRead: Part = {
-  and: [
-    eq("action", "read"),
-    { or: [present("agentName"), present("agentSessionId")] },
-  ],
-};
-
-/** An activity row that is not an agent's read. `action` is never NULL. */
-const notAgentRead: Part = {
-  or: [
-    { column: "action", op: "!=", value: "read" },
-    { and: [absent("agentName"), absent("agentSessionId")] },
-  ],
-};
-
 /** The content subject kinds, `collection` and `single`, with their Types. */
 const CONTENT_SUBJECTS = Object.entries(CONTENT_ACTIVITY_KINDS) as [
   "collection" | "single",
@@ -213,8 +198,8 @@ function activityTypeCondition(types: readonly ActivityType[]): Condition {
       : null
   );
   return anyOf(
-    types.includes(AGENT_READ_KIND_READING.type) ? agentRead : null,
-    byKind === null ? null : allOf(notAgentRead, byKind ?? undefined)
+    types.includes(AGENT_READ_KIND_READING.type) ? AGENT_READ_ROWS : null,
+    byKind === null ? null : allOf(NOT_AGENT_READ_ROWS, byKind ?? undefined)
   );
 }
 

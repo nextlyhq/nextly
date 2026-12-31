@@ -128,8 +128,8 @@ const TELLINGS: Readonly<
           lines: [
             "Agents are paused on this site. Nothing was shared.",
             mayChange === true
-              ? "Connecting works again once an owner resumes them in Settings › AI › Access."
-              : "Connecting works again once an owner resumes them.",
+              ? "Connecting works again once you resume them in Settings › AI › Access."
+              : "Connecting works again once someone with “Manage AI access” resumes them.",
           ],
           action: mayChange === true ? "open-access" : null,
         }
@@ -141,10 +141,19 @@ const TELLINGS: Readonly<
             "AI access is Off on this site, so the app can’t connect. Nothing was shared.",
             mayChange === true
               ? "You can turn it on in Settings › AI › Access, then connect again from the app."
-              : `An owner can turn it on in Settings › AI › Access. ${CLOSE}`,
+              : `Someone with “Manage AI access” can turn it on in Settings › AI › Access. ${CLOSE}`,
           ],
           action: mayChange === true ? "open-access" : null,
         },
+  // An app has no way here then: the page was opened by its address, or by an
+  // app that asked before sign-in was turned off.
+  MCP_SIGN_IN_OFF: () => ({
+    tone: "no",
+    icon: "off",
+    heading: "Sign-in is off",
+    lines: ["No AI app can connect to this site yet.", CLOSE],
+    action: null,
+  }),
 };
 
 const isEnding = (code: string): code is Ending =>

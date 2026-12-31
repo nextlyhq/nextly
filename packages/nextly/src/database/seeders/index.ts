@@ -1,7 +1,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { failureCode } from "../../domains/audit/failure-code";
 import {
-  failureCode,
   finishSystemRun,
   openSystemRun,
   runInSystemRun,

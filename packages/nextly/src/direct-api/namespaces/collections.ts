@@ -14,6 +14,7 @@ import {
   rewritesSingle,
   type FieldRewriteResult,
 } from "../../domains/versions/field-rewrite";
+import { asksToStayDraft } from "../../domains/versions/stays-draft";
 import { NextlyError } from "../../errors/nextly-error";
 import { collectingWarnings } from "../../hooks/side-effect-warnings";
 import type { HiddenFieldPaths } from "../../shared/lib/filterable-fields";
@@ -239,6 +240,7 @@ export async function create<TSlug extends CollectionSlug>(
         locale: config.locale,
         context: config.context,
         disableRevalidate: config.disableRevalidate,
+        staysDraft: asksToStayDraft(args),
       },
       args.data
     )
@@ -303,6 +305,7 @@ export async function update<TSlug extends CollectionSlug>(
           locale: config.locale,
           context: config.context,
           disableRevalidate: config.disableRevalidate,
+          staysDraft: asksToStayDraft(args),
         },
         args.data
       )
@@ -320,6 +323,12 @@ export async function update<TSlug extends CollectionSlug>(
   }
 
   if (args.where) {
+    // The update by query carries no such condition, so it isn't made without it.
+    if (asksToStayDraft(args)) {
+      throw NextlyError.internal({
+        logContext: { reason: "stays-draft-needs-an-id" },
+      });
+    }
     // Captured before the closure: the id/where branch above narrows `where`,
     // and that narrowing does not reach inside a callback.
     const where = args.where;

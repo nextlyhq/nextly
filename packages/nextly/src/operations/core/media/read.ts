@@ -2,6 +2,7 @@
  * `nextly media list` and `nextly media get`: the media library read as the person the run acts
  * as, through the Direct API's media calls, which REST's media routes and the admin also reach.
  * A person without `read-media` is refused at the run path's access step, before anything is read.
+ * The list is marked for agents: the MCP adapter serves it as the tool `list_media`.
  *
  * @module operations/core/media/read
  * @experimental
@@ -9,7 +10,7 @@
 import { z } from "zod";
 
 import { listText } from "../../../cli/render/list-text";
-import type { MediaFile } from "../../../domains/media/types";
+import type { MediaFile, MediaFolder } from "../../../domains/media/types";
 import {
   defineOperation,
   type OperationEffects,
@@ -24,12 +25,15 @@ import {
   PAGE_DEFAULT,
   PAGE_MOST,
 } from "./cursor";
+import { folderGiven, folderNamesOf } from "./folders";
 import {
   itemLines,
   listColumns,
   MEDIA_FIELDS_INPUT,
   MEDIA_ID,
   MEDIA_ITEM,
+  MEDIA_LIST_FIELDS_INPUT,
+  MEDIA_LIST_ITEM,
   mediaItemById,
   mediaItemOf,
   mediaOf,
@@ -69,16 +73,30 @@ const AFTER_CURSOR = z
 
 const LIST_INPUT = z
   .object({
-    /** Only the items in this folder, by its ID, or `root` for those in no folder. */
-    folder: z.string().min(1).max(200).optional(),
-    /** Only the items whose file name or alt text holds these words. */
-    search: z.string().min(1).max(200).optional(),
-    /** Only the items of this kind. */
-    type: z.enum(MEDIA_TYPES).optional(),
+    folder: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        "Only the items in this folder, by its ID or its name; root for those in no folder"
+      ),
+    search: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        "Only the items whose file name, alt text or caption holds these words"
+      ),
+    type: z
+      .enum(MEDIA_TYPES)
+      .optional()
+      .describe("Only the items of this kind"),
     limit: PAGE_SIZE.optional(),
     after: AFTER_CURSOR.optional(),
     all: z.boolean().optional(),
-    fields: MEDIA_FIELDS_INPUT,
+    fields: MEDIA_LIST_FIELDS_INPUT,
   })
   .strict()
   .superRefine((input, issues) => {
@@ -95,10 +113,10 @@ const LIST_INPUT = z
 
 type ListInput = z.infer<typeof LIST_INPUT>;
 
-/** The library's filters the input names, as its `find` takes them. */
-function filtersOf(input: ListInput) {
+/** The library's filters the input names, as its `find` takes them, with the folder by its ID. */
+function filtersOf(input: ListInput, folder: string | undefined) {
   return {
-    ...(input.folder === undefined ? {} : { folder: input.folder }),
+    ...(folder === undefined ? {} : { folder }),
     ...(input.search === undefined ? {} : { search: input.search }),
     ...(input.type === undefined ? {} : { mimeType: input.type }),
   };
@@ -146,8 +164,28 @@ async function itemsFrom(
   return { files, total };
 }
 
+/** The library's word for the items in no folder, as its `find` takes it. */
+const NO_FOLDER = "root";
+
+/**
+ * The names of the folders the listed `files` are in, by ID: the one folder the list is of
+ * (`folder`), known already, or those the files name. Nothing is read where the answer leaves the
+ * name out.
+ */
+async function namesFor(
+  media: ReturnType<typeof mediaOf>,
+  files: readonly MediaFile[],
+  folder: MediaFolder | undefined,
+  fields: ListInput["fields"]
+): Promise<ReadonlyMap<string, string>> {
+  if (fields !== undefined && !fields.includes("folderName")) return new Map();
+  return folder === undefined
+    ? folderNamesOf(media, files)
+    : new Map([[folder.id, folder.name]]);
+}
+
 const LIST_OUTPUT = z.object({
-  items: z.array(MEDIA_ITEM.partial()),
+  items: z.array(MEDIA_LIST_ITEM.partial()),
   meta: LIST_PAGE_META,
 });
 
@@ -162,41 +200,54 @@ const mediaListOperation = defineOperation({
   aliases: [],
   summary: "List the media library's items, newest first",
   description:
-    "Lists the media library's items, newest first, each with its file name, type, size, alt text, caption, tags and folder. Filters by folder (an ID, or root for items in no folder), by kind and by words in the file name or alt text. Pages with limit and after, and states the total. Reads only, as you: needs read-media. Call media.get with an item's id for one item.",
+    "Lists the media library's items, newest first, each with its file name, type, size, alt text, caption, tags and folder. Filters by folder (its ID or its name, or root for items in no folder), by kind and by words in the file name, alt text or caption. Pages with limit and after, and states the total. Reads only, as you: needs read-media. Call media.get with an item's id for one item.",
   input: LIST_INPUT,
   output: LIST_OUTPUT,
   level: "read",
   // The names, alt text and captions people gave the library's files.
   showsSiteData: true,
   effects: READS,
-  doors: ["local", "site"],
+  doors: ["local", "site", "chat"],
+  chatExposed: true,
   permission: READ_MEDIA,
   dryRun: false,
   long: false,
   examples: [
     { summary: "The newest items", input: {} },
+    { summary: "Items in the folder named Menus", input: { folder: "Menus" } },
     { summary: "Items in no folder", input: { folder: "root" } },
     {
-      summary: "Images whose name or alt text says menu",
+      summary: "Images whose name, alt text or caption says menu",
       input: { type: "image", search: "menu" },
     },
   ],
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  toolName: "list_media",
   run: async (context, input) => {
     const { offset, size } = startOf(input);
     const all = input.all === true;
     // One page, or with `--all` the stated most, read in the largest pages there are whatever
     // size a cursor holds: only the last cursor is handed out.
     const count = all ? MEDIA_LIST_ALL_MOST : size;
+    const media = mediaOf(context);
+    const folder =
+      input.folder === undefined || input.folder === NO_FOLDER
+        ? undefined
+        : await folderGiven(media, input.folder);
     const { files, total } = await itemsFrom(
-      mediaOf(context),
-      filtersOf(input),
+      media,
+      filtersOf(input, folder?.id ?? input.folder),
       { offset, count, size: all ? PAGE_MOST : size }
     );
+    const names = await namesFor(media, files, folder, input.fields);
     return {
-      items: files.map(file => pickedFields(mediaItemOf(file), input.fields)),
+      items: files.map(file => {
+        const item = mediaItemOf(file);
+        const folderName = names.get(item.folderId ?? "") ?? null;
+        return pickedFields({ ...item, folderName }, input.fields);
+      }),
       meta: {
         limit: count,
         next:
