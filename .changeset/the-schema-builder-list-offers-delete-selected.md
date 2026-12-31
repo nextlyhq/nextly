@@ -29,4 +29,4 @@
 "@nextlyhq/plugin-ai": patch
 ---
 
-The Schema Builder's collection list shows "Delete selected" when collections are selected, to anyone allowed to change the schema. It had stopped appearing there.
+The Schema Builder's collection list shows "Delete selected" when collections are selected, to anyone allowed to change the schema. It had stopped appearing there. It deletes every collection the bar counts, also one selected on another page or hidden by a search, names each in the confirmation, and says why when the server refuses.

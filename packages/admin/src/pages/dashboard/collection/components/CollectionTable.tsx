@@ -11,7 +11,6 @@ import { BulkDeleteDialog } from "@admin/components/shared/bulk-action-dialogs";
 import { toast } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import {
-  type DataTableSelection,
   type NextlyColumn,
   type RowAction,
   rowActionsName,
@@ -31,7 +30,7 @@ import {
 } from "@admin/hooks/queries";
 import { useDebouncedValue } from "@admin/hooks/useDebouncedValue";
 import { usePagination } from "@admin/hooks/usePagination";
-import { useRowSelection } from "@admin/hooks/useRowSelection";
+import { useSelectedRows } from "@admin/hooks/useSelectedRows";
 import { navigateTo } from "@admin/lib/navigation";
 import { collectionApi } from "@admin/services/collectionApi";
 import type {
@@ -134,6 +133,9 @@ function pluginRowActions(
 /** Columns pinned as always-visible in the column toggle. */
 const ALWAYS_VISIBLE = new Set(["label", "createdAt"]);
 
+/** Whether a collection may be selected for a delete: one defined in code is the code's to remove. */
+const isDeletable = (collection: ApiCollection) => !collection.locked;
+
 /**
  * CollectionTable
  *
@@ -185,17 +187,15 @@ export default function CollectionTable(): JSX.Element {
 
   // A selection stops at the most collections one delete takes, the number
   // the server enforces, so the list never offers a delete it would refuse.
-  const {
-    selectedIds,
-    selectedCount,
-    toggleSelection,
-    selectAllOnPage,
-    deselectAllOnPage,
-    clearSelection,
-  } = useRowSelection({
-    maxSelections: COLLECTION_DELETE_LIMIT,
-    limitNotice: COLLECTION_SELECTION_LIMIT_NOTICE,
-  });
+  // It holds the collections themselves: one selected on another page, or that
+  // a search now hides, is counted, named and deleted with the rest.
+  const { selectedRows, selectedCount, selection, deselect, clearSelection } =
+    useSelectedRows<ApiCollection>({
+      maxSelections: COLLECTION_DELETE_LIMIT,
+      limitNotice: COLLECTION_SELECTION_LIMIT_NOTICE,
+      isSelectable: isDeletable,
+    });
+  const selectedNames = selectedRows.map(collection => collection.name);
 
   const { mutate: bulkDeleteCollections, isPending: isBulkDeleting } =
     useBulkDeleteCollections();
@@ -228,9 +228,7 @@ export default function CollectionTable(): JSX.Element {
     deleteDialogOpen
   );
   const bulkDeleteImpact = useCollectionDeleteImpact(
-    filteredData
-      .filter(c => selectedIds.includes(c.id) && !c.locked)
-      .map(c => c.name),
+    selectedNames,
     bulkDeleteDialogOpen
   );
 
@@ -254,6 +252,8 @@ export default function CollectionTable(): JSX.Element {
         });
         setDeleteDialogOpen(false);
         setCollectionToDelete(null);
+        // Selected too, it is there to delete no more.
+        deselect([collectionToDelete.id]);
       },
       onError: err => {
         toast.error("Delete failed", {
@@ -275,10 +275,7 @@ export default function CollectionTable(): JSX.Element {
   };
 
   const handleConfirmBulkDelete = () => {
-    const selectedCollectionNames = filteredData
-      .filter(c => selectedIds.includes(c.id) && !c.locked)
-      .map(c => c.name);
-    void bulkDeleteCollections(selectedCollectionNames, undefined, {
+    void bulkDeleteCollections(selectedNames, undefined, {
       onSuccess: result => {
         if (result.failed === 0) {
           toast.success("Collections deleted", {
@@ -295,7 +292,10 @@ export default function CollectionTable(): JSX.Element {
       },
       onError: result => {
         toast.error("Deletion failed", {
-          description: `Failed to delete ${result.failed} collections.`,
+          // The server's reason: which collection stopped it, and why.
+          description:
+            result.results.find(item => item.error !== undefined)?.error
+              ?.message ?? `Failed to delete ${result.failed} collections.`,
         });
         console.error("Failed collections:", result.failedIds);
       },
@@ -352,20 +352,6 @@ export default function CollectionTable(): JSX.Element {
     setMigrationFilter(value as MigrationStatus | "all");
     resetPage();
   };
-
-  const selection = useMemo<DataTableSelection<ApiCollection>>(
-    () => ({
-      selectedIds,
-      isSelectable: collection => !collection.locked,
-      onToggle: collection => toggleSelection(collection.id),
-      onToggleAll: (rows, allSelected) => {
-        const ids = rows.map(r => r.id);
-        if (allSelected) deselectAllOnPage(ids);
-        else selectAllOnPage(ids);
-      },
-    }),
-    [selectedIds, toggleSelection, deselectAllOnPage, selectAllOnPage]
-  );
 
   const rowActions = useCallback(
     (collection: ApiCollection): RowAction<ApiCollection>[] => [
@@ -556,9 +542,13 @@ export default function CollectionTable(): JSX.Element {
         onOpenChange={setBulkDeleteDialogOpen}
         entityType="Collection"
         entityTypePlural="Collections"
-        items={filteredData
-          .filter(c => selectedIds.includes(c.id) && !c.locked)
-          .map(c => ({ id: c.id, name: c.label, secondary: c.name }))}
+        // Every one by name: some may be on no page in view.
+        listEvery
+        items={selectedRows.map(c => ({
+          id: c.id,
+          name: c.label,
+          secondary: c.name,
+        }))}
         onConfirm={handleConfirmBulkDelete}
         isLoading={isBulkDeleting}
         confirmDisabled={bulkDeleteImpact.resolving}

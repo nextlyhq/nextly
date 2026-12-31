@@ -108,6 +108,13 @@ export interface BulkDeleteDialogProps {
    * @default false
    */
   confirmDisabled?: boolean;
+
+  /**
+   * Name every item, in the list's own scroll, rather than the first few and
+   * a count: for a selection that may hold items on no page in view.
+   * @default false
+   */
+  listEvery?: boolean;
 }
 
 /**
@@ -120,7 +127,8 @@ export interface BulkDeleteDialogProps {
  * - Red/destructive styling (danger)
  * - Warning icon and message
  * - Alert box: "This is a destructive action and cannot be reversed"
- * - Lists items to be deleted (name + optional secondary text, max 5)
+ * - Lists items to be deleted (name + optional secondary text, max 5 unless
+ *   `listEvery`)
  * - Cannot be undone warning
  * - Loading state during operation
  * - Customizable entity type labels
@@ -180,6 +188,7 @@ export function BulkDeleteDialog({
   description,
   children,
   confirmDisabled = false,
+  listEvery = false,
 }: BulkDeleteDialogProps): JSX.Element {
   // Support both new `items` prop and deprecated `users` prop for backward compatibility
   const normalizedItems: DeleteItem[] =
@@ -187,8 +196,10 @@ export function BulkDeleteDialog({
     users?.map(u => ({ id: u.id, name: u.name, secondary: u.email })) ??
     [];
 
-  const visibleItems = normalizedItems.slice(0, MAX_VISIBLE_USERS);
-  const remainingCount = normalizedItems.length - MAX_VISIBLE_USERS;
+  const visibleItems = listEvery
+    ? normalizedItems
+    : normalizedItems.slice(0, MAX_VISIBLE_USERS);
+  const remainingCount = normalizedItems.length - visibleItems.length;
   const count = normalizedItems.length;
   const entityLabel = count === 1 ? entityType : entityTypePlural;
   const entityLabelLower = entityLabel.toLowerCase();
@@ -229,7 +240,7 @@ export function BulkDeleteDialog({
           </Alert>
         )}
 
-        {/* Item list (max 5 shown) */}
+        {/* Item list (max 5 shown, unless every item is asked for) */}
         <div
           role="list"
           aria-label={`${entityTypePlural} to be deleted`}
