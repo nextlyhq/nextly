@@ -24,6 +24,7 @@ The package's pages come from its admin entry, `@nextlyhq/plugin-ai/admin`, whic
 
 - **An API key made for an agent:** Off shuts it out everywhere. At the other levels it depends on where the key is used:
   - **Through REST**, its own permissions say what it may read and change, at Read only and Drafts too.
+  - **Through the [MCP endpoint](/docs/plugins/mcp)**, its own permissions hold as well, but at Read only no change is taken from it: it can read, and not submit for review.
   - **Through the command line's site door**, it follows the level, and a run that waits for a person's approval is refused.
 
   So give it only the permissions it needs: a read-only key for an agent that only reads. See [A key for an agent](/docs/guides/authentication#a-key-for-an-agent).

@@ -27,7 +27,11 @@ import { ipv6PrefixHex } from "../../auth/session/refresh-binding";
 import { isReadOperation } from "../../middleware/rate-limit";
 import { isPlainObject } from "../../shared/lib/plain-copy";
 
-import type { PluginRoute, RouteMethod } from "./route-types";
+import type {
+  PluginRoute,
+  PluginRoutePassDoor,
+  RouteMethod,
+} from "./route-types";
 
 /** How a caller proved who they are, which decides whether CSRF applies. */
 export type CallerCredential = "cookie" | "bearer" | "none";
@@ -371,6 +375,32 @@ function limitKeyOptionProblem(route: PluginRoute): string | null {
   return `limitKey must be a function, not ${typeof limitKey}`;
 }
 
+/**
+ * Why a route can't take AI apps' passes as it declares, or null. The word that
+ * its handler acts through the agent alone is asked for and never assumed, so
+ * no route takes a pass by accident; and only a handler that judges each caller
+ * may, since a pass meets no permission of the route's own.
+ */
+function passDoorProblem(route: PluginRoute): string | null {
+  const door = route.acceptsPass as
+    | Partial<Record<keyof PluginRoutePassDoor, unknown>>
+    | null
+    | undefined;
+  if (door === undefined) return null;
+  if (route.checksAccess !== true) {
+    return "acceptsPass needs checksAccess: true, since the handler judges what an AI app may do";
+  }
+  if (door === null || door.actsOnlyThroughAgent !== true) {
+    return "acceptsPass needs actsOnlyThroughAgent: true, the word that the handler does what an AI app asks only inside ctx.agent.asPerson";
+  }
+  const missing = (["audience", "stands", "challenge"] as const).find(
+    name => typeof door[name] !== "function"
+  );
+  return missing === undefined
+    ? null
+    : `acceptsPass.${missing} must be a function`;
+}
+
 export function validateRouteOptions(route: PluginRoute): string | null {
   // As with `rateLimit` below, the union binds only TypeScript: a JavaScript
   // plugin's `"post"` would be registered under that literal, and requests,
@@ -414,7 +444,7 @@ export function validateRouteOptions(route: PluginRoute): string | null {
   ) {
     return `rateLimit must be "auth", "general", "handler" or { max, windowMs } with positive integers, not ${JSON.stringify(route.rateLimit)}`;
   }
-  return handlerLimitProblem(route);
+  return handlerLimitProblem(route) ?? passDoorProblem(route);
 }
 
 /**

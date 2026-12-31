@@ -53,6 +53,11 @@ export interface EndpointOptions {
   path: string;
   /** Reported to clients as this server's version. */
   version: string;
+  /**
+   * How AI apps' passes are taken, on a site that signs apps in; left out where
+   * the plugin serves no sign-in.
+   */
+  acceptsPass?: PluginRoute["acceptsPass"];
 }
 
 /**
@@ -200,7 +205,7 @@ async function jsonBodyOf(request: Request): Promise<unknown> {
 }
 
 /**
- * The answer to a request past what one person may send, whatever it asks: a
+ * The answer to a request past what one person or AI app may send, whatever it asks: a
  * JSON-RPC error with no `id`, as the address guard answers, since the request
  * hasn't been read.
  */
@@ -210,7 +215,7 @@ function tooManyRequests(seconds: number): Response {
       jsonrpc: "2.0",
       error: {
         code: -32000,
-        message: `Limit reached: this site's MCP endpoint takes at most ${MOST_REQUESTS_A_MINUTE} requests a minute from one person. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
+        message: `Limit reached: this site's MCP endpoint takes at most ${MOST_REQUESTS_A_MINUTE} requests a minute from one person or AI app. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
       },
       id: null,
     },
@@ -238,7 +243,9 @@ function withRetryAfter(response: Response, seconds: number): Response {
  * change-event bus every open subscription stream is attached to.
  *
  * `public` is deliberately left unset, so the route is authenticated like every
- * other plugin route: a session, or `Authorization: Bearer` with an API key.
+ * other plugin route: a session, or `Authorization: Bearer` with an API key, or
+ * where the site signs AI apps in, with an app's own pass (`acceptsPass`), which
+ * core checks before this handler runs and the tools ask again before each call.
  * No `requiredPermission` is named beyond that, deliberately: a route-level
  * permission would be a second gate in front of tools that already authorize
  * their own reads, and the coarser of two gates is the one that goes stale.
@@ -321,6 +328,9 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     // same step rules as a REST request: the handler judges every caller, so
     // signing in is required and nothing more is.
     checksAccess: true as const,
+    ...(options.acceptsPass === undefined
+      ? {}
+      : { acceptsPass: options.acceptsPass }),
     // Tool calls are counted by who is calling (`limits/call-limits`), not by
     // the site's REST limit, which would count every message as a write. Only a
     // POST can hold one.

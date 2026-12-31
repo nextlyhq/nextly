@@ -30,6 +30,7 @@ import {
 } from "../sign-in/ceiling";
 import {
   authorizationServerMetadata,
+  endpointChallenge,
   protectedResourceMetadata,
 } from "../sign-in/metadata";
 import {
@@ -64,10 +65,6 @@ const everyPart: SignInParts = {
   consentPage: "/admin/connect",
   fetchDocument: async () => ({ outcome: "unreachable" }),
   storageHosts: () => [],
-  doorTakesPasses: true,
-  holdToCeiling: async () => {
-    throw new Error("no door here takes a pass");
-  },
 };
 
 describe("the addresses of sign-in", () => {
@@ -167,6 +164,14 @@ describe("the metadata", () => {
       resource_name: "Nextly",
       resource_documentation: "https://nextlyhq.com/docs/plugins/mcp",
     });
+  });
+
+  it("is what the endpoint's challenge names, at the site's root, and a bad credential is told no more than that", () => {
+    const where = `Bearer resource_metadata="${ISSUER}/.well-known/oauth-protected-resource/admin/api/mcp", scope="read drafts"`;
+    expect(endpointChallenge(address, "none")).toBe(where);
+    expect(endpointChallenge(address, "invalid")).toBe(
+      `${where}, error="invalid_token"`
+    );
   });
 
   it("of the authorization server holds these fields and no other", () => {
