@@ -7,6 +7,11 @@
  * @module components/features/versions/history-story-text
  */
 
+import {
+  displayCalendarDay,
+  displayTimezone,
+  parseDateInput,
+} from "@admin/lib/dates/format";
 import type {
   DocumentEvent,
   HistoryActorKind,
@@ -14,6 +19,7 @@ import type {
 } from "@admin/services/versionApi";
 
 import { REMOVAL_EVENT, SHARED_PART } from "./history-story";
+import { attributedActorName } from "./history-story-attribution";
 import { versionAuthorLabel } from "./version-author";
 
 /** A field as a comparison reports it, as much as its label needs. */
@@ -60,12 +66,80 @@ export function versionActor(
   };
 }
 
-/** An event's actor, as the list names it. */
+/**
+ * An event's actor, as the list names it, with the agent that acted for them
+ * when one did: "Claude Code, for Sara Malik", or with a key "Cursor, with
+ * Deploy key". The agent's name outlives the person's, so an event whose
+ * person is no longer named still says an agent made it.
+ */
 export function eventActor(event: DocumentEvent): StoryActor {
+  if (event.actorAgentName) {
+    return {
+      kind: event.actorKind,
+      name: attributedActorName(event.actorName || "someone not recorded", {
+        agentName: event.actorAgentName,
+        actorIsKey: event.actorKind === "apiKey",
+      }),
+    };
+  }
   if (event.actorName) return { kind: event.actorKind, name: event.actorName };
   return {
     kind: event.actorKind,
     name: event.actorKind === "system" ? "System" : "Not recorded",
+  };
+}
+
+/**
+ * The release that made an event, as a document's history shows it: its id
+ * and the name recorded with the event, whether that name may link to the
+ * release, and the line saying who started its run.
+ */
+export interface EventRelease {
+  id: string;
+  name: string;
+  /** False once the release is deleted, or for a reader who may not read releases. */
+  link: boolean;
+  /** "Scheduled by Ali Hassan" or "Published now by Dev User"; null when not shown. */
+  startedBy: string | null;
+}
+
+/** The `release` the history read adds beside a release's event, checked. */
+function releaseViewOf(
+  event: DocumentEvent
+): { link: boolean; startedBy: { how: string; name: unknown } | null } | null {
+  const view: unknown = (event as { release?: unknown }).release;
+  if (typeof view !== "object" || view === null) return null;
+  const { link, startedBy } = view as { link?: unknown; startedBy?: unknown };
+  const started =
+    typeof startedBy === "object" &&
+    startedBy !== null &&
+    typeof (startedBy as { how?: unknown }).how === "string"
+      ? (startedBy as { how: string; name: unknown })
+      : null;
+  return { link: link === true, startedBy: started };
+}
+
+/** Who started a release's run, in words. */
+function startedByText(started: { how: string; name: unknown }): string {
+  const lead = started.how === "publish-now" ? "Published now" : "Scheduled";
+  return typeof started.name === "string" && started.name.length > 0
+    ? `${lead} by ${started.name}`
+    : lead;
+}
+
+/**
+ * The release an event names as its actor, or null when no release made it.
+ * A server that sends nothing beside the event gives a name without a link
+ * and without the line under it.
+ */
+export function eventRelease(event: DocumentEvent): EventRelease | null {
+  if (event.actorKind !== "release" || event.actorId === null) return null;
+  const view = releaseViewOf(event);
+  return {
+    id: event.actorId,
+    name: event.actorName || "Not recorded",
+    link: view?.link ?? false,
+    startedBy: view?.startedBy ? startedByText(view.startedBy) : null,
   };
 }
 
@@ -245,29 +319,94 @@ export function retentionLine(maxPerDoc: number | false): string {
   return `The newest ${maxPerDoc} versions are kept, with each language's latest published version, named versions and restores.`;
 }
 
+/** A `yyyy-mm-dd` calendar day as its year, month and day numbers. */
+function calendarParts(day: string | null): [number, number, number] {
+  const [year, month, date] = (day ?? "").split("-").map(Number);
+  return [year, month, date];
+}
+
 /**
  * A day heading: "Today", "Yesterday", or the weekday and date, with the year
- * only when it is not this one.
+ * only when it is not this one. `day` is keyed in the admin's display zone
+ * (`dayOf`), so today is read in that zone too: a day the browser's own zone
+ * would call today is yesterday where the panel's times say it is.
  */
 export function dayHeading(day: string, now: Date = new Date()): string {
-  const [year, month, date] = day.split("-").map(Number);
-  const that = new Date(year, month - 1, date);
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const days = Math.round((today.getTime() - that.getTime()) / 86_400_000);
+  const [year, month, date] = calendarParts(day);
+  const [thisYear, thisMonth, today] = calendarParts(displayCalendarDay(now));
+  // Two calendar days compared as UTC midnights, so no zone's clock change
+  // makes a day 23 or 25 hours long.
+  const days = Math.round(
+    (Date.UTC(thisYear, thisMonth - 1, today) -
+      Date.UTC(year, month - 1, date)) /
+      86_400_000
+  );
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
-  return that.toLocaleDateString(undefined, {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    ...(that.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  // A calendar date written as itself: made and read in UTC, so no zone
+  // moves it to the day before or after.
+  return new Date(Date.UTC(year, month - 1, date)).toLocaleDateString(
+    undefined,
+    {
+      timeZone: "UTC",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      ...(year === thisYear ? {} : { year: "numeric" }),
+    }
+  );
+}
+
+/**
+ * The time of day something happened, as a row leads with it: in the admin's
+ * display zone, the zone `dayOf` groups the rows by and the zone the pinned
+ * "Currently published" row writes its time in.
+ */
+export function timeOfDay(at: string): string {
+  // Read as `dayOf` reads it, so a time with no zone is the same instant in
+  // both: UTC, as the server writes it.
+  const when = parseDateInput(at) ?? new Date(at);
+  return when.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: displayTimezone(),
   });
 }
 
-/** The time of day something happened, as a row leads with it. */
-export function timeOfDay(at: string): string {
-  return new Date(at).toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+/**
+ * When a version was saved, as the list reads it: the day and month, with
+ * the year only when it is not this one, then the time ("2 Oct, 14:02"), the
+ * day read in the same zone as the time.
+ */
+export function versionTime(at: string, now: Date = new Date()): string {
+  const [year] = calendarParts(displayCalendarDay(at));
+  const [thisYear] = calendarParts(displayCalendarDay(now));
+  const day = (parseDateInput(at) ?? new Date(at)).toLocaleDateString(
+    undefined,
+    {
+      day: "numeric",
+      month: "short",
+      timeZone: displayTimezone(),
+      ...(year === thisYear ? {} : { year: "numeric" }),
+    }
+  );
+  return `${day}, ${timeOfDay(at)}`;
+}
+
+/**
+ * A version as a sentence names it, as the list does: its own name, quoted,
+ * when it has one, and otherwise when it was saved. Its number only when
+ * neither is known, so the number is never what leads.
+ */
+export function versionName(
+  version: {
+    versionNo: number;
+    label?: string | null;
+    createdAt?: string | null;
+  },
+  now: Date = new Date()
+): string {
+  if (version.label) return `“${version.label}”`;
+  if (version.createdAt) return versionTime(version.createdAt, now);
+  return `version ${version.versionNo}`;
 }

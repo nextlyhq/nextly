@@ -2,9 +2,12 @@
 
 /**
  * "View all pins": every pin the reader keeps, newest first, each opening its
- * document where every other link to it opens, each with "Unpin"; and, where
- * some pins name documents the reader may no longer read, how many there are
- * with "Remove them", so they stop holding a place under the limit.
+ * document where every other link to it opens, or a whole collection's list,
+ * each with "Unpin"; and, where some pins name documents or collections the
+ * reader may no longer read, how many there are with "Remove them", so they
+ * stop holding a place under the limit. Every pin counts toward the limit,
+ * so every one is listed: a collection the Content panel does not draw (one
+ * hidden from the admin's menus) can still be unpinned here.
  *
  * Read from the reader's pins (`GET /dashboard/pins`), the same answer the
  * entry page's Pin and Unpin read, so a pin made or removed anywhere shows
@@ -15,7 +18,7 @@
  */
 
 import { Pin } from "lucide-react";
-import type { JSX } from "react";
+import { createElement, type JSX } from "react";
 
 import { resolveIconName } from "@admin/components/features/widgets/archetypes/icon";
 import { useCollectionLabel } from "@admin/components/features/widgets/frame/collection-label";
@@ -30,12 +33,14 @@ import {
   toast,
 } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
+import { buildRoute, ROUTES } from "@admin/constants/routes";
 import {
   targetOfPin,
   useDashboardPins,
   useRemoveUnreadablePins,
   type ShownPin,
 } from "@admin/hooks/queries/useDashboardPins";
+import { contentIcon } from "@admin/lib/content-icons";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 import {
   useDocumentAddress,
@@ -52,11 +57,24 @@ export function unreadableText(count: number): string {
     : `${count} pins you can no longer open`;
 }
 
-/** Where a pin opens: where every other link to its document opens. */
+/**
+ * Where a pin opens: where every other link to its document opens, or, for a
+ * whole collection, its list, as the Content panel's row for it opens.
+ */
 function pinHref(pin: ShownPin, addressOf: DocumentAddressOf): string {
+  if (pin.targetType === "collection-list") {
+    return buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: pin.targetSlug });
+  }
   return pin.targetType === "single"
     ? addressOf({ kind: "single", slug: pin.targetSlug })
     : addressOf({ kind: "collection", slug: pin.targetSlug, id: pin.entryId });
+}
+
+/** What a pin is, under its title: a Single, a collection, or an entry's collection. */
+function pinWhere(pin: ShownPin, labelOf: (slug: string) => string): string {
+  if (pin.targetType === "single") return "Single";
+  if (pin.targetType === "collection-list") return "Collection";
+  return labelOf(pin.targetSlug);
 }
 
 /** One pin: its icon, its title leading to it, where it lives and when it was pinned, and Unpin. */
@@ -72,6 +90,16 @@ function PinRow({
   unpin: () => void;
 }): JSX.Element {
   const fallback = pin.targetType === "single" ? "FileText" : "Database";
+  // A whole collection is drawn as the Content panel's Pinned draws it: the
+  // icon it names, else the list that marks a collection. An entry and a
+  // Single keep the Continue card's icons, so an entry and its collection are
+  // told apart by their icon as well as by the line under them.
+  const icon =
+    pin.targetType === "collection-list"
+      ? createElement(contentIcon("collection", pin.icon), {
+          className: "h-4 w-4",
+        })
+      : (resolveIconName(pin.icon) ?? resolveIconName(fallback));
   return (
     <li
       data-testid="all-pins-row"
@@ -81,7 +109,7 @@ function PinRow({
         aria-hidden="true"
         className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
       >
-        {resolveIconName(pin.icon) ?? resolveIconName(fallback)}
+        {icon}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <Link
@@ -190,9 +218,7 @@ function PinsBody(): JSX.Element {
               key={`${pin.targetType}:${pin.targetSlug}:${pin.entryId}`}
               pin={pin}
               href={pinHref(pin, addressOf)}
-              where={
-                pin.targetType === "single" ? "Single" : labelOf(pin.targetSlug)
-              }
+              where={pinWhere(pin, labelOf)}
               unpin={pinItem(targetOfPin(pin), true).onSelect}
             />
           ))}
@@ -229,7 +255,9 @@ export function AllPinsDialog({ open }: { open: boolean }): JSX.Element {
             Your pins
           </DialogTitle>
           <DialogDescription>
-            Newest first. Pins show first in “Continue where you left off”.
+            Newest first. Pinned entries and Singles show first in “Continue
+            where you left off”; pinned collections and Singles, under Pinned in
+            Content.
           </DialogDescription>
         </DialogHeader>
         <PinsBody />

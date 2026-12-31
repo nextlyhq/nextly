@@ -46,6 +46,7 @@ vi.mock(
 
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, defineSingle, text } from "../../config";
+import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../services/collections-handler";
 
@@ -260,6 +261,10 @@ describe("the translation worklist, page by page", () => {
     ).executeQuery(
       `ALTER TABLE "single_banner_locales" DROP COLUMN "_updated_at"`
     );
+    // The save above settled that the table carries the column, and a column is never dropped
+    // outside a test, so that verdict is remembered. Forgotten here, the table reads as one made
+    // before the column, which no process has ever seen carry it.
+    expireCompanionReadiness(t.adapter as never);
 
     const { meta } = await worklist("locale=de&state=stale");
     expect(meta.unanswerable).toEqual(expect.arrayContaining(["banner"]));

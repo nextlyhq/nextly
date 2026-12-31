@@ -19,7 +19,15 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { AnyFormField, FormNotification } from "../../../../types";
 import { FormBuilderProvider } from "../../../context/FormBuilderContext";
@@ -37,6 +45,22 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+// A desktop window, where the editor docks the field's settings beside the
+// list, as these tests read them. Where the settings open at each width is
+// pinned in field-inspector.test.tsx.
+beforeEach(() => {
+  vi.stubGlobal(
+    "matchMedia",
+    (query: string) =>
+      ({
+        matches: query.includes("min-width"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList
+  );
 });
 
 const TOPIC: AnyFormField = {
@@ -180,11 +204,11 @@ describe("the Form Builder on the shared picker and panel", () => {
     await user.click(within(picker).getByRole("button", { name: "Add field" }));
 
     // The panel opens on the new field, its name taken from the label.
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
-      "mobile_number"
-    );
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toHaveValue("mobile_number");
     await user.type(
-      screen.getByRole("textbox", { name: "Description" }),
+      screen.getByRole("textbox", { name: "Help text" }),
       "We call once"
     );
 
@@ -271,7 +295,9 @@ describe("the Form Builder on the shared picker and panel", () => {
     );
     await user.click(within(picker).getByRole("button", { name: "Add field" }));
     // The panel is the new field's, which has no reason to show.
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("mobile");
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toHaveValue("mobile");
     expect(screen.queryByText(SAVED_TYPE_REASON)).toBeNull();
   });
 
@@ -292,7 +318,9 @@ describe("the Form Builder on the shared picker and panel", () => {
     );
     await user.click(within(picker).getByRole("button", { name: "Add field" }));
     // The stored form's "email" is gone; this one is new, its type its own.
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("email");
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toHaveValue("email");
     expect(screen.queryByText(SAVED_TYPE_REASON)).toBeNull();
   });
 
@@ -336,9 +364,9 @@ describe("the Form Builder on the shared picker and panel", () => {
     const label = screen.getByRole("textbox", { name: "Label" });
     await user.clear(label);
     await user.type(label, "Topic");
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
-      "topic_2"
-    );
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toHaveValue("topic_2");
 
     await save(user);
     const names = saved().map(field => field.name);

@@ -94,7 +94,10 @@ describe("sanitizeConfig — admin.environment", () => {
       },
     ]);
     expect(refusals("Production")).toEqual([
-      { path: "admin.environment", message: "Must be { label, tone? }." },
+      {
+        path: "admin.environment",
+        message: "Must be { label?, tone?, defaults? }.",
+      },
     ]);
   });
 });

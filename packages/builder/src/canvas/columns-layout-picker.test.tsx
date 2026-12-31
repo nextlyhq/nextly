@@ -30,7 +30,7 @@ import {
   COLUMNS_PICKER_WORDS,
   ColumnsLayoutPicker,
 } from "./columns-layout-picker";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 
 beforeAll(() => {
   const block = (name: string, slot: Record<string, unknown>) => ({

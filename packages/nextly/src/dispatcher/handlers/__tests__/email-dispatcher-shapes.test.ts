@@ -660,6 +660,39 @@ describe("dispatchEmailProviders, the setup's check and settings", () => {
       "codeProvider",
       "development",
       "from",
+      "rule",
     ]);
+    // No email service running: no rule to say.
+    expect(body.settings.rule).toBeNull();
+  });
+
+  it("getSendingSettings says where the site's environment sends email, as the email service follows it", async () => {
+    wireProviders(makeProviderService());
+    const rule = {
+      environment: "staging",
+      route: "catch-all",
+      address: "qa@harborcafe.com",
+    };
+    const { container } = await import("../../../di/container");
+    const has = vi.spyOn(container, "has").mockReturnValue(true);
+    const get = vi.spyOn(container, "get").mockReturnValue({
+      sendingSettings: () => ({
+        from: null,
+        codeProvider: null,
+        development: false,
+      }),
+      emailRuleInEffect: () => Promise.resolve(rule),
+    });
+    try {
+      const response = (await dispatchEmailProviders(
+        "getSendingSettings",
+        {},
+        undefined
+      )) as Response;
+      expect((await response.json()).settings.rule).toEqual(rule);
+    } finally {
+      has.mockRestore();
+      get.mockRestore();
+    }
   });
 });

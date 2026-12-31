@@ -44,7 +44,13 @@ export type ReadOnlyReason =
   | { kind: "plugin"; owner?: string }
   | { kind: "locked" }
   | { kind: "field-group"; slug: string; label: string }
-  | { kind: "block"; source: string | null };
+  | { kind: "block"; source: string | null }
+  /**
+   * One of the entity's built-in fields (a collection's or a Single's title and slug): shown with
+   * every setting, its name, type and settings kept as the entity defines them. A collection's
+   * title still offers its Unique setting (`choosesBuiltInUnique`).
+   */
+  | { kind: "built-in" };
 
 /** The sentence a read-only row shows: where it is defined. */
 export function describeReadOnly(reason: ReadOnlyReason): string {
@@ -56,6 +62,8 @@ export function describeReadOnly(reason: ReadOnlyReason): string {
       return `Defined by ${reason.owner ?? "a plugin"}`;
     case "locked":
       return "Locked";
+    case "built-in":
+      return "Built in";
     case "field-group":
       return `Defined in the field group ${reason.label}`;
     case "block":
@@ -64,6 +72,21 @@ export function describeReadOnly(reason: ReadOnlyReason): string {
         ? "A registered block"
         : `Defined by ${reason.source}`;
   }
+}
+
+/**
+ * Whether a row is a field group's own field, shown beneath the field that uses the field group.
+ * The Builder does not hold it, and a move of it is refused for the field group's sake: the field
+ * group is changed only in its own editor. So every way of moving a field is offered on it and
+ * refused with that reason, rather than left out as a row defined in code is.
+ */
+export function isFieldGroupOwnRow(node: OutlineNode): boolean {
+  // An entry of a field accepting several field groups stands for one of them and is no field.
+  return (
+    !node.own &&
+    node.readOnly?.kind === "field-group" &&
+    node.container !== "field-group-entry"
+  );
 }
 
 /**

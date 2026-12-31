@@ -77,6 +77,7 @@ describe("core block registration", () => {
       "core/icon",
       "core/image",
       "core/list",
+      "core/menu",
       "core/quote",
       "core/rich-text",
       "core/section",

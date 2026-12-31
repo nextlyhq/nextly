@@ -21,7 +21,8 @@ import {
   type StyleCompileContext,
 } from "@nextlyhq/blocks-engine";
 
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
+import { USAGE_COUNT_WORDS } from "../glossary/words";
 import type { TokenMode } from "../panels/design/font-library";
 
 import {
@@ -55,6 +56,12 @@ export interface SharedStyleReach {
   readonly here?: SharedStyleHereParts;
   /** False makes every number a floor: "at least". */
   readonly complete: boolean;
+  /**
+   * Whether a floor may still become whole: false where nothing is counting
+   * it further, so it never reads as still being checked. Absent where the
+   * host does not say, read as still counting.
+   */
+  readonly counting?: boolean;
 }
 
 /**
@@ -649,8 +656,8 @@ export const SHARED_STYLE_DARK_UNREADABLE = "Hard to read in dark mode";
 const KIND_WORDS: Record<SharedStyleKind, readonly [string, string]> = {
   pages: ["page", "pages"],
   components: ["component", "components"],
-  patterns: ["saved section", "saved sections"],
-  layouts: ["header & footer set", "header & footer sets"],
+  patterns: ["section", "sections"],
+  layouts: ["header & footer", "headers & footers"],
 };
 
 /** A kind as a document is labelled in a list: "Page", "Component". */
@@ -680,23 +687,20 @@ export interface BlocksOnThisPage {
   readonly complete: boolean;
 }
 
-/** What a reach sentence says before the site has answered. */
-export const SHARED_STYLE_COUNTING = "Counting where it’s used…";
-
 /**
  * How widely a style is used, in words: "Used on 12 blocks on 4 pages and 1
  * component". The site's saved counts, with the open page counted from its
  * live copy in place of its saved one, so an unsaved edit counts at once and
- * none is counted twice. "At least" goes before a floor; "Counting where it’s
- * used…" before the site has answered; "Not used anywhere" only when every
- * count is whole. Empty where there is nothing to count from.
+ * none is counted twice. "At least" goes before a floor; "Still checking"
+ * before the site has answered, or while a count under way has found none;
+ * "Not used anywhere" only when every count is whole. Empty where there is nothing to count from.
  */
 export function sharedStyleReachSentence(
   blocks: BlocksOnThisPage | undefined,
   reach: SharedStyleReach | undefined
 ): string {
   if (reach === undefined) {
-    return blocks === undefined ? "" : SHARED_STYLE_COUNTING;
+    return blocks === undefined ? "" : USAGE_COUNT_WORDS.stillChecking;
   }
   if (reach.blocks !== undefined) {
     return siteWideSentence(blocks, reach, reach.blocks);
@@ -722,7 +726,17 @@ function pageAndPlacesSentence(
     return sentence.charAt(0).toUpperCase() + sentence.slice(1);
   }
   const exact = reach.complete && (blocks?.complete ?? true);
-  return exact ? "Not used anywhere" : "No uses counted yet";
+  return exact ? "Not used anywhere" : noneFoundWords(reach);
+}
+
+/**
+ * What a floor of no uses says: still checking while the site's count goes
+ * on, and nothing found where no more counting can change it.
+ */
+function noneFoundWords(reach: SharedStyleReach): string {
+  return reach.complete || reach.counting === false
+    ? USAGE_COUNT_WORDS.noUseFound
+    : USAGE_COUNT_WORDS.stillChecking;
 }
 
 /** The open page's blocks, "3 blocks on this page", or nothing when none. */
@@ -752,7 +766,7 @@ function siteWideSentence(
   const counts = reachWithLivePage(live, reach, saved);
   const kinds = placesIn(counts.byKind);
   if (counts.blocks <= 0 || kinds.length === 0) {
-    return counts.complete ? "Not used anywhere" : "No uses counted yet";
+    return counts.complete ? "Not used anywhere" : noneFoundWords(reach);
   }
   const many = counted(counts.blocks, ["block", "blocks"]);
   const floor = counts.complete ? "" : "at least ";
@@ -811,10 +825,13 @@ function swapped(
   return { ...counts, blocks: counts.blocks - was + now, byKind };
 }
 
-/** A row's count in words, and whether it is a zero not counted yet. */
+/** A row's chip where no use was found in the pages that can be counted. */
+const NONE_FOUND_CHIP = "None found";
+
+/** A row's count in words, and whether it is a zero that is not whole. */
 export interface SharedStyleReachChip {
   readonly words: string;
-  /** No use found so far on a site not counted in full: drawn muted. */
+  /** No use found on a site not counted in full: drawn muted. */
   readonly uncounted: boolean;
 }
 
@@ -823,13 +840,18 @@ export interface SharedStyleReachChip {
  * are. A bare number was read as uses, 17 blocks on 2 pages reading "2", so
  * the chip names the kind it counts: "4 pages", or "5 places" across several
  * kinds, which the row's name says one by one. A zero that is a floor says
- * "Not counted yet" rather than "0+ pages", a number that says nothing.
+ * "Still checking" while the site counts, and "None found" where nothing
+ * counts further, rather than "0+ pages", a number that says nothing.
  */
 export function sharedStyleReachChip(
   reach: SharedStyleReach
 ): SharedStyleReachChip {
   if (reach.documents === 0 && !reach.complete) {
-    return { words: "Not counted yet", uncounted: true };
+    const words =
+      reach.counting === false
+        ? NONE_FOUND_CHIP
+        : USAGE_COUNT_WORDS.stillChecking;
+    return { words, uncounted: true };
   }
   const kinds = (Object.keys(KIND_WORDS) as SharedStyleKind[]).filter(
     kind => reach.byKind[kind] > 0
@@ -846,14 +868,20 @@ export function sharedStyleReachChip(
 
 /**
  * Whether a style may be removed from its popover: only when it is stored
- * here, unlocked, every page has been counted, and nothing uses it, this open
- * page included (its unsaved blocks are not in the index yet).
+ * here, unlocked, and no use of it is known, this open page included (its
+ * unsaved blocks are not in the index yet).
+ *
+ * `uncounted` while the pages are still being counted: the removal is
+ * offered without calling the style unused, since the site counts the pages
+ * itself before it removes one, and keeps a style any of them uses. On a
+ * site with no scheduler that removal is what gets the pages counted. Where
+ * no count can cover every page, it is refused here.
  *
  * `quiet` when the popover already says why elsewhere (locked, set in code)
  * or while the usage is still being read.
  */
 export type SharedStyleRemoval =
-  | { readonly kind: "removable" }
+  | { readonly kind: "removable"; readonly uncounted?: true }
   | { readonly kind: "refused"; readonly reason: string }
   | { readonly kind: "quiet" };
 
@@ -886,8 +914,12 @@ export function sharedStyleRemoval(
 ): SharedStyleRemoval {
   if (row.inCode || row.locked) return { kind: "quiet" };
   if (reach === undefined || whole === undefined) return { kind: "quiet" };
-  if (!whole)
-    return { kind: "refused", reason: SHARED_STYLE_NOT_WHOLE_REMOVAL };
+  const used = heldByThisPage(blocks) || reach.documents > 0;
+  if (!whole && !used) {
+    return reach.counting === false
+      ? { kind: "refused", reason: SHARED_STYLE_UNCOUNTABLE_REMOVAL }
+      : { kind: "removable", uncounted: true };
+  }
   if (!isUnused(blocks, reach)) {
     return { kind: "refused", reason: SHARED_STYLE_IN_USE_REMOVAL };
   }
@@ -912,7 +944,7 @@ export function isUnused(
 }
 
 /**
- * Where a style stands for the Used and Unused filters: "used" once any use
+ * Where a style stands for the Unused filter: "used" once any use
  * has been counted, on a block of the open page or a document in the index,
  * complete or not; "unused" only when it certainly is ({@link isUnused}, the
  * one rule removal also reads). Undefined otherwise: not read yet, or a zero
@@ -927,50 +959,19 @@ export function sharedStyleUse(
   return isUnused(blocks, reach) ? "unused" : undefined;
 }
 
-/** Which styles the tab lists: every one, or those used, unused or locked. */
-export type SharedStyleFilter = "all" | "used" | "unused" | "locked";
-
-/** The filters in the order the tab offers them, with their words. */
-export const SHARED_STYLE_FILTERS: readonly {
-  readonly filter: SharedStyleFilter;
-  readonly word: string;
-}[] = [
-  { filter: "all", word: "All" },
-  { filter: "used", word: "Used" },
-  { filter: "unused", word: "Unused" },
-  { filter: "locked", word: "Locked" },
-];
-
 /**
- * Whether a row belongs under a filter. A style whose usage has not been read
- * yet is under neither Used nor Unused until it has.
- */
-export function inSharedStyleFilter(
-  row: Pick<SharedStyleRow, "locked">,
-  filter: SharedStyleFilter,
-  use: "used" | "unused" | undefined
-): boolean {
-  if (filter === "all") return true;
-  if (filter === "locked") return row.locked;
-  return use === filter;
-}
-
-/** What the tab says when a filter, with or without a search, lists nothing. */
-export function sharedStyleFilterEmpty(
-  filter: Exclude<SharedStyleFilter, "all">,
-  query: string
-): string {
-  const word = SHARED_STYLE_FILTERS.find(entry => entry.filter === filter);
-  const kind = `${(word?.word ?? filter).toLowerCase()} ${SHARED_STYLES_WORD}`;
-  return query === "" ? `No ${kind}.` : `No ${kind} match “${query}”.`;
-}
-
-/**
- * The words the remove route refuses with while the index is not whole, so
- * the tab says the same before it is asked.
+ * Why Remove unused waits while pages are still being counted. One style can
+ * still be removed on its own ({@link sharedStyleRemoval}).
  */
 export const SHARED_STYLE_NOT_WHOLE_REMOVAL =
-  "Some pages haven't been counted yet, so no shared style can be removed.";
+  "Still checking. Until every page is counted, unused shared styles can't be removed together.";
+
+/**
+ * What a removal's confirmation says while pages are still being counted:
+ * never that the style is unused, since the site counts before it removes.
+ */
+export const SHARED_STYLE_UNCOUNTED_CONFIRM =
+  "Still checking where this style is used. If a page uses it, it won't be removed.";
 
 /**
  * Why Lock, Remove and Remove unused wait: a rename writes the whole list of
@@ -985,7 +986,7 @@ export const SHARED_STYLE_RENAME_PENDING =
  * it covers the minimums, the withheld rows and Remove unused waiting.
  */
 export const SHARED_STYLE_COUNTING_NOTE =
-  "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed.";
+  "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together.";
 
 /**
  * The note while counts are floors for good: content the index cannot reach

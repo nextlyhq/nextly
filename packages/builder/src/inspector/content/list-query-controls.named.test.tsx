@@ -38,7 +38,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import type { ContentServices, LoopCollection } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import type { CustomSource } from "./named-query-model";
 
@@ -399,6 +399,49 @@ describe("a list whose source is a custom one", () => {
     expect(
       screen.getByText("Enter city. Upcoming events needs it to run.")
     ).toBeDefined();
+  });
+});
+
+describe("an input edited as soon as it is drawn", () => {
+  it("keeps the edit made before React's effects for the new field have run", async () => {
+    // The custom sources answer outside act, as a host's read does, so the
+    // commit drawing the City field runs on React's own schedule and its
+    // passive effects wait for a later task.
+    let answer!: (sources: readonly CustomSource[]) => void;
+    const editor = mount(
+      { namedQuery: { name: "events.upcoming", params: { city: "Lahore" } } },
+      {
+        listCustomSources: vi.fn(
+          () =>
+            new Promise<readonly CustomSource[]>(resolve => {
+              answer = resolve;
+            })
+        ),
+      }
+    );
+    // The edit is made in the microtask right after the commit that draws
+    // the field, before React flushes that commit's effects: the earliest
+    // moment a person, or a test, can reach the field.
+    const edited = new Promise<void>(resolve => {
+      const observer = new MutationObserver(() => {
+        const city = screen.queryByRole("textbox", { name: "City" });
+        if (city === null) return;
+        observer.disconnect();
+        fireEvent.change(city, { target: { value: "" } });
+        fireEvent.blur(city);
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    answer([UPCOMING]);
+    await edited;
+    expect(editor.apply).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText("Enter city. Upcoming events needs it to run.")
+    ).toBeDefined();
+    expect(
+      (screen.getByRole("textbox", { name: "City" }) as HTMLInputElement).value
+    ).toBe("");
   });
 });
 

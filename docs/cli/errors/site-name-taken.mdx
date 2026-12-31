@@ -1,0 +1,24 @@
+---
+title: SITE_NAME_TAKEN
+description: "`nextly sites add` was given a name this project already saves a site under, so nothing was saved."
+---
+
+## Cause
+
+`nextly sites add` was given a name this project already saves a site under, so nothing was saved.
+
+A project saves each live site once, under one name, in `nextly.sites.json`. The name is how every command names the site, so a second site can't take a name already in use. The file was left as it was.
+
+## Fix
+
+- Choose another name for the new site.
+- Or, to point the name at another address, run `nextly sites remove <name>` and then `nextly sites add <name> <url>` again.
+
+## Example
+
+```text
+✗ This project already saves a site as "live" (https://example.com). Nothing was saved.
+  Why:  A saved site's name is how every command names it, so one name holds one site in nextly.sites.json.
+  Next: Choose another name, or run `nextly sites remove live` first.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-name-taken  (SITE_NAME_TAKEN)
+```

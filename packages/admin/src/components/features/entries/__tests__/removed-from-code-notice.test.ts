@@ -37,6 +37,28 @@ describe("removedFromCodeNotice", () => {
     );
   });
 
+  /**
+   * A departed plugin's entity is kept until someone chooses to drop it, so
+   * the notice names the plugin and the way on, adding it back, and no step
+   * that would retire its data.
+   */
+  it("names the plugin a departed plugin's entity came from, and adding it back", () => {
+    const said = text(pages, { state: "plugin-removed", plugin: "@acme/shop" });
+    expect(said).toContain(
+      "“Pages” comes from the plugin “@acme/shop”, which is no longer in nextly.config.ts."
+    );
+    expect(said).toContain("Its entries can be read, but not changed.");
+    expect(said).toContain(
+      "To change them, add the plugin back to nextly.config.ts."
+    );
+    expect(said).not.toContain("migrate");
+    expect(
+      text(banner, { state: "plugin-removed", plugin: "@acme/shop" })
+    ).toContain(
+      "It can be read, but not changed. To change it, add the plugin back to nextly.config.ts."
+    );
+  });
+
   it("names migrate:create then migrate while its tables exist and nothing drops it", () => {
     const said = text(pages, { state: "not-dropped" });
     expect(said).toContain(

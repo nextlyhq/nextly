@@ -62,13 +62,13 @@ vi.mock("../op-vocabulary", async importOriginal => {
 import { BlockContextMenu } from "./block-context-menu";
 import { BlockToolbar } from "./block-toolbar";
 import { Canvas } from "./canvas";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import {
   BlockKeyboardActions,
   type SharedBlockVerbs,
 } from "../shell/keyboard-actions";
 import { LayerRowMenu } from "../panels/layers/layer-row-menu";
-import { lockRefusalWording } from "../lock-refusal";
+import { lockRefusalWording } from "../store/lock-refusal";
 import type { BuilderOp } from "../op-vocabulary";
 
 const base = {

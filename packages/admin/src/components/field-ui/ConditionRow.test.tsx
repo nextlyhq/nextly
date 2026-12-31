@@ -199,3 +199,67 @@ describe("editing one condition", () => {
     expect(screen.getByLabelText("Condition value")).toBeDisabled();
   });
 });
+
+describe("the chosen source, closed", () => {
+  const LONG =
+    "The name of the person who wrote the very first draft of this article";
+  const TWINS: ConditionSource[] = [
+    {
+      name: "author_name",
+      label: LONG,
+      type: "text",
+      description: "Text · name in the database and API: authors.author_name",
+    },
+    {
+      name: "editor_name",
+      label: LONG,
+      type: "text",
+      description: "Text · name in the database and API: editors.editor_name",
+    },
+  ];
+
+  it("shows its label and type on one line, with the full text in its name and tooltip", () => {
+    render(
+      <ConditionRow
+        condition={{ field: "editor_name", operator: "equals", value: "" }}
+        sources={TWINS}
+        onChange={() => {}}
+      />
+    );
+    const full = `${LONG} · Text · name in the database and API: editors.editor_name`;
+    const picker = screen.getByRole("combobox", {
+      name: `Condition field: ${full}`,
+    });
+    expect(picker).toHaveAttribute("title", full);
+    // One line, cut with an ellipsis: the shown text is a single truncating
+    // span, not the list item's label and description stacked.
+    const shown = picker.querySelector("span.truncate");
+    expect(shown?.textContent).toBe(full);
+    expect(shown?.textContent?.startsWith(`${LONG} · Text`)).toBe(true);
+  });
+
+  it("names the field the condition reads, which is the same-label one chosen", () => {
+    render(
+      <ConditionRow
+        condition={{ field: "author_name", operator: "equals", value: "" }}
+        sources={TWINS}
+        onChange={() => {}}
+      />
+    );
+    expect(
+      screen.getByRole("combobox", { name: /authors\.author_name$/ })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: /editors\.editor_name$/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the plain name while nothing is chosen", () => {
+    render(
+      <ConditionRow condition={undefined} sources={TWINS} onChange={() => {}} />
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Condition field" })
+    ).toHaveTextContent("Choose a field…");
+  });
+});

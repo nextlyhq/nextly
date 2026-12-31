@@ -3,7 +3,7 @@
  * Single or a field group.
  *
  * Every road that creates or changes an address asks this module — a Builder
- * save, the field-group Direct API, configuration at start, `migrate:check` and
+ * save, the schema REST routes, configuration at start, `migrate:check` and
  * `migrate:create` — so an address one road writes is never one another road
  * refuses. The rule refuses an address that collides with a route, a system
  * resource or table, or a reserved SQL word, or from which a table the entity

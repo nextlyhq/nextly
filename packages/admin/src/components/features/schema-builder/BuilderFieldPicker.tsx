@@ -14,7 +14,7 @@ import { fieldProducesColumn } from "nextly/config";
 import { MOST_USED_FIELD_TYPES } from "nextly/field-catalog";
 import { isFieldGroupFieldType } from "nextly/field-group-type";
 import type { JSX } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import {
   FieldPicker,
@@ -57,6 +57,7 @@ import type { BuilderSettingsValues } from "./BuilderSettingsModal";
 import { FIELD_GROUP_BUILDER_CONFIG } from "./field-group-builder-config";
 import { FIELD_TYPES_CATALOG } from "./field-picker-modal/field-types-catalog";
 import { NewEntityDialog } from "./new-entity/NewEntityDialog";
+import { focusFieldRow, focusTreeTabStop } from "./outline/focus-field-row";
 import type { BuilderField } from "./types";
 
 /** The Builder's types: the catalog rows a ui-schema can store, described once. */
@@ -279,6 +280,12 @@ export function BuilderFieldPicker({
   lifecycleEnabled = false,
 }: Props): JSX.Element {
   const fieldGroups = useBuilderFieldGroupChoices(config, entitySlug);
+  // What had focus as the picker opened, read before the dialog takes it, and
+  // whether a field was added and the drawer opened on it.
+  const opener = useRef<Element | null>(
+    typeof document === "undefined" ? null : document.activeElement
+  );
+  const addedAndOpened = useRef(false);
 
   const parent = position.parentFieldId
     ? findFieldById(fields, position.parentFieldId)
@@ -306,7 +313,38 @@ export function BuilderFieldPicker({
       return;
     }
     onFieldsChange(next);
+    if (!how.addAnother) addedAndOpened.current = true;
     onAdded(field.id, how);
+  };
+
+  // As the picker closes: after an add, focus is the drawer's to place, in the
+  // new field's Label. Without one, it returns to what opened the picker,
+  // unless that takes no focus a keyboard can reach (the "+" between two rows,
+  // drawn for the pointer only): then it goes to the row the field would have
+  // gone before, or the container it would have gone into.
+  const onCloseAutoFocus = (event: Event) => {
+    if (addedAndOpened.current) {
+      event.preventDefault();
+      return;
+    }
+    // Returned by hand: the dialog's own return goes to a dialog trigger,
+    // and the picker is opened by its host, not by one, so focus would
+    // otherwise fall to the page.
+    if (reachable(opener.current)) {
+      event.preventDefault();
+      opener.current.focus();
+      return;
+    }
+    // Opened from a row's menu: the menu item is gone, and the row whose
+    // menu it was is the outline's current row.
+    if (opener.current?.closest('[role="menu"]') && focusTreeTabStop()) {
+      event.preventDefault();
+      return;
+    }
+    const near = position.beforeFieldId ?? position.parentFieldId;
+    if ((near && focusFieldRow(near)) || focusTreeTabStop()) {
+      event.preventDefault();
+    }
   };
 
   return (
@@ -342,9 +380,22 @@ export function BuilderFieldPicker({
         }}
         onCancel={onCancel}
         onAdd={add}
+        onCloseAutoFocus={onCloseAutoFocus}
       />
       {/* Over the picker, which waits on the chooser until it is made or closed. */}
       <NewEntityDialog key={fieldGroups.dialogKey} {...fieldGroups.dialog} />
     </>
   );
+}
+
+/**
+ * Whether focus can return to `element`: still in the page, not hidden from
+ * assistive technology, and in the tab order or a tree's row (which the tree
+ * focuses itself).
+ */
+function reachable(element: Element | null): element is HTMLElement {
+  if (!(element instanceof HTMLElement) || !element.isConnected) return false;
+  if (element === document.body) return false;
+  if (element.closest('[aria-hidden="true"]')) return false;
+  return element.tabIndex >= 0 || element.getAttribute("role") === "treeitem";
 }

@@ -36,6 +36,7 @@ export const getSiteSettings = cache(async (): Promise<SiteSettings> => {
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
         const settings = await nextly.findSingle({
+          overrideAccess: true,
           slug: "site-settings",
           depth: 1,
         });

@@ -9,6 +9,7 @@ import type { PluginRoute, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { mcpPlugin } from "../../plugin";
+import { CHANGING_TOOLS } from "../../tools/changing";
 import { whileServing } from "../caller";
 import { buildServer } from "../endpoint";
 
@@ -285,6 +286,58 @@ describe("the endpoint speaks the protocol", () => {
   });
 });
 
+describe("a request addressed somewhere else is counted", () => {
+  /** A caller core authenticated by `authMethod`, and what was asked of its limits. */
+  function counted(authMethod: "session" | "api-key", room: boolean) {
+    const asked: unknown[] = [];
+    const caller = {
+      user: { id: "sara" },
+      caller: {
+        authMethod,
+        ...(authMethod === "api-key" ? { apiKeyId: "key-1" } : {}),
+      },
+      limits: {
+        reserve: async (entries: readonly unknown[]) => {
+          asked.push(...entries);
+          return room
+            ? { status: "admitted", reservation: {} }
+            : { status: "refused", retryAfterMs: 1_000, refusedBy: [] };
+        },
+      },
+    } as unknown as PluginRouteContext;
+    return { caller, asked };
+  }
+  const elsewhere = () => initialize({ host: "evil.example.com" });
+
+  it("once for a signed-in person, and still refused, unread", async () => {
+    const { caller, asked } = counted("session", true);
+    const request = elsewhere();
+    const response = await routeFor("POST").handler(request, caller);
+
+    expect(response.status).toBe(403);
+    expect(asked).toEqual([{ rule: "endpoint-requests", key: "person:sara" }]);
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it("and answered 429 past the person's limit, unread", async () => {
+    const { caller } = counted("session", false);
+    const request = elsewhere();
+    const response = await routeFor("POST").handler(request, caller);
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("1");
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it("not here for an API key, whose own limit has counted it", async () => {
+    const { caller, asked } = counted("api-key", false);
+    const response = await routeFor("POST").handler(elsewhere(), caller);
+
+    expect(response.status).toBe(403);
+    expect(asked).toEqual([]);
+  });
+});
+
 describe("what the plugin contributes, and when", () => {
   it("claims one path for the three methods it answers", () => {
     const routes = endpointRoutes();
@@ -338,6 +391,50 @@ describe("what the plugin contributes, and when", () => {
   });
 });
 
+describe("the tool list's order", () => {
+  /** The tool names one freshly built endpoint lists, in the order it lists them. */
+  async function listedByAFreshBuild(): Promise<string[]> {
+    const response = await routeFor("POST").handler(
+      new Request(ENDPOINT, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          host: "cms.example.com",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      SOME_CALLER
+    );
+    // The answer is one JSON body or one SSE frame, depending on how the
+    // library chose to stream it; either way it carries one JSON-RPC message.
+    const text = await response.text();
+    const frame = text.split("\n").find(line => line.startsWith("data: "));
+    const body = JSON.parse(frame ? frame.slice(6) : text) as {
+      result?: { tools?: { name: string }[] };
+    };
+    return (body.result?.tools ?? []).map(tool => tool.name);
+  }
+
+  it("is the same fixed order on two separate builds", async () => {
+    // Each call builds the plugin, its routes and its handler anew, as two
+    // processes of one install would. An agent and a tool-list snapshot both
+    // compare lists position by position, so the order is part of the answer.
+    const first = await listedByAFreshBuild();
+    const second = await listedByAFreshBuild();
+
+    expect(first).toEqual([
+      "get_initial_context",
+      "get_workflow",
+      "get_review_state",
+      "list_waiting_for_review",
+      "submit_for_review",
+    ]);
+    expect(second).toEqual(first);
+  });
+});
+
 describe("a protocol server is only ever built for a caller", () => {
   const OPTIONS = {
     allowedHosts: ["cms.example.com"],
@@ -363,5 +460,43 @@ describe("a protocol server is only ever built for a caller", () => {
     );
 
     expect(built).toBeInstanceOf(McpServer);
+  });
+});
+
+describe("the tools the endpoint counts as changes", () => {
+  /** Every tool the endpoint registers, as it lists them. */
+  async function listed() {
+    const response = await routeFor("POST").handler(
+      new Request(ENDPOINT, {
+        method: "POST",
+        headers: {
+          host: "cms.example.com",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      SOME_CALLER
+    );
+    const text = await response.text();
+    const body = JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text) as {
+      result: {
+        tools: { name: string; annotations?: { readOnlyHint?: boolean } }[];
+      };
+    };
+    return body.result.tools;
+  }
+
+  it("are every tool that isn't marked read-only, and no other", async () => {
+    // A tool that writes and is missing from the set would be counted as a read.
+    const tools = await listed();
+    expect(tools.length).toBeGreaterThan(1);
+    expect(
+      tools
+        .filter(tool => tool.annotations?.readOnlyHint !== true)
+        .map(tool => tool.name)
+        .sort()
+    ).toEqual([...CHANGING_TOOLS].sort());
   });
 });

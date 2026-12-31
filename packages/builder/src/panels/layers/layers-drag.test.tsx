@@ -39,7 +39,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 
 /*
  * The engine's `locateNode`, counted and passed through, so a test can see how
@@ -670,7 +670,7 @@ describe("dragging a Layers row", () => {
     moveTo(container, X + 20, 2 * ROW + 4);
     expect(line(container)?.hasAttribute("data-refused")).toBe(true);
     expect(screen.getByRole("status").textContent).toContain(
-      "This area of Fixed row is locked."
+      "This part of Fixed row is locked."
     );
     release(container, X + 20, 2 * ROW + 4);
     expect(structure()).toEqual(["row", "row>fixed", "loose"]);

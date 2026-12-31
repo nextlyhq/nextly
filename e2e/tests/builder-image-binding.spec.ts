@@ -126,7 +126,9 @@ test.describe("binding an image and a date's format from the inspector", () => {
     });
     await openUndrawnAt(page, id, IMAGE);
 
-    await page.getByRole("button", { name: "Bind Image to a field" }).click();
+    await page
+      .getByRole("button", { name: "Connect Image to a field" })
+      .click();
     const picker = page.getByRole("listbox", { name: "Fields for Image" });
     await picker
       .getByRole("group", { name: "Contact details" })
@@ -134,7 +136,7 @@ test.describe("binding an image and a date's format from the inspector", () => {
       .click();
     await expect(
       page.getByRole("button", {
-        name: /^Image: bound to Logo of Contact details/,
+        name: /^Image: connected to Logo of Contact details/,
       })
     ).toBeVisible();
 
@@ -165,7 +167,9 @@ test.describe("binding an image and a date's format from the inspector", () => {
     });
     await openUndrawnAt(page, id, IMAGE);
 
-    await page.getByRole("button", { name: "Bind Image to a field" }).click();
+    await page
+      .getByRole("button", { name: "Connect Image to a field" })
+      .click();
     await page
       .getByRole("listbox", { name: "Fields for Image" })
       .getByRole("group", { name: "Contact details" })
@@ -173,13 +177,13 @@ test.describe("binding an image and a date's format from the inspector", () => {
       .click();
     await expect(
       page.getByRole("button", {
-        name: /^Image: bound to Logo of Contact details/,
+        name: /^Image: connected to Logo of Contact details/,
       })
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Choose from library" }).click();
     const search = page.getByRole("combobox", {
-      name: "Find an image, or paste an address",
+      name: "Find an image, or paste a link",
     });
     await expect(search).toBeFocused();
     // Narrowed to this run's upload, so an image another spec uploaded at
@@ -219,15 +223,17 @@ test.describe("binding an image and a date's format from the inspector", () => {
     });
     await openAt(page, id, IMAGE);
 
-    await page.getByRole("button", { name: /^Image: bound to Logo/ }).click();
     await page
-      .getByRole("menuitem", { name: "Unbind, keep the image" })
+      .getByRole("button", { name: /^Image: connected to Logo/ })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Disconnect, keep the image" })
       .click();
     // Visitors saw the fallback's address: kept where an address goes.
     await expect(
-      page.getByRole("status").filter({ hasText: "Unbound." })
+      page.getByRole("status").filter({ hasText: "Disconnected." })
     ).toHaveText(/so it's kept in Image address\.$/, { timeout: 30_000 });
-    await expect(page.getByRole("radio", { name: "URL" })).toHaveAttribute(
+    await expect(page.getByRole("radio", { name: "Link" })).toHaveAttribute(
       "aria-checked",
       "true"
     );
@@ -253,7 +259,7 @@ test.describe("binding an image and a date's format from the inspector", () => {
       page.getByRole("textbox", { name: "Image address" })
     ).toHaveValue(media.url);
     await expect(
-      page.getByRole("button", { name: /^Image: bound to/ })
+      page.getByRole("button", { name: /^Image: connected to/ })
     ).toHaveCount(0);
   });
 

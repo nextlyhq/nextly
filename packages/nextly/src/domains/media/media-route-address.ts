@@ -29,3 +29,19 @@ export function mediaIdOfRouteAddress(url: string): string | undefined {
   const path = url.split(/[?#]/, 1)[0] ?? "";
   return MEDIA_ROUTE.exec(path)?.[1];
 }
+
+/**
+ * The id of the media item whose own file `url` is, when `url` is exactly
+ * its site-relative `/raw` address (`/api/media/<id>/raw`, with or without
+ * a query), or `undefined`. A copy's address, an admin address, or one on
+ * another site is not an item's own file. Read through
+ * {@link mediaIdOfRouteAddress}, so the two never disagree about which id
+ * an address names.
+ *
+ * @experimental
+ */
+export function mediaIdOfRawAddress(url: string): string | undefined {
+  const path = url.split(/[?#]/, 1)[0] ?? "";
+  const id = mediaIdOfRouteAddress(path);
+  return id !== undefined && path === `/api/media/${id}/raw` ? id : undefined;
+}

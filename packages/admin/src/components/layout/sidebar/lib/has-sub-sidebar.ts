@@ -35,6 +35,20 @@ export function isSubSidebarCategory(
 }
 
 /**
+ * Whether a page has taken the panel's width back (`subSidebar`, as a folded
+ * editor asks through `PanelFold`). Never inside the phone's navigation
+ * drawer: the fold gives a desktop editor room beside the panel, and the
+ * drawer lies over the page, so there it would only leave the drawer with
+ * nothing to show.
+ */
+export function isPanelReleased(
+  suppressed: ReadonlySet<string>,
+  inDrawer: boolean
+): boolean {
+  return !inDrawer && suppressed.has("subSidebar");
+}
+
+/**
  * Whether the secondary panel is open for the current selection.
  *
  * The panel follows the rail rather than a list of its own. A selection
@@ -48,7 +62,9 @@ export function isSubSidebarOpen(
   selectedMain: string,
   visibleMenuItemIds: readonly string[],
   isFolderTreeVisible: boolean,
-  suppressed: ReadonlySet<string> = new Set()
+  suppressed: ReadonlySet<string> = new Set(),
+  /** Asked for the phone's drawer, where a page's fold does not apply. */
+  inDrawer = false
 ): boolean {
   // An immersive surface may ask for the panel to go while keeping the rail: a
   // full-bleed editor wants the width back, not the whole of the admin's
@@ -58,7 +74,7 @@ export function isSubSidebarOpen(
   //
   // Defaulted to an empty set so every existing caller keeps its behaviour and
   // the parameter is opt-in rather than a change to what "open" means.
-  if (suppressed.has("subSidebar")) return false;
+  if (isPanelReleased(suppressed, inDrawer)) return false;
 
   return (
     isSubSidebarCategory(selectedMain, isFolderTreeVisible) &&

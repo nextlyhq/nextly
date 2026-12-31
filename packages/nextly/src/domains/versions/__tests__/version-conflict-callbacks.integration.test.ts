@@ -131,7 +131,9 @@ const WRITES: ReadonlyArray<{
     prepare: async ({ entries }) => {
       const created = await entries.createEntry(
         { collectionName: ARTICLES, overrideAccess: true, locale: "en" },
-        { heading: "en", status: "draft" }
+        // Titled, as publishing refuses an untitled entry: the answer this
+        // case watches is the version conflict's.
+        { title: "An article", heading: "en", status: "draft" }
       );
       const entryId = (created.data as { id: string }).id;
       return () =>

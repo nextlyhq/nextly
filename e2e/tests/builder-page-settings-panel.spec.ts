@@ -1,14 +1,15 @@
 /**
- * The right panel with nothing selected: the page's own settings, never a
- * dead note. Its rows edit the same fields Settings does, the top bar and
- * Save follow at once, and the panel and the canvas keep their size as the
- * selection comes and goes.
+ * The page's own settings in the right panel: shown with nothing selected,
+ * never a dead note, and beside a selected block by "Page settings | Block",
+ * with the block still selected. Its rows edit the same fields Details does,
+ * the top bar and Save follow at once, and the panel and the canvas keep
+ * their size as the selection comes and goes.
  *
  * The playground runs the SEO plugin, which leaves the Page Builder's pages
- * out, so the search result row says SEO is turned off for them. Without the
- * plugin the row is the builder's own summary, and where it edits a page's
- * type it is the plugin's own answer; the panel's and the plugin's
- * component tests cover both, and builder-seo-tab.spec.ts the latter.
+ * out, so the search line says SEO is turned off for them. Without the
+ * plugin the line is the builder's own, and where it edits a page's type it
+ * is the plugin's own answer; the panel's and the plugin's component tests
+ * cover both, and builder-seo-tab.spec.ts the latter.
  *
  * @module tests/builder-page-settings-panel.spec
  */
@@ -21,6 +22,11 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import {
+  openPageSettings,
+  pageDetails,
+  showPage,
+} from "./support/settings-doors";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -69,7 +75,7 @@ async function openBuilder(page: Page, id: string): Promise<void> {
 }
 
 const inspector = (page: Page): Locator =>
-  page.getByRole("complementary", { name: "Inspector" });
+  page.getByRole("complementary", { name: "Right panel" });
 
 const pageSettings = (page: Page): Locator =>
   inspector(page).getByRole("region", { name: "Page settings" });
@@ -110,18 +116,19 @@ test("with nothing selected, the right panel shows the page's settings", async (
   await expect(panel.getByRole("textbox", { name: "Title" })).toHaveValue(
     seeded.title
   );
-  await expect(panel.getByRole("textbox", { name: "Address" })).toHaveValue(
+  await expect(panel.getByRole("textbox", { name: "Page URL" })).toHaveValue(
     seeded.slug
   );
+  await expect(panel.getByRole("combobox", { name: "Header" })).toBeVisible();
+  await expect(panel.getByRole("combobox", { name: "Footer" })).toBeVisible();
+  // The SEO plugin is installed and leaves these pages out, so the line says
+  // so, and says nothing that could stand for the plugin's.
+  const search = panel.getByRole("region", { name: "Search results" });
+  await expect(search.getByText("SEO is turned off for Pages.")).toBeVisible();
+  await expect(search.getByText(/^Built from the page/)).toHaveCount(0);
   await expect(
-    panel.getByRole("combobox", { name: "Header & footer" })
+    panel.getByRole("region", { name: "Publishing" }).getByText("Not scheduled")
   ).toBeVisible();
-  // The SEO plugin is installed and leaves these pages out, so the row says
-  // so, and draws no summary that could stand for the plugin's.
-  await expect(panel.getByText("SEO is turned off for Pages.")).toBeVisible();
-  await expect(
-    panel.getByRole("region", { name: "Search result" })
-  ).toHaveCount(0);
 
   // Copy puts the page's address on the clipboard.
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -135,19 +142,53 @@ test("with nothing selected, the right panel shows the page's settings", async (
     `/${seeded.slug}`
   );
 
-  // "All page settings…" opens Page settings on General, whichever tab it
-  // was left on, among the tabs other plugins add to the same row.
-  const all = panel.getByRole("button", { name: "All page settings…" });
-  const dialog = page.getByRole("dialog", { name: /^Page settings · / });
-  const general = dialog.getByRole("tab", { name: "General" });
-  await all.click();
-  await expect(general).toHaveAttribute("aria-selected", "true");
-  await dialog.getByRole("tab", { name: "Fields" }).click();
-  await expect(general).toHaveAttribute("aria-selected", "false");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await all.click();
-  await expect(general).toHaveAttribute("aria-selected", "true");
+  // No way from here to a dialog of the page's fields: they are in Details.
+  await expect(
+    panel.getByRole("button", { name: /^All .* settings…$/ })
+  ).toHaveCount(0);
+  await openPageSettings(page);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    pageDetails(page).getByRole("textbox", { name: "Title", exact: true })
+  ).toHaveValue(new RegExp(STAMP));
+  await showPage(page);
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible();
+});
+
+test("with a block selected, the panel goes to the page's settings and back with the block still selected", async ({
+  page,
+}) => {
+  const seeded = await seedPage(page, "Beside a block");
+  await openBuilder(page, seeded.id);
+  await clearSelection(page);
+
+  const choice = inspector(page).getByRole("group", { name: "Panel shows" });
+  const settings = choice.getByRole("button", { name: "Page settings" });
+  const block = choice.getByRole("button", { name: "Block" });
+  await expect(settings).toHaveAttribute("aria-pressed", "true");
+  await expect(block).toHaveAttribute("aria-disabled", "true");
+
+  await (await heading(page)).click();
+  await expect(block).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    inspector(page).getByRole("tab", { name: "Content" })
+  ).toBeVisible();
+  await expect(pageSettings(page)).toHaveCount(0);
+
+  await settings.click();
+  await expect(
+    pageSettings(page).getByRole("textbox", { name: "Title" })
+  ).toHaveValue(seeded.title);
+  await expect(
+    inspector(page).getByRole("tab", { name: "Content" })
+  ).toBeHidden();
+  expect(await selection(page)).toEqual(["lead"]);
+
+  await block.click();
+  await expect(
+    inspector(page).getByRole("tab", { name: "Content" })
+  ).toBeVisible();
+  expect(await selection(page)).toEqual(["lead"]);
 });
 
 test("a rename in the panel is the page's title everywhere, saved with its draft", async ({
@@ -177,16 +218,12 @@ test("a rename in the panel is the page's title everywhere, saved with its draft
   await expect(save).toBeEnabled();
   await expect(save).not.toHaveAttribute("aria-disabled", "true");
 
-  // Settings shows the same value.
-  await pageSettings(page)
-    .getByRole("button", { name: "All page settings…" })
-    .click();
-  const dialog = page.getByRole("dialog", { name: /^Page settings · / });
+  // Details shows the same value.
+  await openPageSettings(page);
   await expect(
-    dialog.getByRole("textbox", { name: "Title", exact: true })
+    pageDetails(page).getByRole("textbox", { name: "Title", exact: true })
   ).toHaveValue(renamed);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
+  await showPage(page);
 
   await pressSave(page);
   await expect(end.getByRole("button", { name: "Saved" })).toBeVisible();
@@ -220,6 +257,13 @@ test("the panel and the canvas keep their size as the selection comes and goes",
     await expect(
       inspector(page).getByRole("tab", { name: "Content" })
     ).toBeVisible();
+    expect(await sizes()).toEqual(before);
+    // Beside the block, the page's settings keep it too.
+    await inspector(page)
+      .getByRole("group", { name: "Panel shows" })
+      .getByRole("button", { name: "Page settings" })
+      .click();
+    await expect(pageSettings(page)).toBeVisible();
     expect(await sizes()).toEqual(before);
     await deselect(page);
     await expect(pageSettings(page)).toBeVisible();

@@ -9,8 +9,9 @@
  * - Its list of sections is folded under "Sections (N)", and opens a section
  *   in the builder from the keyboard alone.
  * - On an entry never saved it offers "Save draft and open builder", which
- *   saves the draft under the form's own rules and then opens the builder, or
- *   leaves the author on the form with the errors when the rules refuse it.
+ *   saves the draft under the form's own rules and then opens the builder. A
+ *   draft may wait for its title: one saved without it is called "Untitled"
+ *   and keeps its title empty, and publishing it is refused, naming the title.
  *
  * Every entry is made here, through the admin API, with its own stamp, so the
  * spec shares no document with any other.
@@ -27,6 +28,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { uploadImage } from "./support/media-upload";
+import { partComponent } from "./support/site-parts";
 import { test } from "./support/test";
 
 const API = "/admin/api";
@@ -91,46 +93,27 @@ function section(id: string, title: string, mediaId?: string) {
 }
 
 /**
- * A page drawn inside a published header & footer set whose header shows a
- * logo, with an image block in its second section.
+ * A page drawn under its own published header, which shows a logo, and no
+ * footer, with an image block in its second section.
  */
 async function seed(api: APIRequestContext): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   const logo = await uploadImage(api, `card-logo-${STAMP}`);
   const picture = await uploadImage(api, `card-picture-${STAMP}`);
-  const header = await idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `Card header ${STAMP}`,
-        slug: `card-header-${STAMP}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [image("logo", logo.id, "Site logo")],
-        },
-        status: "published",
-      },
-    }),
-    "creating the header"
-  );
-  const layout = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Card set ${STAMP}`,
-        slug: `card-set-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the header & footer set"
-  );
+  const header = await partComponent(api, {
+    title: `Card header ${STAMP}`,
+    slug: `card-header-${STAMP}`,
+    area: "header",
+    nodes: [image("logo", logo.id, "Site logo")],
+  });
   const sections = SECTION_TITLES.map((_, i) => `s${i + 1}`);
   const pageId = await idOf(
     await api.post(`${API}/collections/pages/entries`, {
       data: {
         title: `Card page ${STAMP}`,
         slug: `card-page-${STAMP}`,
-        layout,
+        header,
+        noFooter: true,
         content: {
           formatVersion: 1,
           kind: "page",
@@ -233,10 +216,18 @@ for (const width of [1280, 1440]) {
         expect(pageSpill).toBeLessThanOrEqual(0);
       }
 
-      // "Open in builder" is wholly on screen once scrolled to vertically.
+      // "Open in builder" is wholly on screen once scrolled to vertically:
+      // to the window's middle, so a sub-pixel position at its edge is not
+      // read as cut off. Scrolled to again until it is: the picture above it
+      // grows to the page's own height as the page's images and fonts arrive,
+      // which can move the button after a scroll made while they loaded.
       const button = openInBuilder(page);
-      await button.scrollIntoViewIfNeeded();
-      await expect(button).toBeInViewport({ ratio: 1 });
+      await expect(async () => {
+        await button.evaluate(element =>
+          element.scrollIntoView({ block: "center" })
+        );
+        await expect(button).toBeInViewport({ ratio: 1, timeout: 1_000 });
+      }).toPass({ timeout: 15_000 });
       expect(await rightOf(button)).toBeLessThanOrEqual(Math.round(column) + 1);
       // Where the panel stands beside the fields, nothing of the card runs
       // under it; where it floats over them it is the panel's to cover.
@@ -384,21 +375,94 @@ test("a new post saves its draft and opens the builder", async ({ page }) => {
   expect([stored.title, stored.status]).toEqual([name, "draft"]);
 });
 
-test("a new post the form's rules refuse stays on the form, with the errors shown", async ({
+test("a new post saved with no title stays untitled with no address, Publish refuses it, and its first title makes its address", async ({
   page,
 }) => {
   const action = await newPostWithTheCard(page);
-  // The title is required, and left empty.
+  // The title is required to publish, and a draft may wait for it: left
+  // empty, the draft saves and the builder opens.
   await action.click();
+  await expect(page).toHaveURL(
+    /\/admin\/collections\/posts\/(?!create)[^/?#]+\/builder\?field=sections$/,
+    { timeout: 30_000 }
+  );
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 30_000,
+  });
+  // The builder calls it "Untitled", never by its generated address.
+  await expect(
+    page.getByRole("button", { name: "Untitled: switch page" })
+  ).toBeVisible();
 
-  const title = page
-    .locator("main")
-    .getByRole("textbox", { name: "Title", exact: true });
-  // The form's own refusal, naming the field.
-  await expect(page.getByText("Please fix the following errors")).toBeVisible();
-  await expect(page.getByText("This field is required").first()).toBeVisible();
-  await expect(title).toHaveValue("");
-  await expect(page).toHaveURL(/\/admin\/collections\/posts\/create$/);
-  // Still the form, still offering the way in.
-  await expect(action).toBeEnabled();
+  // Stored with its title empty, and with no address until a title makes one.
+  const id = /\/posts\/([^/?#]+)\/builder/.exec(page.url())?.[1];
+  const read = await page.request.get(
+    `${API}/collections/posts/entries/${id}?status=all`
+  );
+  expect(read.ok(), `reading the post: ${read.status()}`).toBe(true);
+  const body = (await read.json()) as {
+    item?: { title?: string | null; slug?: string | null; status?: string };
+  } & { title?: string | null; slug?: string | null; status?: string };
+  const stored = body.item ?? body;
+  expect([stored.title ?? "", stored.status]).toEqual(["", "draft"]);
+  expect(stored.slug ?? null).toBeNull();
+
+  // The list calls it "Untitled" too.
+  await gotoAdmin(page, "/collections/posts");
+  const row = page
+    .getByRole("row")
+    .filter({ has: page.locator(`a[href*="/collections/posts/${id}"]`) });
+  // Its title cell says "Untitled"; the address shows only in its own column.
+  await expect(
+    row.first().getByRole("cell", { name: "Untitled", exact: true })
+  ).toBeVisible({ timeout: 30_000 });
+
+  // Publishing it is refused, naming the title, and it stays a draft.
+  const publish = await page.request.patch(
+    `${API}/collections/posts/entries/${id}`,
+    { data: { status: "published", _overwrite: true } }
+  );
+  expect(publish.status(), "publishing an untitled post").toBe(400);
+  // The refusal names the title, and only the title: the address is made
+  // from it.
+  const refusal = JSON.stringify(await publish.json());
+  expect(refusal).toMatch(
+    /"path":"title","code":"REQUIRED"|"code":"REQUIRED"[^}]*"path":"title"/
+  );
+  expect(refusal).not.toMatch(/"path":"slug"/);
+  const after = await page.request.get(
+    `${API}/collections/posts/entries/${id}?status=all`
+  );
+  const kept = (await after.json()) as {
+    item?: { status?: string };
+  } & { status?: string };
+  expect((kept.item ?? kept).status).toBe("draft");
+
+  // Titled on its form, its address follows the title, and the save stores
+  // the address that title makes.
+  await gotoAdmin(page, `/collections/posts/${id}`);
+  await page
+    .getByRole("textbox", { name: "Title", exact: true })
+    .fill(`Titled ${STAMP}`);
+  const address = `titled-${STAMP.toLowerCase()}`;
+  // The address beside the title shows the one the title makes.
+  await expect(page.getByRole("main")).toContainText(address, {
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: "More ways to publish" }).click();
+  await page.getByRole("menuitem", { name: "Save draft" }).click();
+  await expect
+    .poll(
+      async () => {
+        const saved = await page.request.get(
+          `${API}/collections/posts/entries/${id}?status=all`
+        );
+        const body = (await saved.json()) as {
+          item?: { slug?: string | null };
+        } & { slug?: string | null };
+        return (body.item ?? body).slug ?? null;
+      },
+      { timeout: 30_000 }
+    )
+    .toBe(address);
 });

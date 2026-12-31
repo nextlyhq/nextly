@@ -1,8 +1,7 @@
 /**
- * The apply/metadata endpoints and the ui-schema.json mirror must validate
- * field payloads with the same rules — a payload that applies to the DB
- * but fails the mirror write silently diverges the committed schema from
- * the database.
+ * The apply/metadata endpoints and ui-schema.json must validate field
+ * payloads with the same rules: a payload the DB takes and the file refuses
+ * fails a save half way.
  */
 import { describe, expect, it } from "vitest";
 

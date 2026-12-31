@@ -90,7 +90,14 @@ export interface PoolConfig {
    */
   connectionTimeoutMs?: number;
 
-  /** Time (ms) before considering an unused connection stale */
+  /**
+   * Time (ms) a connection may stay open: once it is older, it is closed when
+   * it is next idle, and a new one opened when needed. Lets a pool follow a
+   * database failover or a load balancer's rebalancing. PostgreSQL only
+   * (pg-pool's `maxLifetimeSeconds`); MySQL and SQLite ignore it.
+   *
+   * @default unset: a connection is closed only for being idle
+   */
   maxLifetimeMs?: number;
 }
 
@@ -170,6 +177,14 @@ export interface BaseAdapterConfig {
    * naming a schema that does not exist does not fail — it falls through, and
    * the tables land somewhere else.
    *
+   * A connection pooler may refuse the startup option (PgBouncer before 1.26)
+   * or drop it unseen (one told to ignore `options`), and an `options`
+   * parameter in the connection string replaces it, so connect checks that
+   * the connection's `current_schema()` is this one and fails if it is not.
+   * Behind such a pooler, set it on the database role
+   * (`ALTER ROLE … SET search_path = …`), which every server connection
+   * starts with.
+   *
    * Declared here since the first release and read by nothing until now, which
    * is why setting it appeared to work and changed nothing.
    */
@@ -179,26 +194,12 @@ export interface BaseAdapterConfig {
   ssl?: SslConfig | boolean;
 
   /**
-   * Default query timeout in milliseconds.
+   * Read by no adapter: setting it changes nothing.
    *
-   * @remarks
-   * Queries exceeding this limit will be aborted and throw a DatabaseError
-   * with kind 'timeout'. This prevents runaway queries from blocking the
-   * system indefinitely.
-   *
-   * Can be overridden per-transaction via TransactionOptions.timeoutMs.
-   *
-   * Set to 0 or undefined to disable timeout (not recommended for production).
-   *
-   * @default 15000 (15 seconds)
-   *
-   * @example
-   * ```typescript
-   * const adapter = createPostgresAdapter({
-   *   url: 'postgres://localhost/mydb',
-   *   queryTimeoutMs: 30000, // 30 seconds
-   * });
-   * ```
+   * @deprecated Kept so existing configs still type-check; it will be removed
+   * in a later release. On PostgreSQL, use `statementTimeout` for a limit the
+   * server enforces, or `queryTimeout` for one the driver enforces; a
+   * transaction's own limit is `TransactionOptions.timeoutMs`.
    */
   queryTimeoutMs?: number;
 
@@ -215,13 +216,38 @@ export interface PostgresAdapterConfig extends BaseAdapterConfig {
   /** Application name for connection tracking */
   applicationName?: string;
 
-  /** Statement timeout in milliseconds */
+  /**
+   * Statement timeout in milliseconds, which the server enforces: a statement
+   * running longer is cancelled (SQLSTATE 57014).
+   *
+   * Sent as the `statement_timeout` startup parameter of every connection. A
+   * transaction-mode connection pooler (PgBouncer, Supavisor, Neon's pooled
+   * host) refuses a startup parameter it does not track, so behind one the
+   * pooler must pass it on (PgBouncer: `track_extra_parameters =
+   * statement_timeout`), or the timeout belongs on the database role instead
+   * (`ALTER ROLE … SET statement_timeout = '15s'`), which reaches the server
+   * whatever the pooler does.
+   *
+   * @default unset: no limit from the adapter, the role's or server's applies
+   */
   statementTimeout?: number;
 
-  /** Query timeout in milliseconds */
+  /**
+   * Query timeout in milliseconds, which the driver enforces: node-postgres
+   * stops waiting for the answer and fails the query, while the server may
+   * still be running it. `DB_QUERY_TIMEOUT` sets it too.
+   *
+   * @default unset: no limit
+   */
   queryTimeout?: number;
 
-  /** Enable prepared statements (default: true) */
+  /**
+   * Read by nothing: the adapter never names a prepared statement, so it is
+   * already safe behind a transaction-mode pooler that refuses them.
+   *
+   * @deprecated Kept so existing configs still type-check; it will be removed
+   * in a later release. Remove it from your config.
+   */
   preparedStatements?: boolean;
 
   /**
@@ -249,6 +275,41 @@ export interface MySqlAdapterConfig extends BaseAdapterConfig {
 
   /** Date strings instead of Date objects (default: false) */
   dateStrings?: boolean;
+
+  /**
+   * The isolation level each transaction the adapter opens runs at when the
+   * call names none: `"read committed"` (the default) or `"repeatable read"`.
+   *
+   * At READ COMMITTED each plain read sees what other connections have
+   * committed by the time it runs, as on PostgreSQL, which is how Nextly's
+   * code is written and tested. InnoDB's own default, REPEATABLE READ,
+   * answers every plain read of a transaction from one snapshot taken at its
+   * first read, so a read made after a row lock can miss a commit the lock
+   * waited for. `"repeatable read"` keeps that behaviour.
+   *
+   * Sent for each transaction the adapter opens, before it begins
+   * (`SET TRANSACTION ISOLATION LEVEL`), so the session's own level is left as
+   * it was; a call joined to an open transaction sends nothing. A level the
+   * call names (`TransactionOptions.isolationLevel`) wins over this one.
+   *
+   * READ COMMITTED needs row-based binary logging: with the binary log on and
+   * `binlog_format` set to `STATEMENT`, InnoDB refuses its writes (MySQL error
+   * 1665). The adapter reads both settings when it connects, and on such a
+   * server opens its transactions at REPEATABLE READ instead and warns, naming
+   * `binlog_format`. Where the server's sessions start with autocommit off, a
+   * pooled statement leaves a transaction open, inside which MySQL refuses the
+   * level (error 1568): there the adapter sends none, whichever level this
+   * names, so its transactions run at the session's own level (InnoDB's
+   * default is REPEATABLE READ), and warns, naming `autocommit`. Both are
+   * server-wide settings, so changing one changes every other app on that
+   * server. Both warnings are reported on
+   * `getCapabilities().transactionIsolation`, not logged by the adapter.
+   *
+   * A value that is neither level is refused where the adapter is made.
+   *
+   * @default "read committed"
+   */
+  transactionIsolation?: "read committed" | "repeatable read";
 }
 
 /**

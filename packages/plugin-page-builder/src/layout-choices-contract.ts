@@ -10,7 +10,9 @@
 import type {
   BlockDocument,
   LayoutRegion,
+  PagePart,
   RegionArea,
+  StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
 
 import type { FencedLayoutState } from "./layout-removal/words";
@@ -52,6 +54,16 @@ export const LAYOUT_CHOICES_PICTURES_PARAM = "pictures";
  */
 export const LAYOUT_CHOICES_DRAFTS_PARAM = "drafts";
 
+/**
+ * The query parameters naming the component the page chooses for its header
+ * and for its footer, by id: answered for (title, whether published, its
+ * PUBLISHED definition), so the canvas draws what the page chose.
+ */
+export const LAYOUT_CHOICES_PART_PARAMS: Readonly<Record<PagePart, string>> = {
+  header: "header",
+  footer: "footer",
+};
+
 /** The longest Layout id the route accepts, as an entry id is bounded. */
 export const LAYOUT_ID_MAX = 200;
 
@@ -74,11 +86,17 @@ export function layoutChoicesPath(
     search?: string;
     pictures?: boolean;
     drafts?: boolean;
+    /** The components the page chooses for its parts, by id. */
+    parts?: Partial<Record<PagePart, string | null>>;
   } = {}
 ): string {
   const query = new URLSearchParams();
   if (selected !== null && selected !== "") {
     query.set(LAYOUT_CHOICES_SELECTED_PARAM, selected);
+  }
+  for (const part of ["header", "footer"] as const) {
+    const id = options.parts?.[part] ?? "";
+    if (id !== "") query.set(LAYOUT_CHOICES_PART_PARAMS[part], id);
   }
   const locale = options.locale ?? "";
   if (locale !== "") query.set(LAYOUT_CHOICES_LOCALE_PARAM, locale);
@@ -175,6 +193,14 @@ export interface RegionComponentFacts {
   readonly untouchedStarter?: "header" | "footer";
 }
 
+/** What the editor is told of a component a page or the site names for a part. */
+export interface PartComponentFacts {
+  /** Its title, or its id where it has none. */
+  readonly title: string;
+  /** Whether it is published now, which the per-part rule asks. */
+  readonly published: boolean;
+}
+
 /** The route's answer: the canonical list envelope. */
 export interface LayoutChoicesResponse {
   readonly items: readonly LayoutChoice[];
@@ -245,5 +271,21 @@ export interface LayoutChoicesResponse {
      * own bounds.
      */
     readonly regionDefinitions: Readonly<Record<string, BlockDocument>>;
+    /**
+     * The site's own default for each part, as the settings store it: the
+     * component and whether the site chose None. A component the caller's
+     * own reads do not return is left out (`unreadable`), as the default set
+     * is. Optional: an answer from before parts were chosen says nothing, and
+     * every part then follows the sets.
+     */
+    readonly siteParts?: StoredSiteParts;
+    /** Per part, whether the site's default component is one the caller can't read. */
+    readonly sitePartsUnreadable?: Readonly<Partial<Record<PagePart, true>>>;
+    /**
+     * The components the page (as asked) and the site name for a part, by
+     * id, as the caller reads them. The PUBLISHED definitions of those
+     * published now are in `regionDefinitions`.
+     */
+    readonly partComponents?: Readonly<Record<string, PartComponentFacts>>;
   };
 }

@@ -13,13 +13,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
 import {
+  DocumentHistoryContext,
+  type ViewedVersion,
+} from "@admin/components/features/versions/document-history-context";
+import {
   registerComponent,
   unregisterComponent,
   type DocumentPanelSectionProps,
 } from "@admin/lib/plugins/component-registry";
-import type { PanelOrderEntry } from "@admin/lib/plugins/document-surfaces";
+import type {
+  PanelOrderEntry,
+  PlacedPanelSection,
+} from "@admin/lib/plugins/document-surfaces";
 
-import { DocumentPanel } from "../DocumentPanel";
+import { DocumentPanel, PanelSectionsAboveForm } from "../DocumentPanel";
 
 vi.mock("@admin/hooks/useLocalization", () => ({
   useLocalization: () => ({
@@ -68,6 +75,19 @@ const sectionProps: DocumentPanelSectionProps = {
   documentChanged: vi.fn(),
 };
 
+/** A version on screen in place of the live document, as the history carries it. */
+const viewing: ViewedVersion = {
+  versionNo: 2,
+  snapshot: {},
+  locale: null,
+  withheld: [],
+  isLoading: false,
+  error: null,
+  scope: { kind: "collection", slug: "posts", entryId: "e1" },
+  comparedWith: { kind: "first" },
+  about: null,
+};
+
 function panel(order: PanelOrderEntry[]) {
   return render(
     <DocumentPanel
@@ -84,7 +104,7 @@ const section = (
   id: string,
   title: string,
   component: string
-): PanelOrderEntry => ({
+): PlacedPanelSection => ({
   kind: "section",
   id,
   plugin: "@acme/designs",
@@ -150,5 +170,37 @@ describe("a side panel section placed at collection.edit", () => {
       />
     );
     expect(sectionTitles()).toEqual(["Details"]);
+  });
+
+  it("draws nothing while a past version is on screen", () => {
+    // Live, the same sections and props draw above the fields.
+    const live = render(
+      <PanelSectionsAboveForm
+        sections={[section("acme-designs.design", "Design", DESIGN)]}
+        pluginSectionProps={sectionProps}
+      />
+    );
+    expect(screen.getByTestId("document-panel-above-form")).toBeVisible();
+    expect(screen.getByText("Design of p1")).toBeVisible();
+    live.unmount();
+
+    // With a version published, the version leads with its changes; nothing
+    // of the live document sits above them.
+    render(
+      <DocumentHistoryContext.Provider
+        value={{
+          viewing,
+          setViewing: () => {},
+          restore: null,
+          setRestore: () => {},
+        }}
+      >
+        <PanelSectionsAboveForm
+          sections={[section("acme-designs.design", "Design", DESIGN)]}
+          pluginSectionProps={sectionProps}
+        />
+      </DocumentHistoryContext.Provider>
+    );
+    expect(screen.queryByTestId("document-panel-above-form")).toBeNull();
   });
 });

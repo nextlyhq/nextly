@@ -10,11 +10,20 @@
  *
  * @module layout/__tests__/DashboardLayout.skip-link.test
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@admin/__tests__/utils";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// The held banner asks the server; this suite is about the shell around it.
+vi.mock("@admin/components/features/environments/HeldBanner", () => ({
+  HeldBanner: () => null,
+}));
+// The environment mark reads the same answer, which these tests don't give.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
+}));
 vi.mock("@admin/components/layout/sidebar/DualSidebar", () => ({
   DualSidebar: () => (
     <nav aria-label="Rail">

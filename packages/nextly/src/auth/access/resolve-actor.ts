@@ -50,6 +50,7 @@ import {
   type UserActor,
   type VisitorActor,
 } from "./actor";
+import { lookupFailureThrows } from "./lookup-failures";
 
 /**
  * A signed-in user's actor. With `executor`, the lookups read the caller's
@@ -89,6 +90,11 @@ export async function actorForUserFailingClosed(
       consoleLogger.error(`[rbac] Could not read the ${lookup} of ${userId}`, {
         error: result.reason,
       });
+      // Inside `withLookupsThatFail`, the failure is the answer: nothing is
+      // decided on a lookup that could not be read.
+      if (lookupFailureThrows(lookup === "roles" ? "roles" : "grants")) {
+        throw result.reason;
+      }
     }
   }
   return userActor({
@@ -202,8 +208,8 @@ export function actorForKey(fields: {
 /**
  * The actor for a key's scope, as a gate holds it, for the user the call
  * names. The key's own roles when the scope carries them, else the user's,
- * as the key's rule context has always been built. A scope whose permissions
- * and grant rows disagree is refused here, as it is wherever it is read.
+ * as the key's rule context has always been built. It holds the scope's own
+ * rows ({@link scopeGrants}).
  *
  * A gate holds the key's scope but not its id, so the actor names none; a
  * way in that knows the id builds the actor with {@link actorForKey}. The
@@ -214,11 +220,10 @@ export function actorForScope(
   scope: AuthenticatedScope,
   user: { id: string; roles?: readonly string[] }
 ): KeyActor {
-  scopeGrants(scope);
   return actorForKey({
     keyId: "",
     userId: user.id,
-    grants: scope.grants ?? [],
+    grants: scopeGrants(scope),
     roles: scope.roles ?? user.roles ?? [],
     superAdmin: scopeHoldsSuperAdmin(scope),
   });

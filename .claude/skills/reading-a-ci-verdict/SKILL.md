@@ -383,7 +383,7 @@ of the SHA it names.
 `ci.yml` fans out from one job:
 
 ```text
-changes -> ci (Lint / Typecheck / Test / Build) -> e2e            (Browser tests)
+changes -> ci (Lint / Typecheck / Test / Build) -> e2e            (Browser tests part (...))
                                                 -> scaffold-smoke (Scaffold smoke)
                                                 -> dev-script-smoke (Dev script ...)
 ```

@@ -9,6 +9,10 @@ import { ScreenOutlineFor } from "@admin/components/shared/loading-frame/screen-
 import { NoAccessPage } from "@admin/components/shared/no-access-page";
 import { useRoutedPathname } from "@admin/context/RoutedPathnameContext";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
+import {
+  holdsAnyOf,
+  type RequiredPermission,
+} from "@admin/lib/permissions/holds-required";
 import type { AccessSubject, EntityAccess } from "@admin/types/access-subject";
 
 interface PermissionGuardProps {
@@ -18,7 +22,13 @@ interface PermissionGuardProps {
    * list form models a backend umbrella permission (e.g. "update-webhooks"
    * satisfying read/create/delete) without duplicating a route per slug.
    */
-  requiredPermission: string | string[];
+  requiredPermission: RequiredPermission;
+  /**
+   * The route opens for the site's owners (super admins) alone: decided by
+   * whether the reader is one, whatever grants they hold. An owner holds
+   * every grant, so `requiredPermission` adds nothing beside it.
+   */
+  superAdminOnly?: boolean;
   /** What the route opens, so a refusal can name it; absent for other pages. */
   subject?: AccessSubject;
   /**
@@ -44,12 +54,12 @@ interface PermissionGuardProps {
  */
 /**
  * Whether the route opens: a collection or Single route as the server's answer
- * about its entity says, any other as the permission list does, any one of
- * several slugs sufficing.
+ * about its entity says, any other as the permission list does, read as every
+ * menu that links here reads it.
  */
 function routeAllows(
   entity: EntityAccess | undefined,
-  requiredPermission: string | string[],
+  requiredPermission: RequiredPermission,
   canAccessCollection: (
     slug: string,
     action: EntityAccess["action"]
@@ -57,13 +67,12 @@ function routeAllows(
   hasPermission: (slug: string) => boolean
 ): boolean {
   if (entity) return canAccessCollection(entity.slug, entity.action);
-  return Array.isArray(requiredPermission)
-    ? requiredPermission.some(hasPermission)
-    : hasPermission(requiredPermission);
+  return holdsAnyOf(requiredPermission, hasPermission);
 }
 
 export function PermissionGuard({
   requiredPermission,
+  superAdminOnly = false,
   subject,
   entity,
   children,
@@ -78,12 +87,14 @@ export function PermissionGuard({
   // failure of either leaves the pages the other decides open.
   const decidedBy = entity ? content : access;
   const { hasAnswer, error } = decidedBy;
-  const hasAccess = routeAllows(
-    entity,
-    requiredPermission,
-    canAccessCollection,
-    hasPermission
-  );
+  const hasAccess = superAdminOnly
+    ? access.isSuperAdmin
+    : routeAllows(
+        entity,
+        requiredPermission,
+        canAccessCollection,
+        hasPermission
+      );
 
   useEffect(() => {
     if (typeof window !== "undefined") {

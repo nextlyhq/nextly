@@ -172,7 +172,8 @@ const forms = definePlugin({
         await context.services.collections.createEntryInTransaction(
           transaction,
           OUTCOMES,
-          { queuedId: change.queuedId, state: change.state }
+          { queuedId: change.queuedId, state: change.state },
+          { as: "system" }
         );
         if (behaviour.throwOn === change.state) {
           behaviour.throwOn = undefined;

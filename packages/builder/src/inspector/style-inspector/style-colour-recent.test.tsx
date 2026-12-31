@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * A block's colour picker lists the site's colour variables first, then the
- * author's Recent colours, then the custom picker; choosing a recent colour
- * writes it as the value it is, and every raw colour the field writes joins
- * the list.
+ * A block's colour picker lists its search, then the author's Recent
+ * colours, then the site's colours, then the custom picker; choosing a
+ * recent colour writes it as the value it is, and every colour the field
+ * writes joins the list, a site colour as the site colour.
  *
  * @module style-colour-recent.test
  */
@@ -26,7 +26,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { RecentColoursStore } from "../../panels/design/recent-colours";
 import type { PreferenceStore } from "../../shell-state";
 import { StyleInspectorPanel } from "./style-inspector-panel";
@@ -172,32 +172,34 @@ function mountLive(store: PreferenceStore, tokens: SiteTokenSet = TOKENS) {
 }
 
 const openPicker = (): void => {
-  fireEvent.click(screen.getByRole("button", { name: /^Colour for Colour/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Color for Color/ }));
 };
 
-const recent = (): HTMLElement =>
-  screen.getByRole("group", { name: "Recent colours" });
+const recent = (): HTMLElement => screen.getByRole("group", { name: "Recent" });
 
 const follows = (first: Node, second: Node): boolean =>
   (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !==
   0;
 
 describe("a block's colour picker", () => {
-  it("lists colour variables, then Recent colours, then the custom picker", () => {
+  it("lists the search, then Recent, then the site's colours, then the custom picker", () => {
     mount(memory('["#ff0000"]'));
     openPicker();
-    const variables = screen.getByRole("listbox", { name: "Colour variables" });
-    const custom = screen.getByRole("button", { name: "Custom colour" });
+    const search = screen.getByRole("combobox", { name: "Search colors" });
+    const variables = screen.getByRole("listbox", { name: "Site colors" });
+    const custom = screen.getByRole("button", { name: "Custom color…" });
 
-    expect(follows(variables, recent())).toBe(true);
-    expect(follows(recent(), custom)).toBe(true);
+    expect(follows(search, recent())).toBe(true);
+    expect(follows(recent(), variables)).toBe(true);
+    expect(follows(variables, custom)).toBe(true);
   });
 
   it("shows Recent colours even before there are any, with nothing to pick", () => {
     mount(memory());
     openPicker();
     expect(within(recent()).queryAllByRole("button")).toEqual([]);
-    expect(recent().textContent).toContain("Recent colours");
+    expect(recent().textContent).toContain("Recent");
+    expect(recent().textContent).toContain("Colors you apply show here.");
   });
 
   it("offers no second kind of saved colour: only variables and recent ones", () => {
@@ -224,7 +226,7 @@ describe("a block's colour picker", () => {
       '"#ff0000"'
     );
     // One discrete choice: the picker closes, and the colour moves first.
-    expect(screen.queryByRole("group", { name: "Recent colours" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Recent" })).toBeNull();
     expect(JSON.parse(store.value ?? "[]")).toEqual([
       "#ff0000",
       "hsl(120 100% 25%)",
@@ -234,7 +236,7 @@ describe("a block's colour picker", () => {
   it("remembers a colour typed into the field, in the form it was typed", () => {
     const store = memory();
     mount(store, "#3b82f6");
-    const field = screen.getByRole("textbox", { name: "Colour" });
+    const field = screen.getByRole("textbox", { name: "Color" });
     fireEvent.change(field, { target: { value: "rgb(0 0 255)" } });
     fireEvent.blur(field);
 
@@ -246,7 +248,7 @@ describe("a block's colour picker", () => {
     // "#ff0000": only the colour the author settled on joins the list.
     const store = memory();
     mount(store, "#3b82f6");
-    const field = screen.getByRole("textbox", { name: "Colour" });
+    const field = screen.getByRole("textbox", { name: "Color" });
     let typed = "";
     for (const character of "#ff0000") {
       typed += character;
@@ -272,7 +274,7 @@ describe("a block's colour picker", () => {
       },
     };
     const live = mountLive(counted);
-    const field = screen.getByRole("textbox", { name: "Colour" });
+    const field = screen.getByRole("textbox", { name: "Color" });
     let typed = "";
     for (const character of "#ff0000") {
       typed += character;
@@ -305,14 +307,17 @@ describe("a block's colour picker", () => {
         },
       ],
     });
+    // By its label: while the variables it names are suggested under it,
+    // the box is a combobox rather than a plain text box.
+    const box = () => screen.getByLabelText("Color", { selector: "input" });
     let typed = "";
     for (const character of "color.brand.dark") {
       typed += character;
-      const field = screen.getByRole("textbox", { name: "Colour" });
+      const field = box();
       field.focus();
       fireEvent.change(field, { target: { value: typed } });
     }
-    const field = screen.getByRole("textbox", { name: "Colour" });
+    const field = box();
     expect((field as HTMLInputElement).value).toBe("color.brand.dark");
     fireEvent.blur(field);
     const color = (
@@ -323,16 +328,17 @@ describe("a block's colour picker", () => {
     expect(color).toEqual({ $token: "color.brand.dark" });
   });
 
-  it("does not remember a variable chosen from the list", () => {
+  it("remembers a site colour chosen from the list as the site colour", () => {
     const store = memory();
     mount(store);
     openPicker();
     fireEvent.click(
-      within(
-        screen.getByRole("listbox", { name: "Colour variables" })
-      ).getByRole("option", { name: "Brand" })
+      within(screen.getByRole("listbox", { name: "Site colors" })).getByRole(
+        "option",
+        { name: "Brand" }
+      )
     );
-    expect(store.value).toBeNull();
+    expect(JSON.parse(store.value ?? "[]")).toEqual(["variable:color.brand"]);
   });
 
   it("puts the field back when a recent colour ends a gesture where it began", () => {
@@ -341,11 +347,12 @@ describe("a block's colour picker", () => {
     // later blur to write.
     const editor = mount(memory('["#00aaff"]'), "#00aaff");
     openPicker();
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const surface = screen.getByRole("application", {
       name: /Saturation and brightness/,
     });
     fireEvent.keyDown(surface, { key: "ArrowLeft", shiftKey: true });
-    const field = screen.getByRole("textbox", { name: "Colour" });
+    const field = screen.getByRole("textbox", { name: "Color" });
     expect((field as HTMLInputElement).value).not.toBe("#00aaff");
 
     fireEvent.click(within(recent()).getByRole("button", { name: "#00aaff" }));
@@ -357,10 +364,11 @@ describe("a block's colour picker", () => {
 
   it("marks a raw colour stored on a block as not adapted to dark mode, as a recent one is", () => {
     mount(memory('["#ff0000"]'), "#ff0000");
-    expect(
-      screen.getByText(
-        "Not adapted to dark mode. Choose a variable to follow light and dark."
-      )
-    ).toBeTruthy();
+    // One line in sight, the advice after it for a screen reader and in its
+    // tooltip.
+    const note = screen.getByText("Not adapted to dark mode.").closest("p");
+    expect(note?.textContent).toBe(
+      "Not adapted to dark mode. Choose a variable to follow light and dark."
+    );
   });
 });

@@ -244,14 +244,16 @@ test("shows the scrolled block as it is in a browser without scroll-driven anima
   // The page as such a browser reads it: the two scroll-driven properties are
   // unknown to it, so they are spelled as properties no browser knows, which
   // drops them and makes the feature test answer "no" just as it would.
+  // Each spelling keeps its length: the page's React payload carries the same
+  // CSS in rows that count their bytes, and a longer word breaks the page.
   let rewritten = 0;
   await page.route(`**/${slug}`, async route => {
     try {
       const response = await route.fetch();
       const body = await response.text();
       const read = body
-        .replaceAll("animation-timeline", "x-animation-timeline")
-        .replaceAll("animation-range", "x-animation-range");
+        .replaceAll("animation-timeline", "xnimation-timeline")
+        .replaceAll("animation-range", "xnimation-range");
       rewritten += body.split("animation-timeline").length - 1;
       await route.fulfill({ response, body: read });
     } catch {

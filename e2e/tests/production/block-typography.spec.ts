@@ -71,7 +71,11 @@ test("a heading outranks body text with no author styling at all", async ({
   ).toBe(true);
 
   await page.goto("/");
-  const root = page.locator(".nx-pb-page");
+  // The Single's own root, the one holding its heading: since a Single route
+  // draws the site's default header and footer, `/` holds a root for each.
+  const root = page
+    .locator(".nx-pb-page")
+    .filter({ has: page.getByRole("heading", { name: HEADING }) });
   await expect(root).toBeVisible({ timeout: 60_000 });
 
   const sizes = await root.evaluate(el => {

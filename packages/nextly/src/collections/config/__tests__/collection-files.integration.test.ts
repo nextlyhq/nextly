@@ -100,7 +100,7 @@ describe.each(getConfiguredTestDialects())(
 
     const asPerson = () =>
       new Nextly({ overrideAccess: false, user: { id: personId } });
-    const trusted = () => new Nextly();
+    const trusted = () => new Nextly({ overrideAccess: true });
     const stored = async (id: string) =>
       (await trusted().findByID({
         collection: CONTRACTS,

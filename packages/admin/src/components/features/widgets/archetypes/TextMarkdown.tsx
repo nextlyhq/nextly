@@ -23,8 +23,9 @@
  * @module components/features/widgets/archetypes/TextMarkdown
  */
 
-import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
+import { LexicalExtensionComposer } from "@lexical/react/LexicalExtensionComposer";
+import { defineExtension } from "lexical";
 import type { JSX } from "react";
 import { useCallback, useMemo } from "react";
 
@@ -62,26 +63,33 @@ function ProseRoot() {
 }
 
 export function TextMarkdown({ content }: TextMarkdownProps): JSX.Element {
-  const initialConfig = useMemo(
-    () => ({
-      namespace: "widget-text",
-      theme: TEXT_WIDGET_THEME,
-      // The editor's list, not a subset chosen here: the transformers create
-      // only what they create, and a node they never make costs nothing
-      // registered.
-      nodes: [...RICH_TEXT_NODES],
-      editable: false,
-      onError: (error: Error) => {
-        console.error("[TextMarkdown] Lexical error:", error);
-      },
-      editorState: () => $importTextWidgetMarkdown(content),
-    }),
+  // The editor's root extension. Memoized on the content because the composer
+  // builds a new editor whenever this object changes, which is what a changed
+  // card should get (its caller keys it on the content for the same reason).
+  const extension = useMemo(
+    () =>
+      defineExtension({
+        name: "@nextlyhq/admin/TextMarkdown",
+        namespace: "widget-text",
+        theme: TEXT_WIDGET_THEME,
+        // The editor's list, not a subset chosen here: the transformers create
+        // only what they create, and a node they never make costs nothing
+        // registered.
+        nodes: [...RICH_TEXT_NODES],
+        editable: false,
+        onError: (error: Error) => {
+          console.error("[TextMarkdown] Lexical error:", error);
+        },
+        $initialEditorState: () => $importTextWidgetMarkdown(content),
+      }),
     [content]
   );
 
+  // `contentEditable={null}`: the root is the plain element ProseRoot attaches,
+  // not a ContentEditable (see the module docblock).
   return (
-    <LexicalComposer initialConfig={initialConfig}>
+    <LexicalExtensionComposer extension={extension} contentEditable={null}>
       <ProseRoot />
-    </LexicalComposer>
+    </LexicalExtensionComposer>
   );
 }

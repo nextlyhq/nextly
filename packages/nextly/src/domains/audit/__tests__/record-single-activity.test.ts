@@ -26,6 +26,7 @@ vi.mock("../../../di/container", () => ({
 
 import type { ActivityWriteDb } from "../../../services/dashboard/activity-log-service";
 import { recordSingleActivity } from "../record-activity";
+import { forgetRecordedSystemWrites } from "../system-run";
 
 const logged: Array<{ db: unknown; input: unknown }> = [];
 // Stands in for the save's transaction: the recorder only hands it on, so
@@ -36,6 +37,7 @@ const tx = {
 } as unknown as ActivityWriteDb;
 
 beforeEach(() => {
+  forgetRecordedSystemWrites();
   logged.length = 0;
   registered.throws = false;
   registered.service = {
@@ -91,9 +93,13 @@ describe("recording a save of a Single", () => {
     ]);
   });
 
-  it("records nothing for a write that names no actor, a system actor, or the system user", async () => {
+  it("records nothing for a write that names no actor", async () => {
     await recordSingleActivity(() => tx, save);
     await recordSingleActivity(() => tx, { ...save, actor: null });
+    expect(logged).toEqual([]);
+  });
+
+  it("records the site's own save, by the system actor or the system user, once as System and never as a person", async () => {
     await recordSingleActivity(() => tx, {
       ...save,
       actor: { type: "system" },
@@ -102,7 +108,21 @@ describe("recording a save of a Single", () => {
       ...save,
       actor: { type: "user", id: "system" },
     });
-    expect(logged).toEqual([]);
+    // One System row for the place, in the save's transaction; the second
+    // save from it this start adds none.
+    expect(logged).toEqual([
+      {
+        db: tx,
+        input: expect.objectContaining({
+          actorType: "system",
+          userId: "system",
+          action: "run",
+          collection: "system-runs",
+          entryId: "single:site-settings:updated",
+          metadata: expect.objectContaining({ run: "system-write" }),
+        }),
+      },
+    ]);
   });
 
   it("records nothing, and does not fail the save, when no activity service is registered", async () => {

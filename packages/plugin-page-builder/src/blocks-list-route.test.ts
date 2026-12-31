@@ -125,7 +125,7 @@ describe("what it says of each block", () => {
       props: [
         { name: "text", label: "Text", type: "string" },
         // No declared label: the inspector's own spelling of the name.
-        { name: "backgroundColor", label: "Background colour", type: "string" },
+        { name: "backgroundColor", label: "Background color", type: "string" },
         { name: "level", label: "Level", type: "select" },
       ],
     });

@@ -11,7 +11,7 @@
  *
  * @module layout-removal/page-reference-guard.test
  */
-import { NextlyError } from "@nextlyhq/plugin-sdk";
+import { DRY_RUN_CONTEXT, NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -466,6 +466,18 @@ describe("a publish naming a Layout that no longer exists", () => {
         detail: { pageId: "p1", layoutId: GONE, reason: "layout-deleted" },
       },
     ]);
+  });
+
+  it("clears it in a dry run too, logging no page as published", async () => {
+    const { run, logged } = guard(null, live);
+    const data = await run("beforeChange", {
+      operation: "update",
+      data: { status: "published" },
+      originalData: live,
+      context: { [DRY_RUN_CONTEXT]: true },
+    });
+    expect(data).toEqual({ status: "published", layout: null });
+    expect(logged).toEqual([]);
   });
 
   it("keeps it on a draft save, which publishes nothing, without reading the Layouts", async () => {

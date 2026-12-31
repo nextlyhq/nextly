@@ -18,8 +18,10 @@ const READS_THE_FOLDER =
 const READERS: Record<string, string> = {
   "cli/utils/migration-discovery.ts":
     "the shared reading: `readMigrationFolder` takes them out, `discoverMigrationGroups`, `migrationFilesInRunOrder` and `readableMigrationFiles` derive from it",
-  "cli/commands/migrate.ts":
-    "`nextly migrate`, the boot step and the dry run read through `migrationFilesInRunOrder` and name them",
+  "cli/commands/migrate/files-and-history.ts":
+    "`nextly migrate`, the boot step and the dry run list the files to apply through `migrationFilesInRunOrder`, which leaves them out",
+  "cli/commands/migrate/app-history.ts":
+    "reads `readMigrationFolder` to name them, and to refuse a pending file that only resembles one",
   "cli/commands/migrate-check.ts":
     "drops them from its own listing by `readMigrationFolder`, and names them",
   "cli/commands/migrate-status.ts":
@@ -31,6 +33,8 @@ const READERS: Record<string, string> = {
   "cli/commands/build.ts": "reads through `readableMigrationFiles`",
   "cli/commands/migrate-fresh.ts":
     "its dry run lists the files through `discoverMigrationGroups` with the dialect and declared names `nextly migrate` reads them with",
+  "domains/schema/migrate/field-group-rollback.ts":
+    "reads through `discoverMigrationGroups`; their ledger rows are no history (`readOldBuilderLedger`)",
   "domains/schema/migrate/pending-entities.ts":
     "reads through `discoverMigrationGroups`",
   "domains/schema/migrate/old-builder-ledger.ts":
@@ -41,21 +45,31 @@ const READERS: Record<string, string> = {
     "reads through `discoverMigrationGroups`, so an old drop file names no removal",
   "domains/i18n/migration/companion-history.ts":
     "replays only files carrying the localization intent header or marker; an old Builder file carries neither, so it reads as `other`",
+  "cli/utils/project-dialect.ts":
+    "reads only each file's `-- Dialect:` header, to learn the dialect old Builder files are told apart by; an old Builder file's header names the dialect the project ran on, as any file in the folder does, and is never read as a migration",
 };
 
 /**
  * How each reader stands to the ledger's old Builder marks, under which a file
  * as its mark recorded keeps that identity whatever is declared since. A
  * reader that has the database names the call it reads them through, which
- * the scan finds in it; one that has none says why it reads without them.
+ * the scan finds in it, or in each file of `by` where its callers read them and hand it the
+ * names; one that has none says why it reads without them.
  */
-const MARKS: Record<string, { reads: string } | { without: string }> = {
+const MARKS: Record<
+  string,
+  { reads: string; by?: readonly string[] } | { without: string }
+> = {
   "cli/utils/migration-discovery.ts": {
     without:
       "the shared reading applies the marks its caller passes in `DeclaredNames.marks`",
   },
-  "cli/commands/migrate.ts": {
+  "cli/commands/migrate/files-and-history.ts": {
+    reads: "readOldBuilderLedger(",
+  },
+  "cli/commands/migrate/app-history.ts": {
     reads: "withOldBuilderMarks(",
+    by: ["cli/commands/migrate/core.ts", "cli/commands/migrate/run.ts"],
   },
   "cli/commands/migrate-check.ts": {
     without: "it runs offline, in CI, with no database to read a ledger from",
@@ -70,6 +84,9 @@ const MARKS: Record<string, { reads: string } | { without: string }> = {
   "cli/commands/migrate-fresh.ts": {
     without:
       "it empties the ledger before its run, so its dry run lists the files as a run on an empty ledger reads them",
+  },
+  "domains/schema/migrate/field-group-rollback.ts": {
+    reads: "readOldBuilderLedger(",
   },
   "domains/schema/migrate/pending-entities.ts": {
     without:
@@ -87,6 +104,10 @@ const MARKS: Record<string, { reads: string } | { without: string }> = {
   },
   "domains/i18n/migration/companion-history.ts": {
     without: "it reads only files a header marks, which no old Builder file is",
+  },
+  "cli/utils/project-dialect.ts": {
+    without:
+      "it reads only the dialect header, for commands that run with no database to read a ledger from",
   },
 };
 
@@ -107,7 +128,7 @@ describe("the readers of the migrations folder", () => {
       .map(file => relative(SRC, file).split("\\").join("/"))
       .sort();
     // Read, not assumed: the scan finds the command every reader leads to.
-    expect(readers).toContain("cli/commands/migrate.ts");
+    expect(readers).toContain("cli/commands/migrate/files-and-history.ts");
     expect(readers).toEqual(Object.keys(READERS).sort());
   });
 
@@ -115,8 +136,13 @@ describe("the readers of the migrations folder", () => {
     expect(Object.keys(MARKS).sort()).toEqual(Object.keys(READERS).sort());
     for (const [file, stance] of Object.entries(MARKS)) {
       if (!("reads" in stance)) continue;
-      const text = readFileSync(join(SRC, file), "utf8");
-      expect(text.includes(stance.reads), `${file} reads the marks`).toBe(true);
+      for (const reader of stance.by ?? [file]) {
+        const text = readFileSync(join(SRC, reader), "utf8");
+        expect(
+          text.includes(stance.reads),
+          `${reader} reads the marks for ${file}`
+        ).toBe(true);
+      }
     }
   });
 });

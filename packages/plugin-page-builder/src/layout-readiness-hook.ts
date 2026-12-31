@@ -1,5 +1,6 @@
 /**
- * Say so when a page is published naming a Layout that is not.
+ * Say so when a page is published naming a Layout that is not, or naming a
+ * header or footer of its own that is not.
  *
  * Such a page is served inside the site's default Layout until its own is
  * published, which an author publishing it may not expect. The full offer
@@ -14,11 +15,20 @@
  *
  * @module layout-readiness-hook
  */
-import { layoutRelationId, resolvePageLayout } from "@nextlyhq/blocks-engine";
+import {
+  layoutRelationId,
+  PAGE_PARTS,
+  resolvePageLayout,
+  type PagePart,
+} from "@nextlyhq/blocks-engine";
 import type { HookContext } from "nextly";
 import { recordAdvisoryNotice } from "nextly";
 
 import { leavesDocumentPublished } from "./component-readiness-hook";
+import {
+  effectivePartsFor,
+  storedPagePartsOf,
+} from "./default-layout/effective-parts";
 import {
   publishedLayoutIds,
   readLayoutSettings,
@@ -31,11 +41,11 @@ export const LAYOUT_NOT_PUBLISHED_CODE = "LAYOUT_NOT_PUBLISHED";
 
 /** What the author reads when the site's default Layout shows meanwhile. */
 export const LAYOUT_NOT_PUBLISHED_MESSAGE =
-  "This page names a header & footer set that is not published, so it is shown inside the site's default header & footer set until that header & footer set is published.";
+  "This page names a header & footer that is not published, so it is shown inside the site's default header & footer until that header & footer is published.";
 
 /** What the author reads when the site has no usable default to show. */
 export const LAYOUT_NOT_PUBLISHED_NO_DEFAULT_MESSAGE =
-  "This page names a header & footer set that is not published, so it is shown with no header or footer until that header & footer set is published.";
+  "This page names a header & footer that is not published, so it is shown with no header or footer until that header & footer is published.";
 
 /**
  * What the author reads when the page names a Layout their own reads do not
@@ -43,11 +53,27 @@ export const LAYOUT_NOT_PUBLISHED_NO_DEFAULT_MESSAGE =
  * promised about publishing it, since it may not exist.
  */
 export const LAYOUT_UNKNOWN_MESSAGE =
-  "This page names a header & footer set you can't view, or one that no longer exists. If it no longer exists, the site's default header & footer set shows instead.";
+  "This page names a header & footer you can't view, or one that no longer exists. If it no longer exists, the site's default header & footer shows instead.";
 
 /** The same, when the site has no usable default to show. */
 export const LAYOUT_UNKNOWN_NO_DEFAULT_MESSAGE =
-  "This page names a header & footer set you can't view, or one that no longer exists. If it no longer exists, the page shows no header or footer.";
+  "This page names a header & footer you can't view, or one that no longer exists. If it no longer exists, the page shows no header or footer.";
+
+/** The canonical code for a part the page names that is not published. */
+export const PART_NOT_PUBLISHED_CODE = "PAGE_PART_NOT_PUBLISHED";
+
+/**
+ * What the author reads when a header (or footer) the page names itself is
+ * not published: the part the site's default gives shows meanwhile, or none.
+ */
+export function partNotPublishedMessage(
+  part: PagePart,
+  defaultShows: boolean
+): string {
+  return defaultShows
+    ? `This page's ${part} is not published, so the site's default ${part} shows until it is published.`
+    : `This page's ${part} is not published, so no ${part} shows until it is published.`;
+}
 
 /** The publishing phases a page's write passes through. */
 const PUBLISHING_PHASES = ["afterCreate", "afterUpdate"] as const;
@@ -71,10 +97,11 @@ export interface LayoutReadinessContext {
 /** Wire the advisory to the pages collection's publishing writes. */
 export function registerLayoutReadinessNotice(args: {
   ctx: LayoutReadinessContext;
-  /** The RESOLVED slugs: a host may rename either collection. */
+  /** The RESOLVED slugs: a host may rename any of them. */
   pages: string;
   layouts: string;
   settings: string;
+  components: string;
 }): void {
   for (const phase of PUBLISHING_PHASES) {
     args.ctx.hooks.on(phase, args.pages, async context => {
@@ -171,6 +198,51 @@ async function namedRow(
   return row === undefined ? null : { published: row.status === "published" };
 }
 
+/**
+ * One advisory per part the page names itself that is not published now,
+ * said by the per-part rule the published route draws with
+ * (`effectivePartsFor`): what shows meanwhile is the site's default for that
+ * part, or none.
+ */
+async function reportParts(
+  args: Parameters<typeof registerLayoutReadinessNotice>[0],
+  target: NonNullable<
+    ReturnType<
+      typeof writeTargetOf<Pick<DefaultLayoutDirectApi, "find" | "findSingle">>
+    >
+  >,
+  data: Record<string, unknown> | undefined,
+  phase: string
+): Promise<void> {
+  if (data === undefined) return;
+  const own = storedPagePartsOf(data);
+  const named = PAGE_PARTS.filter(part =>
+    part === "header"
+      ? own.noHeader !== true && own.header !== null
+      : own.noFooter !== true && own.footer !== null
+  );
+  if (named.length === 0) return;
+  const drawn = await effectivePartsFor(data, {
+    nextly: target.nextly,
+    slugs: {
+      layouts: args.layouts,
+      settings: args.settings,
+      components: args.components,
+    },
+  });
+  for (const part of named) {
+    const resolution = drawn[part];
+    if (resolution.fellBackFrom === undefined) continue;
+    recordAdvisoryNotice({
+      phase,
+      collection: target.slug,
+      code: PART_NOT_PUBLISHED_CODE,
+      message: partNotPublishedMessage(part, resolution.kind === "component"),
+      entryId: target.documentId,
+    });
+  }
+}
+
 async function report(
   args: Parameters<typeof registerLayoutReadinessNotice>[0],
   context: HookContext<unknown>,
@@ -186,6 +258,7 @@ async function report(
   // Only a write that leaves the page published: a draft is not served.
   if (!leavesDocumentPublished(context, collection)) return;
   const data = (context as unknown as { data?: Record<string, unknown> }).data;
+  await reportParts(args, target, data, phase);
   // The switch wins: a page with no header or footer names nothing it shows.
   if (data?.noHeaderFooter === true) return;
   const named = layoutRelationId(data?.layout);

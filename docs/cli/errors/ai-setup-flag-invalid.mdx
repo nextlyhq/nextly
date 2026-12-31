@@ -1,0 +1,24 @@
+---
+title: AI_SETUP_FLAG_INVALID
+description: "`nextly ai setup` was given a `--role` or `--budget` it can't read, so it stopped before anything was changed."
+---
+
+## Cause
+
+`nextly ai setup` was given a `--role` or `--budget` it can't read, so it stopped before anything was changed.
+
+`--role` takes `<role>=<model>`, with a role of `fast`, `writer`, `vision`, `embedding` or `image`, once for each role. `--budget` takes a dollar amount, such as `20` or `12.50`: the monthly site budget in US dollars of estimated cost.
+
+## Fix
+
+- Give the flag as it takes, or leave it out to be asked at a terminal.
+- Run `nextly ai setup` again.
+
+## Example
+
+```text
+✗ `nextly ai setup` can't read the --budget it was given, so nothing was changed.
+  Why:  --budget takes a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost.
+  Next: Give --budget as it takes, or leave it out to be asked, then run `nextly ai setup` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-flag-invalid  (AI_SETUP_FLAG_INVALID)
+```

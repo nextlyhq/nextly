@@ -20,7 +20,7 @@ import type {
 } from "./admin-contributions";
 import { pluginCollectionSlugs } from "./plugin-admin-meta";
 import type { PluginDefinition } from "./plugin-context";
-import { pluginAdminSlug } from "./plugin-slug";
+import { ownPagePath, pluginAdminSlug, pluginPageAddress } from "./plugin-slug";
 import { renamedSlug } from "./served-collection-slug";
 
 /**
@@ -54,7 +54,7 @@ export interface PublishedPluginPanel {
 }
 
 /** The fields a child item may not carry: its parent is what the panel lists. */
-const PARENT_ONLY_FIELDS = ["group", "count", "badge"] as const;
+const PARENT_ONLY_FIELDS = ["group", "count", "badge", "hidesAtZero"] as const;
 
 /**
  * The plugin's panel, checked against what the plugin registers and owns:
@@ -140,9 +140,10 @@ function pageRegistered(
 
 /**
  * Whether `to` names a page the plugin registers, when it addresses the
- * plugin's own pages, `/admin/plugins/<slug>/<path>`: matched by the page's
- * path, as the admin registers it, with a query or hash allowed after it.
- * `undefined` for an address outside them, which is not the plugin's to name.
+ * plugin's own pages, `/admin/plugins/<slug>/<path>` or, for a page nobody may
+ * frame, `/admin/alone/<slug>/<path>`: matched by the address the admin
+ * registers the page at, with a query or hash allowed after it. `undefined`
+ * for an address outside them, which is not the plugin's to name.
  */
 export function ownPageRegistered(
   plugin: PluginDefinition,
@@ -150,12 +151,13 @@ export function ownPageRegistered(
 ): boolean | undefined {
   // The address without a query or hash, which are carried through unchanged.
   const [path = ""] = to.split(/[?#]/, 1);
-  // The address the admin mounts the plugin's pages at (`pluginPagePath`).
-  const prefix = `/admin/plugins/${pluginAdminSlug(plugin.name)}/`;
-  if (!path.startsWith(prefix)) return undefined;
-  const named = path.slice(prefix.length);
+  const slug = pluginAdminSlug(plugin.name);
   const pages = plugin.contributes?.admin?.pages ?? [];
-  return pages.some(page => page.path.replace(/^\/+/, "") === named);
+  const registered = pages.some(
+    page => pluginPageAddress(slug, page.path, page.forbidsFraming) === path
+  );
+  if (registered) return true;
+  return ownPagePath(slug, path) === undefined ? undefined : false;
 }
 
 /** A child item without the fields only a top-level item is drawn with. */
@@ -167,7 +169,13 @@ function childWithoutPanelFields(
     return child;
   }
   problems.push({ kind: "panel-child-panel-fields", subject: child.label });
-  const { group: _group, count: _count, badge: _badge, ...rest } = child;
+  const {
+    group: _group,
+    count: _count,
+    badge: _badge,
+    hidesAtZero: _hidesAtZero,
+    ...rest
+  } = child;
   return rest;
 }
 
@@ -186,7 +194,8 @@ function withPanelFields(
 ): PluginMenuItem {
   // Read before the checks below, which narrow `item` by what its type allows.
   const { label } = item;
-  const { group, count, badge, ...fields } = item;
+  // `hidesAtZero` is kept only beside the badge it reads, below.
+  const { group, count, badge, hidesAtZero, ...fields } = item;
   const kept: PluginMenuItemFields = keptGroup(group, scope.known)
     ? { ...fields, group }
     : fields;
@@ -205,9 +214,10 @@ function withPanelFields(
   if (number === undefined) return kept;
   const resolved = resolvedCount(number, scope.plugin, label, problems);
   if (resolved === undefined) return kept;
-  return count === undefined
-    ? { ...kept, badge: resolved }
-    : { ...kept, count: resolved };
+  if (count !== undefined) return { ...kept, count: resolved };
+  return hidesAtZero === true
+    ? { ...kept, badge: resolved, hidesAtZero }
+    : { ...kept, badge: resolved };
 }
 
 /** Whether an item's group is one the plugin declares. */

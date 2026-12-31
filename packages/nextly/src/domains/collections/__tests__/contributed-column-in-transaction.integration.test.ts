@@ -126,7 +126,7 @@ describeEachDialect(
             "notes",
             id,
             { status: "published", searchVector: "words", _overwrite: true },
-            {} as never
+            { as: "system" } as never
           );
         } finally {
           inside = false;

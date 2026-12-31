@@ -16,6 +16,7 @@ import type {
   ComponentPath,
   BlockIsland,
   BlockPart,
+  BlockReplacedContent,
   NodeStyles,
   SlotLock,
   SlotSpec,
@@ -218,3 +219,28 @@ expectTypeOf<HeroInspector["props"]["title"]>().toEqualTypeOf<
   string | undefined
 >();
 expectTypeOf<HeroInspector["readOnly"]>().toEqualTypeOf<boolean>();
+
+// A block that draws a picture, a video or an embedded frame says so, and
+// the editor offers a picture's settings in a style edited on its own only
+// where one does. The three words are the whole vocabulary: a misspelt one
+// is a compile error rather than a block judged as drawing nothing.
+expectTypeOf<BlockReplacedContent>().toEqualTypeOf<
+  "picture" | "video" | "embed"
+>();
+defineBlock<{ src?: string }>({
+  name: "test/video",
+  version: 1,
+  description: "Draws a video.",
+  example: { props: {} },
+  replacedContent: "video",
+  render: () => null,
+});
+defineBlock<{ src?: string }>({
+  name: "test/photo",
+  version: 1,
+  description: "Names its replaced content with a word outside the vocabulary.",
+  example: { props: {} },
+  // @ts-expect-error a picture is "picture", not "photo".
+  replacedContent: "photo",
+  render: () => null,
+});

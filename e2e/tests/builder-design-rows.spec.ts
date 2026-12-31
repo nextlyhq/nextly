@@ -12,10 +12,15 @@
  * - "+ Add colour" at the end of the list, on a site with 30 colours and a
  *   search on, keeps the search and the list where it is, and opens the new
  *   colour beside its row, marked "New", with its name focused.
+ * - At the panel's narrowest, 240px, no spacing row and no Site text row
+ *   cuts its value, and a name is cut only past two lines with the row's
+ *   whole width: a long name wraps, a value goes under it.
  */
 import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
+import { setCssNamesShown } from "./support/css-names";
+import { openDesignGroups, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -86,6 +91,9 @@ async function openDesign(page: Page, tab: string): Promise<void> {
       .click();
   }
   await panel.getByRole("tab", { name: new RegExp(`^${tab}`) }).click();
+  // The rows these cases work on, in whichever group they are in: a first
+  // visit opens only the first.
+  await openDesignGroups(panel);
 }
 
 /**
@@ -112,7 +120,7 @@ test("a colour is renamed in place: Enter and leaving the field keep the name, E
   await seed(page, { tokens: TOKENS });
   await page.setViewportSize({ width: 1280, height: 720 });
   await openEditorWith(page, NODES, "rows-text");
-  await openDesign(page, "Colours");
+  await openDesign(page, "Colors");
   const panel = page.getByRole("region", { name: "Design panel" });
 
   // From the ⋯ menu's Rename: the field is in the row, and Enter keeps it.
@@ -135,7 +143,7 @@ test("a colour is renamed in place: Enter and leaving the field keep the name, E
   const text = panel.getByRole("textbox", { name: "Name of Text" });
   await expect(text).toBeFocused();
   await text.fill("Paper ink");
-  await page.getByRole("tab", { name: /^Colours/ }).click();
+  await page.getByRole("tab", { name: /^Colors/ }).click();
   await expect(
     panel.getByRole("button", { name: /^Paper ink,/ })
   ).toBeVisible();
@@ -171,7 +179,7 @@ function colours(count: number) {
   };
 }
 
-test("+ Add colour keeps the search and the list's place, and opens the new colour beside its row with its name focused", async ({
+test("+ Add color keeps the search and the list's place, and opens the Add color form beside it with its name focused", async ({
   page,
 }) => {
   // Thirty colours seeded and read back, then restored: slow on a busy
@@ -181,7 +189,7 @@ test("+ Add colour keeps the search and the list's place, and opens the new colo
   await seed(page, colours(30));
   await page.setViewportSize({ width: 1280, height: 720 });
   await openEditorWith(page, NODES, "rows-text");
-  await openDesign(page, "Colours");
+  await openDesign(page, "Colors");
   // By its element rather than its role: the open editor hides the rest from
   // the tree, and a role query for the panel would then wait out the test.
   const panel = page.locator('section[aria-label="Design panel"]');
@@ -191,7 +199,10 @@ test("+ Add colour keeps the search and the list's place, and opens the new colo
   await expect(panel.locator(".nx-vars__row")).toHaveCount(30);
   const body = panel.locator(".nx-vars__body").first();
   // Part way down, where the add row is in view.
-  const add = panel.getByRole("button", { name: "Add colour" });
+  // Read behind its open form too, which hides the panel from the tree.
+  const add = panel
+    .getByRole("button", { name: /^Add color to /, includeHidden: true })
+    .last();
   await add.scrollIntoViewIfNeeded();
   const scrolled = await body.evaluate(
     element => element.scrollTop,
@@ -200,11 +211,13 @@ test("+ Add colour keeps the search and the list's place, and opens the new colo
   );
   await add.click();
 
-  const editor = page.getByRole("dialog", { name: "Edit New colour" });
-  await expect(editor).toBeVisible();
-  await expect(editor.getByLabel("Name", { exact: true })).toBeFocused();
+  // The one Add color form, beside the add row, with its name focused;
+  // nothing is added until its own "Add color".
+  const form = page.getByRole("dialog", { name: "Add a color" });
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel("Name", { exact: true })).toBeFocused();
   // The search is kept, and the list did not jump back to its top. Read
-  // by its field: the open editor hides the rest from the tree.
+  // by its field: the open form hides the rest from the tree.
   await expect(page.locator('input[aria-label="Search Design"]')).toHaveValue(
     "many"
   );
@@ -214,29 +227,25 @@ test("+ Add colour keeps the search and the list's place, and opens the new colo
         scrolled
     )
   ).toBeLessThan(80);
-  // The new row is the group's last, marked New, in view, and the editor
-  // opens beside it.
-  const added = panel.locator(".nx-vars__item").last();
-  await expect(added.locator(".nx-vars__name")).toContainText("New colour");
-  await expect(added.locator(".nx-vars__new")).toHaveText("New");
-  await expect(added).toBeInViewport();
-  const rowBox = await added.boundingBox(BOUNDED);
-  const box = await editor.boundingBox(BOUNDED);
+  // Beside the add row, which is in view, and wholly in the window.
+  const addBox = await add.boundingBox(BOUNDED);
+  const box = await form.boundingBox(BOUNDED);
   const view = page.viewportSize();
-  if (rowBox === null || box === null || view === null) {
+  if (addBox === null || box === null || view === null) {
     throw new Error("[e2e] no box");
   }
-  expect(box.x).toBeGreaterThanOrEqual(rowBox.x + rowBox.width - 1);
-  expect(box.y).toBeLessThanOrEqual(rowBox.y + rowBox.height);
-  expect(box.y + box.height).toBeGreaterThanOrEqual(rowBox.y);
+  expect(box.x).toBeGreaterThanOrEqual(addBox.x + addBox.width - 1);
+  expect(box.y).toBeLessThanOrEqual(addBox.y + addBox.height);
+  expect(box.y + box.height).toBeGreaterThanOrEqual(addBox.y);
   expect(box.y + box.height).toBeLessThanOrEqual(view.height);
-  // Closed, so the new colour is saved and the panel is at rest before
-  // the variables are put back.
+  // Escape adds nothing: the same thirty rows, and no "New colour".
   await page.keyboard.press("Escape");
-  await expect(editor).toBeHidden();
+  await expect(form).toBeHidden();
+  await expect(panel.locator(".nx-vars__row")).toHaveCount(30);
+  await expect(panel.getByText("New colour")).toHaveCount(0);
 });
 
-test("a new colour's code name follows each keystroke of its name, and a saved one keeps its code name on rename", async ({
+test("a new colour's code name comes from the name it is added with, and a saved one keeps its code name on rename", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -244,49 +253,156 @@ test("a new colour's code name follows each keystroke of its name, and a saved o
   await seed(page, { tokens: TOKENS });
   await page.setViewportSize({ width: 1280, height: 720 });
   await openEditorWith(page, NODES, "rows-text");
-  await openDesign(page, "Colours");
-  const panel = page.getByRole("region", { name: "Design panel" });
+  // The code name line shows while "Show CSS names" is on.
+  await setCssNamesShown(page, "rows-text", true);
+  try {
+    await openDesign(page, "Colors");
+    const panel = page.getByRole("region", { name: "Design panel" });
 
-  await panel.getByRole("button", { name: "Add colour" }).click();
-  const editor = page.getByRole("dialog", { name: "Edit New colour" });
-  await expect(editor).toBeVisible();
-  const code = page.locator(".nx-vars-editor .nx-vars-editor__code code");
-  await expect(code).toHaveText("--site-color-new-colour");
-  const name = page.locator(".nx-vars-editor").getByLabel("Name", {
-    exact: true,
-  });
-  await expect(name).toBeFocused();
-  // Each key, read back before the next: the code name follows.
-  for (const [typed, expected] of [
-    ["T", "--site-color-t"],
-    ["i", "--site-color-ti"],
-    ["d", "--site-color-tid"],
-    ["e", "--site-color-tide"],
-  ] as const) {
-    await page.keyboard.type(typed);
-    await expect(code).toHaveText(expected);
+    await panel
+      .getByRole("button", { name: /^Add color to / })
+      .last()
+      .click();
+    const form = page.getByRole("dialog", { name: "Add a color" });
+    await expect(form).toBeVisible();
+    const code = page.locator(".nx-vars-editor .nx-vars-editor__code code");
+    const name = form.getByLabel("Name", { exact: true });
+    await expect(name).toBeFocused();
+    await page.keyboard.type("Tide");
+    // Added under a code name made from the name typed.
+    await form.getByRole("button", { name: "Add color", exact: true }).click();
+    await expect(form).toBeHidden();
+    await expect.poll(() => storedNames(page)).toContain("color.tide=Tide");
+
+    // Renamed once saved: the code name stays, and the editor says why.
+    await panel.getByRole("button", { name: /^Tide,/ }).click();
+    const saved = page.locator(".nx-vars-editor");
+    await expect(code).toHaveText("--site-color-tide");
+    await expect(
+      saved.getByText(
+        "Stays the same when you rename, so CSS that uses it keeps working"
+      )
+    ).toBeVisible();
+    const renamed = saved.getByLabel("Name", { exact: true });
+    await renamed.fill("Lagoon");
+    await renamed.press("Enter");
+    await expect(code).toHaveText("--site-color-tide");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => storedNames(page)).toContain("color.tide=Lagoon");
+  } finally {
+    await page.keyboard.press("Escape");
+    await setCssNamesShown(page, "rows-text", false);
   }
-  await expect(
-    page.locator(".nx-vars-editor").getByText(/^Stays the same when you rename/)
-  ).toHaveCount(0);
-  // Closed, it is saved under that code name.
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".nx-vars-editor")).toHaveCount(0);
-  await expect.poll(() => storedNames(page)).toContain("color.tide=Tide");
+});
 
-  // Renamed once saved: the code name stays, and the editor says why.
-  await panel.getByRole("button", { name: /^Tide,/ }).click();
-  const saved = page.locator(".nx-vars-editor");
-  await expect(code).toHaveText("--site-color-tide");
+/**
+ * Each element matching `selector` in `scope` whose text is cut: wider than
+ * its box, or taller than one that clips it, as a clamped or ellipsed text
+ * is. Letters drawn past a line that clips nothing are whole: a large preview
+ * reaches a pixel or two past its line in a font with tall letters.
+ */
+async function cutTexts(
+  scope: ReturnType<Page["locator"]>,
+  selector: string
+): Promise<string[]> {
+  return scope
+    .locator(selector)
+    .evaluateAll(elements =>
+      elements
+        .filter(
+          element =>
+            element.scrollWidth > element.clientWidth + 1 ||
+            (getComputedStyle(element).overflowY !== "visible" &&
+              element.scrollHeight > element.clientHeight + 1)
+        )
+        .map(element => element.textContent ?? "")
+    );
+}
+
+test("at the panel's narrowest, no spacing row or Site text row cuts its name or its value", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openEditorWith(page, NODES, "rows-text");
+  await openDesign(page, "Spacing");
+  const divider = page.getByRole("separator", { name: "Panel and canvas" });
+  await divider.focus();
+  await page.keyboard.press("Home");
+  const panel = page.locator('section[aria-label="Design panel"]');
+  await expect
+    .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
+    .toBeLessThanOrEqual(240);
+  await openDesignGroups(panel);
+  // The built-in spacing list, every row in view of the check.
+  const spacing = panel.locator('[data-group="spacing"]');
+  await expect(spacing.locator(".nx-vars__row").first()).toBeVisible();
+  // What is measured: every row's name and value, the built-in list's long
+  // names among them.
+  const rows = await spacing.locator(".nx-vars__row").count();
+  expect(rows).toBeGreaterThan(5);
+  await expect(spacing.locator(".nx-vars__name")).toHaveCount(rows);
+  await expect(spacing.locator(".nx-vars__chip")).toHaveCount(rows);
   await expect(
-    saved.getByText(
-      "Stays the same when you rename, so CSS that uses it keeps working"
-    )
-  ).toBeVisible();
-  const renamed = saved.getByLabel("Name", { exact: true });
-  await renamed.fill("Lagoon");
-  await renamed.press("Enter");
-  await expect(code).toHaveText("--site-color-tide");
-  await page.keyboard.press("Escape");
-  await expect.poll(() => storedNames(page)).toContain("color.tide=Lagoon");
+    spacing.locator(".nx-vars__name", {
+      hasText: "Section padding, compact (top and bottom)",
+    })
+  ).toHaveCount(1);
+  // A name is cut only past two lines, and only where it already has the
+  // row's whole width: never because its value sits beside it.
+  const squeezed = await spacing
+    .locator(".nx-vars__words")
+    .evaluateAll(blocks =>
+      blocks.flatMap(block => {
+        const name = block.querySelector(".nx-vars__name");
+        const tail = block.lastElementChild;
+        if (name === null || tail === null || tail === name) return [];
+        const cut =
+          name.scrollHeight > name.clientHeight + 1 ||
+          name.scrollWidth > name.clientWidth + 1;
+        const beside =
+          tail.getBoundingClientRect().top <
+          name.getBoundingClientRect().bottom - 1;
+        // Cut before its second line is never right.
+        const line = Number.parseFloat(getComputedStyle(name).lineHeight);
+        const short = name.clientHeight < line * 2 - 1;
+        return cut && (beside || short) ? [name.textContent ?? ""] : [];
+      })
+    );
+  expect(squeezed).toEqual([]);
+  expect(await cutTexts(spacing, ".nx-vars__chip")).toEqual([]);
+  // A value too long for the name's line sits under it, not beside it cut.
+  const wrapped = await spacing.locator(".nx-vars__words").evaluateAll(
+    blocks =>
+      blocks.filter(block => {
+        const name = block.querySelector(".nx-vars__name");
+        const tail = block.lastElementChild;
+        if (name === null || tail === null || tail === name) return false;
+        return (
+          tail.getBoundingClientRect().top >=
+          name.getBoundingClientRect().bottom - 1
+        );
+      }).length
+  );
+  expect(wrapped, "some rows put their value under the name").toBeGreaterThan(
+    0
+  );
+
+  // The Site text rows, on the Type tab.
+  await panel.getByRole("tab", { name: /^Text/ }).click();
+  // A first visit opens only the tab's first section: open Site text.
+  await openTextTabGroup(panel, "Default text");
+  const siteText = panel.locator(".nx-site-text");
+  await expect(siteText.locator(".nx-site-text__row").first()).toBeVisible();
+  const textRows = await siteText.locator(".nx-site-text__row").count();
+  expect(textRows).toBeGreaterThan(5);
+  for (const part of [
+    ".nx-vars__name",
+    ".nx-vars__chip",
+    ".nx-site-text__preview",
+  ]) {
+    // Each row's part is measured, not an empty selection.
+    await expect(siteText.locator(part), part).toHaveCount(textRows);
+    expect(await cutTexts(siteText, part), part).toEqual([]);
+  }
 });

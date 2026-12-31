@@ -59,7 +59,12 @@ export interface ReconcileRepo {
   }): Promise<string>;
   markApplied(
     id: string,
-    args: { statementsExecuted?: number | null; uniqueFilename?: string | null }
+    args: {
+      statementsExecuted?: number | null;
+      uniqueFilename?: string | null;
+      /** How long the file's statements took (`MarkAppliedInput`). */
+      durationMs?: number | null;
+    }
   ): Promise<boolean>;
   markFailed(
     id: string,
@@ -280,11 +285,18 @@ export function isConcurrentRun(error: unknown): boolean {
 async function markAppliedOrRefuse(
   repo: Pick<ReconcileRepo, "markApplied">,
   id: string,
-  args: { filename: string; statementsExecuted: number; partial: boolean }
+  args: {
+    filename: string;
+    statementsExecuted: number;
+    partial: boolean;
+    /** How long its statements took; absent where none ran (an adoption). */
+    durationMs?: number;
+  }
 ): Promise<void> {
   const applied = await repo.markApplied(id, {
     statementsExecuted: args.statementsExecuted,
     uniqueFilename: args.filename,
+    ...(args.durationMs === undefined ? {} : { durationMs: args.durationMs }),
   });
   if (applied) return;
   throw concurrentRunError({
@@ -540,6 +552,10 @@ const DRIFT_ITEMS: DriftItemOf = {
     kind: "?",
     detail: `${op.tableName}.${op.columnName} defaults to ${op.toDefault ?? "nothing"} in DB, not ${op.fromDefault ?? "nothing"}`,
   }),
+  change_column_collation: op => ({
+    kind: "?",
+    detail: `${op.tableName}.${op.columnName} compares by ${op.toCollation || "the table's default"} in DB, not ${op.fromCollation || "the table's default"}`,
+  }),
   add_index: op => ({
     kind: "+",
     detail: `index '${op.index.name}' on '${op.tableName}' present in DB`,
@@ -610,11 +626,20 @@ async function runAndRecord(
   id: string | undefined
 ): Promise<void> {
   const { file } = args;
+  // Timed from just before the first statement to the row recording them, so the ledger holds
+  // how long the file took, which `migrate:status` shows.
+  const started = Date.now();
   await args.executeSql(
     file.sql,
     { source: file.filename, transaction: file.transaction ?? true },
     (db, statementsExecuted) =>
-      recordRunInTransaction(args, db, statementsExecuted, id)
+      recordRunInTransaction(
+        args,
+        db,
+        statementsExecuted,
+        id,
+        Date.now() - started
+      )
   );
 }
 
@@ -632,7 +657,9 @@ export async function recordRunInTransaction(
   >,
   db: unknown,
   statementsExecuted: number,
-  id: string | undefined
+  id: string | undefined,
+  /** How long the unit's statements took, recorded with its applied row where it is known. */
+  durationMs?: number
 ): Promise<void> {
   const { file, repo } = args;
   await args.beforeRecorded?.();
@@ -644,6 +671,7 @@ export async function recordRunInTransaction(
       filename: file.filename,
       statementsExecuted,
       partial: failedAttemptMayBePartial(file, args.dialect),
+      durationMs,
     }
   );
   await args.recordApplied?.(db, false);
@@ -786,8 +814,10 @@ export async function reconcileFile(
     return { state: "already_applied" };
   }
 
-  // DRIFT — live matches neither baseline nor target.
-  const driftItems = diffSnapshots(before, live).map(toDriftItem);
+  // DRIFT — live matches neither baseline nor target. The differences are kept as operations too,
+  // so the hints below are asked of their tables and columns rather than of the words naming them.
+  const differences = diffSnapshots(before, live);
+  const driftItems = differences.map(toDriftItem);
   // A half-applied first migration is indistinguishable from an unadopted
   // database by schema alone — MySQL commits each DDL statement as it runs, so
   // a first migration that failed partway leaves its tables and the retry sees
@@ -806,5 +836,45 @@ export async function reconcileFile(
       driftKinds: driftItems.map(d => d.kind),
       hasPriorAttempt: priorAttempts.length > 0,
     }),
+    hints: await driftHints(differences),
+  });
+}
+
+/**
+ * The plain lines explaining a pair of a drift's differences: a column the file expects that the
+ * database lacks, beside a column the database has on the same table that the file does not
+ * expect, where the second is the first under the name an earlier release gave a Single's column,
+ * with a leading underscore. Every absent column is offered with every present one on its table,
+ * and `underscoredColumnHint`, the line the development start prints too, decides which pairs it
+ * explains. Loaded only when there is a pair to offer, and only for a refusal.
+ */
+async function driftHints(
+  differences: readonly Operation[]
+): Promise<string[]> {
+  // `diffSnapshots(before, live)`: an added column stands in the database alone, a dropped one is
+  // missing from it.
+  const present = differences.flatMap(op =>
+    op.type === "add_column"
+      ? [{ table: op.tableName, column: op.column.name }]
+      : []
+  );
+  const pairs = differences.flatMap(op =>
+    op.type === "drop_column"
+      ? present
+          .filter(standing => standing.table === op.tableName)
+          .map(standing => ({
+            table: op.tableName,
+            expected: op.columnName,
+            standing: standing.column,
+          }))
+      : []
+  );
+  if (pairs.length === 0) return [];
+  const { underscoredColumnHint } = await import(
+    "../../../init/underscored-single-columns"
+  );
+  return pairs.flatMap(pair => {
+    const hint = underscoredColumnHint(pair);
+    return hint === undefined ? [] : [hint];
   });
 }

@@ -90,10 +90,20 @@ const STATUS_WRITES_ALLOWED: Record<string, string> = {
     "a schema change event's state",
   "domains/plugin-events/dispatch.ts#dispatchDurableEvents -> status":
     "a durable plugin event's delivery state",
+  "domains/versions/versions-repository.ts#insertRestoredVersion -> status":
+    "the status a restored version recorded of its document where it came from, a copy in history, not the document's own",
+  "domains/versions/versions-repository.ts#insertRestoredWorkingDraft -> status":
+    "a working draft a restore brings back, a pending change kept in history, not the document's own status",
   "domains/versions/versions-repository.ts#insertVersion -> status":
     "the status a version records of its document, a copy in history, not the document's own",
   "domains/versions/versions-repository.ts#upsertAutosave -> status":
     "the status an author's recovery point records, not the document's own",
+  "domains/webhooks/deliver.ts#holdWaitingDeliveries -> status":
+    "a webhook delivery's state, held while the site runs on a copied database",
+  "domains/webhooks/failure-run.ts#endQueuedDeliveries -> status":
+    "a webhook delivery's state, ended when its endpoint is turned off",
+  "domains/webhooks/fan-out.ts#resendMissedEvents -> status":
+    "a webhook delivery's state, sent again with an endpoint's missed events",
   "domains/webhooks/services/webhook-endpoint-service.ts#cancelQueuedDeliveries -> status":
     "a webhook delivery's state",
   "domains/webhooks/services/webhook-endpoint-service.ts#redeliverDelivery -> status":
@@ -131,6 +141,8 @@ const ALLOWED: Record<string, string> = {
     "the Single entry service hands the service its engines",
   "domains/collections/services/publish-parts.ts#publishParts -> unpublishParts":
     "the service's own takedown of chosen parts",
+  "domains/collections/services/publish-parts.ts#publishParts -> publishParts":
+    "the service asked again for every language, where a document whose languages share one status has a choice that includes the shared part: nothing has moved yet, and the request asked again reads and judges every refusal before it moves anything",
   "domains/singles/services/single-entry-service.ts#publishParts -> unpublishParts":
     "the Singles engine's takedown of chosen parts, which the service moves them through",
   // The service's own doors.

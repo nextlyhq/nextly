@@ -42,6 +42,7 @@ import type { HeldAddress } from "./participants";
 import {
   addressFrom,
   declaredFor,
+  rootFor,
   typeRecordOn,
   type PublicAddressType,
 } from "./public-address";
@@ -284,19 +285,25 @@ export async function readEveryLanguage(
 
 /**
  * The addresses `type` gives the published versions in `perLanguage`, in
- * language order. Declarations are read on `executor`.
+ * language order. Declarations, and which entry is served at the home root,
+ * are read on `tx`; `roots` gives the root entry by language where the caller
+ * read it already for many documents.
  */
 export async function heldIn(
   type: PublicAddressType,
   perLanguage: ReadonlyMap<string, LanguageVersion>,
-  tx?: TransactionContext
+  tx?: TransactionContext,
+  roots?: ReadonlyMap<string, string | null>
 ): Promise<HeldAddress[]> {
   const executor = tx?.getDrizzle();
   const held: HeldAddress[] = [];
   for (const [locale, version] of perLanguage) {
     if (!version.published) continue;
     const declared = await declaredFor(type, locale, undefined, executor);
-    const address = addressFrom(type, declared, version.document);
+    const root = roots?.has(locale)
+      ? roots.get(locale)
+      : await rootFor(type, declared, locale, tx);
+    const address = addressFrom(type, declared, version.document, root);
     if (address.status === "resolved") {
       held.push({ locale, path: address.path });
     }

@@ -18,6 +18,7 @@ import {
   buildDesiredTableFromFields,
 } from "../../domains/schema/pipeline/diff/build-from-fields";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { createLockingAdapter } from "../../domains/field-groups/migration/__tests__/helpers/locking-adapter";
 import {
@@ -25,6 +26,10 @@ import {
   MIGRATION_TARGET,
   type ManifestEntry,
 } from "../../domains/field-groups/migration/manifest";
+import { recordedAITasks } from "../../domains/ai/ai-task-list";
+import { CollectionRegistryService } from "../../domains/collections/services/collection-registry-service";
+import { FieldGroupRegistryService } from "../../domains/field-groups/services/field-group-registry-service";
+import { SingleRegistryService } from "../../domains/singles/services/single-registry-service";
 import { MIGRATION_MARKER_VERSION } from "../../domains/field-groups/migration/state";
 import { TTYRequiredError } from "../../domains/schema/pipeline/prompt-dispatcher/errors";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
@@ -46,6 +51,7 @@ import {
 } from "../../hooks/hook-registry";
 import {
   clearActiveExtensionSchema,
+  getActiveConfiguredPlugins,
   getActiveExtensionSchema,
 } from "../../domains/schema/extension/active-schema";
 import { col, defineTable } from "../../domains/schema/extension/dsl";
@@ -64,6 +70,11 @@ import {
   adminSiteDashboard,
   setAdminComponentPlugins,
 } from "../../domains/widgets/declaration/component-map-store";
+import {
+  collectAITasks,
+  forgetAITaskRegistry,
+  recordStartedAITasks,
+} from "../../plugins/ai-tasks/registry";
 import { setInitializedPlugins } from "../../plugins/initialized-plugins";
 import { createPluginContext } from "../../plugins/plugin-context";
 import {
@@ -71,6 +82,14 @@ import {
   getPrincipalKind,
   publishPrincipalKinds,
 } from "../../plugins/principals/registry";
+import {
+  publishedPluginAuditFilters,
+  publishPluginAuditFilters,
+} from "../../domains/audit/plugin-audit-filters";
+import {
+  publishedPluginAuditKinds,
+  publishPluginAuditKinds,
+} from "../../domains/audit/plugin-audit-kinds";
 import {
   clearPluginDependencies,
   currentDependencies,
@@ -2025,6 +2044,54 @@ describe("reloadNextlyConfig", () => {
     expect(pipelineApplySpy).not.toHaveBeenCalled();
   });
 
+  describe("the plugins' audit kinds and Activity log filters", () => {
+    const filter = (name: string) => ({
+      parameter: `acme.${name}`,
+      plugin: "acme",
+      label: name,
+      column: "credentialId" as const,
+    });
+
+    beforeEach(() => {
+      publishPluginAuditKinds(new Map([["acme.kept", {}]]));
+      publishPluginAuditFilters([filter("kept")]);
+      // The real loader resolves the new config's plugins, which publishes
+      // their kinds and filters as it reads them; the mock does the same.
+      loadConfigSpy.mockImplementation(async () => {
+        publishPluginAuditKinds(new Map([["acme.refused", {}]]));
+        publishPluginAuditFilters([filter("refused")]);
+        return {
+          config: {
+            collections: [
+              {
+                slug: "posts",
+                tableName: "dc_posts",
+                fields: [{ name: "body", type: "text" }],
+              },
+            ],
+          },
+        };
+      });
+    });
+
+    afterEach(() => {
+      publishPluginAuditKinds(new Map());
+      publishPluginAuditFilters([]);
+    });
+
+    it("keeps the previous ones when the reload does not land", async () => {
+      const { reloadNextlyConfig } = await import("../reload-config");
+      await reloadNextlyConfig({
+        resolver: buildResolver({ withAdapter: false }),
+      });
+
+      expect([...publishedPluginAuditKinds().keys()]).toEqual(["acme.kept"]);
+      expect(publishedPluginAuditFilters().map(f => f.parameter)).toEqual([
+        "acme.kept",
+      ]);
+    });
+  });
+
   describe("plugin-defined kinds of signed-in person", () => {
     /** A plugin registering one kind under `name`. */
     const accounts = (name: string) =>
@@ -2350,6 +2417,44 @@ describe("reloadNextlyConfig", () => {
       // A refused reload keeps the previous config, and with it the schema the
       // previous config compiled — not the one this reload compiled.
       expect(getActiveExtensionSchema("sqlite")).toBe(previous);
+    });
+
+    it("puts back the configured plugins with the schema when the reload does not land", async () => {
+      // A previous configuration listing two plugins, one of which declares no schema at all:
+      // distinct from the one plugin this reload lists, so "put back" is observable.
+      await compileAndPublishExtensionSchema({
+        dialect: "sqlite",
+        plugins: [
+          {
+            name: "@acme/earlier",
+            version: "1.0.0",
+            contributes: {
+              schema: { tables: [defineTable("legacy", { id: col.id() })] },
+            },
+          } as never,
+          { name: "@acme/quiet", version: "1.0.0" } as never,
+        ],
+        config: {},
+        logger: { warn: () => undefined },
+      });
+      expect([...(getActiveConfiguredPlugins() ?? [])].sort()).toEqual([
+        "@acme/earlier",
+        "@acme/quiet",
+      ]);
+
+      loadConfigSpy.mockResolvedValue({ config: withPluginTable });
+      introspectSpy.mockRejectedValue(new Error("connection refused"));
+
+      const { reloadNextlyConfig } = await import("../reload-config");
+      await reloadNextlyConfig({ resolver: buildResolver() });
+
+      expect(pipelineApplySpy).not.toHaveBeenCalled();
+      // A refused reload keeps the previous configuration, and with it the plugins it lists: not
+      // the one this reload's configuration lists.
+      expect([...(getActiveConfiguredPlugins() ?? [])].sort()).toEqual([
+        "@acme/earlier",
+        "@acme/quiet",
+      ]);
     });
 
     it("puts back the fields a scope held back when the reload does not land", async () => {
@@ -2690,6 +2795,65 @@ describe("reloadNextlyConfig", () => {
     consoleSpy.mockRestore();
   });
 
+  it("names a rename of a Single's column an earlier release named with a leading underscore", async () => {
+    loadConfigSpy.mockResolvedValue({
+      config: {
+        collections: [
+          {
+            slug: "posts",
+            tableName: "dc_posts",
+            fields: [{ name: "summary", type: "text" }],
+          },
+        ],
+      },
+    });
+    introspectSpy.mockResolvedValue(
+      liveSnapshot("dc_posts", [
+        ...reservedColumns("dc_posts"),
+        { name: "body", type: "text", nullable: true },
+      ])
+    );
+    // The refusal as the terminal dispatcher throws it: its pairs ride on it, and the apply hands
+    // the error back as the failure's details.
+    const refusal = new TTYRequiredError(
+      "Schema change needs confirmation.\n2 rename candidate(s): body -> summary on dc_posts, _site_title -> site_title on single_site_settings",
+      [
+        { tableName: "dc_posts", fromColumn: "body", toColumn: "summary" },
+        {
+          tableName: "single_site_settings",
+          fromColumn: "_site_title",
+          toColumn: "site_title",
+        },
+      ]
+    );
+    pipelineApplySpy.mockResolvedValue({
+      success: false,
+      statementsExecuted: 0,
+      renamesApplied: 0,
+      error: {
+        code: "CONFIRMATION_REQUIRED_NO_TTY",
+        message: refusal.message,
+        details: refusal,
+      },
+    });
+    const consoleSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { reloadNextlyConfig } = await import("../reload-config");
+    await reloadNextlyConfig({ resolver: buildResolver() });
+
+    const warningArg = consoleSpy.mock.calls[0]?.[0] as string;
+    expect(warningArg).toContain("Schema change needs your confirmation");
+    // One line, for the Single's pair only: `body -> summary` is an ordinary rename.
+    const hints = warningArg
+      .split("\n")
+      .filter(line => line.includes("leading underscore"));
+    expect(hints).toHaveLength(1);
+    expect(hints[0]).toContain("single_site_settings._site_title");
+    expect(hints[0]).not.toContain("dc_posts");
+
+    consoleSpy.mockRestore();
+  });
+
   it("passes the injected dispatcher straight into the pipeline", async () => {
     loadConfigSpy.mockResolvedValue({
       config: {
@@ -2726,6 +2890,99 @@ describe("reloadNextlyConfig", () => {
       promptDispatcher: PromptDispatcher;
     };
     expect(deps.promptDispatcher).toBe(fakeDispatcher);
+  });
+
+  it("hands the push a drop judgement that names a Single column an earlier release made under the wrong name", async () => {
+    // A reload given no dispatcher builds one from the Singles it reloaded and constructs the push
+    // with it, so the dispatcher asked here is the one the push holds: a reload that stopped
+    // building it from those Singles, or stopped handing it over, fails. A translated Single, laid
+    // out as every installation lays its Singles out: `HeroText` is read from the translations
+    // table, and the main table's `_hero_text` is one the push plans to drop. A Single without a
+    // slug rides along, as a config mid-edit can hold one, and names nothing. `views` stays on the
+    // main table, which lacks it, so the reload has a change to push and constructs the push.
+    loadConfigSpy.mockResolvedValue({
+      config: {
+        singles: [
+          { fields: [{ name: "Other", type: "text" }] },
+          {
+            slug: "site-settings",
+            localized: true,
+            fields: [
+              { name: "HeroText", type: "text" },
+              { name: "views", type: "number" },
+            ],
+          },
+        ],
+      },
+    });
+    introspectSpy.mockResolvedValue(
+      buildSnapshot([
+        {
+          name: "single_site_settings",
+          columns: reservedColumns("single_site_settings"),
+        },
+      ])
+    );
+    // The registry records no translated entity yet, so nothing is leaving translation: a reload
+    // with a translated entity reads it before the push, and this file's adapter answers no query.
+    const recordedShapes = [
+      CollectionRegistryService,
+      SingleRegistryService,
+      FieldGroupRegistryService,
+    ].map(service =>
+      vi
+        .spyOn(service.prototype, "getAllTranslationShapes")
+        .mockResolvedValue([])
+    );
+    const { reloadNextlyConfig } = await import("../reload-config");
+    try {
+      await reloadNextlyConfig({
+        resolver: buildResolver({
+          singleSyncResult: {
+            created: [],
+            updated: ["site-settings"],
+            unchanged: [],
+          },
+        }),
+      });
+    } finally {
+      for (const spy of recordedShapes) spy.mockRestore();
+    }
+
+    expect(pipelineCtorSpy).toHaveBeenCalledTimes(1);
+    const deps = pipelineCtorSpy.mock.calls[0]?.[0] as {
+      promptDispatcher: PromptDispatcher;
+    };
+    const dispatcher = deps.promptDispatcher;
+
+    // Asked, with nobody to answer, about that drop.
+    const refusal = await dispatcher
+      .dispatch({
+        candidates: [],
+        events: [
+          {
+            id: "destructive_drop:single_site_settings._hero_text",
+            kind: "destructive_drop",
+            tableName: "single_site_settings",
+            columnName: "_hero_text",
+            columnType: "text",
+            tableRowCount: 1,
+            applicableResolutions: ["confirm_drop", "abort"],
+          },
+        ],
+        classification: "interactive",
+        channel: "terminal",
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as Error
+      );
+
+    // Listed without a count, as the event carries none here.
+    expect(refusal?.message).toContain(
+      "column single_site_settings._hero_text: "
+    );
+    expect(refusal?.message).toContain("under the wrong name");
   });
 
   describe("component support", () => {
@@ -4127,6 +4384,59 @@ describe("reloadNextlyConfig", () => {
       expect(registry.getHookCount("afterRead", SLUG)).toBe(1);
     });
 
+    it("stops listing and running a turned-off plugin's AI tasks, and lists them again when it is on", async () => {
+      // Its AI tasks follow its hooks: kept, not listed or run, while the
+      // reloaded config has it off or deleted, and back once it is on again.
+      setInitializedPlugins(["task-plugin"]);
+      recordStartedAITasks(
+        collectAITasks([
+          {
+            name: "task-plugin",
+            version: "1.0.0",
+            nextly: "*",
+            contributes: {
+              aiTasks: [
+                {
+                  name: "alt-text",
+                  version: 1,
+                  title: "Alt text",
+                  description: "Describes an image.",
+                  input: z.object({}),
+                  output: z.object({ alt: z.string() }),
+                  role: "vision",
+                  instructions: "Describe it.",
+                  resultGoesTo: "caller",
+                },
+              ],
+            },
+          },
+        ]),
+        ["task-plugin"]
+      );
+      const listed = () =>
+        recordedAITasks().map(task => `${task.owner}/${task.name}`);
+      const { reloadNextlyConfig } = await import("../reload-config");
+      try {
+        for (const [plugins, expected] of [
+          [[{ name: "task-plugin", enabled: false }], []],
+          [[{ name: "task-plugin", enabled: true }], ["task-plugin/alt-text"]],
+          // Deleted from the config outright, not only switched off.
+          [[], []],
+        ] as const) {
+          loadConfigSpy.mockResolvedValue({
+            config: {
+              plugins: [...plugins],
+              collections: [settledCollection()],
+            },
+          });
+          await reloadNextlyConfig({ resolver: buildResolver() });
+          expect(listed()).toEqual(expected);
+        }
+      } finally {
+        forgetAITaskRegistry();
+      }
+    });
+
     it("has exactly the landing points its paths need", () => {
       // A count rather than a proof. The scan this replaces looked for a
       // resolution in the lines before each early return, and passed while the
@@ -4138,7 +4448,8 @@ describe("reloadNextlyConfig", () => {
         new URL("../reload-config.ts", import.meta.url),
         "utf8"
       );
-      const commits = source.match(/^\s*commitReload\(/gm) ?? [];
+      // Awaited at each landing: it brings review state into line with the workflows it lands.
+      const commits = source.match(/^\s*(?:await\s+)?commitReload\(/gm) ?? [];
       // A start's reload with every entity unchanged since the last start,
       // empty targets, the no-DDL branch, and after a successful apply. Two
       // branches deliberately publish nothing: the post-apply localization

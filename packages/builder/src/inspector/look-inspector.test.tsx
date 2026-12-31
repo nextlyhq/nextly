@@ -28,7 +28,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { StyleStateBinding } from "./inspector-panel-types";
 import { InspectorPanel } from "./inspector-panel";
 import { siteOrientationOf } from "../styles/side-orientation";
@@ -61,6 +61,18 @@ beforeAll(() => {
         editor: { label: "Button" },
         props: {},
         supports: { typography: true, color: true },
+        render: () => null,
+      },
+      {
+        // A button that can be disabled, so its styles offer Disabled.
+        name: "acme/push",
+        version: 1,
+        description: "A button that can be disabled.",
+        example: { props: {} },
+        editor: { label: "Push" },
+        props: {},
+        supports: { typography: true, color: true },
+        mayBeDisabled: true,
         render: () => null,
       },
       {
@@ -164,7 +176,7 @@ function mount(lookId: string, selectedId: string | null = null) {
 
 /** Set the Opacity field, under Effects, and leave it. */
 function setOpacity(percent: string): void {
-  // Open unless it already is, as it is when the look sets a value there.
+  // Open unless it already is: a value the look sets there doesn't open it.
   const effects = screen.getByRole("button", { name: /^Effects/ });
   if (effects.getAttribute("aria-expanded") !== "true")
     fireEvent.click(effects);
@@ -176,7 +188,7 @@ function setOpacity(percent: string): void {
 describe("editing a look with no block selected", () => {
   it("names the block's own look and who an edit reaches, in the bar's exact words", () => {
     mount(own.id);
-    expect(screen.getByText("A look for Box blocks")).toBeDefined();
+    expect(screen.getByText("A block style for Box blocks")).toBeDefined();
     const bar = screen.getByRole("group", { name: "Editing Plain" });
     expect(bar.querySelector(".nx-look-bar__line")?.textContent).toBe(
       "Editing Plain · every Box"
@@ -393,11 +405,16 @@ describe("a look's sides, named by the site's direction", () => {
     return canvas;
   }
 
-  /** Open the Border section, which is folded while Spacing is open. */
+  /**
+   * Open the Border section, which is folded while Spacing is open, with
+   * its width's sides listed: "Same on all sides" turned off.
+   */
   function openBorder(): void {
     const border = screen.getByRole("button", { name: /^Border/ });
     if (border.getAttribute("aria-expanded") !== "true")
       fireEvent.click(border);
+    const linked = screen.getByRole("button", { name: "Same on all sides" });
+    if (linked.getAttribute("aria-pressed") === "true") fireEvent.click(linked);
   }
 
   afterEach(() => {
@@ -413,17 +430,25 @@ describe("a look's sides, named by the site's direction", () => {
     ).map(label => label.textContent);
   }
 
-  /** The spacing box's field for one side, and which logical side it writes. */
+  /**
+   * The logical side a spacing row writes, by its property and its name on
+   * screen ("Padding right"), its sides set each on their own row.
+   */
   function sideOf(name: string): string | null | undefined {
-    const box = window.document.querySelector(".nx-spacing-box");
-    expect(box).not.toBeNull();
-    return within(box as HTMLElement)
-      .getByLabelText(name)
-      .closest("[data-side]")
-      ?.getAttribute("data-side");
+    const [property = "", side = ""] = name.split(" ");
+    const group = screen.getByRole("group", { name: property });
+    const split = within(group).queryByRole("button", {
+      name: /Set each side/,
+    });
+    if (split !== null) fireEvent.click(split);
+    const row = side.charAt(0).toUpperCase() + side.slice(1);
+    return [...group.querySelectorAll(".nx-spacing-row__label")]
+      .find(label => label.textContent === row)
+      ?.closest("[data-sides]")
+      ?.getAttribute("data-sides");
   }
 
-  it("draws the spacing box with Top, Right, Bottom, Left on a left-to-right site", () => {
+  it("names the spacing rows Top, Right, Bottom, Left on a left-to-right site", () => {
     mountOnSite("ltr");
     expect(sideOf("Padding top")).toBe("blockStart");
     expect(sideOf("Padding right")).toBe("inlineEnd");
@@ -432,9 +457,9 @@ describe("a look's sides, named by the site's direction", () => {
     openBorder();
     expect(labelsOf("border").slice(0, 4)).toEqual([
       "Top",
+      "Right",
       "Bottom",
       "Left",
-      "Right",
     ]);
     expect(labelsOf("borderRadius")).toEqual([
       "Top left",
@@ -446,7 +471,7 @@ describe("a look's sides, named by the site's direction", () => {
     expect(screen.queryByText("Inline end")).toBeNull();
   });
 
-  it("mirrors the box on a right-to-left site, as a block's box does", () => {
+  it("mirrors the rows on a right-to-left site, as a block's do", () => {
     mountOnSite("rtl");
     // Inline start is the right edge on a right-to-left site.
     expect(sideOf("Padding right")).toBe("inlineStart");
@@ -455,8 +480,8 @@ describe("a look's sides, named by the site's direction", () => {
     openBorder();
     expect(labelsOf("border").slice(0, 4)).toEqual([
       "Top",
-      "Bottom",
       "Right",
+      "Bottom",
       "Left",
     ]);
     expect(labelsOf("borderRadius")).toEqual([
@@ -467,7 +492,7 @@ describe("a look's sides, named by the site's direction", () => {
     ]);
   });
 
-  it("mirrors the box when the site's direction changes while the look is open", async () => {
+  it("mirrors the rows when the site's direction changes while the look is open", async () => {
     // The canvas is watched, as it is for a block: a page drawn again in the
     // other direction re-reads the site's direction.
     let direction: "ltr" | "rtl" = "ltr";
@@ -490,9 +515,9 @@ describe("a look's sides, named by the site's direction", () => {
     });
   });
 
-  it("draws a right-to-left site's box mirrored from the first paint", () => {
+  it("names a right-to-left site's rows mirrored from the first paint", () => {
     // Read on the first render, before any effect runs: an effect-only read
-    // would paint a left-to-right box first and mirror it a frame later.
+    // would name the rows left to right first and mirror them a frame later.
     const canvas = window.document.createElement("div");
     const real = window.getComputedStyle.bind(window);
     vi.spyOn(window, "getComputedStyle").mockImplementation(((
@@ -509,14 +534,10 @@ describe("a look's sides, named by the site's direction", () => {
     function FirstPaint(): null {
       // Runs after React's commit and before passive effects re-render.
       React.useLayoutEffect(() => {
-        const box = window.document.querySelector(".nx-spacing-box");
         seen.push(
-          box === null
-            ? undefined
-            : within(box as HTMLElement)
-                .getByLabelText("Padding right")
-                .closest("[data-side]")
-                ?.getAttribute("data-side")
+          window.document
+            .querySelector('[data-property="padding"] [data-sides]')
+            ?.getAttribute("data-sides")
         );
       }, []);
       return null;
@@ -536,7 +557,10 @@ describe("a look's sides, named by the site's direction", () => {
         <FirstPaint />
       </>
     );
-    expect(seen).toEqual(["inlineStart"]);
+    // Drawn linked from the first paint, Top & bottom first; split, the
+    // right row is the inline start.
+    expect(seen).toEqual(["blockStart blockEnd"]);
+    expect(sideOf("Padding right")).toBe("inlineStart");
   });
 
   it("names the sides left to right while the canvas can't say", () => {
@@ -611,7 +635,7 @@ describe("a block style's states and devices, in the style editor", () => {
       screen
         .getByRole("group", { name: "Editing Ghost" })
         .querySelector(".nx-look-bar__note")?.textContent
-    ).toBe("Changes every Button using Ghost on every page");
+    ).toBe("Changes every Button using Ghost, on every page");
   });
 
   it("offers Normal, Hover, Focus and Pressed, and names the device the top bar edits", async () => {
@@ -634,6 +658,47 @@ describe("a block style's states and devices, in the style editor", () => {
       expect.stringContaining("Focus"),
       expect.stringContaining("Pressed"),
     ]);
+  });
+
+  it("offers Disabled too in the style of a block that can be disabled", async () => {
+    const plain: NamedClass = {
+      ...ghost,
+      id: "look:acme/push:plain",
+      slug: "push-plain",
+      label: "Plain",
+      blockType: "acme/push",
+    };
+    render(
+      <InspectorPanel
+        editor={editorFor(null)}
+        classLibrary={[plain]}
+        sharedStyles={{ mayChange: true, writeStyles: vi.fn() }}
+        lookEditing={{
+          look: { id: plain.id, blockType: "acme/push" },
+          onExit: () => {},
+        }}
+        styleState={STAYS_NORMAL}
+      />
+    );
+    const bar = screen.getByRole("group", { name: "Editing Plain" });
+    fireEvent.pointerDown(
+      within(bar).getByRole("button", { name: /^State: / }),
+      { button: 0, pointerType: "mouse" }
+    );
+    const items = await screen.findAllByRole("menuitemradio");
+    expect(items.map(item => item.textContent)).toEqual([
+      "Normal",
+      "Hover",
+      "Focus",
+      "Pressed",
+      "Disabled",
+    ]);
+    fireEvent.click(items[4] as HTMLElement);
+    expect(
+      await screen.findByText(
+        "You are editing Disabled. Normal stays as it is."
+      )
+    ).toBeTruthy();
   });
 
   it("offers the switch with no state choice from the host at all", () => {
@@ -664,7 +729,7 @@ describe("a block style's states and devices, in the style editor", () => {
     );
     await chooseState("Hover");
     expect(
-      screen.getByText("You are editing the Hover look. Normal stays as it is.")
+      screen.getByText("You are editing Hover. Normal stays as it is.")
     ).toBeTruthy();
     view.rerender(
       <Host writeStyles={vi.fn()} library={[ghost, other]} lookId={other.id} />
@@ -675,7 +740,7 @@ describe("a block style's states and devices, in the style editor", () => {
         { name: /^State: Normal/ }
       )
     ).toBeTruthy();
-    expect(screen.queryByText(/You are editing the Hover look/)).toBeNull();
+    expect(screen.queryByText(/You are editing Hover/)).toBeNull();
     // Back on the first look, it opens at Normal again, not the Hover it
     // was left at.
     view.rerender(<Host writeStyles={vi.fn()} library={[ghost, other]} />);
@@ -706,7 +771,7 @@ describe("a block style's states and devices, in the style editor", () => {
     ).toBeTruthy();
     const text = screen.getByRole("button", { name: /^Text/ });
     if (text.getAttribute("aria-expanded") !== "true") fireEvent.click(text);
-    const colour = screen.getByRole("textbox", { name: /^Colour( |$)/ });
+    const colour = screen.getByRole("textbox", { name: /^Color( |$)/ });
     fireEvent.change(colour, { target: { value: "#ff0000" } });
     fireEvent.blur(colour);
     await waitFor(() => expect(writeStyles).toHaveBeenCalled());

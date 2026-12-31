@@ -19,13 +19,24 @@
  * @module plugins/plugin-consent
  * @since 1.0.0
  */
+import { z } from "zod";
+
 import { NextlyError } from "../errors/nextly-error";
 import { traceDeclaredEntities } from "../shared/lib/declared-entity-trace";
 import { copyPlainValues, isPlainObject } from "../shared/lib/plain-copy";
 
+import {
+  copyOfDefinition,
+  partStatesOf,
+  type PluginPartState,
+} from "./part-states";
 import { setupConfigKeysOf } from "./plugin-config-view";
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
+import {
+  privateHostEntrySchema,
+  withoutUserinfo,
+} from "./runtime/address-rules";
 
 /**
  * @experimental What the app grants plugins beyond their own manifests, by
@@ -46,6 +57,23 @@ export interface PluginConsent {
    * (`snapshotPluginConsent`) carries it.
    */
   login?: readonly string[];
+  /**
+   * Plugins allowed `capabilities.auth.aiAppPasses`: `ctx.auth.aiAppPasses`,
+   * which issues passes that let AI apps act for the people who connect
+   * them. From `auth.aiAppPassPlugins` in `nextly.config.ts`. Optional so a
+   * consent written before the listing still reads; every consent the boot
+   * holds (`snapshotPluginConsent`) carries it.
+   */
+  aiAppPasses?: readonly string[];
+  /**
+   * The loopback and private hosts each plugin's `ctx.fetch` may reach, by
+   * plugin name, in each entry's canonical spelling. From
+   * `security.pluginPrivateHosts` in `nextly.config.ts`. They add to a plugin
+   * that declares `capabilities.net.outbound` and give nothing to one that
+   * does not. Optional so a consent written before the listing still reads;
+   * every consent the boot holds (`snapshotPluginConsent`) carries it.
+   */
+  privateHosts?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** No plugin is granted anything: what an app that lists nothing gets. */
@@ -63,11 +91,19 @@ export const NO_PLUGIN_CONSENT: PluginConsent = snapshotPluginConsent({
  */
 export function pluginConsentFromConfig(config: {
   db?: { rawSqlPlugins?: readonly string[] };
-  auth?: { loginPlugins?: readonly string[] };
+  auth?: {
+    loginPlugins?: readonly string[];
+    aiAppPassPlugins?: readonly string[];
+  };
+  security?: {
+    pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
+  };
 }): PluginConsent {
   return snapshotPluginConsent({
     rawSql: config.db?.rawSqlPlugins ?? [],
     login: config.auth?.loginPlugins ?? [],
+    aiAppPasses: config.auth?.aiAppPassPlugins ?? [],
+    privateHosts: config.security?.pluginPrivateHosts,
   });
 }
 
@@ -84,7 +120,151 @@ export function snapshotPluginConsent(consent: PluginConsent): PluginConsent {
   return Object.freeze({
     rawSql: Object.freeze([...consent.rawSql]),
     login: Object.freeze([...(consent.login ?? [])]),
+    aiAppPasses: Object.freeze([...(consent.aiAppPasses ?? [])]),
+    privateHosts: snapshotPrivateHosts(consent.privateHosts),
   });
+}
+
+/**
+ * The consent a boot holds, read once from the config it was handed.
+ *
+ * The caller's consent, frozen; its private hosts are read from
+ * `security.pluginPrivateHosts` when it carries none, as a consent passed in
+ * directly (rather than built by `pluginConsentFromConfig`) may not. Taken
+ * before any `setup` runs, and the one copy both the start line and every
+ * plugin context read, so what the start says is what the plugins get.
+ */
+export function bootPluginConsent(config: {
+  pluginConsent?: PluginConsent;
+  security?: {
+    pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
+  };
+}): PluginConsent {
+  const consent = config.pluginConsent;
+  return snapshotPluginConsent({
+    rawSql: consent?.rawSql ?? [],
+    login: consent?.login,
+    aiAppPasses: consent?.aiAppPasses,
+    privateHosts: consent?.privateHosts ?? config.security?.pluginPrivateHosts,
+  });
+}
+
+/**
+ * The shape of `security.pluginPrivateHosts`: plugin names to lists of exact
+ * entries, each checked and rewritten to its canonical spelling by the one
+ * entry parser `ctx.fetch` matches with (`privateHostEntrySchema`).
+ */
+const PRIVATE_HOSTS_SHAPE = z.record(
+  z.string().min(1),
+  z.array(privateHostEntrySchema)
+);
+
+/**
+ * The owner's private hosts, checked and frozen, or a start refusal naming
+ * the entry that is wrong and why.
+ *
+ * Checked here because this is where the app's config becomes the grants
+ * the boot and the CLI hold, so a bad entry stops the start rather than
+ * failing quietly on the first request that would have used it.
+ */
+function snapshotPrivateHosts(
+  raw: unknown
+): Readonly<Record<string, readonly string[]>> {
+  if (raw === undefined) return Object.freeze({});
+  const parsed = PRIVATE_HOSTS_SHAPE.safeParse(raw);
+  if (!parsed.success) {
+    throw privateHostsRefusal(raw, parsed.error.issues[0]);
+  }
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(parsed.data).map(([name, hosts]) => [
+        name,
+        Object.freeze([...new Set(hosts)]),
+      ])
+    )
+  );
+}
+
+/** The value the owner wrote at an issue's path, when it names an entry. */
+function entryAt(raw: unknown, path: readonly PropertyKey[]): unknown {
+  const [plugin, index] = path;
+  if (typeof plugin !== "string" || typeof index !== "number") return undefined;
+  const list = isPlainObject(raw) ? raw[plugin] : undefined;
+  return Array.isArray(list) ? (list as unknown[])[index] : undefined;
+}
+
+/** The start refusal for a `security.pluginPrivateHosts` that does not parse. */
+function privateHostsRefusal(
+  raw: unknown,
+  issue: { path: PropertyKey[]; message: string }
+): NextlyError {
+  const entry = entryAt(raw, issue.path);
+  const where =
+    typeof entry === "string"
+      ? // Echoed without credentials an entry shaped like a URL may carry.
+        `the entry ${JSON.stringify(withoutUserinfo(entry))} for plugin "${String(issue.path[0])}"`
+      : `the value at "${issue.path.map(String).join(".")}"`;
+  return resolutionError(
+    "invalid-private-host",
+    `security.pluginPrivateHosts is invalid: ${where} ${issue.message}. ` +
+      `Each entry is one exact host, a hostname or a loopback or private IP address, with an optional port, such as "localhost:11434" or "192.168.1.20:11434".`,
+    {
+      configKey: "security.pluginPrivateHosts",
+      path: issue.path.map(String),
+      problem: issue.message,
+    }
+  );
+}
+
+/** The owner's private hosts for one plugin, by the name the boot resolved. */
+export function privateHostsFor(
+  consent: PluginConsent | undefined,
+  pluginName: string
+): readonly string[] {
+  const hosts = consent?.privateHosts;
+  if (hosts === undefined || !Object.hasOwn(hosts, pluginName)) return [];
+  return hosts[pluginName];
+}
+
+/**
+ * What the start says about `security.pluginPrivateHosts`: one line naming
+ * every private host a configured plugin may reach, and a warning for each
+ * name that opens nothing.
+ *
+ * A name opens something only for an enabled plugin whose manifest declares
+ * `capabilities.net.outbound`; any other name, a misspelling most likely,
+ * is a listing that reads as working and is not, so it is said.
+ */
+export function privateHostsNotices(
+  plugins: readonly PluginDefinition[],
+  consent: PluginConsent
+): { line: string | undefined; warnings: string[] } {
+  const reaching = new Set(
+    plugins
+      .filter(
+        plugin =>
+          plugin.enabled !== false &&
+          plugin.capabilities?.net?.outbound !== undefined
+      )
+      .map(plugin => plugin.name)
+  );
+  const named = Object.entries(consent.privateHosts ?? {}).filter(
+    ([, hosts]) => hosts.length > 0
+  );
+  const granted = named.filter(([name]) => reaching.has(name));
+  const warnings = named
+    .filter(([name]) => !reaching.has(name))
+    .map(
+      ([name]) =>
+        `security.pluginPrivateHosts names "${name}", which matches no enabled plugin that declares capabilities.net.outbound, so it opens nothing. Remove it, or correct the name if it is misspelt.`
+    );
+  const line =
+    granted.length === 0
+      ? undefined
+      : `Plugins may reach these private hosts, as security.pluginPrivateHosts names them: ${granted
+          .map(([name, hosts]) => `"${name}": ${hosts.join(", ")}`)
+          .join("; ")}.`;
+  return { line, warnings };
 }
 
 /**
@@ -106,20 +286,24 @@ const PLUGIN_CODE_KEYS = [
  * app or the boot holds. An accessor is read once, here, so a manifest that
  * answers differently on a later read is judged on what the copy recorded.
  * A definition that is not a plain object keeps its own data and, read
- * through its prototype, its lifecycle methods.
+ * through its prototype, its lifecycle methods. What its resolution recorded
+ * of its optional parts comes with the copy, and an accessor that throws is
+ * refused naming the plugin (`copyOfDefinition`).
  */
 export function copyPluginDefinitions(
   plugins: readonly PluginDefinition[]
 ): PluginDefinition[] {
-  return plugins.map(plugin => {
-    if (isPlainObject(plugin)) return copyPlainValues(plugin);
-    const copy = copyPlainValues({ ...plugin });
-    for (const key of PLUGIN_CODE_KEYS) {
-      const code: unknown = plugin[key];
-      if (typeof code === "function") Object.assign(copy, { [key]: code });
-    }
-    return copy;
-  });
+  return plugins.map(plugin =>
+    copyOfDefinition(plugin, () => {
+      if (isPlainObject(plugin)) return copyPlainValues(plugin);
+      const copy = copyPlainValues({ ...plugin });
+      for (const key of PLUGIN_CODE_KEYS) {
+        const code: unknown = plugin[key];
+        if (typeof code === "function") Object.assign(copy, { [key]: code });
+      }
+      return copy;
+    })
+  );
 }
 
 /**
@@ -129,7 +313,11 @@ export function copyPluginDefinitions(
  */
 export interface PreSetupPlugin {
   readonly name: string;
-  /** The `CONSENT_RULES` capabilities the manifest declared. */
+  /**
+   * The `CONSENT_RULES` capabilities the manifest declared, and
+   * `capabilities.net.outbound`, which the owner's private hosts are granted
+   * through (`PRIVATE_HOSTS_GRANT`).
+   */
   readonly declares: readonly string[];
   /**
    * The plugin's code as `[path, value]` pairs: each lifecycle function by
@@ -137,6 +325,8 @@ export interface PreSetupPlugin {
    * by reference, a primitive by value) under its path.
    */
   readonly code: readonly (readonly [string, unknown])[];
+  /** What became of its optional parts (`partStatesOf`). */
+  readonly parts: readonly PluginPartState[];
 }
 
 /**
@@ -156,11 +346,12 @@ export function recordPreSetupPlugins(
       Object.freeze({
         name: plugin.name,
         declares: Object.freeze(
-          CONSENT_RULES.filter(rule => rule.declares(plugin)).map(
-            rule => rule.capability
-          )
+          [...CONSENT_RULES, PRIVATE_HOSTS_GRANT]
+            .filter(rule => rule.declares(plugin))
+            .map(rule => rule.capability)
         ),
         code: pluginCode(plugin),
+        parts: partStatesOf(plugin),
       })
     )
   );
@@ -284,7 +475,35 @@ export function setupTransformerInput<C extends object>(
   if (isPlainObject(auth) && Array.isArray(auth.loginPlugins)) {
     auth.loginPlugins = Object.freeze([...(auth.loginPlugins as unknown[])]);
   }
+  // The AI-app pass listing likewise, in the same block.
+  if (isPlainObject(auth) && Array.isArray(auth.aiAppPassPlugins)) {
+    auth.aiAppPassPlugins = Object.freeze([
+      ...(auth.aiAppPassPlugins as unknown[]),
+    ]);
+  }
+  // The owner's private hosts arrive frozen too. The grant is read from the
+  // consent taken before any transformer ran, so editing them changes
+  // nothing; frozen, an edit in place fails the transformer and the start
+  // names it, rather than reading as if it had worked.
+  const security = input.security;
+  if (isPlainObject(security) && isPlainObject(security.pluginPrivateHosts)) {
+    security.pluginPrivateHosts = frozenLists(security.pluginPrivateHosts);
+  }
   return input as C & { plugins: PluginDefinition[] };
+}
+
+/** A copy of a record of lists, with the record and every list frozen. */
+function frozenLists(
+  record: Record<string, unknown>
+): Readonly<Record<string, unknown>> {
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(record).map(([key, value]) => [
+        key,
+        Array.isArray(value) ? Object.freeze([...(value as unknown[])]) : value,
+      ])
+    )
+  );
 }
 
 /**
@@ -298,13 +517,38 @@ export interface PluginGrants {
   readonly rawSql: readonly string[];
   /** Plugins that may finish logins (`AUTH_LOGIN_RULE`). */
   readonly login: readonly string[];
+  /**
+   * Plugins given `ctx.auth.aiAppPasses` (`AI_APP_PASSES_RULE`): those whose
+   * manifest declared `capabilities.auth.aiAppPasses` when the list was
+   * resolved, which the app lists in `auth.aiAppPassPlugins`. Optional so a
+   * verdict built before it still reads, holding none.
+   */
+  readonly aiAppPasses?: readonly string[];
 }
 
 /** Nothing granted: what a context built outside a boot receives. */
 export const NO_PLUGIN_GRANTS: PluginGrants = Object.freeze({
   rawSql: Object.freeze([]),
   login: Object.freeze([]),
+  aiAppPasses: Object.freeze([]),
 });
+
+/**
+ * The grants the boot registered, or none when the container holds no boot:
+ * a context built without one is granted nothing.
+ */
+export function readPluginGrants(
+  getService: (name: string) => unknown
+): PluginGrants {
+  try {
+    return (
+      (getService("pluginGrants") as PluginGrants | undefined) ??
+      NO_PLUGIN_GRANTS
+    );
+  } catch {
+    return NO_PLUGIN_GRANTS;
+  }
+}
 
 /**
  * The grants a resolved plugin list holds: every enabled plugin that declares
@@ -325,13 +569,19 @@ export function decidePluginGrants(
   return Object.freeze({
     rawSql: granted(RAW_SQL_RULE),
     login: granted(AUTH_LOGIN_RULE),
+    aiAppPasses: granted(AI_APP_PASSES_RULE),
   });
 }
 
+/** The `PluginConsent` keys that list plugins by name. */
+export type ConsentKey = "rawSql" | "login" | "aiAppPasses";
+
 /** One capability that needs the app's consent. */
-interface ConsentRule {
+export interface ConsentRule {
   /** The manifest key, as an author writes it. */
   capability: string;
+  /** Where `capabilities` holds it, as the group and the key in it. */
+  manifestPath: readonly [group: string, key: string];
   /** What holding it gives the plugin, for the refusal. */
   grants: string;
   /** Whether a plugin's manifest declares the capability. */
@@ -342,12 +592,16 @@ interface ConsentRule {
   configLine: (names: readonly string[]) => string;
   /** The config key the app lists names under. */
   configKey: string;
-  /** The `PluginConsent` key the listing is carried under. */
-  consentKey: keyof PluginConsent;
+  /**
+   * The `PluginConsent` key the listing is carried under: one of the
+   * name lists, never the owner's private hosts, which grant per plugin.
+   */
+  consentKey: ConsentKey;
 }
 
 const RAW_SQL_RULE: ConsentRule = {
   capability: "capabilities.db.rawSql",
+  manifestPath: ["db", "rawSql"],
   grants: "the live database handle at ctx.db.raw, which reaches every table",
   declares: plugin => plugin.capabilities?.db?.rawSql === true,
   listed: consent => consent.rawSql,
@@ -381,6 +635,7 @@ export function isLoginCapable(plugin: PluginDefinition): boolean {
  */
 const AUTH_LOGIN_RULE: ConsentRule = {
   capability: "capabilities.auth.login or a determineUser auth hook",
+  manifestPath: ["auth", "login"],
   grants:
     "the ability to finish logins with ctx.auth.completeLogin, signing in whichever account it names",
   declares: isLoginCapable,
@@ -391,7 +646,30 @@ const AUTH_LOGIN_RULE: ConsentRule = {
   consentKey: "login",
 };
 
-const CONSENT_RULES: readonly ConsentRule[] = [RAW_SQL_RULE, AUTH_LOGIN_RULE];
+/**
+ * Issuing AI-app passes lets an AI app act for each person who connects it,
+ * with that person's roles, so a plugin holds it only when the app lists it,
+ * as it does for logins: a plugin update cannot add the reach quietly.
+ */
+const AI_APP_PASSES_RULE: ConsentRule = {
+  capability: "capabilities.auth.aiAppPasses",
+  manifestPath: ["auth", "aiAppPasses"],
+  grants:
+    "ctx.auth.aiAppPasses, which issues passes that let AI apps act for the people who connect them",
+  declares: plugin => plugin.capabilities?.auth?.aiAppPasses === true,
+  listed: consent => consent.aiAppPasses ?? [],
+  configLine: names =>
+    `auth: { aiAppPassPlugins: [${names.map(name => JSON.stringify(name)).join(", ")}] }`,
+  configKey: "auth.aiAppPassPlugins",
+  consentKey: "aiAppPasses",
+};
+
+/** Every capability that needs the app's consent, one rule each. */
+export const CONSENT_RULES: readonly ConsentRule[] = [
+  RAW_SQL_RULE,
+  AUTH_LOGIN_RULE,
+  AI_APP_PASSES_RULE,
+];
 
 /**
  * The name each resolved plugin copy carried when the boot decided its
@@ -514,15 +792,60 @@ export function namingTestConsentOption(
  */
 export function assertConsentDeclaredBeforeSetup(
   declared: readonly PreSetupPlugin[],
-  transformed: readonly PluginDefinition[]
+  transformed: readonly PluginDefinition[],
+  consent: PluginConsent = NO_PLUGIN_CONSENT
 ): void {
-  for (const rule of CONSENT_RULES) {
+  for (const { grant, holds } of setupGuardedGrants(consent)) {
     for (const plugin of transformed) {
-      if (plugin.enabled === false || !rule.declares(plugin)) continue;
-      const refusal = setupConsentRefusal(rule, plugin, declared);
+      if (plugin.enabled === false || !holds(plugin)) continue;
+      const refusal = setupConsentRefusal(grant, plugin, declared);
       if (refusal !== undefined) throw refusal;
     }
   }
+}
+
+/** What the check against the pre-setup record reads of a grant. */
+type SetupGuardedGrant = Pick<
+  ConsentRule,
+  "capability" | "grants" | "declares"
+>;
+
+/**
+ * The owner's private hosts, as a grant the pre-setup record guards.
+ *
+ * Granted by name, like the listings, so it belongs to the plugin the owner
+ * configured under that name: a transformer that drops that plugin and puts
+ * itself under the name, or replaces its code, must not inherit the hosts.
+ * Recorded as the manifest's `capabilities.net.outbound`, which a plugin must
+ * declare for the hosts to reach it at all.
+ */
+const PRIVATE_HOSTS_GRANT: SetupGuardedGrant = {
+  capability: "capabilities.net.outbound",
+  grants:
+    "ctx.fetch to the loopback and private hosts security.pluginPrivateHosts names for it",
+  declares: plugin => plugin.capabilities?.net?.outbound !== undefined,
+};
+
+/**
+ * Every grant a `setup` transformer is checked against, with which plugins
+ * on the transformed list hold it: each consent listing's capability, and
+ * `capabilities.net.outbound` for a plugin the owner names private hosts
+ * for. One check serves all of them, so a swapped plugin is refused the same
+ * way whichever grant it was after.
+ */
+function setupGuardedGrants(consent: PluginConsent): readonly {
+  grant: SetupGuardedGrant;
+  holds: (plugin: PluginDefinition) => boolean;
+}[] {
+  return [
+    ...CONSENT_RULES.map(rule => ({ grant: rule, holds: rule.declares })),
+    {
+      grant: PRIVATE_HOSTS_GRANT,
+      holds: plugin =>
+        PRIVATE_HOSTS_GRANT.declares(plugin) &&
+        privateHostsFor(consent, plugin.name).length > 0,
+    },
+  ];
 }
 
 /**
@@ -531,7 +854,7 @@ export function assertConsentDeclaredBeforeSetup(
  * under this name, with this code, before setup.
  */
 function setupConsentRefusal(
-  rule: ConsentRule,
+  rule: SetupGuardedGrant,
   plugin: PluginDefinition,
   declared: readonly PreSetupPlugin[]
 ): NextlyError | undefined {

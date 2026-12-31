@@ -20,7 +20,8 @@ import { Plus } from "lucide-react";
 import * as React from "react";
 
 import { stackTiers } from "../../canvas/columns-layout";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
+import { FieldRow } from "../field-row";
 import { HeldByLock } from "../held-by-lock";
 import type { PanelSection } from "../panel-section";
 import { arrowTo } from "../segment-choices";
@@ -72,7 +73,9 @@ function AddImages({
   return (
     <SettingSlot ids={["galleryAddImages"]}>
       <HeldByLock reasonId={held ? reasonId : undefined}>
-        <div className="nx-inspector__field" data-content-control="gallery-add">
+        {/* An action, not a setting: drawn on its own line, not as a row
+            with a label. */}
+        <div className="nx-gallery-add" data-content-control="gallery-add">
           <Button
             type="button"
             size="sm"
@@ -132,10 +135,11 @@ function CountTiles({
     if (!held && count !== undefined) onChoose(count);
   };
   return (
-    <div className="nx-inspector__field nx-gallery-columns__row">
-      <span className="nx-inspector__field-name" id={labelId}>
-        {label}
-      </span>
+    <FieldRow
+      label={label}
+      labelId={labelId}
+      className="nx-gallery-columns__row"
+    >
       <div
         role="radiogroup"
         aria-labelledby={labelId}
@@ -167,7 +171,7 @@ function CountTiles({
           </button>
         ))}
       </div>
-    </div>
+    </FieldRow>
   );
 }
 

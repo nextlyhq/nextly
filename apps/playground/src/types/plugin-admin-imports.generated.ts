@@ -14,26 +14,33 @@ import type * as siteConfig from "../../nextly.config";
 const registered = {
   "./src/dashboard/site-notes#SiteNotesCard": _p0.SiteNotesCard, // widget "playground/site-notes" of the site config
   "@nextlyhq/plugin-form-builder/admin#FormBuilderView": _p1.FormBuilderView,
+  "@nextlyhq/plugin-form-builder/admin#FormPagesCell": _p1.FormPagesCell,
   "@nextlyhq/plugin-form-builder/admin#NewSubmissionsCard": _p1.NewSubmissionsCard, // widget "form-builder/new-submissions" of plugin "@nextlyhq/plugin-form-builder"
   "@nextlyhq/plugin-form-builder/admin#SubmissionPage": _p1.SubmissionPage,
   "@nextlyhq/plugin-form-builder/admin#SubmissionsView": _p1.SubmissionsView,
+  "@nextlyhq/plugin-form-builder/admin#VisitorWordsPage": _p1.VisitorWordsPage,
   "@nextlyhq/plugin-page-builder/admin#BindingsToFixCard": _p2.BindingsToFixCard, // widget "page-builder/bindings-to-fix" of plugin "@nextlyhq/plugin-page-builder"
   "@nextlyhq/plugin-page-builder/admin#BindingsToFixPage": _p2.BindingsToFixPage,
   "@nextlyhq/plugin-page-builder/admin#BlocksField": _p2.BlocksField,
   "@nextlyhq/plugin-page-builder/admin#ComponentListTools": _p2.ComponentListTools,
+  "@nextlyhq/plugin-page-builder/admin#ComponentUseAsTabs": _p2.ComponentUseAsTabs,
+  "@nextlyhq/plugin-page-builder/admin#ComponentUsedOnCell": _p2.ComponentUsedOnCell,
   "@nextlyhq/plugin-page-builder/admin#DeleteComponentReplacement": _p2.DeleteComponentReplacement,
   "@nextlyhq/plugin-page-builder/admin#EntryDesignSection": _p2.EntryDesignSection,
   "@nextlyhq/plugin-page-builder/admin#FontsPage": _p2.FontsPage,
-  "@nextlyhq/plugin-page-builder/admin#LayoutListTools": _p2.LayoutListTools,
+  "@nextlyhq/plugin-page-builder/admin#HomepageBadgeCell": _p2.HomepageBadgeCell,
+  "@nextlyhq/plugin-page-builder/admin#NewComponentMenu": _p2.NewComponentMenu,
   "@nextlyhq/plugin-page-builder/admin#NewPageCreateDialog": _p2.NewPageCreateDialog,
   "@nextlyhq/plugin-page-builder/admin#PageBuilderOverview": _p2.PageBuilderOverview,
+  "@nextlyhq/plugin-page-builder/admin#PageBuilderSettingsPage": _p2.PageBuilderSettingsPage,
   "@nextlyhq/plugin-page-builder/admin#PageBuilderView": _p2.PageBuilderView,
-  "@nextlyhq/plugin-page-builder/admin#RemoveLayoutToolbarSlot": _p2.RemoveLayoutToolbarSlot,
-  "@nextlyhq/plugin-page-builder/admin#SetBuilderView": _p2.SetBuilderView,
+  "@nextlyhq/plugin-page-builder/admin#SetHomepageRowAction": _p2.SetHomepageRowAction,
   "@nextlyhq/plugin-page-builder/admin#ShownOnSection": _p2.ShownOnSection,
+  "@nextlyhq/plugin-page-builder/admin#SiteDefaultMark": _p2.SiteDefaultMark,
   "@nextlyhq/plugin-page-builder/admin#TemplateDeleteAction": _p2.TemplateDeleteAction,
   "@nextlyhq/plugin-page-builder/admin#TemplateDesignDetails": _p2.TemplateDesignDetails,
   "@nextlyhq/plugin-page-builder/admin#TemplateOwnDesigns": _p2.TemplateOwnDesigns,
+  "@nextlyhq/plugin-page-builder/admin#TemplateUsedOnCell": _p2.TemplateUsedOnCell,
   "@nextlyhq/plugin-page-builder/admin#TransferImport": _p2.TransferImport,
 } satisfies DeclaredComponentMap<typeof siteConfig>;
 

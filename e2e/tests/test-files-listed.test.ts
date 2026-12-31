@@ -38,10 +38,12 @@ function listedBy(config: string): string[] {
     path.dirname(require.resolve("@playwright/test/package.json")),
     "cli.js"
   );
-  // The main config's whole suite, the dev server's own specs included, and
-  // its JSON on stdout rather than in a file the environment names.
+  // The main config's whole suite, the dev server's own specs included (all
+  // their parts: a part is of the dev specs' run alone), and its JSON on
+  // stdout rather than in a file the environment names.
   const env: NodeJS.ProcessEnv = { ...process.env, E2E_SERVER: "dev" };
   delete env.E2E_DEV_SPECS_ONLY;
+  delete env.E2E_DEV_SPECS_PART;
   delete env.PLAYWRIGHT_JSON_OUTPUT_FILE;
   const listed = execFileSync(
     process.execPath,

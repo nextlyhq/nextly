@@ -3,7 +3,7 @@
  * remembers for them, and the changes they make to it.
  *
  *   GET /api/dashboard/setup   `{ collapsed, dismissed, skipped, resumable }`
- *   PUT /api/dashboard/setup   `{ collapsed?, dismissed?, skip?, retire?, sample? }`, one or more
+ *   PUT /api/dashboard/setup   `{ collapsed?, dismissed?, skip?, retire?, sample?, check? }`, one or more
  *
  * The reader is ALWAYS the signed-in person, never a parameter. An API key is
  * refused, as a person's own dashboard is not a key's; so is anyone but a
@@ -26,6 +26,14 @@
  * decline or record the site's answer has moved past is refused as a conflict
  * saying why; a record that fails again is an error, and the run stays as it
  * was. The answer carries the site's answer after the change.
+ *
+ * `check: "storage"` checks the storage images go to, for the whole site: one
+ * small file written through it, read back and deleted (`storage/setup-check`).
+ * A success is recorded for the site, so every super-admin's card ticks "Check
+ * image storage"; a failure is answered with where it stopped and the
+ * variables the storage reads that are not set, by name, never a value. It
+ * travels alone, as a sample answer does, and is refused where images are
+ * kept in the project's folder, which has nothing to check.
  *
  * Internal to the admin, not published API.
  *
@@ -51,9 +59,21 @@ import {
   readSetupState,
   type SetupState,
 } from "../domains/widgets/setup-reader";
-import { SETUP_SKIPPABLE_KINDS } from "../domains/widgets/setup-steps";
+import {
+  SETUP_SKIPPABLE_KINDS,
+  type SampleRoute,
+} from "../domains/widgets/setup-steps";
 import { NextlyError } from "../errors/nextly-error";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
+import {
+  checkStorage,
+  mediaUploadRoute,
+  recordStorageCheck,
+  storageInUse,
+  storagePlace,
+  type StorageCheckOutcome,
+} from "../storage/setup-check";
+import { getMediaStorage } from "../storage/storage";
 
 import { PRIVATE_NO_STORE_HEADERS, readCaller } from "./authenticated-read";
 import { readBoundedJsonBody } from "./read-json-body";
@@ -68,7 +88,11 @@ const MAX_SETUP_BODY_BYTES = 1024;
 const ALONE =
   "Send the sample answer on its own: `sample` cannot be combined with another change.";
 
-/** The change a PUT may make: at least one of the five, a sample answer alone. */
+/** Why a body naming the storage check and another change is refused. */
+const CHECK_ALONE =
+  "Send the storage check on its own: `check` cannot be combined with another change.";
+
+/** The change a PUT may make: at least one of the six, a sample answer or a check alone. */
 const setupChange = z
   .object({
     collapsed: z.boolean().optional(),
@@ -88,6 +112,7 @@ const setupChange = z
         z.object({ record: z.string().min(1).max(100) }).strict(),
       ])
       .optional(),
+    check: z.literal("storage").optional(),
   })
   .strict()
   .refine(
@@ -96,10 +121,11 @@ const setupChange = z
       change.dismissed !== undefined ||
       change.skip !== undefined ||
       change.retire !== undefined ||
-      change.sample !== undefined,
+      change.sample !== undefined ||
+      change.check !== undefined,
     {
       message:
-        "Name at least one of collapsed, dismissed, skip, retire or sample.",
+        "Name at least one of collapsed, dismissed, skip, retire, sample or check.",
     }
   )
   // A sample answer is the site's and cannot be undone; sent with a change that
@@ -111,9 +137,54 @@ const setupChange = z
       (change.collapsed === undefined &&
         change.dismissed === undefined &&
         change.skip === undefined &&
-        change.retire === undefined),
+        change.retire === undefined &&
+        change.check === undefined),
     { message: ALONE }
+  )
+  // A check writes into the site's storage: it is asked for on its own, never
+  // as a side effect of another change.
+  .refine(
+    change =>
+      change.check === undefined ||
+      (change.collapsed === undefined &&
+        change.dismissed === undefined &&
+        change.skip === undefined &&
+        change.retire === undefined),
+    { message: CHECK_ALONE }
   );
+
+/**
+ * Checks the storage images go to, and records a success for the whole site.
+ * Refused where images are kept in the project's folder: the card offers no
+ * check there, and a write into the project's own folder proves nothing.
+ */
+async function checkImageStorage(now: Date): Promise<StorageCheckOutcome> {
+  const { adapter, folder } = mediaUploadRoute(getMediaStorage());
+  const { type } = storageInUse(adapter);
+  if (type === "local") {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "Images are kept in the project folder, which has nothing to check.",
+    });
+  }
+  // Under the media collection's own folder, as an upload is written, so a
+  // storage whose keys reach only that folder passes as its uploads do; and
+  // recorded with that folder, so a new one is checked again.
+  const outcome = await checkStorage(
+    adapter,
+    process.env,
+    folder === undefined ? {} : { folder }
+  );
+  if (outcome.ok) {
+    await recordStorageCheck(
+      getService("metaService"),
+      storagePlace(adapter, folder),
+      now
+    );
+  }
+  return outcome;
+}
 
 /**
  * Applies a sample-content answer for the whole site, as `by`, and answers
@@ -179,50 +250,75 @@ export const getDashboardSetup = withErrorHandler(async (req: Request) => {
   });
 });
 
-export const putDashboardSetup = withErrorHandler(async (req: Request) => {
-  const caller = await setupReader(req);
+/** The change a PUT names, or a refusal saying what a body may name. */
+type SetupChangeBody = z.infer<typeof setupChange>;
+
+/** Reads and judges the body, refusing one that names nothing it may, or mixes a lone change. */
+async function readSetupChange(req: Request): Promise<SetupChangeBody> {
   const parsed = setupChange.safeParse(
     await readBoundedJsonBody(req, MAX_SETUP_BODY_BYTES, {
       route: "dashboard-setup",
     })
   );
-  if (!parsed.success) {
-    if (parsed.error.issues.some(issue => issue.message === ALONE)) {
-      throw NextlyError.invalidInput({ message: ALONE });
-    }
-    throw NextlyError.invalidInput({
+  if (parsed.success) return parsed.data;
+  const alone = [ALONE, CHECK_ALONE].find(message =>
+    parsed.error.issues.some(issue => issue.message === message)
+  );
+  throw NextlyError.invalidInput({
+    message:
+      alone ??
+      'The body must name at least one of `collapsed` or `dismissed` (true or false), `skip: { kind, skipped }` with a kind that may be skipped, `retire: { sampleRefused }`, `sample` as `"decline"` or `{ record }`, or `check: "storage"`.',
+  });
+}
+
+/**
+ * Records "You're all set" for `caller` if every step the card draws is done,
+ * judged after any change sent with it, and answers what their card now
+ * remembers. Not recorded: a step the card draws is open as the host sees it
+ * now (the site changed since the card was read), or the record could not be
+ * written. Refused, so the card neither keeps saying it will not show again
+ * nor takes the request as done.
+ */
+async function retireSetup(
+  caller: ReadCaller,
+  route: SampleRoute
+): Promise<SetupState> {
+  await setupCardData(caller, new Date(), route);
+  const state = await readSetupState(caller.user.id);
+  if (state.retiredAt === undefined) {
+    throw NextlyError.conflict({
+      reason: "state",
       message:
-        'The body must name at least one of `collapsed` or `dismissed` (true or false), `skip: { kind, skipped }` with a kind that may be skipped, `retire: { sampleRefused }`, or `sample` as `"decline"` or `{ record }`.',
+        "Setup is not all set: a step is still open. Reload the dashboard to see it.",
     });
   }
-  const { collapsed, dismissed, skip, retire, sample } = parsed.data;
+  return state;
+}
+
+export const putDashboardSetup = withErrorHandler(async (req: Request) => {
+  const caller = await setupReader(req);
+  const { collapsed, dismissed, skip, retire, sample, check } =
+    await readSetupChange(req);
+  if (check !== undefined) {
+    const outcome = await checkImageStorage(new Date());
+    return respondMutation(outcome.ok ? "Checked." : "The check failed.", {
+      ...stateView(await readSetupState(caller.user.id)),
+      check: outcome,
+    });
+  }
   // First, so a retirement sent with it is judged with the site's answer.
   const answered =
     sample === undefined
       ? undefined
       : await answerSample(sample, caller.user.id);
-  let state = await changeSetupState(caller.user.id, {
+  const changed = await changeSetupState(caller.user.id, {
     ...(collapsed === undefined ? {} : { collapsed }),
     ...(dismissed === undefined ? {} : { dismissed }),
     ...(skip === undefined ? {} : { skip }),
   });
-  if (retire !== undefined) {
-    // After the change, so a skip sent with it counts; read again, as the
-    // retirement may now be recorded.
-    await setupCardData(caller, new Date(), retire);
-    state = await readSetupState(caller.user.id);
-    // Not recorded: a step the card draws is open as the host sees it now (the
-    // site changed since the card was read), or the record could not be
-    // written. Refused, so the card neither keeps saying it will not show
-    // again nor takes the request as done.
-    if (state.retiredAt === undefined) {
-      throw NextlyError.conflict({
-        reason: "state",
-        message:
-          "Setup is not all set: a step is still open. Reload the dashboard to see it.",
-      });
-    }
-  }
+  // After the change, so a skip sent with it counts.
+  const state =
+    retire === undefined ? changed : await retireSetup(caller, retire);
   return respondMutation("Saved.", {
     ...stateView(state),
     ...(answered === undefined ? {} : { sample: answered }),

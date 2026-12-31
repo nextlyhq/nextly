@@ -48,6 +48,29 @@ describe("modalIsOpen", () => {
     expect(modalIsOpen(document)).toBe(false);
   });
 
+  it("does not count a popover, which floats beside a control and is no modal", () => {
+    /*
+     * The page's recovery offer opens as a popover by the Save button, without
+     * taking focus, so the author can keep working on the page. The popover
+     * primitive draws it as an open dialog too, but inside the floating layer
+     * every popover is positioned in. Counted as a modal, it took Escape from
+     * a press on the canvas, which the popover in the editor's document never
+     * hears: the key did nothing at all.
+     */
+    mount(
+      '<div data-radix-popper-content-wrapper=""><div role="dialog" data-state="open"></div></div>'
+    );
+    expect(modalIsOpen(document)).toBe(false);
+  });
+
+  it("control: still sees a modal open beside a popover", () => {
+    // The popover is passed over, not every dialog after it.
+    document.body.innerHTML =
+      '<div data-radix-popper-content-wrapper=""><div role="dialog" data-state="open"></div></div>' +
+      '<div role="dialog" data-state="open"></div>';
+    expect(modalIsOpen(document)).toBe(true);
+  });
+
   it("answers false with no document at all", () => {
     // A server render has no DOM, and the editor's bindings are registered
     // before the first paint.
@@ -212,6 +235,26 @@ describe("escapeOutcome", () => {
     expect(outcomeFrom(layer.querySelector("ul"), canvasFrame())).toBe(
       "leave-to-field"
     );
+  });
+
+  it("moves the selection from the canvas while a popover is open in the editor", () => {
+    /*
+     * A press on the canvas page arrives in the frame's document, which a
+     * popover in the editor's document never hears, so it cannot close on it:
+     * the editor deferring would leave the key doing nothing. A press that
+     * reaches the popover is its own: it closes and marks the key handled,
+     * which the shortcut manager honours before this rule is asked.
+     */
+    mount(
+      '<div data-radix-popper-content-wrapper=""><div role="dialog" data-state="open"></div></div>'
+    );
+    const frame = canvasFrame();
+    const page = frame.contentDocument;
+    if (page === null) throw new Error("the frame has no document");
+    const block = page.createElement("div");
+    page.body.append(block);
+
+    expect(outcomeFrom(block, frame)).toBe("navigate-selection");
   });
 
   it("prefers the modal over a field inside it", () => {

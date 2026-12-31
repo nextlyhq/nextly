@@ -107,6 +107,15 @@ export interface CanvasProps {
    */
   onListSortField?: (id: string) => void;
   /**
+   * Raised with an Entry content block's id and the rich-text field its note
+   * names when the note's "Replace with Rich text connected to …" is pressed,
+   * for the host to put that Rich text block in its place
+   * (`replaceWithRichTextBody`). Absent, or while the template's collection
+   * names no rich-text field, the press selects the block as any click on it
+   * does.
+   */
+  onUseRichText?: (id: string, field: string) => void;
+  /**
    * Everything else the renderer needs, passed through untouched.
    *
    * Spread rather than re-declared field by field: `PageRenderer` owns that

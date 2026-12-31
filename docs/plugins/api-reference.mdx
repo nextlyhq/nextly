@@ -28,7 +28,7 @@ interface PluginDefinition {
   optionalDependsOn?: Record<string, string>; // enhance-if-present
   enabled?: boolean; // default true; false = skip behavior, keep schema
   contributes?: PluginContributions;
-  capabilities?: PluginCapabilities; // { net?: { outbound }, db?: { rawSql }, secrets?, auth?: { login } }
+  capabilities?: PluginCapabilities; // { net?: { outbound, timeoutSeconds? }, db?: { rawSql }, secrets?, auth?: { login } }
   provides?: string[]; // capability names, e.g. "acme/auth-provider"
   requires?: Record<string, string>; // capability → provider version range (checked, not ordering)
   schemaVersion?: number;
@@ -70,12 +70,15 @@ interface PluginContributions {
   settings?: ZodObject; // gives ctx.settings
   settingsPermission?: PermissionSlug; // one of your own permissions; replaces update-settings for writes and the settings page
   audit?: PluginAuditDeclaration; // gives ctx.audit
+  connections?: PluginConnectionSource[]; // @experimental: { name, title, about?, kinds, list, standing, end } — see Connections below
   hookPoints?: PluginHookPointDeclaration[]; // your slug and a dot, never core's prefixes, or boot fails
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
-    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission?, children? }
-    pages?: PluginAdminPage[]; // { path, component, requiredPermission?, startupReads? }
+    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission? (one, or a list: any one is enough), children? }
+    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads?, forbidsFraming? }
     settings?: { component: ComponentPath };
+    settingsGroups?: PluginSettingsGroup[]; // @experimental: { id, label, after? }, groups of the Settings menu you host pages in
+    settingsPages?: PluginSettingsPage[]; // @experimental: { group, path, label, component, icon?, order?, requiredPermission? }, at /admin/settings/<group>/<path>
     views?: Record<string, PluginCollectionView>; // list/edit/before*/after*, and @experimental documentViews, documentActions, panelSections and foldedPanel, by collection slug
     documentViews?: PluginFieldTypeDocumentView[]; // @experimental: views on every collection or Single with a field of one of this plugin's field types, at the top level, inside named groups, or in a repeater's rows
     places?: PluginAdminPlaceDeclaration[]; // @experimental: { name, description? }, places on your own pages; your slug and a dot, or boot fails
@@ -133,11 +136,12 @@ interface PluginContext {
     versions: PluginVersionsService;
     singles: PluginSinglesService; // @experimental
     jobs: JobsNamespace; // @experimental
+    runs: PluginRunsService; // @experimental; runs of the plugin's own kinds, see Long-running work
     plugins: Record<string, Record<string, unknown>>; // @experimental
   };
   db: PluginDatabase & { raw: PluginRawDatabase }; // typed, owner-checked; .raw = Drizzle builder + transaction, the live instance only with capabilities.db.rawSql AND db.rawSqlPlugins
   dialect: SupportedDialect; // "postgresql" | "mysql" | "sqlite"; read when accessed; @experimental
-  auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing
+  auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing; aiAppPasses and aiAccess need capabilities.auth.aiAppPasses AND the auth.aiAppPassPlugins listing
   settings?: PluginSettingsApi; // with contributes.settings
   fetch?: typeof fetch; // with a non-empty capabilities.net.outbound
   audit?: PluginAuditApi; // with contributes.audit
@@ -151,8 +155,10 @@ interface PluginContext {
     singles: Record<string, string>;
   }; // resolved slugs
   config: PluginConfig; // @experimental; a copy of the plain configuration values, frozen all the way down — see below
+  site: PluginSiteView; // @experimental; the site's environment and held state, its bulk sends, what the plugin holds — see below
   logger: Logger;
   nextlyVersion: string;
+  startPurpose?: "serve" | "build" | "plugin-hooks"; // @experimental; what this start began for — see Lifecycle
 }
 ```
 
@@ -224,6 +230,10 @@ is still frozen and still typed readonly.
 ctx.db.transaction(work: (tx: PluginTransaction) => Promise<T>, options?: { isolation?: "snapshot" }): Promise<T>;
 // PluginTransaction = PluginDatabase without `transaction`; calling one rejects (INVALID_INPUT, nested-plugin-transaction)
 // insert / insertReturning take PluginInsert<T>: InferInsert<T> with the col.id() key optional; ctx.db fills a UUIDv7
+// no options: READ COMMITTED (PostgreSQL's default; on MySQL the level Nextly opens at), so each read sees what other
+// connections committed before it; REPEATABLE READ where a PostgreSQL database or role defaults to it, or a MySQL site
+// keeps it (db.mysql.transactionIsolation, a statement-based binary log, sessions starting with autocommit off);
+// SQLite runs transactions one at a time
 // options.isolation "snapshot": read-only, every read sees one moment (REPEATABLE READ on PostgreSQL and MySQL;
 // SQLite's transactions are serial already); a write through tx rejects (INVALID_INPUT, write-in-snapshot-transaction)
 
@@ -232,7 +242,15 @@ ctx.db.raw.transaction(work: (tx: DatabaseInstance) => Promise<T>): Promise<T>;
 
 ctx.services.collections.withTransaction(work: (tx: PluginCollectionTransaction) => Promise<T>): Promise<T>;
 // tx is an opaque token for createEntryInTransaction / updateEntryInTransaction / deleteEntryInTransaction
+
+ctx.db.withTransactionBounds(bounds: PluginTransactionBounds, work: () => Promise<T>): Promise<T>; // @experimental
+// bounds: { idleMs?: number; lockWaitMs?: number }, whole milliseconds; 0 turns one off, one left out keeps the
+// site's db.transactionBounds (30 s idle, 40 s lock wait by default). Every transaction work opens takes them,
+// the core services' included. The same scope as withTransactionBounds from nextly. Called inside a transaction
+// already open (an in-transaction hook), it holds that transaction to them from then until it ends.
 ```
+
+Every save through REST, the admin, plugin routes and the Direct API is held to the site's transaction limits. A hook that keeps its save's transaction open on purpose, waiting on another service, runs inside `ctx.db.withTransactionBounds({ idleMs: 0 }, …)`. See [Transactions and their time limits](/docs/database/transactions).
 
 ### Secure-by-default services
 
@@ -260,10 +278,11 @@ Reads are unchanged and return their value directly.
 ## Hooks & events
 
 ```ts
-ctx.hooks.on(type, collectionSlug | "*", handler); // beforeCreate/afterCreate/… — can modify/abort
+ctx.hooks.on(type, collectionSlug | "*", handler); // beforeCreate/afterCreate/… — can modify/abort; once per write, also one made again after a save it waited for
 ctx.hooks.onInTransaction(collectionSlug | `single:${slug}` | "*", handler); // @experimental: inside the write's transaction, with a bound `db`; throwing aborts; may run again on a retry
 ctx.hooks.onCollectionDelete({ impact?, inTransaction? }); // @experimental: what deleting a collection takes with it, for the delete dialog, and its removal in the delete's transaction; throwing refuses the delete
 ctx.events.on(eventName, handler); // observe-only; e.g. `collection.${slug}.created`
+// Don't read password fields from a content event's copy of the entry.
 ctx.events.emit(eventName, payload, { tx }?); // your own `<slug>.…` names, declared in contributes.events; delivered once the work commits
 ```
 
@@ -393,7 +412,11 @@ createTestNextly(opts: {
 }): Promise<{ nextly; getService; hooks; events; adapter; basePath; destroy }>;
 
 getConfiguredTestDialects(): TestDialect[];  // sqlite, plus any whose server URL is set
+untilSomeoneWaitsOnALock(t: TestNextly, opts?: { timeoutMs?: number }): Promise<void>;
+  // @experimental; PostgreSQL and MySQL: resolves once another session in the test's database waits on a lock
 ```
+
+`nextly` is the test's own trusted handle, while the code under test is checked: `getNextly()`, `requireNextly()`, a hook's `req.nextly` and `ctx.services` without `as: "system"`; for the checked view in a test, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
 
 ## Custom field types (`contributes.fieldTypes`)
 
@@ -685,6 +708,18 @@ const resolver: PageMetadataResolver = {
   }),
   // What the answer depends on beyond the page's own document.
   tags: () => ["acme-seo:settings"],
+  // The entries the page links to that `resolve` needs, by the field that
+  // holds the link and their id.
+  related: ({ source }) =>
+    source.kind === "entry" && typeof source.entry.author === "string"
+      ? [
+          {
+            field: "author",
+            collection: "authors",
+            ids: [source.entry.author],
+          },
+        ]
+      : [],
 };
 
 export default definePlugin({
@@ -706,6 +741,15 @@ page they serve, with no change to the site's routes. `resolve` is told:
 | `source`  | The document: `{ kind: "entry", collection, entry }` or `{ kind: "single", slug, document }`, as read for this request.                         |
 | `code`    | The title, description and social values the route's own `buildMetadata` or `metadata` set. A route never supplies visibility or the canonical. |
 | `derived` | What the page's content offers, such as the title, description and picture a Page Builder page's blocks show.                                   |
+
+A route may read a page's relationships as ids. `related`, which a resolver may leave out, names the
+entries `resolve` needs, each by the page's field that links to it (`credits.author` for one inside a
+group). Core hands them over as `input.related`, by field, then collection and id. They are read as a
+visitor reads them, whoever is signed in, at most 100 of one collection, and a change to one refreshes
+the page. A field visitors may not read, by its read rule or because it is hidden, is absent, and none
+of its entries are read. An entry a visitor may not read is absent, as one that does not exist is.
+`readRelatedEntries(input, requests)` reads the same entries afresh, for a preview of the page in the
+admin.
 
 It answers a `PageMetadataAnswer`: `title`, `description`, `canonical`, `robots`, `social`,
 `languages` and `structuredData`, each optional. The route turns the answer into Next.js
@@ -771,9 +815,75 @@ After any change, from the admin or from `ctx.settings.set`, core emits
 `plugin.settings.changed` with `{ plugin, changedKeys }` (key names, never
 values), and an operator's change is recorded in the activity log by key name.
 
+### `ctx.site` (`@experimental`)
+
+The site the plugin runs in: `read()` answers its [environment](/docs/environments) and whether it is
+[held](/docs/environments/held-mode), and nothing here sets either. Outside production, and while
+the site is held, a plugin holds what it sends itself. Email sent through `ctx.services.email`
+follows the site's email rule and held mode without the plugin asking.
+
+#### Holding a plugin's side effects
+
+What a plugin sends itself (a search ping, a call to another service) is the plugin's to hold, in
+its own storage: core holds no plugin logic. Declare the kind, so that while the site is held the
+held banner and Settings › Environments count it with everything else that waits:
+
+```ts
+async init(ctx) {
+  ctx.site.declareHeld("search-ping", {
+    words: { one: "search ping", other: "search pings" },
+    count: () => countHeldPings(ctx),
+  });
+}
+```
+
+A count that fails, or doesn't answer within two seconds, is left out and logged, so one plugin never
+hides or holds up what waits elsewhere.
+
+#### Declaring a bulk send
+
+A send to many people, or one scheduled for later (a newsletter, a campaign), is declared before it
+is made. Declare what releasing one does when the plugin starts, then ask before each send:
+
+```ts
+async init(ctx) {
+  ctx.site.bulkSends.handle("newsletter", {
+    words: { one: "newsletter", other: "newsletters" },
+    // A person released it: send it now, through core's email.
+    release: async send => sendIssue(ctx, send.ref),
+    // A person discarded it: nothing of it is sent.
+    discard: async send => markIssueDiscarded(ctx, send.ref),
+  });
+}
+
+// When the issue is due:
+const decision = await ctx.site.bulkSends.declare({
+  kind: "newsletter",
+  ref: issue.id,
+  title: issue.title,
+  recipients: subscriberCount,
+  dueAt: issue.sendAt,
+});
+if (!decision.held) await sendIssue(ctx, issue.id);
+```
+
+On a production site that is not held, `declare` answers `{ held: false }`: send it. Anywhere else
+it answers `{ held: true, id }` and the send waits in Settings › Environments, until a person
+releases it (your `release` runs) or discards it (your `discard` runs). Declaring the same `ref`
+again holds it once, and a send already held stays held, for a person to release, even once the
+site sends normally; while your `release` or `discard` runs, declaring it answers
+`{ held: true, id }` too, so mark the issue sent or discarded there. Declaring a kind with no
+`handle` is refused. `release` sends through
+core's email, so the site's email rule applies (the test inbox on staging); it must send, never
+declare the send again. The types are `PluginSiteView`, `PluginBulkSends`,
+`PluginBulkSendDeclaration`, `PluginBulkSendDecision`, `PluginBulkSendHandlers`, `PluginHeldSend`
+and `PluginHeldKind`.
+
 ### `ctx.fetch`
 
-Declare a non-empty `capabilities.net.outbound` to get it.
+Declare a non-empty `capabilities.net.outbound` to get it. Each request has 30 seconds, redirects
+included, or the `capabilities.net.timeoutSeconds` the manifest declares (a whole number from 1 to
+300; see [A longer time limit](/docs/plugins/security#a-longer-time-limit)).
 
 ```ts
 if (!ctx.fetch) throw new Error("declare capabilities.net.outbound");
@@ -800,7 +910,13 @@ await ctx.audit.write({
 A kind is the plugin's own admin slug, a `.`, a lowercase letter or digit, then
 any of lowercase letters, digits, `.`, `_` and `-`; a kind outside that, longer
 than the audit column, or declared twice fails boot. Undeclared kinds and keys
-are dropped rather than stored. `targetUserId` must name an existing user; a
+are dropped rather than stored. The key `values` is reserved for core's own
+before-and-after of a setting: a kind that declares it starts without it, and
+a warning names the plugin and the kind. A plugin's records are read with Read
+settings. Where each record of a kind names one entry, by the keys `collection`
+and `entryId`, declare the kind with `heldToEntry: true`: it is then shown only
+to who may read that entry too. Once the plugin is disabled or removed, every
+record of its kinds that names an entry is shown so. `targetUserId` must name an existing user; a
 row naming one that does not exist is stored without its metadata, and a
 warning is logged. A [person your plugin signs in](/docs/plugins/signed-in-people#record-what-a-person-does)
 goes in `actorPrincipal` or `targetPrincipal`, never in the user ids.
@@ -824,6 +940,94 @@ return ctx.auth.completeLogin(user.id, {
 Also `ctx.auth.currentUser(request)` and `ctx.auth.verifyCsrf(request)`. `currentUser` answers `null` to a POST, PUT, PATCH or DELETE whose `Origin` (or, without one, `Referer`) is neither your site nor an allowed origin, or that names no origin, as it does to a request with no session; when that request carried the session cookie, the route records a `csrf-failed` audit event. `verifyCsrf` accepts the token in the `x-csrf-token` header or as `csrfToken` in a JSON body; it reads at most 64 KB of a body looking for it, and refuses a larger one with `reason: "body-too-large"`, so a large request sends the token in the header.
 
 A plugin that computes the `next` destination from something a caller sent reduces it with `sanitizeAdminPath` (`@experimental`, exported from the SDK): anything that is not a same-origin path under `/admin` answers `DEFAULT_ADMIN_PATH` (`/admin`) rather than raising, so a login route cannot be turned into an open redirect.
+
+#### AI-app passes (`@experimental`)
+
+`ctx.auth.aiAppPasses` is for a plugin that opens a door for AI apps, and is present only when the plugin declares `capabilities: { auth: { aiAppPasses: true } }` (and `access.aiAppPasses` in its declaration); for any other plugin it is `undefined`. As for logins, the app lists the plugin too, in `defineConfig({ auth: { aiAppPassPlugins: ["@acme/ai-door"] } })`: an enabled plugin that declares the capability without being listed refuses the boot, naming the line to add. Core issues, checks, renews and ends every pass and stores only hashes, so the plugin holds no token, and it never names the person a pass acts for.
+
+```ts
+const passes = ctx.auth.aiAppPasses!;
+// In init: the door's path from the site's root. Core joins the site's
+// configured NEXT_PUBLIC_APP_URL and answers the audience, the one string to
+// use for the door's metadata, consent and challenge. One audience belongs to
+// one plugin; another registering it fails its boot. With no configured
+// address it answers null, and the door takes no pass.
+const audience = passes.registerAudience("/admin/api/mcp");
+if (audience === null) return;
+
+// On the consent page's "Allow" (its POST, with the admin's CSRF token), as
+// the signed-in person:
+const consent = await passes.beginConsent(request, {
+  connectionId,
+  appName: "Claude",
+  audience,
+  clientId, // from the authorization request
+  redirectUri,
+  codeChallenge, // S256 only
+  scope: "content:read", // optional, kept and read back as given
+  // What the person allowed: "read" or "draft", and the only collections the
+  // app may work in. Leave `collections` out when they named none.
+  ceiling: { level: "draft", collections: ["posts", "pages"] },
+});
+// consent.grantCode is a one-use code, good for 10 minutes. At the token
+// endpoint, the app's code is exchanged:
+const tokens = await passes.issue(code, {
+  codeVerifier,
+  clientId,
+  redirectUri,
+});
+// On every call at the door:
+const checked = await passes.check(accessToken, { audience });
+if (checked.ok) checked.pass.ceiling; // what this pass's person allowed
+// When the app renews, at the revocation endpoint, and when the connection is
+// revoked:
+await passes.rotate(refreshToken, { clientId });
+await passes.revoke(token);
+await passes.end({ connectionId });
+```
+
+`beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is made by core from the door's canonical path (a leading slash; no trailing slash, query, fragment, percent-encoding, empty, `.` or `..` segment) joined to `NEXT_PUBLIC_APP_URL`, at most 512 UTF-8 bytes; `registerAudience` throws for a path that is not canonical, for an audience another plugin registered, and once every plugin's `init` has run. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a session signed before the person's sessions were last ended, even in the few seconds another instance's change takes to reach this one. It refuses a connection id that already has a pass, a second consent racing the first included. A plugin exchanges, checks, renews, ends and revokes only passes for audiences it registered: another plugin's code or token is refused by `issue`, `check` and `rotate` as an unknown one, ending nothing, and changes nothing at `end` or `revoke`. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
+
+`ceiling` is required, and records what the person allowed: a `level`, `read` or `draft`, and, when they named any, `collections`, 1 to 500 different collection slugs. `check` answers it as `pass.ceiling`, with the collections in alphabetical order, and your door holds the app to it. `beginConsent` refuses anything else as `invalid`, a key it does not know included, so a limit core cannot record is never dropped in silence.
+
+A pass belongs to the plugin that began it, by the plugin's name. No other plugin can exchange, check, renew, end or revoke it, even one that registers the same audience later. A plugin whose name is longer than 255 UTF-8 bytes can't begin a pass: `beginConsent` answers `invalid`, and the server log says why. A pass whose record names no plugin or no ceiling is refused, and its person connects the app again; its connection can still be ended.
+
+An existing database needs `nextly migrate` to hold both. Until then the command line keeps working, every AI-app pass is refused, `beginConsent` throws an error that names `nextly migrate`, and `end` and `revoke` still end a connection.
+
+The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
+
+The access token lasts 15 minutes, and `check` answers its expiry as `pass.expiresAt`. The refresh token is replaced on every use and ends 30 days after its last use, and the pass ends 90 days after consent. `issue` and `rotate` answer both ends, as `unusedEndsAt` and `passEndsAt`. `check` refuses the next call once the connection is ended, the person is deactivated or an administrator sets their password, or the person no longer holds a role they held at consent.
+
+`revoke` takes an access token, a refresh token or a one-use code and ends that pass's connection. Anything else changes nothing and answers the same, so a revocation endpoint answers 200 whatever it is given. Each other answer is `{ ok: true, ... }` or `{ ok: false, reason }`; answer every refusal alike, as an invalid or expired token, except `ai-access-off` and `person-not-allowed`, described next. An AI-app pass is refused at the command line's door, by the admin and by the REST API.
+
+For a plugin that keeps a record of its connections, a refusal of `issue` or `rotate` carries `over: { connectionId, userId, clientId, endedNow }` where the code or token was one this site issued and its connection is over: which connection, the person it acted for, the client its pass was issued to (whichever client presented it), and whether presenting it is what ended the connection. A code or token the site doesn't know, or another plugin's, carries nothing.
+
+The site's AI access setting holds for these passes too. While it is Off, `beginConsent`, `issue`, `check` and `rotate` refuse with the reason `ai-access-off`, and so they do when the setting can't be read. That refusal spends and ends nothing: the connection stands, and the same code or token works once AI access is back on. So answer it as "try again later", with a 503, and never as `invalid_grant` or an invalid token, or the app throws away a refresh token that is still good. It is given only for a code or token that is good; any other is refused as at any level. `end` and `revoke` work at every level.
+
+A site also decides who may connect AI apps. Until it chooses, that is people with a built-in role, a plugin's role based on a built-in one included, and super admins; a role the site made itself doesn't count, since customers may hold one. A person who may not is refused the same way, with the reason `person-not-allowed`: nothing is spent or ended, and what they connected works again once they may. When AI access is off as well, the reason is `ai-access-off`. Losing a role held at consent is different, and still ends the connection.
+
+`mayConnect` answers it for the person signed in to the admin on a request, so your consent page can say so before it fetches anything:
+
+```ts
+async function mayShowConsent(request: Request): Promise<boolean> {
+  // false: say that this account can't connect AI apps on this site.
+  return passes.mayConnect(request);
+}
+```
+
+It answers only who, not whether AI access is off. It is false with nobody signed in, and throws `SERVICE_UNAVAILABLE` when it can't be read: say then to try again, not that they may not. `beginConsent` decides again by itself.
+
+`ctx.auth.aiAccess()` answers how the AI access setting stands now, for the same plugins that have `aiAppPasses`:
+
+```ts
+const { level, paused } = await ctx.auth.aiAccess!();
+// level: "off" | "read-only" | "drafts" | "full", what is in force now
+// paused: always false in this version
+```
+
+Still tell `paused` from `off` in what your door says: a later version sets it while an owner has paused every agent, with `level` then `off`.
+
+Use it to show how things stand and to close your door early. It is not the guard, since core refuses by itself. It is read on every call, so don't keep the answer. It rejects when the setting can't be read: treat that, and a level you don't know, as `off`.
 
 ### `ctx.filters.decide`
 
@@ -875,7 +1079,7 @@ prefixes (`hook-point-reserved`), outside the plugin's slug
 ### Admin places
 
 Admin pages have named places a plugin can add to (`@experimental`). Core names
-one per page, and the entry form within the edit pages: `dashboard`, `collection.list`, `collection.edit`, `single.edit`,
+one per page, and the entry form within the edit pages: `dashboard`, `collection.list`, `collection.list.actions` (the actions beside a list's title), `collection.edit`, `single.edit`,
 `entry.form`, `settings`, `user.detail`, `account` and `login`, exported as
 `CORE_ADMIN_PLACES`. A place id is typed `AdminPlaceId`, a closed set, so a
 misspelled place does not compile.
@@ -1016,12 +1220,12 @@ panel sections to the admin's places (`@experimental`). Each is declared as
 data under `contributes.admin.contributions`, names its place and its kind,
 and the place must take that kind:
 
-| Place                                | Takes                                        |
-| ------------------------------------ | -------------------------------------------- |
-| `dashboard`, `entry.form`, `login`   | `block`                                      |
-| `collection.list`                    | `block`, `column`, `rowAction`, `bulkAction` |
-| `collection.edit`, `single.edit`     | `block`, `tab`, `sidebarSection`             |
-| `settings`, `user.detail`, `account` | `block`, `tab`                               |
+| Place                                                         | Takes                                        |
+| ------------------------------------------------------------- | -------------------------------------------- |
+| `dashboard`, `entry.form`, `login`, `collection.list.actions` | `block`                                      |
+| `collection.list`                                             | `block`, `column`, `rowAction`, `bulkAction` |
+| `collection.edit`, `single.edit`                              | `block`, `tab`, `sidebarSection`             |
+| `settings`, `user.detail`, `account`                          | `block`, `tab`                               |
 
 A plugin's own place (`contributes.admin.places`) takes the kinds its
 `accepts` names, blocks alone when it names none.
@@ -1066,13 +1270,18 @@ contributions' order allows, and straight after A when nothing competes, and
 them keeps its place there. A contribution may take a
 built-in part's place with `replaces`. The edit page's side panel names its
 four built-in sections, in order: `status`, `publishing`, `language` and
-`details`. Among blocks, the edit pages name the document bar, with the
+`details`. Details always ends the panel, so its ID stays at the foot however
+many sections are added: a section placed `after: "details"` is drawn directly
+above it. Among blocks, the edit pages name the document bar, with the
 banners under it, `document-bar`, and the editor, the fields with the side
 panel, `editor`; settings and a user's detail page name the page's own
 content `content`, the account page names its profile card `profile`, the
 entry form names its fields `fields`, the entry list names its header
-`toolbar` and its list `table`, and the login page names the sign-in form
-`form`. A plugin that replaces the login page's `form`
+`toolbar` and its list `table`, the actions beside the list's title name its
+New button `create` (a block that replaces it, such as a menu of the kinds of
+entry to create, is drawn only to readers it is sent to, so give it the
+create permission as its `requiredPermission`), and the login page names the
+sign-in form `form`. A plugin that replaces the login page's `form`
 takes over sign-in for the site.
 
 **The dashboard.** Its blocks stand around the page's own two, the welcome
@@ -1186,10 +1395,22 @@ is for with `singles`, as one on a collection's page names its `collections`:
 
 ```tsx
 import { useEffect } from "react";
-import { useWatch } from "react-hook-form";
+import { useWatch, type Control, type FieldValues } from "react-hook-form";
 import type { DocumentTabProps } from "@nextlyhq/plugin-sdk/admin";
 
-export function TitleCheckTab({ control, setBadge }: DocumentTabProps) {
+export function TitleCheckTab(props: DocumentTabProps) {
+  // A past version on screen has no form to read: there is nothing live to check.
+  if ("pastVersion" in props) return <p>Showing a past version.</p>;
+  return <LiveTitleCheck control={props.control} setBadge={props.setBadge} />;
+}
+
+function LiveTitleCheck({
+  control,
+  setBadge,
+}: {
+  control: Control<FieldValues>;
+  setBadge: DocumentTabProps["setBadge"];
+}) {
   // What the author has typed, saved or not.
   const title = useWatch({ control, name: "title" });
   const tooLong = typeof title === "string" && title.length > 60;
@@ -1233,13 +1454,101 @@ export function TitleLength() {
 }
 ```
 
+`useDocumentFieldsOfType(type)` (`@experimental`) answers a function that reads
+every field of that type the document holds now, drawn or not: one in a
+collapsed group, in each repeater row, or beside the field a full-screen view
+draws. Each is `{ path, value, perLanguage }`, by form path (`hero.body`,
+`sections.0.body`); `perLanguage` says whether the field keeps a value per
+language, so goes live with a language rather than with the shared fields. A
+question asked before a publish uses it to judge everything the publish
+stores. Called `read({ saved: true })`, it reads the document as last loaded
+or saved instead of as typed, rows as stored, for a surface acting for what is
+stored.
+
+A before-action handler (`useBeforeDocumentAction`) can give a step to run
+right before the work goes live, with `store.beforeGoingLive(step)`
+(`@experimental`). The step is given the same `writesSettled` and
+`checkBeforeWrite` as the handler. It runs before a Publish of the language on
+screen, again only where its check finds the work changed, and not at all where
+**Publish** opens **Choose what to publish…** instead. Throwing an `AbortError`
+calls the publish off.
+
+That dialog takes sections of its own. A component inside the editor registers
+one with `usePublishPartsSection(section)`, usually from a field type's
+companion (below); the section is drawn under the parts
+with `{ document, locales, shared }` as chosen, and the dialog draws none of its
+words. Inside it, `useBeforePublishParts(step)` runs once the person confirms,
+before the parts go live, with the parts as sent and a `signal` that aborts if
+the person closes the dialog meanwhile (check it before acting on the server):
+the confirm waits for it, an
+`AbortError` keeps the dialog open with nothing published, and any other error is
+shown in the dialog. A step registered while an earlier one waits (a section
+whose own code arrives meanwhile) runs too, in its turn. Both are
+`@experimental`.
+
+```tsx
+import {
+  useBeforePublishParts,
+  usePublishPartsSection,
+  type PublishPartsSectionProps,
+} from "@nextlyhq/plugin-sdk/admin";
+
+function ReviewNote({ locales }: PublishPartsSectionProps) {
+  useBeforePublishParts(async chosen => {
+    await fetch("/api/review-log", {
+      method: "POST",
+      body: JSON.stringify(chosen),
+    });
+  });
+  return <p>{locales.length} languages will be logged for review.</p>;
+}
+
+export function ReviewLog() {
+  usePublishPartsSection(ReviewNote);
+  return null;
+}
+```
+
+A field's own component is drawn only while the field is, so a field in a
+collapsed group or a repeater row not yet open has none on screen. For what a
+plugin does for every field of one of its types at once,
+`registerFieldTypeCompanion(fieldType, component)` (`@experimental`) draws
+`component` once in each document editor whose fields include a field of that
+type, at any depth and whether or not it is drawn. It is given the document's
+form (`{ control }`), is drawn in the document's own editor only, never in a
+nested form such as a related entry created in a dialog, and is registered as
+your admin entry loads, as your components are.
+
+```tsx
+import { registerFieldTypeCompanion } from "@nextlyhq/plugin-sdk/admin";
+
+registerFieldTypeCompanion("review-notes", ReviewLog);
+```
+
 The entry list draws blocks around its own header (`toolbar`) and its list
 (`table`); declared columns after the collection's own, a `field` column through
 that field's own cell and a component column one cell at a time, each cell
 behind its own boundary and receiving the place's `context` and its `row`; row
-actions in each row's menu, after its own, on the rows whose `visibleWhen`
-holds; and bulk actions in the bar shown while rows are selected, offered when
+actions in each row's menu, after its own and before Delete, which is always last
+and set apart by a divider, on the rows whose `visibleWhen` holds; and bulk actions in the bar shown while rows are selected, offered when
 the action's `visibleWhen` holds for every selected row.
+
+A component column with `beside: "title"` (experimental) is drawn beside each
+row's title, in the title column, instead of as a column of its own: use it for a
+mark that belongs to the row's name, such as a badge. Its `label` is then shown
+nowhere, and its component draws nothing on the rows it doesn't mark.
+
+```ts
+{
+  id: "acme-support.urgent",
+  kind: "column",
+  place: "collection.list",
+  collections: ["tickets"],
+  label: "Urgent",
+  component: "@acme/support/admin#UrgentBadge",
+  beside: "title",
+}
+```
 
 **Running an action.** An action that `open`s a component draws it with the
 rows it was run on. In a bundled admin, that component resolves only once
@@ -1341,9 +1650,93 @@ nothing stops one reading `ctx.config.plugins` itself. `collectDeclarations` is
 the one helper that pairs each declaration with its author, so a reviewer sees
 who declared what rather than holding a value whose author it cannot name.
 
+### Connections (`@experimental`)
+
+A plugin that keeps connections on people's behalf, such as apps they approved,
+declares them in `contributes.connections`. Nextly lists them with the site's
+own command-line sign-ins and agents' API keys, at
+`/api/ai-access/connected`, and revokes them there, one at a time or all at
+once.
+
+```ts
+import type { PluginConnectionSource } from "@nextlyhq/plugin-sdk";
+
+declare const apps: {
+  // Your own storage: newest first, one person's or everybody's.
+  find(ask: {
+    person: string | null;
+    ids?: readonly string[];
+    limit: number;
+    offset: number;
+  }): Promise<{
+    found: { id: string; userId: string; name: string; made: Date }[];
+    total: number;
+  }>;
+  endThese(ids: readonly string[], endedBy: string): Promise<string[]>;
+};
+
+export const connectedApps: PluginConnectionSource = {
+  name: "apps",
+  title: "Connected apps",
+  about: "Apps people approved on your site.",
+  kinds: { app: { one: "app", many: "apps" } },
+  async list(ctx, { person, page, limit }) {
+    const { found, total } = await apps.find({
+      person,
+      limit,
+      offset: (page - 1) * limit,
+    });
+    return {
+      total,
+      rows: found.map(app => ({
+        id: app.id,
+        kind: "app",
+        person: app.userId,
+        name: app.name,
+        address: null,
+        may: { level: "read", collections: null },
+        madeAt: app.made.toISOString(),
+        lastUsedAt: null,
+        endsAt: null,
+      })),
+    };
+  },
+  async standing(ctx, { person, ids, limit }) {
+    const { found, total } = await apps.find({ person, ids, limit, offset: 0 });
+    return {
+      total,
+      rows: found.map(app => ({ id: app.id, person: app.userId, kind: "app" })),
+    };
+  },
+  async end(ctx, { ids, by }) {
+    return { ended: await apps.endThese(ids, by.userId) };
+  },
+};
+```
+
+- **Nextly decides who may see and end what**, before it asks: people who hold
+  **Manage AI access** everybody's, everyone else their own. `person` says whose
+  to answer, and `null` means everybody's.
+- **Say what they are in one line.** `about` is optional, stands under the
+  title, and is at most 200 characters.
+- **Answer only what was asked for.** A row of another person, another shape,
+  an error, or no answer in time shows your part of the list as not loaded; the
+  rest of the list, and of "revoke all", goes on without it.
+- **There is a time limit**: 5 seconds to read, 15 to end. `signal` is aborted
+  when it is over, so your work can stop too.
+- **`end` gets exact ids**, up to 50 in one call. Answer the ones it ended, and
+  leave out one that no longer stands. Nextly records who ended them.
+- **An id** is letters, digits and `. _ : ~ -`, at most 191 characters, and never
+  a secret. Names are cleaned of characters that change how the text around them
+  reads, and cut at 120 characters.
+
 ### Lifecycle
 
 `onReady` runs after every plugin has initialised and routes are registered.
+In development it runs after the start has applied any schema changes, so it
+can read a field added since the last start. Read and write through `ctx` in
+`onReady`, never the module-level `nextly` object: that object waits for the
+start, and the start waits for `onReady`, so awaiting it there never resolves.
 `onInstall` and `onUninstall` (`@experimental`) never run at boot: `nextly
 plugins install` calls `onInstall` after the plugin's migrations, and `nextly
 plugins uninstall` calls `onUninstall` before its DOWN migrations, with
@@ -1364,3 +1757,13 @@ pending, so return the promise of work that must finish: work left to a timer,
 or to a promise the handler does not return, is not waited for. When that work
 is still running at the limit, the command stops; an uninstall stops before its
 DOWN migrations, and running it again finishes it.
+
+`ctx.startPurpose` (`@experimental`) says what the start began for: `serve`
+for a site that answers requests, `build` inside `next build`, and
+`plugin-hooks` when `nextly migrate` or `nextly plugins install` boots the site
+only to run the hooks above, then shuts it down as soon as they return. Work a
+plugin starts in the background from `init` or `onReady`, and that only a start
+which goes on running can finish, belongs to `serve` (and to `build` where the
+build needs it): begun under `plugin-hooks`, it would either be cut off, or
+hold the command's shutdown while it runs. The page builder's start-up passes
+over its address store are such work.

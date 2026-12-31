@@ -527,6 +527,16 @@ export interface CheckApiKeyResult {
   valid: boolean;
   /** ID of the user who owns the key. Present when `valid` is `true`. */
   userId?: string;
+  /**
+   * The key's own id. Present when `valid` is `true`.
+   *
+   * Pass it as `apiKeyId` beside `actor` where a call names the key it is
+   * made for (an AI run, stream or embedding, or a file download's audit
+   * row): an AI call refuses a key id that isn't the key `actor` came from.
+   *
+   * @experimental The shape may change until the access screens settle.
+   */
+  apiKeyId?: string;
   /** Token type of the key. Present when `valid` is `true`. */
   tokenType?: ApiKeyTokenType;
   /** Resolved permission slugs (e.g., `["read-posts", "create-posts"]`). Present when `valid` is `true`. */
@@ -536,10 +546,18 @@ export interface CheckApiKeyResult {
   /** ISO 8601 expiry date, or `null` for unlimited keys. Present when `valid` is `true`. */
   expiresAt?: string | null;
   /**
+   * Whether an admin marked the key as an agent's. Present when `valid` is
+   * `true`. A marked key is never valid while AI access is Off.
+   *
+   * @experimental The shape may change until the access screens settle.
+   */
+  forAgent?: boolean;
+  /**
    * The key's own scope, as REST authentication makes it for a request on the
    * key. Present when `valid` is `true`.
    *
-   * Pass it as the Direct API `actor`; it carries the key's own authority,
+   * Pass it as the Direct API `actor`, with {@link apiKeyId} where the call
+   * names its key; it records the key it came from and carries the key's own authority,
    * including super-admin only for a super-admin's unnarrowed full-access key
    * while its maker is one. A scope built by hand from `permissions` and
    * `roles` carries no super-admin authority, and this one holds it no longer

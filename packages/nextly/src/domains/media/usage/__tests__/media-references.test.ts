@@ -207,6 +207,63 @@ describe("collectMediaReferences", () => {
     ]);
   });
 
+  it("reads the ids a JSON field declares it uses, beside its addresses", () => {
+    // A form's choices, each naming its picture by the media item's id: a
+    // bare id that only the field's own declaration can say is one.
+    const choices = [
+      {
+        type: "radio",
+        options: [
+          { value: "red", image: ID_1 },
+          { value: "blue", image: { url: "/uploads/2026/10/blue.png" } },
+        ],
+      },
+    ];
+    const fields = [
+      f({ type: "json", name: "fields" }),
+      f({ type: "json", name: "other" }),
+    ];
+    const declared = (name: string) =>
+      name === "fields"
+        ? (value: unknown) =>
+            (value as typeof choices).flatMap(field =>
+              field.options.flatMap(option =>
+                typeof option.image === "string"
+                  ? [{ path: "options.image", mediaId: option.image }]
+                  : []
+              )
+            )
+        : undefined;
+
+    expect(
+      collectMediaReferences(
+        fields,
+        { fields: JSON.stringify(choices), other: [{ image: ID_2 }] },
+        new Map(),
+        declared
+      )
+    ).toEqual([
+      { fieldPath: "fields.options.image", mediaId: ID_1 },
+      // Its addresses are read as any JSON value's are.
+      { fieldPath: "fields", url: "/uploads/2026/10/blue.png" },
+      // A field declaring nothing keeps reading addresses only: no bare id.
+    ]);
+  });
+
+  it("reads nothing from a declaration that throws or answers nonsense", () => {
+    const fields = [f({ type: "json", name: "fields" })];
+    const throwing = () => () => {
+      throw new Error("broken");
+    };
+    const nonsense = () => () =>
+      [{ path: "x", mediaId: "" }, null, { mediaId: 42 }] as never;
+    for (const declared of [throwing, nonsense]) {
+      expect(
+        collectMediaReferences(fields, { fields: [] }, new Map(), declared)
+      ).toEqual([]);
+    }
+  });
+
   it("names a nested field by its containers, without positions", () => {
     const fields = [
       f({
@@ -243,6 +300,90 @@ describe("collectMediaReferences", () => {
       { fieldPath: "items.photo", mediaId: ID_2 },
       { fieldPath: "items.photo", mediaId: ID_1 },
       { fieldPath: "hero.image", mediaId: ID_2 },
+    ]);
+  });
+
+  it("reads a field inside a group with no name where the group sits, at every level", () => {
+    const laidOut = (fields: FieldConfig[]) => f({ type: "group", fields });
+    const picture = f({ type: "upload", name: "picture" });
+    const fields = [
+      laidOut([
+        picture,
+        laidOut([f({ type: "upload", name: "deep" })]),
+        f({ type: "json", name: "settings" }),
+      ]),
+      f({ type: "group", name: "card", fields: [laidOut([picture])] }),
+      f({ type: "repeater", name: "lines", fields: [laidOut([picture])] }),
+      f({ type: "component", name: "hero", component: "hero" }),
+    ];
+
+    expect(
+      collectMediaReferences(
+        fields,
+        {
+          picture: ID_1,
+          deep: ID_2,
+          settings: { chosen: ID_1 },
+          card: { picture: ID_2 },
+          lines: [{ picture: ID_1 }],
+          hero: { picture: ID_2 },
+        },
+        new Map([["hero", { fields: [laidOut([picture])] }]]),
+        name =>
+          name === "settings"
+            ? value => [
+                {
+                  path: "chosen",
+                  mediaId: (value as { chosen: string }).chosen,
+                },
+              ]
+            : undefined
+      )
+    ).toEqual([
+      { fieldPath: "picture", mediaId: ID_1 },
+      { fieldPath: "deep", mediaId: ID_2 },
+      { fieldPath: "settings.chosen", mediaId: ID_1 },
+      { fieldPath: "card.picture", mediaId: ID_2 },
+      { fieldPath: "lines.picture", mediaId: ID_1 },
+      { fieldPath: "hero.picture", mediaId: ID_2 },
+    ]);
+  });
+
+  it("reads each field-group instance by the schema a live read chooses", () => {
+    const schemas = new Map([
+      ["badge", { fields: [f({ type: "upload", name: "icon" })] }],
+      ["hero", { fields: [f({ type: "upload", name: "image" })] }],
+      ["retired", { fields: [f({ type: "upload", name: "old" })] }],
+    ]);
+    const one = f({ type: "component", name: "one", component: "badge" });
+    const several = f({
+      type: "component",
+      name: "several",
+      components: ["badge", "hero"],
+      repeatable: true,
+    });
+    const read = (field: FieldConfig, value: unknown) =>
+      collectMediaReferences(
+        [field],
+        { [field.name as string]: value },
+        schemas
+      ).map(found => [found.fieldPath, found.mediaId]);
+
+    for (const label of [undefined, "badge", "hero", "gone"]) {
+      expect(read(one, { _componentType: label, icon: ID_1 })).toEqual([
+        ["one.icon", ID_1],
+      ]);
+    }
+    expect(
+      read(several, [
+        { _componentType: "hero", image: ID_1, icon: ID_2 },
+        // A type the field stopped offering, whose schema is still known.
+        { _componentType: "retired", old: ID_2 },
+        { _componentType: "gone", image: ID_2 },
+      ])
+    ).toEqual([
+      ["several.image", ID_1],
+      ["several.old", ID_2],
     ]);
   });
 });

@@ -1,8 +1,13 @@
 /**
  * Shadows built with fields in the Design panel, in the browser.
  *
- * - "+ Add shadow" opens a shadow with X offset, Y offset, Blur, Spread,
- *   Colour and Inside, and a preview; each field saves the stored CSS.
+ * - "+ Add shadow" opens a form that builds one, stored once it is added; its
+ *   row opens a shadow with Across, Down, Blur and Spread (each a
+ *   slider beside its number), a Color with its opacity, and "Inside the
+ *   block", and a preview; each field saves the stored CSS.
+ * - A two-layer shadow whose colour variable is drawn at 10% saves it as a
+ *   mix that still names the variable, and its dark preview draws the
+ *   variable's dark value at 10%.
  * - A layer coloured by a colour variable with a dark value shows a dark
  *   preview too, and "+ Add layer", moving and removing layers save.
  * - "Edit as CSS" reads typed CSS back into the fields, keeps CSS it can't
@@ -16,6 +21,7 @@ import { expect, type Page } from "@playwright/test";
 import { openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { openDesignGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -79,6 +85,8 @@ async function openSpacing(page: Page): Promise<void> {
       .click();
   }
   await panel.getByRole("tab", { name: /^Spacing/ }).click();
+  // Shadows is not the tab's first group, which alone a first visit opens.
+  await openDesignGroup(panel, "Shadows");
 }
 
 /** Types into a field and presses Enter. */
@@ -99,27 +107,47 @@ test("a new shadow is built with fields and layers, and its preview follows a co
     await openSpacing(page);
     const panel = page.getByRole("region", { name: "Design panel" });
     await panel.getByRole("button", { name: "Add shadow" }).click();
-    const editor = page.getByRole("dialog", { name: "Edit New shadow" });
+    // The form builds it, and nothing is stored until its own "Add shadow".
+    const form = page.getByRole("dialog", { name: "New shadow" });
+    await form.getByLabel("Name", { exact: true }).fill("Glow");
+    const blur = form
+      .getByRole("group", { name: "Layer 1" })
+      .getByLabel("Blur", { exact: true });
+    await blur.fill("14");
+    await blur.press("Tab");
+    expect(await storedValue(page, "shadow.glow")).toBeUndefined();
+    await form.getByRole("button", { name: "Add shadow", exact: true }).click();
+    await expect(form).toBeHidden();
+    const row = panel.getByRole("button", { name: /^Glow,/ });
+    await expect(row).toBeFocused();
+    await expect
+      .poll(() => storedValue(page, "shadow.glow"))
+      .toBe("0 4px 14px rgba(0, 0, 0, 0.12)");
+
+    await row.click();
+    const editor = page.getByRole("dialog", { name: "Edit Glow" });
     const light = editor.getByRole("group", { name: "Light", exact: true });
     const first = light.getByRole("group", { name: "Layer 1" });
-    for (const label of ["X offset", "Y offset", "Blur", "Spread"]) {
+    for (const label of ["Across", "Down", "Blur", "Spread"]) {
       await expect(first.getByLabel(label, { exact: true })).toBeVisible();
     }
-    await expect(first.getByRole("switch", { name: "Inside" })).toBeVisible();
+    await expect(
+      first.getByRole("switch", { name: "Inside the block" })
+    ).toBeVisible();
 
     await enter(first.getByLabel("Blur", { exact: true }), "16");
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe("0 4px 16px rgba(0, 0, 0, 0.12)");
 
     // Coloured by a variable with a dark value: a dark preview joins.
-    await first.getByRole("button", { name: "Colour for layer 1" }).click();
+    await first.getByRole("button", { name: "Color for layer 1" }).click();
     await page
-      .getByRole("listbox", { name: "Colour variables" })
+      .getByRole("listbox", { name: "Site colors" })
       .getByRole("option", { name: /^Text/ })
       .click();
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe("0 4px 16px var(--site-color-text)");
     await expect(light.locator(".nx-shadow__card")).toHaveCount(2);
     await expect(light.locator('.nx-shadow__card[data-mode="dark"]')).toHaveCSS(
@@ -129,20 +157,76 @@ test("a new shadow is built with fields and layers, and its preview follows a co
 
     await editor.getByRole("button", { name: "+ Add layer" }).click();
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe(
         "0 4px 16px var(--site-color-text), 0 4px 12px rgba(0, 0, 0, 0.12)"
       );
     await editor.getByRole("button", { name: "Move layer 2 up" }).click();
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe(
         "0 4px 12px rgba(0, 0, 0, 0.12), 0 4px 16px var(--site-color-text)"
       );
     await editor.getByRole("button", { name: "Remove layer 1" }).click();
     await expect
-      .poll(() => storedValue(page, "shadow.new-shadow"))
+      .poll(() => storedValue(page, "shadow.glow"))
       .toBe("0 4px 16px var(--site-color-text)");
+  } finally {
+    await seed(page, before);
+  }
+});
+
+test("a two-layer shadow draws a colour variable at 10%, following its dark value", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const before = await storedTokens(page);
+  const DUO = "0 4px 16px var(--site-color-text), 0 1px 2px rgba(0, 0, 0, 0.2)";
+  try {
+    await seed(page, {
+      tokens: [
+        ...TOKENS,
+        { name: "shadow.duo", kind: "shadow", values: { light: DUO } },
+      ],
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openEditorWith(page, NODES, "shadow-text");
+    await openSpacing(page);
+    const panel = page.getByRole("region", { name: "Design panel" });
+    await panel.getByRole("button", { name: /^Duo,/ }).click();
+    const light = page
+      .locator(".nx-vars-editor")
+      .getByRole("group", { name: "Light", exact: true });
+    const first = light.getByRole("group", { name: "Layer 1" });
+
+    // The opacity slider, from the keyboard: to none, then up one tenth.
+    const opacity = first.getByRole("slider", {
+      name: "Opacity of layer 1's color",
+    });
+    await expect(opacity).toHaveAttribute("aria-valuetext", "100 percent");
+    await opacity.focus();
+    await opacity.press("Home");
+    await opacity.press("PageUp");
+    await expect(opacity).toHaveAttribute("aria-valuetext", "10 percent");
+    await expect
+      .poll(() => storedValue(page, "shadow.duo"))
+      .toBe(
+        "0 4px 16px color-mix(in srgb, var(--site-color-text) 10%, transparent), 0 1px 2px rgba(0, 0, 0, 0.2)"
+      );
+
+    // Light and dark previews: the variable's value in each, at 10%. Chrome
+    // gives a mixed colour as rgba() or as color(srgb …).
+    const atTenth = (channel: string, unit: string) =>
+      new RegExp(
+        `rgba\\(${channel}, ${channel}, ${channel}, 0\\.1\\)|color\\(srgb ${unit} ${unit} ${unit} / 0\\.1\\)`
+      );
+    await expect(light.locator('.nx-shadow__card[data-mode="dark"]')).toHaveCSS(
+      "box-shadow",
+      atTenth("238", "0\\.93\\d*")
+    );
+    await expect(
+      light.locator('.nx-shadow__card:not([data-mode="dark"])')
+    ).toHaveCSS("box-shadow", atTenth("17", "0\\.066\\d*"));
   } finally {
     await seed(page, before);
   }
@@ -170,7 +254,7 @@ test("Edit as CSS reads typed CSS back into fields, keeps what can't be fields, 
     await expect(
       light
         .getByRole("group", { name: "Layer 1" })
-        .getByRole("switch", { name: "Inside" })
+        .getByRole("switch", { name: "Inside the block" })
     ).toBeChecked();
     await expect(light.getByRole("group", { name: "Layer 2" })).toBeVisible();
 
@@ -242,7 +326,10 @@ test("at the panel's narrowest a shadow fits without sideways scrolling, in ligh
         const scrolled = [element, ...element.querySelectorAll("*")].find(
           each =>
             each.scrollWidth > each.clientWidth + 1 &&
-            getComputedStyle(each).overflowX !== "visible"
+            getComputedStyle(each).overflowX !== "visible" &&
+            // Text only a screen reader reads sits in a 1px box that is never
+            // drawn, so nobody can scroll it; anything drawn is still checked.
+            !(each.clientWidth <= 1 && each.clientHeight <= 1)
         );
         return scrolled === undefined ? null : scrolled.className;
       });

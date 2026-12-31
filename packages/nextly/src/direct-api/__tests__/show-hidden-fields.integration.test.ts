@@ -173,7 +173,7 @@ describe.each(getConfiguredTestDialects())(
       // The boot's seeding: the Public role reads `hnotes` and `hsettings`,
       // whose read rules answer `true`.
       await seedPermissionsAndRolePresets();
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       visitor = new Nextly({ overrideAccess: false });
 
       const author = await trusted.create({

@@ -176,6 +176,20 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: unknown }) => children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.
   useDocumentOpensIn: () => null,
@@ -208,6 +222,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No document around the field: the state every case here was written
   // against, and the one that offers every component.
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -235,6 +253,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The session a header edited in place opens; none is opened here.
   useDocumentSession: () => closedDocumentSession(),
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,

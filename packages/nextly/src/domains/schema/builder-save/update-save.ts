@@ -32,8 +32,28 @@ export type UpdateSettings = Pick<
   | "versionsMaxPerDoc"
   | "revalidate"
   | "webhooks"
+  | "workflow"
   | "hooks"
 >;
+
+/**
+ * An entity's admin options after an update: those it sends laid over the stored ones, so an
+ * option the update does not name stays. The one rule for a Single and a field group, whose
+ * updates send their options as one object; a collection's names each on its own
+ * (`entityAfterUpdate`). An option is cleared by sending its empty value.
+ */
+export function adminAfterUpdate(
+  stored: unknown,
+  sent: object
+): Record<string, unknown> {
+  const before = stored !== null && typeof stored === "object" ? stored : {};
+  return {
+    ...before,
+    ...Object.fromEntries(
+      Object.entries(sent).filter(([, value]) => value !== undefined)
+    ),
+  };
+}
 
 /** `previous` after the update: each named setting replaced, its fields as they are now. */
 export function entityAfterUpdate(
@@ -51,32 +71,77 @@ export function entityAfterUpdate(
   ] as const) {
     if (update[key] !== undefined) admin[key] = update[key];
   }
-  if (update.group !== undefined) admin.group = update.group.toLowerCase();
+  // The Content menu group is shown as written: only surrounding spaces go.
+  if (update.group !== undefined) admin.group = update.group.trim();
   const named: Record<string, unknown> = {};
   for (const key of [
     "description",
     "status",
     "localized",
     "versions",
-    "versionsMaxPerDoc",
     "revalidate",
     "webhooks",
     "hooks",
   ] as const) {
     if (update[key] !== undefined) named[key] = update[key];
   }
+  // A workflow removed (null) leaves the key out, as the definition records no workflow.
+  if (update.workflow !== undefined)
+    named.workflow = update.workflow ?? undefined;
+  Object.assign(named, draftsAfterUpdate(previous, update));
+  Object.assign(named, historyLimitAfterUpdate(previous, update));
   const labels =
     update.labels ??
     (update.label === undefined
       ? previous.labels
       : { singular: update.label, plural: `${update.label}s` });
-  return {
+  const entity = {
     ...previous,
     ...named,
     labels,
     admin,
     fields: [...fields],
   };
+  if (entity.workflow === undefined) delete entity.workflow;
+  if (entity.drafts === undefined) delete entity.drafts;
+  if (entity.versionsMaxPerDoc === undefined) delete entity.versionsMaxPerDoc;
+  return entity;
+}
+
+/**
+ * The history limit an update writes, where it changes it, as the registry row resolves it
+ * (`builderVersionsOnSave`), so the definition and the row keep the same number of versions:
+ * - an update that does not name the history switch says nothing of the limit;
+ * - the limit it sends is the limit; null is the default, which the definition leaves out;
+ * - with none sent, a history that stays on keeps its limit, and one turned on now has the default;
+ * - a history turned off has none.
+ */
+function historyLimitAfterUpdate(
+  previous: UiSchemaEntity,
+  update: UpdateSettings
+): { versionsMaxPerDoc?: number | false | undefined } {
+  if (update.versions === undefined) return {};
+  if (update.versions === false) return { versionsMaxPerDoc: undefined };
+  if (update.versionsMaxPerDoc !== undefined) {
+    return { versionsMaxPerDoc: update.versionsMaxPerDoc ?? undefined };
+  }
+  return previous.versions === true ? {} : { versionsMaxPerDoc: undefined };
+}
+
+/**
+ * The drafts setting an update writes, where it writes one. Naming a workflow turns drafts on;
+ * removing it leaves them on, whether the definition said drafts or only named the workflow that
+ * kept them (`resolveBuilderVersions`). Only switching history off turns them off.
+ */
+function draftsAfterUpdate(
+  previous: UiSchemaEntity,
+  update: UpdateSettings
+): { drafts?: true | undefined } {
+  if (update.versions === false) return { drafts: undefined };
+  const kept =
+    typeof update.workflow === "string" ||
+    (update.workflow === null && typeof previous.workflow === "string");
+  return kept ? { drafts: true } : {};
 }
 
 /**

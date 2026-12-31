@@ -126,8 +126,15 @@ export const SITE_STYLE_CONTEXT = {
  * merely resolves its tokens differently from the route beside it.
  */
 export const SITE_STYLES = {
-  read: () =>
-    loadSiteStyle({ nextly: siteReader, defaults: SITE_STYLE_DEFAULTS }),
+  // A preview granted the drafts of what its page embeds (the builder's
+  // Preview) draws the design changes still waiting to be published too;
+  // every visitor gets the design as published.
+  read: ({ drafts }: { readonly drafts: boolean }) =>
+    loadSiteStyle({
+      nextly: siteReader,
+      defaults: SITE_STYLE_DEFAULTS,
+      draft: drafts,
+    }),
   /**
    * What that read depends on. A cacheable route caches the whole render and
    * only a tag it carries rebuilds it, and the Direct API read inside `read`
@@ -147,9 +154,12 @@ const seoPluginRuns = (nextlyConfig.plugins ?? []).some(
 );
 
 /**
- * The title a route states for a page's browser tab: the page's own title,
- * never a heading or other text its blocks offer, since a page's first heading
- * is often a section title rather than what the page is called.
+ * The title a route states for a page's browser tab: the title the document's
+ * own SEO settings state (a collection template's "<entry title> | Blog"),
+ * else the page's own title; never a heading or other text its blocks offer,
+ * since a page's first heading is often a section title rather than what the
+ * page is called. An author who set the document's title chose it, so it is
+ * kept, as a heading is not.
  *
  * Nothing where the SEO plugin runs. A title a route states outranks the
  * plugin's title pattern, so stating the page's title there would keep the
@@ -162,9 +172,11 @@ const seoPluginRuns = (nextlyConfig.plugins ?? []).some(
  * tab the same way.
  */
 export function pageTitle(
-  document: Record<string, unknown>
+  document: Record<string, unknown>,
+  derived: { documentTitle?: string | undefined }
 ): string | undefined {
   if (seoPluginRuns) return undefined;
+  if (derived.documentTitle !== undefined) return derived.documentTitle;
   return typeof document.title === "string" ? document.title : undefined;
 }
 
@@ -183,6 +195,7 @@ export function singleMetadata(
   _context: unknown,
   derived: {
     title?: string | undefined;
+    documentTitle?: string | undefined;
     description?: string | undefined;
     image?: string | undefined;
   }
@@ -192,7 +205,7 @@ export function singleMetadata(
   openGraph?: { images: { url: string }[] };
 } {
   return {
-    title: pageTitle(document),
+    title: pageTitle(document, derived),
     description: derived.description,
     ...(derived.image
       ? { openGraph: { images: [{ url: derived.image }] } }

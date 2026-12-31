@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   acceptPatternsOf,
   fileMatchesAccept,
-  mediaIdsOf,
+  fileIdsOf,
   safeUploadName,
+  tooLargeMessage,
   uploadLimitOf,
 } from "./upload-rules";
 
@@ -106,11 +107,35 @@ describe("safeUploadName", () => {
   });
 });
 
-describe("mediaIdsOf", () => {
+describe("tooLargeMessage", () => {
+  it("names the limit rounded down, never more than the field takes", () => {
+    // 4.77 MB: "4.8 MB" would promise a file the field refuses.
+    expect(tooLargeMessage(5_000_000)).toBe(
+      "This file is too large. Please choose one up to 4.7 MB."
+    );
+    expect(tooLargeMessage(1535)).toBe(
+      "This file is too large. Please choose one up to 1 KB."
+    );
+  });
+
+  it("names a limit on a unit's boundary as it is", () => {
+    expect(tooLargeMessage(4 * 1024 * 1024)).toBe(
+      "This file is too large. Please choose one up to 4 MB."
+    );
+    expect(tooLargeMessage(512 * 1024)).toBe(
+      "This file is too large. Please choose one up to 512 KB."
+    );
+    expect(tooLargeMessage(900)).toBe(
+      "This file is too large. Please choose one up to 900 bytes."
+    );
+  });
+});
+
+describe("fileIdsOf", () => {
   it("reads one id or a list, skipping what is not an id", () => {
-    expect(mediaIdsOf("m1")).toEqual(["m1"]);
-    expect(mediaIdsOf(["m1", "", 3, null, "m2"])).toEqual(["m1", "m2"]);
-    expect(mediaIdsOf("")).toEqual([]);
-    expect(mediaIdsOf({ id: "m1" })).toEqual([]);
+    expect(fileIdsOf("m1")).toEqual(["m1"]);
+    expect(fileIdsOf(["m1", "", 3, null, "m2"])).toEqual(["m1", "m2"]);
+    expect(fileIdsOf("")).toEqual([]);
+    expect(fileIdsOf({ id: "m1" })).toEqual([]);
   });
 });

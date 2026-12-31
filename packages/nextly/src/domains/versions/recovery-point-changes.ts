@@ -14,7 +14,7 @@
  */
 import { getService } from "../../di";
 import type { StaleVersionPublicData } from "../../errors/public-data";
-import { storesPerLanguage } from "../i18n/per-language-storage";
+import { hasTranslationsTable } from "../i18n/migration/derive-companion-spec";
 import type { CompanionIntrospectAdapter } from "../i18n/runtime/companion-io";
 import { isCompanionReady } from "../i18n/runtime/companion-readiness";
 
@@ -36,7 +36,7 @@ export type RecoveryPointChanges =
 
 /**
  * The document's own table and whether its translatable values live in its
- * translations table (`storesPerLanguage`), from the registry; null when the
+ * translations table (`hasTranslationsTable`), from the registry; null when the
  * collection or Single is gone.
  *
  * Where the values live, not whether the entity is marked translated: every
@@ -52,9 +52,16 @@ export async function documentShape(
     scopeKind === "single"
       ? await getService("singleRegistryService").getSingleBySlug(slug)
       : await getService("collectionRegistryService").getCollectionBySlug(slug);
-  const shape = record as { tableName?: unknown; localized?: unknown } | null;
+  const shape = record as {
+    tableName?: unknown;
+    localized?: unknown;
+    fields?: readonly unknown[] | null;
+  } | null;
   if (!shape || typeof shape.tableName !== "string") return null;
-  return { table: shape.tableName, perLanguage: storesPerLanguage(shape) };
+  // Per language only where the entity has a translations table (`hasTranslationsTable`): one
+  // with no field kept per language never has such a table, and asking whether it exists, a
+  // probe a missing table never stops, would cost every read of it one statement.
+  return { table: shape.tableName, perLanguage: hasTranslationsTable(shape) };
 }
 
 /**

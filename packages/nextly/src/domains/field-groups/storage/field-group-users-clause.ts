@@ -22,6 +22,29 @@ const NOUNS: Record<FieldGroupUserNamed["entityType"], string> = {
 };
 
 /**
+ * Each of `uses` once, in the order given, by its noun and slug, with the field groups it is
+ * reached through: `the collection c1`, `the Single s (through c, then b)`. The one naming of a
+ * field group's users that every sentence about them is built from.
+ */
+export function fieldGroupUserNames(
+  uses: readonly FieldGroupUserNamed[]
+): string[] {
+  const named = new Set<string>();
+  const parts: string[] = [];
+  for (const use of uses) {
+    const key = `${use.entityType}\u0000${use.entitySlug}`;
+    if (named.has(key)) continue;
+    named.add(key);
+    const through =
+      use.via !== undefined && use.via.length > 0
+        ? ` (through ${use.via.join(", then ")})`
+        : "";
+    parts.push(`the ${NOUNS[use.entityType]} ${use.entitySlug}${through}`);
+  }
+  return parts;
+}
+
+/**
  * Who uses a field group, as one sentence: `It is used by the collection c1, the collection c2,
  * the field group b, the Single s (through b).` Each holder is named once, in the order given
  * (direct uses first), by its noun and slug; one reached through other field groups ends
@@ -36,18 +59,7 @@ export function fieldGroupUsersClause(
   uses: readonly FieldGroupUserNamed[],
   complete: boolean
 ): string {
-  const named = new Set<string>();
-  const parts: string[] = [];
-  for (const use of uses) {
-    const key = `${use.entityType}\u0000${use.entitySlug}`;
-    if (named.has(key)) continue;
-    named.add(key);
-    const through =
-      use.via !== undefined && use.via.length > 0
-        ? ` (through ${use.via.join(", then ")})`
-        : "";
-    parts.push(`the ${NOUNS[use.entityType]} ${use.entitySlug}${through}`);
-  }
+  const parts = fieldGroupUserNames(uses);
   if (complete) {
     return parts.length === 0 ? "" : `It is used by ${parts.join(", ")}.`;
   }

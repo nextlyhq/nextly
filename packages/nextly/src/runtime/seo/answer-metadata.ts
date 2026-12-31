@@ -11,6 +11,7 @@
 import type { Metadata } from "next";
 
 import type {
+  PageArticle,
   PageMetadataAnswer,
   PageMetadataImage,
   PageRobots,
@@ -33,6 +34,25 @@ export function defined<T extends Record<string, unknown>>(
   ) as Partial<T>;
 }
 
+/** The media type a feed the answer names is linked as. */
+const RSS_TYPE = "application/rss+xml";
+
+type AlternateTypes = NonNullable<NonNullable<Metadata["alternates"]>["types"]>;
+
+/**
+ * The page's other forms by media type: its formats, and its feeds as one
+ * list of titled links under the RSS type, which Next.js writes as one
+ * `<link rel="alternate">` each. Undefined for none of them.
+ */
+function typesOf(answer: PageMetadataAnswer): AlternateTypes | undefined {
+  const types: AlternateTypes = { ...answer.formats };
+  const feeds = answer.feeds ?? [];
+  if (feeds.length > 0) {
+    types[RSS_TYPE] = feeds.map(feed => ({ url: feed.url, title: feed.title }));
+  }
+  return Object.keys(types).length > 0 ? types : undefined;
+}
+
 /**
  * The canonical, the language addresses and the page's other forms, by
  * media type, or undefined for none of them.
@@ -40,17 +60,17 @@ export function defined<T extends Record<string, unknown>>(
 function alternatesOf(
   answer: PageMetadataAnswer
 ): Metadata["alternates"] | undefined {
-  const { languages, formats } = answer;
+  const { languages } = answer;
   const hasLanguages =
     languages !== undefined && Object.keys(languages).length > 0;
-  const hasFormats = formats !== undefined && Object.keys(formats).length > 0;
-  if (answer.canonical === undefined && !hasLanguages && !hasFormats) {
+  const types = typesOf(answer);
+  if (answer.canonical === undefined && !hasLanguages && types === undefined) {
     return undefined;
   }
   return {
     ...(answer.canonical === undefined ? {} : { canonical: answer.canonical }),
     ...(hasLanguages ? { languages } : {}),
-    ...(hasFormats ? { types: { ...formats } } : {}),
+    ...(types === undefined ? {} : { types }),
   };
 }
 
@@ -90,8 +110,30 @@ function openGraphOf(answer: PageMetadataAnswer): OpenGraph | undefined {
     siteName: social.siteName,
     locale: social.locale,
     type: social.type,
+    ...articleOf(social.article),
   });
   return Object.keys(openGraph).length > 0 ? openGraph : undefined;
+}
+
+/** A list the card carries only while it holds something. */
+const listed = (values: string[] | undefined): string[] | undefined =>
+  values === undefined || values.length === 0 ? undefined : [...values];
+
+/**
+ * An article's details as Next.js's article card spells them, each left out
+ * where the answer states none. Next.js writes them only on a card whose
+ * `type` is `"article"`.
+ */
+function articleOf(
+  article: PageArticle | undefined
+): Partial<Record<string, string | string[]>> {
+  if (article === undefined) return {};
+  return defined({
+    publishedTime: article.publishedTime,
+    modifiedTime: article.modifiedTime,
+    authors: listed(article.authors),
+    tags: listed(article.tags),
+  });
 }
 
 /** A card image as the Twitter card names it: with its alt text, if any. */

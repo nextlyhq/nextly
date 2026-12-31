@@ -23,9 +23,20 @@ let cookieValue: string | undefined;
 /** How often the preview cookie was read, and what `draftMode()` answers. */
 const request = vi.hoisted(() => ({ cookieReads: 0, draftMode: false }));
 
-vi.mock("next/headers", () => ({
-  draftMode: async () => ({ isEnabled: request.draftMode }),
-}));
+vi.mock("../../next-api", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../next-api")>();
+  return {
+    ...actual,
+    // `isDraftModeRequest` loads next/headers through this seam; every other
+    // next/* entry stays the installed Next.js.
+    loadNextModule: (...args: Parameters<typeof actual.loadNextModule>) =>
+      args[0] === "next/headers"
+        ? {
+            draftMode: async () => ({ isEnabled: request.draftMode }),
+          }
+        : actual.loadNextModule(...args),
+  };
+});
 
 vi.mock("../../preview/preview-route-defaults", () => ({
   // The link's own record. What it decides is covered by the integration

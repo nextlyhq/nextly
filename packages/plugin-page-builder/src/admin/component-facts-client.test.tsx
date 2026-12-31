@@ -9,7 +9,7 @@
  *
  * @module admin/component-facts-client.test
  */
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -22,6 +22,7 @@ import { useDocumentLocale, usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import type { ComponentFactsResponse } from "../library-contract";
 
 import {
+  askComponentFactsAgain,
   FACTS_FAILED,
   FACTS_PENDING,
   FACTS_UNRECORDED,
@@ -55,6 +56,17 @@ describe("the component's facts", () => {
     expect(result.current).toEqual({
       reserved: { unavailable: FACTS_PENDING },
     });
+  });
+
+  it("are read again, not served from the earlier answer, once a page is saved", () => {
+    answering(undefined);
+    renderHook(() => useComponentFacts("hero"));
+    const first = read.mock.calls.at(-1)?.[0].path;
+    act(() => askComponentFactsAgain());
+    const again = read.mock.calls.at(-1)?.[0].path;
+    // A new key: the query cache cannot hand back the answer read before.
+    expect(again).not.toBe(first);
+    expect(again).toContain("hero");
   });
 
   it("keep it waiting, with the reason, when the read failed", () => {

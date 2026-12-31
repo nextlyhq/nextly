@@ -13,6 +13,14 @@
  * Modules applied by `nextly migrate` alone do not make one installed: its
  * `onInstall` has not run.
  *
+ * `nextly migrate` records one more state, `removed-from-code`: the database
+ * records the plugin and the configuration no longer lists it, and its data is
+ * kept (`recorded-plugins.ts`). It is not `orphaned`, which a `--keep-data`
+ * uninstall writes after the plugin's `onUninstall` has run; no hook of the
+ * plugin ran here. A plugin listed again in this state is reinstated the way
+ * an `orphaned` one is, by `nextly plugins install`, which records it
+ * installed and so clears it.
+ *
  * One module for the write and every read, so they cannot disagree about
  * which event counts or what it says.
  *
@@ -32,12 +40,15 @@ import type { OwnerRecord } from "./owner-registry";
  * A plugin's recorded state. `uninstalling` is written before an uninstall's
  * first change and replaced when it finishes, so one still read is an
  * uninstall that stopped part way; `keepData` is how it was run.
+ * `removed-from-code` is a plugin taken out of the configuration with its
+ * data kept, as `nextly migrate` found it (see the module note).
  */
 export type PluginLifecycleRecord =
   | { state: "installed" }
   | { state: "uninstalling"; keepData: boolean }
   | { state: "uninstalled" }
-  | { state: "orphaned" };
+  | { state: "orphaned" }
+  | { state: "removed-from-code" };
 
 /** How each record is written into the event's `note`. */
 const NOTES = {
@@ -46,6 +57,7 @@ const NOTES = {
   "uninstalling:keep-data": { state: "uninstalling", keepData: true },
   uninstalled: { state: "uninstalled" },
   orphaned: { state: "orphaned" },
+  "removed-from-code": { state: "removed-from-code" },
 } as const satisfies Record<string, PluginLifecycleRecord>;
 
 type Note = keyof typeof NOTES;

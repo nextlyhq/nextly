@@ -21,6 +21,8 @@ const {
   LAYOUT_NOT_PUBLISHED_NO_DEFAULT_MESSAGE,
   LAYOUT_UNKNOWN_MESSAGE,
   LAYOUT_UNKNOWN_NO_DEFAULT_MESSAGE,
+  PART_NOT_PUBLISHED_CODE,
+  partNotPublishedMessage,
 } = await import("./layout-readiness-hook");
 
 type Handler = (context: unknown) => unknown;
@@ -37,6 +39,8 @@ async function publish(
     hiddenFromWriter?: readonly string[];
     /** The writing user, when the write was made by one. */
     user?: { id: string };
+    /** The site's own default header, by id. */
+    defaultHeader?: string;
   } = {}
 ): Promise<void> {
   const existing = world.existing ?? [...published, "unfinished", "draft"];
@@ -54,6 +58,7 @@ async function publish(
     pages: "pages",
     layouts: "layouts",
     settings: "page-builder-settings",
+    components: "components",
   });
   expect(handlers.map(h => [h.phase, h.collection])).toEqual([
     ["afterCreate", "pages"],
@@ -91,7 +96,12 @@ async function publish(
           .map(id => ({ id })),
       };
     },
-    findSingle: async () => ({ defaultLayout }),
+    findSingle: async () => ({
+      defaultLayout,
+      ...(world.defaultHeader === undefined
+        ? {}
+        : { defaultHeader: world.defaultHeader }),
+    }),
   };
   await handlers[1]!.run({
     collection: "pages",
@@ -103,6 +113,49 @@ async function publish(
 
 beforeEach(() => {
   recorded.length = 0;
+});
+
+describe("the advisory for a header or footer the page names itself", () => {
+  it("tells the author when the page's own header is not published, and that the site's shows", async () => {
+    await publish(
+      { status: "published", header: "h-unfinished" },
+      ["h-site"],
+      null,
+      { defaultHeader: "h-site" }
+    );
+    expect(recorded).toEqual([
+      {
+        phase: "afterUpdate",
+        collection: "pages",
+        code: PART_NOT_PUBLISHED_CODE,
+        message: partNotPublishedMessage("header", true),
+        entryId: "p1",
+      },
+    ]);
+    expect(partNotPublishedMessage("header", true)).toBe(
+      "This page's header is not published, so the site's default header shows until it is published."
+    );
+  });
+
+  it("says no footer shows where the site has no default footer", async () => {
+    await publish({ status: "published", footer: "f-unfinished" }, [], null);
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        code: PART_NOT_PUBLISHED_CODE,
+        message:
+          "This page's footer is not published, so no footer shows until it is published.",
+      }),
+    ]);
+  });
+
+  it("says nothing for a published header, or for a part the page set to None", async () => {
+    await publish(
+      { status: "published", header: "h-live", noFooter: true, footer: "x" },
+      ["h-live"],
+      null
+    );
+    expect(recorded).toEqual([]);
+  });
 });
 
 describe("the advisory for a page naming an unpublished Layout", () => {
@@ -131,7 +184,7 @@ describe("the advisory for a page naming an unpublished Layout", () => {
       });
     }
     expect(LAYOUT_NOT_PUBLISHED_NO_DEFAULT_MESSAGE).toBe(
-      "This page names a header & footer set that is not published, so it is shown with no header or footer until that header & footer set is published."
+      "This page names a header & footer that is not published, so it is shown with no header or footer until that header & footer is published."
     );
   });
 
@@ -147,10 +200,10 @@ describe("the advisory for a page naming an unpublished Layout", () => {
       message: LAYOUT_UNKNOWN_NO_DEFAULT_MESSAGE,
     });
     expect(LAYOUT_UNKNOWN_MESSAGE).toBe(
-      "This page names a header & footer set you can't view, or one that no longer exists. If it no longer exists, the site's default header & footer set shows instead."
+      "This page names a header & footer you can't view, or one that no longer exists. If it no longer exists, the site's default header & footer shows instead."
     );
     expect(LAYOUT_UNKNOWN_NO_DEFAULT_MESSAGE).toBe(
-      "This page names a header & footer set you can't view, or one that no longer exists. If it no longer exists, the page shows no header or footer."
+      "This page names a header & footer you can't view, or one that no longer exists. If it no longer exists, the page shows no header or footer."
     );
   });
 

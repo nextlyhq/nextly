@@ -3,9 +3,13 @@
 /**
  * The recent-jobs table.
  *
- * Presentational: the parent owns the window size and the status filter, and
- * every change is reported back. There is no pagination, because the endpoint
- * has none to offer — it answers "the most recent N" over a table that is
+ * The parent owns the window size and the status filter, and every change is
+ * reported back. Each row says who last retried or cancelled its job, or that
+ * a sweep runs by itself, under the job's name, and ends in the job's own
+ * "…" menu (`JobRowActions`). The screen is shown only to people who may
+ * manage background jobs, the permission Retry and Cancel need too.
+ *
+ * There is no pagination, because the endpoint has none to offer — it answers "the most recent N" over a table that is
  * pruned behind you, and a page number into that is a promise it cannot keep.
  */
 
@@ -17,8 +21,9 @@ import {
   SelectValue,
 } from "@nextlyhq/ui";
 import type React from "react";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
+import { useMeasuredWidth } from "@admin/components/shared/preview/useMeasuredWidth";
 import { DataTableView } from "@admin/components/ui/table/data-table";
 import type { NextlyColumn } from "@admin/components/ui/table/data-table";
 import {
@@ -29,8 +34,12 @@ import {
   type JobWindowSize,
 } from "@admin/types/jobs";
 
+import { jobRowNote } from "./job-action-words";
+import { JobRowActions } from "./JobRowActions";
 import {
+  dueAt,
   formatJobAge,
+  formatJobPastAge,
   formatJobTimestamp,
   JobStatusBadge,
   jobStatusPresentation,
@@ -38,22 +47,6 @@ import {
 
 /** Sentinel for the "no filter" option (Radix Select forbids an empty value). */
 const ALL = "all" as const;
-
-/**
- * When this job is next expected to run, or `null` when nothing is scheduled.
- *
- * `runAt` is the SCHEDULE and `nextAttemptAt` is the RETRY, and the core's own
- * due rule reads both — a job scheduled for next Tuesday and never attempted
- * has `runAt` set and `nextAttemptAt` null. Reading only the retry showed a
- * dash for exactly the case that motivates this screen: a release scheduled to
- * publish, which an operator opens the monitor to ask about.
- *
- * The retry wins when both are present, because it is the later decision: a
- * job that failed an attempt runs at its backoff, not at its original time.
- */
-export function dueAt(job: JobListItem): string | null {
-  return job.nextAttemptAt ?? job.runAt;
-}
 
 /** Longer than this and the cell offers to expand rather than clipping. */
 const ERROR_INLINE_LIMIT = 90;
@@ -105,6 +98,179 @@ const JobErrorCell: React.FC<{ error: string | null }> = ({ error }) => {
   );
 };
 
+/**
+ * Each column's width, in pixels. Laid out by these rather than by what the
+ * rows hold, the table fits a wide screen with each row's "…" menu in view:
+ * laid out by its content, a long error or a long "who acted" line pushed
+ * the menus past the right edge, out of sight until the table was scrolled.
+ * Long words and errors wrap inside their column instead.
+ */
+const COLUMN_WIDTH = {
+  status: 132,
+  slug: 232,
+  attemptCount: 100,
+  lastError: 248,
+  dueAt: 104,
+  updatedAt: 132,
+  actions: 68,
+} as const;
+
+/**
+ * The content width, in pixels, from which the table shows every column.
+ * Narrower, as beside the settings menu at 1024 px, it drops Attempts and Due
+ * (Due moves under the job's name), as the agreed design draws it, so the
+ * table fits without scrolling sideways and a row's name stays in view while
+ * its menu is open.
+ */
+const WIDE_TABLE_MIN = 960;
+
+/** Each column's width in the narrower table, which has five. */
+const MID_COLUMN_WIDTH = {
+  status: 124,
+  slug: 168,
+  lastError: 172,
+  updatedAt: 120,
+  actions: 68,
+} as const;
+
+/**
+ * The job's name, with the line saying who last acted (or that a sweep runs
+ * by itself) and, where the table has no Due column, when it is due.
+ */
+function JobNameCell({
+  row,
+  now,
+  viewerId,
+  showDue,
+}: {
+  row: JobListItem;
+  now: Date;
+  viewerId: string | null;
+  showDue: boolean;
+}): React.JSX.Element {
+  const note = jobRowNote(row, now, viewerId);
+  const due = showDue ? dueAt(row) : null;
+  return (
+    <span className="flex flex-col gap-0.5">
+      <span className="font-medium break-words text-foreground">
+        {row.slug}
+      </span>
+      {note !== null && (
+        <span className="text-xs text-muted-foreground">{note}</span>
+      )}
+      {due !== null && (
+        <span
+          className="text-xs text-muted-foreground"
+          title={formatJobTimestamp(due)}
+        >
+          Due {formatJobAge(due, now)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The table's columns: all seven where the table is `wide`, and without
+ * Attempts and Due where it is not. Ages are measured against `now`, and the
+ * signed-in person's own actions say "you" (`viewerId`).
+ */
+function jobColumns(
+  now: Date,
+  viewerId: string | null,
+  wide: boolean
+): NextlyColumn<JobListItem>[] {
+  const width = wide ? COLUMN_WIDTH : { ...COLUMN_WIDTH, ...MID_COLUMN_WIDTH };
+  const all: NextlyColumn<JobListItem>[] = [
+    {
+      name: "status",
+      header: "Status",
+      width: width.status,
+      cell: ({ row }) => <JobStatusBadge status={row.status} />,
+    },
+    {
+      name: "slug",
+      header: "Job",
+      width: width.slug,
+      cell: ({ row }) => (
+        <JobNameCell row={row} now={now} viewerId={viewerId} showDue={!wide} />
+      ),
+    },
+    {
+      name: "attemptCount",
+      header: "Attempts",
+      width: width.attemptCount,
+      hideOnMobile: true,
+      cell: ({ row }) => (
+        <span className="text-sm tabular-nums text-muted-foreground">
+          {row.attemptCount}
+        </span>
+      ),
+    },
+    {
+      // Kept in the card view. `hideOnMobile` does not truncate a column, it
+      // REMOVES it, so hiding this one leaves a phone showing that a job
+      // failed with no way to read why — the single fact this screen exists
+      // to deliver.
+      name: "lastError",
+      header: "Last error",
+      width: width.lastError,
+      cell: ({ row }) => <JobErrorCell error={row.lastError} />,
+    },
+    {
+      name: "dueAt",
+      header: "Due",
+      width: width.dueAt,
+      hideOnMobile: true,
+      cell: ({ row }) => {
+        const due = dueAt(row);
+        return due === null ? (
+          <span className="text-sm text-muted-foreground">-</span>
+        ) : (
+          <span
+            className="text-sm text-muted-foreground"
+            title={formatJobTimestamp(due)}
+          >
+            {formatJobAge(due, now)}
+          </span>
+        );
+      },
+    },
+    {
+      name: "updatedAt",
+      header: "Last activity",
+      width: width.updatedAt,
+      cell: ({ row }) => (
+        <span
+          className="text-sm text-muted-foreground"
+          title={formatJobTimestamp(row.updatedAt)}
+        >
+          {formatJobPastAge(row.updatedAt, now)}
+        </span>
+      ),
+    },
+    {
+      // The row's own menu rather than the table's: the table names every
+      // row's menu "Row actions", and this one says which job it is for.
+      name: "actions",
+      header: <span className="sr-only">Actions</span>,
+      hideLabelOnMobile: true,
+      align: "right",
+      width: width.actions,
+      // At the row's end in the table, and at the card's right edge on a
+      // phone, where the card draws the cell without its label.
+      cell: ({ row }) => (
+        <span className="flex justify-end">
+          <JobRowActions job={row} now={now} />
+        </span>
+      ),
+    },
+  ];
+  return wide
+    ? all
+    : all.filter(col => col.name !== "attemptCount" && col.name !== "dueAt");
+}
+
 export interface JobsTableProps {
   rows: JobListItem[];
   isLoading?: boolean;
@@ -115,6 +281,11 @@ export interface JobsTableProps {
   now: Date;
   onStatusChange: (status?: JobDisplayStatus) => void;
   onWindowSizeChange: (size: JobWindowSize) => void;
+  /**
+   * The signed-in person's id, so their own Retry and Cancel read "by you";
+   * `null` while it isn't known.
+   */
+  viewerId?: string | null;
 }
 
 export const JobsTable: React.FC<JobsTableProps> = ({
@@ -125,72 +296,15 @@ export const JobsTable: React.FC<JobsTableProps> = ({
   now,
   onStatusChange,
   onWindowSizeChange,
+  viewerId = null,
 }) => {
+  const tableBox = useRef<HTMLDivElement>(null);
+  const boxWidth = useMeasuredWidth(tableBox);
+  // Unmeasured (no layout yet, or a test) reads as wide: every column.
+  const wide = boxWidth === null || boxWidth >= WIDE_TABLE_MIN;
   const columns = useMemo(
-    (): NextlyColumn<JobListItem>[] => [
-      {
-        name: "status",
-        header: "Status",
-        cell: ({ row }) => <JobStatusBadge status={row.status} />,
-      },
-      {
-        name: "slug",
-        header: "Job",
-        cell: ({ row }) => (
-          <span className="font-medium text-foreground">{row.slug}</span>
-        ),
-      },
-      {
-        name: "attemptCount",
-        header: "Attempts",
-        hideOnMobile: true,
-        cell: ({ row }) => (
-          <span className="text-sm tabular-nums text-muted-foreground">
-            {row.attemptCount}
-          </span>
-        ),
-      },
-      {
-        // Kept in the card view. `hideOnMobile` does not truncate a column, it
-        // REMOVES it, so hiding this one leaves a phone showing that a job
-        // failed with no way to read why — the single fact this screen exists
-        // to deliver.
-        name: "lastError",
-        header: "Last error",
-        cell: ({ row }) => <JobErrorCell error={row.lastError} />,
-      },
-      {
-        name: "dueAt",
-        header: "Due",
-        hideOnMobile: true,
-        cell: ({ row }) => {
-          const due = dueAt(row);
-          return due === null ? (
-            <span className="text-sm text-muted-foreground">-</span>
-          ) : (
-            <span
-              className="text-sm text-muted-foreground"
-              title={formatJobTimestamp(due)}
-            >
-              {formatJobAge(due, now)}
-            </span>
-          );
-        },
-      },
-      {
-        name: "updatedAt",
-        header: "Last activity",
-        cell: ({ row }) => (
-          <span
-            className="text-sm text-muted-foreground"
-            title={formatJobTimestamp(row.updatedAt)}
-          >
-            {formatJobAge(row.updatedAt, now)}
-          </span>
-        ),
-      },
-    ],
-    [now]
+    () => jobColumns(now, viewerId, wide),
+    [now, viewerId, wide]
   );
 
   return (
@@ -252,21 +366,23 @@ export const JobsTable: React.FC<JobsTableProps> = ({
         </div>
       </div>
 
-      <DataTableView<JobListItem>
-        columns={columns}
-        rows={rows}
-        // Declared rather than left to the reflective fallback, which the admin
-        // conventions require and which keeps row identity part of this table's
-        // contract instead of a property of whatever shape the row has today.
-        getRowId={row => row.id}
-        loading={isLoading}
-        ariaLabel="Background jobs"
-        emptyMessage={
-          status === undefined
-            ? "No background jobs have run recently."
-            : `No ${jobStatusPresentation(status).label.toLowerCase()} jobs in this window.`
-        }
-      />
+      <div ref={tableBox}>
+        <DataTableView<JobListItem>
+          columns={columns}
+          rows={rows}
+          // Declared rather than left to the reflective fallback, which the admin
+          // conventions require and which keeps row identity part of this table's
+          // contract instead of a property of whatever shape the row has today.
+          getRowId={row => row.id}
+          loading={isLoading}
+          ariaLabel="Background jobs"
+          emptyMessage={
+            status === undefined
+              ? "No background jobs have run recently."
+              : `No ${jobStatusPresentation(status).label.toLowerCase()} jobs in this window.`
+          }
+        />
+      </div>
     </div>
   );
 };

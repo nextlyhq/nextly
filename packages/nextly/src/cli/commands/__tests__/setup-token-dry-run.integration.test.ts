@@ -23,7 +23,11 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import { createFirstAdministrator, firstAdminSetupFor } from "../create-admin";
+import {
+  createFirstAdministrator,
+  firstAdminSetupFor,
+  type FirstAdminMeta,
+} from "../create-admin";
 import { previewSetupToken, setupTokenCommand } from "../setup-token";
 
 let current: TestNextly | undefined;
@@ -84,12 +88,13 @@ describe.each(getConfiguredTestDialects())(
       await createFirstAdministrator(
         firstAdminSetupFor(
           t.adapter as unknown as DrizzleAdapter,
-          meta(t) as unknown as SetupTokenMeta
+          meta(t) as unknown as FirstAdminMeta
         ),
         {
           email: "ada@example.com",
           name: "Ada",
           password: "Correct-Horse-Battery-9",
+          shareUsageData: true,
         }
       );
 

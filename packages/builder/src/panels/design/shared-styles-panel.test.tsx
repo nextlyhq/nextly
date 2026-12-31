@@ -22,10 +22,15 @@ import {
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type {
+  ToolbarAction,
+  ToolbarActionId,
+} from "../../canvas/toolbar-actions";
+import type { SharedBlockVerbs } from "../../shell/keyboard-actions-options";
+
 import {
   SHARED_STYLE_UNCOUNTED_USES,
   type SharedStyleReach,
-  type SharedStylesCount,
   type SharedStylesUsage,
   type SharedStyleUsesPage,
 } from "../../styles/shared-style-library";
@@ -153,6 +158,17 @@ function accessOf({
 
 const NO_BLOCKS = { counts: new Map<string, number>(), complete: true };
 
+/** The shared block verbs, offering Save as shared style enabled or not. */
+function sharedVerbs(
+  enabled: boolean,
+  run: (id: ToolbarActionId) => void
+): SharedBlockVerbs {
+  const actions: ToolbarAction[] = [
+    { id: "save-as-shared-style", label: "Save as shared style…", enabled },
+  ];
+  return { actions, withLocks: () => actions, run };
+}
+
 async function panel(props: Partial<SharedStylesPanelProps> = {}) {
   const view = render(
     <SharedStylesPanel
@@ -211,9 +227,7 @@ describe("the list", () => {
         region.getAttribute("aria-describedby") ?? ""
       )?.textContent;
     };
-    expect(lineOf("Block styles")).toBe(
-      "Saved looks for one kind of block. ★ is the look a block has until you pick another."
-    );
+    expect(lineOf("Block styles")).toBe("Saved styles for each kind of block.");
     expect(lineOf("Shared styles")).toBe("Your own styles for any block.");
     // Shown as text, not only said.
     expect(screen.getByText("Your own styles for any block.").tagName).toBe(
@@ -246,7 +260,7 @@ describe("the list", () => {
     expect(within(looks).getByText("Outline")).toBeTruthy();
   });
 
-  it("lists each block type's own look first, with the ★ Default chip and no count, and edits a look on a click", async () => {
+  it("lists each block type's own look first, with its default badge and no count, and edits a look on a click", async () => {
     const primary: NamedClass = {
       id: "look:core/button:primary",
       slug: "button-primary",
@@ -274,7 +288,7 @@ describe("the list", () => {
     });
     const looks = screen.getByRole("region", { name: "Block styles" });
     const rows = [
-      ...looks.querySelectorAll<HTMLElement>(".nx-block-styles__row"),
+      ...looks.querySelectorAll<HTMLElement>(".nx-block-styles__pick"),
     ];
     // What each row draws: its name is heard from a hidden text of its own.
     const drawn = (each: HTMLElement): string => {
@@ -283,12 +297,13 @@ describe("the list", () => {
       return copy.textContent ?? "";
     };
     expect(rows.map(drawn)).toEqual([
-      "ButtonPrimary★ Default",
+      "ButtonPrimary★ Default for Button",
       "ButtonOutline",
     ]);
-    // The own look says what it covers, on hover and to a screen reader.
-    expect(rows[0]?.getAttribute("aria-description")).toBe(
-      "Default · every Button starts from this look; other looks are laid on top"
+    // The own look says what it covers, in place of a count, to a screen
+    // reader as in its tooltip.
+    expect(nameOf(rows[0] as HTMLElement)).toBe(
+      "Primary, Default for Button, Every button starts from this style"
     );
     expect(rows.map(each => each.getAttribute("aria-pressed"))).toEqual([
       "false",
@@ -358,8 +373,12 @@ describe("the list", () => {
     const looks = screen.getByRole("region", { name: "Block styles" });
     const look = within(looks).getByRole("button", { name: /^Outline, / });
     expect(nameOf(look)).toBe("Outline, 2 blocks on this page · on 3 pages");
-    expect(look.getAttribute("title")).toBe(
-      "2 blocks on this page · on 3 pages"
+    // Said on hover and focus too, in the card's tooltip.
+    await act(async () => {
+      look.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Outline2 blocks on this page · on 3 pages"
     );
     // The control: the shared style beside it says its page blocks the same way.
     expect(nameOf(row(/^Card, \.nx-c-card/))).toBe(
@@ -396,11 +415,15 @@ describe("the list", () => {
         .getAllByRole("button", { pressed: false })
         .map(each => nameOf(each));
     // The control: with no search, both are listed.
-    expect(lookNames()).toEqual(["Primary, default", "Square, default"]);
+    const primaryName =
+      "Primary, Default for Button, Every button starts from this style";
+    const squareName =
+      "Square, Default for Image, Every image starts from this style";
+    expect(lookNames()).toEqual([primaryName, squareName]);
     fireEvent.change(search, { target: { value: "Square" } });
-    expect(lookNames()).toEqual(["Square, default"]);
+    expect(lookNames()).toEqual([squareName]);
     fireEvent.change(search, { target: { value: "Primary" } });
-    expect(lookNames()).toEqual(["Primary, default"]);
+    expect(lookNames()).toEqual([primaryName]);
   });
 
   it("finds a look by a value it sets, as it finds a shared style", async () => {
@@ -431,10 +454,59 @@ describe("the list", () => {
 
   it("says how to make one when there are none, with no + to create an empty one", async () => {
     await panel({ library: [] });
-    expect(screen.getByText(/^No shared styles yet\./).textContent).toBe(
-      "No shared styles yet. Select a block and choose Save as shared style…"
+    const empty = document.querySelector('[data-empty="shared-styles"]');
+    expect(empty?.textContent).toBe(
+      "No shared styles yet.Select a block, then ⋯ › Save as shared style."
     );
     expect(screen.queryByRole("button", { name: /add/i })).toBeNull();
+  });
+
+  it("saves the selected block's styles from the empty list, while the selection may be", async () => {
+    const run = vi.fn();
+    const openLayers = vi.fn();
+    await panel({
+      library: [],
+      firstStep: { verbs: sharedVerbs(true, run), openLayers },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as shared style…" })
+    );
+    expect(run).toHaveBeenCalledWith("save-as-shared-style");
+    expect(openLayers).not.toHaveBeenCalled();
+  });
+
+  it("opens Layers from the empty list while no block that may be saved is selected", async () => {
+    const run = vi.fn();
+    const openLayers = vi.fn();
+    await panel({
+      library: [],
+      firstStep: { verbs: sharedVerbs(false, run), openLayers },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open Layers" }));
+    expect(openLayers).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("does not teach a reader who may not change the design how to make one", async () => {
+    await panel({
+      library: [],
+      readOnly: true,
+      firstStep: { openLayers: vi.fn() },
+    });
+    expect(
+      document.querySelector('[data-empty="shared-styles"]')?.textContent
+    ).toBe("No shared styles yet.");
+    expect(screen.queryByRole("button", { name: "Open Layers" })).toBeNull();
+  });
+
+  it("keeps what a shared style is behind the ⓘ beside its heading", async () => {
+    await panel();
+    expect(screen.getByText("Your own styles for any block.")).toBeTruthy();
+    expect(screen.queryByText(/A change to a shared style/)).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "About Shared styles" })
+    );
+    expect(await screen.findByText(/A change to a shared style/)).toBeTruthy();
   });
 
   it("says a read in flight is loading, and a failed one failed", async () => {
@@ -631,7 +703,7 @@ describe("counts", () => {
     expect(nameOf(card)).toBe("Card, .nx-c-card, On at least 4 pages");
     expect(card.textContent).toContain("4+ pages");
     const note = screen.getByText(
-      "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed."
+      "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together."
     );
     // At the top of the list, where the counts first read as minimums, not
     // after every row.
@@ -650,14 +722,14 @@ describe("counts", () => {
     ).toBe("https://nextlyhq.com/docs/jobs#running-the-queue");
   });
 
-  it("says a zero not counted yet in words, muted, rather than 0+", async () => {
+  it("says a zero still being counted in words, muted, rather than 0+", async () => {
     const { access } = accessOf({
       whole: false,
       styles: { "c-card": reach({}, false) },
     });
     await panel({ access });
     const chip = row(/^Card, \.nx-c-card/).querySelector(".nx-vars__chip");
-    expect(chip?.textContent).toBe("Not counted yet");
+    expect(chip?.textContent).toBe("Still checking");
     expect(chip?.classList.contains("nx-shared-styles__count--uncounted")).toBe(
       true
     );
@@ -693,10 +765,10 @@ describe("counts", () => {
     expect(reads).toBe(2);
     expect(
       screen.getByText(
-        "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed."
+        "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together."
       )
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Unused" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Unused" })).toBeTruthy();
   });
 
   it("asks about an id holding a newline as that one id", async () => {
@@ -980,20 +1052,38 @@ describe("counts", () => {
         "Some pages can't be counted, so these numbers are minimums."
       )
     ).toBeTruthy();
-    expect(screen.queryByText(/haven't been counted/)).toBeNull();
+    expect(screen.queryByText(/Still checking/)).toBeNull();
     // No job will finish them, so none is pointed at.
     expect(
       screen.queryByRole("link", { name: "How background jobs run" })
     ).toBeNull();
   });
 
+  it("never says still checking of a zero nothing is counting further, and has no Count now", async () => {
+    const { access } = accessOf({
+      whole: false,
+      counting: false,
+      styles: { "c-card": reach({}, false) },
+    });
+    await panel({ library: [CARD], access });
+    const card = row(/^Card, \.nx-c-card/);
+    expect(card.querySelector(".nx-vars__chip")?.textContent).toBe(
+      "None found"
+    );
+    expect(nameOf(card)).toBe(
+      "Card, .nx-c-card, No use found in the pages that can be counted"
+    );
+    expect(screen.queryByText(/Still checking/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Count/ })).toBeNull();
+  });
+
   it("says once, without a wait, why Unused holds rows back when the count cannot finish", async () => {
     const { access } = accessOf({ whole: false, counting: false });
     await panel({ library: [CARD, HERO, OLD], access });
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
-        name: /^Unused/,
-      })
+      within(
+        screen.getByRole("radiogroup", { name: "Show shared styles" })
+      ).getByRole("radio", { name: /^Unused/ })
     );
     expect(
       screen.getAllByText(/^Some pages/).map(note => note.textContent)
@@ -1033,246 +1123,7 @@ describe("counts", () => {
     expect(nameOf(row(/^Card, \.nx-c-card/))).toBe(
       "Card, .nx-c-card, On 4 pages"
     );
-    expect(
-      screen.queryByText(
-        "Some pages haven't been counted yet, so these numbers are minimums."
-      )
-    ).toBeNull();
-  });
-});
-
-describe("counting the pages now", () => {
-  /**
-   * A site not counted in full until it is asked to count: each count moves
-   * it on by `step` pages of Card's, and the last one makes it whole.
-   */
-  function countingSite({
-    mayCount = true,
-    counts = [true],
-    refused,
-  }: {
-    mayCount?: boolean;
-    /** Whether each count in turn leaves the site whole. */
-    counts?: boolean[];
-    refused?: string;
-  } = {}) {
-    let whole = false;
-    let pages = 1;
-    const count = vi.fn(async (): Promise<SharedStylesCount> => {
-      if (refused !== undefined) return { kind: "refused", reason: refused };
-      whole = counts.shift() ?? true;
-      pages += 1;
-      return { kind: "counted", whole, counting: !whole };
-    });
-    const base = accessOf().access;
-    const access: SharedStylesAccess = {
-      ...base,
-      count,
-      usage: vi.fn(async (ids: readonly string[]) => ({
-        whole,
-        counting: !whole,
-        mayLock: false,
-        mayCount,
-        styles: new Map(ids.map(id => [id, reach({ pages }, whole)])),
-      })),
-    };
-    return { access, count };
-  }
-  const countNow = () => screen.queryByRole("button", { name: "Count now" });
-
-  it("offers Count now beside who counts the pages, and counts them", async () => {
-    const { access, count } = countingSite();
-    await panel({ access });
-    // A button, since it does work, beside the docs on how the jobs that
-    // would have counted run.
-    const button = countNow();
-    expect(button).not.toBeNull();
-    expect(
-      screen.getByRole("link", { name: "How background jobs run" })
-    ).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.click(button as HTMLElement);
-    });
-    expect(count).toHaveBeenCalledTimes(1);
-    // The rows are read again, now whole: the note and the button go.
-    await screen.findByRole("button", { name: "Card, .nx-c-card, On 2 pages" });
-    expect(screen.queryByText(/haven't been counted yet/)).toBeNull();
-    expect(countNow()).toBeNull();
-  });
-
-  it("says when pages are still left, and offers to count again", async () => {
-    const { access, count } = countingSite({ counts: [false, true] });
-    await panel({ access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "Some pages are still to count."
-    );
-    const again = screen.getByRole("button", { name: "Count again" });
-    await act(async () => {
-      fireEvent.click(again);
-    });
-    expect(count).toHaveBeenCalledTimes(2);
-    await screen.findByRole("button", { name: "Card, .nx-c-card, On 3 pages" });
-  });
-
-  it("offers a count again once a later read says counting can get further", async () => {
-    // The count said nothing more could be counted; then the site gained
-    // something to count (a new scope, a failed write marked), and a later
-    // read says so. The final word gives way to it.
-    const base = accessOf().access;
-    let counting = true;
-    const count = vi.fn(async (): Promise<SharedStylesCount> => {
-      counting = false;
-      return { kind: "counted", whole: false, counting: false };
-    });
-    const access: SharedStylesAccess = {
-      ...base,
-      count,
-      usage: vi.fn(async (ids: readonly string[]) => ({
-        whole: false,
-        counting,
-        mayLock: false,
-        mayCount: true,
-        styles: new Map(ids.map(id => [id, reach({ pages: 1 }, false)])),
-      })),
-    };
-    const view = await panel({ library: [CARD], access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    expect(countNow()).toBeNull();
-    // Something new to count; a style made meanwhile is read, and that read
-    // says so.
-    counting = true;
-    await act(async () => {
-      view.rerender(
-        <SharedStylesPanel
-          library={[CARD, HERO]}
-          pageBlocks={NO_BLOCKS}
-          onRename={async () => ({ ok: true })}
-          access={access}
-        />
-      );
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(countNow()).not.toBeNull());
-    expect(screen.queryByText("The pages left can't be counted.")).toBeNull();
-  });
-
-  it("offers a count again on the first later read, when the count's own read never answered", async () => {
-    // The read the count sets off fails, so it says nothing; the next read
-    // that answers is the first word after the count, and says counting.
-    const base = accessOf().access;
-    let failNext = false;
-    const count = vi.fn(async (): Promise<SharedStylesCount> => {
-      failNext = true;
-      return { kind: "counted", whole: false, counting: false };
-    });
-    const usage = vi.fn(async (ids: readonly string[]) => {
-      if (failNext) {
-        failNext = false;
-        throw new Error("offline");
-      }
-      return {
-        whole: false,
-        counting: true,
-        mayLock: false,
-        mayCount: true,
-        styles: new Map(ids.map(id => [id, reach({ pages: 1 }, false)])),
-      };
-    });
-    const access: SharedStylesAccess = { ...base, count, usage };
-    const view = await panel({ library: [CARD], access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    await waitFor(() => expect(usage).toHaveBeenCalledTimes(2));
-    expect(countNow()).toBeNull();
-    // A style comes on screen, and its read is the first to answer.
-    await act(async () => {
-      view.rerender(
-        <SharedStylesPanel
-          library={[CARD, HERO]}
-          pageBlocks={NO_BLOCKS}
-          onRename={async () => ({ ok: true })}
-          access={access}
-        />
-      );
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(usage).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(countNow()).not.toBeNull());
-  });
-
-  it("offers no further count when the answer says counting cannot get further", async () => {
-    // Whole no, counting no: what is left cannot be counted, so another
-    // press would do nothing, and none is offered.
-    const base = accessOf().access;
-    const count = vi.fn(
-      async (): Promise<SharedStylesCount> => ({
-        kind: "counted",
-        whole: false,
-        counting: false,
-      })
-    );
-    const access: SharedStylesAccess = {
-      ...base,
-      count,
-      usage: vi.fn(async (ids: readonly string[]) => {
-        // The read after the press fails, so the panel still holds the
-        // first read's "counting": only the count's own answer can say no
-        // further count will help.
-        if (count.mock.calls.length > 0) throw new Error("offline");
-        return {
-          whole: false,
-          counting: true,
-          mayLock: false,
-          mayCount: true,
-          styles: new Map(ids.map(id => [id, reach({ pages: 1 }, false)])),
-        };
-      }),
-    };
-    await panel({ access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    expect(screen.queryByRole("button", { name: "Count again" })).toBeNull();
-    expect(screen.queryByText("Some pages are still to count.")).toBeNull();
-    // Nor a fresh Count now: the answer said another count cannot get
-    // further, so the row says that instead of offering one.
-    expect(countNow()).toBeNull();
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "The pages left can't be counted."
-    );
-  });
-
-  it("says why a count was refused, in its own words", async () => {
-    const { access } = countingSite({ refused: "You can't count pages here." });
-    await panel({ access });
-    await act(async () => {
-      fireEvent.click(countNow() as HTMLElement);
-    });
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "You can't count pages here."
-    );
-  });
-
-  it("offers no Count now to an author who may not count, or a host that cannot", async () => {
-    await panel({ access: countingSite({ mayCount: false }).access });
-    expect(
-      screen.getByText(/Pages are counted by the site's background jobs/)
-    ).toBeTruthy();
-    expect(countNow()).toBeNull();
-    cleanup();
-
-    const { count: _count, ...noCount } = countingSite().access;
-    await panel({ access: noCount });
-    expect(countNow()).toBeNull();
+    expect(screen.queryByText(/^Still checking/)).toBeNull();
   });
 });
 
@@ -1313,31 +1164,73 @@ describe("the filters", () => {
       .queryAllByRole("button")
       .filter(button => button.hasAttribute("data-shared-style"))
       .map(button => button.getAttribute("data-shared-style"));
-  const filters = () => screen.getByRole("group", { name: "Show" });
-  const pick = (name: RegExp) =>
-    fireEvent.click(within(filters()).getByRole("button", { name }));
+  const usageFilter = () =>
+    screen.getByRole("radiogroup", { name: "Show shared styles" });
+  const choice = (name: RegExp) =>
+    within(usageFilter()).getByRole("radio", { name });
+  const pick = (name: RegExp) => fireEvent.click(choice(name));
+  const locked = () => screen.getByRole("button", { name: /^Locked/ });
   const LOCKED_OLD: NamedClass = { ...OLD, locked: true };
 
-  it("shows used, unused or locked styles, each counted once every count is exact", async () => {
+  it("offers All, Unused and Used on this page, each counted once every count is exact", async () => {
     const { access } = accessOf({
       styles: { "c-card": reach({ pages: 4 }) },
     });
-    await panel({ library: [CARD, HERO, LOCKED_OLD], access });
-    const segment = (name: RegExp) =>
-      within(filters()).getByRole("button", { name });
-    expect(segment(/^All 3$/).getAttribute("aria-pressed")).toBe("true");
-    expect(segment(/^Used 1$/)).toBeTruthy();
-    expect(segment(/^Unused 2$/)).toBeTruthy();
-    expect(segment(/^Locked 1$/)).toBeTruthy();
+    await panel({
+      library: [CARD, HERO, LOCKED_OLD],
+      access,
+      // Hero is on the open page and on no saved one; Card only elsewhere.
+      pageBlocks: { counts: new Map([["c-hero", 2]]), complete: true },
+    });
+    expect(
+      within(usageFilter())
+        .getAllByRole("radio")
+        .map(radio => radio.textContent)
+    ).toEqual(["All 3", "Unused 1", "Used on this page 1"]);
+    expect(choice(/^All/).getAttribute("aria-checked")).toBe("true");
     pick(/^Unused/);
-    expect(shownRows()).toEqual(["c-hero", "c-old"]);
-    expect(segment(/^Unused 2$/).getAttribute("aria-pressed")).toBe("true");
-    pick(/^Locked/);
     expect(shownRows()).toEqual(["c-old"]);
-    pick(/^Used/);
-    expect(shownRows()).toEqual(["c-card"]);
+    expect(choice(/^Unused/).getAttribute("aria-checked")).toBe("true");
+    pick(/^Used on this page/);
+    expect(shownRows()).toEqual(["c-hero"]);
     pick(/^All/);
     expect(shownRows()).toEqual(["c-card", "c-hero", "c-old"]);
+  });
+
+  it("keeps Locked a filter of its own, narrowing whatever the usage filter lists", async () => {
+    const { access } = accessOf({
+      styles: { "c-card": reach({ pages: 4 }) },
+    });
+    const LOCKED_CARD: NamedClass = { ...CARD, locked: true };
+    await panel({ library: [LOCKED_CARD, HERO, LOCKED_OLD], access });
+    expect(locked().getAttribute("aria-pressed")).toBe("false");
+    expect(locked().textContent).toBe("Locked 2");
+    fireEvent.click(locked());
+    expect(shownRows()).toEqual(["c-card", "c-old"]);
+    // Both at once: Hero is unused but not locked, Card locked but used.
+    pick(/^Unused/);
+    expect(shownRows()).toEqual(["c-old"]);
+    expect(locked().getAttribute("aria-pressed")).toBe("true");
+    // Each count is of what the other filter leaves.
+    expect(choice(/^Unused/).textContent).toBe("Unused 1");
+    expect(locked().textContent).toBe("Locked 1");
+    // Turned off, the usage filter stands as it was chosen.
+    fireEvent.click(locked());
+    expect(choice(/^Unused/).getAttribute("aria-checked")).toBe("true");
+    expect(shownRows()).toEqual(["c-hero", "c-old"]);
+  });
+
+  it("moves through the usage filter with the arrow keys, one stop in the tab order", async () => {
+    await panel({ library: [CARD, HERO], access: accessOf().access });
+    fireEvent.keyDown(choice(/^All/), { key: "ArrowLeft" });
+    const last = choice(/^Used on this page/);
+    expect(last.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(last);
+    expect(
+      within(usageFilter())
+        .getAllByRole("radio")
+        .map(radio => radio.tabIndex)
+    ).toEqual([-1, -1, 0]);
   });
 
   it("counts every style, not only the ones on screen", async () => {
@@ -1352,24 +1245,45 @@ describe("the filters", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(
-      within(filters()).getByRole("button", { name: /^Used 1$/ })
-    ).toBeTruthy();
-    expect(
-      within(filters()).getByRole("button", { name: /^Unused 59$/ })
-    ).toBeTruthy();
+    expect(choice(/^Unused 59$/)).toBeTruthy();
   });
 
-  it("gives no used or unused count while some pages are still being counted", async () => {
+  it("gives no unused count while some pages are still being counted", async () => {
     const { access } = accessOf({
       whole: false,
       styles: { "c-card": reach({ pages: 4 }, false) },
     });
     await panel({ library: [CARD, HERO, LOCKED_OLD], access });
-    const names = within(filters())
-      .getAllByRole("button")
-      .map(button => button.getAttribute("aria-label"));
-    expect(names).toEqual(["All 3", "Used", "Unused", "Locked 1"]);
+    const names = () =>
+      [...within(usageFilter()).getAllByRole("radio"), locked()].map(
+        button => button.textContent
+      );
+    // The open page is read in full, so what it uses is certain.
+    expect(names()).toEqual([
+      "All 3",
+      "Unused",
+      "Used on this page 0",
+      "Locked 1",
+    ]);
+    // Locked among the unused waits for the same counts.
+    pick(/^Unused/);
+    expect(names()).toEqual([
+      "All 3",
+      "Unused",
+      "Used on this page 0",
+      "Locked",
+    ]);
+  });
+
+  it("gives no count of the open page's styles while it could not be read in full", async () => {
+    await panel({
+      library: [CARD, HERO],
+      access: accessOf().access,
+      pageBlocks: { counts: new Map([["c-card", 1]]), complete: false },
+    });
+    expect(choice(/^Used on this page/).textContent).toBe("Used on this page");
+    pick(/^Used on this page/);
+    expect(shownRows()).toEqual(["c-card"]);
   });
 
   it("lists under Unused only styles certainly unused, saying why while counting", async () => {
@@ -1383,10 +1297,10 @@ describe("the filters", () => {
     expect(shownRows()).toEqual([]);
     // One note for the whole state, not one per thing it holds back.
     const notes = screen
-      .getAllByText(/^Some pages haven't been counted/)
+      .getAllByText(/^Still checking\. /)
       .map(note => note.textContent);
     expect(notes).toEqual([
-      "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed.",
+      "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together.",
     ]);
     // Remove unused still says why it waits, by pointing at that note.
     const removeUnused = screen.getByRole("button", { name: "Remove unused…" });
@@ -1396,9 +1310,6 @@ describe("the filters", () => {
     expect(
       screen.getAllByRole("link", { name: "How background jobs run" })
     ).toHaveLength(1);
-    // A counted use is a use, counted in full or not.
-    pick(/^Used/);
-    expect(shownRows()).toEqual(["c-card"]);
   });
 
   it("lists proven-unused styles while an unrelated count is cut short", async () => {
@@ -1452,15 +1363,21 @@ describe("the filters", () => {
     await panel({ library: [CARD], access });
     pick(/^Unused/);
     expect(screen.getByText("No unused shared styles.")).toBeTruthy();
-    pick(/^Locked/);
+    pick(/^Used on this page/);
+    expect(
+      screen.getByText("No shared styles used on this page.")
+    ).toBeTruthy();
+    pick(/^All/);
+    fireEvent.click(locked());
     expect(screen.getByText("No locked shared styles.")).toBeTruthy();
-    pick(/^Used/);
+    pick(/^Unused/);
+    expect(screen.getByText("No locked unused shared styles.")).toBeTruthy();
     fireEvent.change(
       screen.getByRole("searchbox", { name: "Search shared styles" }),
       { target: { value: "margin" } }
     );
     expect(
-      screen.getByText("No used shared styles match “margin”.")
+      screen.getByText("No locked unused shared styles match “margin”.")
     ).toBeTruthy();
   });
 });
@@ -1759,9 +1676,9 @@ describe("removing one style", () => {
     // The read again, not the refusal, says the row is used now.
     fireEvent.keyDown(details, { key: "Escape" });
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
-        name: /^Unused/,
-      })
+      within(
+        screen.getByRole("radiogroup", { name: "Show shared styles" })
+      ).getByRole("radio", { name: /^Unused/ })
     );
     expect(screen.queryByRole("button", { name: /^Old note/ })).toBeNull();
   });
@@ -1806,11 +1723,75 @@ describe("removing one style", () => {
     // Read again, it is still used by nothing, so it stays under Unused.
     fireEvent.keyDown(details, { key: "Escape" });
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Show" })).getByRole("button", {
-        name: /^Unused/,
-      })
+      within(
+        screen.getByRole("radiogroup", { name: "Show shared styles" })
+      ).getByRole("radio", { name: /^Unused/ })
     );
     expect(screen.getByRole("button", { name: /^Old note/ })).toBeTruthy();
+  });
+
+  it("is offered while pages are still being counted, without calling the style unused, and shows why the site kept it", async () => {
+    const refusal = "Nothing was removed. Old note is used on 1 document.";
+    const { access } = accessOf({
+      whole: false,
+      removeWithReason: async () => ({ reason: refusal, inUse: true }),
+    });
+    await panel({ access });
+    // Only one at a time: the unused ones together still wait.
+    expect(
+      screen
+        .getByRole("button", { name: "Remove unused…" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+    const details = await open(/^Old note/, "Old note");
+    fireEvent.click(within(details).getByRole("button", { name: "Remove" }));
+    const confirm = within(details).getByRole("group", {
+      name: "Remove Old note",
+    });
+    expect(confirm.textContent).toContain(
+      "Still checking where this style is used. If a page uses it, it won't be removed."
+    );
+    expect(confirm.textContent).not.toContain("No page uses it");
+    await act(async () => {
+      fireEvent.click(
+        within(details).getByRole("button", { name: "Remove Old note" })
+      );
+    });
+    expect(access.removeWithReason).toHaveBeenCalledWith(["c-old"]);
+    expect(within(details).getByRole("alert").textContent).toBe(refusal);
+    // Its row stays, hidden from the accessibility tree by the open details.
+    expect(
+      screen.getByRole("button", { name: /^Old note/, hidden: true })
+    ).toBeTruthy();
+  });
+
+  it("is not offered while pages are counted for one a page is known to use", async () => {
+    const { access } = accessOf({
+      whole: false,
+      styles: { "c-card": reach({ pages: 1 }, false) },
+    });
+    await panel({ access });
+    const details = await open(/^Card, \.nx-c-card/, "Card");
+    expect(
+      within(details).queryByRole("button", { name: "Remove" })
+    ).toBeNull();
+    expect(
+      within(details).getByText(/^In use, so it can’t be removed/)
+    ).toBeTruthy();
+  });
+
+  it("is not offered where some pages can never be counted, and says why", async () => {
+    const { access } = accessOf({ whole: false, counting: false });
+    await panel({ access });
+    const details = await open(/^Old note/, "Old note");
+    expect(
+      within(details).queryByRole("button", { name: "Remove" })
+    ).toBeNull();
+    expect(
+      within(details).getByText(
+        "Some pages can't be counted, so no shared style can be removed."
+      )
+    ).toBeTruthy();
   });
 
   it("offers no Remove for a style in use, and says why", async () => {
@@ -1894,7 +1875,7 @@ describe("Remove unused…", () => {
     );
   });
 
-  it("is withheld while some pages are still being counted, saying so in the route's words", async () => {
+  it("is withheld while some pages are still being counted, and says so", async () => {
     const { access } = accessOf({ whole: false });
     await panel({ access });
     const button = screen.getByRole("button", { name: "Remove unused…" });
@@ -1905,7 +1886,7 @@ describe("Remove unused…", () => {
       button.getAttribute("aria-describedby") ?? ""
     );
     expect(why?.textContent).toBe(
-      "Some pages haven't been counted yet, so the numbers are minimums and no style can be called unused or removed."
+      "Still checking. Until every page is counted, the numbers are minimums, and unused styles can't be listed or removed together."
     );
   });
 
@@ -1977,26 +1958,34 @@ describe("Remove unused…", () => {
 });
 
 describe("a role that may not change the site's design", () => {
-  it("shows the styles read-only: no rename, no Remove, no Remove unused", async () => {
-    const onRename = vi.fn(async () => ({ ok: true as const }));
-    const { access } = accessOf();
-    await panel({ readOnly: true, access, onRename });
-    expect(
-      screen.getByText(
-        "You can view the site’s shared styles but not change them."
-      )
-    ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove unused…" })).toBeNull();
-    const details = await open(/^Old note/, "Old note");
-    const name = within(details).getByLabelText("Name");
-    expect(name.hasAttribute("readonly")).toBe(true);
-    fireEvent.change(name, { target: { value: "New" } });
-    fireEvent.keyDown(name, { key: "Enter" });
-    expect(onRename).not.toHaveBeenCalled();
-    expect(
-      within(details).queryByRole("button", { name: "Remove" })
-    ).toBeNull();
-  });
+  it.each([
+    ["once every page is counted", true],
+    ["while pages are still being counted", false],
+  ])(
+    "shows the styles read-only %s: no rename, no Remove, no Remove unused",
+    async (_when, whole) => {
+      const onRename = vi.fn(async () => ({ ok: true as const }));
+      const { access } = accessOf({ whole });
+      await panel({ readOnly: true, access, onRename });
+      expect(
+        screen.getByText(
+          "You can view the site’s shared styles but not change them."
+        )
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: "Remove unused…" })
+      ).toBeNull();
+      const details = await open(/^Old note/, "Old note");
+      const name = within(details).getByLabelText("Name");
+      expect(name.hasAttribute("readonly")).toBe(true);
+      fireEvent.change(name, { target: { value: "New" } });
+      fireEvent.keyDown(name, { key: "Enter" });
+      expect(onRename).not.toHaveBeenCalled();
+      expect(
+        within(details).queryByRole("button", { name: "Remove" })
+      ).toBeNull();
+    }
+  );
 });
 
 describe("a search the host keeps", () => {
@@ -2074,5 +2063,122 @@ describe("a removal under a search the host keeps", () => {
         screen.getByLabelText("Search Design")
       )
     );
+  });
+});
+
+describe("a row opening its style in the style editor", () => {
+  /** The panel with the style editor's ways in, and a class write. */
+  async function editable() {
+    const onEdit = vi.fn();
+    const written: NamedClass[][] = [];
+    const onEditClasses = vi.fn(
+      async (compose: (existing: readonly NamedClass[]) => unknown) => {
+        const out = compose([CARD, HERO, OLD]) as { classes?: NamedClass[] };
+        if (out.classes !== undefined) written.push(out.classes);
+        return undefined;
+      }
+    );
+    const view = await panel({
+      looks: { onEdit, editing: null },
+      onEditClasses: onEditClasses as never,
+      access: accessOf({}).access,
+    });
+    return { onEdit, onEditClasses, written, view };
+  }
+
+  /** A row's ⋯ menu, opened. */
+  async function menuOf(name: string) {
+    const more = screen.getByRole("button", {
+      name: `More actions for ${name}`,
+    });
+    fireEvent.pointerDown(more, { button: 0, pointerType: "mouse" });
+    return screen.findByRole("menu");
+  }
+
+  it("opens the style in the style editor on a click, as a block style's card does", async () => {
+    const { onEdit } = await editable();
+    fireEvent.click(row(/^Card/));
+    expect(onEdit).toHaveBeenCalledWith({ id: CARD.id, blockType: "" });
+    // Its details don't open: the click is the editor's.
+    expect(screen.queryByRole("dialog", { name: "Card" })).toBeNull();
+  });
+
+  it("marks the row of the style the editor has open", async () => {
+    await panel({
+      looks: { onEdit: vi.fn(), editing: { id: CARD.id, blockType: "" } },
+    });
+    expect(row(/^Card/).getAttribute("aria-pressed")).toBe("true");
+    expect(row(/^hero/).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("offers Edit, Rename, Lock, Duplicate, Where it's used and Remove in its ⋯ menu", async () => {
+    await editable();
+    const menu = await menuOf("Card");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map(item => item.textContent)
+    ).toEqual([
+      "Edit",
+      "Rename",
+      "Lock",
+      "Duplicate",
+      "Where it’s used…",
+      "Remove…",
+    ]);
+  });
+
+  it("opens the style's details from Rename, Lock, Where it's used and Remove", async () => {
+    await editable();
+    for (const item of ["Rename", "Lock", "Where it’s used…", "Remove…"]) {
+      const menu = await menuOf("Card");
+      fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
+      const details = await screen.findByRole("dialog", { name: "Card" });
+      expect(details).toBeTruthy();
+      fireEvent.keyDown(details, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Card" })).toBeNull()
+      );
+    }
+  });
+
+  it("makes a copy with Duplicate, through the one copy every style's menu makes", async () => {
+    const { written } = await editable();
+    const menu = await menuOf("Card");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Duplicate" }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    const copy = written[0]?.at(-1);
+    expect(copy).toMatchObject({ label: "Card copy", slug: "card-copy" });
+    expect(copy?.blockType).toBeUndefined();
+    expect(written[0]?.slice(0, 3)).toEqual([CARD, HERO, OLD]);
+  });
+
+  it("lays the row and its ⋯ on one line", async () => {
+    await editable();
+    const line = row(/^Card/).closest("li");
+    expect(line?.classList.contains("nx-vars__line")).toBe(true);
+    expect(
+      line?.querySelector('[aria-label="More actions for Card"]')
+    ).not.toBeNull();
+  });
+
+  it("opens its details from the menu again after the menu was closed with Escape", async () => {
+    await editable();
+    const first = await menuOf("Card");
+    fireEvent.keyDown(first, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    // The row is still the details' anchor: closing the menu gave focus to
+    // its own ⋯, not through the row's element.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "More actions for Card"
+    );
+    const again = await menuOf("Card");
+    fireEvent.click(within(again).getByRole("menuitem", { name: "Rename" }));
+    expect(await screen.findByRole("dialog", { name: "Card" })).toBeTruthy();
+  });
+
+  it("opens its details on a click where the host offers no style editor", async () => {
+    await panel();
+    expect(await open(/^Card/, "Card")).toBeTruthy();
   });
 });

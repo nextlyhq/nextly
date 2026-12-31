@@ -13,11 +13,12 @@
  *   case: "zindex", "z-index" and "zIndex" are one word.
  * - **Order** stays the panel's: a match never moves a setting, so the panel
  *   does not rearrange itself while the author types.
- * - **Only changed** keeps the settings holding a value of their own for what
+ * - **Set here** keeps the settings holding a value of their own for what
  *   is being edited.
  *
  * @module settings-index
  */
+import { industryWordsFor, saysWord } from "../glossary/industry-words";
 
 /** The panel's three tabs. */
 export type SettingTab = "content" | "style" | "advanced";
@@ -68,8 +69,10 @@ const SYNONYMS: readonly (readonly string[])[] = [
   ["colour", "color"],
   ["corners", "radius", "rounded"],
   ["z-index", "layer order", "stacking"],
-  // Not "rel" alone: it is the start of "Relative", Position's choice.
-  ["nofollow", "link relationship"],
+  // Not "rel" alone: it is the start of "Relative", Position's choice. The
+  // field's label is "Tell search engines"; "link relationship" is what the
+  // HTML calls it, and still finds it.
+  ["nofollow", "tell search engines", "link relationship"],
   ["hide", "hide on", "visible on"],
   ["padding", "spacing"],
   ["margin", "spacing"],
@@ -121,8 +124,15 @@ function findableBy(entry: SettingEntry): readonly string[] {
 export function entryMatches(entry: SettingEntry, query: string): boolean {
   if (compact(query) === "") return true;
   const wanted = searchedFor(query);
-  return findableBy(entry).some(text =>
-    wanted.some(word => text.includes(word))
+  return (
+    findableBy(entry).some(text => wanted.some(word => text.includes(word))) ||
+    // An industry word finds the plain word it names, said as whole words:
+    // "z-index" finds Overlap order, and "insert" no Padding.
+    industryWordsFor(query).some(word =>
+      [entry.label, entry.sectionLabel, ...entry.options].some(text =>
+        saysWord(text, word)
+      )
+    )
   );
 }
 
@@ -132,7 +142,7 @@ export function filtering(filter: SettingsFilter): boolean {
 }
 
 /** The entries a filter keeps, in the panel's order. */
-export function filterEntries(
+export function filterSettings(
   entries: readonly SettingEntry[],
   filter: SettingsFilter
 ): SettingEntry[] {
@@ -234,7 +244,7 @@ function heldAt(styles: StoredStyles, state: string, device: string): number {
 
 /**
  * The values the edited target holds at the other devices and states, for
- * "Also changed on Tablet (2) · Hover (1)". Only those holding any are listed.
+ * "Also set on Tablet (2) · Hover (1)". Only those holding any are listed.
  */
 export function changedElsewhere(
   styles: StoredStyles | undefined,
@@ -258,14 +268,4 @@ export function changedElsewhere(
       .map(state => ({ ...state, count: heldAt(styles, state.id, at.device) }))
       .filter(state => state.count > 0),
   };
-}
-
-/** "Also changed on Tablet (2) · Hover (1)", or nothing where none is. */
-export function elsewhereLine(counts: ElsewhereCounts): string | undefined {
-  const parts = [...counts.devices, ...counts.states].map(
-    each => `${each.label} (${String(each.count)})`
-  );
-  return parts.length === 0
-    ? undefined
-    : `Also changed on ${parts.join(" · ")}`;
 }

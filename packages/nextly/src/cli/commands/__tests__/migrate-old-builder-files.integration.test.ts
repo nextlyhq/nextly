@@ -495,6 +495,38 @@ describe.each(getConfiguredTestDialects())(
       expect(after.said.join("\n")).not.toContain(file);
     });
 
+    it("migrate:status --check counts a marked file changed out of the signature as out of step, as migrate refuses it", async () => {
+      const t = instance!;
+      const file = await builderCreates(t, "bf_events");
+      await appliedEarlier(t, dialect, file);
+      expect((await migrate()).code).toBeUndefined();
+
+      // Marked and unchanged: in step (the control, so the 2 below is the change's).
+      const inStep = command();
+      const unchanged = await exitCode(() =>
+        runMigrateStatus({ cwd: dir, check: true }, inStep.context)
+      );
+      expect(unchanged ?? process.exitCode ?? 0, inStep.said.join("\n")).toBe(
+        0
+      );
+      process.exitCode = undefined;
+
+      appendFileSync(
+        join(dir, "migrations", file),
+        `;\nALTER TABLE ${q}dc_other${q} ADD COLUMN ${q}x${q} text;\n`
+      );
+      const changed = command();
+      const code = await exitCode(() =>
+        runMigrateStatus({ cwd: dir, check: true }, changed.context)
+      );
+      const ended = code ?? process.exitCode;
+      process.exitCode = undefined;
+      expect(ended, changed.said.join("\n")).toBe(2);
+      expect(changed.said).toContain(
+        `${file}: changed since it was recognised as a file an earlier Schema Builder wrote`
+      );
+    });
+
     it("refuses a marked file once a snapshot stands beside it, and ignores it again once it is removed", async () => {
       const t = instance!;
       const file = await builderCreates(t, "bf_events");

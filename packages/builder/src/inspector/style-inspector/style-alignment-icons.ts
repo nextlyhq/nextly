@@ -240,8 +240,8 @@ const GROUPS: Readonly<
 
 /**
  * Choices whose icons say what a value is rather than which way it points, so
- * they are drawn the same in every flow: Display, text case and an image's
- * fit. `help` says what each value does, where its icon cannot.
+ * they are drawn the same in every flow: Display, text case, what shows past
+ * the box, a border's line and an image's fit. `help` says what each value does, where its icon cannot.
  *
  * `more` is what the list beside the icons offers. A value the catalog accepts
  * and neither names, a table or ruby display mode or a two-keyword spelling, is
@@ -284,8 +284,33 @@ const FIXED_GROUPS: Readonly<
     ],
     more: ["math-auto", "full-width", "full-size-kana"],
   },
-  // Cover first: the fit most images want. Original size and Shrink to fit
-  // are rarer, and wait under More.
+  // What shows past the box's edge: shown, cut off, or scrolled to, always
+  // or only when there is more. Clip, a cut with no scrolling even by a
+  // script, is rarer and waits under More.
+  overflow: {
+    entries: [
+      { value: "visible", icon: "Eye" },
+      { value: "hidden", icon: "EyeOff" },
+      { value: "scroll", icon: "PanelRight" },
+      { value: "auto", icon: "PanelRightDashed" },
+    ],
+    more: ["clip"],
+  },
+  // A border's line, each drawn as the line it makes, the common ones in
+  // the order an author reaches for them; the older 3D and table styles
+  // wait under More.
+  "border-style": {
+    entries: [
+      { value: "solid", icon: "LineSolid" },
+      { value: "dashed", icon: "LineDashed" },
+      { value: "dotted", icon: "LineDotted" },
+      { value: "double", icon: "LineDouble" },
+      { value: "none", icon: "X" },
+    ],
+    more: ["groove", "ridge", "inset", "outset", "hidden"],
+  },
+  // Cover first: the fit most images want. Original size and Shrink if too
+  // big are rarer, and wait under More.
   "object-fit": {
     entries: [
       { value: "cover", icon: "Crop" },
@@ -406,6 +431,35 @@ function alignedOptions(
         ...(rotated ? { rotated: true as const } : {}),
       };
     });
+}
+
+/**
+ * The icons for a Row's Spread, by choice: the blocks packed together,
+ * spread out to its ends, given equal space around, or spaced evenly. Named
+ * by lucide export, along the axis Spread takes on screen (`x` across, `y`
+ * down), the same icons `justify-content`'s values draw. Packed is drawn at
+ * the side of the screen the blocks pack to, `packedAt` (the left or top,
+ * the middle, the right or bottom), which Align or the row's own direction
+ * decides.
+ */
+export function spreadIcon(
+  spread: "packed" | "between" | "around" | "even",
+  axis: "x" | "y",
+  packedAt: "start" | "center" | "end" = "start"
+): string {
+  const along = axis === "x" ? "Horizontal" : "Vertical";
+  const packed = {
+    start: "JustifyStart",
+    center: "JustifyCenter",
+    end: "JustifyEnd",
+  } as const;
+  const shapes = {
+    packed: packed[packedAt],
+    between: "SpaceBetween",
+    around: "SpaceAround",
+    even: "DistributeCenter",
+  } as const;
+  return `Align${along}${shapes[spread]}`;
 }
 
 /**

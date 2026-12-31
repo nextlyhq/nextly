@@ -64,11 +64,11 @@ import {
   useCanvasEntryIdentity,
   useCanvasEntryRead,
   type CanvasEntryRead,
-} from "./editor/canvas-entry";
+} from "./editor/canvas/canvas-entry";
 import {
   firstReadsInOf,
   useCanvasSourceCheck,
-} from "./editor/canvas-source-check";
+} from "./editor/canvas/canvas-source-check";
 /**
  * What each answer's reads cost the page's allowance, by the bindings it
  * gave, so the editor's read meter adds the binding reads as the route made
@@ -476,7 +476,7 @@ async function askRoute(
     ...(signal === undefined ? {} : { signal }),
   });
   if (body === undefined || !Array.isArray(body.singles)) {
-    throw new Error("The canvas's binding sources could not be read.");
+    throw new Error("The canvas's connected fields could not be read.");
   }
   return body;
 }

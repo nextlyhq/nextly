@@ -49,13 +49,18 @@ export interface ChecklistStep {
 /**
  * The texts a block can start with when it is placed, for one of its values:
  * what the inserter places it with, as itself or as any of its variations,
- * none of which an author has written.
+ * none of which an author has written. Its example's words count too: a block
+ * whose prop now names a placeholder is placed empty, but one placed before
+ * that holds the example's words, which nobody typed either.
  */
 function startingTexts(node: BlockNode, prop: string): ReadonlySet<string> {
   const definition = getBlock(node.type);
   if (definition === undefined) return new Set();
+  const example = definition.example?.props as
+    | Record<string, unknown>
+    | undefined;
   return new Set(
-    insertionPropSets(definition).flatMap(props => {
+    [...insertionPropSets(definition), example ?? {}].flatMap(props => {
       const value = props[prop];
       // A Text starts with a one-paragraph value: its words are what it
       // started with.

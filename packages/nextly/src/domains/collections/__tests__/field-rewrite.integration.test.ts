@@ -286,7 +286,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("reads nothing off its own transaction", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     await save(t, PAGES, id, { title: "Unfinished" });
     const version = (await read(t, PAGES, id))._rev as string;
     // What the boot and the saves above left is theirs, recorded as the
@@ -320,7 +324,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("changes the live copy alone where no draft waits, and records the update event", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     const version = (await read(t, PAGES, id))._rev as string;
     const result = await entries(t).rewriteField({
       request: {
@@ -341,7 +349,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("leaves the live copy, its date and its events alone where only a draft's value moves", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     await save(t, PAGES, id, { layout: "retired" });
     const before = await read(t, PAGES, id);
     const result = await entries(t).rewriteField({
@@ -370,7 +382,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("gives a draft's new repeater rows their ids, as a save does", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     await save(t, PAGES, id, { items: [{ label: "old" }] });
     await t.nextly.rewriteField({
       collection: PAGES,
@@ -394,7 +410,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("changes the live copy of a collection that keeps no drafts", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PLAIN, { layout: "wide", status: "published" });
+    const id = await create(t, PLAIN, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     const version = (await read(t, PLAIN, id))._rev as string;
     const done = await t.nextly.rewriteField({
       collection: PLAIN,
@@ -410,7 +430,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("refuses a rewrite from a version an author's save has moved past, changing nothing", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     const readAt = (await read(t, PAGES, id))._rev as string;
     // An author saves the draft between the read and the rewrite.
     await save(t, PAGES, id, { title: "Author's edit" });
@@ -435,7 +459,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("takes the version it returned, and refuses the one before it", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "a", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "a",
+      layout: "a",
+      status: "published",
+    });
     const first = (await read(t, PAGES, id))._rev as string;
     const args = {
       collection: PAGES,
@@ -465,7 +493,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("computes each copy's value from its own", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     await save(t, PAGES, id, { layout: "full" });
     const version = (await read(t, PAGES, id))._rev as string;
     await t.nextly.rewriteField({
@@ -482,7 +514,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("refuses a value the field's own check refuses on one copy, changing none", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     // The draft's longer value takes the rewrite past the field's length.
     await save(t, PAGES, id, { layout: "a-long-one" });
     const version = (await read(t, PAGES, id))._rev as string;
@@ -506,7 +542,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
     const t = await boot(dialect);
     await userWhoMay(t, EDITOR.id, "update", [PAGES]);
     await grantTo(t, EDITOR.id, "read", [PAGES]);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     const asEditor = new Nextly({
       overrideAccess: false,
       user: { id: EDITOR.id } as never,
@@ -538,6 +578,7 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
     await grantTo(t, EDITOR.id, "update", [OWNED]);
     await grantTo(t, EDITOR.id, "publish", [OWNED]);
     const id = await create(t, OWNED, {
+      title: "wide",
       owner: EDITOR.id,
       layout: "wide",
       status: "published",
@@ -573,6 +614,7 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
     await grantTo(t, EDITOR.id, "read", [PAGES]);
     await grantTo(t, EDITOR.id, "publish", [PAGES]);
     const id = await create(t, PAGES, {
+      title: "wide",
       card: { label: "old", locked: "keep" },
       status: "published",
     });
@@ -618,6 +660,7 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
   it("records no password in the version it captures", async () => {
     const t = await boot(dialect);
     const id = await create(t, SECRET, {
+      title: "wide",
       layout: "wide",
       secret: "hunter22-secret",
       status: "published",
@@ -653,7 +696,11 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
   it("names the person a trusted rewrite is made for", async () => {
     const t = await boot(dialect);
     await userWhoMay(t, EDITOR.id, "read", [PAGES]);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     await t.nextly.rewriteField({
       collection: PAGES,
       id,
@@ -671,17 +718,24 @@ describe.each(getConfiguredTestDialects())("a field rewrite (%s)", dialect => {
 
   it("names the plugin that made it, from its own identity", async () => {
     const t = await boot(dialect);
-    const id = await create(t, PAGES, { layout: "wide", status: "published" });
+    const id = await create(t, PAGES, {
+      title: "wide",
+      layout: "wide",
+      status: "published",
+    });
     const version = (await read(t, PAGES, id))._rev as string;
     expect(pluginCtx).toBeDefined();
-    await pluginCtx!.services.collections.rewriteField({
-      collection: PAGES,
-      id,
-      field: "layout",
-      expectedVersion: version,
-      set: { value: "narrow" },
-      reason: REASON,
-    });
+    await pluginCtx!.services.collections.rewriteField(
+      {
+        collection: PAGES,
+        id,
+        field: "layout",
+        expectedVersion: version,
+        set: { value: "narrow" },
+        reason: REASON,
+      },
+      { as: "system" }
+    );
     const rewrite = (await events(t, PAGES, id)).find(
       e => e.kind === "field-rewritten"
     );

@@ -32,10 +32,42 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => undefined;
 });
 
+let restoreRect: (() => void) | undefined;
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  restoreRect?.();
+  restoreRect = undefined;
 });
+
+/**
+ * A desktop window, 1440 px wide with the editor's row at 1368 px, so a
+ * field's settings dock beside the list as they do there. On a narrower
+ * window they open over the list as a dialog, which hides the list and the
+ * Save button from these tests; where the panel opens is the field
+ * inspector's own test's question, not this one's. jsdom lays nothing out,
+ * so the window is stated through `matchMedia` and the row through its
+ * measured width.
+ */
+function desktopWindow() {
+  vi.stubGlobal(
+    "matchMedia",
+    (query: string) =>
+      ({
+        matches: 1440 >= Number(/min-width: (\d+)px/.exec(query)?.[1] ?? 0),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList
+  );
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return { ...original.call(this), width: 1368 } as DOMRect;
+  };
+  restoreRect = () => {
+    HTMLElement.prototype.getBoundingClientRect = original;
+  };
+}
 
 const EMAIL: AnyFormField = {
   type: "email",
@@ -56,6 +88,7 @@ const BY_EMAIL: Partial<FormSettings> = {
 };
 
 function view() {
+  desktopWindow();
   vi.stubGlobal(
     "fetch",
     vi.fn(() =>

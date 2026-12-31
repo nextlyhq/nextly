@@ -33,8 +33,8 @@ import { fileURLToPath } from "node:url";
 
 import { TEST_GLOBS } from "./src/source-modules";
 
-// `import.meta.dirname` only exists from Node 20.11 and the package floor is
-// lower, matching how the suite's own guards resolve this directory.
+// The directory from the module URL, matching how the suite's own guards
+// resolve it; `import.meta.dirname` would need Node 20.11 or later.
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "src");
 
 /**

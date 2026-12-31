@@ -34,6 +34,7 @@ import {
 import type { VersionsDbApi } from "../../../versions/db-api";
 import { VersionsRepository } from "../../../versions/versions-repository";
 import { reviewWorkflow } from "../../preset";
+import { workflowAttachedTo } from "../../registry";
 import {
   createReviewState,
   readReviewState,
@@ -315,6 +316,13 @@ export const partOf = (
   part: string | null
 ): ReviewPart => ({ scopeKind: "collection", scopeSlug: slug, entryId, part });
 
+/** The slug of the workflow `part`'s collection or Single is attached to, as a seeded state records it. */
+function attachedSlugOf(part: ReviewPart): string | null {
+  return (
+    workflowAttachedTo(part.scopeKind, part.scopeSlug)?.workflow.slug ?? null
+  );
+}
+
 /** Gives a part a review state, at revision 1, as though someone had moved it there. */
 export function seedState(
   t: TestNextly,
@@ -327,12 +335,17 @@ export function seedState(
     definitionHash: string;
   }
 ): Promise<ReviewState> {
-  return createReviewState(stateDb(t), part, {
-    stage,
-    enteredAt: AT,
-    enteredBy: fields.enteredBy ?? "seeder",
-    ...fields,
-  });
+  return createReviewState(
+    stateDb(t),
+    part,
+    {
+      stage,
+      enteredAt: AT,
+      enteredBy: fields.enteredBy ?? "seeder",
+      ...fields,
+    },
+    attachedSlugOf(part)
+  );
 }
 
 /**
@@ -361,12 +374,17 @@ export async function seedStates(
     },
   } as unknown as ReviewStatesDb;
   for (const part of parts) {
-    await createReviewState(collecting, part, {
-      stage,
-      enteredAt: AT,
-      enteredBy: fields.enteredBy ?? "seeder",
-      ...fields,
-    });
+    await createReviewState(
+      collecting,
+      part,
+      {
+        stage,
+        enteredAt: AT,
+        enteredBy: fields.enteredBy ?? "seeder",
+        ...fields,
+      },
+      attachedSlugOf(part)
+    );
   }
   // Through the dialect's own table, as the repository's insert writes: the rows name its
   // properties (`scopeKind`), which the table turns into its columns (`scope_kind`) and encodes

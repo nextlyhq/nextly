@@ -30,6 +30,7 @@ import { toast } from "@admin/components/ui";
 import {
   useChangeLanguages,
   useDefaultChangePreview,
+  useLanguageContent,
 } from "@admin/hooks/queries/useLanguageSettings";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
@@ -45,6 +46,7 @@ import { EditLanguageDialog } from "./EditLanguageDialog";
 import {
   activeLanguages,
   contentCount,
+  contentPhrase,
   directionLabel,
   fallbackPhrase,
   itemsPhrase,
@@ -54,6 +56,10 @@ import {
 import type { LanguageDialogSave } from "./LanguageDialogParts";
 import { MakeDefaultDialog } from "./MakeDefaultDialog";
 import { RemoveLanguageDialog } from "./RemoveLanguageDialog";
+import {
+  TranslationSettings,
+  type TranslationSettingLink,
+} from "./TranslationSettings";
 
 /** The dialog open on the page, if any. */
 type OpenDialog =
@@ -65,22 +71,22 @@ type OpenDialogFrom = OpenDialog & { opener: HTMLElement | null };
 
 export interface LanguageSettingsProps {
   list: LanguageList;
+  /**
+   * The translation settings that exist, linked under the languages. Each is
+   * added to `TRANSLATION_SETTINGS` when it is built; none is drawn until then.
+   */
+  translationSettings?: readonly TranslationSettingLink[];
 }
 
 export function LanguageSettings({
   list,
+  translationSettings,
 }: LanguageSettingsProps): React.JSX.Element {
   const { hasPermission } = useCurrentUserPermissions();
   const mayChange = !list.lockedByConfig && hasPermission(UPDATE_SETTINGS);
   const active = activeLanguages(list.languages);
   const removed = removedLanguages(list.languages);
-  const defaultCode = active.find(language => language.isDefault)?.code;
-  // How much content each language holds: what making the current default the
-  // default would touch, which is nothing, so the server answers the counts
-  // alone. The server will not answer it for a list the configuration locks.
-  const content = useDefaultChangePreview(
-    list.lockedByConfig ? undefined : defaultCode
-  ).data?.translationsPerLanguage;
+  const { contentOf, content } = useLanguageCounts(list, active);
   const changeLanguages = useChangeLanguages();
   const [open, setOpen] = useState<OpenDialogFrom | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -186,7 +192,7 @@ export function LanguageSettings({
               key={language.code}
               language={language}
               languages={list.languages}
-              content={contentCount(content, language.code)}
+              content={contentOf(language.code)}
               actions={
                 mayChange ? (
                   <LanguageActions
@@ -212,6 +218,8 @@ export function LanguageSettings({
         </ul>
         {mayChange && <ChangeHint languages={active.length} />}
       </section>
+
+      <TranslationSettings settings={translationSettings} />
 
       {removed.length > 0 && (
         <RemovedLanguages
@@ -321,7 +329,7 @@ function RemovedLanguages({
             key={language.code}
             language={language}
             languages={languages}
-            content={contentCount(content, language.code)}
+            content={itemsContent(contentCount(content, language.code))}
             actions={
               onAddBack ? (
                 <Button
@@ -388,8 +396,8 @@ interface LanguageRowProps {
   language: LanguageView;
   /** Every language, to name the codes in its fallback. */
   languages: readonly LanguageView[];
-  /** How many items are stored in it, when known. */
-  content: number | undefined;
+  /** Its Content fact, or nothing while there is none to show. */
+  content: React.ReactNode;
   actions: React.ReactNode;
 }
 
@@ -417,13 +425,61 @@ function LanguageRow({
           <LanguageFact term="Falls back to">
             {fallbackPhrase(languages, language.fallback)}
           </LanguageFact>
-          {content !== undefined && (
-            <LanguageFact term="Content">{itemsPhrase(content)}</LanguageFact>
+          {content !== null && content !== undefined && (
+            <LanguageFact term="Content">{content}</LanguageFact>
           )}
         </dl>
       </div>
       {actions}
     </li>
+  );
+}
+
+/** A stored count as the removed languages show it, or nothing until it is read. */
+function itemsContent(count: number | undefined): string | null {
+  return count === undefined ? null : itemsPhrase(count);
+}
+
+/**
+ * The page's two counts. `contentOf` is each active language's Content cell,
+ * by its code: how much content it has, counted over what this reader may
+ * read, on a locked list and an unlocked one alike. `content` is what each
+ * language holds as stored, for the removed languages and the remove dialog:
+ * what making the current default the default would touch, which is nothing,
+ * so the server answers the counts alone. The server will not answer that for
+ * a list the configuration locks, so it is not asked there.
+ */
+function useLanguageCounts(
+  list: LanguageList,
+  active: readonly LanguageView[]
+): {
+  contentOf: (code: string) => React.ReactNode;
+  content: Record<string, number> | undefined;
+} {
+  const { data, isError } = useLanguageContent();
+  const defaultCode = active.find(language => language.isDefault)?.code;
+  const content = useDefaultChangePreview(
+    list.lockedByConfig ? undefined : defaultCode
+  ).data?.translationsPerLanguage;
+  return {
+    contentOf: code => contentCell(contentPhrase(data, isError, code)),
+    content,
+  };
+}
+
+/**
+ * A language's Content cell: its count, or "Not counted", muted, where a read
+ * behind it failed. Nothing, and no Content fact, while the counts are being
+ * read.
+ */
+function contentCell(
+  phrase: ReturnType<typeof contentPhrase>
+): React.ReactNode {
+  if (phrase === undefined) return null;
+  return phrase.counted ? (
+    phrase.text
+  ) : (
+    <span className="text-muted-foreground">{phrase.text}</span>
   );
 }
 
@@ -505,7 +561,7 @@ function LanguageActions({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              className="text-destructive"
+              variant="destructive"
               onSelect={() => onRemove(trigger.current)}
             >
               Remove…

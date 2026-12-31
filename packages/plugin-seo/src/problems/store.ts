@@ -276,10 +276,15 @@ async function writeRow(
   const slug = problemsSlug(ctx);
   if (knownId !== undefined) {
     try {
-      await ctx.services.collections.updateEntry(slug, knownId, {
-        ...fields,
-        _overwrite: true,
-      });
+      await ctx.services.collections.updateEntry(
+        slug,
+        knownId,
+        {
+          ...fields,
+          _overwrite: true,
+        },
+        { as: "system" }
+      );
       return;
     } catch (error) {
       if (!NextlyError.isCode(error, "NOT_FOUND")) throw error;
@@ -288,10 +293,22 @@ async function writeRow(
   const existing = await rowAt(ctx, key);
   if (existing === undefined) {
     try {
-      await ctx.services.collections.createEntry(slug, {
-        rowKey: key,
-        ...fields,
-      });
+      await ctx.services.collections.createEntry(
+        slug,
+        {
+          rowKey: key,
+          // The row's own slug is its key, given rather than left to Nextly
+          // to make from the page's title. A made slug is unique only by a
+          // check before the insert, so pages titled alike, checked at once,
+          // were each given the same slug and all but one refused; the key
+          // is one per page and language, so only two writes for one row
+          // ever meet, and the one that loses changes the row the other
+          // made, below.
+          slug: key,
+          ...fields,
+        },
+        { as: "system" }
+      );
       return;
     } catch (error) {
       if (!NextlyError.isCode(error, "DUPLICATE")) throw error;
@@ -299,10 +316,15 @@ async function writeRow(
   }
   const row = existing ?? (await rowAt(ctx, key));
   if (row === undefined) return;
-  await ctx.services.collections.updateEntry(slug, String(row.id), {
-    ...fields,
-    _overwrite: true,
-  });
+  await ctx.services.collections.updateEntry(
+    slug,
+    String(row.id),
+    {
+      ...fields,
+      _overwrite: true,
+    },
+    { as: "system" }
+  );
 }
 
 /**
@@ -360,7 +382,8 @@ export async function removePage(
   try {
     await ctx.services.collections.deleteEntry(
       problemsSlug(ctx),
-      String(found.id)
+      String(found.id),
+      { as: "system" }
     );
   } catch (error) {
     // Another check removed it first.
@@ -493,7 +516,8 @@ export async function saveSiteCheck(
     await ctx.services.collections.updateEntry(
       problemsSlug(ctx),
       String(row.id),
-      { outOfDate: true, _overwrite: true }
+      { outOfDate: true, _overwrite: true },
+      { as: "system" }
     );
   }
 }
@@ -514,6 +538,7 @@ export async function markOutOfDate(ctx: PluginContext): Promise<void> {
       outOfDate: true,
       markedAt: new Date().toISOString(),
       _overwrite: true,
-    }
+    },
+    { as: "system" }
   );
 }

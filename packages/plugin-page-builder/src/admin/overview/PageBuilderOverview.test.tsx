@@ -17,10 +17,15 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BINDINGS_TO_FIX_PAGE_HREF } from "../../bindings-report/contract";
-import type { PageBuilderOverview as Overview } from "../../overview/contract";
+import {
+  LIBRARY_KINDS,
+  type PageBuilderOverview as Overview,
+} from "../../overview/contract";
 
 let overview: Overview | undefined;
 let bindings = 0;
+let checkedAt: string | null = "2026-11-12T10:00:00Z";
+let checking = false;
 const asked: string[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -31,8 +36,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
           items: [],
           meta: {
             bindings,
-            checkedAt: "2026-11-12T10:00:00Z",
-            checking: false,
+            checkedAt,
+            checking,
             total: 0,
             totalPages: 0,
           },
@@ -90,7 +95,6 @@ afterEach(() => {
 const LIBRARIES: Overview["libraries"] = [
   { kind: "patterns", collection: "patterns", count: 12, mayCreate: true },
   { kind: "components", collection: "components", count: 8, mayCreate: false },
-  { kind: "layouts", collection: "layouts", count: 3, mayCreate: true },
   {
     kind: "templates",
     collection: "site-templates",
@@ -110,9 +114,16 @@ const USES: Overview["usedIn"] = [
   { kind: "single", slug: "homepage", label: "Homepage", field: "Layout" },
 ];
 
-function show(answer: Overview, toFix: number) {
+function show(
+  answer: Overview,
+  toFix: number,
+  checked: string | null = "2026-11-12T10:00:00Z",
+  rechecking = false
+) {
   overview = answer;
   bindings = toFix;
+  checkedAt = checked;
+  checking = rechecking;
   render(<PageBuilderOverview />);
 }
 
@@ -120,15 +131,15 @@ describe("the overview's bindings to fix", () => {
   it("leads the page while there are any, with a link to review them", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 2);
     const notice = screen.getByTestId("overview-bindings");
-    expect(notice.textContent).toContain("2 bindings to fix.");
+    expect(notice.textContent).toContain("2 missing fields.");
     expect(notice.textContent).toContain(
-      "A field changed after these blocks were bound to it."
+      "A field changed after these blocks were connected to it."
     );
     expect(
       within(notice).getByRole("link", { name: "Review" }).getAttribute("href")
     ).toBe(BINDINGS_TO_FIX_PAGE_HREF);
     // First: before the libraries.
-    const library = screen.getByRole("region", { name: "Library" });
+    const library = screen.getByRole("region", { name: "Linked" });
     expect(
       notice.compareDocumentPosition(library) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
@@ -136,18 +147,43 @@ describe("the overview's bindings to fix", () => {
     expect(asked).toContain("/bindings-to-fix");
   });
 
-  it("says one binding in the singular", () => {
+  it("says one missing field in the singular", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 1);
     expect(screen.getByTestId("overview-bindings").textContent).toContain(
-      "1 binding to fix."
+      "1 missing field."
     );
   });
 
-  it("is not drawn while there is nothing to fix", () => {
+  it("says all fields are connected while there is nothing to fix", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 0);
     expect(screen.queryByTestId("overview-bindings")).toBeNull();
+    expect(screen.getByText("All fields connected")).toBeDefined();
     // The control: the rest of the page is drawn.
-    expect(screen.getByRole("region", { name: "Library" })).toBeDefined();
+    expect(screen.getByRole("region", { name: "Linked" })).toBeDefined();
+  });
+
+  it("claims nothing before the fields were ever checked", () => {
+    show({ libraries: LIBRARIES, usedIn: USES }, 0, null);
+    expect(screen.queryByTestId("overview-bindings")).toBeNull();
+    expect(screen.queryByText("All fields connected")).toBeNull();
+  });
+
+  it("claims nothing while the fields are being checked again", () => {
+    show(
+      { libraries: LIBRARIES, usedIn: USES },
+      0,
+      "2026-11-12T10:00:00Z",
+      true
+    );
+    expect(screen.queryByText("All fields connected")).toBeNull();
+  });
+
+  it("never says all fields are connected while some are missing", () => {
+    show({ libraries: LIBRARIES, usedIn: USES }, 3);
+    expect(screen.getByTestId("overview-bindings").textContent).toContain(
+      "3 missing fields."
+    );
+    expect(screen.queryByText("All fields connected")).toBeNull();
   });
 });
 
@@ -157,7 +193,7 @@ describe("the overview's libraries", () => {
     const patterns = screen.getByTestId("overview-library-patterns");
     expect(
       within(patterns)
-        .getByRole("link", { name: "Saved sections" })
+        .getByRole("link", { name: "Sections" })
         .getAttribute("href")
     ).toBe("/admin/collections/patterns");
     expect(
@@ -165,7 +201,7 @@ describe("the overview's libraries", () => {
     ).toBe("12");
     expect(
       within(patterns)
-        .getByRole("link", { name: "New saved section" })
+        .getByRole("link", { name: "New section" })
         .getAttribute("href")
     ).toBe("/admin/collections/patterns/create");
 
@@ -177,40 +213,33 @@ describe("the overview's libraries", () => {
         .getAttribute("href")
     ).toBe("/admin/collections/site-templates/create");
 
-    const counts = ["patterns", "components", "layouts", "templates"].map(
+    const counts = ["patterns", "components", "templates"].map(
       kind =>
         within(screen.getByTestId(`overview-library-${kind}`)).getByTestId(
           "overview-library-count"
         ).textContent
     );
-    expect(counts).toEqual(["12", "8", "3", "5"]);
+    expect(counts).toEqual(["12", "8", "5"]);
   });
 
   it("names each library once, and says what it is in one line", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 0);
-    const said = ["layouts", "patterns", "components", "templates"].map(
-      kind => {
-        const card = screen.getByTestId(`overview-library-${kind}`);
-        // The card's first link is its name, its one paragraph says what
-        // the library is, and its last link makes a new one.
-        const links = within(card).getAllByRole("link");
-        return [
-          links[0]?.textContent,
-          card.querySelector("p")?.textContent,
-          links.at(-1)?.textContent,
-        ];
-      }
-    );
+    const said = ["patterns", "components", "templates"].map(kind => {
+      const card = screen.getByTestId(`overview-library-${kind}`);
+      // The card's first link is its name, its one paragraph says what
+      // the library is, and its last link makes a new one.
+      const links = within(card).getAllByRole("link");
+      return [
+        links[0]?.textContent,
+        card.querySelector("p")?.textContent,
+        links.at(-1)?.textContent,
+      ];
+    });
     expect(said).toEqual([
       [
-        "Header & footer",
-        'The header and footer around your pages. A site can have more than one set, for example "Main" and "Landing".',
-        "New header & footer set",
-      ],
-      [
-        "Saved sections",
-        "Ready-made parts of a page. Insert one, then change it freely. Changes stay on that page.",
-        "New saved section",
+        "Sections",
+        "Ready-made parts of a page. Add one, then change it freely.",
+        "New section",
       ],
       [
         "Components",
@@ -225,6 +254,45 @@ describe("the overview's libraries", () => {
     ]);
   });
 
+  it("groups the reusable things under Linked and Copies, explaining each in one line", () => {
+    show({ libraries: LIBRARIES, usedIn: USES }, 0);
+    const linked = screen.getByRole("region", { name: "Linked" });
+    const copies = screen.getByRole("region", { name: "Copies" });
+    const cardsIn = (group: HTMLElement) =>
+      [...group.querySelectorAll("[data-testid^='overview-library-']")]
+        .map(card => card.getAttribute("data-testid"))
+        .filter(id => id !== "overview-library-count");
+    expect(cardsIn(linked)).toEqual([
+      "overview-library-components",
+      "overview-library-templates",
+    ]);
+    expect(cardsIn(copies)).toEqual(["overview-library-patterns"]);
+    // Each group's heading is its mark, and one line says what it means.
+    const heading = within(linked).getByRole("heading", { level: 2 });
+    expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+    expect(
+      within(copies)
+        .getByRole("heading", { level: 2 })
+        .querySelector(".nx-reuse-mark")?.textContent
+    ).toBe("Copies");
+    expect(
+      within(linked).getByText(
+        "Change it once, and every page that uses it changes."
+      )
+    ).toBeTruthy();
+    expect(
+      within(copies).getByText(
+        "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way."
+      )
+    ).toBeTruthy();
+  });
+
+  it("draws no group the reader can read nothing in", () => {
+    show({ libraries: LIBRARIES.slice(1), usedIn: USES }, 0);
+    expect(screen.getByRole("region", { name: "Linked" })).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Copies" })).toBeNull();
+  });
+
   it("offers no New where the reader may not create", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 0);
     const components = screen.getByTestId("overview-library-components");
@@ -233,6 +301,25 @@ describe("the overview's libraries", () => {
     expect(
       within(components).getByTestId("overview-library-count").textContent
     ).toBe("8");
+  });
+
+  it("draws no header & footer card: headers and footers are components", () => {
+    // Every library the overview can be answered with, each readable.
+    show(
+      {
+        libraries: LIBRARY_KINDS.map(kind => ({
+          kind,
+          collection: kind,
+          count: 1,
+          mayCreate: true,
+        })),
+        usedIn: USES,
+      },
+      0
+    );
+    expect(screen.queryByTestId("overview-library-layouts")).toBeNull();
+    expect(screen.queryByText(/header & footer/i)).toBeNull();
+    expect(screen.queryByText(/layouts/i)).toBeNull();
   });
 
   it("draws only the libraries the route answers", () => {

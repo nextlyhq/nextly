@@ -8,6 +8,11 @@
  * value edited again or undone first names none. The server checks the same
  * against the version before it records a source.
  *
+ * While a field holds a restored value, it is marked with the version it came
+ * from: the mark goes when the field is saved, its restore is undone, or it is
+ * edited away from that value, exactly when its source would no longer be
+ * named.
+ *
  * @module components/features/versions/editor-restore
  */
 
@@ -21,6 +26,18 @@ export interface RestorableForm {
     value: unknown,
     options?: { shouldDirty?: boolean }
   ) => void;
+  /**
+   * Tells `listener` of every change to the form's values, an edit included;
+   * returns the unsubscribe. A form that offers none is heard only through
+   * the restore's own changes.
+   */
+  watch?: (listener: () => void) => () => void;
+  /**
+   * What tells this form from another on the page (react-hook-form's
+   * `control`), so a field drawn in another form, a read-only source pane
+   * say, is never marked as restored. Absent, every form is taken as this one.
+   */
+  control?: unknown;
 }
 
 /** One restore, which can be undone. */
@@ -34,12 +51,14 @@ export interface EditorRestore {
    * a field still holds what was put there is asked as the field holds its
    * values: a JSON field's distinct empty values apart, a relationship by the
    * documents it names. A field it names no type for is compared as the form
-   * draws it.
+   * draws it. `source` is the version as the field's mark names it: its name,
+   * or its time.
    */
   apply: (
     values: Record<string, unknown>,
     versionNo: number,
-    typeOf?: (name: string) => string | undefined
+    typeOf?: (name: string) => string | undefined,
+    source?: string
   ) => AppliedRestore;
   restoredFromForSave: (
     current: Record<string, unknown>
@@ -60,6 +79,22 @@ export interface EditorRestore {
    * a field's edits, such as a generated slug, leaves it be while it does.
    */
   holds: (name: string) => boolean;
+  /**
+   * The version a field's value was restored from, as its mark names it,
+   * while the field still holds that value unsaved; undefined otherwise.
+   */
+  markOf?: (name: string) => string | undefined;
+  /**
+   * Whether `control` is this restore's own form's: only a field drawn in
+   * the form the values went into is marked.
+   */
+  ownsForm?: (control: unknown) => boolean;
+  /**
+   * Called whenever what is restored changes: a restore, its Undo, a save or
+   * a reset, and an edit where the form tells of one (`watch`), so a field
+   * edited off its restored value is heard. Returns the unsubscribe.
+   */
+  subscribe?: (listener: () => void) => () => void;
 }
 
 /**
@@ -74,6 +109,8 @@ interface RestoredField {
   versionNo: number;
   restore: number;
   type: string | undefined;
+  /** The version as the field's mark names it. */
+  source: string | undefined;
   displaced: RestoredField | undefined;
 }
 
@@ -87,9 +124,13 @@ export function createEditorRestore(form: RestorableForm): EditorRestore {
   // and which restore put it there, so an older Undo leaves a later one be.
   const restored = new Map<string, RestoredField>();
   let restores = 0;
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    for (const listener of [...listeners]) listener();
+  };
 
   return {
-    apply(values, versionNo, typeOf) {
+    apply(values, versionNo, typeOf, source) {
       const restore = ++restores;
       const before = form.getValues();
       // What each field held before, which its Undo puts back.
@@ -103,9 +144,11 @@ export function createEditorRestore(form: RestorableForm): EditorRestore {
           versionNo,
           restore,
           type: typeOf?.(name),
+          source,
           displaced: restored.get(name),
         });
       }
+      changed();
       return {
         undo() {
           const now = form.getValues();
@@ -125,6 +168,7 @@ export function createEditorRestore(form: RestorableForm): EditorRestore {
             if (entry.displaced) restored.set(name, entry.displaced);
             else restored.delete(name);
           }
+          changed();
         },
       };
     },
@@ -142,11 +186,34 @@ export function createEditorRestore(form: RestorableForm): EditorRestore {
 
     saved() {
       restored.clear();
+      changed();
     },
 
     holds(name) {
       const entry = restored.get(name);
       return entry !== undefined && stillHolds(entry, form.getValues()[name]);
+    },
+
+    ownsForm(control) {
+      return form.control === undefined || form.control === control;
+    },
+
+    markOf(name) {
+      const entry = restored.get(name);
+      if (entry?.source === undefined) return undefined;
+      return stillHolds(entry, form.getValues()[name])
+        ? entry.source
+        : undefined;
+    },
+
+    subscribe(listener) {
+      listeners.add(listener);
+      // An edit can take a field off its restored value: heard from the form.
+      const offForm = form.watch?.(listener);
+      return () => {
+        listeners.delete(listener);
+        offForm?.();
+      };
     },
 
     formReset(current, dirty) {
@@ -160,6 +227,7 @@ export function createEditorRestore(form: RestorableForm): EditorRestore {
           restored.set(name, { ...entry, displaced: undefined });
         }
       }
+      changed();
     },
   };
 }

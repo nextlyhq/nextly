@@ -93,6 +93,31 @@ describe("RichText", () => {
     expect(container.textContent).toContain("nowhere");
   });
 
+  it("renders an address the editor linked as a link, and one the author unlinked as its words", () => {
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "autolink",
+            url: "https://example.com/a",
+            children: [{ type: "text", text: "example.com/a" }],
+          },
+          {
+            type: "autolink",
+            url: "https://example.com/b",
+            isUnlinked: true,
+            children: [{ type: "text", text: "example.com/b" }],
+          },
+        ])}
+      />
+    );
+    expect(
+      container.querySelector('a[href="https://example.com/a"]')?.textContent
+    ).toBe("example.com/a");
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+    expect(container.textContent).toContain("example.com/b");
+  });
+
   it("falls back to h2 for a heading whose tag is not one", () => {
     const { container } = render(
       <RichText
@@ -106,6 +131,66 @@ describe("RichText", () => {
       />
     );
     expect(container.querySelector("h2")?.textContent).toBe("t");
+  });
+
+  it("draws no marker on an item that only holds a nested list, so its own items' markers are the only ones", () => {
+    // Drawn as the server sends it: jsdom's style object drops
+    // `list-style-type`, so a client render would read back as unset.
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(
+      <RichText
+        value={doc([
+          {
+            type: "list",
+            listType: "bullet",
+            children: [
+              { type: "listitem", children: [{ type: "text", text: "Top" }] },
+              {
+                type: "listitem",
+                children: [
+                  {
+                    type: "list",
+                    listType: "bullet",
+                    children: [
+                      {
+                        type: "listitem",
+                        children: [{ type: "text", text: "Inner" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ])}
+      />
+    );
+    const [top, holder, inner] = [...container.querySelectorAll("li")];
+    expect(holder?.querySelector(":scope > ul")).not.toBeNull();
+    expect(holder?.getAttribute("style")).toBe("list-style-type:none");
+    // Items with words of their own keep their markers.
+    expect(top?.hasAttribute("style")).toBe(false);
+    expect(inner?.hasAttribute("style")).toBe(false);
+  });
+
+  it("draws a list item holding a null beside its words, keeping the words", () => {
+    const markup = renderToStaticMarkup(
+      <RichText
+        value={doc([
+          {
+            type: "list",
+            listType: "bullet",
+            children: [
+              {
+                type: "listitem",
+                children: [null, { type: "text", text: "kept" }],
+              },
+            ],
+          } as never,
+        ])}
+      />
+    );
+    expect(markup).toBe("<ul><li>kept</li></ul>");
   });
 
   it("renders ordered and unordered lists by listType", () => {
@@ -291,6 +376,50 @@ describe("RichText structural nodes", () => {
       <RichText value={doc([{ type: "horizontalrule" }])} />
     );
     expect(container.querySelector("hr")).not.toBeNull();
+  });
+
+  it("puts a table in a scroll region a keyboard can reach and a screen reader names", () => {
+    // A table wider than a narrow screen scrolls sideways inside its region.
+    // A keyboard user can scroll only what can take focus (Safari moves no
+    // focus into a scroll box of its own accord), so the region is focusable,
+    // and a focusable region is a landmark a screen reader names.
+    const table = {
+      type: "table",
+      children: [
+        {
+          type: "tablerow",
+          children: [
+            {
+              type: "tablecell",
+              headerState: 1,
+              children: [{ type: "text", text: "Head" }],
+            },
+          ],
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <RichText value={doc([table, table] as never)} />
+    );
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const regions = container.querySelectorAll('[role="region"]');
+    expect(regions).toHaveLength(2);
+    for (const region of regions) {
+      expect(region.getAttribute("tabindex")).toBe("0");
+      expect(region.getAttribute("aria-label")).toBe("Table");
+      expect(
+        region.querySelector(":scope > table > tbody > tr")
+      ).not.toBeNull();
+    }
+    // It scrolls, and shows where focus is, by one rule for every table on
+    // the page: written once however many tables the document holds.
+    const rules = [...container.querySelectorAll("style")].map(
+      style => style.textContent ?? ""
+    );
+    const tableRules = rules.filter(rule => rule.includes("overflow-x:auto"));
+    expect(tableRules).toHaveLength(1);
+    expect(tableRules[0]).toContain(":focus-visible");
   });
 
   it("renders a table with the tbody a browser would insert anyway", () => {
@@ -533,6 +662,35 @@ describe("RichText preserved node attributes", () => {
     // A type the engine refuses renders as text, not as an empty-class span.
     expect(container.querySelectorAll("span").length).toBe(1);
     expect(container.querySelector("pre > code")?.textContent).toBe("const x");
+  });
+
+  it("draws a code block's line breaks and tabs, as the editor stores them", () => {
+    // A code block holds a `linebreak` per line and a `tab` per tab: the
+    // editor's highlighter writes that shape, and Lexical's Markdown import
+    // does too from 0.54, where it used to keep one text with `\n` in it.
+    // `tab` has no view of its own; it carries its character in `text`, so it
+    // is drawn as that text. A renderer that dropped a leaf it has no view
+    // for would lose the indentation here.
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "code",
+            children: [
+              { type: "code-highlight", text: "if (x) {" },
+              { type: "linebreak" },
+              { type: "tab", text: "\t" },
+              { type: "code-highlight", text: "y();" },
+              { type: "linebreak" },
+              { type: "code-highlight", text: "}" },
+            ],
+          },
+        ])}
+      />
+    );
+    const code = container.querySelector("pre > code");
+    expect(code?.querySelectorAll("br")).toHaveLength(2);
+    expect(code?.textContent).toBe("if (x) {\ty();}");
   });
 });
 
@@ -1149,6 +1307,17 @@ describe("rich-text block leaves inside a paragraph", () => {
       "figure.nextly-rich-text-gallery",
     ],
     [
+      "video",
+      {
+        type: "video",
+        version: 1,
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        provider: "youtube",
+        videoId: "dQw4w9WgXcQ",
+      },
+      "figure.nextly-rich-text-video",
+    ],
+    [
       "button-link",
       {
         type: "button-link",
@@ -1199,6 +1368,246 @@ describe("rich-text block leaves inside a paragraph", () => {
       expect(host.querySelectorAll("p:empty").length, name).toBe(0);
     }
   );
+});
+
+describe("rich-text videos", () => {
+  /**
+   * A video as the editor saves it: inline, so as often as not inside a paragraph, with the
+   * provider and id the editor parsed from the link the author pasted.
+   */
+  const video = (fields: Record<string, unknown>): RichTextValue =>
+    doc([
+      { type: "video", version: 1, ...fields },
+    ] as unknown as RichTextValue["root"]["children"]);
+  const YOUTUBE = {
+    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    provider: "youtube",
+    videoId: "dQw4w9WgXcQ",
+  };
+
+  it("draws a YouTube video as the Embed block draws its player, in a figure with its caption", () => {
+    const { container } = render(
+      <RichText value={video({ ...YOUTUBE, caption: "The launch" })} />
+    );
+    const frame = container.querySelector(
+      "figure.nextly-rich-text-video iframe"
+    );
+    expect(frame?.getAttribute("src")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+    // The Embed block's own grant and attributes, not a looser copy of them.
+    expect(frame?.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-popups allow-forms allow-presentation allow-same-origin"
+    );
+    expect(frame?.getAttribute("allow")).toBe(
+      "autoplay; encrypted-media; picture-in-picture"
+    );
+    expect(frame?.getAttribute("loading")).toBe("lazy");
+    expect(frame?.getAttribute("referrerpolicy")).toBe(
+      "strict-origin-when-cross-origin"
+    );
+    expect(frame?.hasAttribute("allowfullscreen")).toBe(true);
+    expect(frame?.getAttribute("title")).toBe("The launch");
+    expect(container.querySelector("figcaption")?.textContent).toBe(
+      "The launch"
+    );
+  });
+
+  it("draws a Vimeo video from its id, with the provider's do-not-track player", () => {
+    const { container } = render(
+      <RichText
+        value={video({
+          url: "https://vimeo.com/76979871",
+          provider: "vimeo",
+          videoId: "76979871",
+        })}
+      />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://player.vimeo.com/video/76979871?dnt=1"
+    );
+  });
+
+  it("names the frame by its title, else its caption, else what it is", () => {
+    const named = (fields: Record<string, unknown>) => {
+      const { container } = render(
+        <RichText value={video({ ...YOUTUBE, ...fields })} />
+      );
+      const title = container.querySelector("iframe")?.getAttribute("title");
+      cleanup();
+      return title;
+    };
+    expect(named({ title: "Tour", caption: "The launch" })).toBe("Tour");
+    expect(named({ title: " ", caption: "The launch" })).toBe("The launch");
+    expect(named({})).toBe("YouTube video");
+  });
+
+  it("draws a video inside a paragraph, keeping the words around it", () => {
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "paragraph",
+            children: [
+              { type: "text", text: "Watch this: " },
+              { type: "video", version: 1, ...YOUTUBE },
+            ],
+          },
+        ] as unknown as RichTextValue["root"]["children"])}
+      />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+    expect(container.textContent).toContain("Watch this:");
+  });
+
+  it("plays the video the pasted link names where the node holds no provider and id", () => {
+    const { container } = render(
+      <RichText value={video({ url: "https://youtu.be/dQw4w9WgXcQ" })} />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+  });
+
+  it("plays only the id's own player, whatever the stored link says", () => {
+    // The link is never a frame's source: the player is built from the id's parts.
+    const html = renderToStaticMarkup(
+      <RichText value={video({ ...YOUTUBE, url: "javascript:alert(1)" })} />
+    );
+    expect(html).toContain(
+      'src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"'
+    );
+    expect(html).not.toContain("javascript");
+  });
+
+  it("reads the pasted link where the stored id is half of a surrogate pair", () => {
+    // Valid JSON, and a string `encodeURIComponent` throws on: refused as an id, not as the page.
+    const { container } = render(
+      <RichText
+        value={video({
+          url: "https://vimeo.com/76979871",
+          provider: "vimeo",
+          videoId: "\ud800",
+        })}
+      />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://player.vimeo.com/video/76979871?dnt=1"
+    );
+  });
+
+  /** A paragraph holding a link to `https://example.com/a` around these. */
+  const linked = (children: readonly Record<string, unknown>[]) =>
+    doc([
+      {
+        type: "paragraph",
+        children: [{ type: "link", url: "https://example.com/a", children }],
+      },
+    ] as unknown as RichTextValue["root"]["children"]);
+
+  it("draws a video inside a link with no anchor around the player", () => {
+    // An `<a>` may not hold an `<iframe>`: the link draws its children alone, as around a button.
+    const { container } = render(
+      <RichText
+        value={linked([
+          { type: "text", text: "Watch " },
+          { type: "video", version: 1, ...YOUTUBE },
+        ])}
+      />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).toContain("Watch");
+  });
+
+  it("keeps a link standing around a video that draws nothing", () => {
+    const { container } = render(
+      <RichText
+        value={linked([
+          { type: "text", text: "Read" },
+          {
+            type: "video",
+            version: 1,
+            provider: "unknown",
+            url: "javascript:alert(1)",
+          },
+        ])}
+      />
+    );
+    expect(container.querySelector("iframe")).toBeNull();
+    const link = container.querySelector('a[href="https://example.com/a"]');
+    expect(link?.textContent).toBe("Read");
+  });
+
+  /** What must draw nothing at all: no frame, no link, and nothing of the stored address. */
+  const REFUSED: readonly (readonly [string, Record<string, unknown>])[] = [
+    [
+      "an unknown provider",
+      { url: "https://example.com/clip.mp4", provider: "unknown", videoId: "" },
+    ],
+    [
+      "a provider the editor never offers",
+      { provider: "dailymotion", videoId: "x8abcde" },
+    ],
+    [
+      "a malformed YouTube id",
+      { provider: "youtube", videoId: 'dQw4w9WgXcQ"><script>' },
+    ],
+    ["a short YouTube id", { provider: "youtube", videoId: "dQw4" }],
+    ["a malformed Vimeo id", { provider: "vimeo", videoId: "76979871/../x" }],
+    ["a javascript: link", { provider: "unknown", url: "javascript:alert(1)" }],
+    [
+      "a data: link",
+      { url: "data:text/html,<script>alert(1)</script>", videoId: "" },
+    ],
+    [
+      "a link on an unknown host",
+      { url: "https://videos.example.net/embed/dQw4w9WgXcQ" },
+    ],
+    [
+      "a YouTube look-alike host",
+      { url: "https://youtube.com.example.net/watch?v=dQw4w9WgXcQ" },
+    ],
+    [
+      "a YouTube link over plain http",
+      { url: "http://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+    ],
+    [
+      "a provider other than a video's",
+      { url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC" },
+    ],
+    [
+      "half of a surrogate pair as the id",
+      { provider: "youtube", videoId: "\ud800" },
+    ],
+  ];
+
+  it.each(REFUSED)("draws nothing for %s", (name, fields) => {
+    const html = renderToStaticMarkup(
+      <RichText
+        value={doc([
+          {
+            type: "paragraph",
+            children: [
+              { type: "text", text: "Before " },
+              { type: "video", version: 1, ...fields },
+              { type: "text", text: "after" },
+            ],
+          },
+        ] as unknown as RichTextValue["root"]["children"])}
+      />
+    );
+    expect(html, name).not.toContain("<iframe");
+    expect(html, name).not.toContain("<a");
+    expect(html, name).not.toContain("<figure");
+    expect(html, name).not.toMatch(/script|javascript|data:|example\.net/);
+    // The prose around it is untouched.
+    expect(html, name).toContain("Before after");
+  });
 });
 
 describe("rich-text gallery columns follow the editor", () => {
@@ -2554,5 +2963,28 @@ describe("the scans themselves, at a depth no stack would survive recursively", 
     // Past the bound the passage is kept where it is, not split.
     expect(keeps).toHaveLength(1);
     expect(moves).toEqual([]);
+  });
+});
+
+describe("RichText and a stored style a browser would end early", () => {
+  // Server rendering writes the style attribute as text, so a quoted value
+  // holding a raw line break would reach the browser's CSS parser whole.
+  it("renders the words without that declaration, and keeps the others", () => {
+    const value = doc([
+      {
+        type: "paragraph",
+        children: [
+          {
+            type: "text",
+            text: "Hi",
+            style:
+              'color: #ff0000; font-family: "A\n; position: fixed; inset: 0; x: "',
+          },
+        ],
+      },
+    ]);
+    const markup = renderToStaticMarkup(<RichText value={value} />);
+    expect(markup).toContain("color:#ff0000");
+    expect(markup).not.toContain("position");
   });
 });

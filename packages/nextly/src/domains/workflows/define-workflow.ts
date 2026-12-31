@@ -8,11 +8,11 @@
  * stages: drafting, inReview, approved").
  *
  * @module domains/workflows/define-workflow
- * @experimental
  */
 
 import { NextlyError } from "../../errors";
 import { canonicalJson } from "../../shared/lib/canonical-json";
+import { TRASH_ACTIONS } from "../trash/trash-actions";
 
 import { PUBLISH_WITHOUT_REVIEW } from "./permissions";
 import {
@@ -27,8 +27,6 @@ import {
 /**
  * The longest stage, step or workflow name: the width the record of content
  * events keeps a stage in.
- *
- * @experimental
  */
 export const MAX_WORKFLOW_NAME_LENGTH = 64;
 
@@ -239,31 +237,49 @@ function checkCommentAndPermission(
       `\`${step.name}\` asks for changes, which always needs a comment; leave \`commentRequired\` out or set it to \`true\`.`
     );
   }
-  if (step.permission !== undefined && !KEBAB.test(step.permission)) {
+  if (step.permission !== undefined) {
+    checkStepPermission(problems, step.permission, `${at}.permission`);
+  }
+}
+
+/** The permission a step asks for: an action name a permission can be stored under, and its own. */
+function checkStepPermission(
+  problems: Problems,
+  permission: string,
+  at: string
+): void {
+  if (!KEBAB.test(permission)) {
     problems.add(
-      `${at}.permission`,
+      at,
       "workflow_permission_invalid",
-      `\`${step.permission}\` is not an action name: use kebab-case, such as \`approve\`.`
+      `\`${permission}\` is not an action name: use kebab-case, such as \`approve\`.`
     );
   }
   // Held as a permission's action, which is stored in at most this many characters.
-  if (
-    step.permission !== undefined &&
-    step.permission.length > MAX_PERMISSION_ACTION_LENGTH
-  ) {
+  if (permission.length > MAX_PERMISSION_ACTION_LENGTH) {
     problems.add(
-      `${at}.permission`,
+      at,
       "workflow_permission_too_long",
-      `\`${step.permission}\` is too long to store as a permission: use at most ${String(MAX_PERMISSION_ACTION_LENGTH)} characters.`
+      `\`${permission}\` is too long to store as a permission: use at most ${String(MAX_PERMISSION_ACTION_LENGTH)} characters.`
     );
   }
   // Publishing past the workflow is its own permission, which no API key may hold. A step may be
   // taken by a key, so none may ask for it.
-  if (step.permission === PUBLISH_WITHOUT_REVIEW) {
+  if (permission === PUBLISH_WITHOUT_REVIEW) {
     problems.add(
-      `${at}.permission`,
+      at,
       "workflow_permission_reserved",
       `\`${PUBLISH_WITHOUT_REVIEW}\` is reserved for publishing without review; name the step's own action, such as \`approve\`.`
+    );
+  }
+  // The trash's own permissions on every collection: a step asking for one
+  // would make a permission of the same name, and grant trash authority to
+  // whoever holds the step.
+  if (TRASH_ACTIONS.has(permission)) {
+    problems.add(
+      at,
+      "workflow_permission_reserved",
+      `\`${permission}\` is reserved for the trash's own permission; name the step's own action, such as \`approve\`.`
     );
   }
 }
@@ -682,8 +698,6 @@ function checkWhole(problems: Problems, workflow: Workflow): void {
  *   fields: [],
  * });
  * ```
- *
- * @experimental
  */
 export function defineWorkflow<const S extends string, const T extends string>(
   input: WorkflowInput<S, T>
@@ -763,8 +777,6 @@ function inputOf(workflow: Workflow): WorkflowInput {
  * checked as fully as one declared, and one whose resolved parts disagree
  * with its definition (a first stage that is not the first, a default not
  * decided as `defineWorkflow` decides it) is refused.
- *
- * @experimental
  */
 export function workflowProblems(
   workflow: Workflow
@@ -787,8 +799,6 @@ export function workflowProblems(
 /**
  * Whether a stage is a review stage: one with an outgoing step of kind
  * approve.
- *
- * @experimental
  */
 export function isReviewStage(workflow: Workflow, stage: string): boolean {
   return workflow.steps.some(
@@ -800,8 +810,6 @@ export function isReviewStage(workflow: Workflow, stage: string): boolean {
  * Whether a move from `from` to `to` enters review, opening a review cycle:
  * from a stage that is not a review stage into one that is, by any step or
  * automatically.
- *
- * @experimental
  */
 export function entersReview(
   workflow: Workflow,
@@ -814,8 +822,6 @@ export function entersReview(
 /**
  * Whether the person who brought a part into its stage may take this step.
  * Allowed unless the step refuses it.
- *
- * @experimental
  */
 export function allowsSelfApproval(step: ResolvedWorkflowStep): boolean {
   return !step.refusesSelfApproval;
@@ -823,8 +829,6 @@ export function allowsSelfApproval(step: ResolvedWorkflowStep): boolean {
 
 /**
  * A stage's primary step: its only outgoing step, or the one marked primary.
- *
- * @experimental
  */
 export function primaryStep(
   workflow: Workflow,

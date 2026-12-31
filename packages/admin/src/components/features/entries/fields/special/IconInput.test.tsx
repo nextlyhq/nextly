@@ -21,7 +21,7 @@ import {
   type UseFormReturn,
 } from "react-hook-form";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { act, render, screen } from "@admin/__tests__/utils";
 
@@ -78,12 +78,17 @@ function renderHarness(): { form: () => UseFormReturn<Values> } {
 }
 
 describe("IconInput focus", () => {
-  it("is focused by setFocus", () => {
+  // `setFocus` focuses on the next task, after the form's pending state
+  // updates, so the focus is awaited rather than read straight after the call.
+  it("is focused by setFocus", async () => {
     const { form } = renderHarness();
-    screen.getByRole("textbox", { name: "Title" }).focus();
+    const title = screen.getByRole("textbox", { name: "Title" });
+    title.focus();
     act(() => form().setFocus("badge"));
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Badge: none chosen" })
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Badge: Choose an icon" })
+      )
     );
   });
 
@@ -93,7 +98,9 @@ describe("IconInput focus", () => {
     await act(async () => {
       await form().handleSubmit(() => {})();
     });
-    const button = screen.getByRole("button", { name: "Badge: none chosen" });
+    const button = screen.getByRole("button", {
+      name: "Badge: Choose an icon",
+    });
     // Refused for the icon, so landing on it is the refusal's doing.
     expect(button.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(button);
@@ -123,7 +130,9 @@ describe("IconInput leaving", () => {
   it("is marked touched and validated when tabbed away from", async () => {
     const user = userEvent.setup();
     render(<LeaveHarness />);
-    const button = screen.getByRole("button", { name: "Badge: none chosen" });
+    const button = screen.getByRole("button", {
+      name: "Badge: Choose an icon",
+    });
     const touched = screen.getByRole("status", { name: "Badge touched" });
     await user.tab();
     expect(document.activeElement).toBe(button);

@@ -35,10 +35,18 @@ import {
 
 import { blocks } from "../fields/blocksHelper";
 import { PATTERN_GRANULARITIES } from "../library-contract";
+import { SAVED_SECTION_SIZES } from "../saved-section-sizes";
 import { TRANSFER_IMPORT_COMPONENT } from "../transfer/transfer-contract";
 
 /** The slug patterns are stored under. */
 export const PATTERNS_SLUG = "patterns";
+
+/**
+ * What the form draws the size with: the sizes the save dialog offers, by
+ * the same names (`admin/saved-section-size-field`).
+ */
+const SAVED_SECTION_SIZE_FIELD_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#SavedSectionSizeField";
 
 /**
  * How much of a page one pattern covers.
@@ -60,7 +68,11 @@ export { PATTERN_GRANULARITIES };
 export function patternsCollection(): CollectionConfig {
   return defineCollection({
     slug: PATTERNS_SLUG,
-    labels: { singular: "Saved section", plural: "Saved sections" },
+    labels: { singular: "Section", plural: "Sections" },
+    // Said under the list's title: a section is copied into a page, so the
+    // list has no "Used on" column, and this answers what that raises.
+    description:
+      "Sections are copied into pages; editing one here doesn't change pages that already use it.",
     fields: [
       text({ name: "title", required: true }),
       // Unique, so two patterns cannot answer to one name. Uniqueness is
@@ -94,14 +106,19 @@ export function patternsCollection(): CollectionConfig {
       select({
         name: "granularity",
         required: true,
+        // Every stored value stays a valid option, so a row holding a size
+        // no longer offered saves unchanged; the form's control offers only
+        // the sizes the dialog does.
         options: PATTERN_GRANULARITIES.map(value => ({
-          label: value,
+          label: SAVED_SECTION_SIZES[value].label,
           value,
         })),
+        label: "Size",
+        admin: { component: SAVED_SECTION_SIZE_FIELD_COMPONENT },
       }),
       blocks({
         name: "content",
-        label: "Saved section",
+        label: "Section",
         blocks: { kinds: ["pattern"] },
       }),
     ],
@@ -134,6 +151,10 @@ export function patternsCollection(): CollectionConfig {
     admin: {
       useAsTitle: "title",
       hidden: true,
+      // The list's columns until the reader chooses in Columns: the name,
+      // what it is for and its category. Slug is every row's id for code
+      // and other documents, so it is offered in Columns, not shown.
+      defaultColumns: ["title", "description", "category"],
       // "Import from file" above the list, where a file exported from
       // another site is brought in after its preview.
       components: { BeforeListTable: TRANSFER_IMPORT_COMPONENT },

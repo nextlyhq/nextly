@@ -172,7 +172,9 @@ describe("the Width setting", () => {
         surface={{ ...entries, widthSetting: false }}
       />
     );
-    expect(screen.queryByRole("radiogroup", { name: "Width" })).toBeNull();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Width in the form" })
+    ).toBeNull();
     // The rest of General is still there.
     expect(screen.getByRole("textbox", { name: "Label" })).toBeInTheDocument();
   });
@@ -180,7 +182,7 @@ describe("the Width setting", () => {
   it("is offered by default", () => {
     render(<Host initial={field("text")} surface={entries} />);
     expect(
-      screen.getByRole("radiogroup", { name: "Width" })
+      screen.getByRole("radiogroup", { name: "Width in the form" })
     ).toBeInTheDocument();
   });
 });
@@ -213,6 +215,32 @@ describe("a surface's own type settings", () => {
     expect(screen.getByText(/loading this type/i)).toBeInTheDocument();
   });
 
+  it("draws no Default value where the type's own settings set the default", () => {
+    const options = [{ label: "North", value: "north" }];
+    const marked = () => <p>Marked on its rows</p>;
+    const { unmount } = render(
+      <Host
+        initial={field("select", { options })}
+        surface={{
+          ...entries,
+          typeSettings: { select: { defining: marked, definesDefault: true } },
+        }}
+      />
+    );
+    // Must-be-found: the type's own settings are drawn.
+    expect(screen.getByText("Marked on its rows")).toBeInTheDocument();
+    expect(screen.queryByText("Default value")).toBeNull();
+    unmount();
+    // The control: the same type, its default left to the panel.
+    render(
+      <Host
+        initial={field("select", { options })}
+        surface={{ ...entries, typeSettings: { select: { defining: marked } } }}
+      />
+    );
+    expect(screen.getByText("Default value")).toBeInTheDocument();
+  });
+
   it("leaves the core settings where the surface names none", () => {
     render(
       <Host initial={field("checkbox", { options: [] })} surface={entries} />
@@ -240,7 +268,9 @@ describe("the forms and user-fields surfaces' built-in types", () => {
     expect(
       screen.getByText(
         (_, element) =>
-          element?.tagName === "P" && element.textContent === `Type: ${label}`
+          // The header's line under the label: the type, then the path.
+          element?.tagName === "P" &&
+          element.textContent?.startsWith(`${label} · `) === true
       )
     ).toBeInTheDocument();
   });

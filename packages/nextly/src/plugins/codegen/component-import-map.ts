@@ -54,6 +54,7 @@ export type ComponentMapUse =
   | "setting editor"
   | "page"
   | "settings"
+  | "settings page"
   | "collection view"
   | "document view"
   | "create dialog"
@@ -211,6 +212,11 @@ function collectAdminEntries(
     ...(admin.settings
       ? [entry(admin.settings.component, owner, "settings")]
       : []),
+    // Pages hosted in Settings are routed to by this string as plugin pages
+    // are, so a plugin whose only admin UI is one needs its module here too.
+    ...(admin.settingsPages ?? []).map(page =>
+      entry(page.component, owner, "settings page")
+    ),
     ...collectCollectionViewPaths(admin.views).map(tagged("collection view")),
     // Views offered wherever one of the plugin's field types is used, and
     // the dialog each opens from a collection's "+ New".

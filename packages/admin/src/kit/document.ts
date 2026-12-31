@@ -100,6 +100,30 @@ export {
 } from "../components/features/entries/EntryForm/field-reveal";
 
 /**
+ * A document view's second view: the document's own form body, shown in
+ * place of the view's surface while the address says so (`?view=details`).
+ */
+export {
+  DocumentDetailsBody,
+  useDocumentDetails,
+  useDocumentViewUnsaved,
+  type DocumentDetails,
+  type DocumentViewUnsaved,
+} from "../components/features/entries/EntryForm/DocumentViewBody";
+
+/**
+ * A document view's History: the document's version history for the view to
+ * place in its own layout, the version chosen in it, and that version's
+ * Compare, Restore as draft and Back to the current draft.
+ */
+export {
+  DocumentHistoryPanel,
+  useDocumentViewHistory,
+  type DocumentViewHistory,
+  type DocumentViewPastVersion,
+} from "../components/features/versions/document-view-history";
+
+/**
  * A field telling the form it holds work the form's values do not contain.
  *
  * Exported for the plugin surface: a contributed field with its own editing
@@ -123,15 +147,38 @@ export { useLeaveWithoutWarning } from "../components/features/entries/EntryForm
  */
 export {
   useDocumentActions,
+  useDocumentMenuActions,
   useBeforeDocumentAction,
   useTrackedWrite,
   type DocumentActions,
+  type DocumentMenuActions,
 } from "../components/features/entries/EntryForm/useDocumentActionHooks";
+
+/**
+ * What would hold the document's publishing back now: each field the rules
+ * its Publish judges by would refuse. Exported for the plugin surface, so a
+ * view covering the form says so before Publish is pressed.
+ */
+export {
+  useDocumentPublishHolds,
+  type DocumentPublishHold,
+} from "../components/features/entries/EntryForm/publish-holds";
+
+/**
+ * The document's share popover, for a view that offers "Share preview link…"
+ * in a control of its own. Exported for the plugin surface.
+ */
+export {
+  DocumentSharePreview,
+  useCanSharePreview,
+  type DocumentSharePreviewProps,
+} from "../components/features/entries/PreviewShare/DocumentSharePreview";
 
 export type {
   BeforeDocumentAction,
   DocumentActionOutcome,
   DocumentSaveState,
+  GoingLiveStep,
   StoreReadiness,
 } from "../components/features/entries/EntryForm/useDocumentActionBindings";
 
@@ -164,6 +211,33 @@ export {
   useDocumentLifeStage,
   type DocumentLifeStage,
 } from "../components/features/entries/EntryForm/DocumentSavePublish";
+
+/**
+ * The document's Languages button as its editor draws it in the header, for a
+ * full-window view's bar that replaces the header. Exported for the plugin
+ * surface, so that bar shows the editor's own button rather than a copy.
+ */
+export { DocumentLanguages } from "../components/features/languages-menu/DocumentLanguagesScope";
+
+/**
+ * What a status-carrying Save and Publish read, decided apart from drawing
+ * them: Save's "Save", "Saving…", "Retry save" or a quiet "✓ Saved", and
+ * Publish's "Publishing…", "Scheduled", "Publish", "Publish changes" or a
+ * quiet "Published", each first match wins, with the lifecycle Publish is
+ * decided from. Exported for the plugin surface, so a Save and Publish that
+ * store something other than the document (a header edited in place) read
+ * their states by the same rules as the document's own, rather than by a
+ * copy.
+ */
+export {
+  publishButtonView,
+  saveButtonView,
+  type PublishButtonInput,
+  type PublishButtonView,
+  type SaveButtonInput,
+  type SaveButtonView,
+} from "../components/features/entries/EntryForm/save-publish-state";
+export type { DocumentLifecycle } from "../components/features/entries/EntryForm/useDocumentActionBindings";
 
 /**
  * How a document view restores its own field from a recovery point, as an edit
@@ -230,11 +304,33 @@ export type { DocumentLockGates } from "../components/features/entries/EntryForm
  * plugin's own page draws the contributions sent to a place it declared with
  * the parts core's pages use.
  */
+// What a plugin adds to "Choose what to publish…": a section drawn under the
+// chosen parts, and a step run before they go live.
+export {
+  useBeforePublishParts,
+  usePublishPartsSection,
+  type BeforePublishParts,
+  type PublishPartsChosen,
+  type PublishPartsDocument,
+  type PublishPartsSection,
+  type PublishPartsSectionProps,
+} from "../components/features/entries/publish-parts/publish-parts-sections";
+
+// What a plugin draws once per document editor for a field type it owns.
+export {
+  registerFieldTypeCompanion,
+  type FieldTypeCompanion,
+  type FieldTypeCompanionProps,
+} from "../lib/plugins/field-type-companions";
+
 // A document's live values, for a plugin's component inside the editor.
 export {
   useDocumentField,
+  useDocumentFieldsOfType,
   useDocumentValues,
   type DocumentField,
+  type DocumentFieldOfType,
+  type DocumentFieldsOfTypeRead,
 } from "../components/features/entries/EntryForm/document-values";
 
 /**
@@ -252,3 +348,10 @@ export {
  * from its own menu through `useDocumentActions().run` (@experimental).
  */
 export { PIN_TO_DASHBOARD_ACTION } from "../components/features/dashboard/pin-action-id";
+
+/**
+ * The environment's "Live" label and its details, for a full-window view's
+ * own bar while it hides the admin's top bar: the admin's own mark, so a
+ * view never draws a second one.
+ */
+export { EnvironmentBarMark } from "../components/features/environments/EnvironmentMark";

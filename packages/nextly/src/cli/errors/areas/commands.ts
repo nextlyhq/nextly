@@ -8,6 +8,7 @@
  * @module cli/errors/areas/commands
  */
 
+import type { CoreLeftAlone } from "../../../init/core-schema-drift";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 import { asSentence, deepestMessage } from "../messages";
@@ -104,9 +105,40 @@ export const COMMAND_CODES = defineCodes({
     cause:
       "`nextly media orphans --apply` was run from outside the project `--cwd` names, so the database settings it read may be another project's.",
   },
+  MEDIA_UPLOADS_MOVE_REFUSED: {
+    cause:
+      "`nextly media move-uploads` refused to start, because moving the files as things stand could lose one or leave them unserved.",
+  },
+  MEDIA_UPLOADS_MOVE_UNFINISHED: {
+    cause:
+      "`nextly media move-uploads` left some files where they were, because a different file has the same name at their new place or they changed while they were copied.",
+  },
   MEDIA_REINDEX_OUTSIDE_PROJECT: {
     cause:
       "`nextly media reindex-usage` was run from outside the project `--cwd` names, or given a configuration from outside it, so the database it would rebuild or the content it would read may be another project's.",
+  },
+  CODE_DIFFERS_FROM_DATABASE: {
+    cause:
+      "The project's code describes the fields of a collection, Single or field group differently than the database holds them, so the command changed nothing.",
+  },
+  MEDIA_REINDEX_UNDECLARED_CONTENT: {
+    cause:
+      "The database holds a collection or Single with a `json` field that the project's code does not declare, so `nextly media reindex-usage` changed nothing.",
+  },
+  MEDIA_REINDEX_OVERTAKEN: {
+    cause:
+      "Another run of `nextly media reindex-usage` began while this one was reading, so this one did not mark the record complete.",
+    from: [
+      {
+        code: "CONFLICT",
+        reason: "media-usage-rebuild-overtaken",
+        describe: () => ({
+          what: "The record was not marked complete: another run of `nextly media reindex-usage` began while this one was reading.",
+          why: "The run that began last emptied the record this one was filling, so only that one can complete it.",
+          next: "Let the other run end. If it was stopped, run `nextly media reindex-usage` again.",
+        }),
+      },
+    ],
   },
   SETUP_IN_PROGRESS: {
     cause:
@@ -127,6 +159,9 @@ export const COMMAND_CODES = defineCodes({
   ADMIN_NAME_MISSING: {
     cause:
       "`nextly users:create-admin` was given no name for the administrator.",
+    retired: {
+      why: "The first administrator's name now defaults to the part of the email before the `@`, so a missing name no longer stops the command.",
+    },
   },
   ADMIN_PASSWORDS_DIFFER: {
     cause: "The two passwords typed at the prompt differ.",
@@ -134,6 +169,9 @@ export const COMMAND_CODES = defineCodes({
   ADMIN_PASSWORD_MISSING: {
     cause:
       "No password was given: `NEXTLY_ADMIN_PASSWORD` is not set and none was typed at a prompt.",
+    retired: {
+      why: "Without a password, the command now creates the first administrator with none and prints a one-time sign-in link where the person sets it.",
+    },
   },
   ADMIN_PASSWORD_TOO_WEAK: {
     cause:
@@ -142,6 +180,14 @@ export const COMMAND_CODES = defineCodes({
   ADMIN_EMAIL_IN_USE: {
     cause:
       "An account already uses the email given for the first administrator.",
+  },
+  ADMIN_LIVE_DATABASE: {
+    cause:
+      "`nextly users create --role admin` was pointed at a live database, where a site's first administrator is made on its setup page with its setup token.",
+  },
+  USER_ROLE_UNSUPPORTED: {
+    cause:
+      "`nextly users create` was given no `--role`, or a role other than `admin`, the one role it makes.",
   },
   PASSWORD_CLEAR_UNCONFIRMED: {
     cause:
@@ -287,12 +333,46 @@ export function buildFailed(failures: readonly CliError[]): CliError {
 
 // ── db:sync's core tables ───────────────────────────────────────────────────
 
-/** The existing database's system tables could not be repaired before the sync. */
-export function coreTablesNotReconciled(): CliError {
+/**
+ * An existing database's own Nextly tables are still behind once the sync has tried to bring them
+ * up to date. `notDone` names each table, column and change (`coreElementNames`); `cause` is what
+ * stopped it, where anything did.
+ */
+export function coreTablesNotReconciled(
+  notDone: readonly string[],
+  cause?: unknown
+): CliError {
+  return new CliError(
+    "CORE_TABLES_NOT_RECONCILED",
+    {
+      what: "Nextly's own tables could not be brought up to date, so nothing was synced.",
+      why:
+        asSentence(
+          deepestMessage(cause) ?? "The push made no change for them"
+        ) +
+        (notDone.length > 0 ? ` Not up to date: ${notDone.join("; ")}.` : ""),
+      next: "Fix the cause, then run `nextly db:sync` again.",
+    },
+    cause instanceof Error ? cause : undefined
+  );
+}
+
+/**
+ * A sync left the core tables as they are: the database is stamped staging or production, or may
+ * be, and `left` names what could break a site running an earlier version on it. `notAdded` names
+ * what else is not there yet.
+ */
+export function coreTablesLeftAlone(
+  left: CoreLeftAlone,
+  notAdded: readonly string[]
+): CliError {
   return new CliError("CORE_TABLES_NOT_RECONCILED", {
-    what: "Core tables could not be reconciled.",
-    why: "Creating the system tables this version of Nextly adds failed on the existing database; `--verbose` shows the statement that failed.",
-    next: "Run `nextly migrate` to repair the schema before syncing.",
+    what: "Nextly's own tables were left as they are, so nothing was synced.",
+    why:
+      asSentence(left.because) +
+      ` A site running an earlier version on it could break by: ${left.changes.join("; ")}.` +
+      (notAdded.length > 0 ? ` Not added either: ${notAdded.join("; ")}.` : ""),
+    next: "On a live site's database, run `nextly migrate` with the deploy that brings the new version. On your development database, run `nextly db:sync --production-database`.",
   });
 }
 
@@ -364,24 +444,80 @@ export function mediaThumbnailsNotRemoved(
   });
 }
 
-/** `--apply` with a configuration from outside the project `--cwd` names. */
+/**
+ * `nextly media move-uploads` refused before moving anything: `reasons` are
+ * the move's own refusals (a missing uploads route, a mounted disk, too
+ * little space, aliased folders, another move running).
+ */
+export function mediaUploadsMoveRefused(reasons: readonly string[]): CliError {
+  return new CliError("MEDIA_UPLOADS_MOVE_REFUSED", {
+    what: "Nothing was moved: the move cannot start as things stand.",
+    why: reasons.join("\n"),
+    next: "Fix what the Why line names, check with `nextly media move-uploads --dry-run`, then run `nextly media move-uploads`.",
+  });
+}
+
+/**
+ * `nextly media move-uploads` finished with `files` left where they were,
+ * each beside a different file of the same name in `to`.
+ */
+export function mediaUploadsMoveUnfinished(
+  files: readonly string[],
+  to: string
+): CliError {
+  return new CliError("MEDIA_UPLOADS_MOVE_UNFINISHED", {
+    what: `${files.length} file(s) were not moved; both copies of each are kept.`,
+    why: files
+      .map(
+        file =>
+          `${file}: a different file has that name in ${to}, or it changed while it was copied.`
+      )
+      .join("\n"),
+    next: "Keep the copy you want of each file, delete the other, and run `nextly media move-uploads` again.",
+  });
+}
+
+/**
+ * What a media command that writes the project's files was run to do, as its
+ * refusal says it: what was run, and what running it from the project does.
+ * Removing files with `--apply` by default; `nextly media make-thumbnails`
+ * writes by default, so it names itself and its own work.
+ */
+export interface MediaWriteRun {
+  ran: string;
+  to: string;
+}
+
+const APPLY_REMOVES_FILES: MediaWriteRun = {
+  ran: "--apply was run",
+  to: "remove files",
+};
+
+/**
+ * A media write (`--apply`, or `nextly media make-thumbnails`) with a
+ * configuration from outside the project `--cwd` names.
+ */
 export function mediaConfigOutsideProject(
   configPath: string,
-  cwd: string
+  cwd: string,
+  run: MediaWriteRun = APPLY_REMOVES_FILES
 ): CliError {
   return new CliError("MEDIA_CONFIG_OUTSIDE_PROJECT", {
     what: `Nothing was changed: the config ${configPath} is outside ${cwd}.`,
     why: `${cwd}'s database settings would be read, so the config's storage may be another project's.`,
-    next: "Run the command from that config's project to remove files.",
+    next: `Run the command from that config's project to ${run.to}.`,
   });
 }
 
-/** `--apply` from another folder than the one `--cwd` names. */
-export function mediaApplyOutsideProject(cwd: string): CliError {
+/** A media write from another folder than the one `--cwd` names. */
+export function mediaApplyOutsideProject(
+  cwd: string,
+  run: MediaWriteRun = APPLY_REMOVES_FILES
+): CliError {
   return new CliError("MEDIA_APPLY_OUTSIDE_PROJECT", {
-    what: `Nothing was changed: --apply was run from outside ${cwd}.`,
+    what: `Nothing was changed: ${run.ran} from outside ${cwd}.`,
     why: `The database settings were read before --cwd named ${cwd}, so they may be another project's.`,
-    next: `Run the command from ${cwd} to remove files.`,
+    next: `Run the command from ${cwd} to ${run.to}.`,
   });
 }
 
@@ -407,6 +543,41 @@ export function mediaReindexOutsideProject(
           next: "Run the command from that config's project, or pass a config inside this one.",
         }
   );
+}
+
+/**
+ * The project's code and the database describe the content differently, found
+ * before anything was changed: `consequence` is what going on would do, and
+ * `differences` names each type and the fields that differ, one a line.
+ */
+export function codeDiffersFromDatabase(
+  consequence: string,
+  differences: readonly string[]
+): CliError {
+  return new CliError("CODE_DIFFERS_FROM_DATABASE", {
+    what: "Nothing was changed: this project's code and the database describe the content differently.",
+    why: [consequence, ...differences].join("\n"),
+    next: "Run it from the code this database was deployed from.",
+  });
+}
+
+/**
+ * `nextly media reindex-usage` found content only the database holds: `types`
+ * names each type with its `json` fields.
+ */
+export function mediaReindexUndeclaredContent(
+  types: readonly string[]
+): CliError {
+  return new CliError("MEDIA_REINDEX_UNDECLARED_CONTENT", {
+    what: "Nothing was changed: the database holds content this project's code does not declare.",
+    why: [
+      "The record could miss media that is in use:",
+      ...types.map(
+        type => `only code says which media these \`json\` fields use: ${type}`
+      ),
+    ].join("\n"),
+    next: "If your deployed code has removed them, run this again with `--accept-removed`; if not, run it from the deployed code.",
+  });
 }
 
 // ── nextly setup-token and nextly users:create-admin ───────────────────────
@@ -470,15 +641,6 @@ export function adminEmailInvalid(given: string | null): CliError {
   });
 }
 
-/** No name. */
-export function adminNameMissing(): CliError {
-  return new CliError("ADMIN_NAME_MISSING", {
-    what: "No name was given for the administrator.",
-    why: "No name was given with `--name` or at the prompt.",
-    next: "Give the administrator's name with `--name`.",
-  });
-}
-
 /** The prompt's two answers differ. */
 export function adminPasswordsDiffer(): CliError {
   return new CliError("ADMIN_PASSWORDS_DIFFER", {
@@ -488,21 +650,37 @@ export function adminPasswordsDiffer(): CliError {
   });
 }
 
-/** No password from the environment or a prompt. */
-export function adminPasswordMissing(variable: string): CliError {
-  return new CliError("ADMIN_PASSWORD_MISSING", {
-    what: "No password was given for the administrator.",
-    why: `${variable} is not set, and no password was typed at a prompt. The password is never taken from an argument.`,
-    next: `Set ${variable}, or run this in a terminal to be asked.`,
-  });
-}
-
 /** The password breaks the install's rules; `rules` names each one broken. */
 export function adminPasswordTooWeak(rules: readonly string[]): CliError {
   return new CliError("ADMIN_PASSWORD_TOO_WEAK", {
     what: "That password is too weak, so nothing was created.",
     why: rules.join("\n"),
     next: "Choose a password that meets each rule listed, then run `nextly users:create-admin` again.",
+  });
+}
+
+/**
+ * The database is not on this machine: a live site's first administrator is made on its setup
+ * page, with its setup token, never by a command line holding the database's credentials.
+ * `database` is the database as every command's first line names it.
+ */
+export function adminLiveDatabase(database: string): CliError {
+  return new CliError("ADMIN_LIVE_DATABASE", {
+    what: `Nothing was created: ${database} is a live database, not one on this machine.`,
+    why: "A live site's first administrator is made on the site's setup page, with its setup token, as before.",
+    next: "Open /admin/setup on the site and enter its setup token; `nextly setup-token` replaces a lost one.",
+  });
+}
+
+/** `--role` is missing, or names a role this command does not make; `given` is what it named. */
+export function userRoleUnsupported(given: string | undefined): CliError {
+  return new CliError("USER_ROLE_UNSUPPORTED", {
+    what:
+      given === undefined
+        ? "Nothing was created: no role was given."
+        : `Nothing was created: \`${given}\` is not a role this command makes.`,
+    why: "`nextly users create` makes the first administrator, so it takes `--role admin` alone. Other accounts are added in the admin.",
+    next: "Run it with `--role admin`, or add the account from the admin's Users screen.",
   });
 }
 

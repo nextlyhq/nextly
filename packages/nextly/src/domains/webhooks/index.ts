@@ -59,6 +59,12 @@ export {
 } from "./deliver";
 export { runDrain, type RunDrainDeps, type RunDrainResult } from "./run-drain";
 export {
+  readFailingMarks,
+  type EndpointFailingMark,
+  type FailingMarksReader,
+} from "./failure-run";
+export { failingMark, type FailingMark } from "./delivery-policy";
+export {
   WEBHOOK_EVENT_TYPES,
   type WebhookEventType,
   type WebhookResourceKind,

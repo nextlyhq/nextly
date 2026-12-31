@@ -21,15 +21,18 @@ import type {
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
+import {
+  countPlacements,
+  placementsOf,
+  type PlacementReads,
+} from "./placements";
+import { SIMPLE_FORM_PROVIDER } from "./simple-provider";
+
 /** The service name the page builder offers form providers under. */
 export const FORM_SERVICE = "forms";
 
-/**
- * The page builder's own provider, which a block without a picked form uses:
- * its fields are the block's own. Reserved, so a block's stored reference
- * to it can never reach another plugin's.
- */
-export const SIMPLE_FORM_PROVIDER = "simple";
+// The page builder's own provider's id, kept beside the usage index's reads.
+export { SIMPLE_FORM_PROVIDER } from "./simple-provider";
 
 /** A provider id: lower case letters, digits and `-`, 1 to 64 characters. */
 const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -42,9 +45,10 @@ export interface FormProviders {
   all(): readonly FormProvider[];
   /**
    * Start a boot: forget every provider registered before, and answer the
-   * service other plugins register through until the next start.
+   * service other plugins register through until the next start, its
+   * placements reads made with `reads`.
    */
-  start(): FormProviderService;
+  start(reads: PlacementReads): FormProviderService;
 }
 
 /** A fresh, empty set of providers, one per page builder definition. */
@@ -53,10 +57,15 @@ export function createFormProviders(): FormProviders {
   return {
     get: id => current.get(id),
     all: () => [...current.values()],
-    start() {
+    start(reads) {
       const registered = new Map<string, FormProvider>();
       current = registered;
       return {
+        // Where a provider's form is placed, for its "Used on N pages".
+        placementsOf: (provider, ref, options) =>
+          placementsOf(reads, provider, ref, options.access),
+        countPlacements: (provider, refs) =>
+          countPlacements(reads, provider, refs),
         register(provider) {
           const problem = providerProblem(provider);
           if (problem !== null) {

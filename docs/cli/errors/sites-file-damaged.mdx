@@ -1,0 +1,24 @@
+---
+title: SITES_FILE_DAMAGED
+description: "The project's saved-sites file, `nextly.sites.json`, is not one the command line can read: it was edited by hand, or a merge left it broken."
+---
+
+## Cause
+
+The project's saved-sites file, `nextly.sites.json`, is not one the command line can read: it was edited by hand, or a merge left it broken.
+
+The command line reads `nextly.sites.json` whole, and refuses it rather than skip an entry it can't read, so a site is never quietly missing from the list. Each site must be saved under a name of lowercase letters, digits and dashes, with its `url` and `issuer` each an https origin, or an http origin on this machine. Nothing was changed: the file was left as it was.
+
+## Fix
+
+- Fix the entry the file got wrong, often after a merge conflict.
+- Or remove the file and save each site again with `nextly sites add <name> <url>`.
+
+## Example
+
+```text
+✗ /home/you/app/nextly.sites.json is not a saved-sites file the command line can read. Nothing was changed.
+  Why:  It must be JSON of the shape { "sites": { "<name>": { "url": "https://…", "issuer": "https://…" } } }, as `nextly sites add` writes it.
+  Next: Fix the file, or remove it and save each site again with `nextly sites add <name> <url>`.
+  Docs: https://nextlyhq.com/docs/cli/errors/sites-file-damaged  (SITES_FILE_DAMAGED)
+```

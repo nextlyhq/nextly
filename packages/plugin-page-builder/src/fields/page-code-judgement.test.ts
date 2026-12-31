@@ -77,7 +77,11 @@ describe("a page's own code, judged on every write that changes it", () => {
   it("lets someone who may change the site's settings change it, asking that permission", async () => {
     const manager = caller("user", true);
     expect(await issuesOf(pageWith(HARMLESS), manager)).toEqual([]);
-    expect(manager.asked).toEqual(["manage-page-builder-site"]);
+    // The site settings permission, then the role's "Edit code" switch.
+    expect(manager.asked).toEqual([
+      "manage-page-builder-site",
+      "edit-page-builder-code",
+    ]);
     // Trusted code, which the write's own access lets through.
     expect(await issuesOf(pageWith(HARMLESS), caller("system", true))).toEqual(
       []

@@ -25,6 +25,18 @@ const meta = vi.hoisted(() => ({
   contributions: undefined as AdminContributionsMeta | undefined,
 }));
 
+// The panel's details read, answered with nothing, so the panel is drawn on
+// the first render: holding it until the read answers is the sidebar's own
+// test.
+vi.mock(
+  "@admin/components/features/entries/EntryForm/entry-details-read",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/entries/EntryForm/entry-details-read")
+    >()),
+    useEntryDetailsRead: () => ({ details: undefined, settled: true }),
+  })
+);
 vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
   ...(await importOriginal<
     typeof import("@admin/context/providers/BrandingProvider")
@@ -256,10 +268,10 @@ describe("the edit page's place in the Single editor", () => {
     renderEditor();
 
     const notes = screen.getByRole("region", { name: "Notes" });
-    // After Details' place, which a Single's panel fills with "For
-    // developers".
-    expect(notes.previousElementSibling).toBe(
-      screen.getByRole("region", { name: "For developers" })
+    // Placed after Details by the server, and drawn directly above it:
+    // Details ends the panel.
+    expect(notes.nextElementSibling).toBe(
+      screen.getByRole("region", { name: "Details" })
     );
     expect(
       JSON.parse(screen.getByTestId("plugin-section").textContent ?? "")

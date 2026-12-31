@@ -68,6 +68,12 @@ vi.mock("../../di/container", () => ({
     get: (name: string) => (name === "schemaRegistry" ? registry : appAdapter),
   },
 }));
+// The plugins' `onReady` pass the apply runs last. These cases start no plugin and so hold no
+// pass, where the real one returns at once too; standing in for it keeps the service registry,
+// which the real one is exported from, out of this file's module count.
+vi.mock("../../di/register", () => ({
+  readyPluginsAfterBootApply: async () => {},
+}));
 vi.mock("../reload-dynamic-tables", () => ({
   reloadDynamicTables: async () => {
     steps.push("reloadDynamicTables");

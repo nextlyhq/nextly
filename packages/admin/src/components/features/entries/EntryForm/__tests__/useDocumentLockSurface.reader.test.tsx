@@ -135,4 +135,51 @@ describe("the lock surface of a reader", () => {
     });
     expect(reload).toHaveBeenCalledTimes(1);
   });
+
+  it("says the document is read-only for their access, for as long as it is open", async () => {
+    // What a document view reads to draw the document for reading rather
+    // than wait for the lock, whoever holds it and whether the read failed.
+    get.mockResolvedValueOnce({ holder: null });
+    const { result } = asReader();
+    expect(result.current.readOnlyBecause).toBe("access");
+    await waitFor(() => expect(result.current.actionsDisabled).toBe(false));
+    expect(result.current.readOnlyBecause).toBe("access");
+
+    const failed = renderHook(() =>
+      useDocumentLockSurface({
+        ...ref,
+        readOnlyForReader: true,
+        latest: { readAt: 1, failed: true, reload: () => Promise.resolve() },
+      })
+    );
+    await waitFor(() =>
+      expect(failed.result.current.notice?.retryLabel).toBe("Try again")
+    );
+    expect(failed.result.current.readOnlyBecause).toBe("access");
+  });
+
+  it("names the removal from code as the reason where that is why", () => {
+    const { result } = renderHook(() =>
+      useDocumentLockSurface({
+        ...ref,
+        readOnlyForReader: true,
+        readOnlyBecause: "removed-from-code",
+      })
+    );
+    expect(result.current.readOnly).toBe(true);
+    expect(result.current.readOnlyBecause).toBe("removed-from-code");
+  });
+
+  it("gives no lasting reason to an editor kept out by a colleague's claim", async () => {
+    // CONTROL: a colleague's claim is read-only only for now, so a view
+    // waits it out rather than drawing the document for reading.
+    post.mockResolvedValue({
+      message: "",
+      item: { status: "held", holder: other },
+    });
+    const { result } = renderHook(() => useDocumentLockSurface(ref));
+
+    await waitFor(() => expect(result.current.readOnly).toBe(true));
+    expect(result.current.readOnlyBecause).toBeUndefined();
+  });
 });

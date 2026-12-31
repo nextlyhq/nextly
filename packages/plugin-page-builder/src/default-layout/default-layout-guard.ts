@@ -34,7 +34,7 @@
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
-import { DEFAULT_LAYOUT_REFUSAL } from "../layout-removal/words";
+import { defaultLayoutRefusal } from "../layout-removal/words";
 
 import { queueDefaultLayoutRepair } from "./ensure-default";
 import {
@@ -47,7 +47,7 @@ import {
 
 /** What a delete or unpublish inside a caller's transaction is told. */
 const BATCH_REFUSAL =
-  "To keep the site's default protected, delete or unpublish header & footer sets one at a time, not in a batch.";
+  "To keep the site's default protected, delete or unpublish headers & footers one at a time, not in a batch.";
 
 /** The plugin context this needs, named structurally. */
 export interface DefaultLayoutGuardContext {
@@ -78,13 +78,18 @@ export function registerDefaultLayoutGuard(args: {
 
   ctx.hooks.on("beforeDelete", slugs.layouts, async context => {
     const hook = context as LayoutHookContext;
-    await refuseIfDefault(hook, slugs, relationId(hook.data));
+    await refuseIfDefault(hook, slugs, relationId(hook.data), "delete");
   });
 
   ctx.hooks.on("beforeUpdate", slugs.layouts, async context => {
     const hook = context as LayoutHookContext;
     if (!unpublishes(hook)) return;
-    await refuseIfDefault(hook, slugs, relationId(hook.originalData));
+    await refuseIfDefault(
+      hook,
+      slugs,
+      relationId(hook.originalData),
+      "unpublish"
+    );
   });
 
   ctx.hooks.on("afterDelete", slugs.layouts, async context => {
@@ -140,7 +145,8 @@ function refuseInsideATransaction(hook: LayoutHookContext): void {
 async function refuseIfDefault(
   hook: LayoutHookContext,
   slugs: DefaultLayoutSlugs,
-  id: string | null
+  id: string | null,
+  action: "delete" | "unpublish"
 ): Promise<void> {
   refuseInsideATransaction(hook);
   if (id === null) return;
@@ -150,7 +156,7 @@ async function refuseIfDefault(
   if (defaultLayout !== id) return;
   throw NextlyError.conflict({
     reason: "state",
-    message: DEFAULT_LAYOUT_REFUSAL,
+    message: defaultLayoutRefusal(action),
     logContext: { reason: "default-layout-protected", layoutId: id },
   });
 }

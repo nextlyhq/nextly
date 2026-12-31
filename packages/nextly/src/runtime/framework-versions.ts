@@ -20,8 +20,11 @@ import satisfies from "semver/functions/satisfies.js";
 import { NextlyError } from "../errors/nextly-error";
 import { installedPackageVersion } from "../shared/lib/installed-package-version";
 
-/** The packages whose releases nextly supports, each judged on its own. */
-const FRAMEWORK_PACKAGES = ["next", "react", "react-dom"] as const;
+/**
+ * The packages whose releases nextly supports, each judged on its own. `nextly upgrade` reads the
+ * same list to move them into the range of the release it installs.
+ */
+export const FRAMEWORK_PACKAGES = ["next", "react", "react-dom"] as const;
 
 export type FrameworkPackage = (typeof FRAMEWORK_PACKAGES)[number];
 
@@ -92,10 +95,18 @@ export function frameworkVersionProblems(
   installed: (
     appRoot: string,
     name: FrameworkPackage
-  ) => string | null = installedPackageVersion
+  ) => string | null = installedPackageVersion,
+  /**
+   * The ranges judged against: this nextly's own by default; `nextly upgrade` passes the ranges
+   * of the release it is about to install, so both answer "outside the range" one way.
+   */
+  supportedRanges: Readonly<
+    Partial<Record<FrameworkPackage, string>>
+  > = supportedFrameworkRanges()
 ): FrameworkVersionProblem[] {
   const problems: FrameworkVersionProblem[] = [];
-  for (const [name, supported] of Object.entries(supportedFrameworkRanges())) {
+  for (const [name, supported] of Object.entries(supportedRanges)) {
+    if (supported === undefined) continue;
     const version = installed(appRoot, name as FrameworkPackage);
     if (version === null) continue;
     if (!satisfies(version, supported)) {

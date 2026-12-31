@@ -44,19 +44,15 @@
  *
  * @module default-layout/ensure-default
  */
-import {
-  defineJob,
-  NextlyError,
-  type JobDefinition,
-} from "@nextlyhq/plugin-sdk";
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import { asOverwrite } from "../document-version";
 import { restoreMissingDefault } from "../layout-removal/restore";
-import { settleLayoutRemovals } from "../layout-removal/settle";
 import type { LayoutRemovalStore } from "../layout-removal/store";
 import { deleteUnrecordedLayout } from "../layout-removal/system-remove";
 
-import { moveEmptySeedPages, type EmptySeedParts } from "./empty-seed";
+import type { CarryOverParts } from "./carry-over";
+import type { EmptySeedParts } from "./empty-seed";
 import { seedSlug, seedTitle } from "./seed-names";
 import type { StarterComponents, StarterRecord } from "./starter-record";
 import {
@@ -77,7 +73,7 @@ import {
 import { takenNames } from "./taken-names";
 
 /** The job that runs the repair: queued by the guards and kept as a sweep. */
-const DEFAULT_LAYOUT_JOB = "page-builder:default-layout";
+export const DEFAULT_LAYOUT_JOB = "page-builder:default-layout";
 
 /**
  * The dedupe key a queued repair carries, so a burst of writes that each find
@@ -120,6 +116,13 @@ export interface EnsureDefaultDeps {
   readonly starter?: StarterParts;
   /** The clock a starter claim's age is judged by; the system's when absent. */
   readonly now?: () => Date;
+  /**
+   * What the carry-over of the sets to each page's own header and footer
+   * runs with, after the repair (`sets-pass`). The installed plugin always
+   * supplies it; a run built without it, as the repair's own tests build
+   * one, carries nothing over.
+   */
+  readonly carryOver?: CarryOverParts;
 }
 
 /**
@@ -400,7 +403,9 @@ async function starterPlan(
   if (claim === null) return { kind: "make", starter };
   if (claim.record === "made") return { kind: "none" };
   const { set } = claim.record;
-  if (!(await layoutExists(deps.nextly, deps.slugs, set))) {
+  // A starter made as the site's default header and footer, in no set
+  // (`fresh-start`), has no set to wait for or adopt.
+  if (set === null || !(await layoutExists(deps.nextly, deps.slugs, set))) {
     return { kind: "none" };
   }
   const now = (deps.now ?? (() => new Date()))().getTime();
@@ -473,7 +478,7 @@ async function claimStarter(
   try {
     return await starter.record.claim(made);
   } catch (error) {
-    await removeSeed(deps, made.set);
+    if (made.set !== null) await removeSeed(deps, made.set);
     await removeStarterComponents({ ...deps, starter }, [
       made.header.id,
       made.footer.id,
@@ -602,7 +607,7 @@ async function createSeed(
         throw NextlyError.conflict({
           reason: "state",
           message:
-            "The default header & footer set could not be given a free address.",
+            "The default header & footer could not be given a free address.",
           logContext: {
             reason: "default-layout-seed-slug-exhausted",
             attempts: attempt,
@@ -649,8 +654,9 @@ async function createNamed(
     throw new NextlyError({
       code: "INTERNAL_ERROR",
       publicMessage:
-        "The default header & footer set was created but could not be identified.",
-      logMessage: "create returned no usable id for the seeded default Layout",
+        "The default header & footer was created but could not be identified.",
+      logMessage:
+        "create returned no usable id for the seeded default header & footer",
       logContext: { reason: "default-layout-seed-no-id" },
     });
   }
@@ -673,40 +679,5 @@ export async function queueDefaultLayoutRepair(
     task: DEFAULT_LAYOUT_JOB,
     input: null,
     dedupeKey: REPAIR_DEDUPE_KEY,
-  });
-}
-
-/**
- * The repair as a job, kept queued as a sweep so the jobs runner checks the
- * default on every pass without a timer of its own. Each pass first finishes
- * or clears the Layout removals a stopped request left part-way, since one of
- * those may be what left the default unusable.
- *
- * Once the default is usable, the pass also moves pages off the empty seed,
- * until that move has finished once (`empty-seed`); after that it reads one
- * row and stops.
- *
- * The deps are resolved per run, through the plugin's installed context, for
- * the reason the usage backfill gives: the Direct API is not resolvable when
- * the job is defined.
- */
-export function defaultLayoutJob(
-  deps: () => Promise<EnsureDefaultDeps>
-): JobDefinition {
-  return defineJob({
-    slug: DEFAULT_LAYOUT_JOB,
-    sweep: true,
-    handler: async () => {
-      const resolved = await deps();
-      await settleLayoutRemovals({
-        ...resolved,
-        store: resolved.removals,
-      });
-      await ensureDefaultLayout(resolved);
-      const { emptySeed } = resolved;
-      if (emptySeed !== undefined) {
-        await moveEmptySeedPages({ ...resolved, emptySeed });
-      }
-    },
   });
 }

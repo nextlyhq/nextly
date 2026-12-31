@@ -5,7 +5,7 @@
  * `object-position` keywords, and any other point written as CSS.
  *
  * On Cover the point is the part of the picture kept in view as it is
- * cropped; on Contain or None it is where the picture sits in its box. The
+ * cropped; on Contain or Original size it is where the picture sits in its box. The
  * points are drawn over the block's own picture, fitted the way the block
  * fits it, so an author aims at what the page shows.
  *
@@ -17,7 +17,7 @@ import { Input } from "@nextlyhq/ui";
 import { MoreHorizontal } from "lucide-react";
 import * as React from "react";
 
-import { radioGroupStep } from "../../roving-radios";
+import { radioGroupStep } from "../../shared/roving-radios";
 import { commitOnEnter } from "../commit-on-enter";
 import { CssHint, OptionWrites, useFieldDescription } from "../css-hint";
 

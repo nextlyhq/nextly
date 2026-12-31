@@ -77,7 +77,7 @@ describe("a contributed tab's count", () => {
 
     expect(pill()).toHaveTextContent(/^3$/);
     expect(pill()).toHaveAttribute("aria-hidden", "true");
-    expect(tab()).toHaveAccessibleName("Checks (3 things to fix)");
+    expect(tab()).toHaveAccessibleName("Checks 3, 3 things to fix");
   });
 
   it("draws 99+ past 99, the words keeping the true number", () => {
@@ -85,7 +85,31 @@ describe("a contributed tab's count", () => {
     show({ count: 140, label: "140 things to fix" });
 
     expect(pill()).toHaveTextContent(/^99\+$/);
-    expect(tab()).toHaveAccessibleName("Checks (140 things to fix)");
+    expect(tab()).toHaveAccessibleName("Checks 99+, 140 things to fix");
+  });
+
+  it("is named starting with the words it shows, whatever the count", () => {
+    // What a person sees on the tab must begin what it is called (WCAG 2.5.3,
+    // as axe judges it: words in brackets do not count, and words drawn
+    // against each other with no space between them read as one).
+    const words = (text: string) =>
+      text
+        .toLowerCase()
+        .replace(/\([^()]*\)/g, " ")
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean);
+    render(page());
+    for (const badge of [
+      { count: 3, label: "3 things to fix" },
+      { count: 0, label: "Nothing to fix" },
+      { count: 140, label: "140 things to fix" },
+    ]) {
+      show(badge);
+      const shown = words(tab().textContent ?? "");
+      const name = words(tab().getAttribute("aria-label") ?? "");
+      expect(shown.length).toBe(2);
+      expect(name.slice(0, shown.length)).toEqual(shown);
+    }
   });
 
   it("takes the warning colour only above zero, and the muted one by default", () => {

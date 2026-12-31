@@ -32,6 +32,7 @@ import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { builderColumnIsUnique } from "../../dynamic-collections/services/dynamic-collection-schema-service";
 import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
 import { querySqlRows } from "../pipeline/classifier/count-helpers";
+import { pgRelationOf } from "../pipeline/pg-visible-relation";
 import { dropConstraintSql } from "../pipeline/sql-templates/common-statements";
 import { fieldsByColumnOf } from "../required-column-registries";
 
@@ -142,13 +143,14 @@ async function postgresUniqueConstraints(
   db: unknown,
   table: string
 ): Promise<{ name: string; column: string }[]> {
+  // Resolved through the one stored-name resolver every catalog read uses (`pgRelationOf`).
   return querySqlRows<{ name: string; column: string }>(
     db,
     "postgresql",
     sql`SELECT con.conname AS ${sql.identifier("name")}, a.attname AS ${sql.identifier("column")}
         FROM pg_constraint con
         JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
-        WHERE con.contype = 'u' AND con.conrelid = to_regclass(quote_ident(${table}))
+        WHERE con.contype = 'u' AND con.conrelid = ${pgRelationOf(table)}
           AND array_length(con.conkey, 1) = 1`
   );
 }

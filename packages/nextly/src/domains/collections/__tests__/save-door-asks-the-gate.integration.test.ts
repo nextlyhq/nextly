@@ -310,7 +310,7 @@ describeEachDialect(
         .updateMany(
           "notes",
           [{ id, data: { status: "published", _overwrite: true } }],
-          {} as never
+          { as: "system" } as never
         )
         .catch(() => undefined);
 
@@ -333,7 +333,7 @@ describeEachDialect(
             "notes",
             id,
             { status: "published", _overwrite: true },
-            {} as never
+            { as: "system" } as never
           )
         )
         .catch((error: unknown) => {

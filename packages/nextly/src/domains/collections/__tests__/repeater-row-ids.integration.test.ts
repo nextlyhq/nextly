@@ -163,7 +163,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
 
       const seeder = t.getService("permissionSeedService") as unknown as {
         seedSystemPermissions: () => Promise<unknown>;
@@ -232,7 +232,11 @@ describe.each(getConfiguredTestDialects())(
       return handlers[method]!(
         new Request(`http://localhost/api/${path.join("/")}`, {
           method,
-          headers: { cookie, "content-type": "application/json" },
+          headers: {
+            cookie,
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
           body: JSON.stringify(body),
         }),
         { params: Promise.resolve({ params: path }) }

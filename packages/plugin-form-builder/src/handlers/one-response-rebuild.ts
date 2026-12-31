@@ -292,7 +292,8 @@ async function keyInSave(
     asPluginSubmission(
       { responseKey: target, _overwrite: true },
       { keepAsEvidence: false, setKey: target }
-    )
+    ),
+    { as: "system" }
   );
 }
 
@@ -323,10 +324,16 @@ type Row = Record<string, unknown>;
  * Give every form whose keys are behind its earlier submissions' keys, until
  * `deadline`. A form is marked up to date only after a pass over all its
  * submissions in which every one took its key, with none to look at again.
+ *
+ * With `everyForm`, every form that compares what earlier submissions stored
+ * is keyed again, behind or not: an import from another site brings
+ * submissions whose keys that site's digest key made, which no mark says are
+ * behind and which no key made here can meet.
  */
 export async function rebuildResponseKeys(
   deps: RebuildDeps,
-  deadline: Date
+  deadline: Date,
+  options: { everyForm?: boolean } = {}
 ): Promise<void> {
   for (let page = 1; ; page++) {
     const { data } = await deps.collections.listEntries(
@@ -337,21 +344,28 @@ export async function rebuildResponseKeys(
     const forms = data as Row[];
     for (const form of forms) {
       if (pastDeadline(deadline)) return;
-      await bringUpToDate(deps, form, deadline);
+      await bringUpToDate(deps, form, deadline, options.everyForm === true);
     }
     if (forms.length < PAGE) return;
   }
 }
 
-/** One form: its keys made for its current version, if they are behind. */
+/**
+ * One form: its keys made for its current version, if they are behind, or
+ * whatever its marks say with `everyForm`. Only a form that was behind is
+ * marked up to date: one that was not is marked so already.
+ */
 async function bringUpToDate(
   deps: RebuildDeps,
   form: Row,
-  deadline: Date
+  deadline: Date,
+  everyForm: boolean
 ): Promise<void> {
   const settings = normalizeFormSettings(settingsObjectOf(form.settings) ?? {});
-  if (!keysBehind(settings)) return;
-  if ((await rebuildForm(deps, form, settings, deadline)) === "done") {
+  const behind = keysBehind(settings);
+  if (!behind && !everyForm) return;
+  const done = (await rebuildForm(deps, form, settings, deadline)) === "done";
+  if (done && behind) {
     await markKeyed(deps, form, settings.oneResponseVersion ?? 0);
   }
 }

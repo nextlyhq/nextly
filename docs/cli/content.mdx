@@ -1,0 +1,227 @@
+---
+title: nextly content
+description: Read your entries and Singles from the terminal, see which fields they have, and save changes as drafts, on your machine or on a saved site.
+---
+
+<Callout type="warn">
+  Experimental. `nextly content list`, `get`, `describe`, `create` and `update`,
+  each collection's own commands and their output may change in a later release.
+</Callout>
+
+`nextly content` reads the entries of your collections and your Singles, says which fields they have, and saves new entries and changes as drafts. It never publishes. Inside a project, every collection and Single of your configuration has the same commands under its own name:
+
+```bash
+nextly posts list
+nextly posts get <id>
+nextly posts describe
+nextly posts create --title "Spring menu" --body-file spring.md
+nextly site-settings get
+```
+
+`nextly content list --collection posts` is the same as `nextly posts list`, and works for every collection, those made in the admin included. Each command runs on this machine or, with `--site <name>`, on a [saved site](/docs/cli/sites).
+
+## What you see
+
+What you may read, and no more. On this machine you are the person [`nextly whoami`](/docs/cli/whoami) names; on a saved site, the person signed in there. An API key sees what its own permissions let it read.
+
+- **Published entries,** unless you ask for others with `--status draft` or `--status all`. A person who may read a collection may read its drafts, unless the collection's own read rule says otherwise.
+- **Only entries and fields you may read.** An entry that doesn't exist and one you may not read are answered alike.
+- **No hidden field and no password,** for anyone. Naming one in a flag is refused as a name that doesn't exist.
+- **Links to other entries as their IDs.**
+
+## `content list`
+
+The entries of one collection, newest first, 20 a page:
+
+```text
+id  title   slug    status     createdAt
+──  ──────  ──────  ─────────  ────────────────────────
+1   Spring  spring  published  2026-12-28T10:00:00.000Z
+1 of 45. Next page: nextly posts list --limit 1 --after <cursor>
+```
+
+| Flag                   | Meaning                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `--where <json>`       | A filter as JSON, as the [REST API](/docs/api-reference/rest-api) takes it             |
+| `--sort <field>`       | A field to sort by, or several with commas between; `-` before one sorts it descending |
+| `--status <status>`    | `published` (unless given), `draft` or `all`                                           |
+| `--locale <code>`      | One language                                                                           |
+| `--fields <names>`     | Only these fields, with commas between                                                 |
+| `--rich-text markdown` | Rich text as Markdown rather than as stored                                            |
+| `--limit <n>`          | How many on one page, 1 to 100 (default 20)                                            |
+| `--after <cursor>`     | The page after the one that gave `cursor`, with the same other flags                   |
+| `--all`                | Every page in one run, up to 1,000 entries                                             |
+
+```bash
+nextly posts list --where '{"title":{"contains":"menu"}}' --sort title
+nextly posts list --status draft --fields id,title
+```
+
+An entry with a draft waiting that you can read is marked `published, draft waiting`; `content get` with `--draft` shows it. Each entry with a draft waiting is read once more, so where many have one, `--all` takes longer: up to 1,000 more reads, five at a time.
+
+Go on while there is a next page: a page can hold fewer entries than its limit, or none, before the list ends. A page over 64 KB stops early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one.
+
+With `--json`, `result` is `{ items, meta }`. `meta.next` is the cursor for the next page, or `null` on the last, and `meta.total` the count, or `null` where not everything could be counted.
+
+## `content get`
+
+One entry by its ID, or a Single, with every field you may read:
+
+```bash
+nextly posts get <id>
+nextly content get <id> --collection posts
+nextly content get --single site-settings
+```
+
+`--status`, `--locale`, `--fields` and `--rich-text` work as for a list. An entry that was never published needs `--status draft` or `--status all`. Reading a Single nobody has opened yet doesn't create it.
+
+`--draft` shows the draft of a published entry or a Single: the changes saved and not published yet, to someone who may change it or publish them. Where there is one you can read and you didn't ask for it, the answer says so and gives no revision (`_rev`); the revision comes with the draft, which the next change builds on. It can't be given together with `--status`.
+
+## `content describe`
+
+What a collection or a Single is made of: each field with its type, and what it takes.
+
+```text
+Collection posts: draft and published, a change stays a draft until published
+Languages: en, de
+
+title     text  required; translated; filter; sort
+body      richText  Markdown; translated
+category  select  one of news, recipe; filter; sort
+          Where the post is listed.
+author    relationship  links to authors; filter
+seo       group  holds title, description
+```
+
+`filter` and `sort` mark the fields that `--where` and `--sort` take from you. Give a field's path to see what is inside it, such as `nextly posts describe seo`.
+
+A field is shown only to someone who may read it on every entry. One whose rule refuses you, or depends on the entry, is left out, and so is a label, a help text or a choice that names such a field. Every answer says that something may be missing, and none says whether it is. A very large collection is shortened, help texts and long lists of choices first; the answer says what was left out, and naming one field shows it.
+
+Labels and help texts are shown as they are written, so put nothing confidential in them: what is recognised is the name or the label of a field the reader may not read, and the name of such a collection or Single, but not its label.
+
+## `content create`
+
+A new entry, saved as a draft: visitors don't see it until a person publishes it, or a [planned release](#a-planned-release) does.
+
+```bash
+nextly posts create --title "Spring menu" --body-file spring.md
+nextly posts create --data '{"fields":{"title":"Spring menu","body":"## Starters\n\nPea soup."}}'
+```
+
+A collection's or Single's own command has [a flag for each plain field](#a-flag-for-each-field). In `--data`, `fields` takes any field's value by its name: rich text as Markdown or as it is stored, a link as the ID of the entry it leads to, a group as an object, a list as an array. `nextly posts describe` says what each field takes. `--locale <code>` saves one language.
+
+A `status` is refused, whatever it says: an entry made here is a draft, and publishing is a step of its own.
+
+Everything wrong with the values is told at once, each with its path and what is needed there, and nothing is saved then. The answer gives the new entry's ID, its revision, the required fields that still have no value, and where to open it in the admin.
+
+After a lost answer, look for the entry with `nextly posts list --status draft` before you create it again.
+
+## `content update`
+
+A change of an entry or a Single, saved as a draft. What is published stays as it is until a person publishes the change, or a [planned release](#a-planned-release) does.
+
+```bash
+nextly posts get <id> --draft --json
+nextly posts update <id> --rev <_rev> --title "Summer menu"
+nextly site-settings update --rev <_rev> --data '{"fields":{"tagline":"Open all summer"}}'
+```
+
+Read it with `--draft` first and give the `_rev` of that read as `--rev`: where somebody saved it since, the change is refused, so nobody's work is overwritten. For a Single nobody has opened yet, give `--rev new`.
+
+`fields` takes only what changes, by name:
+
+- **A group** is given as its parts that change. The others stay. `{}` is refused, since it doesn't say what is meant.
+- **To empty a group or a list** of a published entry whose changes wait as drafts, give `null` for each field of the group, or `[]` for the list with its rows in `removeRows`. `null` for the whole is refused there.
+- **A list** is given with all its rows: one it has as its `id` and the parts that change, a new one without an `id`. A row left out is refused unless `removeRows` names its ID.
+- **Rich text** is given as Markdown, the whole text. To change a part of one, use `richText` instead, by the text's path:
+
+```json
+{
+  "richText": {
+    "body": { "edits": [{ "find": "Munday", "replace": "Monday" }] }
+  }
+}
+```
+
+Each `find` is Markdown that stands in the text exactly once, and the edits are made in their order, all or none. What they don't touch stays as it is stored, with formatting that Markdown can't write. `markdown` in place of `edits` gives the whole new text, and `removeBlocks` the numbers of blocks to take out, as the text's Markdown gives them. The answer says what a rewritten text lost: `lost` names each kind of formatting with the text's path and how often, and `removed` the blocks that were taken out.
+
+`--dry-run` checks a change and saves nothing. With `--json`, its `result` is what the run would answer: `changed`, `missing`, `lost`, `removed` and `forGood`, with `saved` as `not yet`. `missing` holds the path of each required value that is still empty and is needed before publishing, inside groups and rows too: `seo.title`, `rows[0].word`.
+
+### A planned release
+
+A release that is planned already and holds the entry publishes its draft at its time, the change you save now with it. The command says so with the time, on a dry run too, and with `--json` the answer has it as `goesLiveAt`. Take the entry out of the release, or move the release, where the change should wait.
+
+### A flag for each field
+
+`create` and `update` under a collection's or Single's own name take these flags, the same on both:
+
+| Field                                              | Flag                                                              |
+| -------------------------------------------------- | ----------------------------------------------------------------- |
+| Text, code, email, icon, date, number, one choice  | `--<field> <value>`                                               |
+| A link or an upload to one entry of one collection | `--<field> <id>`                                                  |
+| Checkbox                                           | `--<field>` for yes; `false` is given in `--data`                 |
+| Rich text                                          | `--<field>-file <path>`: a Markdown file, which is the whole text |
+
+The file is a `.md`, `.markdown`, `.mdx` or `.txt` in the project, in UTF-8 and up to 1 MB. A path that leads outside the project is refused, and so is a name or a folder that starts with a dot, links followed. The project is the folder the command runs in, or the one `--cwd` names. A second name of the same file (a hard link) can't be told from the file itself.
+
+`servedOn` is `--served-on`. `nextly posts create --help` lists them. Flags and `--data` go together, each field given once. In `--data` alone are:
+
+- lists, groups and links to several collections;
+- a field that isn't shown to every reader, or whose name has an underscore;
+- a field whose flag means something else on one of the two, such as `rev` or `locale`.
+
+### A text that couldn't be had back
+
+The command compares each text that is stored with what the change would leave of it, however the change is given: as Markdown, with `edits`, as it is stored, or by removing a row. Where the text stands nowhere else, neither in the live entry nor in a version that stays after the save, the change is refused if:
+
+- nothing of the text would be left, as after `""` or `null`, or it is in a row that is removed or a group that is emptied;
+- it would lose formatting that Markdown can't write;
+- it is in a draft somebody left waiting, and less than half of its words would be left.
+
+**Any other new text takes the place of the old one, and the old one is gone where no version keeps it.** In a collection without versions that is every ordinary rewrite of a plainly formatted text: nothing asks first. Keep versions where that matters.
+
+This is about rich text, and about plain texts of 200 characters or more, one inside a JSON field among them. A shorter plain text, a number or a choice is changed without it.
+
+It looks at one save at a time. Each save is a version, so where a collection keeps few of them (`maxPerDoc`), several saves one after another push out the version that had the old text, and none of them alone is refused for it. Keep more versions where agents write often.
+
+The message names the text. Add `--replace-for-good` to go on all the same, or change parts of it with `edits` that leave the rest. A dry run names such texts in `forGood` and says that the run needs the flag.
+
+That flag is taken only at a terminal, on the machine the site's database is on. An API key, a script, every run with `--site` and a run that a coding tool says it makes are refused, whatever the approval rules allow: they change parts of the text with `edits`, or somebody does it in the admin.
+
+Before anything is saved, the command shows each text that would go: its field, and the start of what it says now. Then it asks, and only `y` goes ahead. `--yes` never answers this question: a run given it here ends before anything is read, and says so. A dry run shows the same without asking. Such a run counts as one that removes data for good, so a database stamped as production needs [`--production-database`](/docs/environments) too.
+
+<Callout type="warn">
+  Nextly can tell a terminal, not who sits at it. A coding tool is refused where
+  it sets one of the marks Nextly knows. One that sets none, in a terminal of
+  its own, acts with your rights there, this one included. Let it run commands
+  without a terminal, or keep it asking you before each command.
+</Callout>
+
+A refusal comes where a collection keeps no versions, or so few that the save removes the last one with the text.
+
+## What is refused
+
+Nothing is saved, and the message says why:
+
+- **It would be live at once.** That is also so for a draft that a release shows visitors already, its time having come before it has run. An entry can only be saved here where Draft/Published is on for its collection, and a published one only where its changes wait as drafts (`versions: { drafts: true }`). A Single likewise.
+- **Somebody has it open in the admin.** The message names them.
+- **It has changed since your read.** The message gives its revision now, and who changed it where you may know. An agent isn't given the revision, so that it reads the entry again. A revision of another language is refused too, and named as that.
+- **A text couldn't be had back.** See [above](#a-text-that-couldnt-be-had-back), which also says who may write over it.
+- **You may not.** Each needs your own create or update permission. Where a collection's update rule allows only some entries, such as a person's own, or only some languages, `update` is refused for all of it, and says so: make that change in the admin.
+- **A value can't be saved as it is**, or its field's rule keeps it from you. Each one is named by its path.
+
+The last ends with code 1, and the others with code 2, since something named puts them right. An approval doesn't change that: neither command ever publishes.
+
+With `--json`, `errors[0].code` says which of them it was: [`CONTENT_WOULD_GO_LIVE`](/docs/cli/errors/content-would-go-live), [`CONTENT_OPEN_IN_ADMIN`](/docs/cli/errors/content-open-in-admin), [`STALE_VERSION`](/docs/cli/errors/stale-version), [`VERSION_REQUIRED`](/docs/cli/errors/version-required), [`CONTENT_TEXT_NOT_KEPT`](/docs/cli/errors/content-text-not-kept), [`CONTENT_FOR_GOOD_NEEDS_PERSON`](/docs/cli/errors/content-for-good-needs-person), [`CONTENT_SAVE_NOT_ALLOWED`](/docs/cli/errors/content-save-not-allowed) or [`CONTENT_INPUT_NOT_VALID`](/docs/cli/errors/content-input-not-valid). Values and texts are listed one by one in `errors[0].problems`, each with its `path`.
+
+## A collection's own name
+
+- **They follow your configuration.** A new collection has its commands on the next run, and a misspelt name is answered with the nearest one. `nextly commands` lists them all.
+- **Some names are taken.** Where a word already leads a command, such as `jobs`, use `nextly content jobs list`. That form works for every collection.
+- **A collection named after a command**, such as `list` or `update`, or `help`, is reached with `--collection`: `nextly content list --collection list`.
+- **One made in the admin has none.** Use `nextly content list --collection <slug>`.
+- **Your configuration is loaded** to find them. Where a pipe or a file takes the output, what it prints goes to standard error, so standard output holds the result alone.
+
+## In a coding tool
+
+[`nextly mcp`](/docs/cli/mcp#the-tools) gives a coding tool the same three reads, as `find_entries`, `get_entry` and `describe_collection`.

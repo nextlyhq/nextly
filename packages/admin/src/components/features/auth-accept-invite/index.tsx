@@ -121,7 +121,7 @@ export function AcceptInvite({ searchParams }: AcceptInviteProps): JSX.Element {
             size="md"
             type="submit"
             disabled={isLoading}
-            className="w-full h-11 rounded-md shadow-none bg-primary text-primary-foreground hover:bg-primary/90 active:scale-[0.98] transition-all duration-100 mt-2"
+            className="w-full h-11 rounded-md shadow-none active:scale-[0.98] transition-all duration-100 mt-2"
           >
             {isLoading ? (
               <Loader2 className="h-4 w-4 animate-spin ml-2" />

@@ -1,5 +1,16 @@
 import { MUST_CHANGE_PASSWORD_CHALLENGE } from "../auth/pipeline/must-change-password";
-import { collectPluginAuditKinds } from "../domains/audit/plugin-audit-kinds";
+import {
+  collectPluginAuditFilters,
+  publishPluginAuditFilters,
+} from "../domains/audit/plugin-audit-filters";
+import {
+  collectPluginAuditKinds,
+  pluginAuditKindsPublished,
+  publishPluginAuditKinds,
+  reportIgnoredAuditLabels,
+  type PublishedPluginAuditKind,
+} from "../domains/audit/plugin-audit-kinds";
+import { publishPluginNoticeKinds } from "../domains/notices/notice-kinds";
 import {
   assertModuleKeysFit,
   assertModuleNames,
@@ -19,6 +30,10 @@ import { isReservedEventName } from "../events/event-bus";
 import { contributedListFilters } from "./admin-filters";
 import { contributedAdminContributions } from "./admin-place-contributions";
 import { collectAdminPlaces } from "./admin-places-registry";
+import {
+  declaredPluginsWithParts,
+  transformedPluginsWithoutParts,
+} from "./allowed-parts";
 import { validateCapabilities, validateRequires } from "./capabilities";
 import { assertDocumentSurfaces } from "./document-surfaces";
 import { collectHookPoints, publishHookPoints } from "./hook-points";
@@ -26,7 +41,6 @@ import { assertLimitRules } from "./limits/limit-rules";
 import {
   assertConsentDeclaredBeforeSetup,
   assertPluginConsent,
-  copyPluginDefinitions,
   decidePluginGrants,
   NO_PLUGIN_CONSENT,
   type PluginConsent,
@@ -51,8 +65,13 @@ import { assertDocumentViews } from "./validate-document-views";
 import { assertEmailTemplates } from "./validate-email-templates";
 import { validatePluginMenus } from "./validate-menus";
 import { validatePluginNames } from "./validate-names";
+import { collectPluginNoticeKinds } from "./validate-notice-kinds";
 import { validatePluginSlugs } from "./validate-slugs";
 import { validatePluginStartupReads } from "./validate-startup-reads";
+import {
+  collectSuperAdminEmails,
+  publishSuperAdminEmails,
+} from "./validate-super-admin-emails";
 import { validatePluginVersions } from "./validate-versions";
 
 export interface ResolvePluginsOptions {
@@ -126,6 +145,10 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // manifest said it would keep, and nothing says so until it is needed.
   // The SAME call the provider makes, so resolution cannot accept a
   // declaration the provider would refuse.
+  // The Type and label each kind declares are published once all are
+  // checked, so the rows of a kind are read under the Type its plugin gave it,
+  // and a kind declared the older way, under "Data and system".
+  const published = new Map<string, PublishedPluginAuditKind>();
   for (const plugin of plugins) {
     // Disabled plugins are skipped, as `collectHookPoints` skips them: a
     // plugin that is off contributes no `ctx.audit`, so there is no trail for
@@ -139,7 +162,28 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
       declared,
       plugin.name
     );
+    for (const [kind, entry] of pluginAuditKindsPublished(declared)) {
+      published.set(kind, entry);
+    }
+    // A label with no Type is ignored rather than refused; said once here,
+    // where the declaration is read, rather than on every write.
+    reportIgnoredAuditLabels(plugin.name, declared);
   }
+  publishPluginAuditKinds(published);
+  // The filters plugins add to the Activity log, checked and published for
+  // the same reason: a filter on a column no filter may match is a
+  // configuration error, named at start rather than on the first read.
+  publishPluginAuditFilters(
+    plugins.flatMap(plugin =>
+      plugin.enabled === false || !plugin.contributes?.audit?.filters
+        ? []
+        : collectPluginAuditFilters(
+            pluginAdminSlug(plugin.name),
+            plugin.contributes.audit.filters,
+            plugin.name
+          )
+    )
+  );
   // Before anything reads it. A `clientConfig` that cannot be delivered is a
   // configuration error like an incompatible version, so it belongs with the
   // other fail-fast checks rather than surfacing when the admin first asks for
@@ -199,6 +243,17 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // by the owner registry with only a log line, and its sends would fail
   // later. Refused here, the boot names the plugin and the template.
   assertEmailTemplates(plugins);
+  // Inbox kinds, checked and published as webhook event types are: a kind
+  // that advertises, one outside the plugin's namespace or in core's, one
+  // declared twice, a critical one or one too many would otherwise boot and
+  // fail each record call long after. What passes is the only way a plugin's
+  // kind becomes known: there is no other door.
+  publishPluginNoticeKinds(collectPluginNoticeKinds(plugins));
+  // Emails to the site's owners, checked and kept as Inbox kinds are: an
+  // event of the wrong shape, declared twice, without its words, with a
+  // `perDay` out of bounds or one too many would otherwise boot and fail each
+  // send long after. What passes is all `ctx.notify` sends by.
+  publishSuperAdminEmails(collectSuperAdminEmails(plugins));
   // Admin places, checked as hook points are: a place in another plugin's
   // namespace or core's, or one declared twice, would otherwise surface as a
   // contribution rendered in the wrong place or nowhere. Last, so two plugins
@@ -306,8 +361,11 @@ function duplicateChallengeIdError(
  * The single shared plugin resolver used by both the CLI and the runtime.
  * Validates compatibility, then returns dependency order. Fail-fast.
  *
- * Pure, so the boot (`register.ts`) and the CLI (`config-loader.ts`) resolve a
- * plugin list the same way.
+ * One function, so the boot (`register.ts`) and the CLI (`config-loader.ts`)
+ * resolve a plugin list the same way. Not pure: what it checks it also
+ * publishes for later readers (hook points, kinds of signed-in person,
+ * webhook event types, plugins' Inbox kinds), each replacing what an earlier
+ * resolution published.
  */
 export function resolvePlugins(
   plugins: PluginDefinition[],
@@ -337,14 +395,21 @@ export function resolvePlugins(
  *
  * Resolved from copies (`copyPluginDefinitions`), so the list the boot or CLI
  * goes on to use shares no object with the app's config, and recorded
- * (`recordPreSetupPlugins`) before any transformer can run. The boot and the
- * CLI both start from this.
+ * (`recordPreSetupPlugins`) before any transformer can run. The boot, the CLI
+ * and `nextly plugins info` all start from this.
+ *
+ * Each plugin's optional parts are settled first (`declaredPluginsWithParts`),
+ * so every check here, the consent and the record judge a listed plugin as if
+ * it had always declared its part, and an unlisted one as if it never had.
  */
 export function resolveDeclaredPlugins(
   plugins: readonly PluginDefinition[],
   opts: ResolvePluginsOptions
 ): { plugins: PluginDefinition[]; preSetup: readonly PreSetupPlugin[] } {
-  const resolved = resolvePlugins(copyPluginDefinitions(plugins), opts);
+  const resolved = resolvePlugins(
+    declaredPluginsWithParts(plugins, opts.consent ?? NO_PLUGIN_CONSENT),
+    opts
+  );
   return { plugins: resolved, preSetup: recordPreSetupPlugins(resolved) };
 }
 
@@ -368,12 +433,19 @@ export function resolveTransformedPlugins<
 ): { config: C & { plugins: PluginDefinition[] }; grants: PluginGrants } {
   // Copied first, so every check below and everything after it reads one
   // snapshot of what the transformers returned, and an accessor on a
-  // transformer-built definition is read once rather than at each check.
+  // transformer-built definition is read once rather than at each check. No
+  // optional part is merged here: one a transformer brought is left out.
   const plugins = resolvePlugins(
-    copyPluginDefinitions(config.plugins ?? []),
+    transformedPluginsWithoutParts(config.plugins ?? [], opts.declared),
     opts
   );
-  assertConsentDeclaredBeforeSetup(opts.declared, plugins);
+  // With the consent, so the owner's private hosts are guarded like the
+  // listings: they stay with the plugin the owner configured under the name.
+  assertConsentDeclaredBeforeSetup(
+    opts.declared,
+    plugins,
+    opts.consent ?? NO_PLUGIN_CONSENT
+  );
   // The name is part of the verdict, so it is recorded with it: `init` runs
   // as a method on the definition, and a plugin could rename itself onto a
   // listed one there — including from a context built after `init`, such as

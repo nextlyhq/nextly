@@ -141,14 +141,14 @@ Pages pre-render at build time via `generateStaticParams`, then stay fresh throu
 
 ### What a write refreshes
 
-| Change in /admin                                      | Pages that refresh on next visit                                                                                                                                                                                      |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Publish / edit / delete a post                        | Homepage, `/blog` (+ pagination), the post's `/blog/[slug]`, and every author / category / tag listing it appears in                                                                                                  |
-| Rename a post's slug                                  | The new `/blog/[slug]` renders; the old URL 404s (its page regenerated and no published post matches)                                                                                                                 |
-| Edit a category / tag                                 | Its listing page and any post detail that shows it                                                                                                                                                                    |
-| Edit an author's profile                              | The `users` collection emits no cache tags, so the author's name / bio / avatar refresh within the safety-net window — on `/authors/[slug]` and wherever the author appears in post lists / details — never instantly |
-| Replace / rename / delete an image                    | Every page that rendered it, immediately — a media write busts that file's tags on commit                                                                                                                             |
-| Edit the Site settings / Navigation / Homepage single | Every page that reads that global                                                                                                                                                                                     |
+| Change in /admin                                      | Pages that refresh on next visit                                                                                     |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Publish / edit / delete a post                        | Homepage, `/blog` (+ pagination), the post's `/blog/[slug]`, and every author / category / tag listing it appears in |
+| Rename a post's slug                                  | The new `/blog/[slug]` renders; the old URL 404s (its page regenerated and no published post matches)                |
+| Edit a category / tag                                 | Its listing page and any post detail that shows it                                                                   |
+| Edit an author's profile                              | `/authors/[slug]`, and every post list and post detail that shows the author                                         |
+| Replace / rename / delete an image                    | Every page that rendered it, immediately — a media write busts that file's tags on commit                            |
+| Edit the Site settings / Navigation / Homepage single | Every page that reads that global                                                                                    |
 
 ### Opting a write out of revalidation
 
@@ -156,35 +156,40 @@ A bulk import or seed script can skip the cache bust by passing `disableRevalida
 
 ### Time-based safety net
 
-Tag busting is exact, so post, category, tag, single, and media edits need no timer. The one exception left is `users` (authors), which still emits no cache tags. So the author page (`src/lib/queries/authors.ts`) and the post reads that embed author records (`src/lib/queries/posts.ts`) ship a one-hour backstop (`AUTHOR_REVALIDATE_SECONDS` / `RELATION_REVALIDATE_SECONDS`) so an author-profile edit appears within that window — lower it for fresher author data. Image edits no longer depend on it: a media write busts that file's tags on commit. To add a backstop to any other read, pass `revalidate: <seconds>` to its `cachedFind` call.
+Tag busting is exact, so post, category, tag, author, single, and media edits need no timer. The author reads (`src/lib/queries/authors.ts`) and the post reads that embed other records (`src/lib/queries/posts.ts`) also carry a one-hour window (`AUTHOR_REVALIDATE_SECONDS` / `RELATION_REVALIDATE_SECONDS`). It is only a safety net: it bounds how long a missed refresh could last. To add one to any other read, pass `revalidate: <seconds>` to its `cachedFind` call.
 
 Images use `next/image` with a `sizes` attribute so phones don't download desktop-sized files. The `unoptimized` prop is set on avatar images since they can come from arbitrary remote URLs that aren't in `next.config.images.remotePatterns`.
 
 ## Data fetching
 
-All pages fetch data using Nextly's Direct API:
+All pages fetch data using Nextly's Direct API, through the cached helpers in `src/lib/queries/`. A read of your own takes the same shape:
 
 ```typescript
 import { getNextly } from "nextly";
+import { cachedFind, nextlyTags } from "nextly/runtime";
 import nextlyConfig from "@nextly-config";
 
-export default async function BlogPage() {
-  const nextly = await getNextly({ config: nextlyConfig });
-  // Returns ListResult<T> = { items, meta }.
-  const result = await nextly.find({
-    collection: "posts",
-    where: { status: { equals: "published" } },
-    sort: "-publishedAt",
-    limit: 9,
-    depth: 2,
-  });
-  result.items; // Post[]
-  result.meta.total; // number
-  // render result.items...
+export async function getNewestPosts() {
+  return cachedFind(
+    async () => {
+      const nextly = await getNextly({ config: nextlyConfig });
+      // Returns ListResult<T> = { items, meta }.
+      const result = await nextly.find({
+        collection: "posts",
+        // A trusted read of published posts, for a page anyone may see.
+        overrideAccess: true,
+        where: { status: { equals: "published" } },
+        sort: "-publishedAt",
+        limit: 9,
+      });
+      return result.items;
+    },
+    { tags: nextlyTags("posts"), keyParts: ["posts", "newest"] }
+  );
 }
 ```
 
-The Direct API runs in Server Components with zero HTTP overhead. Relationships populate via the `depth` parameter. React `cache()` deduplicates fetches within a single request; cross-request freshness is tag-based via `cachedFind` (see [Performance](#performance) above). See `src/lib/queries/` for the cached helpers.
+The Direct API runs in Server Components with zero HTTP overhead. `cachedFind` keeps the answer, and a change to a published post clears it (see [Performance](#performance) above). To populate relationships, pass `depth`, and add the tags of each collection the read then holds, as `POST_WITH_RELATIONS_TAGS` in `src/lib/queries/posts.ts` does.
 
 ## Search
 
@@ -202,7 +207,7 @@ On platforms other than Vercel, set a `Content-Type: application/wasm` header fo
 
 The homepage and footer newsletter forms submit to the `@nextlyhq/plugin-form-builder` plugin. Submissions are stored in the `form-submissions` collection and visible at `/admin/collections/form-submissions`.
 
-A production boot refuses a configured plugin that has not been installed on its database; development only warns. The `build` script installs it for you, after migrating and against the database the build targets (`nextly migrate && nextly plugins install @nextlyhq/plugin-form-builder && next build`), so a deploy that builds against the production database needs no extra step. A visual blog registers one plugin from its own source, and its build installs it with `nextly plugins install --all`. If you deploy without building against that database, run the same two `nextly` commands there before the first production boot. When you remove a plugin from `nextly.config.ts`, remove its `nextly plugins install` from your build script too, or the build fails. See [Installing](https://nextlyhq.com/docs/guides/production-migrations#installing).
+A production boot refuses a configured plugin that has not been installed on its database; development starts without the install, creating the plugin's tables itself. The `build` script installs it for you, after migrating and against the database the build targets (`nextly migrate --mode production && nextly plugins install @nextlyhq/plugin-form-builder --mode production && next build`), so a deploy that builds against the production database needs no extra step. A visual blog registers one plugin from its own source, and its build installs it with `nextly plugins install --all --mode production`. If you deploy without building against that database, run the same two `nextly` commands there before the first production boot. When you remove a plugin from `nextly.config.ts`, remove its `nextly plugins install` from your build script too, or the build fails. See [Installing](https://nextlyhq.com/docs/guides/production-migrations#installing).
 
 The seed creates a form with slug `newsletter` on first run. If the seed skipped it (or you removed it), create a new Form at `/admin/collections/forms` with slug `newsletter` and the plugin + frontend will start working.
 

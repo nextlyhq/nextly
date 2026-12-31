@@ -124,7 +124,7 @@ describe("a place's tabs drawn in a page's own row", () => {
     render(<OwnRow />);
     await screen.findByText("first body", {}, { timeout: 2000 });
     act(() => handed.first?.setBadge({ count: 2, label: "2 to fix" }));
-    expect(screen.getByRole("tab", { name: "First (2 to fix)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "First 2, 2 to fix" })).toBeTruthy();
   });
 
   it("leaves a tab out of the row while it says it does not apply, its panel kept, until it comes back", async () => {

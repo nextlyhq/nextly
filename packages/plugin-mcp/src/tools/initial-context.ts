@@ -36,7 +36,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { readableContent, type PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
-import { answering } from "./answer";
+import { answering, asCaller } from "./answer";
 
 /**
  * How this CMS expects to be asked, written once and never composed.
@@ -44,9 +44,15 @@ import { answering } from "./answer";
  * Deliberately about the MECHANISM rather than about any install's content: a
  * sentence that varied with the data would be a sentence the data could steer.
  * It is also the part no amount of schema reading would reveal.
+ *
+ * It opens with the same description the README and the package use, so an
+ * agent describing the project to its user says what Nextly is in the
+ * project's own words rather than guessing from the schema.
  */
 const HOW_THIS_CMS_WORKS = [
-  "You are connected to a Nextly install: a Next.js-native content platform.",
+  "You are connected to a Nextly install. Nextly is an open-source Next.js CMS",
+  "with a visual page builder. It runs inside your Next.js app, keeps content",
+  "in your own database, and is MIT licensed and in alpha.",
   "",
   "Content lives in two kinds of entity. A COLLECTION holds many documents of",
   "one shape, such as posts or authors. A SINGLE holds exactly one document,",
@@ -119,7 +125,10 @@ export const INITIAL_CONTEXT_TOOL = "get_initial_context";
  */
 export function registerInitialContext(
   server: McpServer,
-  ctx: Pick<PluginRouteContext, "user" | "authenticatedScope" | "logger">
+  ctx: Pick<
+    PluginRouteContext,
+    "user" | "authenticatedScope" | "agent" | "logger"
+  >
 ): void {
   server.registerTool(
     INITIAL_CONTEXT_TOOL,
@@ -128,30 +137,23 @@ export function registerInitialContext(
       description:
         "Read this first. Returns what this Nextly install lets you read, and how this CMS expects to be asked. Call it once before any other tool.",
       outputSchema: OUTPUT,
+      annotations: { readOnlyHint: true },
     },
     // A failure answers as every tool's does (`answering`): the protocol library would otherwise
     // put a thrown message, which can quote a connection string, in front of the agent.
     () =>
       answering(ctx.logger, async () => {
-        // A route reaches here authenticated, so `user` is present. Narrowed
-        // rather than asserted: a `public` route would carry none, and answering
-        // with the whole registry for a caller nobody identified is the exact
-        // disclosure this tool filters to avoid.
-        const user = ctx.user;
-        const structuredContent = user
-          ? await readableContent({
-              user,
-              ...(ctx.authenticatedScope
-                ? { authenticatedScope: ctx.authenticatedScope }
-                : {}),
-            })
-          : { entities: [], complete: false };
+        const { entities, complete } = await asCaller(
+          ctx,
+          INITIAL_CONTEXT_TOOL,
+          readableContent
+        );
 
         return {
           // The prose and the data are separate fields on purpose; see the module
           // comment. Nothing from `structuredContent` is interpolated.
           content: [{ type: "text" as const, text: HOW_THIS_CMS_WORKS }],
-          structuredContent,
+          structuredContent: { entities, complete },
         };
       })
   );

@@ -17,11 +17,11 @@
 
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
 import {
   useNestingSource,
   useSelectionActionsContext,
 } from "../shell/keyboard-actions";
+import type { EditorState } from "../store/editor-state";
 
 import type { SelectionVerbs } from "./selection-offer";
 import { toolbarActions, type ToolbarAction } from "./toolbar-actions";

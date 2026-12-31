@@ -189,6 +189,26 @@ export async function asNotMigrated(
 }
 
 /**
+ * The answer a write naming `field` is given where the running configuration
+ * declares it for `entity` and the entity's registry row does not hold it. No
+ * statement failed, so the answer carries no cause, and it names the field
+ * only to trusted server code and the table to nobody.
+ */
+export function fieldNotMigrated(
+  entity: NotMigratedEntity,
+  field: string,
+  table: string
+): NextlyError {
+  return NextlyError.notMigrated({
+    kind: entity.kind,
+    slug: entity.slug,
+    reason: "column",
+    ...(entity.caller?.trusted === true ? { field } : {}),
+    logContext: { table, field },
+  });
+}
+
+/**
  * The ENTITY_NOT_MIGRATED answer for `entity`, naming the field and table only
  * to trusted server code. Both come from the registry rather than the request,
  * so a caller held to access rules is told the entity and the reason alone:

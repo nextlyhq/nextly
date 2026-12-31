@@ -95,6 +95,10 @@ export type SharedStyleInputs = Pick<
   // reason: a sheet stored before this field existed was compiled without the
   // baseline at all, and is refused rather than served.
   | "elementBases"
+  // The heading rows, written apart from the element baseline on
+  // the elements that wear no text style. A row moving changes every heading
+  // on the page, so it has to move the stamp as the baseline does.
+  | "elementRows"
   | "previewContainer"
   // A preview sheet's selectors DIFFER from a published sheet's — each
   // interaction state gains a forceable form — so the two cannot share a
@@ -196,8 +200,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * row, as the Accordion's default now does, where it restored the browser's
  * own marker. A sheet stored before (a shared style holding it) keeps the
  * marker: refused, not served.
+ *
+ * `v14`: an Accordion question draws its blocks in a body after its title,
+ * which holds no box of its own until the question is arranged, and a part
+ * that takes its block's `display` is where the child gap spaces the blocks.
+ * A sheet stored before has neither the body's default nor that spacing, so
+ * a question's blocks would lose the space between them: refused, not
+ * served.
+ *
+ * `v15`: a linked Box, Card or Column's own Default Position is written as
+ * Relative, so its stretched link fills it. A sheet stored before writes
+ * `position: static`, and the link's click area reaches past the card:
+ * refused, not served.
+ *
+ * `v16`: a gap set on a container whose blocks are in block flow is the
+ * space above each block after the first (`style/flow-gap` in the engine),
+ * where it reached none of them. A sheet stored before keeps the type's
+ * default gap there, and the published page disagrees with the editor:
+ * refused, not served.
+ *
+ * `v17`: the baseline of the elements text is drawn as (headings, paragraphs,
+ * quotes, lists, figures, links, captions) weighs one element,
+ * `:where(.nx-pb-page) h1`, where it weighed one class. A sheet stored before
+ * writes it at `0-1-0`, so a block's own class rule loses to it on order:
+ * refused, not served.
+ *
+ * `v18`: a heading wearing a text style no longer takes its
+ * level's Site text row: the rows are written apart from the baseline, on
+ * the elements that wear no text style. A sheet stored before lays the row
+ * under the text style, so a silent part of it (a case, a font) leaks
+ * through: refused, not served.
  */
-const ENCODING = "v13";
+const ENCODING = "v18";
 
 /**
  * Whether a stored stamp was written under the current {@link ENCODING}.
@@ -713,6 +747,9 @@ function labelFor(inputs: SharedStyleInputs, reading: Reading): string {
     // to different stylesheets, and a stamp that cannot see the difference
     // hands the first one's sheet to the second.
     blockBaseParts(inputs.elementBases, reading),
+    // The rows apart from the baseline, through the same reduction. A fixed
+    // slot, which moves every stamp; `v18` moves them anyway.
+    blockBaseParts(inputs.elementRows, reading),
     // The parts tier. SPREAD rather than held in a fixed slot, the same care
     // `previewStates` and `previewContainer` take: while no block declares a
     // part this array's shape is exactly what it was, so every artifact already

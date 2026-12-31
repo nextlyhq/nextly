@@ -6,6 +6,8 @@
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
+import { siteView } from "../../__tests__/site-view";
+
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
   typesWithoutAddress: async () => [],
@@ -25,6 +27,8 @@ function context(): PluginRouteContext {
   return {
     user: { id: "u1" },
     caller: { can: async () => true },
+    // The app declares no types in code here.
+    config: {},
     services: {
       collections: {
         getCollection: async () => ({
@@ -82,10 +86,14 @@ describe("the content types route", () => {
 });
 
 describe("the settings document route", () => {
-  /** What the route answers, its body as the screen reads it. */
+  /**
+   * What the route answers, its body as the screen reads it, on a site whose
+   * deploy names `productionAddresses` to core.
+   */
   async function answer(
     can: (action: string, resource: string) => Promise<boolean> = async () =>
-      true
+      true,
+    productionAddresses: readonly string[] = []
   ): Promise<{
     single?: string;
     serverAddresses?: unknown;
@@ -95,6 +103,7 @@ describe("the settings document route", () => {
       ...context(),
       caller: { can },
       self: { singles: { "seo-settings": "site-seo" } },
+      site: siteView({ productionAddresses }),
     } as unknown as PluginRouteContext;
     const response = await settingsDocumentRoute().handler(
       new Request("http://x/"),
@@ -110,29 +119,17 @@ describe("the settings document route", () => {
     };
   }
 
-  it("names the production addresses the server sets, which win over saved ones", async () => {
-    vi.stubEnv(
-      "NEXTLY_PRODUCTION_ADDRESSES",
-      "https://example.com, https://de.example.com/"
-    );
-    try {
-      expect(await answer()).toEqual({
-        single: "site-seo",
-        serverAddresses: ["https://example.com", "https://de.example.com"],
-        canChange: true,
-      });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+  it("names the production addresses core reads from the server, which win over saved ones", async () => {
+    const deploy = ["https://example.com", "https://de.example.com"];
+    expect(await answer(undefined, deploy)).toEqual({
+      single: "site-seo",
+      serverAddresses: deploy,
+      canChange: true,
+    });
   });
 
   it("names none where the server sets none", async () => {
-    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "");
-    try {
-      expect((await answer()).serverAddresses).toEqual([]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect((await answer()).serverAddresses).toEqual([]);
   });
 
   it("says whether the reader may change the settings, asked of the Single the host registered", async () => {
@@ -166,6 +163,8 @@ function siteContext(
   return {
     user: { id: "u1" },
     caller: { can: async () => true },
+    // The app declares no types in code here.
+    config: {},
     services: {
       collections: {
         getCollection: async (slug: string) => {
@@ -250,6 +249,20 @@ describe("the content types route, for the Content types tab", () => {
     });
   });
 
+  it("says a plugin's Single was made in code, and names no maker for its collection", async () => {
+    const items = await listedBy(
+      { collections: ["events"], singles: ["landing"] },
+      siteContext(
+        [{ slug: "events", source: "plugin:@acme/shop" }],
+        [{ slug: "landing", label: "Landing", source: "plugin:@acme/shop" }]
+      )
+    );
+    expect(items.map(({ kind, source }) => [kind, source])).toEqual([
+      ["collection", undefined],
+      ["single", "code"],
+    ]);
+  });
+
   it("says why a site's own type has no SEO: left out in code, or its own seo field", async () => {
     const items = await listedBy(
       { collections: ["posts"] },
@@ -291,6 +304,8 @@ describe("the fields a detail may be read from", () => {
     return {
       user: { id: "u1" },
       caller: { can: async () => true },
+      // The app declares no types in code here.
+      config: {},
       services: {
         collections: {
           getCollection: async () => ({

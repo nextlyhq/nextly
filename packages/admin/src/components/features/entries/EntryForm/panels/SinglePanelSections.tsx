@@ -2,12 +2,11 @@
 
 /**
  * The sections only a Single's panel draws: what the Single is, when it was
- * last changed and by whom, and how a developer reaches it.
+ * last changed and by whom, and its Details: how a developer reaches it.
  *
  * A Single is the one entry of its kind (Homepage, Contact details), and it
  * usually has no drafts or languages, so without these its panel said only an
- * ID and two dates. "For developers" stands in Details' place, so a section a
- * plugin anchors to Details stays beside it.
+ * ID and two dates. Its Details stands where an entry's does, last.
  *
  * @module components/features/entries/EntryForm/panels/SinglePanelSections
  */
@@ -21,7 +20,7 @@ import { DocumentIdCopy } from "../DocumentIdCopy";
 import { changerWords, type EntryChanger } from "../entry-details-read";
 import { formatTimeAgo } from "../time-ago";
 
-import { ApiAddressCopy, DetailRow } from "./DetailsSection";
+import { ApiAddressCopy, DetailRow, useDetailsFold } from "./DetailsSection";
 import { PanelSection } from "./PanelSection";
 
 /** What a Single's panel is told about the Single itself. */
@@ -114,18 +113,20 @@ export function LastChangedSection({
 }
 
 /**
- * How a developer reaches the Single: the API address "View API response"
- * reads, then its ID, each with a copy.
+ * A Single's Details: the API address "View API response" reads, then its
+ * ID, each with a copy. Named and folded as an entry's Details is, so both
+ * screens end on one section.
  */
-export function ForDevelopersSection({
+export function SingleDetailsSection({
   apiAddress,
   id,
 }: {
   apiAddress: string | undefined;
   id: string | null | undefined;
 }): React.ReactElement {
+  const fold = useDetailsFold();
   return (
-    <PanelSection title="For developers">
+    <PanelSection title="Details" fold={fold}>
       <dl className="space-y-3">
         {apiAddress === undefined ? null : (
           <DetailRow icon={Link} label="API">

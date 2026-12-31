@@ -10,7 +10,7 @@ import {
 } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
-import { AlertTriangle, Lock, Mail } from "@admin/components/icons";
+import { AlertTriangle, Lock, Mail, Terminal } from "@admin/components/icons";
 import {
   useEmailProviders,
   useSendingSettings,
@@ -20,7 +20,7 @@ import type {
   SendingSettings,
 } from "@admin/services/emailProviderApi";
 
-import { LOG_PROVIDER_TYPE } from "./setup-copy";
+import { emailRuleSentence, LOG_PROVIDER_TYPE } from "./setup-copy";
 
 /** Who sends an email that has no provider of its own. */
 export interface DefaultSender {
@@ -120,11 +120,32 @@ export function SendingOverview(): JSX.Element {
   const settings = settingsQuery.data;
   const providers = providersQuery.data;
   const sender = defaultSenderOf(providers?.data ?? [], settings);
+  // Where every email goes by the site's environment, said first: it decides
+  // what the sender below is used for.
+  const rule = settings?.rule ?? null;
+  const ruleSentence = emailRuleSentence(rule, {
+    sends: sender !== null && sender.type !== LOG_PROVIDER_TYPE,
+  });
+  // A Log default is a problem only where email would otherwise be sent: a
+  // site whose rule writes every email to the log loses nothing by it.
   const logOutsideDevelopment =
-    sender?.type === LOG_PROVIDER_TYPE && settings?.development === false;
+    sender?.type === LOG_PROVIDER_TYPE &&
+    settings?.development === false &&
+    rule?.route !== "log";
 
   return (
     <div className="space-y-4">
+      {ruleSentence !== null && (
+        <Alert variant="info" role="status">
+          {rule?.route === "catch-all" ? (
+            <Mail className="h-4 w-4" />
+          ) : (
+            <Terminal className="h-4 w-4" />
+          )}
+          <AlertDescription>{ruleSentence}</AlertDescription>
+        </Alert>
+      )}
+
       {logOutsideDevelopment && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />

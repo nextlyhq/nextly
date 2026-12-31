@@ -4,7 +4,7 @@
  * Delete on a template's document screen, which says what the delete means
  * before it happens, in place of the editor's own.
  *
- * The templates collection holds two kinds of document, and deleting each
+ * The templates collection holds three kinds of document, and deleting each
  * means something different to the site:
  *
  * - **A collection's template**: its collection's entries without their own
@@ -13,6 +13,11 @@
  *   already are. The entries with an own design are listed as kept, each
  *   saying whether it is still shown (its design is published) or not until
  *   its design is published.
+ * - **An alternate template**: the entries that picked it are shown with
+ *   the collection's default after the delete. How many they are is said
+ *   first, from the delete's own dry run, before anything else ("Used by 3
+ *   jobs"). A default is not deleted while its collection has an alternate,
+ *   which the dry run says as its refusal.
  * - **An entry's own design**: the entry is shown with its collection's
  *   template again, said as the entry's Design section says it.
  *
@@ -48,7 +53,11 @@ import { useMemo, useState, type JSX } from "react";
 import type { TemplateAction } from "../templates/template-actions-contract";
 
 import { DESTRUCTIVE_CONFIRM_CLASS } from "./destructive-confirm";
-import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
+import {
+  DryRunVerdictWords,
+  useDryRunVerdict,
+  type DryRunVerdict,
+} from "./dry-run-verdict";
 import {
   inSentence,
   OWN_DESIGN_WORDS,
@@ -80,6 +89,23 @@ const TEMPLATE_DELETE_WORDS = {
   keptMore: "And more not listed here.",
   keptUnlisted: (plural: string): string =>
     `Some ${inSentence(plural)} may have their own design that isn't listed here.`,
+  /**
+   * What deleting an alternate means, said first: how many entries use it,
+   * and that they are shown with the default after.
+   */
+  usedBy: (count: number, singular: string, plural: string): string =>
+    count === 1
+      ? `Used by 1 ${inSentence(singular)}.`
+      : `Used by ${String(count)} ${inSentence(plural)}.`,
+  fallBack: (count: number, fallback: string): string =>
+    count === 0
+      ? "Nothing on the site changes."
+      : count === 1
+        ? `It is shown with ${fallback} (the default) after the delete.`
+        : `They are shown with ${fallback} (the default) after the delete.`,
+  countingUses: (plural: string): string =>
+    `Checking how many ${inSentence(plural)} use it…`,
+  deleteNamed: (template: string): string => `Delete "${template}"?`,
   deleteConfirm: "Delete template",
   deleting: "Deleting…",
   plainTitle: "Delete this template?",
@@ -102,6 +128,11 @@ type TemplateDeleteSubject =
       readonly answer: EntryDesignsResponse;
       readonly title: string;
     }
+  | {
+      readonly kind: "alternate";
+      readonly answer: EntryDesignsResponse;
+      readonly title: string;
+    }
   /** Neither could be told: a template the reader cannot see around. */
   | { readonly kind: "plain" };
 
@@ -115,6 +146,10 @@ function templateDeleteSubjectOf(
     return failed ? { kind: "failed" } : { kind: "checking" };
   if (answer.meta.template?.id === id) {
     return { kind: "collection-template", answer };
+  }
+  const alternate = answer.meta.alternates.find(each => each.id === id);
+  if (alternate !== undefined) {
+    return { kind: "alternate", answer, title: alternate.title };
   }
   // Asked about an entry's own design, the read answers for that entry
   // alone, by its key: whether this is one never rests on the capped list.
@@ -187,7 +222,7 @@ export function TemplateDeleteAction({
       }}
     >
       <AlertDialogContent>
-        <DialogWords subject={subject} />
+        <DialogWords subject={subject} verdict={verdict} />
         {known ? (
           <DryRunVerdictWords verdict={verdict} words={TEMPLATE_DELETE_WORDS} />
         ) : null}
@@ -234,10 +269,11 @@ export function TemplateDeleteAction({
 
 /** The confirming button's words, naming the act. */
 function confirmLabel(
-  kind: "collection-template" | "own-design" | "plain"
+  kind: "collection-template" | "alternate" | "own-design" | "plain"
 ): string {
   switch (kind) {
     case "collection-template":
+    case "alternate":
       return TEMPLATE_DELETE_WORDS.deleteConfirm;
     case "own-design":
       return OWN_DESIGN_WORDS.removeConfirm;
@@ -265,8 +301,10 @@ function Heading({
 /** The dialog's title, its sentence and, for a template, what it keeps. */
 function DialogWords({
   subject,
+  verdict,
 }: {
   subject: TemplateDeleteSubject;
+  verdict: DryRunVerdict;
 }): JSX.Element {
   switch (subject.kind) {
     case "checking":
@@ -294,7 +332,46 @@ function DialogWords({
       return <OwnDesignWords answer={subject.answer} title={subject.title} />;
     case "collection-template":
       return <CollectionTemplateWords answer={subject.answer} />;
+    case "alternate":
+      return (
+        <AlternateWords
+          answer={subject.answer}
+          title={subject.title}
+          verdict={verdict}
+        />
+      );
   }
+}
+
+/**
+ * Deleting an alternate: how many entries use it, said first, from the
+ * delete's own dry run, and that they are shown with the default after.
+ * While the dry run is out it says it is counting; a refused or failed one
+ * says so below, in the dialog's own verdict.
+ */
+function AlternateWords({
+  answer,
+  title,
+  verdict,
+}: {
+  answer: EntryDesignsResponse;
+  title: string;
+  verdict: DryRunVerdict;
+}): JSX.Element {
+  const { meta } = answer;
+  const uses = verdict.kind === "allowed" ? verdict.result.uses : undefined;
+  const fallback = meta.template?.title ?? "";
+  // Counting while the dry run is out; a refused or failed one says why
+  // below, and the heading claims no number it does not have.
+  const says =
+    uses !== undefined
+      ? `${TEMPLATE_DELETE_WORDS.usedBy(uses, meta.names.singular, meta.names.plural)} ${TEMPLATE_DELETE_WORDS.fallBack(uses, fallback)}`
+      : verdict.kind === "judging"
+        ? TEMPLATE_DELETE_WORDS.countingUses(meta.names.plural)
+        : TEMPLATE_DELETE_WORDS.plainSays;
+  return (
+    <Heading title={TEMPLATE_DELETE_WORDS.deleteNamed(title)} says={says} />
+  );
 }
 
 /** Removing an entry's own design, said as its Design section says it. */

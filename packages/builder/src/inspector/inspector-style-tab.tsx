@@ -30,11 +30,9 @@ import type {
   StyleStateBinding,
 } from "./inspector-panel-types";
 import { editedStyleState } from "./inspector-style-state";
-import { FirstSectionAbove } from "./panel-folds-context";
 import { stateLookLine } from "./style-inspector/editing-bar";
 import { FocalFrame } from "./style-inspector/focal-frame";
 import {
-  blockStyleTilesOf,
   RenderedSample,
   type BlockSample,
 } from "./style-inspector/look-tiles-view";
@@ -48,7 +46,12 @@ import {
   StyleInspectorPanel,
   type StyleInspectorPanelProps,
 } from "./style-inspector/style-inspector-panel";
-import { StyleTargetBar, useStyleTarget } from "./style-inspector/style-target";
+import {
+  type StyleTarget,
+  StyleTargetBar,
+  useStyleTarget,
+} from "./style-inspector/style-target";
+import { TextStyleWrites } from "./style-inspector/text-style-picker";
 
 /** No sizes read: the block isn't drawn, or not yet. */
 const NO_LENGTHS: RenderedLengthsValue = {};
@@ -86,7 +89,7 @@ function barPlace(
 function stateControlFor(
   state: StyleState,
   styleState: StyleStateBinding | undefined,
-  holder: { styles?: NodeStyles } | null,
+  holder: { styles?: NodeStyles; type?: string } | null,
   breakpoints: BreakpointSet | undefined
 ): React.JSX.Element | undefined {
   if (styleState?.onChange === undefined) return undefined;
@@ -98,6 +101,24 @@ function stateControlFor(
       breakpoints={breakpoints}
     />
   );
+}
+
+/**
+ * What the State menu reads: the block (its type decides whether Disabled is
+ * offered), or the shared style the bar edits instead. A look is worn only
+ * by blocks of its own type, so a look keeps the selected block's type and
+ * a Button's style offers Disabled here as in Design; any other shared style
+ * may be worn by any block, so it carries no type and offers four states.
+ */
+function stateHolderOf(
+  target: StyleTarget,
+  block: { styles?: NodeStyles; type: string } | null
+): { styles?: NodeStyles; type?: string } | null {
+  if (target.kind !== "shared") return block;
+  const { styles, look } = target.style;
+  return look === true && block !== null
+    ? { styles, type: block.type }
+    : { styles };
 }
 
 /**
@@ -165,7 +186,7 @@ export function StyleTab({
   const stateControl = stateControlFor(
     state,
     styleState,
-    target.kind === "shared" ? target.style : styleNode,
+    stateHolderOf(target, styleNode),
     breakpoints
   );
   return (
@@ -196,23 +217,22 @@ export function StyleTab({
         state={state}
         stateControl={stateControl}
       />
-      {/* The Block style section above the bar is the tab's first where it
-        is drawn, so the first section under the bar does not also open for
-        being first. */}
-      <FirstSectionAbove.Provider
-        value={blockStyleTilesOf(editor, shared.classLibrary) !== undefined}
-      >
-        <StateTinted state={state}>
-          {/* The picture the canvas draws, for the focal point aimed over it. */}
-          <FocalFrame.Provider
-            value={{
-              picture: rendered.picture,
-              position: rendered.picturePosition,
-            }}
-          >
-            {/* The sizes the block is drawn at, for a size field a variable
-                reaches (Site text's): shown as that size, never as its CSS. */}
-            <RenderedLengths.Provider value={rendered.lengths ?? NO_LENGTHS}>
+      {/* The "Applied style" row the bar holds is a row, not a section, so
+        the first section under it opens first, as on a block with no row. */}
+      <StateTinted state={state}>
+        {/* The picture the canvas draws, for the focal point aimed over it. */}
+        <FocalFrame.Provider
+          value={{
+            picture: rendered.picture,
+            position: rendered.picturePosition,
+          }}
+        >
+          {/* The sizes the block is drawn at, for a size field a variable
+              reaches (Site text's): shown as that size, never as its CSS. */}
+          <RenderedLengths.Provider value={rendered.lengths ?? NO_LENGTHS}>
+            {/* The site's class write, for "Create text style from this
+                block" in the Text section's picker. */}
+            <TextStyleWrites.Provider value={shared.sharedStyles}>
               <StyleInspectorPanel
                 editor={editor}
                 tokenMode={tokenMode}
@@ -234,10 +254,10 @@ export function StyleTab({
                 // The Text section's "Text style" picker lists from it.
                 classLibrary={shared.classLibrary}
               />
-            </RenderedLengths.Provider>
-          </FocalFrame.Provider>
-        </StateTinted>
-      </FirstSectionAbove.Provider>
+            </TextStyleWrites.Provider>
+          </RenderedLengths.Provider>
+        </FocalFrame.Provider>
+      </StateTinted>
     </>
   );
 }

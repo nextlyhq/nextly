@@ -7,9 +7,9 @@
  *
  * ## What `overrideAccess` means here
  *
- * Trusted by default, as the rest of the Direct API is: a trusted call reads
- * every language and field of the history and its writes are judged by no
- * rule. A call with `overrideAccess: false` and a `user` is judged as REST
+ * Checked by default, as the rest of the Direct API is. A trusted call
+ * (`overrideAccess: true`) reads every language and field of the history and
+ * its writes are judged by no rule. A call with a `user` is judged as REST
  * judges that person, by running the function each REST route runs after the
  * route's own permission check (`read-<slug>` for the reads, `update-<slug>`
  * for naming and restoring), so one caller gets one answer through either
@@ -45,6 +45,7 @@ import type { NextlyContext } from "./context";
 import {
   accessOptions,
   authorizeChecked,
+  callAccess,
   checkedCaller,
   checkedScope,
   directApiActor,
@@ -212,7 +213,12 @@ function versionOperations(defaultConfig: DirectAPIConfig): VersionsNamespace {
 
   /** Run `operation` with the key scope the call is checked with. */
   function scoped<T>(args: VersionCall, operation: () => Promise<T>) {
-    return runWithCallerScope(checkedScope(defaultConfig, args), operation);
+    const access = callAccess(defaultConfig, args);
+    return runWithCallerScope(
+      access.authenticatedScope,
+      operation,
+      access.user?.id
+    );
   }
 
   /**

@@ -38,9 +38,9 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { LoadConfigResult } from "../cli/utils/config-loader";
 import type { SchemaRegistry } from "../database/schema-registry";
 import { emitHeldBuilderWarning } from "../di/builder-problems-at-start";
-import type { FieldGroupNaming } from "../domains/field-groups/services/field-group-storage-names";
 import { perLanguageStorageEnabled } from "../domains/i18n/per-language-storage";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
+import type { reconcileCore } from "../domains/schema/migrate/core-reconcile";
 import type {
   PluginMigrationSet,
   pluginMigrationArgs,
@@ -71,9 +71,46 @@ export function bootApplyEnabled(): boolean {
   );
 }
 
+/**
+ * The development start's schema apply, then the plugins' `onReady` pass the
+ * start held for it (`readyAfterBootApply`), so an `onReady` reading a field
+ * this start adds finds its column. The pass runs whatever the apply did,
+ * applied, failed or turned off, since the plugins have not finished starting
+ * until it has; nothing is held where nothing passed the option.
+ */
 export async function runBootTimeApplyIfDev(opts?: {
   caller?: string;
 }): Promise<void> {
+  try {
+    await applyAtStartIfDev(opts);
+  } finally {
+    // What the start found its database to be is for this apply alone:
+    // forgotten once it has run, whatever it did (applied, skipped, turned
+    // off), so no later run in the process takes the database for a new one.
+    await forgetThisStartsNewDatabase();
+    // Loaded here, as the container is below: the registration imports this
+    // module.
+    const { readyPluginsAfterBootApply } = await import("../di/register");
+    await readyPluginsAfterBootApply();
+  }
+}
+
+/**
+ * Forget whether the start on the registered adapter found its database empty
+ * (`init/new-database-at-start`). Nothing where registration never got as far
+ * as registering one.
+ */
+async function forgetThisStartsNewDatabase(): Promise<void> {
+  const [{ container }, { forgetNewDatabaseAtStart }] = await Promise.all([
+    import("../di/container"),
+    import("./new-database-at-start"),
+  ]);
+  if (!container.has("adapter")) return;
+  forgetNewDatabaseAtStart(container.get<DrizzleAdapter>("adapter"));
+}
+
+/** The apply itself: development only, and not opted out. */
+async function applyAtStartIfDev(opts?: { caller?: string }): Promise<void> {
   if (!bootApplyEnabled()) return;
 
   const label = callerLabel(opts?.caller);
@@ -666,10 +703,26 @@ async function applyPendingMigrations(label: string): Promise<number> {
     });
     // Compiled from the same config the CLI compiles from; see
     // `MigrateCoreDeps.extensionSchema` for why it is passed, not read.
+    // Each field group's stored table and type column, so a contribution to a group is compiled,
+    // and its ownership recorded, against the table the group is in (`fg_<slug>` once migrated),
+    // as `nextly migrate` and a production start compile it.
+    const { declaredFieldGroupStorage } = await import(
+      "../domains/field-groups/services/field-group-stored-tables"
+    );
+    const fieldGroups = await declaredFieldGroupStorage(
+      drizzleAdapter,
+      configResult.config.fieldGroups
+    );
     // A collection handed to the Schema Builder as its record has it, as this
     // start's registration compiled its hooks.
     const { compileForStart } = await import("../di/development-start-hooks");
     const { schema: extensionSchema } = await compileForStart(drizzleAdapter, {
+      ...(fieldGroups === undefined
+        ? {}
+        : {
+            fieldGroupTables: fieldGroups.tables,
+            fieldGroupTypeColumns: fieldGroups.typeColumns,
+          }),
       dialect: drizzleAdapter.dialect,
       plugins: configResult.config.plugins ?? [],
       config: configResult.config,
@@ -697,6 +750,7 @@ async function applyPendingMigrations(label: string): Promise<number> {
       knownJunctions: resolvedSchema.knownJunctions,
       declaredTables: resolvedSchema.declaredTables,
       junctionsByEntity: resolvedSchema.junctionsByEntity,
+      localization: configResult.config.localization,
       label,
     });
 
@@ -748,6 +802,10 @@ export interface DevBootMigrateDeps<TLogger> {
     tables?: ReadonlySet<string>;
   };
   allowDestructive: boolean;
+  /** The core reconcile, its wait for a busy table bounded, so the start never hangs on one. */
+  reconcileCoreFn: typeof reconcileCore;
+  /** The default language a file's answers are judged against (`MigrateCoreDeps.defaultLanguage`). */
+  defaultLanguage: () => Promise<string>;
   /** What the run does with the registry rows (`MigrateCoreDeps.registryRows`). */
   registryRows: "insert-missing";
   ensureLedger: () => Promise<void>;
@@ -788,6 +846,8 @@ export async function migrateAtDevBoot<
   declaredTables?: ReadonlySet<string>;
   /** Each collection's custom junction names, by its slug (`declared`). */
   junctionsByEntity?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The languages the configuration declares, where it declares any. */
+  localization?: { defaultLocale?: string };
   label: string;
 }): Promise<TResult> {
   const { adapter, label } = args;
@@ -796,6 +856,13 @@ export async function migrateAtDevBoot<
   const { ensureSchemaEventsTable } = await import(
     "../domains/schema/events/schema-events-ddl"
   );
+  const { siteDefaultLanguage } = await import(
+    "../domains/i18n/migration/transition-recorder"
+  );
+  const { startBusyTableBounds, startReconcileCore } = await import(
+    "../domains/schema/migrate/core-in-development"
+  );
+  const warn = (line: string) => consoleLogger.warn(`${label} ${line}`);
   return args.migrateCore({
     extensionSchema: args.extensionSchema,
     ...args.pluginMigrations,
@@ -811,8 +878,13 @@ export async function migrateAtDevBoot<
       junctions: args.junctionsByEntity,
       tables: args.declaredTables,
     },
-    // The development boot lets the core reconcile make destructive changes.
+    // The development boot lets the core reconcile make destructive changes,
+    // but none on a database stamped staging or production, whose rows it
+    // leaves too.
     allowDestructive: true,
+    reconcileCoreFn: startReconcileCore(adapter, startBusyTableBounds(), warn),
+    defaultLanguage: () =>
+      siteDefaultLanguage(adapter, { localization: args.localization }),
     // Its start keeps the registry rows in step with the code as it is
     // edited, ahead of any migration, so only absent rows are inserted here.
     registryRows: "insert-missing",
@@ -1033,27 +1105,26 @@ async function startFingerprints(
 async function declaredRows(
   config: FingerprintedConfig,
   /**
-   * The naming the site's field-group storage is on: a declared group's row names its table
-   * under it, as the sync writes the row (`field-group-storage-names`).
+   * The table a declared group's row names: the one its stored row already names, else its
+   * slug's under the naming the site's storage is on, as the sync writes the row
+   * (`storedOrNewTableName`). A group created under the other naming keeps its table.
    */
-  fieldGroupNaming: FieldGroupNaming
+  fieldGroupTable: (slug: string) => string
 ): Promise<Record<string, RowShape>> {
   const [
     { calculateSchemaHash },
     { resolveCollectionTableName },
     { resolveSingleTableName },
-    { fieldGroupTableNameFor },
   ] = await Promise.all([
     import("../domains/schema/services/schema-hash"),
     import("../domains/schema/utils/resolve-table-name"),
     import("../domains/singles/services/resolve-single-table-name"),
-    import("../domains/field-groups/services/field-group-storage-names"),
   ]);
   const tableOf: Record<FingerprintedKind, (e: FingerprintedEntity) => string> =
     {
       collection: e => resolveCollectionTableName(e.slug, e.dbName),
       single: e => resolveSingleTableName({ slug: e.slug, dbName: e.dbName }),
-      fieldGroup: e => fieldGroupTableNameFor(fieldGroupNaming, e.slug),
+      fieldGroup: e => fieldGroupTable(e.slug),
     };
   const rows: Record<string, RowShape> = {};
   for (const [kind, list] of kindsOf(config)) {
@@ -1132,13 +1203,13 @@ async function startRows(
     value: unknown;
   };
   // Typed loosely for the cross-dialect table, as `MetaService` holds it.
-  const db = adapter.getDrizzle() as {
+  const db = adapter.getDrizzle<{
     select(fields: Record<string, unknown>): {
       from(t: unknown): {
         where(c: unknown): Promise<Array<{ key: string; value: unknown }>>;
       };
     };
-  };
+  }>();
   const rows = await db
     .select({ key: table.key, value: table.value })
     .from(table)
@@ -1176,12 +1247,12 @@ export async function readStartFingerprints(
       extensionFingerprint,
       configuredSchema: adapter.getConfiguredSchema?.() ?? null,
     });
-    const { resolveFieldGroupStorageNames } = await import(
-      "../domains/field-groups/services/field-group-storage-names"
+    const { readStoredFieldGroupTables, storedOrNewTableName } = await import(
+      "../domains/field-groups/services/field-group-stored-tables"
     );
-    const declared = await declaredRows(
-      config,
-      (await resolveFieldGroupStorageNames(adapter)).naming
+    const stored = await readStoredFieldGroupTables(adapter);
+    const declared = await declaredRows(config, slug =>
+      storedOrNewTableName(stored, slug)
     );
     // One read of this start's own rows, by their key prefix, whatever the
     // number of entities and whatever else `nextly_meta` holds.
@@ -1332,10 +1403,10 @@ export async function recordStartFingerprints(
       key: unknown;
     };
     // Typed loosely for the cross-dialect table, as `MetaService` holds it.
-    const db = adapter.getDrizzle() as {
+    const db = adapter.getDrizzle<{
       delete(t: unknown): { where(c: unknown): Promise<unknown> };
       insert(t: unknown): { values(v: unknown[]): Promise<unknown> };
-    };
+    }>();
     const stale = [...removed, ...written.map(([key]) => key)].map(
       key => `${START_ENTITY_PREFIX}${key}`
     );

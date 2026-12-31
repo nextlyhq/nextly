@@ -10,13 +10,14 @@
  * - **A component with exposed fields**, "Feature card": placed three times,
  *   each placement giving its own title, description and link. The card's
  *   design stays the component's: a change to it reaches every placement.
- * - **A Layout with a locked header**, "Site": its header and footer are
- *   components drawn around the page. On the page they are read-only, and the
- *   header's own blocks carry the Layers lock as well, so it stays as designed
- *   until someone deliberately unlocks it in the header's own view.
+ * - **A header with a lock, and a footer**: components drawn around the page.
+ *   On the page they are read-only, and the header's own blocks carry the
+ *   Layers lock as well, so it stays as designed until someone deliberately
+ *   unlocks it in the header's own view.
  *
- * The page names that Layout itself rather than changing the site's default,
- * so every other page keeps whatever the site already draws around it.
+ * The page chooses that header and footer itself rather than changing the
+ * site's default, so every other page keeps whatever the site already draws
+ * around it.
  *
  * ## How it is written
  *
@@ -47,7 +48,6 @@ import {
 /** Where the welcome page is served: `/site/welcome`, and `/welcome`. */
 const DEMO_PAGE_SLUG = "welcome";
 const DEMO_PAGE_TITLE = "Welcome to Nextly";
-const DEMO_LAYOUT_TITLE = "Site";
 const DEMO_PATTERN_TITLE = "Hero";
 const DEMO_CARD_TITLE = "Feature card";
 const DEMO_HEADER_TITLE = "Site header";
@@ -56,7 +56,6 @@ const DEMO_FOOTER_TITLE = "Site footer";
 /** The slugs the demo's parts are stored under, which make the seed idempotent. */
 const DEMO_SLUGS = {
   page: DEMO_PAGE_SLUG,
-  layout: "demo-site",
   pattern: "demo-hero",
   card: "demo-feature-card",
   header: "demo-site-header",
@@ -140,7 +139,7 @@ function navLink(
 }
 
 /**
- * The header the Layout draws above every page: the site's name, two links
+ * The demo's header, drawn above its page: the site's name, two links
  * and the one action. The row carries the Layers lock, so it is changed only
  * by someone who unlocks it on purpose.
  */
@@ -222,7 +221,7 @@ export function siteHeaderDocument(): BlockDocument {
   };
 }
 
-/** The footer the Layout draws below every page. */
+/** The demo's footer, drawn below its page. */
 export function siteFooterDocument(): BlockDocument {
   return {
     formatVersion: 1,
@@ -256,7 +255,7 @@ export function siteFooterDocument(): BlockDocument {
             children: [
               text(
                 "site-footer-note",
-                "Built with the Nextly page builder: one Layout, one pattern and one component.",
+                "Built with the Nextly page builder: a header, a footer, one pattern and one component.",
                 styled({ color: TOKEN("color.muted"), fontSize: "0.875rem" })
               ),
               navLink(
@@ -596,9 +595,9 @@ function welcomePageBody(cardId: string): BlockNode[] {
                       link: "https://nextlyhq.com/docs/page-builder",
                     }),
                     card("welcome-card-layouts", cardId, {
-                      title: "Layouts",
+                      title: "Headers and footers",
                       description:
-                        "A header and a footer drawn around every page that uses them, locked so a page cannot change them by accident.",
+                        "A header and a footer each page chooses, or the site's own, locked so a page cannot change them by accident.",
                       link: "https://nextlyhq.com/docs/page-builder/layouts",
                     }),
                   ],
@@ -670,15 +669,18 @@ export function welcomePageDocument(
 }
 
 /** The slice of the Nextly client the demo seeder uses. */
+// Seeding is trusted server work, and asks for it on each call.
 export interface DemoStore {
   find(args: {
     collection: string;
     where: { slug: { equals: string } };
     limit: number;
+    overrideAccess?: boolean;
   }): Promise<{ items: Array<{ id?: unknown; content?: unknown }> }>;
   create(args: {
     collection: string;
     data: Record<string, unknown>;
+    overrideAccess?: boolean;
   }): Promise<{ item: { id?: unknown } }>;
 }
 
@@ -698,6 +700,7 @@ async function storedRow(
   slug: string
 ): Promise<{ id: string; content?: unknown } | undefined> {
   const existing = await nextly.find({
+    overrideAccess: true,
     collection,
     where: { slug: { equals: slug } },
     limit: 1,
@@ -726,6 +729,7 @@ async function ensure(
   const fields = await data();
   try {
     const made = await nextly.create({
+      overrideAccess: true,
       collection,
       data: { ...fields, slug, status: "published" },
     });
@@ -787,21 +791,13 @@ export async function seedCompositionDemo(
       content: heroPatternDocument(await options.heroImage()),
     })
   );
-  const layout = await ensure(nextly, "layouts", DEMO_SLUGS.layout, () => ({
-    title: DEMO_LAYOUT_TITLE,
-    description: "The site's header and footer.",
-    areas: [
-      { area: "header", component: header.id },
-      { area: "footer", component: footer.id },
-    ],
-  }));
-
   // The hero is copied from the pattern as stored, so a pattern someone has
   // edited since an earlier seed is the one the page starts from.
   const page = await ensure(nextly, "pages", DEMO_SLUGS.page, () => ({
     title: DEMO_PAGE_TITLE,
-    layout: layout.id,
-    noHeaderFooter: false,
+    // The demo's own header and footer, chosen on the page itself.
+    header: header.id,
+    footer: footer.id,
     content: welcomePageDocument(
       { id: pattern.id, document: pattern.content as BlockDocument },
       feature.id,

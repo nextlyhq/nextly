@@ -7,6 +7,9 @@ import path from "path";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 import { nextlyForTemplates } from "./src/__tests__/template-imports";
 import {
   integrationProjects,
@@ -27,6 +30,7 @@ export default defineConfig({
     },
   },
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },
@@ -34,10 +38,12 @@ export default defineConfig({
     environment: "node",
     setupFiles: ["./src/__tests__/setup.ts"],
     // Prints the run's transaction escapes, grouped by call site, at its end;
-    // and holds each worker to a database of its own.
+    // holds each worker to a database of its own; and fails the run on any
+    // request a test made to Nextly's usage-data ingest address.
     globalSetup: [
       "./src/__tests__/transaction-escapes-inventory.ts",
       "./src/__tests__/worker-database-guard.ts",
+      "./src/__tests__/usage-ingest-guard.ts",
     ],
     exclude: ["node_modules", "dist", ".turbo", "**/*.d.ts"],
     // Why longer timeouts: integration tests do real DB I/O, schema setup,

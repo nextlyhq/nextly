@@ -38,8 +38,8 @@
  */
 import { runDetachedFromRequest } from "../../auth/caller-scope";
 import {
-  createJobsNamespace,
-  type JobsNamespace,
+  createJobsQueueNamespace,
+  type JobsQueueNamespace,
 } from "../../direct-api/namespaces/jobs";
 import {
   normalizeJobSlug,
@@ -48,6 +48,7 @@ import {
 import type { JobsPassDatabase } from "../../domains/jobs/jobs-runner";
 import type { RunJobsResult } from "../../domains/jobs/run-jobs";
 import { NextlyError } from "../../errors/nextly-error";
+import { runWithRequestScope } from "../../hooks/request-scope";
 
 /**
  * The most a sweep run from a request may spend starting work: the budget the
@@ -56,10 +57,10 @@ import { NextlyError } from "../../errors/nextly-error";
 export const PLUGIN_SWEEP_NOW_MAX_MS = 20_000;
 
 /**
- * @experimental A plugin's jobs: {@link JobsNamespace}, plus running one of
- * its own sweeps now.
+ * @experimental A plugin's jobs: {@link JobsQueueNamespace}, plus running one
+ * of its own sweeps now.
  */
-export interface PluginJobsNamespace extends JobsNamespace {
+export interface PluginJobsNamespace extends JobsQueueNamespace {
   /**
    * Run one of this plugin's sweeps now, from the request that asked, rather
    * than waiting for a scheduler that may not exist.
@@ -108,8 +109,13 @@ export function contextSweepHost(services: {
       const { runSweepNow } = await import("../../domains/jobs/jobs-runner");
       const database = services.database();
       const registry = services.registry();
+      // On nobody's request, as a scheduled pass runs it: the caller and the
+      // HTTP request that started it both left behind, so a hook inside sees
+      // background work rather than the request that asked for it.
       return runDetachedFromRequest(() =>
-        runSweepNow(database, registry, slug, { maxDurationMs })
+        runWithRequestScope(undefined, () =>
+          runSweepNow(database, registry, slug, { maxDurationMs })
+        )
       );
     },
   };
@@ -139,7 +145,7 @@ export function pluginJobsNamespace(
   host: PluginSweepHost
 ): PluginJobsNamespace {
   return {
-    ...createJobsNamespace(),
+    ...createJobsQueueNamespace(),
     async runSweepNow(slug, options) {
       const own = normalizeJobSlug(slug);
       // The precondition, before anything is queued or run: a sweep the

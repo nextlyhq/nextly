@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   changedByOf,
+  defaultsFingerprint,
   layoutExists,
   publishedLayoutIds,
   readLayoutSettings,
@@ -110,6 +111,81 @@ describe("who chose the default, as the settings record it", () => {
     ).toBe("api-key:key-1");
     expect(changedByOf({ kind: "user", userId: "person-1" })).toBe(
       "user:person-1"
+    );
+  });
+});
+
+describe("defaultsFingerprint", () => {
+  const settings = (
+    parts: Record<string, unknown>,
+    defaultLayout: string | null = "main"
+  ) => ({
+    defaultLayout,
+    seededLayout: null,
+    defaultLayoutChangedBy: null,
+    parts,
+    rev: undefined,
+  });
+
+  it("changes when the site's default header or footer changes, not only its set", () => {
+    const before = defaultsFingerprint(
+      settings({ defaultHeader: "site-header", defaultFooter: "site-footer" })
+    );
+    expect(
+      defaultsFingerprint(
+        settings({
+          defaultHeader: "promo-header",
+          defaultFooter: "site-footer",
+        })
+      )
+    ).not.toBe(before);
+    expect(
+      defaultsFingerprint(
+        settings({ defaultHeader: "site-header", defaultFooter: "new-footer" })
+      )
+    ).not.toBe(before);
+    expect(
+      defaultsFingerprint(
+        settings({ noDefaultHeader: true, defaultFooter: "site-footer" })
+      )
+    ).not.toBe(before);
+    expect(
+      defaultsFingerprint(
+        settings(
+          { defaultHeader: "site-header", defaultFooter: "site-footer" },
+          "other"
+        )
+      )
+    ).not.toBe(before);
+  });
+
+  it("stays the same while nothing the defaults name changes", () => {
+    const parts = {
+      defaultHeader: "site-header",
+      defaultFooter: "site-footer",
+    };
+    expect(defaultsFingerprint(settings(parts))).toBe(
+      defaultsFingerprint(settings({ ...parts }))
+    );
+  });
+
+  it("reads each part as the rule does, so settings that draw the same give the same string", () => {
+    // A blank id names nothing, and an id behind a None draws nothing: the
+    // rule reads both as the bare choice, so no cached report goes stale
+    // over a difference no page shows.
+    expect(defaultsFingerprint(settings({ defaultHeader: "  " }))).toBe(
+      defaultsFingerprint(settings({}))
+    );
+    expect(
+      defaultsFingerprint(
+        settings({ noDefaultFooter: true, defaultFooter: "old-footer" })
+      )
+    ).toBe(defaultsFingerprint(settings({ noDefaultFooter: true })));
+  });
+
+  it("tells None apart from a part that names nothing yet", () => {
+    expect(defaultsFingerprint(settings({ noDefaultHeader: true }))).not.toBe(
+      defaultsFingerprint(settings({}))
     );
   });
 });

@@ -56,6 +56,7 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import { verifyPassword } from "../../../auth/password";
 import { restoreVersion } from "../../versions/restore-version";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 type Doc = Record<string, unknown>;
 
@@ -256,7 +257,11 @@ describe.each(getConfiguredTestDialects())(
       return handlers[method]!(
         new Request(`http://localhost/api/${path.join("/")}`, {
           method,
-          headers: { cookie: cookies[who], "content-type": "application/json" },
+          headers: {
+            cookie: cookies[who],
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
           body: JSON.stringify(body),
         }),
         { params: Promise.resolve({ params: path }) }
@@ -681,7 +686,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       const seeder = t.getService("permissionSeedService") as unknown as {
         seedSystemPermissions: () => Promise<unknown>;
         seedAllCollectionPermissions: () => Promise<unknown>;
@@ -1012,7 +1017,7 @@ describe.each(getConfiguredTestDialects())(
           // would delete must not write into the instance it keeps.
           await updateIn("vaults", door, "editor", id, { one: null });
           const row = (
-            await t.adapter.select<Doc>("comp_vault", {
+            await t.adapter.select<Doc>("fg_vault", {
               where: { and: [{ column: "id", op: "=", value: instanceId }] },
             })
           )[0];
@@ -1234,6 +1239,7 @@ describe.each(getConfiguredTestDialects())(
           actor: {
             actorType: "apiKey",
             permissions: ["read-site", "update-site"],
+            grants: grantsNamed(["read-site", "update-site"]),
           },
         } as never);
         await asKey.updateSingle({

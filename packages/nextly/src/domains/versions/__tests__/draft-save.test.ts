@@ -7,6 +7,19 @@ import { describe, expect, it } from "vitest";
 import { sameContent } from "../draft-save";
 
 describe("sameContent", () => {
+  // Whether a list of one and the instance itself are one value only a field's definition says: a
+  // field offering several field groups holds its instance in either shape, a JSON field does not.
+  // So this comparison, which knows no definitions, takes them for different.
+  it("takes a list of one and the object it holds for different", () => {
+    const hero = (heading: string) => ({ _componentType: "hero", heading });
+    expect(
+      sameContent({ lead: [hero("Hello")] }, { lead: hero("Hello") })
+    ).toBe(false);
+    expect(
+      sameContent({ lead: [hero("Hello")] }, { lead: [hero("Hello")] })
+    ).toBe(true);
+  });
+
   it("ignores the framework keys a save moves every time", () => {
     expect(
       sameContent(

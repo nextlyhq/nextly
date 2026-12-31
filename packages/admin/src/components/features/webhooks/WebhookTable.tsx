@@ -11,9 +11,10 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Edit, List, Power, Send, Trash2 } from "@admin/components/icons";
-import type {
-  NextlyColumn,
-  RowAction,
+import {
+  type NextlyColumn,
+  type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import {
   ListView,
@@ -23,7 +24,7 @@ import { PAGINATION } from "@admin/constants/pagination";
 import { usePagination } from "@admin/hooks/usePagination";
 import type { WebhookEndpointSummary } from "@admin/types/webhooks";
 
-import { EndpointStatusBadge, describeEvents } from "./status";
+import { EndpointStatusCell, describeEvents } from "./status";
 
 export interface WebhookTableProps {
   data: WebhookEndpointSummary[];
@@ -56,19 +57,24 @@ const WEBHOOK_COLUMNS: NextlyColumn<WebhookEndpointSummary>[] = [
   {
     name: "url",
     header: "Payload URL",
+    // Narrower below 1536px so the Status column, with its line about a
+    // failing or disabled endpoint, stays in view beside it.
     cell: ({ row }) => (
       <span
-        className="block max-w-80 truncate text-sm text-muted-foreground"
-        title={row.url}
+        className="block max-w-48 truncate text-sm text-muted-foreground 2xl:max-w-80"
+        title={`${row.urlPrefix}…`}
       >
-        {row.url}
+        {/* Only its start: the address is stored sealed and never sent back. */}
+        {row.urlPrefix}…
       </span>
     ),
   },
   {
     name: "enabled",
     header: "Status",
-    cell: ({ row }) => <EndpointStatusBadge enabled={row.enabled} />,
+    // The badge, and for a failing or site-disabled endpoint the line saying
+    // when it will be (or was) disabled and what it has missed.
+    cell: ({ row }) => <EndpointStatusCell webhook={row} />,
   },
   {
     name: "eventTypes",
@@ -185,7 +191,7 @@ export const WebhookTable: React.FC<WebhookTableProps> = ({
     const term = search.trim().toLowerCase();
     if (!term) return data;
     return data.filter(webhook =>
-      `${webhook.name} ${webhook.url}`.toLowerCase().includes(term)
+      `${webhook.name} ${webhook.urlPrefix}`.toLowerCase().includes(term)
     );
   }, [data, search]);
 
@@ -244,6 +250,7 @@ export const WebhookTable: React.FC<WebhookTableProps> = ({
       onRowClick={canUpdate ? onEdit : undefined}
       primaryColumn="name"
       rowActions={rowActions}
+      rowActionsLabel={row => rowActionsName(row.name)}
       registryKey="webhooks"
       ariaLabel="Webhook endpoints table"
       pagination={{

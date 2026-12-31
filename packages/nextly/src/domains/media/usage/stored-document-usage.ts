@@ -12,9 +12,12 @@
  * A document's values come from three places, and each gives its references
  * a language:
  *
- *   - its main row holds the values every language shares, recorded under "";
+ *   - its main row holds the values every language shares, recorded under "",
+ *     the rows and shared values of a repeater or a group with text inside it
+ *     among them;
  *   - its translations table, where there is one, holds each language's own
- *     translatable values, recorded under that language;
+ *     translatable values, recorded under that language, the text inside such
+ *     a repeater or group among them;
  *   - its field groups' tables hold their instances per language: a
  *     translated field group's translatable fields recorded under the
  *     language, and every other value in it, which each language reads the
@@ -28,17 +31,26 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
-import { readComponentSubtrees } from "../../field-groups/read-component-subtrees";
-import { toSnakeCase } from "../../schema/services/field-column-descriptor";
+import { readComponentSubtreesByLocale } from "../../field-groups/read-component-subtrees";
+import type { LocalizedFieldRef } from "../../i18n/companion-join";
+import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import { assembleStoredValue } from "../../i18n/shared-structure";
+import {
+  fieldsStoredOnRow,
+  toSnakeCase,
+} from "../../schema/services/field-column-descriptor";
 import type { ComponentSchemas } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
 
+import { declaredJsonReferencesOf } from "./json-media-references";
 import {
   collectFieldGroupReferences,
   collectMediaReferences,
   type FieldGroupSchemas,
+  type DeclaredJsonReferences,
 } from "./media-references";
 import {
+  recordedLanguages,
   removeDocumentUsage,
   replaceDocumentUsage,
   type LocatedMediaReference,
@@ -48,8 +60,12 @@ import {
 /** A document's translations table, when its translatable values are there. */
 export interface UsageTranslations {
   companionTableName: string;
-  /** Each translatable field's name and its column there. */
-  localizedFields: ReadonlyArray<{ name: string; column: string }>;
+  /**
+   * Each field with a column there: a translated field's own value, or, for a
+   * repeater or a group keeping one structure in every language
+   * (`sharedStructure`), the text inside it alone.
+   */
+  localizedFields: readonly LocalizedFieldRef[];
 }
 
 /** Where one document is stored. */
@@ -74,9 +90,16 @@ export interface StoredUsageDeps {
   /**
    * Every language whose content the site keeps: the active ones and any
    * removed in Settings and kept inactive (`storedLanguageCodes`). Empty when
-   * it has no localization.
+   * it has no localization. A document's field groups are read in every
+   * language its record names besides, since one that left the configuration
+   * keeps its content.
    */
   locales: readonly string[];
+  /**
+   * Languages to read field groups in besides, for a rebuild, which has
+   * emptied the record a save would find them in (`fieldGroupLanguages`).
+   */
+  heldLanguages?: readonly string[];
   /** The adapter's `maxParamsPerQuery`, which no statement passes. */
   maxParams: number;
 }
@@ -92,12 +115,16 @@ function storedValue(row: Record<string, unknown>, name: string): unknown {
   return row[name] !== undefined ? row[name] : row[toSnakeCase(name)];
 }
 
-/** The references the main row's shared values make. */
+/**
+ * The references the main row's shared values make: every field's but those
+ * `translated` names, whose whole value is each language's own.
+ */
 function mainRowReferences(
   row: Record<string, unknown>,
   fields: readonly FieldConfig[],
   translated: ReadonlySet<string>,
-  schemas: FieldGroupSchemas
+  schemas: FieldGroupSchemas,
+  declared: DeclaredJsonReferences
 ): LocatedMediaReference[] {
   const shared = fields.filter(
     field =>
@@ -109,17 +136,30 @@ function mainRowReferences(
     const name = nameOf(field);
     if (name !== "") values[name] = storedValue(row, name);
   }
-  return collectMediaReferences(shared, values, schemas).map(ref => ({
+  return collectMediaReferences(shared, values, schemas, declared).map(ref => ({
     ...ref,
     locale: "",
   }));
 }
 
-/** The references each language's translated values make. */
+/** A reference, and where it sits, as a key two readings of it share. */
+function referenceKey({ locale: _locale, ...ref }: LocatedMediaReference) {
+  return JSON.stringify(Object.entries(ref).sort());
+}
+
+/**
+ * The references each language's translated values make. A repeater's or a
+ * group's text is read laid on the structure the main row holds, as a read of
+ * the document lays it (`assembleStoredValue`), and what the structure makes
+ * by itself (`shared`) belongs to no language, so it is left out here.
+ */
 async function translationReferences(
   tx: TransactionContext,
+  main: Record<string, unknown>,
   source: StoredDocumentSource,
-  schemas: FieldGroupSchemas
+  shared: readonly LocatedMediaReference[],
+  schemas: FieldGroupSchemas,
+  declared: DeclaredJsonReferences
 ): Promise<LocatedMediaReference[]> {
   const translations = source.translations;
   if (translations === null || translations.localizedFields.length === 0) {
@@ -132,16 +172,30 @@ async function translationReferences(
   const names = new Set(translations.localizedFields.map(f => f.name));
   const fields = source.fields.filter(field => names.has(nameOf(field)));
   const refs: LocatedMediaReference[] = [];
+  const everyLanguages = new Set(shared.map(referenceKey));
   for (const row of rows) {
     const stored = row._locale ?? row.locale;
     const locale = typeof stored === "string" ? stored : "";
     const values: Record<string, unknown> = {};
     for (const field of translations.localizedFields) {
-      values[field.name] =
+      const own =
         row[field.name] !== undefined ? row[field.name] : row[field.column];
+      values[field.name] = field.sharedStructure
+        ? assembleStoredValue(
+            storedValue(main, field.name),
+            [own],
+            field.sharedStructure
+          )
+        : own;
     }
-    for (const ref of collectMediaReferences(fields, values, schemas)) {
-      refs.push({ ...ref, locale });
+    for (const ref of collectMediaReferences(
+      fields,
+      values,
+      schemas,
+      declared
+    )) {
+      const located = { ...ref, locale };
+      if (!everyLanguages.has(referenceKey(located))) refs.push(located);
     }
   }
   return refs;
@@ -162,22 +216,26 @@ async function fieldGroupReferences(
     return [];
   }
   const refs: LocatedMediaReference[] = [];
-  const languages: Array<string | undefined> =
-    deps.locales.length > 0 ? [...deps.locales] : [undefined];
-  for (const language of languages) {
-    const subtrees = await readComponentSubtrees({
-      fieldGroupDataService: deps.fieldGroupDataService,
-      tx,
-      entryId: source.rowId,
-      parentTable: source.tableName,
-      fieldConfigs: [...source.fields],
-      locale: language,
-      // A removed language's instances are kept, and read as stored: what
-      // they use stays recorded until adding the language again shows them.
-      exactLanguage: true,
-      reason: "media-usage-field-group-read",
-      logContext: { kind: subject.kind, slug: subject.slug },
-    });
+  const languages = new Set<string | undefined>([
+    ...(deps.locales.length > 0 ? deps.locales : [undefined]),
+    ...(deps.heldLanguages ?? []),
+    // On the write's own transaction, before its rows are replaced.
+    ...(await recordedLanguages(tx, subject)),
+  ]);
+  const byLanguage = await readComponentSubtreesByLocale({
+    fieldGroupDataService: deps.fieldGroupDataService,
+    tx,
+    entryId: source.rowId,
+    parentTable: source.tableName,
+    fieldConfigs: [...source.fields],
+    locales: [...languages],
+    // A removed language's instances are kept, and read as stored: what
+    // they use stays recorded until adding the language again shows them.
+    exactLanguage: true,
+    reason: "media-usage-field-group-read",
+    logContext: { kind: subject.kind, slug: subject.slug },
+  });
+  for (const [language, subtrees] of byLanguage) {
     // A shared value is read the same in every language and recorded once,
     // under "": the rows are keyed by field, language and item.
     for (const field of groupFields) {
@@ -205,8 +263,22 @@ async function storedDocumentReferences(
   tx: TransactionContext,
   deps: StoredUsageDeps,
   subject: UsageSubject,
-  source: StoredDocumentSource
+  stored: StoredDocumentSource
 ): Promise<LocatedMediaReference[] | null> {
+  // The fields the document's row holds, those inside a group with no name
+  // among them, so each reader below finds a value where it is stored.
+  // A container's text is found by the fields of the field groups it holds.
+  const source: StoredDocumentSource = {
+    ...stored,
+    fields: fieldsStoredOnRow(stored.fields),
+    translations: stored.translations && {
+      ...stored.translations,
+      localizedFields: await withComponentShapes(
+        stored.translations.localizedFields,
+        tx.getDrizzle()
+      ),
+    },
+  };
   const row = await tx.selectOne<Record<string, unknown>>(source.tableName, {
     where: { and: [{ column: "id", op: "=", value: source.rowId }] },
   });
@@ -218,11 +290,30 @@ async function storedDocumentReferences(
     tx.getDrizzle()
   );
   const translated = new Set(
-    source.translations?.localizedFields.map(f => f.name) ?? []
+    source.translations?.localizedFields.flatMap(field =>
+      field.sharedStructure ? [] : [field.name]
+    ) ?? []
+  );
+  // What the document's own `json` fields declare they name by id, as this
+  // boot's configuration declares it.
+  const declared = declaredJsonReferencesOf(subject);
+  const shared = mainRowReferences(
+    row,
+    source.fields,
+    translated,
+    schemas,
+    declared
   );
   return [
-    ...mainRowReferences(row, source.fields, translated, schemas),
-    ...(await translationReferences(tx, source, schemas)),
+    ...shared,
+    ...(await translationReferences(
+      tx,
+      row,
+      source,
+      shared,
+      schemas,
+      declared
+    )),
     ...(await fieldGroupReferences(tx, deps, source, schemas, subject)),
   ];
 }

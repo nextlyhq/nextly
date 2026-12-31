@@ -1,3 +1,4 @@
+import { slugToPath } from "nextly/route-path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -56,6 +57,26 @@ describe("escapeXml", () => {
 describe("defaultUrlForEntry", () => {
   it("builds /<collection>/<slug>", () => {
     expect(defaultUrlForEntry({ slug: "hello" }, "posts")).toBe("/posts/hello");
+  });
+
+  it("writes an Urdu address percent-encoded per segment, as the content route serves it", () => {
+    const urdu = "ہمارے-بارے-میں";
+    const loc = defaultUrlForEntry({ slug: `about/${urdu}` }, "pages", "");
+    expect(loc).toBe(
+      "/about/%DB%81%D9%85%D8%A7%D8%B1%DB%92-%D8%A8%D8%A7%D8%B1%DB%92-%D9%85%DB%8C%DA%BA"
+    );
+    // The same string the route's own path names, which links, canonical
+    // tags and redirects use: one serialiser.
+    expect(loc).toBe(slugToPath(`about/${urdu}`));
+  });
+
+  it("writes an address as stored, as the content route matches it", () => {
+    expect(defaultUrlForEntry({ slug: "caf\u00E9" }, "posts")).toBe(
+      "/posts/caf%C3%A9"
+    );
+    expect(defaultUrlForEntry({ slug: "cafe\u0301" }, "posts")).toBe(
+      "/posts/cafe%CC%81"
+    );
   });
 
   it("returns null for a missing or blank slug so the caller skips it", () => {
@@ -271,29 +292,25 @@ describe("buildSitemapUrls", () => {
   });
 
   it("advertises a declared canonical on the site's production address instead of the generated URL", async () => {
-    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "https://x.com");
-    try {
-      const services = stubServices({
-        posts: [
-          [
-            { slug: "a", seo: { canonical: "https://x.com/real-a" } },
-            { slug: "b" },
-          ],
+    const services = stubServices({
+      posts: [
+        [
+          { slug: "a", seo: { canonical: "https://x.com/real-a" } },
+          { slug: "b" },
         ],
-      });
+      ],
+    });
 
-      const urls = await buildSitemapUrls(services, {
-        collections: ["posts"],
-        baseUrl: "https://x.com",
-      });
+    const urls = await buildSitemapUrls(services, {
+      collections: ["posts"],
+      baseUrl: "https://x.com",
+      productionAddresses: ["https://x.com"],
+    });
 
-      expect(urls.map(u => u.loc)).toEqual([
-        "https://x.com/real-a",
-        "https://x.com/posts/b",
-      ]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(urls.map(u => u.loc)).toEqual([
+      "https://x.com/real-a",
+      "https://x.com/posts/b",
+    ]);
   });
 
   it("reads the production addresses the SEO settings hold, as the head does", async () => {
@@ -314,8 +331,10 @@ describe("buildSitemapUrls", () => {
     expect(urls.map(u => u.loc)).toEqual(["https://x.com/posts/b"]);
   });
 
-  it("lets the environment's production addresses win over the settings'", async () => {
-    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "https://x.com");
+  it("reads only the addresses it is passed, never NEXTLY_PRODUCTION_ADDRESSES itself", async () => {
+    // Core reads the variable and hands it to plugins; a caller passes the
+    // list it serves.
+    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "https://x.com,https://x.de");
     try {
       const services = stubServices({
         posts: [
@@ -326,7 +345,7 @@ describe("buildSitemapUrls", () => {
       const urls = await buildSitemapUrls(services, {
         collections: ["posts"],
         baseUrl: "https://x.com",
-        productionAddresses: ["https://x.com", "https://x.de"],
+        productionAddresses: ["https://x.com"],
       });
 
       // Only x.com is the site's, so x.de is off it and the generated URL stays.
@@ -470,23 +489,19 @@ describe("buildSitemapUrls", () => {
     // The head takes a canonical on any address the site is served from, so
     // the page is the copy at that address, which that address's sitemap
     // lists: this one leaves it out.
-    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "https://x.com,https://x.de");
-    try {
-      const services = stubServices({
-        posts: [
-          [{ slug: "a", seo: { canonical: "https://x.de/a" } }, { slug: "b" }],
-        ],
-      });
+    const services = stubServices({
+      posts: [
+        [{ slug: "a", seo: { canonical: "https://x.de/a" } }, { slug: "b" }],
+      ],
+    });
 
-      const urls = await buildSitemapUrls(services, {
-        collections: ["posts"],
-        baseUrl: "https://x.com",
-      });
+    const urls = await buildSitemapUrls(services, {
+      collections: ["posts"],
+      baseUrl: "https://x.com",
+      productionAddresses: ["https://x.com", "https://x.de"],
+    });
 
-      expect(urls.map(u => u.loc)).toEqual(["https://x.com/posts/b"]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(urls.map(u => u.loc)).toEqual(["https://x.com/posts/b"]);
   });
 
   it("with no production address named, takes no canonical on the sitemap's own host", async () => {

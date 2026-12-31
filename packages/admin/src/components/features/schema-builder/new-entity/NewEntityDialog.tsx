@@ -27,8 +27,8 @@ import {
 import { type JSX, useId, useState } from "react";
 
 import { usePluginFieldTypeEntries } from "@admin/components/field-ui";
+import { useWorkflowCandidates } from "@admin/hooks/queries/useWorkflows";
 import { namesFollowingName } from "@admin/lib/builder/entity-names";
-import { suggestIcon } from "@admin/lib/builder/icon-suggestion";
 import type { OfferedTemplate } from "@admin/lib/builder/schema-templates";
 import {
   entryKindChoices,
@@ -55,6 +55,10 @@ import {
   ICON_PICKER_ICONS,
   IconPicker,
 } from "../builder-settings-modal/IconPicker";
+import {
+  namedWorkflow,
+  workflowLabelOf,
+} from "../builder-settings-modal/workflow-choice";
 import {
   createDefaults,
   normalizedSettings,
@@ -114,36 +118,51 @@ function createBlockedBy(
   return template.fields ?? template.needs;
 }
 
-/** The fold's accessible name: which of the options it holds are on. */
+/**
+ * The fold's accessible name: which of the options it holds are on, the review workflow named
+ * right after drafts and publishing, where its choice is drawn.
+ */
 function optionsName(
   config: BuilderConfig,
-  values: BuilderSettingsValues
+  values: BuilderSettingsValues,
+  workflowLabel: string | null
 ): string {
   // From the switches' own descriptions, so the fold names an option as on
   // exactly when its switch is drawn on.
   const on = ADVANCED_SWITCHES.filter(
     entry =>
       config.advancedFields.includes(entry.key) && isSwitchOn(values, entry.key)
-  ).map(entry => entry.summary);
+  ).flatMap(entry =>
+    entry.key === "status" && workflowLabel !== null
+      ? [entry.summary, `review workflow: ${workflowLabel}`]
+      : [entry.summary]
+  );
   return on.length === 0
     ? "More options, none on"
     : `More options, on: ${on.join(", ")}`;
 }
 
 /**
- * The new entity's icon: one picked here wins; else the picked template's,
- * which says what the entity is better than its name may; else the name's
- * suggestion.
+ * The new entity's icon, only as the person chose it: one picked here, else
+ * the template they picked, whose icon comes with it. With neither, none: the
+ * admin then marks it as its kind (a list for a collection, a framed page for
+ * a Single), as it marks a type made in code with no icon, rather than with an
+ * icon nobody chose.
  */
 function entityIcon(
   picked: string | null,
-  template: OfferedTemplate | null,
-  name: string
+  template: OfferedTemplate | null
 ): string {
-  return picked ?? template?.template.icon ?? suggestIcon(name);
+  return picked ?? template?.template.icon ?? "";
 }
 
+/**
+ * The picker's name for an icon, or, when none is chosen, the words the
+ * picker shows then: the button's name holds what it draws, so a person who
+ * says what they see to press it reaches it.
+ */
 function iconLabel(name: string): string {
+  if (name === "") return "Select icon...";
   return ICON_PICKER_ICONS.find(icon => icon.name === name)?.label ?? name;
 }
 
@@ -161,7 +180,7 @@ export function NewEntityDialog({
   const [values, setValues] = useState<BuilderSettingsValues>(() =>
     createDefaults(config)
   );
-  // Until the person picks an icon, the template or the name suggests one.
+  // Until the person picks an icon, the picked template's is the one chosen.
   const [pickedIcon, setPickedIcon] = useState<string | null>(null);
 
   const pluginEntries = usePluginFieldTypeEntries("entries");
@@ -182,7 +201,7 @@ export function NewEntityDialog({
   // Nothing typed yet is not a refusal to show.
   const typed = values.singularName !== "" || values.slug !== "";
   const pick = useTemplatePick(config, values);
-  const icon = entityIcon(pickedIcon, pick.picked, values.singularName);
+  const icon = entityIcon(pickedIcon, pick.picked);
   const address = values.slug.trim();
   const needs = useTemplateNeeds(
     pick.needs,
@@ -419,6 +438,12 @@ function MoreOptions({
   onChange: (next: BuilderSettingsValues) => void;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
+  // The chosen workflow by its label, as the choice lists it, for the fold's name.
+  const offered = config.advancedFields.includes("workflow");
+  const { data: candidates } = useWorkflowCandidates(offered);
+  const slug = offered ? namedWorkflow(values) : null;
+  const workflowLabel =
+    slug === null ? null : workflowLabelOf(candidates?.items, slug);
   return (
     <div className="space-y-2">
       <Button
@@ -426,7 +451,7 @@ function MoreOptions({
         variant="ghost"
         size="sm"
         aria-expanded={open}
-        aria-label={optionsName(config, values)}
+        aria-label={optionsName(config, values, workflowLabel)}
         onClick={() => setOpen(current => !current)}
       >
         More options
@@ -445,6 +470,7 @@ function MoreOptions({
             kind={config.kind}
             values={values}
             onChange={onChange}
+            mode="create"
           />
         </div>
       )}

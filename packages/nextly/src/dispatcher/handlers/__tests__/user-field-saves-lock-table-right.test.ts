@@ -1,8 +1,8 @@
 // A user-field save takes the schema lock, and may create the lock table only
-// in development. In production the application's database role may hold data
-// rights and no DDL rights; creating the table there would refuse a save that
-// otherwise succeeds, so a production save takes the lock wherever its table
-// exists and never creates it, as a collection save does.
+// in development: outside it (a test run, say) the save takes the lock wherever
+// its table exists and never creates it, as a collection save does. In
+// production a user field's definition is not changed at all: the save is
+// refused before the lock is asked for or anything is written.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,9 +61,24 @@ async function issuesDdlOfACreate(): Promise<unknown> {
 }
 
 describe("a user-field save's right to create the lock table", () => {
-  it("is not asked for in production", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+  it("is not asked for outside development", async () => {
+    vi.stubEnv("NODE_ENV", "test");
     expect(await issuesDdlOfACreate()).toBe(false);
+  });
+
+  it("is never reached in production, where the save is refused first", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    // This case's own service, so a call made by an earlier case is not read.
+    const createField = vi.fn().mockResolvedValue({ id: "f1", name: "bio" });
+    vi.mocked(getUserFieldDefinitionServiceFromDI).mockReturnValue({
+      createField,
+    } as unknown as ReturnType<typeof getUserFieldDefinitionServiceFromDI>);
+
+    await expect(
+      dispatchUserFields("createField", {}, { name: "bio", type: "text" })
+    ).rejects.toMatchObject({ code: "BUILDER_DISABLED" });
+    expect(withSchemaChangeExcluded).not.toHaveBeenCalled();
+    expect(createField).not.toHaveBeenCalled();
   });
 
   it("is asked for in development", async () => {

@@ -32,7 +32,9 @@ import type { PageActionResult } from "../composition-actions-contract";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { pageBuilder } from "../plugin";
 
-import { holding, person, post } from "./transfer-harness";
+import { holding, person, PNG, post } from "./transfer-harness";
+
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
 
 const ARTICLES = "ba_articles";
 /** Who an article is by: a collection named by its `name`. */
@@ -40,6 +42,7 @@ const WRITERS = "ba_writers";
 const AUTHOR = [
   "read-ba_articles",
   "update-ba_articles",
+  ...PAGE_EDITOR_PERMISSIONS,
   `read-${TEMPLATES_SLUG}`,
   `update-${TEMPLATES_SLUG}`,
 ];
@@ -442,6 +445,62 @@ describe.each(getConfiguredTestDialects())(
       expect(node?.props).not.toHaveProperty("mediaId");
     });
 
+    it("keeps a library image visitors see when the Public role may not read media", async () => {
+      const t = await boot();
+      const image = await t.nextly.media.upload({
+        file: {
+          data: PNG,
+          name: "cover.png",
+          mimetype: "image/png",
+          size: PNG.length,
+        },
+        overrideAccess: true,
+      });
+      const id = await article(
+        t,
+        "Spring sale",
+        [
+          {
+            id: "img",
+            type: "core/image",
+            version: 1,
+            props: { alt: "Spring sale" },
+            bindings: { mediaId: { $bind: "cover" } },
+          } as BlockNode,
+        ],
+        { cover: image.id }
+      );
+      // The published page draws its images as the server, whatever the
+      // Public role holds, so whether the image is drawn is asked the same way.
+      const roles = await t.nextly.roles.find({ limit: 100 });
+      const publicRole = roles.items.find(found => found.slug === "public");
+      if (!publicRole) throw new Error("boot seeding made no Public role");
+      const held = await t.nextly.roles.getPermissions({
+        id: String(publicRole.id),
+      });
+      await t.nextly.roles.setPermissions({
+        roleId: String(publicRole.id),
+        permissionIds: held
+          .filter(permission => permission.slug !== "read-media")
+          .map(permission => String(permission.id)),
+      });
+      const { cookie } = await holding(t, AUTHOR);
+
+      const answer = await act(
+        cookie,
+        { collection: ARTICLES, id },
+        { kind: "unbind-prop", nodeId: "img", prop: "mediaId" }
+      );
+      expect(answer.status).toBe(200);
+      expect(unbound(answer.body)).toMatchObject({
+        kept: "visitor",
+        value: image.id,
+      });
+      expect((await stored(t, ARTICLES, id, "img"))?.props.mediaId).toBe(
+        image.id
+      );
+    });
+
     it("refuses to unbind a prop that is not bound", async () => {
       const t = await boot();
       const id = await article(t, "Spring sale", [heading("h")]);
@@ -452,7 +511,9 @@ describe.each(getConfiguredTestDialects())(
         { kind: "unbind-prop", nodeId: "h", prop: "text" }
       );
       expect(refused.status).toBe(422);
-      expect(JSON.stringify(refused.body)).toContain("not bound");
+      expect(JSON.stringify(refused.body)).toContain(
+        'of block \\"h\\" is not connected to a field.'
+      );
     });
   }
 );

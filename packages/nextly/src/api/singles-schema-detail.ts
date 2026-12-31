@@ -25,22 +25,20 @@ import type { FieldConfig } from "@nextly/collections";
 import { getService } from "../di";
 import { SCHEMA_CHANGE_PERMISSIONS } from "../domains/auth/system-write-policy";
 import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/field-group-fields-read-only";
+import { singlePreviewLinkLanguage } from "../domains/preview/single-link-language";
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
-import {
-  coerceBuilderMaxPerDoc,
-  resolveBuilderVersions,
-} from "../domains/versions/builder-versions";
 import {
   draftSplitResponseFields,
   schemaDraftSplit,
 } from "../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../domains/webhooks/builder-webhooks";
-import { shownWorkflowSummary } from "../domains/workflows/stage-presentation";
+import { schemaReadWorkflow } from "../domains/workflows/stage-presentation";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { getNextlyLogger } from "../observability/logger";
 import { resolveBuilderRevalidate } from "../revalidation/builder-revalidate";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { FieldGroupRegistryService } from "../services/field-groups/field-group-registry-service";
 import type { SingleRegistryService } from "../services/singles/single-registry-service";
 import { requireBuilderEnabled } from "../shared/builder-access";
@@ -129,12 +127,18 @@ export const GET = withErrorHandler(
       ...single,
       fields: enrichedFields,
       ...draftSplitResponseFields(draftSplit),
-      // The workflow that holds this Single's publishing, as the dispatcher's
-      // read names it.
-      workflow: await shownWorkflowSummary(
+      // Which of `title` and `slug` are the author's own fields, as the
+      // dispatcher's read names them.
+      ownIdentityFields: registry.getOwnIdentityFields(slug),
+      // The workflow that holds its publishing, and the one its definition file names that this
+      // start could not use, as every schema read says them (`schemaReadWorkflow`).
+      ...(await schemaReadWorkflow(
         "single",
         String((single as { slug?: string }).slug ?? "")
-      ),
+      )),
+      // Whether a preview link names a language, as the mint decides it, so
+      // the admin never mints one the route refuses.
+      previewLinkLanguage: await singlePreviewLinkLanguage(slug),
     } as unknown as typeof single);
   }
 );
@@ -146,7 +150,7 @@ export const GET = withErrorHandler(
  * `updateSingleSchema` authorization. The registry returns 403 if the Single
  * is locked (code-first Singles cannot be modified via API).
  */
-export const PATCH = withErrorHandler(
+const handlePatch = withErrorHandler(
   async (request: Request, context: RouteContext) => {
     // Schema DDL: refuse when the builder is disabled for this environment.
     requireBuilderEnabled("update-single-schema");
@@ -185,7 +189,7 @@ export const PATCH = withErrorHandler(
     }
 
     if (body.fields !== undefined) {
-      // Same rules as the ui-schema.json mirror (see api/fields-payload).
+      // Same rules as ui-schema.json has (see api/fields-payload).
       // The names are judged under the lock below, against the row as stored then.
       assertValidFieldsPayload(body.fields, { stored: "under-lock" });
       updateData.fields = body.fields;
@@ -224,28 +228,9 @@ export const PATCH = withErrorHandler(
       }
     }
 
-    // Version history toggle, normalized to the resolved config the registry
-    // column holds; off writes null. Mirrors the collection detail route.
-    // Retention without the on/off switch is ambiguous — the resolver needs to
-    // know whether history is enabled — so a retention-only patch is rejected
-    // rather than silently ignored. Mirrors the collection detail route.
-    if (body.versionsMaxPerDoc !== undefined && body.versions === undefined) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "versionsMaxPerDoc",
-            code: "MISSING_DEPENDENCY",
-            message: "versionsMaxPerDoc requires versions to be set.",
-          },
-        ],
-      });
-    }
-    if (body.versions !== undefined) {
-      updateData.versions = resolveBuilderVersions(
-        body.versions === true,
-        coerceBuilderMaxPerDoc(body.versionsMaxPerDoc)
-      );
-    }
+    // Version history: the switch and its retention are stored as the Builder's own update stores
+    // them, over the stored setting, once that is read under the lock below
+    // (`settleSchemaRouteSave`, which refuses a retention sent without the switch).
 
     // Cache-revalidation toggle, normalized to the resolved config the write
     // path reads; on writes null, off writes the disable config. Mirrors the
@@ -283,34 +268,55 @@ export const PATCH = withErrorHandler(
           getService("fieldGroupRegistryService"),
           async () => (await registry.getSingleForWrite(slug))?.fields
         );
-        const hasOverrides = Object.keys(adminOverrides).length > 0;
-        if (hasOverrides || body.fields !== undefined) {
-          // As stored, past the registry row cache: the overrides merge into it, so a cached row
-          // would write back an admin setting another instance changed a moment ago, and the
-          // field names are judged against the fields it holds now.
-          const existing = await registry.getSingleForWrite(slug);
-          if (!existing) {
-            throw NextlyError.notFound({
-              logContext: { entity: "Single", slug },
-            });
-          }
-          if (body.fields !== undefined) {
-            // A field name the Single already holds keeps working whatever its case; one this
-            // save creates is the Builder's own.
-            assertBuilderFieldNames(body.fields, existing.fields ?? []);
-          }
-          if (hasOverrides) {
-            updateData.admin = {
-              ...(existing.admin || {}),
-              ...adminOverrides,
-            };
-          }
+        // As stored, past the registry row cache, for every save: the overrides merge into it, so a
+        // cached row would write back an admin setting another instance changed a moment ago; the
+        // field names are judged against the fields it holds now; and the history the save stores
+        // and its workflow's judgement start from it.
+        const existing = await registry.getSingleForWrite(slug);
+        if (!existing) {
+          throw NextlyError.notFound({
+            logContext: { entity: "Single", slug },
+          });
         }
+        if (body.fields !== undefined) {
+          // A field name the Single already holds keeps working whatever its case; one this
+          // save creates is the Builder's own.
+          assertBuilderFieldNames(body.fields, existing.fields ?? []);
+        }
+        if (Object.keys(adminOverrides).length > 0) {
+          updateData.admin = {
+            ...(existing.admin || {}),
+            ...adminOverrides,
+          };
+        }
+        // The history this save stores and the judgement of the workflow it names, before the
+        // write, as the Builder's own update has them.
+        await (
+          await import(
+            "../domains/dynamic-collections/services/builder-workflow-refresh"
+          )
+        ).settleSchemaRouteSave("single", slug, body, existing, updateData);
 
         // Update Single (source: "ui" to enforce locking rules)
-        return registry.updateSingle(slug, updateData, {
+        const written = await registry.updateSingle(slug, updateData, {
           source: "ui",
         });
+        // The workflow it names takes effect in this process, as after the Builder's own save, in
+        // the same critical section as the write, so refreshes serialize with saves. The route
+        // takes no workflow, so none is passed as sent.
+        await (
+          await import(
+            "../domains/dynamic-collections/services/builder-workflow-refresh"
+          )
+        ).refreshAfterBuilderSave(
+          {},
+          {
+            kind: "single",
+            slug,
+            workflow: (written as { workflow?: unknown } | null)?.workflow,
+          }
+        );
+        return written;
       }
     );
 
@@ -319,6 +325,9 @@ export const PATCH = withErrorHandler(
     return respondMutation("Single schema updated.", updated);
   }
 );
+
+/** `handlePatch`, asked the session-write checks first (`claimedWrite`). */
+export const PATCH = claimedWrite(handlePatch);
 
 /**
  * DELETE handler for removing a Single.
@@ -332,7 +341,7 @@ export const PATCH = withErrorHandler(
  * them, is refused with 409 naming each, and with 503 when those cannot be
  * read; nothing is removed either way.
  */
-export const DELETE = withErrorHandler(
+const handleDelete = withErrorHandler(
   async (request: Request, context: RouteContext) => {
     // Schema DDL: refuse when the builder is disabled for this environment.
     requireBuilderEnabled("delete-single");
@@ -373,3 +382,6 @@ export const DELETE = withErrorHandler(
     return new Response(null, { status: 204 });
   }
 );
+
+/** `handleDelete`, asked the session-write checks first (`claimedWrite`). */
+export const DELETE = claimedWrite(handleDelete);

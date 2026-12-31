@@ -17,9 +17,12 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
+
 import type { RuleFilter } from "../../../auth/access/rule-answer";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { RequestActor } from "../../../auth/request-actor";
+import { missingSchemaObject } from "../../../database/missing-column";
 import {
   errorFromServiceEnvelope,
   type ServiceErrorEnvelope,
@@ -27,6 +30,7 @@ import {
 import { NextlyError } from "../../../errors/nextly-error";
 import type { StaleVersionPublicData } from "../../../errors/public-data";
 import {
+  copyableBodyOf,
   isStatusOnlyWrite,
   writeGateFor,
 } from "../../../lib/immutable-system-fields";
@@ -36,17 +40,25 @@ import type { TrustBound } from "../../../services/collections/trust-grant";
 import { narrows } from "../../../services/collections/trust-grant";
 import type { Logger } from "../../../services/shared";
 import { BaseService } from "../../../shared/base-service";
+import { isRequired } from "../../../shared/lib/entry-validation";
 import { assertFilterableFields } from "../../../shared/lib/filterable-fields";
 import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { PAGINATION_DEFAULTS } from "../../../types/pagination";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import {
+  builderColumnIsUnique,
+  fieldProducesColumn,
+} from "../../schema/field-rules";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { DOCUMENT_VERSION_KEY } from "../../versions/document-revision";
 import {
   sameValuesVersionRequirement,
   versionRequiredFor,
 } from "../../versions/stale-version";
+import { copyValue, firstFreeCopyValue } from "../copy-value";
 
 import type { CollectionAccessService } from "./collection-access-service";
+import { errorToServiceResult } from "./collection-mutation/results";
 import type {
   CollectionMutationService,
   DeleteRowFilter,
@@ -361,6 +373,8 @@ type LegacyBatchVerdict =
       id: string;
       eventRecorded?: boolean;
       revalidationIntent?: RevalidationIntent;
+      /** What a delete took with the item; see `LegacyBatchState.takenAlong`. */
+      takenAlong?: readonly TakenDocument[];
     }
   | {
       ok: false;
@@ -373,7 +387,11 @@ type LegacyBatchVerdict =
       envelope: ServiceErrorEnvelope;
       eventRecorded?: boolean;
       revalidationIntent?: RevalidationIntent;
+      takenAlong?: readonly TakenDocument[];
     };
+
+/** An entry a delete took with an item, in its own collection. */
+type TakenDocument = { collection: string; entryId: string };
 
 /** One failed item in a legacy batch's accounting; every one carries a code. */
 type LegacyBatchError = BatchOperationResult["errors"][number] & {
@@ -397,11 +415,17 @@ interface LegacyBatchState {
   eventRecorded: boolean | undefined;
   /** Every committed item's intent, including committed-then-failed ones. */
   intents: RevalidationIntent[];
+  /**
+   * Every entry a committed item's delete took with it through a relation,
+   * gathered as the intents are: the releases holding them are rechecked
+   * once the batch commits, with those holding the items themselves.
+   */
+  takenAlong: TakenDocument[];
   /** Set when the operation's abort policy fired on a thrown error. */
   integrityAbort: boolean;
   /**
-   * Set when an item answered that the database is not migrated for the
-   * collection, which aborts the batch: see {@link notMigratedAnswer}.
+   * Set when an item could not be stored since the database is not migrated
+   * for the collection, which aborts the batch: see {@link notMigratedAnswer}.
    */
   notMigratedAbort?: { error: string; code: string };
 }
@@ -414,15 +438,16 @@ function newLegacyBatchState(): LegacyBatchState {
     errors: [],
     eventRecorded: undefined,
     intents: [],
+    takenAlong: [],
     integrityAbort: false,
   };
 }
 
 /**
- * Whether an item's answer says the database is not migrated for the
- * collection (its table or a declared column is missing). That is a fact
- * about the collection, not the item, so no later item can succeed either,
- * and on PostgreSQL the failed statement has already aborted the shared
+ * Whether an item's answer says it could not be stored since the database is
+ * not migrated for the collection (its table or a declared column is missing).
+ * That is a fact about the collection, not the item, so no later item can
+ * succeed either, and on PostgreSQL the failed statement has already aborted the shared
  * transaction: every statement a later item ran would fail with
  * `current transaction is aborted` and be reported as an internal error.
  */
@@ -434,7 +459,11 @@ function notMigratedAnswer(error: unknown, collectionName: string): boolean {
   // entity an item's write reached (through a hook, say) is that item's
   // failure, and the rest of the batch goes on as `stopOnError` says.
   const about = error.publicData as { kind?: unknown; slug?: unknown };
-  return about?.kind === "collection" && about.slug === collectionName;
+  if (about?.kind !== "collection" || about.slug !== collectionName) {
+    return false;
+  }
+  // An item refused for a field it names, with nothing asked of the database, fails alone.
+  return missingSchemaObject(error) !== undefined;
 }
 
 /**
@@ -527,6 +556,7 @@ async function runLegacyBatchItem<TItem>(
   if (verdict.revalidationIntent) {
     state.intents.push(verdict.revalidationIntent);
   }
+  if (verdict.takenAlong) state.takenAlong.push(...verdict.takenAlong);
   if (verdict.eventRecorded) state.eventRecorded = true;
 
   if (verdict.ok) {
@@ -698,44 +728,108 @@ function batchDeleteRowGate(
 }
 
 /**
- * What a duplicate creates from the caller's read of its source: every field
- * but the system ones (id, timestamps) and the unique slug, " (Copy)" after a
- * title-like field, and the caller's overrides on top.
+ * The fields a duplicate never copies: the system's own (auto-generated) and
+ * the slug, which the create derives afresh from the copy's title.
  */
-function duplicateDataOf(
+const UNCOPIED_FIELDS = new Set(["id", "createdAt", "updatedAt", "slug"]);
+
+/** The title-like fields a copy is marked as one in: "Spring sale (Copy)". */
+const TITLE_FIELDS = new Set(["title", "name", "label", "subject"]);
+
+/** The field types a unique value can be given a free copy of: text. */
+const COPYABLE_UNIQUE_TYPES = new Set(["text", "textarea"]);
+
+/**
+ * A declared field, as the collection's record holds it: the shape the schema
+ * rules and the validator each read, so a duplicate asks them, not a copy.
+ */
+type DuplicatedField = FieldDefinition;
+
+/**
+ * What a duplicate creates from the caller's read of its source: every field
+ * but the system ones and the slug, without the keys a read hook added and
+ * the fields the overrides name (`copyableBodyOf`), a title-like field marked as a copy, each
+ * value the collection keeps unique made free, and the caller's overrides on
+ * top.
+ *
+ * A unique value would collide with its source's, refused by the column's
+ * index or by a plugin's guard naming the holder, so it is never copied as it
+ * is. A unique text that is required or names the entry (a title-like field)
+ * gets the first free copy of its value ("X (Copy)", "X (Copy 2)", …), as a
+ * generated slug is de-duplicated. Any other unique value is cleared, which a
+ * required one then refuses by its field's name: a value of another kind
+ * cannot be invented.
+ */
+async function duplicateDataOf(
   sourceEntry: Record<string, unknown>,
-  overrides: Record<string, unknown> | undefined
-): Record<string, unknown> {
+  overrides: Record<string, unknown> | undefined,
+  fields: readonly DuplicatedField[],
+  isTaken: (field: string, candidate: string) => Promise<boolean>
+): Promise<Record<string, unknown>> {
+  const unique = uniqueFieldsByName(fields);
   const duplicateData: Record<string, unknown> = {};
+  const copied = copyableBodyOf(sourceEntry, "collection", fields, overrides);
+  for (const [key, value] of Object.entries(copied)) {
+    if (UNCOPIED_FIELDS.has(key)) continue;
+    const rule = unique.get(key);
+    duplicateData[key] =
+      rule === undefined
+        ? copiedValue(key, value)
+        : await freeUniqueValue(key, value, rule, isTaken);
+  }
+  // The caller's overrides win, a unique value of its own among them.
+  return overrides ? { ...duplicateData, ...overrides } : duplicateData;
+}
 
-  // System fields to exclude (auto-generated or need special handling)
-  const excludedFields = new Set([
-    "id",
-    "createdAt",
-    "updatedAt",
-    "slug", // Unique field - should be cleared
-  ]);
-
-  // Copy all fields from source entry
-  for (const [key, value] of Object.entries(sourceEntry)) {
-    if (!excludedFields.has(key)) {
-      duplicateData[key] = value;
+/** The collection's fields that hold a unique value, by name. */
+function uniqueFieldsByName(
+  fields: readonly DuplicatedField[]
+): ReadonlyMap<string, DuplicatedField> {
+  const unique = new Map<string, DuplicatedField>();
+  // The rule the column's unique constraint is made by, as a restore from the
+  // trash reads it: declared unique, or a one-to-one relation, unique by its
+  // kind; over the fields stored on the row, a group with no name's included.
+  for (const field of fieldsStoredOnRow(fields)) {
+    if (
+      builderColumnIsUnique(field) &&
+      typeof field.name === "string" &&
+      fieldProducesColumn(field)
+    ) {
+      unique.set(field.name, field);
     }
   }
+  return unique;
+}
 
-  // Append " (Copy)" to common title fields
-  const titleFields = ["title", "name", "label", "subject"];
-  for (const field of titleFields) {
-    if (duplicateData[field] && typeof duplicateData[field] === "string") {
-      duplicateData[field] = `${duplicateData[field]} (Copy)`;
-    }
-  }
+/** A value no unique rule holds: a title-like text marked as a copy, any other as it is. */
+function copiedValue(key: string, value: unknown): unknown {
+  return TITLE_FIELDS.has(key) && typeof value === "string" && value !== ""
+    ? copyValue(value)
+    : value;
+}
 
-  // Apply field overrides if provided
-  if (overrides) {
-    Object.assign(duplicateData, overrides);
+/**
+ * A unique value made free: the first free copy of a text that is required
+ * or names the entry, and none (null) for any other.
+ */
+async function freeUniqueValue(
+  key: string,
+  value: unknown,
+  rule: DuplicatedField,
+  isTaken: (field: string, candidate: string) => Promise<boolean>
+): Promise<unknown> {
+  // Required in either spelling the validator reads, so the copy agrees with
+  // the check that would refuse it.
+  const namesOrRequired = isRequired(rule) || TITLE_FIELDS.has(key);
+  if (
+    !namesOrRequired ||
+    !COPYABLE_UNIQUE_TYPES.has(String(rule.type)) ||
+    typeof value !== "string" ||
+    value === ""
+  ) {
+    return null;
   }
-  return duplicateData;
+  return firstFreeCopyValue(value, candidate => isTaken(key, candidate));
 }
 
 /** What {@link CollectionBulkService.createFromSource} is asked. */
@@ -793,17 +887,40 @@ function refusedSourceRead(
   };
 }
 
-/** A copy that threw, as the service's failure envelope. */
-function failedCopy(error: unknown): CollectionServiceResult {
-  return {
-    success: false,
-    statusCode:
-      error instanceof Error && "statusCode" in error
-        ? (error as Error & { statusCode: number }).statusCode
-        : 500,
-    message: error instanceof Error ? error.message : "Failed to copy entry",
-    data: null,
-  };
+/**
+ * A copy that threw, as the service's failure envelope: the one conversion
+ * every write uses, so a refusal keeps its code, its public message and the
+ * field it names, and a driver's text never reaches the caller.
+ */
+function failedCopy(
+  error: unknown,
+  dialect: Parameters<typeof errorToServiceResult>[2]
+): CollectionServiceResult {
+  return errorToServiceResult(
+    error,
+    { defaultMessage: "Failed to copy entry" },
+    dialect
+  );
+}
+
+/**
+ * The refusal of a copy whose unique `field` cannot be given a free value:
+ * it is stored where no value can be compared. Names the field, never a value.
+ */
+function uncheckableCopyRefusal(
+  collectionName: string,
+  field: string
+): NextlyError {
+  return NextlyError.validation({
+    errors: [
+      {
+        path: field,
+        code: "UNIQUE_NOT_CHECKABLE",
+        message: `A copy can't be given a free value for "${field}": its stored values can't be compared. Give the copy its own value.`,
+      },
+    ],
+    logContext: { reason: "copy-unique-unstored", collectionName, field },
+  });
 }
 
 export class CollectionBulkService extends BaseService {
@@ -862,7 +979,16 @@ export class CollectionBulkService extends BaseService {
       source: { collection: params.collectionName, id: params.entryId },
       // The live row is copied, never a pending working draft.
       sourceView: "live",
-      data: sourceEntry => duplicateDataOf(sourceEntry, params.overrides),
+      // Built once the source read has succeeded, so a source the caller may
+      // not read is refused before the collection's unique columns are asked.
+      data: async sourceEntry =>
+        duplicateDataOf(
+          sourceEntry,
+          params.overrides,
+          await this.mutationService.declaredFieldsOf(params.collectionName),
+          (field, candidate) =>
+            this.copyValueTaken(params.collectionName, field, candidate)
+        ),
       user: params.user,
       overrideAccess: params.overrideAccess,
       trusted: params.trusted,
@@ -872,6 +998,29 @@ export class CollectionBulkService extends BaseService {
       actor: params.actor,
       authenticatedScope: params.authenticatedScope,
     });
+  }
+
+  /**
+   * Whether `candidate` is held in `field` by another entry, in the default
+   * language a duplicate writes. A field stored where no value can be
+   * compared refuses the copy by its name rather than reading as free.
+   */
+  private async copyValueTaken(
+    collectionName: string,
+    field: string,
+    candidate: string
+  ): Promise<boolean> {
+    // A duplicate writes the default language: no language named.
+    const held = await this.mutationService.fieldValueHeld(
+      collectionName,
+      field,
+      candidate,
+      null
+    );
+    if (held === "unstored") {
+      throw uncheckableCopyRefusal(collectionName, field);
+    }
+    return held === "held";
   }
 
   /**
@@ -895,7 +1044,9 @@ export class CollectionBulkService extends BaseService {
       /** What to create, or how to build it from the caller's read of the source. */
       data:
         | Record<string, unknown>
-        | ((source: Record<string, unknown>) => Record<string, unknown>);
+        | ((
+            source: Record<string, unknown>
+          ) => Record<string, unknown> | Promise<Record<string, unknown>>);
       /**
        * Which of the source the caller reads. `live`: the live row, as a
        * duplicate copies it. `editor` (the default): as the editor's own read
@@ -967,9 +1118,11 @@ export class CollectionBulkService extends BaseService {
 
       // 2. What the copy tells its validators, minted from that read alone.
       const copiedFrom = readSourceCopy(params.source, sourceResult);
+      // Awaited: a builder may read (a duplicate asks which unique values are
+      // free), and a plain one answers at once.
       const data =
         typeof params.data === "function"
-          ? params.data(sourceResult.data as Record<string, unknown>)
+          ? await params.data(sourceResult.data as Record<string, unknown>)
           : params.data;
 
       // 3. Create the new entry using createEntry (inherits all hooks and
@@ -999,7 +1152,7 @@ export class CollectionBulkService extends BaseService {
         : this.mutationService.createEntryInTransaction(tx, create, data));
     } catch (error: unknown) {
       this.logger.error("Error in createFromSource", { error: error });
-      return failedCopy(error);
+      return failedCopy(error, this.dialect);
     }
   }
 
@@ -1766,20 +1919,34 @@ export class CollectionBulkService extends BaseService {
       // REPEATABLE READ, would answer each later read from the snapshot the
       // batch's first read took. Opened through `entryTransaction`, so the batch holds the
       // collection once, before its first item, against a Builder save deleting its values.
-      await this.mutationService.entryTransaction(
-        params.collectionName,
-        async tx => {
-          await this.runCreateBatch(
-            tx,
-            params,
-            transitionAuth,
+      await this.mutationService.inWriteTries(async tries => {
+        await this.mutationService.entryTransaction(
+          params.collectionName,
+          async tx => {
+            await this.runCreateBatch(
+              tx,
+              params,
+              transitionAuth,
+              entries,
+              { batchSize, stopOnError, skipHooks },
+              state
+            );
+          },
+          { isolationLevel: "read committed" },
+          // Compared, under the hold, with the registry row the batch was made for: a field its
+          // entries set that a save removed while it waited is refused by name. Opened again where
+          // the definition changed otherwise: no item, and no hook of one, has run before the hold.
+          // Creates, so a batch that cannot be goes on where a save took out other fields.
+          await this.mutationService.loadedRegistryRowFor(
+            params.collectionName,
             entries,
-            { batchSize, stopOnError, skipHooks },
-            state
-          );
-        },
-        { isolationLevel: "read committed" }
-      );
+            {
+              insertsOnly: true,
+              tries,
+            }
+          )
+        );
+      });
     } catch (error: unknown) {
       // Transaction was rolled back (stopOnError case). Any outbox events an
       // item recorded before the abort were rolled back too, so clear the
@@ -1823,8 +1990,8 @@ export class CollectionBulkService extends BaseService {
    * @param entries - Array of entry data to create
    * @param options - Bulk operation options (batchSize, stopOnError, skipHooks)
    * @returns BulkOperationResult with success/failure counts, errors, and created IDs
-   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database is not
-   *   migrated for this collection, whatever `stopOnError` says: no later item
+   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database could not
+   *   take it, not being migrated for this collection, whatever `stopOnError` says: no later item
    *   can be written either. The caller's transaction decides what it keeps.
    *
    * @example
@@ -2064,20 +2231,30 @@ export class CollectionBulkService extends BaseService {
       // change, though the batch holds that entry's lock. PostgreSQL already
       // reads committed, and SQLite runs one writer at a time. Opened through `entryTransaction`, so
       // the batch holds the collection once, before its first item.
-      await this.mutationService.entryTransaction(
-        params.collectionName,
-        async tx => {
-          await this.runUpdateBatch(
-            tx,
-            params,
-            transitionAuth,
-            entries,
-            { batchSize, stopOnError, skipHooks, rowGate, rowVerdicts },
-            state
-          );
-        },
-        { isolationLevel: "read committed" }
-      );
+      await this.mutationService.inWriteTries(async tries => {
+        await this.mutationService.entryTransaction(
+          params.collectionName,
+          async tx => {
+            await this.runUpdateBatch(
+              tx,
+              params,
+              transitionAuth,
+              entries,
+              { batchSize, stopOnError, skipHooks, rowGate, rowVerdicts },
+              state
+            );
+          },
+          { isolationLevel: "read committed" },
+          // Compared, under the hold, with the registry row the batch was made for: a field its
+          // entries set that a save removed while it waited is refused by name. Opened again where
+          // the definition changed otherwise: no item, and no hook of one, has run before the hold.
+          await this.mutationService.loadedRegistryRowFor(
+            params.collectionName,
+            entries.map(entry => entry.data),
+            { tries }
+          )
+        );
+      });
       committed = true;
     } catch (error: unknown) {
       // Transaction was rolled back (stopOnError case). Clear the aggregated
@@ -2174,9 +2351,9 @@ export class CollectionBulkService extends BaseService {
    * Useful when bulk updates need to be part of a larger transaction.
    *
    * The caller's transaction decides what each entry is read as once it is
-   * locked. On MySQL, opened at its default REPEATABLE READ, a later entry's
-   * components and relationships are read as they stood at the
-   * transaction's first read, not as committed when its lock is taken; open
+   * locked. On MySQL at REPEATABLE READ, which a site or its server may keep,
+   * a later entry's components and relationships are read as they stood at
+   * the transaction's first read, not as committed when its lock is taken; open
    * it with `{ isolationLevel: "read committed" }`, as updateEntries does,
    * to judge each entry on what is stored.
    *
@@ -2185,8 +2362,8 @@ export class CollectionBulkService extends BaseService {
    * @param entries - Array of { id, data } objects to update
    * @param options - Bulk operation options (batchSize, stopOnError, skipHooks)
    * @returns BulkOperationResult with success/failure counts, errors, and updated IDs
-   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database is not
-   *   migrated for this collection, whatever `stopOnError` says: no later item
+   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database could not
+   *   take it, not being migrated for this collection, whatever `stopOnError` says: no later item
    *   can be written either. The caller's transaction decides what it keeps.
    *
    * @example
@@ -2395,23 +2572,33 @@ export class CollectionBulkService extends BaseService {
     try {
       // Opened through `entryTransaction`, so the batch holds the collection once, before its first
       // item, against a Builder save deleting its values.
-      await this.mutationService.entryTransaction(
-        params.collectionName,
-        async tx => {
-          try {
-            await this.runDeleteBatch(
-              tx,
-              params,
-              ids,
-              { batchSize, stopOnError, skipHooks, rowGate },
-              state
-            );
-          } catch (innerError) {
-            callbackThrew = true;
-            throw innerError;
-          }
-        }
-      );
+      await this.mutationService.inWriteTries(async tries => {
+        await this.mutationService.entryTransaction(
+          params.collectionName,
+          async tx => {
+            try {
+              await this.runDeleteBatch(
+                tx,
+                params,
+                ids,
+                { batchSize, stopOnError, skipHooks, rowGate },
+                state
+              );
+            } catch (innerError) {
+              callbackThrew = true;
+              throw innerError;
+            }
+          },
+          undefined,
+          // Compared, under the hold, with the registry row the batch was made for, and opened
+          // again where it changed: no item, and no hook of one, has run before the hold.
+          await this.mutationService.loadedRegistryRowFor(
+            params.collectionName,
+            [],
+            { tries }
+          )
+        );
+      });
       committed = true;
     } catch (error: unknown) {
       // The shared transaction rolled back — either stopOnError tripped on a
@@ -2434,6 +2621,8 @@ export class CollectionBulkService extends BaseService {
       // their intents go with them — an undone delete busts no tags.
       state.eventRecorded = false;
       state.intents.length = 0;
+      // Nor does it take anything with it.
+      state.takenAlong.length = 0;
       // When the transaction callback itself threw (stopOnError or worker throw),
       // the aborting failure is the highest-index error recorded by the loop.
       // If the callback completed normally and the transaction failed on COMMIT,
@@ -2467,11 +2656,13 @@ export class CollectionBulkService extends BaseService {
     const result = toBatchResult(state);
     // The documents this batch was asked to delete, handed to the early stop
     // once, after the batch's own transaction, as the bulk update hands over
-    // its own and for the same reason every one asked.
+    // its own and for the same reason every one asked; with them, every entry
+    // a relation deleted with one of them.
     if (committed) {
       await this.mutationService.recheckReleasesHolding(
         params.collectionName,
-        ids
+        ids,
+        state.takenAlong
       );
     }
 
@@ -2496,8 +2687,8 @@ export class CollectionBulkService extends BaseService {
    * @param ids - Array of entry IDs to delete
    * @param options - Bulk operation options (batchSize, stopOnError, skipHooks)
    * @returns BulkOperationResult with success/failure counts, errors, and deleted IDs
-   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database is not
-   *   migrated for this collection, whatever `stopOnError` says: no later item
+   * @throws The first item's ENTITY_NOT_MIGRATED answer when the database could not
+   *   take it, not being migrated for this collection, whatever `stopOnError` says: no later item
    *   can be written either. The caller's transaction decides what it keeps.
    *
    * @example
@@ -2855,6 +3046,7 @@ export class CollectionBulkService extends BaseService {
               id: entryId,
               eventRecorded: deleteResult.eventRecorded,
               revalidationIntent: deleteResult.revalidationIntent,
+              takenAlong: deleteResult.takenAlong,
             }
           : {
               ok: false,
@@ -2862,6 +3054,7 @@ export class CollectionBulkService extends BaseService {
               envelope: deleteResult,
               eventRecorded: deleteResult.eventRecorded,
               revalidationIntent: deleteResult.revalidationIntent,
+              takenAlong: deleteResult.takenAlong,
             };
       },
       () => true
@@ -2897,20 +3090,27 @@ async function assertCallerFilterReadable(
   // decisions a read makes: the collection's read gate, then the releases'.
   // A new reserved key that discloses another table needs its judgement there.
   await queryService.assertWorkflowFilterReadable(params);
+  // Passwords are judged on their own, by type.
+  await queryService.assertNoPasswordQueried(params);
+  const opts = {
+    overrideAccess: params.overrideAccess,
+    // The field rules are asked of the caller, as a read asks them.
+    caller: {
+      user: params.user as Record<string, unknown> | undefined,
+      authenticatedScope: params.authenticatedScope,
+      // A visitor's Public grants, read where the write's gate reads them.
+      visitor: queryService.fieldRuleVisitor,
+    },
+  };
   await assertFilterableFields(
     "collection",
     params.collectionName,
     params.where,
-    {
-      overrideAccess: params.overrideAccess,
-      // The field rules are asked of the caller, as a read asks them.
-      caller: {
-        user: params.user as Record<string, unknown> | undefined,
-        authenticatedScope: params.authenticatedScope,
-        // A visitor's Public grants, read where the write's gate reads them.
-        visitor: queryService.fieldRuleVisitor,
-      },
-    }
+    opts
+  );
+  await queryService.assertFieldGroupsReadable(
+    { collectionName: params.collectionName, where: params.where },
+    opts
   );
 }
 

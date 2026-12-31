@@ -47,6 +47,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { LAYOUTS_SLUG } from "../collections/layouts";
+import { REMOVE_LAYOUT_REFUSAL } from "../layout-removal/words";
 import { pageBuilderContent } from "../page-content";
 import { pageBuilderLayouts } from "../page-layouts";
 import { pageBuilder } from "../plugin";
@@ -188,8 +189,10 @@ describe.each(getConfiguredTestDialects())(
         await t.nextly.create({
           collection: LAYOUTS_SLUG,
           data: {
-            title: "Main",
-            slug: "main",
+            // Named apart from the starter set a new site is seeded with,
+            // which takes "main".
+            title: "Cached main",
+            slug: "cached-main",
             areas: [{ area: "header", component: headerId }],
             status: "published",
           },
@@ -282,7 +285,7 @@ describe.each(getConfiguredTestDialects())(
       // its pages first, so the cached page is never left drawn inside a
       // Layout that is no longer published.
       await expect(setStatus(LAYOUTS_SLUG, layoutId, "draft")).rejects.toThrow(
-        /Remove header & footer set/
+        REMOVE_LAYOUT_REFUSAL
       );
       expect(await render()).toContain("Header two");
     });

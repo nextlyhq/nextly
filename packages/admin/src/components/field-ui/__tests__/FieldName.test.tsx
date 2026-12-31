@@ -89,7 +89,7 @@ function Panel({
       fieldId={field.id}
       savedFieldIds={new Set(SAVED.map(f => f.id))}
       readOnly={false}
-      docked
+      opensAs="docked"
       savedFields={SAVED}
       lifecycleEnabled={drafts}
       onFieldChange={setField}
@@ -99,7 +99,8 @@ function Panel({
   );
 }
 
-const nameInput = () => screen.getByRole("textbox", { name: "Name" });
+const nameInput = () =>
+  screen.getByRole("textbox", { name: /^Name in the database and API/ });
 const labelInput = () => screen.getByRole("textbox", { name: "Label" });
 const problem = () => screen.queryByRole("alert");
 
@@ -241,7 +242,7 @@ describe("a name typed in the settings panel", () => {
         fieldId="f-child"
         savedFieldIds={new Set(["f-box", "f-child"])}
         readOnly={false}
-        docked
+        opensAs="docked"
         savedFields={[box("box")]}
         lifecycleEnabled={false}
         onFieldChange={() => {}}

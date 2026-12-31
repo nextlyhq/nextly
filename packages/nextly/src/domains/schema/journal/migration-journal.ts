@@ -11,6 +11,7 @@
 // break the schema apply. Errors are logged via the injected logger and the
 // surrounding pipeline call continues.
 
+import { currentRequestCaller } from "../../../auth/caller-scope";
 import type {
   SchemaEventScopeKind,
   SchemaEventSource,
@@ -25,6 +26,9 @@ import type {
   MigrationJournalScope,
   MigrationJournalSummary,
 } from "../pipeline/pushschema-pipeline-interfaces";
+
+import { appliedByOfCaller } from "./applied-by";
+import { afterSchemaChangeApplied } from "./schema-change-notice";
 
 type Dialect = "postgresql" | "mysql" | "sqlite";
 
@@ -115,6 +119,13 @@ export class DrizzleMigrationJournal implements MigrationJournal {
           args.scope && args.scope.kind !== "fresh-push"
             ? args.scope.slug
             : undefined,
+        // The person whose request made the change: a Schema Builder save
+        // names its saver. A push from code names no one, even one run while
+        // a request is served, since the schema it applies is the code's.
+        appliedBy:
+          args.source === "ui"
+            ? appliedByOfCaller(currentRequestCaller())
+            : undefined,
       });
       this.startTimes.set(id, Date.now());
       return id;
@@ -153,6 +164,12 @@ export class DrizzleMigrationJournal implements MigrationJournal {
           renamesApplied: args.summary?.renamed,
           durationMs,
         });
+        // Once the row says applied, the super admins hear of the change on a
+        // production database. It reads the journal, so it follows the row,
+        // reaching back to when this apply began however long it ran.
+        await afterSchemaChangeApplied(
+          startMs === undefined ? {} : { startedAt: new Date(startMs) }
+        );
       } else {
         const errorMessage = truncateErrorMessage(stringifyError(args.error));
         await this.repo.markFailed(journalId, {

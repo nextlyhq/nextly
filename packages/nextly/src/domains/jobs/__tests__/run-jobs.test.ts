@@ -15,6 +15,7 @@ import type { JobRow } from "../jobs-repository";
 import { JobRegistry, defineJob } from "../job-registry";
 import type { RunAsDeps } from "../../../shared/lib/resolve-run-as";
 import { runJobs, type JobsStore } from "../run-jobs";
+import { UnrecoverableJobError } from "../unrecoverable-job-error";
 
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 
@@ -32,6 +33,13 @@ function row(over: Partial<JobRow> = {}): JobRow {
     lockedBy: null,
     lockedUntil: null,
     lastError: null,
+    cancelRequestedAt: null,
+    personActions: null,
+    releasedDedupeKey: null,
+    errorFingerprint: null,
+    stuckSince: null,
+    alertedFingerprint: null,
+    alertedAt: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...over,
@@ -49,12 +57,17 @@ function store(rows: JobRow[]): JobsStore & { finalized: unknown[] } {
       handed = true;
       return rows;
     },
-    claim: async id => rows.find(r => r.id === id) ?? null,
+    claimForRun: async id => {
+      const job = rows.find(r => r.id === id);
+      return job === undefined ? { kind: "none" } : { kind: "claimed", job };
+    },
     markAttempt: async () => true,
     renewLease: async () => true,
-    finalize: async input => {
+    confirmStart: async () => "held",
+    cancelBeforeStart: async () => true,
+    finalizeOutcome: async input => {
       finalized.push(input);
-      return true;
+      return input.outcome;
     },
   };
 }
@@ -85,6 +98,94 @@ function registryWith(...defs: ReturnType<typeof defineJob>[]): JobRegistry {
   for (const d of defs) registry.register(d);
   return registry;
 }
+
+describe("a job that shares its pass", () => {
+  /**
+   * A pass of 20 seconds over the jobs named, oldest first: `long` works until
+   * the deadline it is given and queues itself again `more` times, any other
+   * job takes a second. Answers what ran, when it began and, for `long`, how
+   * long it was given.
+   */
+  async function passOver(slugs: string[], options: { more?: number } = {}) {
+    let at = NOW.getTime();
+    let more = options.more ?? 0;
+    const ran: string[] = [];
+    const queue = slugs.map((slug, i) =>
+      row({ id: `${slug}-${i}`, slug, input: null })
+    );
+    const rows = [...queue];
+    const long = {
+      ...defineJob({
+        slug: "long",
+        handler: async (_input, context) => {
+          const given = context.deadline.getTime();
+          ran.push(
+            `long at ${at - NOW.getTime()}, until ${given - NOW.getTime()}`
+          );
+          at = given;
+          if (more > 0) {
+            more -= 1;
+            const next = row({ id: `long-again-${more}`, slug: "long" });
+            queue.push(next);
+            rows.push(next);
+          }
+        },
+      }),
+      sharesPass: true as const,
+    };
+    const short = defineJob({
+      slug: "short",
+      handler: async () => {
+        ran.push(`short at ${at - NOW.getTime()}`);
+        at += 1_000;
+      },
+    });
+    const held = store(rows);
+    await runJobs({
+      store: {
+        ...held,
+        findDue: async ({ limit }) => queue.slice(0, limit),
+        claimForRun: async id => {
+          const found = queue.findIndex(job => job.id === id);
+          if (found === -1) return { kind: "none" };
+          const [job] = queue.splice(found, 1);
+          return { kind: "claimed", job };
+        },
+      },
+      registry: registryWith(long, short),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => new Date(at),
+      maxDurationMs: 20_000,
+    });
+    return ran;
+  }
+
+  it("is given the first half of the pass while others are due, which then run, and the rest once they ran", async () => {
+    expect(await passOver(["long", "short", "short"], { more: 1 })).toEqual([
+      "long at 0, until 10000",
+      "short at 10000",
+      "short at 11000",
+      "long at 12000, until 20000",
+    ]);
+  });
+
+  it("waits past the first half until the others ran, however many share the pass", async () => {
+    expect(await passOver(["long", "long", "short"])).toEqual([
+      "long at 0, until 10000",
+      "short at 10000",
+      "long at 11000, until 20000",
+    ]);
+  });
+
+  it("has the whole pass where nothing else is due, or nothing after it (controls)", async () => {
+    expect(await passOver(["long"])).toEqual(["long at 0, until 20000"]);
+    expect(await passOver(["short", "long"])).toEqual([
+      "short at 0",
+      "long at 1000, until 20000",
+    ]);
+  });
+});
 
 describe("runJobs", () => {
   it("runs a due job and records it done", async () => {
@@ -201,6 +302,70 @@ describe("runJobs", () => {
     expect(result).toMatchObject({ failed: 1, retried: 0 });
   });
 
+  /** One pass over a fresh job whose handler throws `error`, with attempts to spare. */
+  async function afterThrowing(error: unknown) {
+    const s = store([row({ attemptCount: 0 })]);
+    const result = await runJobs({
+      store: s,
+      registry: registryWith(
+        defineJob({
+          slug: "test:noop",
+          handler: async () => {
+            throw error;
+          },
+          retry: { maxAttempts: 5 },
+        })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+    });
+    return { result, recorded: s.finalized[0] };
+  }
+
+  it("fails a job at once when its handler says it can never be done, keeping only the code", async () => {
+    const { result, recorded } = await afterThrowing(
+      new UnrecoverableJobError("SOURCE_DELETED")
+    );
+    expect(result).toMatchObject({ failed: 1, retried: 0 });
+    expect(recorded).toMatchObject({
+      outcome: "failed",
+      nextAttemptAt: null,
+      lastError: "SOURCE_DELETED",
+    });
+  });
+
+  it("knows that error when another loaded copy of the module made it", async () => {
+    vi.resetModules();
+    const copy = await import("../unrecoverable-job-error");
+    expect(copy.UnrecoverableJobError).not.toBe(UnrecoverableJobError);
+
+    const { result, recorded } = await afterThrowing(
+      new copy.UnrecoverableJobError("SOURCE_DELETED")
+    );
+    expect(result).toMatchObject({ failed: 1, retried: 0 });
+    expect(recorded).toMatchObject({ lastError: "SOURCE_DELETED" });
+  });
+
+  it("never keeps a sentence given as the code", async () => {
+    const { recorded } = await afterThrowing(
+      new UnrecoverableJobError("no page at https://example.com/?token=abc")
+    );
+    expect(recorded).toMatchObject({
+      outcome: "failed",
+      lastError: "UnrecoverableJobError",
+    });
+  });
+
+  it("still retries an ordinary error that carries the same code", async () => {
+    // The control: the mark ends a job, not a code, which any error may have.
+    const { result, recorded } = await afterThrowing(
+      Object.assign(new Error("SOURCE_DELETED"), { code: "SOURCE_DELETED" })
+    );
+    expect(result).toMatchObject({ failed: 0, retried: 1 });
+    expect(recorded).toMatchObject({ outcome: "retry" });
+  });
+
   it("records a row whose job type no longer exists instead of skipping it", async () => {
     // A slug deleted from the code while rows were still queued. Skipping it
     // silently means the row is passed over on every drain forever, and a queue
@@ -227,7 +392,7 @@ describe("runJobs", () => {
   it("does not count a job another runner claimed first", async () => {
     const s: JobsStore & { finalized: unknown[] } = {
       ...store([row()]),
-      claim: async () => null,
+      claimForRun: async () => ({ kind: "none" }),
     };
     const result = await runJobs({
       store: s,
@@ -302,7 +467,7 @@ describe("runJobs", () => {
     // is counted twice and completed work is overstated.
     const s: JobsStore & { finalized: unknown[] } = {
       ...store([row()]),
-      finalize: async () => false,
+      finalizeOutcome: async () => null,
     };
     const result = await runJobs({
       store: s,
@@ -395,7 +560,7 @@ describe("runJobs", () => {
       ...store([row({ runAsUserId: "u1" })]),
       // Refuse from the first call: the successor took the row during the
       // identity reads below.
-      renewLease: async () => false,
+      confirmStart: async () => "lost",
     };
 
     const result = await runJobs({
@@ -427,7 +592,7 @@ describe("runJobs", () => {
     const handler = vi.fn(async () => {});
     const s: JobsStore & { finalized: unknown[] } = {
       ...store([row({ id: "j1" }), row({ id: "j2" })]),
-      renewLease: async () => {
+      confirmStart: async () => {
         throw new Error("adapter blew up");
       },
     };
@@ -539,5 +704,229 @@ describe("runJobs", () => {
     });
 
     expect(marked).toEqual([]);
+  });
+});
+
+describe("runJobs tells the failure alert what it recorded", () => {
+  /** Alerts that note each call, in order. */
+  function alerts() {
+    const calls: [string, string, string?][] = [];
+    return {
+      calls,
+      failed: vi.fn(async (job: { id: string }, lastError: string) => {
+        calls.push(["failed", job.id, lastError]);
+      }),
+      earlierFailures: vi.fn(async (job: { id: string }) => {
+        calls.push(["earlier", job.id]);
+        return [{ subjectId: "work:k", occurrence: "j-old" }];
+      }),
+      finished: vi.fn(
+        async (
+          job: { id: string },
+          items?: readonly { occurrence: string }[]
+        ) => {
+          calls.push([
+            "finished",
+            job.id,
+            items?.map(item => item.occurrence).join(","),
+          ]);
+        }
+      ),
+      cancelled: vi.fn(async (job: { id: string }) => {
+        calls.push(["cancelled", job.id]);
+      }),
+    };
+  }
+
+  const throwing = (message: string) =>
+    defineJob({
+      slug: "test:noop",
+      handler: async () => {
+        throw new Error(message);
+      },
+      retry: { maxAttempts: 3 },
+    });
+
+  it("raises it for a job that failed for good, with the job's last error", async () => {
+    const a = alerts();
+    await runJobs({
+      store: store([row({ id: "j5", attemptCount: 2, dedupeKey: "k" })]),
+      registry: registryWith(throwing("still down")),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([
+      ["failed", "j5", expect.stringContaining("still down")],
+    ]);
+    expect(a.failed.mock.calls[0]?.[0]).toMatchObject({
+      id: "j5",
+      slug: "test:noop",
+      dedupeKey: "k",
+    });
+  });
+
+  it("raises nothing for a failure that will be retried", async () => {
+    // The control for the case above: a runner that alerted on every thrown
+    // attempt would satisfy it while alerting on work still in hand.
+    const a = alerts();
+    await runJobs({
+      store: store([row({ attemptCount: 0 })]),
+      registry: registryWith(throwing("blip")),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([]);
+  });
+
+  it("says a job finished, so its work's earlier failures close", async () => {
+    const a = alerts();
+    await runJobs({
+      store: store([row({ id: "j6", dedupeKey: "k" })]),
+      registry: registryWith(
+        defineJob({ slug: "test:noop", handler: async () => {} })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([
+      ["earlier", "j6"],
+      ["finished", "j6", "j-old"],
+    ]);
+  });
+
+  it("reads the work's open failures before the finish is written, and closes only those", async () => {
+    // Writing the finish releases the work's key, after which another job of
+    // the same work can fail and raise an alert; only what was open before
+    // is this job's to fix.
+    const a = alerts();
+    const s = store([row({ id: "j7", dedupeKey: "k" })]);
+    await runJobs({
+      store: {
+        ...s,
+        finalizeOutcome: async input => {
+          a.calls.push(["finalize", "j7"]);
+          return s.finalizeOutcome(input);
+        },
+      },
+      registry: registryWith(
+        defineJob({ slug: "test:noop", handler: async () => {} })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([
+      ["earlier", "j7"],
+      ["finalize", "j7"],
+      ["finished", "j7", "j-old"],
+    ]);
+  });
+
+  it("reads nothing for a finished job with no key, which has no earlier work", async () => {
+    const a = alerts();
+    await runJobs({
+      store: store([row({ id: "j8", dedupeKey: null })]),
+      registry: registryWith(
+        defineJob({ slug: "test:noop", handler: async () => {} })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.earlierFailures).not.toHaveBeenCalled();
+  });
+
+  it("raises nothing for a failure a person's cancel ended, and fixes a retried job's own alert", async () => {
+    // A person cancelled the job while this attempt ran, so the store records
+    // the failure as `cancelled`. The job is not failed: no alert is raised,
+    // and the one it had from failing before it was retried is fixed.
+    const a = alerts();
+    const result = await runJobs({
+      store: {
+        ...store([
+          row({
+            id: "j9",
+            attemptCount: 2,
+            personActions: JSON.stringify([
+              { action: "retry", at: NOW.toISOString(), by: null },
+            ]),
+          }),
+        ]),
+        finalizeOutcome: async () => "cancelled",
+      },
+      registry: registryWith(throwing("still down")),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([["cancelled", "j9"]]);
+    expect(result).toMatchObject({ cancelled: 1, failed: 0, retried: 0 });
+  });
+
+  it("asks a retried job's own failures when it finishes, and closes them", async () => {
+    // A retried job no longer holds the key it failed under, so without the
+    // retry it would ask nothing (the case below); with it, its own alert is
+    // found and fixed by the runner when the retry succeeds.
+    const a = alerts();
+    // Its own alert, by the subject and occurrence that identify it.
+    const own = { subjectId: "job:j10", occurrence: "j10" };
+    a.earlierFailures.mockImplementationOnce(async (job: { id: string }) => {
+      a.calls.push(["earlier", job.id]);
+      return [own];
+    });
+    await runJobs({
+      store: store([
+        row({
+          id: "j10",
+          dedupeKey: null,
+          personActions: JSON.stringify([
+            { action: "retry", at: NOW.toISOString(), by: null },
+          ]),
+        }),
+      ]),
+      registry: registryWith(
+        defineJob({ slug: "test:noop", handler: async () => {} })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.earlierFailures.mock.calls[0]?.[0]).toMatchObject({
+      id: "j10",
+      retried: true,
+    });
+    expect(a.calls).toEqual([
+      ["earlier", "j10"],
+      ["finished", "j10", "j10"],
+    ]);
+    // The exact item found is the one handed on to be fixed, subject and all.
+    expect(a.finished.mock.calls[0]?.[1]).toEqual([own]);
+  });
+
+  it("says nothing of an outcome the fence refused to record", async () => {
+    // The job is another runner's now; that runner reports what it records.
+    const a = alerts();
+    await runJobs({
+      store: {
+        ...store([row({ attemptCount: 2 })]),
+        finalizeOutcome: async () => null,
+      },
+      registry: registryWith(throwing("still down")),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([]);
   });
 });

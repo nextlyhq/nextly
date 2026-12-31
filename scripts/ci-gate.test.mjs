@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SUPERSEDED_REASON, gateVerdict, skipIsAcceptable } from "./ci-gate.mjs";
+import { SUPERSEDED_REASON, gateVerdict, parseDeferred, skipIsAcceptable } from "./ci-gate.mjs";
 
 const ok = (name = "ci") => ({ [name]: { result: "success" } });
 
@@ -97,6 +97,57 @@ describe("gateVerdict", () => {
 
   it("refuses a job with no result at all", () => {
     expect(gateVerdict({ unit: {} }, "false").ok).toBe(false);
+  });
+
+  describe("on a draft pull request", () => {
+    const deferred = { draft: "true", deferredOnDraft: ["e2e-postgres", "e2e-mysql"] };
+    const draftRun = {
+      ...ok("ci"),
+      "e2e-postgres": { result: "skipped" },
+      "e2e-mysql": { result: "skipped" },
+    };
+
+    it("passes the browser jobs it names as skipped, since they run once a draft is ready", () => {
+      expect(gateVerdict(draftRun, "false", "false", deferred)).toEqual({ ok: true, reasons: [] });
+    });
+
+    it("refuses any other skipped job, as on a ready pull request", () => {
+      const verdict = gateVerdict({ ...draftRun, ci: { result: "skipped" } }, "false", "false", deferred);
+      expect(verdict.ok).toBe(false);
+      expect(verdict.reasons).toEqual([expect.stringMatching(/^ci was skipped/)]);
+    });
+
+    it("still fails a named job that ran and failed", () => {
+      const verdict = gateVerdict({ ...draftRun, "e2e-mysql": { result: "failure" } }, "false", "false", deferred);
+      expect(verdict.reasons).toEqual(["e2e-mysql reported failure."]);
+    });
+
+    it("refuses the same skips off a draft, or with no draft flag at all", () => {
+      // A ready pull request runs the browser jobs, so a skip there tested nothing.
+      for (const draft of ["false", "", undefined, "TRUE"]) {
+        const verdict = gateVerdict(draftRun, "false", "false", { draft, deferredOnDraft: deferred.deferredOnDraft });
+        expect(verdict.ok, String(draft)).toBe(false);
+        expect(verdict.reasons).toHaveLength(2);
+      }
+    });
+
+    it("refuses a deferred name the gate does not need, on a draft and off one", () => {
+      // The list and `needs:` drifting apart fails every run, so it cannot wait for a draft to surface.
+      for (const draft of ["true", "false"]) {
+        const verdict = gateVerdict(ok("ci"), "false", "false", { draft, deferredOnDraft: ["e2e-sqlite"] });
+        expect(verdict.ok, draft).toBe(false);
+        expect(verdict.reasons[0]).toMatch(/names e2e-sqlite, which this gate does not need/);
+      }
+    });
+
+    it("does not pass a superseded run, draft or not", () => {
+      expect(gateVerdict(draftRun, "false", "true", deferred)).toEqual({ ok: false, reasons: [SUPERSEDED_REASON] });
+    });
+  });
+
+  it("reads the workflow's list as job ids separated by whitespace", () => {
+    expect(parseDeferred(" e2e-postgres\ne2e-mysql  ")).toEqual(["e2e-postgres", "e2e-mysql"]);
+    expect(parseDeferred(undefined)).toEqual([]);
   });
 
   it("names every failing job, not just the first", () => {

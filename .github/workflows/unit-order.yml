@@ -43,16 +43,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The default branch, `dev`, on every trigger: a schedule's event
-          # carries no repository, and its `github.ref` is the default branch.
-          ref: ${{ github.event.repository.default_branch || github.ref }}
+          # The ref the run was started on. A schedule's `github.ref` is the
+          # default branch, `dev`, so the nightly run tests `dev`; a dispatch's
+          # is the branch it was started from, so a branch's fix can be tested
+          # in a shuffled order before it merges (and a seed replayed against
+          # it), rather than `dev`'s code under the branch's workflow file.
+          ref: ${{ github.ref }}
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -62,9 +65,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The suites import the built entries of the packages nextly depends on.
-      - name: Build nextly's dependencies
-        run: pnpm turbo build --filter='nextly^...'
+      # The suites import the built entries of the packages nextly depends on,
+      # and two of them import nextly's own: `with-nextly-loads.test.ts` and
+      # `with-nextly-html-limited-bots.test.ts` load the built `nextly/next`
+      # entry as an app's config does. So nextly is built too (`nextly...`, not
+      # `nextly^...`, which leaves it out), as the regular unit job's `test`
+      # waits for nextly's own `build` (`packages/nextly/turbo.json`).
+      - name: Build nextly and its dependencies
+        run: pnpm turbo build --filter='nextly...'
 
       # The seed is today's date unless a run was dispatched with one, and it
       # is passed through the environment rather than spliced into the script.

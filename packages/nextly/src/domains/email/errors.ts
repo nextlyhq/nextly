@@ -17,6 +17,9 @@ export const EmailErrorCode = {
   ATTACHMENT_SIZE_EXCEEDED: "EMAIL_ATTACHMENT_SIZE_EXCEEDED",
   ATTACHMENT_MEDIA_NOT_FOUND: "EMAIL_ATTACHMENT_MEDIA_NOT_FOUND",
   ATTACHMENT_STORAGE_READ_FAILED: "EMAIL_ATTACHMENT_STORAGE_READ_FAILED",
+  // A private file the caller may not attach: a template default naming one,
+  // or a plugin naming a collection that is not its own.
+  ATTACHMENT_NOT_ALLOWED: "EMAIL_ATTACHMENT_NOT_ALLOWED",
 } as const;
 
 export type EmailErrorCode =

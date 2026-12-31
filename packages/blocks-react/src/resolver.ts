@@ -3,12 +3,15 @@ import {
   migrationInfoOf,
   type AnyBlockDefinition,
   type BlockRegistryReader,
+  type DocumentLimits,
   type MigrationSource,
+  type RemotePattern,
 } from "@nextlyhq/blocks-engine";
 
 import type {
   FormDrawing,
   FormReference,
+  FormRefusedAnswer,
   FormUnavailableDrawing,
 } from "./context";
 
@@ -115,7 +118,48 @@ export interface SiteFormsService {
     form: FormReference,
     locale: string | undefined
   ): Promise<FormDrawing | FormUnavailableDrawing>;
+  /**
+   * The cache tags a change to a picked form expires, as its provider names
+   * them: a page keeps the form's description under these, so the form's
+   * next write refreshes the page. Optional, since a page builder from before
+   * it offers none, and a route then keeps a description only a short while.
+   */
+  cacheTags?(form: FormReference): readonly string[];
+  /**
+   * Take a form's post on its own page, already parsed, through every check
+   * the receiver's own address applies, and say what it came to rather than
+   * answering it. `request` carries the post's headers, which the checks
+   * read. Optional, since a page builder from before it offers none, and its
+   * pages' forms then post to {@link action}.
+   *
+   * @experimental Settles with the page's own form posts.
+   */
+  take?(
+    entries: readonly (readonly [string, string | File])[],
+    request: Request
+  ): Promise<FormPostTaken>;
 }
+
+/**
+ * What a form's post taken on its own page came to: refused, with every
+ * refused field in the order drawn and what the visitor sent for each field
+ * the form can fill again; or where the visitor goes now, as the receiver's
+ * own answer would send them.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export type FormPostTaken =
+  | {
+      readonly kind: "refused";
+      readonly refused: readonly FormRefusedAnswer[];
+      readonly answers: Readonly<Record<string, readonly string[]>>;
+    }
+  | {
+      readonly kind: "go";
+      readonly location: string;
+      /** Set where the send was accepted; absent for a closed or failing one. */
+      readonly sent?: true;
+    };
 
 /**
  * The page builder's `site-forms` service as an instance offers it (its
@@ -170,6 +214,76 @@ export function offeredSitePageDataLimit(
     (limit === Infinity || (Number.isInteger(limit) && limit >= 0))
     ? limit
     : undefined;
+}
+
+/**
+ * Where a started page builder offers the options its pages are drawn under
+ * that a route takes too: `pageBuilder({ remotePatterns, limits })`. A route
+ * given none of its own draws under these, so a site states them once and the
+ * editor's canvas and the published page enforce the same values.
+ *
+ * @experimental Settles with the page builder's options reference.
+ */
+export const SITE_RENDER_OPTIONS_SERVICE: {
+  readonly plugin: typeof SITE_BLOCKS_SERVICE.plugin;
+  readonly service: "site-render-options";
+} = {
+  plugin: SITE_BLOCKS_SERVICE.plugin,
+  service: "site-render-options",
+};
+
+/**
+ * What a page builder offers under {@link SITE_RENDER_OPTIONS_SERVICE}: each
+ * option only where the site set it.
+ *
+ * @experimental Settles with the page builder's options reference.
+ */
+export interface SiteRenderOptions {
+  /** The remote hosts a page may load from, as `pageBuilder` was given them. */
+  readonly remotePatterns?: readonly RemotePattern[];
+  /** The document limits pages are drawn under, as `pageBuilder` was given them. */
+  readonly limits?: DocumentLimits;
+}
+
+/**
+ * The options a started page builder offers under
+ * {@link SITE_RENDER_OPTIONS_SERVICE}. Limits are kept only where their three
+ * bounds are numbers, and otherwise left out, so the route keeps its own
+ * default rather than drawing under a value it cannot read. A host list that
+ * is stated but is not a list reads as the empty list, which allows no remote
+ * host, rather than as no list at all.
+ */
+export function offeredSiteRenderOptions(
+  plugins: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+): SiteRenderOptions {
+  const offered: unknown =
+    plugins[SITE_RENDER_OPTIONS_SERVICE.plugin]?.[
+      SITE_RENDER_OPTIONS_SERVICE.service
+    ];
+  if (typeof offered !== "object" || offered === null) return {};
+  const { remotePatterns, limits } = offered as Record<string, unknown>;
+  return {
+    // A host list stated but unreadable allows no remote host, as the
+    // editor's canvas reads it (`readRemotePatterns`): this is a security
+    // control, so it fails toward refusing rather than toward no policy.
+    ...(remotePatterns === undefined
+      ? {}
+      : {
+          remotePatterns: Array.isArray(remotePatterns)
+            ? (remotePatterns as readonly RemotePattern[])
+            : [],
+        }),
+    ...(isDocumentLimits(limits) ? { limits } : {}),
+  };
+}
+
+/** Whether `value` holds the three bounds of {@link DocumentLimits}. */
+function isDocumentLimits(value: unknown): value is DocumentLimits {
+  if (typeof value !== "object" || value === null) return false;
+  const bounds = value as Record<string, unknown>;
+  return (["maxDepth", "maxNodes", "maxBytes"] as const).every(
+    key => typeof bounds[key] === "number"
+  );
 }
 
 /**

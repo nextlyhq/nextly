@@ -34,11 +34,13 @@ export type EntityOwnedData =
   | "translationArchive"
   | "translationProvenance"
   | "translationSources"
+  | "translationSuggestions"
   | "translationTransition"
   | "autosaves"
   | "versionPins"
   | "seenMarkers"
   | "dashboardPins"
+  | "recentItems"
   | "mediaUsage";
 
 /**
@@ -117,6 +119,14 @@ const TRANSLATION_SOURCES: OwnedDataDeclaration = {
   removed: "beforeTheDrop",
 };
 
+/** The translations suggested for a document's texts: kept for collections and Singles only. */
+const TRANSLATION_SUGGESTIONS: OwnedDataDeclaration = {
+  data: "translationSuggestions",
+  keptIn: "its rows in `nextly_translation_suggestions`, by kind and slug",
+  removedBy: "teardownEntityI18n",
+  removed: "beforeTheDrop",
+};
+
 /** What a collection's or Single's documents hold outside their tables, removed with the registry row. */
 const WITH_THE_REGISTRY_ROW: readonly OwnedDataDeclaration[] = [
   {
@@ -146,6 +156,13 @@ const WITH_THE_REGISTRY_ROW: readonly OwnedDataDeclaration[] = [
   {
     data: "dashboardPins",
     keptIn: "each reader's dashboard pin of it, in `nextly_dashboard_pins`",
+    removedBy: "deleteEntityRegistryRow",
+    removed: "withTheRegistryRow",
+  },
+  {
+    data: "recentItems",
+    keptIn:
+      "each reader's record of having opened it, in `nextly_recent_items`",
     removedBy: "deleteEntityRegistryRow",
     removed: "withTheRegistryRow",
   },
@@ -183,6 +200,7 @@ export const ENTITY_OWNED_DATA: Readonly<
     ...TRANSLATIONS,
     TRANSLATION_PROVENANCE,
     TRANSLATION_SOURCES,
+    TRANSLATION_SUGGESTIONS,
     ...TABLES,
     ...WITH_THE_REGISTRY_ROW,
   ],
@@ -191,6 +209,7 @@ export const ENTITY_OWNED_DATA: Readonly<
     ...TRANSLATIONS,
     TRANSLATION_PROVENANCE,
     TRANSLATION_SOURCES,
+    TRANSLATION_SUGGESTIONS,
     ...TABLES,
     ...WITH_THE_REGISTRY_ROW,
   ],

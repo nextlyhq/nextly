@@ -10,6 +10,7 @@ import {
   resolveServiceOpts as resolve,
   type ServiceOpts,
 } from "./service-opts";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 // Both resolvers, so a case can tell WHICH one the facade's own defaults use.
 // They ask the identical question of the identical rows and differ only in what
@@ -36,8 +37,29 @@ const deps = { listRoleSlugs: async (userId: string) => ROLES[userId] ?? [] };
 const resolveServiceOpts = (opts: ServiceOpts) => resolve(opts, deps);
 
 describe("resolveServiceOpts", () => {
-  it("defaults to system when no as and no user", async () => {
-    expect(await resolveServiceOpts({})).toEqual({ overrideAccess: true });
+  it("checks a call that asks for nothing, as a visitor when it names nobody", async () => {
+    // Trust is asked for in so many words; a call that names no caller and
+    // no `as` is judged as `as: "public"` is.
+    const resolved = await resolveServiceOpts({});
+    expect(resolved.overrideAccess).toBe(false);
+    expect(resolved).not.toHaveProperty("user");
+    expect(resolved).toEqual(await resolveServiceOpts({ as: "public" }));
+  });
+
+  it("never reads an `as` it does not know as trust: null is none, anything else is refused", async () => {
+    // A forwarded optional `as` may arrive as null: it names nothing, so the
+    // call is checked as one that asks for nothing is.
+    const none = await resolveServiceOpts({
+      as: null,
+    } as unknown as ServiceOpts);
+    expect(none.overrideAccess).toBe(false);
+    expect(none).toEqual(await resolveServiceOpts({}));
+    // A typo, or any other value, is refused rather than trusted.
+    for (const as of ["sytem", "System", "", 1, true]) {
+      await expect(
+        resolveServiceOpts({ as } as unknown as ServiceOpts)
+      ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    }
   });
 
   it("as:'system' → overrideAccess, no user", async () => {
@@ -155,10 +177,9 @@ describe("resolveServiceOpts", () => {
     ).toEqual({ overrideAccess: false });
   });
 
-  it("as:'public' is the ONLY mode that enforces without a user", async () => {
-    // The control that makes the two above mean something. If any other
-    // spelling also enforced, a route could reach the right behaviour by
-    // accident and this mode would not need to exist.
+  it("as:'system' is the ONLY mode that skips the rules without a user", async () => {
+    // The control that makes the two above mean something: trust is reached
+    // by asking for it, and by no other spelling, the empty one included.
     const spellings = [
       {},
       { as: "system" as const },
@@ -167,11 +188,11 @@ describe("resolveServiceOpts", () => {
     const resolved = await Promise.all(
       spellings.map(opts => resolveServiceOpts(opts))
     );
-    const enforcingWithoutUser = spellings.filter(
-      (_, index) => resolved[index].overrideAccess === false
+    const trustedWithoutUser = spellings.filter(
+      (_, index) => resolved[index].overrideAccess === true
     );
 
-    expect(enforcingWithoutUser).toEqual([{ as: "public" }]);
+    expect(trustedWithoutUser).toEqual([{ as: "system" }]);
   });
 
   it("refuses the operation when the caller's roles could not be read", async () => {
@@ -243,6 +264,7 @@ describe("resolveServiceOpts — the caller's own scope", () => {
   const KEY_SCOPE = {
     actorType: "apiKey" as const,
     permissions: ["read-posts"],
+    grants: grantsNamed(["read-posts"]),
   };
 
   it("forwards an API key's grants alongside the account", async () => {
@@ -310,7 +332,7 @@ describe("resolveServiceOpts — the caller's own scope", () => {
 
   it("falls back to the account's roles for a scope that carries none", async () => {
     // `roles` is omitted, not emptied, when authentication resolved none;
-    // `apiKeyWriteAllowed` reads `scope.roles ?? user.roles` for the same
+    // `actorForScope` reads `scope.roles ?? user.roles` for the same
     // reason, and this is the `user.roles` it falls back to.
     expect(
       await resolveServiceOpts({

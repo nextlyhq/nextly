@@ -40,7 +40,7 @@ function project(srcDir: boolean): ProjectInfo {
     isAppRouter: true,
     hasTypescript: true,
     packageManager: "npm",
-    nextVersion: "16.4.2",
+    nextVersion: "16.5.1",
     srcDir,
     appDir: srcDir ? "src/app" : "app",
   };

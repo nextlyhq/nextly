@@ -15,6 +15,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import type { Media } from "@admin/types/media";
 
 import {
@@ -152,8 +153,11 @@ export function useReplaceMediaFile(): UseMutationResult<
   { mediaId: string; file: File }
 > {
   const queryClient = useQueryClient();
+  // The largest file the server says an upload can send, for a too-large
+  // refusal to name.
+  const limit = useBranding().uploads?.maxFileSize;
   return useMutation<Media, Error, { mediaId: string; file: File }>({
-    mutationFn: ({ mediaId, file }) => replaceMediaFile(mediaId, file),
+    mutationFn: ({ mediaId, file }) => replaceMediaFile(mediaId, file, limit),
     onSuccess: () => refreshMediaLists(queryClient),
   });
 }

@@ -24,8 +24,11 @@ import {
 } from "@nextlyhq/ui";
 import { useId, useState, type JSX } from "react";
 
+import { useReturnFocusOnClose } from "@admin/components/features/releases/dialog-opener";
 import { Loader2 } from "@admin/components/icons";
 
+import { editorMainAction } from "./editor-focus";
+import { rereadingProps, rereadingWords } from "./rereading-busy";
 import { StepRefusalNote } from "./StepRefusalNote";
 
 /**
@@ -41,6 +44,12 @@ export interface StepCommentDialogProps {
   label: string;
   /** Whether the step is on its way. */
   pending: boolean;
+  /**
+   * Whether the review state is being read again: the comment can still be
+   * written, but Send waits, busy and focusable, sending nothing until the
+   * read lands.
+   */
+  rereading?: boolean;
   /** Whether the step sends the work back for changes, which the prompt says. */
   asksForChanges: boolean;
   onSend: (comment: string) => void;
@@ -53,6 +62,7 @@ export function StepCommentDialog({
   open,
   label,
   pending,
+  rereading = false,
   asksForChanges,
   onSend,
   onCancel,
@@ -68,6 +78,10 @@ export function StepCommentDialog({
   }
   const fieldId = useId();
   const trimmed = comment.trim();
+  // Opened from state, so focus is handed back by hand when it closes: to the
+  // control that asked, or, where a step taken has redrawn the header without
+  // it, to the editor's main action.
+  const returnFocus = useReturnFocusOnClose(open, editorMainAction);
   return (
     <Dialog
       open={open}
@@ -77,7 +91,7 @@ export function StepCommentDialog({
         onCancel();
       }}
     >
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={returnFocus}>
         <DialogHeader>
           <DialogTitle>{label}</DialogTitle>
           <DialogDescription>
@@ -112,10 +126,13 @@ export function StepCommentDialog({
           <Button
             type="button"
             disabled={pending || trimmed === ""}
-            onClick={() => onSend(trimmed)}
+            // Busy, not disabled, while the review is read again: the step
+            // is sent once the read lands, and focus stays where it was.
+            {...rereadingProps(rereading)}
+            onClick={rereading ? undefined : () => onSend(trimmed)}
           >
             {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            {label}
+            <span className={rereadingWords(rereading)}>{label}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

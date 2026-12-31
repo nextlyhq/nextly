@@ -104,7 +104,7 @@ describe("visitorsSee", () => {
       "the block’s own text"
     );
     expect(visitorsSee(row({ shows: { kind: "nothing" } }))).toBe(
-      "nothing: the binding fills no prop"
+      "nothing: the connection fills no setting"
     );
   });
 });

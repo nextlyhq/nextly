@@ -230,51 +230,59 @@ describe("dragging a handle", () => {
   });
 });
 
-describe("an overflowing frame", () => {
-  it("holds the stage at the frame's width while dragging, then lets it go", () => {
-    // A frame painted 1280 wide in an 800px canvas region, at 100%.
-    function Overflowing(): React.JSX.Element {
-      const [override, setOverride] = React.useState<number | null>(null);
-      const width = override ?? 1280;
-      return (
-        <div className="nx-canvas-scroller">
-          <div className="nx-canvas-stage">
-            <div {...{ [CANVAS_FRAME_BOX_ATTRIBUTE]: "" }} style={{ width }}>
-              <iframe
-                className="nx-canvas-frame__page"
-                title="Page"
-                style={{ width }}
-              />
-              <PreviewWidthEdges
-                width={width}
-                scale={1}
-                control={{
-                  breakpoints: SITE,
-                  edited: BASE_BREAKPOINT,
-                  deviceWidth: 1280,
-                  override,
-                  onChange: next => {
-                    told.push(next);
-                    setOverride(next);
-                  },
-                }}
-              />
-            </div>
-          </div>
+/** A frame painted `start` wide at 100%, in a canvas region 800px wide. */
+function Overflowing({ start }: { start: number }): React.JSX.Element {
+  const [override, setOverride] = React.useState<number | null>(null);
+  const width = override ?? start;
+  return (
+    <div className="nx-canvas-scroller">
+      <div className="nx-canvas-stage">
+        <div {...{ [CANVAS_FRAME_BOX_ATTRIBUTE]: "" }} style={{ width }}>
+          <iframe
+            className="nx-canvas-frame__page"
+            title="Page"
+            style={{ width }}
+          />
+          <PreviewWidthEdges
+            width={width}
+            scale={1}
+            control={{
+              breakpoints: SITE,
+              edited: BASE_BREAKPOINT,
+              deviceWidth: start,
+              override,
+              onChange: next => {
+                told.push(next);
+                setOverride(next);
+              },
+            }}
+          />
         </div>
-      );
-    }
-    render(<Overflowing />);
-    const scroller = document.querySelector<HTMLElement>(".nx-canvas-scroller");
-    const stage = document.querySelector<HTMLElement>(".nx-canvas-stage");
-    if (scroller === null || stage === null) throw new Error("no region");
-    Object.defineProperty(scroller, "clientWidth", { get: () => 800 });
-    const right = handle("right");
+      </div>
+    </div>
+  );
+}
+
+/** The stage and the right handle, with the region measured 800px wide. */
+function overflowingRegion(): { stage: HTMLElement; right: HTMLElement } {
+  const scroller = document.querySelector<HTMLElement>(".nx-canvas-scroller");
+  const stage = document.querySelector<HTMLElement>(".nx-canvas-stage");
+  if (scroller === null || stage === null) throw new Error("no region");
+  Object.defineProperty(scroller, "clientWidth", { get: () => 800 });
+  return { stage, right: handle("right") };
+}
+
+describe("an overflowing frame", () => {
+  it("holds the stage at the frame's width and the well round it while dragging, then lets it go", () => {
+    render(<Overflowing start={1280} />);
+    const { stage, right } = overflowingRegion();
     act(() => {
       fireEvent.pointerDown(right, { button: 0, pointerId: 1, clientX: 0 });
     });
-    // Held, so the region's scroll is not clamped as the frame narrows.
-    expect(stage.style.minWidth).toBe("1280px");
+    // Held, so the region's scroll is not clamped as the frame narrows: the
+    // frame's 1280 and the 4px well on both sides, which the stage's padding
+    // holds inside its width.
+    expect(stage.style.minWidth).toBe("1288px");
     act(() => {
       fireEvent.pointerMove(right, { pointerId: 1, clientX: -100 });
     });
@@ -284,6 +292,27 @@ describe("an overflowing frame", () => {
     // Centred in the held stage, the right edge 100px in: 200px narrower.
     expect(told).toEqual([1080]);
     expect(stage.style.minWidth).toBe("");
+  });
+
+  it("holds a frame that overflows only by the well", () => {
+    // 796 wide in an 800px region: with the well on both sides the stage is
+    // 804px, so the region already scrolls by 4px.
+    render(<Overflowing start={796} />);
+    const { stage, right } = overflowingRegion();
+    act(() => {
+      fireEvent.pointerDown(right, { button: 0, pointerId: 1, clientX: 0 });
+    });
+    expect(stage.style.minWidth).toBe("804px");
+    // Dragged 20px out past the held stage's edge, the frame's edge follows
+    // the pointer: centred in the 796px room inside the well, its right edge
+    // started at 796, so it ends at 816.
+    act(() => {
+      fireEvent.pointerMove(right, { pointerId: 1, clientX: 20 });
+    });
+    act(() => {
+      fireEvent.pointerUp(right, { pointerId: 1, clientX: 20 });
+    });
+    expect(told).toEqual([816]);
   });
 });
 

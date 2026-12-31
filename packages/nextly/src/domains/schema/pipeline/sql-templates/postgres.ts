@@ -55,6 +55,9 @@ export function generatePgSQL(op: Operation): string {
       return generateChangeColumnNullable(op);
     case "change_column_default":
       return generateChangeColumnDefault(op);
+    case "change_column_collation":
+      // Only MySQL columns state a collation, so only MySQL plans this.
+      return unsupportedOperation("generatePgSQL", op);
     case "add_index":
       return createIndexSql(op.tableName, op.index, "postgresql", q);
     case "drop_check":

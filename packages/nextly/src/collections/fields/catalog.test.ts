@@ -55,7 +55,7 @@ describe("FIELD_TYPE_CATALOG", () => {
   });
 
   it("looks up an entry by key", () => {
-    expect(getFieldTypeCatalogEntry("select")?.label).toBe("Select");
+    expect(getFieldTypeCatalogEntry("select")?.label).toBe("Dropdown");
     expect(getFieldTypeCatalogEntry("text")?.category).toBe("Basic");
   });
 
@@ -467,7 +467,7 @@ describe("field group entry: display name vs stored value", () => {
 
   it("presents itself as a field group", () => {
     expect(entry).toBeDefined();
-    expect(entry?.hint).toBe("Embed a reusable field group");
+    expect(entry?.hint).toBe("A saved set of fields you reuse");
   });
 
   it("still stores the value the on-disk format defines, not the label", () => {

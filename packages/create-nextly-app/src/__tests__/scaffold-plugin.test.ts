@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import {
   mkdir,
@@ -7,6 +7,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,6 +25,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import type { DatabaseConfig } from "../types";
 import { PLUGIN_NODE_ENGINES } from "../utils/plugin-node";
@@ -263,6 +265,8 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
       projectType: "plugin",
       targetDir: target,
       database: { type: "sqlite" } as unknown as DatabaseConfig,
+      // pnpm, which the workspace file below is written for.
+      packageManager: "pnpm",
       templateSource: {
         basePath: path.join(templatesRoot, "base"),
         templatePath: path.join(templatesRoot, "plugin"),
@@ -306,10 +310,19 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
     // on better-sqlite3 (the dev playground's native dep) with ERR_PNPM_IGNORED_BUILDS.
     expect(pkg.pnpm).toBeUndefined();
 
-    // The Node it promises is the one its build and test tools both run on,
-    // read from the installed tools so a bump that moves either fails here.
+    // The Node it promises is the one its build and test tools and the Nextly
+    // packages it installs all run on. The tools' ranges are read from the
+    // installed tools, so a bump that moves either fails here. The packages'
+    // range is this package's own: every published package declares the same
+    // one (scripts/release/workspace-metadata.test.mjs holds them equal), so
+    // raising it fails here too rather than letting a plugin promise a Node
+    // its own `nextly` install warns about.
     expect(pkg.engines.node).toBe(PLUGIN_NODE_ENGINES);
-    const tools = ["tsdown", "vitest"].map(enginesOf);
+    const tools = [
+      ...["tsdown", "vitest"].map(enginesOf),
+      (requireFromHere("../../package.json") as { engines: { node: string } })
+        .engines.node,
+    ];
     // Every version where a comparator starts, a patch either side of it,
     // and the start of every major in between: where the answer can change.
     const starts = [PLUGIN_NODE_ENGINES, ...tools]
@@ -333,9 +346,10 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
         satisfiesRange(version, PLUGIN_NODE_ENGINES) !==
         tools.every(range => satisfiesRange(version, range))
     );
-    expect(disagreements, `tsdown: ${tools[0]}; vitest: ${tools[1]}`).toEqual(
-      []
-    );
+    expect(
+      disagreements,
+      `tsdown: ${tools[0]}; vitest: ${tools[1]}; Nextly packages: ${tools[2]}`
+    ).toEqual([]);
     // The Vite it needs is Vitest's peer, which Yarn does not install on its
     // own. Read from the installed Vitest, so a Vitest upgrade that moves it
     // fails here rather than in a plugin author's first `yarn test`.
@@ -348,6 +362,39 @@ describe("scaffold --template plugin (D44/D45 smoke test)", () => {
         .split("||")
         .map(range => range.trim())
     ).toContain(`^${viteMajor}.0.0`);
+    // Nor a Vite below the floor this repository's override holds it to.
+    // That floor is a security fix (pnpm-workspace.yaml names the advisory),
+    // and an override reaches only this repository's lockfile: a scaffolded
+    // range that still admits the release before it hands a plugin author the
+    // advisory the override keeps out of here.
+    const repoOverrides = (
+      parseYaml(
+        await readFile(
+          path.resolve(here, "../../../../pnpm-workspace.yaml"),
+          "utf-8"
+        )
+      ) as { overrides: Record<string, string> }
+    ).overrides;
+    const [floorMajor = 0, floorMinor = 0, floorPatch = 0] = (
+      /^\^(\d+)\.(\d+)\.(\d+)$/.exec(repoOverrides.vite) ?? []
+    )
+      .slice(1)
+      .map(Number);
+    expect(floorMajor, `override: ${repoOverrides.vite}`).toBeGreaterThan(0);
+    const releaseBeforeFloor =
+      floorPatch > 0
+        ? `${floorMajor}.${floorMinor}.${floorPatch - 1}`
+        : `${floorMajor}.${Math.max(floorMinor - 1, 0)}.99`;
+    expect(
+      satisfiesRange(releaseBeforeFloor, pkg.devDependencies.vite),
+      `scaffold: ${pkg.devDependencies.vite}; override: ${repoOverrides.vite}`
+    ).toBe(false);
+    expect(
+      satisfiesRange(
+        `${floorMajor}.${floorMinor}.${floorPatch}`,
+        pkg.devDependencies.vite
+      )
+    ).toBe(true);
 
     /*
      * The scaffolded suite boots a real instance, so its budget is asserted
@@ -536,6 +583,137 @@ describe("a plugin scaffold runs as created", () => {
 
   // The playground's start-up hook, which creates the auto-login user, is run
   // rather than read in plugin-playground-seed.test.ts.
+
+  /*
+   * The declaration in the new package's package.json, and the test that
+   * keeps it in step with the plugin's code, run as the author runs them:
+   * vitest in the project, importing the SDK and `nextly` the project would
+   * install, linked from this checkout's built packages. Each edit an author
+   * might make to one side alone fails that test, naming what to change.
+   */
+  describe("the plugin's declaration", () => {
+    const linked = [
+      ["nextly", path.resolve(templatesRoot, "../packages/nextly")],
+      [
+        "@nextlyhq/plugin-sdk",
+        path.resolve(templatesRoot, "../packages/plugin-sdk"),
+      ],
+      ["vitest", path.dirname(requireFromHere.resolve("vitest/package.json"))],
+    ] as const;
+    let manifest = "";
+
+    beforeAll(async () => {
+      for (const [name, source] of linked) {
+        const at = path.join(project, "node_modules", name);
+        await mkdir(path.dirname(at), { recursive: true });
+        await symlink(source, at, "junction");
+      }
+      manifest = await read("package.json");
+    });
+    afterEach(async () => {
+      await writeFile(path.join(project, "package.json"), manifest);
+    });
+    // The links point into this checkout. Each is removed on its own, as a
+    // link, before the scaffold's folder is deleted, so that deletion never
+    // walks through one into the packages it points at.
+    afterAll(async () => {
+      for (const [name] of linked) {
+        await rm(path.join(project, "node_modules", name), { force: true });
+      }
+    });
+
+    /** The project's declaration test, run by vitest in the project: its status and output. */
+    function runDeclarationTest(): { status: number | null; output: string } {
+      const run = spawnSync(
+        process.execPath,
+        [
+          path.join(project, "node_modules/vitest/vitest.mjs"),
+          "run",
+          "src/declaration.test.ts",
+        ],
+        {
+          cwd: project,
+          encoding: "utf8",
+          env: { ...process.env, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0" },
+        }
+      );
+      return { status: run.status, output: `${run.stdout}${run.stderr}` };
+    }
+
+    /** Rewrites the project's declaration through `edit`. */
+    async function editDeclaration(
+      edit: (declared: Record<string, unknown>) => void
+    ): Promise<void> {
+      const pkg = JSON.parse(manifest) as { nextly: Record<string, unknown> };
+      edit(pkg.nextly);
+      await writeFile(path.join(project, "package.json"), JSON.stringify(pkg));
+    }
+
+    it("says what the plugin needs, in the format and range its code uses", async () => {
+      const pkg = JSON.parse(manifest) as {
+        peerDependencies: Record<string, string>;
+        nextly: Record<string, unknown>;
+      };
+      const plugin = parseFile("src/plugin.ts", await read("src/plugin.ts"));
+      // The range `definePlugin` was rendered with, read from the call.
+      const range = /nextly: "([^"]+)"/.exec(plugin.text)?.[1];
+      expect(pkg.nextly).toEqual({
+        format: 1,
+        core: range,
+        databases: ["postgresql", "mysql", "sqlite"],
+        plugin: { export: "myPlugin", call: true },
+        collections: ["examples"],
+      });
+      expect(pkg.nextly.core).toBe(pkg.peerDependencies.nextly);
+    });
+
+    it("passes its own declaration test as created", () => {
+      const run = runDeclarationTest();
+      expect(run.status, run.output).toBe(0);
+      expect(run.output).toMatch(/1 passed/);
+    }, 120_000);
+
+    it.each<[string, (declared: Record<string, unknown>) => void, RegExp]>([
+      [
+        "a table the plugin does not define",
+        declared => {
+          declared.tables = ["examples_log"];
+        },
+        // vitest prints the sentence quoted, escaping its own quotes.
+        /table \\?"examples_log\\?", which the plugin's definition does not have/,
+      ],
+      [
+        "SQLite left out of the databases its suite runs on",
+        declared => {
+          declared.databases = ["postgresql", "mysql"];
+        },
+        /runs the plugin on sqlite, and the declaration's databases do not list it/,
+      ],
+      [
+        "a format newer than this Nextly reads",
+        declared => {
+          declared.format = 99;
+        },
+        /format 99.*this format needs a newer Nextly/,
+      ],
+      [
+        "an export the entry does not have",
+        declared => {
+          declared.plugin = { export: "myPlugn", call: true };
+        },
+        /It names the export myPlugn, which its entry does not have/,
+      ],
+    ])(
+      "fails its declaration test with %s, naming it",
+      async (_, edit, named) => {
+        await editDeclaration(edit);
+        const run = runDeclarationTest();
+        expect(run.status, run.output).not.toBe(0);
+        expect(run.output).toMatch(named);
+      },
+      120_000
+    );
+  });
 });
 
 /*

@@ -1,52 +1,30 @@
 # @nextlyhq/adapter-sqlite
 
-SQLite database adapter for Nextly. Built on `better-sqlite3` for synchronous file-based persistence.
-
-<p align="center">
-  <a href="https://www.npmjs.com/package/@nextlyhq/adapter-sqlite"><img alt="npm" src="https://img.shields.io/npm/v/@nextlyhq/adapter-sqlite?style=flat-square&label=npm&color=cb3837" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-  <a href="https://nextlyhq.com/docs"><img alt="Status" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square" /></a>
-</p>
+The SQLite database adapter for [Nextly](https://nextlyhq.com).
 
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-> [!WARNING]
-> **SQLite is for local demos and quick experiments only.** It is single-writer, file-based, has no SSL, and emulates several features (see [Dialect notes](#dialect-notes) below). The adapter exists so you can try Nextly without provisioning a database server. For any real project, even local development, use [`@nextlyhq/adapter-postgres`](../adapter-postgres). The fastest way to run Postgres locally is `docker compose up -d postgres`.
+SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL. The database is one file beside your app, so it needs no database server.
 
-## What it is
-
-The SQLite adapter for Nextly. Use this for one-off local demos or quick experiments where setting up a database server would be friction.
-
-For any project beyond a quick demo, use [`@nextlyhq/adapter-postgres`](../adapter-postgres). PostgreSQL has the full feature set Nextly is designed around; SQLite emulates a subset.
-
-## Installation
+## Install
 
 ```bash
-pnpm add @nextlyhq/adapter-sqlite better-sqlite3
+npm install --save-exact @nextlyhq/adapter-sqlite@alpha better-sqlite3
 ```
 
-## Quick usage
+Add `better-sqlite3`, the driver, to your app's dependencies as well. Keep the adapter on the same version as your other Nextly packages. `npx create-nextly-app@alpha` starts a project on this adapter by default.
 
-Nextly selects the adapter from your `.env` file. Install the package and set:
+## Usage
+
+Nextly picks the adapter from your environment, so there is no code to write. In `.env`:
 
 ```bash
 DB_DIALECT=sqlite
 DATABASE_URL=file:./data/nextly.db
 ```
 
-The path can be relative (resolved against the project root) or absolute. The directory must exist.
-
-## Required environment variables
-
-| Variable       | Required?   | Default                  | Notes                                          |
-| -------------- | ----------- | ------------------------ | ---------------------------------------------- |
-| `DATABASE_URL` | yes         | (none)                   | `file:./path/to/db.sqlite` or absolute path.   |
-| `DB_DIALECT`   | recommended | (auto-detected from URL) | Set explicitly to silence the warning at boot. |
-
-## Programmatic usage (advanced)
-
-For test harnesses or scripts:
+A relative path is read from the folder the app runs in. The adapter creates the file, and its folder, if they do not exist. For a script or a test, create an adapter yourself:
 
 ```ts
 import { createSqliteAdapter } from "@nextlyhq/adapter-sqlite";
@@ -58,45 +36,26 @@ const adapter = createSqliteAdapter({
 await adapter.connect();
 ```
 
-Most users do not need this.
+## Before you use it
 
-## Supported SQLite versions
-
-- SQLite 3.38 or newer required (bundled with `better-sqlite3`)
-
-## Dialect notes
-
-- **Single writer.** SQLite serializes writes; concurrent transactions queue. Fine for one user, painful for production traffic.
-- **No SSL or TLS.** Not applicable to a local file.
-- **Limited types.** No native arrays, no JSONB; JSON is stored as TEXT. ILIKE and case-insensitive `contains` fold both sides with `nextly_fold_case()`, a Unicode case fold the adapter registers on every connection it opens (SQLite's own `LOWER()` folds ASCII letters only), then compare with `LIKE`.
-- **Savepoints.** Supported.
-- **`RETURNING` clause.** Supported (SQLite 3.35+).
-
-## Main exports
-
-- `SqliteAdapter`: the adapter class
-- `createSqliteAdapter`: factory for programmatic use
-- `isSqliteAdapter`: type guard
-- Type exports: `SqliteAdapterConfig`
-
-## Compatibility
-
-| Tool             | Version       |
-| ---------------- | ------------- |
-| Node.js          | 22.12+ or 24+ |
-| `better-sqlite3` | 11+           |
-| `nextly`         | 0.0.x         |
+- **On pnpm 10 or later, allow `better-sqlite3` to run its build script.** Without it the driver has no compiled binding and the app fails at boot. The [installation guide](https://nextlyhq.com/docs/getting-started/installation#1-install-packages) shows the setting.
+- **One writer at a time.** Writes take turns on the file. Keep the file on a local disk: a network share can corrupt it.
+- **Set `DATABASE_URL`.** The `nextly migrate` and `nextly db:sync` commands refuse to run without it.
+- **WAL mode is on by default,** so the file has two companions, `<name>.db-wal` and `<name>.db-shm`. Don't delete them while the app runs.
 
 ## Documentation
 
-- [**SQLite adapter docs**](https://nextlyhq.com/docs/database/sqlite)
-- [**Database support and version policy**](https://nextlyhq.com/docs/database/support)
+- [SQLite setup](https://nextlyhq.com/docs/database/sqlite): file paths, options, WAL mode and limitations
+- [Database support](https://nextlyhq.com/docs/database/support): SQLite 3.38 or later, bundled with `better-sqlite3`
 
 ## Related packages
 
-- [`@nextlyhq/adapter-postgres`](../adapter-postgres): recommended for production
-- [`@nextlyhq/adapter-mysql`](../adapter-mysql)
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
+- [`@nextlyhq/adapter-postgres`](https://www.npmjs.com/package/@nextlyhq/adapter-postgres): the PostgreSQL adapter
+- [`@nextlyhq/adapter-mysql`](https://www.npmjs.com/package/@nextlyhq/adapter-mysql): the MySQL adapter
 
 ## License
 
-[MIT](../../LICENSE.md)
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

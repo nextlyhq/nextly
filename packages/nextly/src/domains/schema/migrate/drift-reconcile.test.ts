@@ -489,9 +489,51 @@ describe("reconcileFile (Phase 2 three-state)", () => {
     });
     expect(repo.bound).toEqual([TX_HANDLE]);
     expect(repo.applied).toEqual([
-      { statementsExecuted: 2, uniqueFilename: "0006_x.sql" },
+      {
+        statementsExecuted: 2,
+        uniqueFilename: "0006_x.sql",
+        durationMs: expect.any(Number),
+      },
     ]);
     expect(order).toEqual(["statements", "recordApplied:1", "commit"]);
+  });
+
+  // `migrate:status` shows an applied file's duration when the ledger holds it: the time its
+  // statements took, from just before the first to the row recording them.
+  it("IN_SYNC: records how long the file's statements took", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 4, 12, 0, 0, 0)));
+      const repo = fakeRepo();
+      const executeSql = vi.fn(
+        async (
+          _sql: string,
+          _unit: unknown,
+          after: (db: unknown, statementsExecuted: number) => Promise<void>
+        ) => {
+          vi.setSystemTime(new Date(Date.UTC(2026, 11, 4, 12, 0, 1, 234)));
+          await after(TX_HANDLE, 2);
+          return 2;
+        }
+      );
+      await reconcileFile({
+        file,
+        before: snap("a"),
+        target: snap("a", "b"),
+        live: snap("a"),
+        repo,
+        executeSql,
+      });
+      expect(repo.applied).toEqual([
+        {
+          statementsExecuted: 2,
+          uniqueFilename: "0006_x.sql",
+          durationMs: 1234,
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // What is written with a file (a type change's registry row) lands after
@@ -722,6 +764,8 @@ describe("reconcileFile (Phase 2 three-state)", () => {
     expect(r.state).toBe("already_applied");
     expectNoStatements(executeSql);
     expect(repo.applied[0].statementsExecuted).toBe(0);
+    // Nothing ran, so the ledger holds no duration for it.
+    expect(repo.applied[0]).not.toHaveProperty("durationMs");
     expect(repo.superseded[0].supersededEventIds).toEqual(["dev-1", "dev-2"]);
   });
 
@@ -737,6 +781,77 @@ describe("reconcileFile (Phase 2 three-state)", () => {
         executeSql: executor(),
       })
     ).rejects.toMatchObject({ code: "NEXTLY_MIGRATION_DRIFT" });
+  });
+
+  describe("DRIFT names a Single's column an earlier release named with a leading underscore", () => {
+    const table = (
+      name: string,
+      columns: string[]
+    ): NextlySchemaSnapshot["tables"][number] => ({
+      name,
+      columns: columns.map(column => ({
+        name: column,
+        type: "text",
+        nullable: column !== "id",
+      })),
+    });
+    const refusal = async (
+      before: NextlySchemaSnapshot,
+      live: NextlySchemaSnapshot
+    ): Promise<string> => {
+      const error = await reconcileFile({
+        file,
+        before,
+        target: { tables: [...before.tables, tbl("b")] },
+        live,
+        repo: fakeRepo(),
+        executeSql: executor(),
+      }).catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ code: "NEXTLY_MIGRATION_DRIFT" });
+      return (error as NextlyError).publicMessage;
+    };
+
+    it("adds one line naming the pair beside the two differences", async () => {
+      const message = await refusal(
+        { tables: [table("single_site_settings", ["id", "site_title"])] },
+        { tables: [table("single_site_settings", ["id", "_site_title"])] }
+      );
+
+      expect(message).toContain(
+        "single_site_settings.site_title absent from DB"
+      );
+      expect(message).toContain(
+        "single_site_settings._site_title present in DB"
+      );
+      const hints = message
+        .split("\n")
+        .filter(line => line.includes("leading underscore"));
+      expect(hints).toHaveLength(1);
+      expect(hints[0]).toContain("single_site_settings._site_title");
+      expect(hints[0]).toContain("site_title");
+    });
+
+    it("adds nothing for other differences", async () => {
+      // The same shape of pair on a collection's table, and an absent column with no stand-in.
+      const message = await refusal(
+        {
+          tables: [
+            table("dc_posts", ["id", "body"]),
+            table("single_home", ["id", "headline"]),
+          ],
+        },
+        {
+          tables: [
+            table("dc_posts", ["id", "_body"]),
+            table("single_home", ["id"]),
+          ],
+        }
+      );
+
+      expect(message).toContain("dc_posts._body present in DB");
+      expect(message).toContain("single_home.headline absent from DB");
+      expect(message).not.toContain("leading underscore");
+    });
   });
 
   describe("DRIFT names every element it finds different", () => {

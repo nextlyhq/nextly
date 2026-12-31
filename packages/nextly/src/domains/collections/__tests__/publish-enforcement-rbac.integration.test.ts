@@ -22,6 +22,7 @@ import {
 // the handler's entry service to it to call createEntryInTransaction directly.
 import type { CollectionEntryService } from "../../../services/collections/collection-entry-service";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -239,7 +240,10 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
     // companion `en` `_status` published.
     const created = await handler.createEntry(
       { collectionName: "docs", overrideAccess: true, locale: "en" },
-      { heading: "H", status: "published" }
+      // A title too: the collection declares none, so the publish is refused
+      // by the title's required rule since an untitled draft stays untitled
+      // (#6010).
+      { title: "H", heading: "H", status: "published" }
     );
     const id = (created.data as { id: string }).id;
 
@@ -306,6 +310,7 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-posts"],
+          grants: grantsNamed(["update-posts"]),
         },
       },
       { status: "published", _overwrite: true }
@@ -324,6 +329,7 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-posts", "publish-posts"],
+          grants: grantsNamed(["update-posts", "publish-posts"]),
         },
       },
       { status: "published", _overwrite: true }
@@ -355,6 +361,7 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["create-posts"],
+          grants: grantsNamed(["create-posts"]),
         },
       },
       { title: "t", status: "published" }
@@ -370,6 +377,7 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["create-posts", "publish-posts"],
+          grants: grantsNamed(["create-posts", "publish-posts"]),
         },
       },
       { title: "t2", status: "published" }
@@ -407,6 +415,7 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-posts", "publish-posts"],
+          grants: grantsNamed(["update-posts", "publish-posts"]),
         },
       },
       { status: "published", _overwrite: true }
@@ -446,6 +455,7 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["update-posts", "publish-posts"],
+        grants: grantsNamed(["update-posts", "publish-posts"]),
       },
       data: { _overwrite: true },
     });
@@ -484,6 +494,7 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["update-posts"],
+        grants: grantsNamed(["update-posts"]),
       },
     });
     // Partial-success shape: the row lands in failures with a 403, not successes.
@@ -499,6 +510,7 @@ describe("publish enforcement on the dispatcher path (RBAC wiring)", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["update-posts", "publish-posts"],
+        grants: grantsNamed(["update-posts", "publish-posts"]),
       },
     });
     expect(allowed.successCount).toBe(1);

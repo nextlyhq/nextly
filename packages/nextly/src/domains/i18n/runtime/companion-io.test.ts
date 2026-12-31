@@ -1,10 +1,19 @@
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 
 import {
   buildCompanionSchema,
   companionTableExists,
   splitLocalizedWrite,
 } from "./companion-io";
+import { loadDialectTables } from "../../../database/dialect-tables";
+
+// Each dialect's builders, which this file reaches; the unit setup loads only
+// the run's own dialect, as an app's adapter would.
+beforeAll(async () => {
+  await Promise.all(
+    ["postgresql", "mysql", "sqlite"].map(d => loadDialectTables(d))
+  );
+});
 
 type ProbeAdapter = Parameters<typeof companionTableExists>[0];
 
@@ -164,7 +173,8 @@ describe("splitLocalizedWrite", () => {
   it("routes translatable keys to companion (by column) and the rest to main", () => {
     const { main, companion } = splitLocalizedWrite(
       { site_name: "Acme", tagline: "Hi", updated_at: 123 },
-      localizedFields
+      localizedFields,
+      "column"
     );
     expect(main).toEqual({ site_name: "Acme", updated_at: 123 });
     expect(companion).toEqual({ tagline: "Hi" });
@@ -173,9 +183,22 @@ describe("splitLocalizedWrite", () => {
   it("omits keys absent from the payload (partial update touches only what was sent)", () => {
     const { main, companion } = splitLocalizedWrite(
       { metaTitle: "T" },
-      localizedFields
+      localizedFields,
+      "name"
     );
     expect(main).toEqual({});
     expect(companion).toEqual({ meta_title: "T" });
+  });
+
+  it("knows a field by the one kind of key its caller writes", () => {
+    const both = { metaTitle: "by name", meta_title: "by column" };
+    expect(splitLocalizedWrite(both, localizedFields, "name")).toMatchObject({
+      main: { meta_title: "by column" },
+      companion: { meta_title: "by name" },
+    });
+    expect(splitLocalizedWrite(both, localizedFields, "column")).toMatchObject({
+      main: { metaTitle: "by name" },
+      companion: { meta_title: "by column" },
+    });
   });
 });

@@ -42,7 +42,7 @@ import {
 import { NextlyError } from "nextly/errors";
 
 import { siteFluidRange } from "./site-fluid-range";
-import type { SiteStyleData } from "./site-style";
+import { codeLocks, type SiteStyleData } from "./site-style";
 import { readStoredJson, sameStoredValue } from "./stored-json";
 
 /**
@@ -69,7 +69,11 @@ function rangeOf(
   tokens: unknown,
   defaults: SiteStyleData | undefined
 ): FluidRangeWidths | undefined {
-  return siteFluidRange(tokens, defaults?.tokens);
+  return siteFluidRange(
+    tokens,
+    defaults?.tokens,
+    codeLocks(defaults, "fluidRange")
+  );
 }
 
 /** Why a range change is refused: the locked text styles that follow it. */
@@ -88,7 +92,7 @@ function lockedRefusal(
   const them = names.length === 1 ? "it" : "them";
   return NextlyError.conflict({
     reason: "state",
-    message: `The fluid range wasn't changed, and nothing was saved: ${list} the range. Unlock ${them} first (Design → Type → Text styles, each style's menu → Unlock), then change the range again.`,
+    message: `The fluid range wasn't changed, and nothing was saved: ${list} the range. Unlock ${them} first (Design → Text → Text styles, each style's menu → Unlock), then change the range again.`,
     logContext: { classIds: locked.map(entry => entry.id) },
   });
 }
@@ -158,10 +162,33 @@ function rangeChange(
 ): { from: FluidRangeWidths; to: FluidRangeWidths } | undefined {
   const data = hook.data;
   if (data === undefined || !Object.hasOwn(data, "tokens")) return undefined;
-  const to = rangeOf(readStoredJson(data.tokens), defaults);
-  const from = rangeOf(readStoredJson(hook.originalData?.tokens), defaults);
+  const sent = readStoredJson(data.tokens);
+  const before = readStoredJson(hook.originalData?.tokens);
+  const to = rangeOf(sent, defaults);
+  const from = codeLocks(defaults, "fluidRange")
+    ? lockedRangeFrom(sent, before, defaults)
+    : rangeOf(before, defaults);
   if (to === undefined || from === undefined) return undefined;
   return to.min === from.min && to.max === from.max ? undefined : { from, to };
+}
+
+/**
+ * Where the code locks the range, the range the stored classes were made
+ * across, for a write that replaces or clears a range stored before the
+ * lock: its own, so the classes are made again across the code's in the same
+ * write. `undefined` for a write leaving the stored range as it was: the
+ * site's read draws them across the code's range meanwhile.
+ */
+function lockedRangeFrom(
+  sent: unknown,
+  before: unknown,
+  defaults: SiteStyleData | undefined
+): FluidRangeWidths | undefined {
+  const own = (tokens: unknown) => siteFluidRange(tokens, defaults?.tokens);
+  const was = own(before);
+  const now = own(sent);
+  if (was === undefined || now === undefined) return undefined;
+  return was.min === now.min && was.max === now.max ? undefined : was;
 }
 
 /** The classes a write leaves stored: its own where it sends them. */

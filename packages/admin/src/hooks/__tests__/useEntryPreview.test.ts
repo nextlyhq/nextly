@@ -184,6 +184,28 @@ describe("openPreview", () => {
     });
   });
 
+  it("asks for the drafts of what the document embeds only when told to", async () => {
+    // A page builder's own Preview shows the header, footer and components as
+    // its editor does, so it asks for their saved drafts. Nothing else does:
+    // the press above minted without it, and a shared link never asks.
+    const tab = fakeTab();
+    openSpy.mockReturnValue(tab as unknown as Window);
+
+    const { result } = renderHook(() =>
+      useEntryPreview({ collection, entry: { id: "1", slug: "saved" } })
+    );
+    await act(async () => {
+      await result.current.openPreview(undefined, { embeddedDrafts: true });
+    });
+
+    expect(mint).toHaveBeenCalledWith({
+      collection: "posts",
+      entryId: "1",
+      ttlSeconds: 15 * 60,
+      embeddedDrafts: true,
+    });
+  });
+
   it("scopes the token to the language being edited", async () => {
     const tab = fakeTab();
     openSpy.mockReturnValue(tab as unknown as Window);

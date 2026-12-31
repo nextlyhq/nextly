@@ -52,3 +52,26 @@ describe("preloadPart", () => {
     expect(() => preloadPart(Greeting)).not.toThrow();
   });
 });
+
+/**
+ * The same fetch, found on the part itself: the admin asks for the code of a
+ * part placed on a page as it starts the part's reads, and knows nothing of
+ * this package, so it reads the part's own `preload`.
+ */
+describe("a lazy part's own preload", () => {
+  it("fetches the code ahead, and a part fetched ahead draws at once", async () => {
+    const load = vi.fn(() => Promise.resolve(Greeting));
+    const Part = lazyPart(load);
+    const preload: unknown = Reflect.get(Part, "preload");
+    expect(typeof preload).toBe("function");
+    (preload as () => void)();
+    expect(load).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Drawn on the first render, not after a fetch of its own.
+    render(<Part name="Ada" />);
+    expect(screen.getByText("Hello, Ada")).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});

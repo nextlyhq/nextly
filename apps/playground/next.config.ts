@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-import { nextlyHtmlLimitedBots } from "nextly/next";
+import { nextlyHtmlLimitedBots, nextlyUploadHeaders } from "nextly/next";
 
 import { playgroundCacheComponents } from "./cache-components";
 
@@ -61,6 +61,13 @@ const nextConfig: NextConfig = {
   // Search engines and AI crawlers read each page's whole head in the first
   // HTML, as a Nextly site's config sets it.
   htmlLimitedBots: nextlyHtmlLimitedBots,
+  // Uploads Next.js serves as static files from `public/uploads` (kept there
+  // only until `nextly media move-uploads` moves them to `.nextly/uploads`)
+  // carry the headers Nextly's uploads route sends: nosniff, and on an SVG
+  // the policy that stops it running script when opened directly.
+  async headers() {
+    return nextlyUploadHeaders();
+  },
   ...(CACHE_COMPONENTS
     ? { cacheComponents: true, partialPrefetching: true }
     : { cacheComponents: false }),
@@ -160,6 +167,10 @@ const nextConfig: NextConfig = {
     "esbuild",
     "bundle-require",
     "nodemailer",
+    // The command line's keychain, a native binding: nextly's source is
+    // bundled here in dev, so a reach of it must load it from node_modules
+    // rather than fail the bundle (as withNextly lists it for apps).
+    "@napi-rs/keyring",
     // DB adapters are dynamically imported by nextly at
     // runtime, so they MUST be external in both dev and prod (see the
     // comment on NEXTLY_DYNAMIC_PACKAGES above).
@@ -176,9 +187,9 @@ const nextConfig: NextConfig = {
     // its own default.
     cpus: localWorkerLimit(),
     // Next.js type-checks and loads its config through the project's own
-    // TypeScript CLI rather than TypeScript's library API. That is the 16.4
-    // default, stated here so it cannot change underneath: a TypeScript with no
-    // library API (7.0) works only this way.
+    // TypeScript CLI rather than TypeScript's library API. That is Next.js
+    // 16's default, stated here so it cannot change underneath: a TypeScript
+    // with no library API (7.0) works only this way.
     useTypeScriptCli: true,
     // The upgrade reminder ends a build with exit 1 when it finds an advisory
     // and a coding agent's environment is set, whatever `CI` says. This app is
@@ -186,10 +197,6 @@ const nextConfig: NextConfig = {
     // who should be told to upgrade, so it is off here alone; a user's app
     // keeps Next.js's default.
     agentUpgrade: false,
-    // Turbopack's garbage collector removes cache entries nothing reaches any
-    // more, so `.next` stops growing across dev sessions and builds. Off by
-    // default in 16.4.
-    turbopackGc: true,
   },
   turbopack: {
     resolveAlias: {
@@ -257,9 +264,6 @@ const nextConfig: NextConfig = {
       "@nextlyhq/storage-s3": ["../../packages/storage-s3/src/index.ts"],
       "@nextlyhq/storage-vercel-blob": [
         "../../packages/storage-vercel-blob/src/index.ts",
-      ],
-      "@nextlyhq/storage-uploadthing": [
-        "../../packages/storage-uploadthing/src/index.ts",
       ],
       // Public sub-path imports of nextly (e.g. /runtime, /config,
       // /errors, /api, /storage, /database, /auth, /observability,

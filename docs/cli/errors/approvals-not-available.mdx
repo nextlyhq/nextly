@@ -1,0 +1,25 @@
+---
+title: APPROVALS_NOT_AVAILABLE
+description: "Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed."
+---
+
+## Cause
+
+Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed.
+
+Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules from the run's risk level, never by the operation itself. On this machine every run goes ahead, and in a deploy the deployment runs its short list of schema operations. Through a site's command door, runs go ahead within the caller's permissions, and an agent's within the site's AI access level as well. On the live site, a critical run started by an agent or by any command-line sign-in, whoever is typing, waits for a person's approval on the site's approval page, which can't hold a run yet, so it was refused with exit code 2 before anything was changed; the message names the page and what kind of run it is. On a staging or preview site no run waits for the page, and an API key runs a critical run within its own grants. Through a chat app, every run, a read included, is refused this way. Its plan may have read what it would change, but none of that is returned with the refusal.
+
+## Fix
+
+- Run it on the machine the database is on, where the approval rules let every run go ahead within your permissions.
+- Or run it on a staging site, where no run waits for the approval page.
+- Or wait for a version of Nextly whose approval page holds the run for a person's approval.
+
+## Example
+
+```text
+✗ `nextly media orphans` can't run through a saved site's command door yet: whether a critical run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
+  Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.
+  Next: Run it where the approval rules already let it go ahead, such as on the machine the database is on, or wait for a version of Nextly that has them.
+  Docs: https://nextlyhq.com/docs/cli/errors/approvals-not-available  (APPROVALS_NOT_AVAILABLE)
+```

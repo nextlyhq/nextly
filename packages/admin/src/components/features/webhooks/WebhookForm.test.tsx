@@ -34,14 +34,17 @@ function setup(props: Partial<React.ComponentProps<typeof WebhookForm>> = {}) {
   return { onSubmit, user: userEvent.setup() };
 }
 
+/** A saved endpoint as the edit page seeds it: its address is not sent back. */
 const seeded: WebhookFormValues = {
   name: "Orders",
-  url: "https://example.com/hooks",
+  url: "",
+  hasSavedUrl: true,
   allEvents: false,
   eventTypes: ["entry.created"],
   headers: [],
   clearExistingHeaders: false,
   enabled: true,
+  sendFromStaging: null,
 };
 
 describe("WebhookForm", () => {
@@ -63,9 +66,27 @@ describe("WebhookForm", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("says an address that is not HTTPS cannot be used, and submits nothing", async () => {
+    const { onSubmit, user } = setup({
+      defaultValues: seeded,
+      savedUrlPrefix: "https://hooks.example.com/services/",
+      submitLabel: "Save changes",
+      pendingLabel: "Saving…",
+    });
+    await user.type(
+      screen.getByPlaceholderText("Leave empty to keep the saved address"),
+      "http://hooks.example.com/in"
+    );
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+    expect(await screen.findByText("Use an HTTPS URL.")).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("submits the seeded values", async () => {
     const { onSubmit, user } = setup({
       defaultValues: seeded,
+      savedUrlPrefix: "https://hooks.example.com/services/",
       submitLabel: "Save changes",
       pendingLabel: "Saving…",
     });
@@ -74,6 +95,33 @@ describe("WebhookForm", () => {
     const [values] = onSubmit.mock.calls[0];
     expect(values.name).toBe("Orders");
     expect(values.eventTypes).toEqual(["entry.created"]);
+  });
+
+  it("names the saved address by its start, keeps it when the field is left empty, and sends a typed one", async () => {
+    const { onSubmit, user } = setup({
+      defaultValues: seeded,
+      savedUrlPrefix: "https://hooks.example.com/services/",
+      submitLabel: "Save changes",
+      pendingLabel: "Saving…",
+    });
+    expect(
+      screen.getByText(
+        /Saved address: https:\/\/hooks\.example\.com\/services\/…/
+      )
+    ).toBeInTheDocument();
+    const field = screen.getByPlaceholderText(
+      "Leave empty to keep the saved address"
+    );
+    expect(field).toHaveValue("");
+
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].url).toBe("");
+
+    await user.type(field, "https://new.example.com/in");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit.mock.calls[1][0].url).toBe("https://new.example.com/in");
   });
 
   it("offers a plugin's declared type, named by its label", () => {

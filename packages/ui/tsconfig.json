@@ -1,5 +1,8 @@
 // Type-checks what the package SHIPS. Test files are excluded here and checked
 // by `tsconfig.tests.json`, which is the only place Node types are in scope.
+// So is every `__tests__` folder, wherever it sits: a test helper there that is
+// not named as a test (a shared harness) is test code all the same, and the
+// layering test's scan of shipped files skips those folders too.
 //
 // `types: []` is load-bearing, not tidiness. TypeScript pulls in every package
 // under `node_modules/@types` automatically, so adding `@types/node` as a
@@ -22,7 +25,7 @@
   "exclude": [
     "dist",
     "node_modules",
-    "src/__tests__/**",
+    "src/**/__tests__/**",
     "**/*.test.ts",
     "**/*.test.tsx",
     "**/*.spec.ts",

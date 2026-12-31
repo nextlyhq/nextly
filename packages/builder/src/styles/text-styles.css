@@ -14,11 +14,42 @@
   border: 0;
 }
 
+/* The picker and, while the block wears a text style, its Edit beside it. */
+.nx-text-style-picker__control {
+  display: flex;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
 /* At least the 24px target the panel holds every control to. */
 .nx-text-style-picker__button {
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
   min-height: 28px;
   font-size: var(--text-xs);
+}
+
+/* Opens the worn text style in Design › Text: a quiet button, its words. */
+.nx-text-style-picker__edit {
+  flex: none;
+  min-height: 28px;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: var(--radius-sm);
+  background: var(--nx-background);
+  color: var(--nx-foreground);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.nx-text-style-picker__edit:hover {
+  background: var(--nx-muted);
+}
+
+.nx-text-style-picker__edit:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
 }
 
 .nx-text-style-picker__menu {
@@ -44,17 +75,142 @@
 }
 
 /*
- * Design → Type → "Text styles": a row's popup of parts. Each part's field
- * sits beside the list of variables that fit it; the sizes are one group,
- * a device to a line. Rows are the Site text rows' own (`nx-site-text__row`).
+ * Design → Text → "Text styles": a row's popup of parts. Each part's field
+ * sits beside the list of variables that fit it. Size shows one device at a
+ * time, its Desktop / Tablet / Mobile switch on the label's line; Line
+ * height and Letter spacing share a line; Case is four buttons filling the
+ * popup's width. Rows are the Site text rows' own (`nx-site-text__row`).
  */
 .nx-text-styles__sizes {
   display: grid;
   gap: 0.375rem;
   min-width: 0;
+}
+
+.nx-text-styles__sizes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+}
+
+.nx-text-styles__device-size {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+/* Two parts side by side, each taking half; stacked where they can't fit. */
+.nx-text-styles__pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.nx-text-styles__case-buttons .nx-segment {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+}
+
+.nx-text-styles__case-buttons .nx-segment__option {
+  padding-inline: 0.25rem;
+  white-space: nowrap;
+}
+
+/*
+ * "Show blocks that use it", at the editor's foot: a quiet text button, and
+ * under it the blocks on the open page wearing the style, each selecting its
+ * block, a long name wrapped whole.
+ */
+.nx-text-styles__wearers {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.nx-text-styles__wearers-toggle,
+.nx-text-styles__wearer {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--nx-foreground);
+  font-size: var(--text-xs);
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* A block's whole name, wrapped, so two long names are told apart. */
+.nx-text-styles__wearer {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
+/* Says it is a button that shows more, as a link would. */
+.nx-text-styles__wearers-toggle {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.nx-text-styles__wearers-toggle:hover,
+.nx-text-styles__wearer:hover {
+  background: var(--nx-muted);
+}
+
+.nx-text-styles__wearers-toggle:focus-visible,
+.nx-text-styles__wearer:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+.nx-text-styles__wearers-list {
+  display: grid;
+  gap: 0.125rem;
   margin: 0;
   padding: 0;
-  border: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+/*
+ * The live sample: a line per device, its caption ("Tablet · 13 · same as
+ * Desktop") over the style drawn at that device's width, in a frame cut at
+ * the popup's edge.
+ */
+.nx-text-styles__sample {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.nx-text-styles__sample-line {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-md);
+}
+
+.nx-text-styles__sample-caption {
+  padding: 2px 0.5rem 0;
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-text-styles__sample-line .nx-style-sample__frame {
+  min-height: 0;
 }
 
 .nx-text-styles__value,

@@ -10,7 +10,7 @@ import { nothingYet, writeNew } from "./write-new";
 
 /**
  * Base templates for project types that use inline config generation.
- * Content templates (blog, etc.) use file-based configs from templates/configs/ instead.
+ * A template that ships its own nextly.config.ts is copied with it instead.
  * Storage is not included - local disk is the default (zero config needed).
  */
 /**
@@ -81,7 +81,7 @@ ${base.singles}
  * Storage is not configured here - local disk is the default in Nextly core.
  *
  * @param cwd - Working directory
- * @param projectType - Selected project type (blank, blog, etc.)
+ * @param projectType - Selected project type (blank, plugin)
  * @param projectInfo - The detected project, whose layout places the types file
  */
 export async function generateConfig(

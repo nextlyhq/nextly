@@ -11,31 +11,26 @@
  */
 
 import { Button, Input } from "@nextlyhq/ui";
-import { useState, useCallback, useEffect } from "react";
-import type { JSX } from "react";
+import { useState, useCallback, useRef } from "react";
+import type { JSX, KeyboardEvent } from "react";
 
 import { Loader2, Search, X } from "@admin/components/icons";
-import { UI } from "@admin/constants/ui";
-import { useEntries } from "@admin/hooks/queries";
-import { useDebouncedValue } from "@admin/hooks/useDebouncedValue";
 import { cn } from "@admin/lib/utils";
+
+import { relatedEntryLabel } from "../../entry-title";
+
+import {
+  useRelationshipSearch,
+  type SearchResultItem,
+} from "./useRelationshipSearch";
 
 // ============================================================
 // Types
 // ============================================================
 
-/**
- * A result item from the search.
- */
-export interface SearchResultItem {
-  id: string;
-  title?: string;
-  name?: string;
-  label?: string;
-  email?: string;
-  description?: string;
-  [key: string]: unknown;
-}
+// The item type lives beside the search that answers it; re-exported here,
+// where the picker's callers have always imported it.
+export type { SearchResultItem } from "./useRelationshipSearch";
 
 export interface RelationshipSearchProps {
   /**
@@ -86,7 +81,78 @@ export interface RelationshipSearchProps {
  * Extracts a display label from a search result item.
  */
 function getItemLabel(item: SearchResultItem): string {
-  return item.title || item.name || item.label || item.email || item.id;
+  // By the one rule every relationship surface reads: "Untitled" for an entry
+  // saved before it was titled, never its generated address.
+  return relatedEntryLabel(item) ?? item.id;
+}
+
+/** How many already-added matches the empty message names before counting. */
+const ALREADY_ADDED_NAMED = 3;
+
+/**
+ * What the list says when every match is already selected: their names, so
+ * "No results found" never hides an entry that is already there.
+ */
+function alreadyAddedWords(items: readonly SearchResultItem[]): string {
+  const named = items.slice(0, ALREADY_ADDED_NAMED).map(getItemLabel);
+  const more = items.length - named.length;
+  return more > 0
+    ? `Already added: ${named.join(", ")} and ${String(more)} more`
+    : `Already added: ${named.join(", ")}`;
+}
+
+/** A search still out, or one that failed with a way to ask again. */
+function SearchProgress({
+  searching,
+  failed,
+  retry,
+}: {
+  searching: boolean;
+  failed: boolean;
+  retry: () => void;
+}): JSX.Element | null {
+  if (searching) {
+    return (
+      <div
+        role="status"
+        className="flex items-center justify-center gap-2 py-2 text-sm text-muted-foreground"
+      >
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        Searching…
+      </div>
+    );
+  }
+  if (!failed) return null;
+  return (
+    <div
+      role="alert"
+      className="flex items-center justify-center gap-2 py-2 text-sm text-muted-foreground"
+    >
+      {"The search couldn't be completed."}
+      <Button type="button" variant="outline" size="sm" onClick={retry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
+/** What an answered search with nothing to offer says. */
+function EmptyResults({
+  alreadyAdded,
+  searched,
+}: {
+  alreadyAdded: readonly SearchResultItem[];
+  searched: boolean;
+}): JSX.Element {
+  return (
+    <p className="text-sm text-muted-foreground text-center py-4">
+      {alreadyAdded.length > 0
+        ? alreadyAddedWords(alreadyAdded)
+        : searched
+          ? "No results found"
+          : "Type to search..."}
+    </p>
+  );
 }
 
 // ============================================================
@@ -99,9 +165,9 @@ function getItemLabel(item: SearchResultItem): string {
  * Features:
  * - Debounced search (300ms) to prevent API flooding
  * - Collection tabs for polymorphic relationships
- * - Loading state with spinner
- * - Empty state message
- * - Excludes already-selected items
+ * - Loading state while a search is out, keeping the previous results shown
+ * - Empty state message, said only once the search has answered
+ * - Excludes already-selected items, and names them when they are all it found
  * - Close button to dismiss
  *
  * @example Single collection
@@ -134,86 +200,76 @@ export function RelationshipSearch({
 }: RelationshipSearchProps): JSX.Element {
   const [search, setSearch] = useState("");
   const [selectedCollection, setSelectedCollection] = useState(collections[0]);
-  // Not `usePagination`, because this list does not paginate: it ACCUMULATES.
-  // The page number only ever increments to fetch more, results append to what
-  // is already shown, and there is no page size selector and no way back to a
-  // previous page. The hook models navigation between pages of a fixed set,
-  // which is a different thing that happens to count with the same word.
-  const [currentPage, setCurrentPage] = useState(1);
-  const [accumulatedResults, setAccumulatedResults] = useState<
-    SearchResultItem[]
-  >([]);
-  const debouncedSearch = useDebouncedValue(search, UI.SEARCH_DEBOUNCE_MS);
+  const {
+    debouncedSearch,
+    shownHere,
+    answered,
+    failed,
+    searching,
+    hasMore,
+    totalDocs,
+    isFetching,
+    loadMore,
+    retry,
+  } = useRelationshipSearch(selectedCollection, search, limit);
+  // Already-selected entries are not offered again, but are said by name when
+  // they are all the search matched.
+  const results = shownHere.filter(item => !excludeIds.includes(item.id));
+  const alreadyAdded = shownHere.filter(item => excludeIds.includes(item.id));
 
-  const { data, isLoading } = useEntries({
-    collectionSlug: selectedCollection,
-    params: {
-      search: debouncedSearch,
-      limit,
-      page: currentPage,
-      // Editors relate to draft content too, so the picker must not be limited
-      // to the REST published-only default — request all statuses.
-      status: "all",
-    },
-    enabled: !!selectedCollection,
-  });
-
-  // Accumulate results when new data arrives
-  useEffect(() => {
-    if (data?.items) {
-      if (currentPage === 1) {
-        // First page - replace all results
-        setAccumulatedResults(data.items);
-      } else {
-        // Subsequent pages - append only new results (avoid duplicates)
-        setAccumulatedResults(prev => {
-          const existingIds = new Set(prev.map(item => item.id));
-          const newItems = (data.items as SearchResultItem[]).filter(
-            item => !existingIds.has(item.id)
-          );
-          return [...prev, ...newItems];
-        });
-      }
-    }
-  }, [data, currentPage]);
-
-  // Filter out already selected items
-  const results = accumulatedResults.filter(
-    item => !excludeIds.includes(item.id)
-  );
-
-  // Check if there are more pages to load (canonical meta per spec §5.1).
-  const hasMore = data?.meta.hasNext ?? false;
-  const totalDocs = data?.meta.total ?? 0;
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const handleSelect = useCallback(
     (item: SearchResultItem) => {
       onSelect(item, selectedCollection);
+      // The result picked is no longer offered, so the button just pressed
+      // goes, and the focus with it. Where the picker stays open (a field
+      // holding many), the search box takes it rather than the page, so the
+      // next key, an Escape among them, is still the picker's.
+      searchRef.current?.focus();
     },
     [onSelect, selectedCollection]
   );
 
+  /*
+   * Escape anywhere in the picker closes the picker, and goes no further.
+   * Drawn inside the field rather than as a popover, it has no layer of its
+   * own to take the key, so the entry form's Escape, which leaves the form,
+   * answered it instead and asked whether to discard every change. Prevented
+   * as well as stopped, so the shortcut layer reading it at the document
+   * sees it was handled.
+   */
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      // An Escape during composition belongs to the input method, which it
+      // tells to abandon what is being composed.
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.nativeEvent.isComposing
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    },
+    [onClose]
+  );
+
+  // The page and the results follow the collection by `searchKey`.
   const handleCollectionChange = useCallback((collection: string) => {
     setSelectedCollection(collection);
-    setCurrentPage(1); // Reset to first page when changing collections
-    setAccumulatedResults([]); // Clear accumulated results
-    // Optionally clear search when switching collections
-    // setSearch("");
   }, []);
 
-  const handleLoadMore = useCallback(() => {
-    setCurrentPage(prev => prev + 1);
-  }, []);
-
-  // Reset page when search changes
+  // The previous results stay until the new term's answer replaces them.
   const handleSearchChange = useCallback((value: string) => {
     setSearch(value);
-    setCurrentPage(1);
-    setAccumulatedResults([]); // Clear accumulated results
   }, []);
 
   return (
     <div
+      onKeyDown={handleKeyDown}
       className={cn(
         "rounded-lg  border border-border bg-card p-4   space-y-4",
         className
@@ -256,6 +312,7 @@ export function RelationshipSearch({
       <div className="relative">
         <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
         <Input
+          ref={searchRef}
           type="text"
           placeholder={placeholder}
           value={search}
@@ -266,61 +323,59 @@ export function RelationshipSearch({
       </div>
 
       {/* Results list */}
-      <div className="max-h-60 overflow-y-auto space-y-1">
-        {isLoading && currentPage === 1 ? (
-          <div className="flex items-center justify-center py-4">
-            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-          </div>
-        ) : results.length === 0 ? (
-          <p className="text-sm text-muted-foreground text-center py-4">
-            {debouncedSearch ? "No results found" : "Type to search..."}
-          </p>
+      <div className="max-h-60 overflow-y-auto space-y-1" aria-busy={searching}>
+        <SearchProgress searching={searching} failed={failed} retry={retry} />
+        {results.length === 0 ? (
+          searching || (failed && !answered) ? null : (
+            <EmptyResults
+              alreadyAdded={alreadyAdded}
+              searched={debouncedSearch !== ""}
+            />
+          )
         ) : (
-          <>
-            {results.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelect(item)}
-                className={cn(
-                  "w-full text-left p-2 rounded-md transition-colors hover-unified",
-                  "focus:bg-primary/5 focus:outline-none"
-                )}
-              >
-                <span className="font-medium block whitespace-normal break-words">
-                  {getItemLabel(item)}
+          results.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleSelect(item)}
+              className={cn(
+                "w-full text-left p-2 rounded-md transition-colors hover-unified",
+                "focus:bg-primary/5 focus:outline-none"
+              )}
+            >
+              <span className="font-medium block whitespace-normal break-words">
+                {getItemLabel(item)}
+              </span>
+              {item.description && (
+                <span className="text-sm text-muted-foreground block whitespace-normal break-words mt-0.5">
+                  {item.description}
                 </span>
-                {item.description && (
-                  <span className="text-sm text-muted-foreground block whitespace-normal break-words mt-0.5">
-                    {item.description}
-                  </span>
-                )}
-              </button>
-            ))}
+              )}
+            </button>
+          ))
+        )}
 
-            {/* Load More button */}
-            {hasMore && (
-              <div className="pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="md"
-                  onClick={handleLoadMore}
-                  disabled={isLoading}
-                  className="w-full"
-                >
-                  {isLoading ? (
-                    <>
-                      <Loader2 className="h-3 w-3 animate-spin mr-2" />
-                      Loading...
-                    </>
-                  ) : (
-                    `Load More (${results.length} of ${totalDocs})`
-                  )}
-                </Button>
-              </div>
-            )}
-          </>
+        {/* Load More button, also where every match so far is already added */}
+        {hasMore && (
+          <div className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              onClick={loadMore}
+              disabled={isFetching}
+              className="w-full"
+            >
+              {isFetching ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin mr-2" />
+                  Loading...
+                </>
+              ) : (
+                `Load More (${results.length} of ${totalDocs})`
+              )}
+            </Button>
+          </div>
         )}
       </div>
     </div>

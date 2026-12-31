@@ -155,6 +155,7 @@ import {
 } from "./route-auth";
 
 import { mintPreviewLink, revokePreviewLinks } from "./preview-links";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 /** The value the mocked `env` supplies, named once so both sides agree. */
 const SECRET = "a-test-secret-value";
@@ -1153,6 +1154,7 @@ describe("mintPreviewLink", () => {
     ).mockResolvedValue({
       userId: "owner-who-can-read",
       permissions: ["update-pages"],
+      grants: grantsNamed(["update-pages"]),
       roles: [],
       authMethod: "api-key",
       apiKeyId: "key-1",
@@ -1829,5 +1831,63 @@ describe("mintPreviewLink records nothing it cannot hand out", () => {
     for (const readAt of getSettings.mock.invocationCallOrder) {
       expect(readAt).toBeLessThan(recordedAt);
     }
+  });
+});
+
+describe("mintPreviewLink: a link that shows the drafts of what the page embeds", () => {
+  // Asked for by the builder's own Preview, so its author sees the header,
+  // footer and components as the editor shows them. Every other link, a shared
+  // one above all, is minted without it and reads them published.
+  async function verifiedFrom(body: unknown) {
+    const response = await mintPreviewLink(post(body));
+    expect(response.status).toBe(200);
+    return await verifyPreviewToken(
+      String(item(await json(response)).token),
+      SECRET,
+      { generation: 0 }
+    );
+  }
+
+  it("signs the grant into a link that asks for it", async () => {
+    expect(
+      await verifiedFrom({
+        collection: "pages",
+        entryId: "7",
+        embeddedDrafts: true,
+      })
+    ).toMatchObject({ valid: true, embeddedDrafts: true });
+  });
+
+  it("never signs it into a link that does not ask, as a shared one does not", async () => {
+    for (const body of [
+      { collection: "pages", entryId: "7" },
+      { collection: "pages", entryId: "7", embeddedDrafts: false },
+    ]) {
+      const verified = await verifiedFrom(body);
+      expect(verified.valid, JSON.stringify(body)).toBe(true);
+      expect(verified, JSON.stringify(body)).not.toHaveProperty(
+        "embeddedDrafts"
+      );
+    }
+  });
+
+  it("is asked of the same sharer gate as any link: no update, no link", async () => {
+    canUpdateEntry.mockResolvedValue(false);
+
+    const response = await mintPreviewLink(
+      post({ collection: "pages", entryId: "7", embeddedDrafts: true })
+    );
+
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(records.recordPreviewLink).not.toHaveBeenCalled();
+  });
+
+  it("is refused for a Single, whose route never honours it", async () => {
+    const response = await mintPreviewLink(
+      post({ single: "homepage", embeddedDrafts: true })
+    );
+
+    expect(response.status).toBe(400);
+    expect(records.recordPreviewLink).not.toHaveBeenCalled();
   });
 });

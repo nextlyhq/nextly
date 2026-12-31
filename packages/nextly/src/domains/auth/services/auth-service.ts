@@ -11,6 +11,7 @@ import type { MinimalUser } from "@nextly/types/auth";
 // shapes to throw-based NextlyError. Successful methods now return their data
 // directly (or void); failures throw a NextlyError instance the consumer
 // catches via try/catch or lets the unified error handler convert to JSON.
+import { isSameAccountEmail } from "../../../auth/credentials/account-email";
 import type { PasswordDigester } from "../../../auth/password/digester";
 import { toDbError } from "../../../database/errors";
 import { appPasswordDigester } from "../../../di/password-digester";
@@ -19,9 +20,11 @@ import { emitAuthEvent } from "../../../events/domain-events";
 import { env } from "../../../lib/env";
 import { BaseService } from "../../../services/base-service";
 import type { EmailService } from "../../../services/email/email-service";
+import { noticesReadyFor } from "../../../services/lib/notices-ready";
 import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import { rowLockServer } from "../../audit/audit-log-writer";
 import { auditReason } from "../../audit/audit-reasons";
 import { emailVerificationColumns } from "../../users/services/email-verification-write";
 import {
@@ -31,8 +34,12 @@ import {
 } from "../../users/services/password-write";
 import { UserAccountService } from "../../users/services/user-account-service";
 import { UserQueryService } from "../../users/services/user-query-service";
+import type { AcceptedInvite } from "../invite-accepted-notice";
+import { senderOfInvite } from "../invite-sender";
 import { generateInviteTokenValue, hashInviteToken } from "../lib/invite-token";
 
+import { recordPeopleChange } from "./people-change-row";
+import { lockSecurityActor } from "./security-actor";
 import {
   AUTH_TOKEN_LIFETIME_MS,
   lockAccount,
@@ -155,6 +162,14 @@ interface StoredTokenRow {
 /** How a reset or verification token is stored: the SHA-256 of the raw token. */
 function storedTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
+}
+
+/**
+ * Whether a send reached its recipient: it succeeded, and was not kept
+ * unsent by a held site, which takes the email and sends nothing.
+ */
+function reachedRecipient(result: { success: boolean; held?: true }): boolean {
+  return result.success && result.held !== true;
 }
 
 export class AuthService extends BaseService {
@@ -620,6 +635,9 @@ export class AuthService extends BaseService {
     // Normalize email to ensure consistent matching with verifyCredentials
     const normalizedEmail = email.trim().toLowerCase();
 
+    // The address the link will name, before any account is looked up.
+    this.settleLinkAddress(disableEmail);
+
     try {
       const rawToken = randomBytes(32).toString("hex");
       const tokenHash = createHash("sha256").update(rawToken).digest("hex");
@@ -655,15 +673,16 @@ export class AuthService extends BaseService {
           // The result matters as much as the absence of a throw: a provider
           // failure is converted to `{ success: false }` rather than raised, so
           // awaiting alone would read a failed send as a delivered one and take
-          // the branch below that deliberately withholds the token.
+          // the branch below that deliberately withholds the token. It goes to
+          // the address on the account.
           const result = await this.emailService.sendPasswordResetEmail(
-            normalizedEmail,
+            user.email,
             { name: user.name, email: user.email },
             rawToken,
             // Names the staff user on the delivery records.
             { path: options?.redirectPath, staffUserId: String(user.id) }
           );
-          delivered = result.success;
+          delivered = reachedRecipient(result);
           if (!delivered) {
             this.logger.error("Password reset email was not delivered", {
               event: "auth.password_reset.email_failed",
@@ -864,6 +883,17 @@ export class AuthService extends BaseService {
   }
 
   /**
+   * Settle the address an emailed link will name, or refuse, before any
+   * account is looked up. A refusal found only while building the email would
+   * come only for an account that exists, and the answer would tell a
+   * stranger which addresses have accounts; asked first, every address gets
+   * the same one. Nothing to settle when no email will be sent.
+   */
+  private settleLinkAddress(disableEmail: boolean | undefined): void {
+    if (!disableEmail) this.emailService?.linkOrigin();
+  }
+
+  /**
    * Send email verification token.
    *
    * @returns `{}` on success when the email service handled delivery, or
@@ -882,11 +912,19 @@ export class AuthService extends BaseService {
     // resolved lands in one place.
     const queryService = new UserQueryService(this.adapter, this.logger);
 
+    // Before the lookup, as for a reset link (`settleLinkAddress`).
+    this.settleLinkAddress(options?.disableEmail);
+
     try {
       const user = await queryService.findByEmail(email);
 
-      // Silent success either way, so neither case reveals the account.
-      if (!user || !(await this.awaitsVerificationLink(user))) {
+      // Silent success either way, so neither case reveals the account. Only the
+      // account's own address counts.
+      if (
+        !user ||
+        !isSameAccountEmail(user.email, email) ||
+        !(await this.awaitsVerificationLink(user))
+      ) {
         return {};
       }
 
@@ -920,7 +958,6 @@ export class AuthService extends BaseService {
       }
 
       return await this.deliverVerificationEmail(
-        email,
         { id: String(user.id), name: user.name, email: user.email },
         rawToken,
         options?.redirectPath
@@ -962,7 +999,6 @@ export class AuthService extends BaseService {
    * delivery and its fallback.
    */
   private async deliverVerificationEmail(
-    email: string,
     recipient: { id: string; name: string | null; email: string },
     rawToken: string,
     redirectPath: string | undefined
@@ -979,15 +1015,16 @@ export class AuthService extends BaseService {
     try {
       // Same reasoning as the password-reset path: a provider failure
       // arrives as `{ success: false }`, not as a throw, so the result is
-      // the only evidence that nothing reached the user.
+      // the only evidence that nothing reached the user. It goes to the
+      // address on the account.
       const result = await this.emailService.sendEmailVerificationEmail(
-        email,
+        recipient.email,
         { name: recipient.name, email: recipient.email },
         rawToken,
         // Names the staff user on the delivery records.
         { path: redirectPath, staffUserId: recipient.id }
       );
-      delivered = result.success;
+      delivered = reachedRecipient(result);
       if (!delivered) {
         this.logger.error("Email verification message was not delivered", {
           event: "auth.email_verification.email_failed",
@@ -1117,7 +1154,12 @@ export class AuthService extends BaseService {
    * The raw token is returned to the caller and never persisted. There is no
    * way to recover it afterwards; mint a new one instead.
    */
-  async generateInviteToken(userId: string): Promise<InviteTokenResult> {
+  async generateInviteToken(
+    userId: string,
+    // Who sends it, told when it is accepted: a person, or for an API key its
+    // maker. Absent for the app's own code, which nobody is told about.
+    invitedBy?: string | null
+  ): Promise<InviteTokenResult> {
     const user = await this.db.query.users.findFirst({
       // rqb v2 object filter (drizzle v1)
       where: { id: requireFilterValue(userId, "userId") },
@@ -1160,6 +1202,7 @@ export class AuthService extends BaseService {
           userId,
           tokenHash,
           expires: expiresAt,
+          invitedBy: invitedBy ?? null,
         });
       });
     } catch (error) {
@@ -1220,6 +1263,13 @@ export class AuthService extends BaseService {
 
     const passwordHash = await this.passwordDigester.hash(newPassword);
 
+    // Who sent the invite, and whether they can be told it was accepted,
+    // asked on the pool before anything is written. Read apart from the
+    // token's lookup, so a site that has not run the schema step adding the
+    // sender still accepts every invite, and tells nobody.
+    const invitedBy = await senderOfInvite(this.adapter, invite.id);
+    const telling = invitedBy === null ? null : await this.inviterTelling();
+
     // Claim the token before touching the account. Two acceptances can both
     // pass the read above; the conditional update lets exactly one flip
     // usedAt from null, and only that one goes on to set the password — so a
@@ -1228,6 +1278,19 @@ export class AuthService extends BaseService {
     try {
       await this.withTransaction(async txRaw => {
         const tx = txRaw as TransactionLike;
+
+        // The invited account first, exclusive since this writes its row:
+        // before the invite's own row, the order a deletion of the account
+        // takes them in, holding the account while it removes its tokens.
+        // Claimed first, each would wait on the other.
+        const person = String(invite.userId);
+        await lockSecurityActor(
+          txRaw,
+          rowLockServer(this.adapter, this.dialect),
+          this.tables.users,
+          { userId: person, actor: { type: "user", id: person } },
+          { writesOwnRow: true }
+        );
 
         const claim = await tx
           .update(this.tables.userInviteTokens)
@@ -1274,6 +1337,14 @@ export class AuthService extends BaseService {
             reason: "account-deactivated",
           });
         }
+        // The moment the account becomes usable, recorded in the same
+        // transaction, naming the invited person as who took it up.
+        await recordPeopleChange(
+          tx,
+          "user-invite-accepted",
+          { userId: person, actor: { type: "user", id: person } },
+          { targetUserId: person }
+        );
       });
     } catch (error) {
       if (NextlyError.is(error)) throw error;
@@ -1291,7 +1362,52 @@ export class AuthService extends BaseService {
     // carries "an established password was rotated" semantics and its listeners
     // (e.g. a security-notification email) would be wrong for a first set.
 
+    if (telling !== null && invitedBy !== null) {
+      const accepted = {
+        inviteId: invite.id,
+        userId: invite.userId,
+        invitedBy,
+      };
+      // Once the acceptance is durable, and on the pool: the transaction above
+      // is Drizzle's own and cannot carry the notices write. A failure here
+      // loses only the inviter's item, never the acceptance, so it is logged
+      // and not thrown.
+      await this.afterCommit(async () => {
+        try {
+          await telling.tell(accepted);
+        } catch (error) {
+          this.logger.warn(
+            "The inviter could not be told their invite was accepted",
+            {
+              event: "auth.invite_accepted.notice_failed",
+              inviteId: invite.id,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+        }
+      });
+    }
+
     return { userId: invite.userId };
+  }
+
+  /**
+   * How an accepted invite is told to the person who sent it, where it can be:
+   * the notices service registered, the kind registered and its table there.
+   * Null otherwise, and the acceptance goes ahead without telling anyone.
+   */
+  private async inviterTelling(): Promise<{
+    tell: (invite: AcceptedInvite) => Promise<void>;
+  } | null> {
+    // Loaded here rather than at the top: the notice's module reaches this
+    // service again through the shared document-notice module it finds its
+    // reader with, an import cycle a static import would close.
+    const { INVITE_ACCEPTED_NOTICE, tellInviter } = await import(
+      "../invite-accepted-notice"
+    );
+    const notices = await noticesReadyFor(INVITE_ACCEPTED_NOTICE);
+    if (notices === null) return null;
+    return { tell: invite => tellInviter(this.adapter, notices, invite) };
   }
 
   /**

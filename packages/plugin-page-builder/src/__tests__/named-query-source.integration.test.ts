@@ -81,10 +81,17 @@ import {
   unique,
 } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const EVENTS = "nq_events";
 const SENTINEL = "INTERNAL-SENTINEL-7Q";
 
-const AUTHOR = ["read-pages", "update-pages", `read-${EVENTS}`];
+const AUTHOR = [
+  "read-pages",
+  "update-pages",
+  `read-${EVENTS}`,
+  ...PAGE_EDITOR_PERMISSIONS,
+];
 
 /** Upcoming events: rows of its own schema, keyed by id, needing a city. */
 const upcoming = defineNamedQuery({

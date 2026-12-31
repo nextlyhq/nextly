@@ -162,7 +162,7 @@ export function useRegionCycling(
         when: () =>
           enabledRef.current &&
           shellClaimsRegionCycling(rootRef.current, shellCount()),
-        description: "Move to the next area of the editor",
+        description: "Move to the next part of the editor",
         // The manager's default asks whether the FIRST chord carries a modifier
         // or is Escape, and answers no for a bare function key — so F6 would be
         // held back by any focused text field. That default is right for the
@@ -183,7 +183,7 @@ export function useRegionCycling(
         when: () =>
           enabledRef.current &&
           shellClaimsRegionCycling(rootRef.current, shellCount()),
-        description: "Move to the previous area of the editor",
+        description: "Move to the previous part of the editor",
         whenTyping: true,
         run: () => {
           focusNextRegion(regionRefs.current, -1);

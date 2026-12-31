@@ -160,6 +160,10 @@
   --color-primary-900: color-mix(in srgb, var(--nx-primary), black 70%);
   --color-primary-950: color-mix(in srgb, var(--nx-primary), black 85%);
   --color-primary-foreground: var(--nx-primary-foreground);
+  /* The primary button's hover, set beside its fill (and written with a
+   * brand's fill by the branding stylesheet). Named, so no caller fades the
+   * fill with an opacity, which shows the surface through it. */
+  --color-primary-hover: var(--nx-primary-hover);
 
   --color-secondary: var(--nx-secondary);
   --color-secondary-foreground: var(--nx-secondary-foreground);
@@ -246,6 +250,16 @@
   --color-info-border: var(--nx-info-border);
   --color-info-text: var(--nx-info-text);
   --color-info-solid: var(--nx-info-solid);
+  --color-environment-local: var(--nx-environment-local);
+  --color-environment-local-surface: var(--nx-environment-local-surface);
+  --color-environment-local-border: var(--nx-environment-local-border);
+  --color-environment-local-rule: var(--nx-environment-local-rule);
+  --color-environment-staging: var(--nx-environment-staging);
+  --color-environment-staging-surface: var(--nx-environment-staging-surface);
+  --color-environment-staging-border: var(--nx-environment-staging-border);
+  --color-environment-staging-rule: var(--nx-environment-staging-rule);
+  --color-held-solid: var(--nx-held-solid);
+  --color-held-foreground: var(--nx-held-foreground);
 
   /* The editor's highlight mark. A token rather than a literal because it
    * styles authored content, which an integrator restyles to their own site
@@ -806,6 +820,15 @@
   /* Black for premium minimalist aesthetic */
   --nx-primary-foreground: oklch(1 0 0);
   /* white */
+  /* The primary button's hover: the fill moved 15% toward its label. Black
+   * has no room to deepen, so it lifts to a near-black grey, and the white
+   * label still reads at 15.13:1. A brand's hover is written with its fill by the
+   * branding stylesheet, which moves a mid-tone fill AWAY from its label. */
+  --nx-primary-hover: color-mix(
+    in srgb,
+    var(--nx-primary),
+    var(--nx-primary-foreground) 15%
+  );
 
   /* Secondary colors - using slate-100 for subtle backgrounds */
   --nx-secondary: oklch(0.94 0 0);
@@ -830,12 +853,14 @@
    * light enough to read as text on the page is too light for white text, so
    * success splits the fill and destructive flips its ink to black instead.
    * The on-color token is what varies, not just the fill. */
-  /* red-500 itself, the reference palette's red. It is lighter than the 4.5:1
-   * text minimum allows; darkening it to pass reads as a different colour, and
-   * the palette is built around this one. `contrast/accepted.ts` records the
-   * affected pairings with their measured ratios. */
-  --nx-destructive: oklch(0.63 0.19 23.03);
-  --nx-destructive-solid: oklch(0.63 0.19 23.03);
+  /* A deeper red than the palette's red-500, which read at 3.73:1
+   * as text and 3.84:1 under a white label; GitHub Primer's danger red is
+   * about the same. It reads at 4.93:1 on muted, the darkest light surface
+   * this ink lands on, 4.98:1 on the danger surface a highlighted destructive
+   * menu item paints, and 5.38:1 under the confirm button's white label, so
+   * one value still serves both roles in light mode. */
+  --nx-destructive: oklch(0.55 0.2 25);
+  --nx-destructive-solid: oklch(0.55 0.2 25);
   /* Hover deepens the fill toward black, which its white label reads better on. */
   --nx-destructive-hover: color-mix(
     in srgb,
@@ -888,6 +913,51 @@
   --nx-info-border: oklch(0.86 0.05 250);
   --nx-info-text: oklch(0.45 0.13 255);
   --nx-info-solid: oklch(0.58 0.16 255);
+
+  /* The environment mark's colours: local blue and staging amber, the agreed
+   * environment cards' own, with the name in its colour in words beside it.
+   * Each has its INK (the name, the dot, the strip's edge), a SURFACE (the
+   * strip and the tag, the ink mixed into the page), a BORDER for the tag and
+   * a RULE between the tag's name and its label; the strip button's hover is a
+   * ring in the ink itself. The light inks are the agreed cards' blue and amber,
+   * darkened by the least step (0.003 and 0.001 in lightness, hue and chroma
+   * kept) that holds the name on its strip 0.25 clear of 4.5:1. Production has no colour of its own: it is the calm "Live" label.
+   * Red is only ever held: HELD's tag is its SOLID with its FOREGROUND, and a
+   * held strip uses the danger tokens. */
+  --nx-environment-local: oklch(0.5216 0.094 248.73);
+  --nx-environment-local-surface: color-mix(
+    in srgb,
+    var(--nx-environment-local) 8%,
+    var(--nx-background)
+  );
+  --nx-environment-local-border: color-mix(
+    in srgb,
+    var(--nx-environment-local) 45%,
+    transparent
+  );
+  --nx-environment-local-rule: color-mix(
+    in srgb,
+    var(--nx-environment-local) 40%,
+    transparent
+  );
+  --nx-environment-staging: oklch(0.53 0.119 65.12);
+  --nx-environment-staging-surface: color-mix(
+    in srgb,
+    var(--nx-environment-staging) 8%,
+    var(--nx-background)
+  );
+  --nx-environment-staging-border: color-mix(
+    in srgb,
+    var(--nx-environment-staging) 45%,
+    transparent
+  );
+  --nx-environment-staging-rule: color-mix(
+    in srgb,
+    var(--nx-environment-staging) 40%,
+    transparent
+  );
+  --nx-held-solid: oklch(0.5 0.19 27);
+  --nx-held-foreground: oklch(1 0 0);
 
   /* The highlighter mark in authored content. Kept a light yellow in both
    * modes on purpose: it stands for a marker pen drawn over the text, and the
@@ -1097,6 +1167,28 @@
   --nx-table-row-hover: oklch(0.97 0 0);
   --nx-table-row-selected: var(--nx-primary);
   --nx-table-border: var(--nx-border);
+
+  /* Plugin tile tints. A plugin names one of eight tints, never a colour, and
+   * its icon is drawn in the -fg colour on a solid tile of the -bg colour.
+   * Each glyph clears 3:1 on its tile (measured 5.3 to 6.0:1 here), which
+   * `contrast/pairings.ts` asserts in both modes. A plugin naming no tint
+   * draws slate, the palette's neutral. */
+  --nx-tint-blue-bg: oklch(0.94 0.035 250);
+  --nx-tint-blue-fg: oklch(0.48 0.13 255);
+  --nx-tint-teal-bg: oklch(0.94 0.035 195);
+  --nx-tint-teal-fg: oklch(0.47 0.08 200);
+  --nx-tint-green-bg: oklch(0.94 0.04 150);
+  --nx-tint-green-fg: oklch(0.47 0.11 150);
+  --nx-tint-amber-bg: oklch(0.95 0.045 85);
+  --nx-tint-amber-fg: oklch(0.5 0.1 70);
+  --nx-tint-rust-bg: oklch(0.94 0.035 45);
+  --nx-tint-rust-fg: oklch(0.5 0.13 40);
+  --nx-tint-rose-bg: oklch(0.94 0.03 5);
+  --nx-tint-rose-fg: oklch(0.5 0.14 10);
+  --nx-tint-violet-bg: oklch(0.94 0.035 300);
+  --nx-tint-violet-fg: oklch(0.49 0.13 300);
+  --nx-tint-slate-bg: oklch(0.94 0.01 255);
+  --nx-tint-slate-fg: oklch(0.46 0.03 255);
 }
 
 /* Dark theme overrides when using class-based theming */
@@ -1128,6 +1220,14 @@
   /* Brand colors - Blue-Cyan Professional Palette (Dark Mode) */
   --nx-primary: oklch(1 0 0); /* High contrast White for dark mode */
   --nx-primary-foreground: oklch(0 0 0);
+  /* Restated so it mixes from this mode's fill and label: white has no room
+   * to lighten, so it dims to a light grey, and the black label reads at
+   * 14.88:1. */
+  --nx-primary-hover: color-mix(
+    in srgb,
+    var(--nx-primary),
+    var(--nx-primary-foreground) 15%
+  );
 
   /* Secondary colors - using slate-800 for dark backgrounds */
   --nx-secondary: oklch(0.25 0 0);
@@ -1209,6 +1309,26 @@
   --nx-info-border: oklch(0.38 0.08 255);
   --nx-info-text: oklch(0.82 0.09 250);
   --nx-info-solid: oklch(0.68 0.14 255);
+
+  /* The environment mark's colours, dark: the agreed cards' light blue and
+   * amber, mixed more strongly into the black page so the strip still reads
+   * as tinted; HELD's tag is a bright red with black words. The border and
+   * rule mixes are declared once, above: the dark class sits on the same
+   * element as the root's tokens, so they mix these dark inks. */
+  --nx-environment-local: oklch(0.7533 0.0805 247.82);
+  --nx-environment-local-surface: color-mix(
+    in srgb,
+    var(--nx-environment-local) 14%,
+    var(--nx-background)
+  );
+  --nx-environment-staging: oklch(0.761 0.1273 75.38);
+  --nx-environment-staging-surface: color-mix(
+    in srgb,
+    var(--nx-environment-staging) 14%,
+    var(--nx-background)
+  );
+  --nx-held-solid: oklch(0.74 0.15 25);
+  --nx-held-foreground: oklch(0 0 0);
 
   /* Dimmed so the mark reads as highlighted rather than as a lamp on a dark
    * page, while its own foreground stays dark enough to read against it. */
@@ -1301,6 +1421,25 @@
   --nx-table-row-selected: var(--nx-primary);
   --nx-table-border: var(--nx-border);
   /* inherit the retuned white-alpha border (was a fixed faint slate) */
+
+  /* Plugin tile tints, dark: a deep tile under a light glyph, each glyph
+   * measured 8.0 to 8.3:1 on its tile. */
+  --nx-tint-blue-bg: oklch(0.31 0.05 250);
+  --nx-tint-blue-fg: oklch(0.84 0.09 250);
+  --nx-tint-teal-bg: oklch(0.31 0.04 195);
+  --nx-tint-teal-fg: oklch(0.84 0.07 195);
+  --nx-tint-green-bg: oklch(0.31 0.045 150);
+  --nx-tint-green-fg: oklch(0.84 0.09 150);
+  --nx-tint-amber-bg: oklch(0.32 0.045 75);
+  --nx-tint-amber-fg: oklch(0.86 0.09 80);
+  --nx-tint-rust-bg: oklch(0.31 0.05 45);
+  --nx-tint-rust-fg: oklch(0.84 0.08 50);
+  --nx-tint-rose-bg: oklch(0.31 0.05 5);
+  --nx-tint-rose-fg: oklch(0.84 0.07 5);
+  --nx-tint-violet-bg: oklch(0.31 0.05 300);
+  --nx-tint-violet-fg: oklch(0.84 0.08 300);
+  --nx-tint-slate-bg: oklch(0.31 0.015 255);
+  --nx-tint-slate-fg: oklch(0.85 0.025 255);
 }
 
 /* ============================================================

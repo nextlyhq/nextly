@@ -16,8 +16,10 @@ import { registerClassUsageMaintenance } from "../class-usage-hook";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
+import { TEMPLATES_SLUG } from "../collections/templates";
 import { componentUsageCount, componentUsageIndex } from "../component-usage";
 import type { SharedStyleUsageKind } from "../library-contract";
+import type { ComponentUsageOf } from "../library-route";
 import { overviewRoute } from "../overview/route";
 import {
   joinedCount,
@@ -31,10 +33,15 @@ import { type UncoveredPages, uncoveredPagesFrom } from "../uncovered-pages";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 import { backfillSurvey } from "../usage-backfill-wiring";
 import { usageBookkeeping } from "../usage-bookkeeping";
-import { listDocumentsUsingEach, type UsageCount } from "../usage-count";
+import {
+  listDocumentsUsingEach,
+  type DocumentsUsing,
+  type UsageCount,
+} from "../usage-count";
 import type { countThePages } from "../usage-count-after-migrate";
 import { usageHealthService } from "../usage-health-service";
 import type { UsageIndex, UsageSubject } from "../usage-index";
+import { indexIsWhole } from "../usage-index-health";
 import {
   usageIndexStores,
   usageTableOf,
@@ -60,6 +67,78 @@ export interface UsageParts {
     jobs: UsageCountJobs
   ) => SharedStyleUsageSource;
   readonly countPlacements: () => (id: string) => Promise<UsageCount>;
+  /**
+   * How many pages place each component, and whether each count is whole,
+   * for the component library's rows: one bounded read for every id.
+   */
+  readonly componentUsagesOf: () => ComponentUsageOf;
+}
+
+/** One collection's documents in a listing of what uses a reference. */
+type UsingCollection = DocumentsUsing["collections"][number];
+
+/** How many component ids one read of the usage index is asked about. */
+export const COMPONENT_USAGE_GROUP = 200;
+
+/**
+ * Whether a collection in a listing holds pages: a Single, or any collection
+ * that is neither one of `compositions` (components, patterns and Layouts)
+ * nor the collection templates, under the name the host gave it. A template
+ * draws the entries of its collection, and is none of them.
+ */
+export function pagesIn(
+  compositions: Iterable<string>,
+  collections: Readonly<Record<string, string | undefined>>
+): (entry: UsingCollection) => boolean {
+  const notPages = new Set([
+    ...compositions,
+    collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
+  ]);
+  return entry => entry.single === true || !notPages.has(entry.collection);
+}
+
+/**
+ * How many PAGES place each of `ids`, and whether each count is whole, read a
+ * group of ids at a time.
+ *
+ * Pages and Singles only: a component placed in another component, a
+ * pattern, a Layout or a collection template is placed in no page by that, so
+ * those documents are left out rather than counted as pages. The count
+ * follows neither nesting, Layouts nor templates; the banner over a
+ * component's own view says how far a change reaches.
+ *
+ * A read of the index is bounded in rows, and reaching that bound makes every
+ * id it was asked about a floor; asked for a whole library of thousands at
+ * once, it would make every count a floor on the large sites the count matters
+ * most on. A group keeps each read to the ids it can answer whole. An index
+ * that is not whole makes every count a floor whatever is read, so nothing is
+ * read: the rows would be scanned for counts no one is shown.
+ */
+export async function componentUsageCounts(args: {
+  ids: readonly string[];
+  /** Whether the index is whole; see `indexIsWhole`. */
+  whole: boolean;
+  /** Whether a collection in the listing holds pages. */
+  isPage: (entry: UsingCollection) => boolean;
+  readGroup: (group: readonly string[]) => Promise<Map<string, DocumentsUsing>>;
+}): Promise<Map<string, { count: number; complete: boolean }>> {
+  const counts = new Map<string, { count: number; complete: boolean }>();
+  if (!args.whole) return counts;
+  const unique = [...new Set(args.ids)];
+  for (let start = 0; start < unique.length; start += COMPONENT_USAGE_GROUP) {
+    const found = await args.readGroup(
+      unique.slice(start, start + COMPONENT_USAGE_GROUP)
+    );
+    for (const [id, using] of found) {
+      counts.set(id, {
+        count: using.collections
+          .filter(args.isPage)
+          .reduce((sum, entry) => sum + entry.documents.length, 0),
+        complete: using.complete,
+      });
+    }
+  }
+  return counts;
 }
 
 /** The usage readers over the definition's installed context. */
@@ -106,14 +185,15 @@ export function usageParts(def: Definition): UsageParts {
         storedIdsAfter(await bootedNextly())(collection, after),
       forms: async page => storedPageForms(ctx, await bootedNextly())(page),
     });
-  const usageSourceOf = <TRow extends UsageSubject>(
-    collections: Readonly<Record<string, string | undefined>>,
-    index: UsageIndex<TRow>,
-    // The context's jobs, which run the usage backfill now: the count a
-    // removal makes before it judges an index that is not whole.
-    jobs: UsageCountJobs
-  ): SharedStyleUsageSource => {
-    const kinds = new Map<string, SharedStyleUsageKind>([
+  /**
+   * The collections holding composition documents, by kind: components,
+   * patterns and Layouts, under the names the host gave them. Every other
+   * collection with a page builder field holds pages.
+   */
+  const compositionKinds = (
+    collections: Readonly<Record<string, string | undefined>>
+  ) =>
+    new Map<string, SharedStyleUsageKind>([
       [
         componentStoreOf(opts).collection ??
           collections[COMPONENTS_SLUG] ??
@@ -123,6 +203,14 @@ export function usageParts(def: Definition): UsageParts {
       [collections[PATTERNS_SLUG] ?? PATTERNS_SLUG, "patterns"],
       [collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG, "layouts"],
     ]);
+  const usageSourceOf = <TRow extends UsageSubject>(
+    collections: Readonly<Record<string, string | undefined>>,
+    index: UsageIndex<TRow>,
+    // The context's jobs, which run the usage backfill now: the count a
+    // removal makes before it judges an index that is not whole.
+    jobs: UsageCountJobs
+  ): SharedStyleUsageSource => {
+    const kinds = compositionKinds(collections);
     return {
       health: () => usageHealthService(requireInstalled).read(index),
       // One bounded read for a whole page of references.
@@ -158,7 +246,40 @@ export function usageParts(def: Definition): UsageParts {
       health: await health.read(componentUsageIndex),
     });
   };
-  return { pagesCountOf, uncoveredPagesOf, usageSourceOf, countPlacements };
+  /**
+   * How many pages place each component, for a whole library at once: the
+   * components asked in bounded reads of the index, a group of ids at a
+   * time, as a page of shared styles is counted; never one read per
+   * component. Unlike `countPlacements`, which the removal dialog says, only
+   * pages and Singles are counted.
+   */
+  const componentUsagesOf =
+    (): ComponentUsageOf => async (ids, collections) => {
+      const health =
+        await usageHealthService(requireInstalled).read(componentUsageIndex);
+      return componentUsageCounts({
+        ids,
+        whole: indexIsWhole(health),
+        isPage: pagesIn(compositionKinds(collections).keys(), collections),
+        readGroup: group =>
+          listDocumentsUsingEach({
+            index: componentUsageIndex,
+            rows: usageTableRows(
+              requireInstalled().db,
+              usageTableOf(componentUsageIndex)
+            ),
+            referenceIds: group,
+            health,
+          }),
+      });
+    };
+  return {
+    pagesCountOf,
+    uncoveredPagesOf,
+    usageSourceOf,
+    countPlacements,
+    componentUsagesOf,
+  };
 }
 
 /**

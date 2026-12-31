@@ -27,6 +27,15 @@ vi.mock("@admin/hooks/queries/useCollections", () => ({
         ],
         admin: { opensIn: "builder" },
       },
+      {
+        // Says nothing about where it opens; its blocks field comes last.
+        name: "stories",
+        fields: [
+          { name: "title", type: "text" },
+          { name: "featured", type: "relationship" },
+          { name: "content", type: "blocks" },
+        ],
+      },
     ],
   }),
 }));
@@ -36,11 +45,11 @@ vi.mock("@admin/hooks/queries/useSingles", async importOriginal => ({
     data: [
       {
         // Named like the collection above, whose entries open in the builder:
-        // the Single is read for itself, an email first, so a form.
+        // the Single is read for itself, with no blocks field, so a form.
         slug: "notes",
         fields: [
           { name: "email", type: "email" },
-          { name: "extras", type: "blocks" },
+          { name: "phone", type: "text" },
         ],
       },
       {
@@ -104,6 +113,15 @@ describe("useDocumentAddress", () => {
   it("opens a collection's entry where it says, from the admin's list of collections", () => {
     const { result } = renderHook(() => useDocumentAddress());
     expect(result.current(NOTE)).toBe(BUILDER);
+  });
+
+  it("opens an entry whose blocks field is its last in the view that opens first, as every link asks it", () => {
+    // The hook a list row, a dashboard card, the sidebar and a search result
+    // all read.
+    const { result } = renderHook(() => useDocumentAddress());
+    expect(
+      result.current({ kind: "collection", slug: "stories", id: "s1" })
+    ).toBe("/admin/collections/stories/s1/builder?field=content");
   });
 
   it("treats the default language as the default on a site with only one", () => {

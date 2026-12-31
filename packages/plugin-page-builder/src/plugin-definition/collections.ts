@@ -14,12 +14,17 @@ import { componentsCollection } from "../collections/components";
 import { layoutsCollection } from "../collections/layouts";
 import { pagesCollection } from "../collections/pages";
 import { patternsCollection } from "../collections/patterns";
-import { templatesCollection } from "../collections/templates";
+import {
+  templatePicksCollection,
+  templatesCollection,
+} from "../collections/templates";
 import { usageBackfillStateCollection } from "../collections/usage-backfill-state";
 import { pageBuilderSettingsSingle } from "../default-layout/settings-single";
 import { hostFetchPolicy } from "../host-policy";
 import { layoutFenceFloor } from "../layout-removal/page-reference-guard";
+import { PAGE_TITLE_STORED_MAX } from "../pages-write-contract";
 import { siteCodeSingle } from "../site-code/storage";
+import { firstTokensOf } from "../site-style-starter";
 import { siteStyleSingle } from "../site-style-storage";
 
 import type { BreakpointRemovalParts } from "./breakpoints";
@@ -46,15 +51,21 @@ export function pluginCollections(
 ): NonNullable<PluginContributions["collections"]> {
   const { opts, state, configStyle } = def;
   const collections: NonNullable<PluginContributions["collections"]> = [
-    pagesCollection(
-      pagesOptions(
+    pagesCollection({
+      ...pagesOptions(
         opts,
         configStyle,
         // Read per write through the holder `init` fills: the field is
         // declared before the plugin is installed.
         layoutFenceFloor(() => state.defaultLayoutSetup?.removals)
-      )
-    ),
+      ),
+      // Read per write from the installed plugin's database: a code-first
+      // text column is `varchar(255)` on MySQL, and unbounded elsewhere.
+      titleColumnHolds: () =>
+        state.bindingReportCtx?.dialect === "mysql"
+          ? PAGE_TITLE_STORED_MAX
+          : undefined,
+    }),
     patternsCollection(),
     // The plugin's own collection is the store unless the host names one.
     componentsCollection({
@@ -69,9 +80,11 @@ export function pluginCollections(
     // definition that drops one is published. Contributed unconditionally,
     // because every write to a page that places a component reads it.
     componentRetiredCollection(),
-    // The designs a collection's entries are drawn with, one per
-    // collection.
+    // The designs a collection's entries are drawn with: one default per
+    // collection, and any named alternates.
     templatesCollection(),
+    // Which alternate each entry picked, where it picked one.
+    templatePicksCollection(),
     // The backfill's former progress collection. Nothing reads or writes
     // it any more: progress lives in the plugin's own tables. Still
     // declared so an existing site keeps its table and registry row as
@@ -122,7 +135,9 @@ export function pluginSingles(
       // removed, which the site still defines while that write is judged.
       () => removalService().openRemovalAsSaved(),
       // A write dropping a variable is judged by the remove route's check.
-      () => state.variablesInUse
+      () => state.variablesInUse,
+      // A new site's record is first created with the starter values.
+      firstTokensOf(state, configStyle)
     ),
     // Where the site's default Layout is recorded. Contributed whether or
     // not any Layout exists yet, because the repair writes it on a site

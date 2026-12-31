@@ -10,7 +10,10 @@ import {
   blockLabelFrom,
   patternRefusal,
   getBlock,
+  insertionProps,
+  insertVariations,
   makeNode,
+  variationProps,
   composedRootTypes,
   readableDefinition,
   resolveComponentInstances,
@@ -35,62 +38,6 @@ import {
   type SavedPattern,
   UNCATEGORISED,
 } from "./inserter-types";
-
-/**
- * The props a block is placed with: its defaults, overlaid by its example.
- *
- * The one answer for "what a block starts as", for the inserter that places
- * it and for anything that must tell an author's own values from a block's
- * starting ones (Getting started's "Write something"). Spread, so the caller
- * owns its copy and cannot reach back into the definition.
- */
-function insertionProps(
-  definition: Pick<AnyBlockDefinition, "defaultProps" | "example">
-): Record<string, unknown> {
-  return {
-    ...(definition.defaultProps ?? {}),
-    ...(definition.example?.props ?? {}),
-  };
-}
-
-/**
- * A block's insert presets: its variations that are neither a look (one with
- * styles, picked for a block already on the page) nor the block's own named
- * look (`isDefault`). The one reading both the Add panel and the props a block
- * could have been placed with take, so the two can't disagree.
- */
-function insertVariations(
-  editor: AnyBlockDefinition["editor"]
-): NonNullable<NonNullable<AnyBlockDefinition["editor"]>["variations"]> {
-  return (editor?.variations ?? []).filter(
-    variation => variation.styles === undefined && variation.isDefault !== true
-  );
-}
-
-/** The props a block is placed with under one of its variations. */
-function variationProps(
-  base: Record<string, unknown>,
-  variation: { readonly props?: object }
-): Record<string, unknown> {
-  return { ...base, ...(variation.props ?? {}) };
-}
-
-/**
- * Every set of props a block can be placed with: its own, then each
- * variation's. The candidates the inserter offers, for anything that must
- * tell an author's values from ones a block was placed with.
- */
-export function insertionPropSets(
-  definition: Pick<AnyBlockDefinition, "defaultProps" | "example" | "editor">
-): Record<string, unknown>[] {
-  const base = insertionProps(definition);
-  return [
-    base,
-    ...insertVariations(definition.editor).map(variation =>
-      variationProps(base, variation)
-    ),
-  ];
-}
 
 /**
  * Build the offerable list from block definitions.
@@ -136,7 +83,10 @@ export function catalogFrom(
     // every block already carries one and a third-party block gets this for
     // free. Defaults stay underneath it, because an example states what is
     // worth showing rather than every prop — `core/image` illustrates a `src`
-    // while its `loading: "lazy"` default still applies.
+    // while its `loading: "lazy"` default still applies. A prop that names a
+    // placeholder is the exception: the example's words for it would be saved
+    // as the author's own, so it starts empty and the canvas draws the
+    // placeholder in its place (`core/text` shows "Type text…").
     //
     // Spread rather than referenced, so the entry owns its copy and the clone
     // taken at insert time cannot reach back into the definition.

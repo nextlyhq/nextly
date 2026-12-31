@@ -7,6 +7,7 @@
  *
  * @module services/upload-validation/sanitize-svg
  */
+import { sharedSvgWorkerPool, type SvgPurifier } from "./svg-sanitiser-worker";
 
 /** 2MB covers virtually all legitimate SVGs while bounding jsdom's work on malicious input. */
 export const MAX_SVG_BYTES = 2 * 1024 * 1024;
@@ -38,28 +39,17 @@ function stripDoctype(dirty: string): string {
 }
 
 /**
- * Sanitize an SVG buffer. Throws `SvgTooLargeError` or
- * `SvgEmptyAfterSanitizeError`; callers map these to validation codes.
+ * The one sanitise both paths run: in this thread, and in the worker used
+ * where `require(esm)` is off (`svg-sanitiser-worker.ts`). The worker
+ * rebuilds it from its source text, so it must reference nothing outside
+ * its own body: no imports, no module-level constants.
  *
- * Lazy-imports `isomorphic-dompurify` (pulls jsdom transitively) so
- * non-SVG paths don't pay the cost.
- *
- * @example
- * const clean = await sanitizeSvg(buffer);
+ * DOMPurify's hook system is module-global. The addHook → sanitize →
+ * removeHook sequence MUST stay synchronous (no `await` between the calls)
+ * so the event loop serializes concurrent invocations and hook state can't
+ * leak across them.
  */
-export async function sanitizeSvg(buffer: Buffer): Promise<Buffer> {
-  if (buffer.length > MAX_SVG_BYTES) {
-    throw new SvgTooLargeError(buffer.length, MAX_SVG_BYTES);
-  }
-
-  const { default: DOMPurify } = await import("isomorphic-dompurify");
-
-  const dirty = stripDoctype(buffer.toString("utf8"));
-
-  // DOMPurify's hook system is module-global. The addHook → sanitize →
-  // removeHook sequence below MUST stay synchronous (no `await` between
-  // the calls) so the JS event loop serializes concurrent invocations
-  // and hook state can't leak across them.
+export function purifySvg(DOMPurify: SvgPurifier, dirty: string): string {
   DOMPurify.addHook("uponSanitizeAttribute", (_node, data) => {
     const isHref = data.attrName === "href" || data.attrName === "xlink:href";
     if (isHref && !data.attrValue.startsWith("#")) {
@@ -67,7 +57,7 @@ export async function sanitizeSvg(buffer: Buffer): Promise<Buffer> {
     }
   });
   try {
-    const clean = DOMPurify.sanitize(dirty, {
+    return DOMPurify.sanitize(dirty, {
       USE_PROFILES: { svg: true, svgFilters: true },
       // The svg profile drops <use> outright (SSRF safety). Internal
       // sprite-sheet / gradient-reuse references (<use href="#…">) are
@@ -115,13 +105,42 @@ export async function sanitizeSvg(buffer: Buffer): Promise<Buffer> {
         "xlink:actuate",
       ],
     });
-
-    if (!clean.trim()) {
-      throw new SvgEmptyAfterSanitizeError();
-    }
-
-    return Buffer.from(clean, "utf8");
   } finally {
     DOMPurify.removeHook("uponSanitizeAttribute");
   }
+}
+
+/**
+ * Sanitize an SVG buffer. Throws `SvgTooLargeError` or
+ * `SvgEmptyAfterSanitizeError`; callers map these to validation codes.
+ *
+ * Lazy-imports `isomorphic-dompurify` (pulls jsdom transitively) so
+ * non-SVG paths don't pay the cost. Where the runtime has `require(esm)`
+ * turned off, jsdom cannot load in this thread, so the same sanitise runs
+ * in a worker that has it on. Any failure there rejects; it never returns
+ * the input.
+ *
+ * @example
+ * const clean = await sanitizeSvg(buffer);
+ */
+export async function sanitizeSvg(buffer: Buffer): Promise<Buffer> {
+  if (buffer.length > MAX_SVG_BYTES) {
+    throw new SvgTooLargeError(buffer.length, MAX_SVG_BYTES);
+  }
+
+  const dirty = stripDoctype(buffer.toString("utf8"));
+
+  let clean: string;
+  if (process.features.require_module === false) {
+    clean = await sharedSvgWorkerPool(purifySvg).purify(dirty);
+  } else {
+    const { default: DOMPurify } = await import("isomorphic-dompurify");
+    clean = purifySvg(DOMPurify, dirty);
+  }
+
+  if (!clean.trim()) {
+    throw new SvgEmptyAfterSanitizeError();
+  }
+
+  return Buffer.from(clean, "utf8");
 }

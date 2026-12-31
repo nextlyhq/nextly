@@ -40,13 +40,24 @@ export const TEMPLATE_ENTRY_FIELD = "entry";
 export const TEMPLATE_FORKED_FROM_FIELD = "forkedFrom";
 
 /**
+ * The field an alternate template names its collection in: one of the
+ * collection's further named templates, which an entry may pick instead of
+ * the default. An alternate leaves `collection` empty, so the unique
+ * `collection` field holds one default per collection, and everything that
+ * finds a collection's template by it finds the default.
+ */
+export const TEMPLATE_ALTERNATE_OF_FIELD = "alternateOf";
+
+/**
  * The fields a template names the collection it draws in, in order: a
- * collection's template by `collection`, an entry's own design by
- * `entryCollection`.
+ * collection's default template by `collection`, an entry's own design by
+ * `entryCollection`, an alternate template by `alternateOf`. A row fills
+ * one of them.
  */
 export const TEMPLATE_TARGET_FIELDS: readonly string[] = [
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
+  TEMPLATE_ALTERNATE_OF_FIELD,
 ];
 
 /**
@@ -114,9 +125,19 @@ export interface PreviewBlocksField {
 }
 
 /**
+ * One rich-text field of the template's collection, stored on the entry
+ * itself, which a Rich text block may be connected to where the collection
+ * has no blocks field: its name, and what the admin calls it.
+ */
+export interface PreviewRichTextField {
+  readonly name: string;
+  readonly label: string;
+}
+
+/**
  * The list's meta: its pagination, whether the author may create an entry
- * of the collection, the collection's names, and its top-level blocks
- * fields.
+ * of the collection, the collection's names, its top-level blocks fields
+ * and its rich-text fields.
  */
 export interface PreviewEntriesMeta {
   readonly total: number;
@@ -129,6 +150,8 @@ export interface PreviewEntriesMeta {
   readonly labels: PreviewCollectionLabels;
   /** The collection's top-level blocks fields, in its order. */
   readonly blocksFields: readonly PreviewBlocksField[];
+  /** The collection's rich-text fields stored on the entry, in its order. */
+  readonly richTextFields: readonly PreviewRichTextField[];
 }
 
 /** What the list answers: the canonical list envelope. */

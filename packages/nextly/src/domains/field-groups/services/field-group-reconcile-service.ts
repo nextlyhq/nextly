@@ -542,7 +542,7 @@ export async function reconcileFieldGroup(args: {
   //
   // Not the manifest validator: that one gates the `ui-schema.json` mirror and rejects declarations
   // the registry has always accepted, camelCase field names among them. Running it here would refuse
-  // to repair any group whose definition came from code or the Direct API, which is precisely the
+  // to repair any group whose definition came from code or the REST API, which is precisely the
   // set that cannot repair itself by re-saving through the builder.
   const { assertValidPluginFieldOptions } = await import(
     "../../../api/fields-payload"

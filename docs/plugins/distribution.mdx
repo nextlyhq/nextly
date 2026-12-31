@@ -64,6 +64,11 @@ or one whose install needs values from the site, says so in its package.json und
           "description": "The site's production address",
           "format": "url",
         },
+        // An option the plugin can do without: left out, nothing is written for it.
+        "theme": {
+          "description": "The colour scheme",
+          "required": false,
+        },
       },
     },
   },
@@ -71,15 +76,25 @@ or one whose install needs values from the site, says so in its package.json und
 ```
 
 With that, `nextly plugins add @acme/plugin --option siteUrl=https://example.com` writes
-`plugins: [acmePlugin({ siteUrl: "https://example.com" })]`. Without the option, the
-command asks for it in a terminal, and refuses in a script or CI, naming the flag.
+`plugins: [acmePlugin({ siteUrl: "https://example.com" })]`, and adding
+`--option theme=dark` writes `acmePlugin({ siteUrl: "https://example.com", theme: "dark" })`.
+Without `siteUrl`, the command asks for it in a terminal before anything is installed, and
+in a script or CI refuses before anything is installed, naming the option, the exact command
+that gives it and the line it writes
+([`PLUGIN_OPTION_MISSING`](/docs/cli/errors/plugin-option-missing)). `--dry-run` shows the
+same refusal in its plan.
 
 - **`export`** is required: a JavaScript name, or `default`.
 - **`call`** is `false` unless given. `call: true` with no `options` writes
   `acmePlugin()`.
 - **`options`** need `call: true`. Each has a `description`, which the prompt shows, and
-  a `format`: `text` (the default) or `url`, a full `https://` or `http://` address. Every
-  option listed is asked for.
+  a `format`: `text` (the default) or `url`, a full `https://` or `http://` address.
+- **`required`** is `true` unless given. An option with `required: false` is one the
+  plugin can do without: left out, it is neither asked for nor refused, and nothing is
+  written for it; given with `--option`, it is written as a required one is. A Nextly
+  from before `required` does not read the key: it treats the option as required in a
+  declaration with a `format`, and refuses `nextly.plugin` on its own, as it refuses any key
+  it does not know there.
 
 The command makes the plugin from the declaration before it touches the site's files:
 it imports the entry, calls the export with the options, and checks it gets a plugin

@@ -79,6 +79,8 @@ import {
 } from "../../database/lease-clock";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_LOCK_TABLE } from "../../schemas/document-lock";
+import { noticesReadyFor } from "../../services/lib/notices-ready";
+import type { NoticesService } from "../notices/notices-service";
 
 import { documentLockKey } from "./lock-key";
 import {
@@ -128,6 +130,7 @@ interface LockRow {
   readonly ownerLabel: string | null;
   readonly claimToken: string;
   readonly expiresInSeconds: number;
+  readonly heldForSeconds: number;
   readonly live: boolean;
   readonly usable: boolean;
   readonly waiting: boolean;
@@ -138,6 +141,7 @@ interface RawLockRow {
   readonly owner_label: string | null;
   readonly claim_token: string | null;
   readonly expires_in: unknown;
+  readonly acquired_in: unknown;
   readonly live: unknown;
   readonly usable: unknown;
   readonly waiting: unknown;
@@ -162,6 +166,7 @@ function lockRowQuery(dialect: SupportedDialect, key: string): SQL {
       ${sql.identifier("owner_label")},
       ${sql.identifier("claim_token")},
       ${remainingSecondsExpression(dialect, "expires_at")} AS ${sql.identifier("expires_in")},
+      ${remainingSecondsExpression(dialect, "acquired_at")} AS ${sql.identifier("acquired_in")},
       CASE WHEN ${sql.identifier("expires_at")} > ${nowExpression(dialect)}
            THEN 1 ELSE 0 END AS ${sql.identifier("live")},
       CASE WHEN ${sql.identifier("expires_at")} > ${futureExpression(dialect, DOCUMENT_LOCK_RENEW_MARGIN_SECONDS)}
@@ -183,6 +188,8 @@ function toLockRow(row: RawLockRow | undefined): LockRow | undefined {
     // PostgreSQL's `EXTRACT` on some drivers, a number from MySQL — so it is
     // coerced once here rather than at each call site.
     expiresInSeconds: Math.trunc(Number(row.expires_in)),
+    // Taken before now, so what is left until then is below zero.
+    heldForSeconds: Math.max(0, -Math.trunc(Number(row.acquired_in))),
     live: Number(row.live) === 1,
     usable: Number(row.usable) === 1,
     // A NULL column takes the CASE's ELSE branch on every dialect, so "nobody
@@ -197,6 +204,7 @@ function toHolder(row: LockRow): DocumentLockHolder {
     ownerId: row.ownerId,
     ownerLabel: row.ownerLabel,
     expiresInSeconds: row.expiresInSeconds,
+    heldForSeconds: row.heldForSeconds,
   };
 }
 
@@ -253,9 +261,9 @@ export async function readDocumentLock(
  * keeps the transaction usable, and the read-back that follows is then the one
  * thing that decides the outcome.
  *
- * MySQL cannot express `ON CONFLICT`, and PostgreSQL and SQLite cannot express
- * `INSERT IGNORE`; the spelling differs per dialect but the semantics are the
- * same on all three.
+ * MySQL cannot express `ON CONFLICT`, so the spelling differs per dialect. The
+ * row that stands afterwards is the same on all three: this claim's where there
+ * was none, and the one already there, unchanged, where there was.
  */
 function insertIfAbsent(
   dialect: SupportedDialect,
@@ -275,7 +283,12 @@ function insertIfAbsent(
       ${futureExpression(dialect, DOCUMENT_LOCK_TTL_SECONDS)})`;
 
   if (dialect === "mysql") {
-    return sql`INSERT IGNORE INTO ${sql.identifier(DOCUMENT_LOCK_TABLE)} ${columns} ${values}`;
+    // Not `INSERT IGNORE`: on a row already there that takes a SHARED lock, and
+    // two claims each holding one then deadlock asking for the exclusive lock
+    // `lockRow` takes next. A no-op `ON DUPLICATE KEY UPDATE` takes the
+    // exclusive lock at once, so the second claim waits for the first.
+    return sql`INSERT INTO ${sql.identifier(DOCUMENT_LOCK_TABLE)} ${columns} ${values}
+        ON DUPLICATE KEY UPDATE ${sql.identifier("id")} = ${sql.identifier("id")}`;
   }
   return sql`INSERT INTO ${sql.identifier(DOCUMENT_LOCK_TABLE)} ${columns} ${values}
       ON CONFLICT (${sql.identifier("id")}) DO NOTHING`;
@@ -311,7 +324,8 @@ async function recordIfDisplaced(
   adapter: DrizzleAdapter,
   ref: DocumentRef,
   claimant: DocumentLockClaimant,
-  existing: LockRow
+  existing: LockRow,
+  notices: NoticesService | null
 ): Promise<void> {
   if (!existing.live || existing.ownerId === claimant.ownerId) return;
   // Loaded when a takeover happens, not with the repository: the service
@@ -320,8 +334,33 @@ async function recordIfDisplaced(
   // table. Every boot and every lock claim would otherwise load both for an
   // act that is rare.
   const { recordTakeoverEvent } = await import("./takeover-event");
-  await recordTakeoverEvent(ctx, adapter, ref, claimant, existing.ownerId);
+  await recordTakeoverEvent(
+    ctx,
+    adapter,
+    ref,
+    claimant,
+    existing.ownerId,
+    notices
+  );
 }
+
+/**
+ * The notices service, where a takeover can tell the person it displaces.
+ * The kind is loaded when a takeover is asked for, not with the repository,
+ * for the reason `recordIfDisplaced` loads the takeover's event lazily: its
+ * reads of documents and people are heavy, and a takeover is rare.
+ */
+async function takeoverNotices(): Promise<NoticesService | null> {
+  const { DOCUMENT_TAKEOVER_NOTICE } = await import("./takeover-notice");
+  return noticesReadyFor(DOCUMENT_TAKEOVER_NOTICE);
+}
+
+/**
+ * How often a claim or a renewal the database rolled back as a deadlock is run
+ * again. A try that was rolled back left nothing behind, a takeover's event and
+ * notice included, so running it again records nothing twice.
+ */
+const LOST_RACE_RETRIES = 3;
 
 /** Whether this existing claim may be replaced by the caller's. */
 function isTakeable(
@@ -461,55 +500,62 @@ export async function acquireDocumentLock(
   const key = keyFor(ref);
   const claimToken = randomUUID();
   const requestAccess = options?.requestAccess === true;
+  // Whether a takeover can tell the person it displaces, asked on the pool
+  // before the transaction opens: inside it, the notices service cannot look.
+  // Only a takeover displaces anyone, so only a takeover asks.
+  const notices = options?.takeover === true ? await takeoverNotices() : null;
 
-  return adapter.transaction(async ctx => {
-    // 🔴 INSERT FIRST, then lock. `lockRow` issues `SELECT ... FOR UPDATE`, and
-    // on a row that does not exist yet InnoDB answers that with a GAP lock —
-    // two contenders opening the same fresh document then deadlock, which is a
-    // failed acquisition on a path with no conflict in it. Creating the row
-    // first is atomic on every dialect and needs no prior lock, so by the time
-    // anything is locked the row is a real row and the lock is an ordinary one.
-    await ctx.runStatement(
-      insertIfAbsent(dialect, key, ref, claimant, claimToken)
-    );
-    await ctx.lockRow(DOCUMENT_LOCK_TABLE, key);
+  return adapter.transaction(
+    async ctx => {
+      // 🔴 INSERT FIRST, then lock. `lockRow` issues `SELECT ... FOR UPDATE`, and
+      // on a row that does not exist yet InnoDB answers that with a GAP lock —
+      // two contenders opening the same fresh document then deadlock, which is a
+      // failed acquisition on a path with no conflict in it. Creating the row
+      // first is atomic on every dialect and needs no prior lock, so by the time
+      // anything is locked the row is a real row and the lock is an ordinary one.
+      await ctx.runStatement(
+        insertIfAbsent(dialect, key, ref, claimant, claimToken)
+      );
+      await ctx.lockRow(DOCUMENT_LOCK_TABLE, key);
 
-    const existing = await readRow(ctx, dialect, key);
+      const existing = await readRow(ctx, dialect, key);
 
-    // Ours already: the insert above found no row and wrote this claim. Nothing
-    // to update, and no other outcome is possible for this token.
-    if (existing !== undefined && existing.claimToken === claimToken) {
-      return { status: "acquired", holder: toHolder(existing), claimToken };
-    }
+      // Ours already: the insert above found no row and wrote this claim. Nothing
+      // to update, and no other outcome is possible for this token.
+      if (existing !== undefined && existing.claimToken === claimToken) {
+        return { status: "acquired", holder: toHolder(existing), claimToken };
+      }
 
-    if (existing === undefined) lockRowVanished(key);
-    const takeable = isTakeable(existing, claimant, {
-      takeover: options?.takeover === true,
-      ...(options?.reclaimToken === undefined
-        ? {}
-        : { reclaimToken: options.reclaimToken }),
-    });
-    if (!takeable) {
-      return await refuse(ctx, dialect, key, existing, requestAccess);
-    }
+      if (existing === undefined) lockRowVanished(key);
+      const takeable = isTakeable(existing, claimant, {
+        takeover: options?.takeover === true,
+        ...(options?.reclaimToken === undefined
+          ? {}
+          : { reclaimToken: options.reclaimToken }),
+      });
+      if (!takeable) {
+        return await refuse(ctx, dialect, key, existing, requestAccess);
+      }
 
-    await ctx.runStatement(writeClaim(dialect, key, claimant, claimToken));
+      await ctx.runStatement(writeClaim(dialect, key, claimant, claimToken));
 
-    // Read back rather than trusting an affected-row count, which the dialects
-    // report inconsistently — and which counts a row matched but unchanged
-    // differently again.
-    const after = await readRow(ctx, dialect, key);
-    if (after === undefined) lockRowVanished(key);
+      // Read back rather than trusting an affected-row count, which the dialects
+      // report inconsistently — and which counts a row matched but unchanged
+      // differently again.
+      const after = await readRow(ctx, dialect, key);
+      if (after === undefined) lockRowVanished(key);
 
-    // 🔴 The TOKEN decides, not the owner. A concurrent acquisition by the same
-    // author writes a different token, so comparing owners would report both
-    // callers as holders of one claim and let either release the other's.
-    if (after.claimToken !== claimToken || !after.usable) {
-      return await refuse(ctx, dialect, key, after, requestAccess);
-    }
-    await recordIfDisplaced(ctx, adapter, ref, claimant, existing);
-    return { status: "acquired", holder: toHolder(after), claimToken };
-  });
+      // 🔴 The TOKEN decides, not the owner. A concurrent acquisition by the same
+      // author writes a different token, so comparing owners would report both
+      // callers as holders of one claim and let either release the other's.
+      if (after.claimToken !== claimToken || !after.usable) {
+        return await refuse(ctx, dialect, key, after, requestAccess);
+      }
+      await recordIfDisplaced(ctx, adapter, ref, claimant, existing, notices);
+      return { status: "acquired", holder: toHolder(after), claimToken };
+    },
+    { retryCount: LOST_RACE_RETRIES }
+  );
 }
 
 /**
@@ -528,38 +574,41 @@ export async function renewDocumentLock(
   const dialect = adapter.getCapabilities().dialect;
   const key = keyFor(ref);
 
-  return adapter.transaction(async ctx => {
-    await ctx.lockRow(DOCUMENT_LOCK_TABLE, key);
-    await ctx.runStatement(
-      sql`UPDATE ${sql.identifier(DOCUMENT_LOCK_TABLE)}
+  return await adapter.transaction(
+    async ctx => {
+      await ctx.lockRow(DOCUMENT_LOCK_TABLE, key);
+      await ctx.runStatement(
+        sql`UPDATE ${sql.identifier(DOCUMENT_LOCK_TABLE)}
           SET ${sql.identifier("expires_at")} = ${futureExpression(dialect, DOCUMENT_LOCK_TTL_SECONDS)}
           WHERE ${sql.identifier("id")} = ${key}
             AND ${sql.identifier("claim_token")} = ${claimToken}
             AND ${sql.identifier("expires_at")} > ${nowExpression(dialect)}`
-    );
-    const after = await readRow(ctx, dialect, key);
-    // No row at all means the claim lapsed and was swept, or its holder
-    // released it. Reported as lost WITHOUT a holder, which is a different
-    // answer from "somebody else has it" and leads the interface to offer
-    // resuming rather than requesting access.
-    if (after === undefined) return { status: "lost" };
-    // 🔴 Liveness is a PRECONDITION of renewal, not a consequence of it. Without
-    // the clause above, a heartbeat arriving after expiry — but before anyone
-    // else acquired — would revive a claim that was already free for the taking,
-    // and the author who was about to acquire would be refused by a lease that
-    // should not have existed.
-    if (after.claimToken !== claimToken || !after.usable) {
-      return { status: "lost", holder: toHolder(after) };
-    }
-    // The courtesy notice rides the answer the holder was already waiting for.
-    // Nothing here acts on it: a request does not shorten this lease, cannot
-    // refuse this renewal, and is not a step in any handover.
-    return {
-      status: "renewed",
-      holder: toHolder(after),
-      waiting: after.waiting,
-    };
-  });
+      );
+      const after = await readRow(ctx, dialect, key);
+      // No row at all means the claim lapsed and was swept, or its holder
+      // released it. Reported as lost WITHOUT a holder, which is a different
+      // answer from "somebody else has it" and leads the interface to offer
+      // resuming rather than requesting access.
+      if (after === undefined) return { status: "lost" };
+      // 🔴 Liveness is a PRECONDITION of renewal, not a consequence of it. Without
+      // the clause above, a heartbeat arriving after expiry — but before anyone
+      // else acquired — would revive a claim that was already free for the taking,
+      // and the author who was about to acquire would be refused by a lease that
+      // should not have existed.
+      if (after.claimToken !== claimToken || !after.usable) {
+        return { status: "lost", holder: toHolder(after) };
+      }
+      // The courtesy notice rides the answer the holder was already waiting for.
+      // Nothing here acts on it: a request does not shorten this lease, cannot
+      // refuse this renewal, and is not a step in any handover.
+      return {
+        status: "renewed",
+        holder: toHolder(after),
+        waiting: after.waiting,
+      };
+    },
+    { retryCount: LOST_RACE_RETRIES }
+  );
 }
 
 /**

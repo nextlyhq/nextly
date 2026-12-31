@@ -14,6 +14,8 @@ import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { OUTLINE_INDENT_PX } from "./support/builder-outline";
+import { SAVE_LANDS_MS, saveLanded } from "./support/builder-save";
 import { LOCK } from "./support/locks";
 import {
   createEntry,
@@ -67,7 +69,7 @@ async function says(page: Page, text: string): Promise<void> {
 
 /**
  * Drag a row by its handle onto another row, the pointer moved `levels` of
- * indent sideways (20px each) on the way: as a person drags, in small steps,
+ * indent sideways (`OUTLINE_INDENT_PX` each) on the way: as a person drags, in small steps,
  * past the 8px it takes to start.
  */
 async function drag(
@@ -86,7 +88,7 @@ async function drag(
   await page.mouse.down();
   await page.mouse.move(x, y + 12, { steps: 4 });
   await page.mouse.move(
-    x + levels * 20 + (levels ? 6 : 0),
+    x + levels * OUTLINE_INDENT_PX + (levels ? 6 : 0),
     target.y + target.height / 2,
     {
       steps: 16,
@@ -131,9 +133,7 @@ async function saveConfirming(
   await review.getByRole("button").last().click();
   expect((await settingsSaved).ok()).toBe(true);
   await expect(review).toHaveCount(0);
-  await expect(
-    page.getByText("No unsaved changes", { exact: true })
-  ).toBeVisible();
+  await saveLanded(page);
 }
 
 /**
@@ -174,8 +174,8 @@ test.describe("moving fields in the Builder outline", () => {
   });
 
   // In afterEach, so it runs when a test fails too. The migration files the
-  // writes leave stay in the playground's ignored migrations folder: the
-  // server's ledger records them as applied.
+  // writes leave stay until the run ends, owed to its teardown by
+  // `createRuntimeCollection`: the server's ledger records them as applied.
   test.afterEach(async ({ page }) => {
     await removeRuntimeCollection(page.request, slug);
   });
@@ -192,6 +192,7 @@ test.describe("moving fields in the Builder outline", () => {
       "summary_a",
     ]);
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saveLanded(page);
     await expect
       .poll(async () => (await storedOrder(page, slug)).slice(0, 2))
       .toEqual(["summary_b", "summary_a"]);
@@ -257,10 +258,11 @@ test.describe("moving fields in the Builder outline", () => {
     await expect(row(page, "meta/summary_b")).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     // The server's reason, as written, is the field's error: on its row, and
-    // counted beside Save.
+    // counted beside Save. The refusal is this save's answer, so it is waited
+    // for as long as a save may take to land.
     await expect(
       row(page, "meta/summary_b").getByText("Has an error", { exact: true })
-    ).toBeVisible();
+    ).toBeVisible({ timeout: SAVE_LANDS_MS });
     await expect(
       page.getByRole("button", { name: "1 error: show the next" })
     ).toBeVisible();

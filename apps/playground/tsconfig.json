@@ -53,6 +53,59 @@
       "nextly/field-catalog": [
         "../../packages/nextly/src/collections/fields/catalog.ts"
       ],
+      // And for the AI plugin, which names its roles and test codes from here,
+      // on the browser suite's server.
+      "nextly/ai-contract": [
+        "../../packages/nextly/src/domains/ai/ai-contract.ts"
+      ],
+      // Every other subpath whose source is not at its own name. The browser
+      // suites' server and the seed ask for whichever a plugin's entry
+      // reaches; `nextly-source-paths.test.ts` names one that is missing.
+      "nextly/testing/widget-card": [
+        "../../packages/nextly/src/plugins/test-widget-card.ts"
+      ],
+      "nextly/widget-gate": [
+        "../../packages/nextly/src/domains/widgets/gate.ts"
+      ],
+      "nextly/widget-result": [
+        "../../packages/nextly/src/domains/widgets/result.ts"
+      ],
+      "nextly/document-lock": [
+        "../../packages/nextly/src/domains/document-lock/contract.ts"
+      ],
+      "nextly/translation-filter-states": [
+        "../../packages/nextly/src/domains/i18n/translation-filter-states.ts"
+      ],
+      "nextly/translation-queue-states": [
+        "../../packages/nextly/src/domains/i18n/translation-queue-states.ts"
+      ],
+      "nextly/deprecation-notice": [
+        "../../packages/nextly/src/shared/lib/deprecation-notice.ts"
+      ],
+      "nextly/admin-root-exports": [
+        "../../packages/nextly/src/plugins/codegen/admin-root-exports.ts"
+      ],
+      "nextly/attention-keys": [
+        "../../packages/nextly/src/domains/widgets/attention-keys.ts"
+      ],
+      "nextly/card-geometry": [
+        "../../packages/nextly/src/domains/widgets/card-geometry.ts"
+      ],
+      "nextly/comparison-baseline-name": [
+        "../../packages/nextly/src/domains/versions/comparison-baseline-name.ts"
+      ],
+      "nextly/agent-tools": [
+        "../../packages/nextly/src/operations/agent-tools.ts"
+      ],
+      "nextly/admin-path": [
+        "../../packages/nextly/src/auth/redirect/sanitize-admin-path.ts"
+      ],
+      "nextly/media-categories": [
+        "../../packages/nextly/src/domains/media/media-categories.ts"
+      ],
+      "nextly/core-widget-data": [
+        "../../packages/nextly/src/domains/widgets/core-widgets/data.ts"
+      ],
       "nextly/*": ["../../packages/nextly/src/*"],
       "@nextlyhq/adapter-drizzle": [
         "../../packages/adapter-drizzle/src/index.ts"

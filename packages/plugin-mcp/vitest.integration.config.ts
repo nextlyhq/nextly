@@ -7,8 +7,12 @@
 // step for the runner.
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 export default defineConfig({
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },
@@ -21,5 +25,8 @@ export default defineConfig({
     // Each test boots its own instance against a shared in-memory database, so
     // the files cannot safely interleave.
     fileParallelism: false,
+    // The MySQL leg hands every package the same `--shard` of fourteen, and this suite has fewer files
+    // than that: a shard holding none of them passes rather than failing before a test runs.
+    passWithNoTests: true,
   },
 });

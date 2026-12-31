@@ -126,7 +126,7 @@ export async function readSetupState(
 export async function readerSetup(
   probe: ConditionProbe,
   repository?: DashboardPreferences
-): Promise<{ state: SetupState; setup: SetupAnswer }> {
+): Promise<{ state: SetupState; setup: SetupAnswer; answer: SetupAnswer }> {
   const { caller } = probe;
   const [state, answer] = await Promise.all([
     caller.authenticatedScope?.actorType === "apiKey"
@@ -134,5 +134,6 @@ export async function readerSetup(
       : readSetupState(caller.user.id, repository),
     probe.setup(),
   ]);
-  return { state, setup: withSkips(answer, state.skipped) };
+  // `answer` as the steps stand, before any skip, so a caller can judge it again over newer skips.
+  return { state, setup: withSkips(answer, state.skipped), answer };
 }

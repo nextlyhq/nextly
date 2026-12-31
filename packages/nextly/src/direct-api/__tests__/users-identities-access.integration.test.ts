@@ -37,6 +37,7 @@ import {
 } from "../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../routeHandler";
 import { Nextly } from "../nextly";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 /** The origin the test requests are addressed to, which is the app's own. */
 const OWN_ORIGIN = "http://localhost";
@@ -189,7 +190,7 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
       });
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       // What a real boot does before serving anything: the harness boots
       // without it, and the roles below are made of these permissions.
       const seeder = t.getService("permissionSeedService") as unknown as {
@@ -567,7 +568,11 @@ describe.each(getConfiguredTestDialects())(
           new Nextly({
             overrideAccess: false,
             user: { id: lackerId },
-            actor: { actorType: "apiKey", permissions },
+            actor: {
+              actorType: "apiKey",
+              permissions,
+              grants: grantsNamed(permissions),
+            },
           });
 
         const without = keyed([]);

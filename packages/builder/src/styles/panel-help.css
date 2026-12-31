@@ -1,0 +1,118 @@
+/*
+ * The help every builder panel draws the same way (`panels/panel-help`): the
+ * ⓘ beside its title, the one short line under the title, and the empty state
+ * that teaches its first use. Tokens only, so light and dark both hold.
+ */
+
+/* The title and its ⓘ, on one line; the title keeps its panel's spacing. */
+.nx-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+/* A target of 24 by 24 at least (WCAG 2.5.8), quiet until pointed at. */
+.nx-panel-info {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  color: var(--nx-builder-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.nx-panel-info:hover,
+.nx-panel-info[data-state="open"] {
+  color: var(--nx-builder-text);
+  background: var(--nx-accent);
+}
+
+.nx-panel-info:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+/* What the ⓘ opens: a few sentences, kept narrow enough to read at a glance. */
+.nx-panel-info__popup {
+  width: min(18rem, calc(100vw - 2rem));
+  padding: 0.5rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--nx-popover-foreground);
+}
+
+.nx-panel-info__popup p {
+  margin: 0;
+}
+
+/* The one short line under a panel's title. */
+.nx-panel-head__line {
+  margin: 0;
+  padding: 0 0.75rem 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--nx-muted-foreground);
+}
+
+/*
+ * A panel with nothing in it yet: what is missing, how to start, the button.
+ * Lined up with the panel's own column (its search, its rows); the panels
+ * whose body has no inset of their own give it one below.
+ */
+.nx-panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  padding: 0.75rem 0;
+  text-align: start;
+}
+
+.nx-components-panel .nx-panel-empty {
+  padding-inline: 0.75rem;
+}
+
+/*
+ * In Add's list, the list's empty slot drops its centred padding and keeps the
+ * panel's inset, so the empty state lines up with the search above it.
+ */
+.nx-insert-panel__list [cmdk-empty]:has(> .nx-panel-empty) {
+  padding: 0 0.75rem;
+}
+
+.nx-panel-empty__title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--nx-builder-text);
+}
+
+.nx-panel-empty__line {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-panel-empty__action {
+  margin-top: 0.375rem;
+}
+
+/*
+ * A Design group whose heading folds draws the ⓘ beside its heading, while
+ * what the group shows when folded keeps the end of the row.
+ */
+.nx-vars__group-head > .nx-panel-info {
+  order: 1;
+  margin-inline-end: auto;
+}
+
+.nx-vars__group-head:has(> .nx-panel-info) > .nx-vars__group-summary {
+  order: 2;
+}

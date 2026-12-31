@@ -1,0 +1,24 @@
+---
+title: AI_PROVIDER_TIMED_OUT
+description: "The AI provider didn't answer an AI task's request in time: every try ran past its time limit, or the run's deadline came first, so nothing was written."
+---
+
+## Cause
+
+The AI provider didn't answer an AI task's request in time: every try ran past its time limit, or the run's deadline came first, so nothing was written.
+
+Each try at the model has a time limit of a minute, and the whole call, retries and fallback included, has a deadline of two and a half minutes. A try that runs past its limit is stopped and tried again, at most twice, and each try gets no more than what is left of the deadline. No try or fallback starts with under ten seconds left, so a run ends with this code when its tries timed out or the deadline came first. A role with a fallback on another provider asks the fallback first, while time is left. The site's host may also stop a long request: long runs belong in a background job rather than a request someone waits on.
+
+## Fix
+
+- Run the task again later: the provider may be overloaded.
+- Map the role to a faster model, or give it a fallback on another provider, in **Settings › AI**.
+
+## Example
+
+```text
+✗ The AI provider "openai" didn't answer the "writer" role's request in time, after 3 tries. Nothing was written.
+  Why:  Each try at the model has a time limit, and the whole run has a deadline: a try that runs past its limit is stopped and retried, at most twice, while enough of the deadline is left. The provider may be overloaded, or the model slow for this request.
+  Next: Run the task again later, or map the role to a faster model or give it a fallback in Settings › AI.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-timed-out  (AI_PROVIDER_TIMED_OUT)
+```

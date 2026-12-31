@@ -67,7 +67,7 @@ async function openBackground(page: Page): Promise<Locator> {
     .first();
   await expect(section).toBeVisible({ timeout: 60_000 });
   await section.click({ position: { x: 6, y: 6 } });
-  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const inspector = page.getByRole("complementary", { name: "Right panel" });
   await expect(inspector.locator("[data-block-card]")).toBeVisible();
   await inspector.getByRole("tab", { name: "Style", exact: true }).click();
   const heading = inspector
@@ -95,7 +95,9 @@ async function setInspectorWidth(
   inspector: Locator,
   width: number
 ): Promise<number> {
-  const handle = page.getByRole("separator", { name: "Canvas and inspector" });
+  const handle = page.getByRole("separator", {
+    name: "Canvas and right panel",
+  });
   const now = async () =>
     Math.round((await inspector.boundingBox())?.width ?? 0);
   for (let press = 0; press < 40 && (await now()) < width; press++) {

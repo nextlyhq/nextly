@@ -250,14 +250,19 @@ async function created(
 ): Promise<StoredRedirect | Refusal> {
   const slug = redirectsSlug(ctx);
   const saved = redirectOf(
-    await ctx.services.collections.createEntryInTransaction(transaction, slug, {
-      ...fields,
-      sourceKey: redirectKey(input.locale, from.source),
-      source: from.source,
-      locale: input.locale,
-      origin: input.origin,
-      addedBy: input.addedBy ?? null,
-    })
+    await ctx.services.collections.createEntryInTransaction(
+      transaction,
+      slug,
+      {
+        ...fields,
+        sourceKey: redirectKey(input.locale, from.source),
+        source: from.source,
+        locale: input.locale,
+        origin: input.origin,
+        addedBy: input.addedBy ?? null,
+      },
+      { as: "system" }
+    )
   );
   const { refused } = await ctx.publicAddresses.move(
     [
@@ -272,7 +277,8 @@ async function created(
   await ctx.services.collections.deleteEntryInTransaction(
     transaction,
     slug,
-    saved.id
+    saved.id,
+    { as: "system" }
   );
   return {
     refused: `${from.source} is the address of a published page, so it can't redirect. Give that page another address first.`,
@@ -314,7 +320,8 @@ async function pointedOn(
           target: withQueryOf(final, before.target),
           targetKey,
           _overwrite: true,
-        }
+        },
+        { as: "system" }
       );
     }
     repointed += page.length;
@@ -517,7 +524,8 @@ export async function putRedirect(
             transaction,
             read.slug,
             edited.id,
-            { ...fields, _overwrite: true }
+            { ...fields, _overwrite: true },
+            { as: "system" }
           )
         );
   if ("refused" in saved) return saved;
@@ -561,7 +569,8 @@ async function putGone(
             transaction,
             redirectsSlug(ctx),
             edited.id,
-            { ...fields, _overwrite: true }
+            { ...fields, _overwrite: true },
+            { as: "system" }
           )
         );
   if ("refused" in saved) return saved;
@@ -610,7 +619,8 @@ export async function removeRedirect(
   await ctx.services.collections.deleteEntryInTransaction(
     transaction,
     read.slug,
-    id
+    id,
+    { as: "system" }
   );
   return found;
 }
@@ -628,6 +638,7 @@ export async function dropReplacedRedirect(
   await ctx.services.collections.deleteEntryInTransaction(
     transaction,
     redirectsSlug(ctx),
-    id
+    id,
+    { as: "system" }
   );
 }

@@ -49,7 +49,12 @@ import type { AuthRouterDeps } from "./router";
 export const UNKNOWN_SOURCE_CEILING_MULTIPLE = 100;
 
 /** The stored tokens whose owner the limiter can ask about. */
-export type StoredTokenKind = "reset" | "verification" | "invite";
+export type StoredTokenKind =
+  | "reset"
+  | "verification"
+  | "invite"
+  // A first administrator's one-time link, kept with core's one-purpose secrets.
+  | "first-admin";
 
 /**
  * The routes that consume a token, and where it is read from. A pending token
@@ -59,6 +64,7 @@ const TOKEN_ROUTES: Readonly<Record<string, StoredTokenKind | "pending">> = {
   "reset-password": "reset",
   "verify-email": "verification",
   "accept-invite": "invite",
+  "first-admin-link": "first-admin",
   "set-initial-password": "pending",
   "challenge/resolve": "pending",
 };

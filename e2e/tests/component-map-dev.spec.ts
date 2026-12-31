@@ -10,7 +10,11 @@ import {
   treeKillCommand,
 } from "../../scripts/pnpm-invocation.mjs";
 
-import { cleanUpNextWrites, stop } from "../support/playground-dev-server";
+import {
+  cleanUpNextWrites,
+  freePort,
+  stop,
+} from "../support/playground-dev-server";
 
 import { E2E_NEXTLY_SECRET } from "./support/preview-links";
 import { test } from "./support/test";
@@ -51,9 +55,14 @@ test.describe.configure({
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NEXTLY_ROOT = path.resolve(HERE, "..", "..");
 const PLAYGROUND = path.join(NEXTLY_ROOT, "apps", "playground");
-const SUITE_PORT = Number(process.env.E2E_PORT) || 3100;
-const FIXTURE_PORT = SUITE_PORT + 9;
-const FIXTURE_URL = `http://localhost:${FIXTURE_PORT}`;
+/**
+ * Where this spec's server answers: a port no process holds when the spec
+ * starts, chosen by the operating system. A fixed offset from the suite's port
+ * landed on the next worktree slot's own port (the slots are ten apart), and a
+ * dev server another checkout ran there answered the health route, so the
+ * spec read that server rather than its own.
+ */
+let fixtureUrl = "";
 const MISSING = "missing-widget-fixture/never-built";
 const COMPONENT = "@nextly-e2e/missing-widget-fixture/admin#NeverBuilt";
 /** This spec's own build directory and database, removed when it ends. */
@@ -71,10 +80,17 @@ let output = "";
 /** Removes the agent files `next dev` writes into the app root, if it wrote them. */
 let cleanNextWrites: (() => void) | undefined;
 
-/** Waits for the server to answer its health route, or fails with its log. */
+/**
+ * Waits for the server to answer its health route, or fails with its log, as
+ * soon as it has exited: an answer after that would come from another process.
+ */
 async function waitForHealth(url: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    const exited =
+      server !== undefined &&
+      (server.exitCode !== null || server.signalCode !== null);
+    if (exited) break;
     try {
       const res = await fetch(`${url}/api/health`);
       if (res.ok) return;
@@ -105,9 +121,11 @@ test.beforeAll(async () => {
   test.setTimeout(SEED_BUDGET_MS + BOOT_BUDGET_MS + HOOK_MARGIN_MS);
   removeOwnFiles();
   cleanNextWrites = cleanUpNextWrites();
+  const fixturePort = await freePort();
+  fixtureUrl = `http://localhost:${fixturePort}`;
   const env = {
     ...process.env,
-    PORT: String(FIXTURE_PORT),
+    PORT: String(fixturePort),
     NEXTLY_SECRET: E2E_NEXTLY_SECRET,
     DB_DIALECT: "sqlite",
     DATABASE_URL: `file:${DB_FILE}`,
@@ -144,7 +162,7 @@ test.beforeAll(async () => {
       "next",
       "dev",
       "--port",
-      String(FIXTURE_PORT),
+      String(fixturePort),
     ],
     process.platform,
     env
@@ -165,7 +183,7 @@ test.beforeAll(async () => {
   }
   // A cold development boot compiles on first request, so the health route
   // can take as long as the suite's own server allows for its boot.
-  await waitForHealth(FIXTURE_URL, BOOT_BUDGET_MS);
+  await waitForHealth(fixtureUrl, BOOT_BUDGET_MS);
 });
 
 test.afterAll(async () => {
@@ -217,7 +235,7 @@ test.describe("a development server missing a widget's component, with regenerat
     request,
   }) => {
     test.setTimeout(240_000);
-    const admin = await request.get(`${FIXTURE_URL}/admin`, {
+    const admin = await request.get(`${fixtureUrl}/admin`, {
       timeout: 200_000,
     });
     expect(admin.status()).toBe(200);
@@ -239,17 +257,17 @@ test.describe("a development server missing a widget's component, with regenerat
     // signed-in frame's account menu, not by `main`: the signed-out screens
     // draw a `main` too, and the sign-in screen shows one while the server
     // is still starting, before the dev user is signed in.
-    await page.goto(`${FIXTURE_URL}/admin`, { timeout: 200_000 });
+    await page.goto(`${fixtureUrl}/admin`, { timeout: 200_000 });
     await expect(
       page.getByRole("button", { name: "User profile menu" })
     ).toBeVisible({ timeout: 60_000 });
     const read = await page.request.get(
-      `${FIXTURE_URL}/admin/api/dashboard/layout`
+      `${fixtureUrl}/admin/api/dashboard/layout`
     );
     expect(read.ok(), await read.text()).toBe(true);
     const layout = (await read.json()) as Layout;
     const write = await page.request.put(
-      `${FIXTURE_URL}/admin/api/dashboard/layout`,
+      `${fixtureUrl}/admin/api/dashboard/layout`,
       {
         data: {
           placements: [
@@ -269,7 +287,7 @@ test.describe("a development server missing a widget's component, with regenerat
     );
     expect(write.ok(), await write.text()).toBe(true);
 
-    await page.goto(`${FIXTURE_URL}/admin`);
+    await page.goto(`${fixtureUrl}/admin`);
     const card = page.getByRole("region", { name: "Never built" });
     await expect(card).toHaveAttribute("data-state", "error", {
       timeout: 60_000,

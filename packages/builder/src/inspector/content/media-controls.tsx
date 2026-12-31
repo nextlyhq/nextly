@@ -10,6 +10,7 @@
 import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { FieldRow } from "../field-row";
 import { propLabel } from "../inspector";
 
 import type {
@@ -81,10 +82,14 @@ export function MediaField({
   const Picker = services?.MediaPicker;
   const name = picked?.id === stored ? picked?.filename : undefined;
   return (
-    <div className="nx-inspector__field" data-content-control="media">
-      <p className="nx-inspector__field-name" id={`${id}-label`}>
-        {label}
-      </p>
+    // Media is a wide value: its label above, the file and its actions the
+    // row's width under it.
+    <FieldRow
+      type="above"
+      label={label}
+      labelId={`${id}-label`}
+      data-content-control="media"
+    >
       <div
         className="nx-inspector__media"
         role="group"
@@ -127,7 +132,7 @@ export function MediaField({
           </Button>
         )}
       </div>
-    </div>
+    </FieldRow>
   );
 }
 

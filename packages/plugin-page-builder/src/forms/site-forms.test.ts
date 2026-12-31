@@ -70,9 +70,9 @@ describe("the site's forms service", () => {
         provider: "forms",
         ref: "quote",
       });
-      expect(
-        "script" in described ? described.script?.module : undefined
-      ).toBe(`/site${module}`);
+      expect("script" in described ? described.script?.module : undefined).toBe(
+        `/site${module}`
+      );
     } finally {
       vi.unstubAllEnvs();
     }
@@ -81,9 +81,7 @@ describe("the site's forms service", () => {
       provider: "forms",
       ref: "quote",
     });
-    expect("script" in atRoot ? atRoot.script?.module : undefined).toBe(
-      module
-    );
+    expect("script" in atRoot ? atRoot.script?.module : undefined).toBe(module);
   });
 
   it("names the documents the receiver reads, under the host's names", () => {
@@ -159,5 +157,33 @@ describe("the site's forms service", () => {
     expect(
       await service().describe({ provider: "gone", ref: "r1" }, undefined)
     ).toEqual({ unavailable: "missing" });
+  });
+
+  it("names the tags a write to a picked form expires, as its provider names them", () => {
+    const cacheTags = vi.fn((ref: string) => [`nextly:acme-forms:id:${ref}`]);
+    const forms = service({
+      id: "acme",
+      label: "Acme",
+      list: async () => [],
+      describe: async () => ({ unavailable: "missing" }),
+      accept: async () => ({ kind: "failed" }),
+      cacheTags,
+    });
+    expect(forms.cacheTags?.({ provider: "acme", ref: "r1" })).toEqual([
+      "nextly:acme-forms:id:r1",
+    ]);
+    expect(cacheTags).toHaveBeenCalledWith("r1");
+  });
+
+  it("names no tags for a form whose provider names none, or is not installed", () => {
+    const forms = service({
+      id: "acme",
+      label: "Acme",
+      list: async () => [],
+      describe: async () => ({ unavailable: "missing" }),
+      accept: async () => ({ kind: "failed" }),
+    });
+    expect(forms.cacheTags?.({ provider: "acme", ref: "r1" })).toEqual([]);
+    expect(forms.cacheTags?.({ provider: "gone", ref: "r1" })).toEqual([]);
   });
 });

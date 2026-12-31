@@ -20,25 +20,33 @@
  * language's content is its own newest version with the shared values the save wrote.
  *
  * @module domains/workflows/approval-follows-content
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  TransactionContext,
+  WhereCondition,
+} from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import { webhookActorOf, type RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors";
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
+import { markWriteIntegrityFailure } from "../../shared/write-integrity";
 import {
   contentEventKind,
   registerContentEventKind,
   type ContentEventKind,
 } from "../content-events/kinds";
 import {
+  recordSaveEvent,
   recordWriteEvent,
   type StatusMove,
   type WriteEventDeps,
 } from "../content-events/write-event";
+import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../i18n/translated-as-stored";
 import { liveColumnNames } from "../schema/pipeline/diff/introspect-live";
 import { lockDocument } from "../versions/history-locks";
 import { snapshotRecord } from "../versions/shared-publish-base";
@@ -115,8 +123,6 @@ const MAX_WITHDRAW_ATTEMPTS = 3;
 
 /**
  * A save that recorded a version, as its write path knows it.
- *
- * @experimental
  */
 export interface RecordedSave {
   document: ReviewDocument;
@@ -290,13 +296,19 @@ async function withdrawPart(
   content: PartContent | null
 ): Promise<boolean> {
   const { workflow, definitionHash } = c.registered;
-  const written = await updateReviewState(c.tx, state, state.revision, {
-    approval: null,
-    stage: workflow.onEdit.to,
-    enteredAt: c.now,
-    definitionHash,
-    ...(c.accountable !== null ? { enteredBy: c.accountable } : {}),
-  });
+  const written = await updateReviewState(
+    c.tx,
+    state,
+    state.revision,
+    {
+      approval: null,
+      stage: workflow.onEdit.to,
+      enteredAt: c.now,
+      definitionHash,
+      ...(c.accountable !== null ? { enteredBy: c.accountable } : {}),
+    },
+    workflow.slug
+  );
   if (!written) return false;
   await pinEnteringReview(c.tx, workflow, state, {
     from: state.stage,
@@ -352,8 +364,6 @@ async function approvedParts(
  * Withdraws each approval a save left behind, in the save's transaction `tx`: see the module.
  * Does nothing for a save that recorded no version, a document no workflow is attached to, or one
  * with no approved part.
- *
- * @experimental
  */
 export async function withdrawApprovalsOnSave(
   tx: TransactionContext,
@@ -500,8 +510,6 @@ function publishes(move: StatusMove, write: { isCreate?: boolean }): boolean {
  * a publish closes the part's review cycle. A language's publish releases that language's slots;
  * the document's own status published releases every part's. Decided by the rule that decides a
  * publish everywhere else (`statusEventsFor`), so history and these pins never disagree.
- *
- * @experimental
  */
 export async function releaseWorkflowPinsOnPublish(
   tx: TransactionContext,
@@ -522,12 +530,14 @@ export async function releaseWorkflowPinsOnPublish(
 
 /**
  * The review states of one collection's or Single's documents holding an approval given under
- * another definition than `definitionHash`, read on `db`.
+ * another definition than `definitionHash`, read on `db`; only those that also meet `conditions`
+ * where some are given (one document's, for a restore).
  */
 async function approvalsUnderOtherHash(
   db: ReviewStatesDb,
   entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
-  definitionHash: string
+  definitionHash: string,
+  conditions: readonly WhereCondition[] = []
 ): Promise<ReviewState[]> {
   const rows = await db.select<{ entryId: string; part: string | null }>(
     REVIEW_STATES_TABLE,
@@ -538,6 +548,7 @@ async function approvalsUnderOtherHash(
           { column: "scopeSlug", op: "=", value: entity.scopeSlug },
           { column: "approvedVersionNo", op: "IS NOT NULL" },
           { column: "definitionHash", op: "!=", value: definitionHash },
+          ...conditions,
         ],
       },
     }
@@ -583,7 +594,8 @@ async function approvalsUnderEarlierDefinitions(
  */
 async function withdrawUnderDefinition(
   tx: TransactionContext,
-  adapter: DrizzleAdapter,
+  // Only its dialect and locking are read, by the event writer, so a restore's adapter will do.
+  adapter: WriteEventDeps["adapter"],
   registered: RegisteredWorkflow,
   stale: ReviewState
 ): Promise<void> {
@@ -594,12 +606,13 @@ async function withdrawUnderDefinition(
   // Approved again under this definition, or withdrawn, since it was found: nothing left to do.
   if (!state?.approval || state.definitionHash === definitionHash) return;
   const to = workflow.approvalsWithdrawnTo;
-  const written = await updateReviewState(tx, state, state.revision, {
-    approval: null,
-    stage: to,
-    enteredAt: new Date(),
-    definitionHash,
-  });
+  const written = await updateReviewState(
+    tx,
+    state,
+    state.revision,
+    { approval: null, stage: to, enteredAt: new Date(), definitionHash },
+    workflow.slug
+  );
   if (!written) return;
   const shown = await shownVersionOn(tx, state, state.part);
   await pinEnteringReview(tx, workflow, state, {
@@ -625,7 +638,11 @@ async function withdrawUnderDefinition(
   );
 }
 
-/** Whether the database holds the review states table: none before its migrations. */
+/**
+ * Whether the database holds the review states table as this release reads it: none before its
+ * migrations, and none to read before `nextly migrate` adds its `workflow` column, which every
+ * read of the table names.
+ */
 async function reviewStatesTableExists(
   adapter: DrizzleAdapter
 ): Promise<boolean> {
@@ -634,7 +651,7 @@ async function reviewStatesTableExists(
     adapter.getCapabilities().dialect,
     [REVIEW_STATES_TABLE]
   );
-  return live.has(REVIEW_STATES_TABLE);
+  return live.get(REVIEW_STATES_TABLE)?.has("workflow") === true;
 }
 
 /**
@@ -644,8 +661,6 @@ async function reviewStatesTableExists(
  * the person accountable it had, and a `workflow-approval-withdrawn-by-definition` event records
  * it as the system's act. A workflow that keeps approvals keeps them as they are. Nothing is read
  * on a database the review states table is not on yet (before its migrations), which holds none.
- *
- * @experimental
  */
 export async function withdrawApprovalsUnderEarlierDefinitions(
   adapter: DrizzleAdapter,
@@ -665,6 +680,126 @@ export async function withdrawApprovalsUnderEarlierDefinitions(
       await adapter.transaction(tx =>
         withdrawUnderDefinition(tx, adapter, registered, stale)
       );
+    }
+  }
+}
+
+/**
+ * Withdraws on `tx` the approvals one document holds that were given under an earlier definition
+ * than `registered`'s current one, as {@link withdrawApprovalsUnderEarlierDefinitions} withdraws
+ * them at a start, by the same reads and writes narrowed to the document: for a document whose
+ * review states were just written back, such as a restore from the trash. Nothing where the
+ * workflow keeps approvals.
+ */
+export async function withdrawDocumentApprovalsUnderEarlierDefinitions(
+  tx: TransactionContext,
+  adapter: WriteEventDeps["adapter"],
+  registered: RegisteredWorkflow,
+  document: ReviewDocument
+): Promise<void> {
+  if (registered.workflow.keepApprovals) return;
+  const found = await approvalsUnderOtherHash(
+    tx,
+    { scopeKind: document.scopeKind, scopeSlug: document.scopeSlug },
+    registered.definitionHash,
+    [{ column: "entryId", op: "=", value: document.entryId }]
+  );
+  for (const stale of found) {
+    await withdrawUnderDefinition(tx, adapter, registered, stale);
+  }
+}
+
+/**
+ * A save in a document's history (`recordSaveEvent`) and, on the same transaction, each approval it
+ * left behind withdrawn (`withdrawApprovalsOnSave`): the one step every save of an entry or a Single
+ * that records a version takes, so a save of either that changes approved content withdraws that
+ * approval alike. `inPlaceTranslated` is as {@link RecordedSave} names it. A failure of either is
+ * the write's: the transaction must keep neither a save its history missed nor one that left an
+ * approval standing over content it no longer covers (`markWriteIntegrityFailure`).
+ */
+export async function recordSaveWithdrawingApprovals(
+  tx: TransactionContext,
+  deps: WriteEventDeps,
+  save: Parameters<typeof recordSaveEvent>[2] & {
+    subject: { kind: ReviewDocument["scopeKind"]; slug: string; id: string };
+  },
+  inPlaceTranslated: readonly string[] | null
+): Promise<void> {
+  try {
+    await recordSaveEvent(tx, deps, save);
+    await withdrawApprovalsOnSave(tx, deps, {
+      document: {
+        scopeKind: save.subject.kind,
+        scopeSlug: save.subject.slug,
+        entryId: save.subject.id,
+      },
+      versionNo: save.versionNo,
+      locale: save.locale ?? null,
+      actor: save.actor,
+      personName: save.personName ?? null,
+      inPlaceTranslated,
+    });
+  } catch (err) {
+    throw markWriteIntegrityFailure(err);
+  }
+}
+
+/**
+ * The translated fields of a document written in place, for the approvals its save withdraws
+ * (`RecordedSave.inPlaceTranslated`): every field a language keeps on its own, as the storage keeps
+ * them (`translatedAsStored`: a relation kept in a junction is every language's, whatever it
+ * declares), or null when the collection or Single keeps no translations. `entity` is its record
+ * as the write read it, whose `localized` flag is read by a guard.
+ */
+export function translatedInPlace(
+  entity: unknown,
+  fields: readonly unknown[]
+): string[] | null {
+  const localized =
+    typeof entity === "object" &&
+    entity !== null &&
+    "localized" in entity &&
+    entity.localized === true;
+  if (!localized) return null;
+  return [...translatedAsStored(translationColumnsOf(fields), fields).whole];
+}
+
+/**
+ * Withdraw the approvals a field rewrite's changes no longer match, as each save of a changed copy
+ * withdraws them (`withdrawApprovalsOnSave`): the live copy's version, judged with the translated
+ * fields written in place (`inPlaceTranslated`, as an in-place save's is), and each draft's version
+ * alone. The one step an entry's rewrite and a Single's take. A failure is the write's: the
+ * rewrite must not stand over an approval it could not withdraw.
+ */
+export async function withdrawApprovalsOnRewrite(
+  tx: TransactionContext,
+  deps: WriteEventDeps,
+  rewrite: {
+    document: ReviewDocument;
+    actor: RequestActor;
+    personName: string | null;
+    inPlaceTranslated: readonly string[] | null;
+  },
+  saves: readonly {
+    versionNo: number | null;
+    locale: string | null;
+    live: boolean;
+  }[]
+): Promise<void> {
+  for (const save of saves) {
+    try {
+      await withdrawApprovalsOnSave(tx, deps, {
+        document: rewrite.document,
+        versionNo: save.versionNo,
+        locale: save.locale,
+        actor: rewrite.actor,
+        personName: rewrite.personName,
+        // The live copy's change is judged in every language it reaches: a shared value is shown
+        // in each, so each language's approval is judged with it laid over.
+        inPlaceTranslated: save.live ? rewrite.inPlaceTranslated : null,
+      });
+    } catch (err) {
+      throw markWriteIntegrityFailure(err);
     }
   }
 }

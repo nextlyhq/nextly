@@ -1,4 +1,5 @@
 import { getEventBus } from "./event-bus";
+import type { ListenerEntry } from "./listener-entry";
 
 /**
  * @experimental Best-effort emit: never throws into the caller. Use at
@@ -23,7 +24,7 @@ export function safeEmit(name: string, payload: unknown): void {
 export function emitDocumentEvent(
   event: "published" | "statusChanged" | "statusTransition",
   collection: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown> & { data: ListenerEntry }
 ): void {
   safeEmit(`document.${event}`, { collection, ...payload });
 }

@@ -3,8 +3,8 @@
  *
  * - A size for the chart engine's container. jsdom lays nothing out, so every element measures 0
  *   by 0, and the engine draws nothing at a width of 0. Only the engine's own container is
- *   measured: `CHART_WIDTH` across and the height the chart set on it, so a test reads the marks
- *   as a card of that width would draw them.
+ *   laid out: `CHART_WIDTH` across and the height the chart set on it, however it is measured,
+ *   so a test reads the marks as a card of that width would draw them.
  * - A pointer over a mark. A chart places the pointer by its client position less the drawing's
  *   left and top, which jsdom puts at 0, so a move to a mark's own coordinates is a move over
  *   that mark, as the engine draws it at `CHART_WIDTH`.
@@ -43,27 +43,85 @@ export function prefersReducedMotion(reduced: boolean): void {
   }));
 }
 
+/** The height of the card a chart fills, once a test gives it one with `setCardHeight`. */
+let cardHeight = 0;
+
+/**
+ * Stands the charts of the current test in a card `height` pixels tall, which a chart that fills
+ * its card fills, at no less than its least height.
+ */
+export function setCardHeight(height: number): void {
+  cardHeight = height;
+}
+
+/**
+ * The box the engine's container is laid out in, or `undefined` for any other element: the
+ * container is `CHART_WIDTH` across, and a chart that fills its card is drawn at its least
+ * height, or the card's height where a test gives the card a taller one.
+ */
+function engineBox(
+  element: Element
+): { width: number; height: number } | undefined {
+  if (
+    !(element instanceof HTMLElement) ||
+    !element.classList.contains("recharts-responsive-container")
+  ) {
+    return undefined;
+  }
+  const height = element.style.height.endsWith("%")
+    ? Math.max(cardHeight, Number.parseFloat(element.style.minHeight) || 0)
+    : Number.parseFloat(element.style.height) || 0;
+  return { width: CHART_WIDTH, height };
+}
+
+/**
+ * A getter for `name`, a box length `owner` defines: `side` of `engineBox` for the engine's
+ * container, and what jsdom answers for every other element.
+ */
+function laidOut(
+  owner: Element,
+  name: "clientWidth" | "clientHeight" | "offsetWidth" | "offsetHeight",
+  side: "width" | "height"
+): (this: Element) => number {
+  const read = Object.getOwnPropertyDescriptor(owner, name)?.get;
+  return function (this: Element) {
+    const box = engineBox(this);
+    return box ? box[side] : Number(read?.call(this) ?? 0);
+  };
+}
+
 /**
  * Sizes the engine's container for every test in the calling file, and asks for reduced motion
  * unless a test says otherwise with `prefersReducedMotion(false)`.
+ *
+ * The container is laid out as a browser lays out a box: its client, offset and bounding sizes
+ * all agree, with no padding or border. Which of them the engine reads is the engine's own
+ * choice (3.11 moved its first measurement from the bounding rectangle to the client size), so
+ * every one answers, and the tests read the marks whichever it takes.
  */
 export function sizeChartsInTests(): void {
   beforeEach(() => {
     prefersReducedMotion(true);
-    const measure = HTMLElement.prototype.getBoundingClientRect;
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function (this: HTMLElement) {
-        if (!this.classList.contains("recharts-responsive-container")) {
-          return measure.call(this);
-        }
-        // A chart that fills its card is drawn at the least height it is given here, where no
-        // card around it has a height.
-        const height = this.style.height.endsWith("%")
-          ? Number.parseFloat(this.style.minHeight) || 0
-          : Number.parseFloat(this.style.height) || 0;
-        return DOMRect.fromRect({ width: CHART_WIDTH, height });
-      }
-    );
+    cardHeight = 0;
+    const element = Element.prototype;
+    const html = HTMLElement.prototype;
+    // Each getter is made from jsdom's own before any is replaced, so it falls back to jsdom's
+    // answer and not to itself.
+    const measure = html.getBoundingClientRect;
+    const clientWidth = laidOut(element, "clientWidth", "width");
+    const clientHeight = laidOut(element, "clientHeight", "height");
+    const offsetWidth = laidOut(html, "offsetWidth", "width");
+    const offsetHeight = laidOut(html, "offsetHeight", "height");
+    vi.spyOn(html, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const box = engineBox(this);
+      return box ? DOMRect.fromRect(box) : measure.call(this);
+    });
+    vi.spyOn(element, "clientWidth", "get").mockImplementation(clientWidth);
+    vi.spyOn(element, "clientHeight", "get").mockImplementation(clientHeight);
+    vi.spyOn(html, "offsetWidth", "get").mockImplementation(offsetWidth);
+    vi.spyOn(html, "offsetHeight", "get").mockImplementation(offsetHeight);
   });
   afterEach(() => {
     vi.restoreAllMocks();

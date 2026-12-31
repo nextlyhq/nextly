@@ -15,15 +15,23 @@
  * @module plugins/database/plugin-transaction-link
  */
 
-import { AsyncResource } from "node:async_hooks";
+import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { outsideHandler } from "../../shared/lib/run-adapter-transaction";
 import type { StatementKind } from "../transaction-scope";
 
 /** What core code needs from a plugin's open transaction. */
 export interface LinkedTransaction {
+  /**
+   * The transaction is a read-only snapshot (`{ isolation: "snapshot" }`): a
+   * core write offered its handle refuses it, as the plugin's own writes
+   * through it are refused, on SQLite as on the dialects whose database
+   * refuses them itself.
+   */
+  readonly readOnly: boolean;
   /**
    * Run `work` on the plugin's transaction. Refused once the transaction has
    * finished; counted among its statements in flight while it runs, so the
@@ -75,6 +83,21 @@ interface TransactionScopeView {
 
 const links = new WeakMap<object, LinkedTransaction>();
 
+/**
+ * The plugin transactions whose own work the calling flow is inside: work a
+ * `run` or a contained run of that transaction is running. A contained run
+ * waits until the transaction's other work has finished, so one asked from
+ * inside such work would wait for the work it is part of, which waits for
+ * it, and never start. It is refused at once instead (`runContained`).
+ */
+const insideWorkOf = new AsyncLocalStorage<ReadonlySet<object>>();
+
+/** Run `work` as the work of the transaction behind `surface`; see {@link insideWorkOf}. */
+function asWorkOf<R>(surface: object, work: () => Promise<R>): Promise<R> {
+  const outer = insideWorkOf.getStore();
+  return insideWorkOf.run(new Set([...(outer ?? []), surface]), work);
+}
+
 /** Savepoint names, unique within a process so nested ones never collide. */
 let savepointSequence = 0;
 
@@ -87,7 +110,9 @@ export function linkPluginTransaction(
   tx: TransactionContext,
   scope: TransactionScopeView,
   /** Holds an effect until the transaction commits; see `afterCommit`. */
-  onCommit: (effect: () => unknown) => void
+  onCommit: (effect: () => unknown) => void,
+  /** A read-only snapshot transaction; see {@link LinkedTransaction.readOnly}. */
+  readOnly = false
 ): void {
   // The contained run before which the next one waits.
   let lastContained: Promise<unknown> = Promise.resolve();
@@ -100,19 +125,29 @@ export function linkPluginTransaction(
     <T>(register: () => T): T => register()
   );
   links.set(surface, {
+    readOnly,
     // Async so a refusal, or work that throws before it returns its promise,
     // rejects rather than throws, as every other path does. Nothing here
     // awaits before `track`, so the check and the tracking still happen as
     // the call is made: a transaction cannot finish in between.
     async run<R>(work: (tx: TransactionContext) => Promise<R>): Promise<R> {
       scope.assertOpen();
-      return scope.track(work(tx));
+      return scope.track(asWorkOf(surface, () => work(tx)));
     },
     async runContained<R>(
       work: (tx: TransactionContext) => Promise<R>
     ): Promise<R> {
       scope.assertOpen();
-      const turn = lastContained.then(() => runUnderSavepoint(tx, scope, work));
+      // Asked from inside work this transaction is already running, it would
+      // wait for that work, which waits for it: refused, never waited for.
+      if (insideWorkOf.getStore()?.has(surface)) {
+        throw containedInsideItsOwnWorkError();
+      }
+      const turn = lastContained.then(() =>
+        runUnderSavepoint(tx, scope, inner =>
+          asWorkOf(surface, () => work(inner))
+        )
+      );
       lastContained = turn.catch(() => undefined);
       return scope.track(turn, "contained");
     },
@@ -121,8 +156,10 @@ export function linkPluginTransaction(
       // Bound to the caller's context as it registers, so the effect runs
       // with the caller's stores (who is asking, a request's scope, an
       // event's cause), not the transaction opener's: the transaction only
-      // decides when it runs.
-      const inCaller = AsyncResource.bind(effect);
+      // decides when it runs. The one store it leaves is the in-transaction
+      // handler's: the effect runs after the commit, so a call it makes is
+      // not that handler's to warn about.
+      const inCaller = AsyncResource.bind(() => outsideHandler(effect));
       inTransaction(() => onCommit(inCaller));
     },
   });
@@ -169,6 +206,21 @@ async function runUnderSavepoint<R>(
   }
   await tx.releaseSavepoint(name);
   return result;
+}
+
+/**
+ * Why a contained run is refused when it was asked from inside work its own
+ * transaction is running (`insideWorkOf`): it would wait for that work to
+ * finish, and that work for it, so it would never start.
+ */
+function containedInsideItsOwnWorkError(): NextlyError {
+  return NextlyError.internal({
+    logContext: {
+      reason: "plugin-transaction-contained-inside-its-own-work",
+      detail:
+        "A contained core write was asked from inside work already running on the same plugin transaction, which it would wait for and never start.",
+    },
+  });
 }
 
 /**

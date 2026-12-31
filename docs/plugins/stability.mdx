@@ -44,6 +44,11 @@ than landing as silent breaks — but **pin your versions** while we're pre-`1.0
 - Events: `EventBus`, `EventEnvelope`, `EventHandler`, `EventName`,
   `DocumentEvents` / `AuthEvents` / `MediaEvents`
 - Collection/field hook context: `HookContext`
+- Inbox kinds: `contributes.notices`, `defineNoticeKind`, `NoticeKind`,
+  `AnyNoticeKind`, `NoticeIntent`, `NoticeEmailTiming`; `ctx.notices.record` and
+  `ctx.notices.resolve`, except an alert's `onRepeat`, still experimental;
+  `noticeReaderFor` and `withRenamedNoticeKind`. See
+  [A plugin's own Inbox kinds](/docs/notices/plugins)
 - Admin: `contributes.admin` menu/pages/views, `ComponentPath`, the
   `@nextlyhq/plugin-sdk/admin` registration helpers
 - Testing: `@nextlyhq/plugin-sdk/testing` (`createTestNextly`)
@@ -77,6 +82,8 @@ These ship today but carry no guarantee yet — use them, but expect change:
 - `ctx.db.contributed(table, columns)` — reading and writing the hidden
   columns a plugin contributed to a table it does not own
 - `createTestNextly`'s `pluginConsent` option
+- `untilSomeoneWaitsOnALock` (`@nextlyhq/plugin-sdk/testing`), the lock-wait barrier
+  for race tests
 - `ctx.hooks` plugin registration (`PluginHookRegistry`, `HookType`, `HookHandler`)
 - The in-transaction hook phase: `ctx.hooks.onInTransaction` / `offInTransaction`,
   `InTransactionHandler`, `InTransactionContext`
@@ -88,7 +95,7 @@ These ship today but carry no guarantee yet — use them, but expect change:
 - Schema extensibility: `contributes.schema` (`tables`, `extend`,
   `migrations`), the `defineTable` / `col.*` DSL, `schema.extendTable`,
   `schema.adoptTable` and `db.schema.afterDrizzle`
-- Collection `db` options: `db.idType`, `db.allowIdOnCreate`, `db.slugPaths`
+- Collection `db` options: `db.idType`, `db.allowIdOnCreate`, `db.slugPaths`, `db.slugLetters`, `db.slugFallback`
 - `db.postgres.schema` (a PostgreSQL schema other than `public`)
 - The manifest's declaration of reach: `capabilities` (`net.outbound`,
   `db.rawSql`, `secrets`, `auth.login`), `provides` and `requires`

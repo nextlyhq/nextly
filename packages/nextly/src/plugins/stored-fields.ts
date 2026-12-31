@@ -136,8 +136,12 @@ export type PluginConditionalWriteIdentity =
 /** @experimental A read of the stored form of some of a document's fields. */
 export type PluginStoredFieldsRequest = PluginStoredDocument & {
   /**
-   * The fields to read, each by its name at top level or its path through
-   * named groups (`hero.body`). Only these are read and returned.
+   * The fields to read, each by its name at top level, its path through
+   * named groups (`hero.body`), or its path through a repeater's rows, each
+   * row named by its index (`sections.2.body`). Only these are read and
+   * returned. A row path is read only: a conditional write names no row,
+   * since a write can move one. A repeater kept per language, and a value
+   * translated inside a repeater's rows, are refused.
    */
   readonly fields: readonly string[];
   /**
@@ -228,7 +232,9 @@ export type PluginConditionalUpdate = PluginStoredDocument & {
  * stored form is not judged per caller here: refused, never answered.
  */
 const PLUGIN_JSON_FIELDS: FieldScope = {
-  only: "Only fields of a plugin field type stored as JSON, at top level or inside named groups, can be read.",
+  only: "Only fields of a plugin field type stored as JSON, at top level, inside named groups or in a repeater's rows, can be read.",
+  // A read judges no write, so a row is named by its index (`rows.1.body`).
+  throughRows: true,
   admits: field => getFieldType(field.type)?.storage === "json",
   refusal: (entity, topLevel) =>
     fieldsCarryingReadRules(
@@ -251,7 +257,8 @@ const PLUGIN_JSON_FIELDS: FieldScope = {
  * is refused.
  */
 const SYSTEM_JSON_FIELDS: FieldScope = {
-  only: "Only fields stored as JSON, at top level or inside named groups, can be read.",
+  only: "Only fields stored as JSON, at top level, inside named groups or in a repeater's rows, can be read.",
+  throughRows: true,
   admits: storesJson,
 };
 

@@ -47,6 +47,23 @@ describe("plugin route registry", () => {
     expect(matchPluginPage("/admin/plugins/acme-p/other")).toBeUndefined();
   });
 
+  it("hands a page's list of permissions to its route whole", () => {
+    registerPluginPages("acme-p", [
+      {
+        path: "settings",
+        component: "@acme/p/admin#Settings",
+        requiredPermission: ["manage-site", "update-style"],
+      },
+    ]);
+    // Whatever its address asks of the page: the query never loosens it.
+    for (const search of ["", "?tab=fonts"]) {
+      expect(
+        resolveRoute("/admin/plugins/acme-p/settings", search)
+          .requiredPermission
+      ).toEqual(["manage-site", "update-style"]);
+    }
+  });
+
   it("resolveRoute returns the plugin page with RBAC + pluginComponentPath", () => {
     registerPluginPages("acme-p", [
       {

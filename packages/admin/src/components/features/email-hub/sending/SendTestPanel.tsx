@@ -17,13 +17,17 @@ import {
   Send,
   Terminal,
 } from "@admin/components/icons";
-import { useTestProvider } from "@admin/hooks/queries/useEmailProviders";
+import {
+  useSendingSettings,
+  useTestProvider,
+} from "@admin/hooks/queries/useEmailProviders";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import type { TestProviderResult } from "@admin/services/emailProviderApi";
 
 import {
   LOG_PROVIDER_TYPE,
   acceptedTest,
+  emailRuleSentence,
   explainSetupFailure,
   loggedTest,
 } from "./setup-copy";
@@ -59,7 +63,11 @@ const OUTCOME_ICON: Record<Outcome, typeof CheckCircle2> = {
   failed: AlertTriangle,
 };
 
-/** What happened to a test, and what to check when it failed. */
+/**
+ * What happened to a test, and what to check when it failed. Written to the
+ * log when the provider is Log or the site's rule wrote it there, as the
+ * result says it did.
+ */
 function TestResultAlert({
   result,
   isLog,
@@ -73,10 +81,10 @@ function TestResultAlert({
   from: string;
   to: string;
 }) {
-  const outcome = outcomeOf(result, isLog);
+  const outcome = outcomeOf(result, isLog || result.rule?.route === "log");
   const explanation = {
-    accepted: () => acceptedTest(providerLabel, to),
-    logged: () => loggedTest(),
+    accepted: () => acceptedTest(providerLabel, to, result.rule),
+    logged: () => loggedTest(result.rule),
     failed: () =>
       explainSetupFailure(result.setup, providerLabel, { from, to }),
   }[outcome]();
@@ -199,8 +207,13 @@ export function SendTestPanel({
   const { user } = useDashboardUser();
   const to = user?.email ?? "";
   const { sent, submit, isPending } = useTestSend(provider.id, to, onResult);
-
   const isLog = provider.type === LOG_PROVIDER_TYPE;
+  // Where the site's environment sends every email, a test included: said
+  // in place of where a test goes, which the rule changes. Not the test
+  // inbox for Log, which never reaches it.
+  const rule = useSendingSettings().data?.rule ?? null;
+  const ruleSentence =
+    rule?.route === "catch-all" && isLog ? null : emailRuleSentence(rule);
   const from = provider.fromName
     ? `${provider.fromName} <${provider.fromEmail}>`
     : provider.fromEmail;
@@ -218,7 +231,7 @@ export function SendTestPanel({
           <Label htmlFor={inputId}>Send to</Label>
           <Input id={inputId} type="email" value={to} readOnly />
           <p className="text-xs text-muted-foreground">
-            A test always goes to your own address.
+            {ruleSentence ?? "A test always goes to your own address."}
           </p>
           <Button
             type="submit"
@@ -228,7 +241,7 @@ export function SendTestPanel({
             <SendButtonLabel pending={isPending} again={sent !== null} />
           </Button>
         </div>
-        <TestPreview isLog={isLog} from={from} />
+        <TestPreview isLog={isLog || rule?.route === "log"} from={from} />
       </form>
 
       {sent && (

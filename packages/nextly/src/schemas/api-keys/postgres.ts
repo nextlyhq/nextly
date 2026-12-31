@@ -86,6 +86,12 @@ export const apiKeys = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: false })
       .defaultNow()
       .notNull(),
+    // Whether an admin marked this key as an agent's: a call made with it
+    // counts as an agent acting for the key, under the rules agents follow,
+    // and is recorded so. Off by default, so every key an installation
+    // already holds reads as an ordinary key; last, as `nextly migrate` adds
+    // it to an existing table.
+    forAgent: boolean("for_agent").notNull().default(false),
   },
   t => [
     // Primary request-time lookup: hash the incoming key and query by keyHash

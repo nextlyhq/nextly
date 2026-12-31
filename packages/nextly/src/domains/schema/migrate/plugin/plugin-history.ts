@@ -66,12 +66,17 @@ export function assertPluginListsSound(
  * one whose list is now empty: such a plugin ships no set to run, but a
  * module the ledger records applied for it was removed all the same. Absent,
  * only the plugins in `lists` are judged.
+ *
+ * `leftOutModules` names, by plugin, the modules of its optional parts the app
+ * does not list it for (`leftOutModulesOf`). The plugin ships them still, so
+ * an applied one is not missing: it stays recorded, and nothing runs for it.
  */
 export function assertPluginHistories(args: {
   lists: readonly PluginModuleList[];
   /** Applied plugin modules by ledger key, with what ran (`appliedPluginShas`). */
   appliedShas: ReadonlyMap<string, string | null>;
   declaredPlugins?: Iterable<string>;
+  leftOutModules?: ReadonlyMap<string, readonly string[]>;
 }): void {
   assertPluginListsSound(args.lists);
   const byPlugin = new Map<string, readonly PluginMigration[]>(
@@ -81,24 +86,32 @@ export function assertPluginHistories(args: {
     if (!byPlugin.has(pluginName)) byPlugin.set(pluginName, []);
   }
   for (const [pluginName, migrations] of byPlugin) {
-    assertPluginHistory(pluginName, migrations, args.appliedShas);
+    assertPluginHistory(
+      pluginName,
+      migrations,
+      args.appliedShas,
+      args.leftOutModules?.get(pluginName) ?? []
+    );
   }
 }
 
 /**
- * One plugin's list against the ledger: every applied module still listed,
- * each unchanged since it ran, and no pending module before an applied one.
+ * One plugin's list against the ledger: every applied module still listed, by
+ * the plugin or by a part of it that is left out, each listed one unchanged since it ran, and no pending module before an applied one.
  * Applied rows of other plugins, including one no longer configured, are not
  * this plugin's and are left alone.
  */
 function assertPluginHistory(
   pluginName: string,
   migrations: readonly PluginMigration[],
-  appliedShas: ReadonlyMap<string, string | null>
+  appliedShas: ReadonlyMap<string, string | null>,
+  leftOutModules: readonly string[]
 ): void {
   const ordered = orderedMigrations(migrations);
   const listed = new Set(
-    ordered.map(migration => qualifiedFilename(pluginName, migration.name))
+    [...ordered.map(migration => migration.name), ...leftOutModules].map(name =>
+      qualifiedFilename(pluginName, name)
+    )
   );
   for (const filename of appliedShas.keys()) {
     if (pluginOfLedgerRow(filename) !== pluginName) continue;

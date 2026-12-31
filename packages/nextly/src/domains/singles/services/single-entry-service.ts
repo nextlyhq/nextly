@@ -48,6 +48,7 @@ import {
   type LocalizationSource,
   localizationNow,
 } from "../../i18n/localization-source";
+import { settleTranslationsTogether } from "../../i18n/provenance/record-provenance";
 import {
   readInFirstPublishedLanguage,
   readOfEveryLanguage,
@@ -166,7 +167,12 @@ export class SingleEntryService extends BaseService {
       // The write's own judgement, asked when a read shows a pending change to
       // a caller who may publish and not update. Read when a read asks it,
       // after the mutation service below exists.
-      args => this.mutationService.workingDraftPromotionRefused(args)
+      args => this.mutationService.workingDraftPromotionRefused(args),
+      // The judgement a publish of one language alone is refused by when its
+      // change kept whole edits shared values, asked by the editor read of
+      // that language so both give one answer. Read when a read asks it,
+      // after the publish service below exists.
+      args => this.publishAllService.wholeChangeEditsShared(args)
     );
 
     this.mutationService = new SingleMutationService(
@@ -302,8 +308,32 @@ export class SingleEntryService extends BaseService {
    */
   // Reached only through the DI container, which the dead-code gate cannot trace.
   // fallow-ignore-next-line unused-class-member
-  async rebuildMediaUsage(slug: string): Promise<boolean> {
-    return this.mutationService.rebuildMediaUsage(slug);
+  async rebuildMediaUsage(
+    slug: string,
+    heldLanguages: readonly string[]
+  ): Promise<boolean> {
+    return this.mutationService.rebuildMediaUsage(slug, heldLanguages);
+  }
+
+  /**
+   * The restore write's Single seam, passed through to the mutation service
+   * with the key its caller handed it; see
+   * `SingleMutationService.restoreSingleOnTx`. Only the restore write holds
+   * the key, so the seam refuses any other caller that reaches it here.
+   */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  restoreSingleOnTx(
+    ...args: Parameters<SingleMutationService["restoreSingleOnTx"]>
+  ): ReturnType<SingleMutationService["restoreSingleOnTx"]> {
+    return this.mutationService.restoreSingleOnTx(...args);
+  }
+
+  /** What a restore of this Single needs made ready before its transaction. */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  prepareSingleRestore(slug: string): Promise<void> {
+    return this.mutationService.prepareSingleRestore(slug);
   }
 
   /**
@@ -319,6 +349,24 @@ export class SingleEntryService extends BaseService {
     return withRuleLanguage(
       writeAsNamedLanguagesFor(this.localization, params.locale ?? undefined),
       () => this.mutationService.discardWorkingDraft(params)
+    );
+  }
+
+  /**
+   * Discard the shared changes waiting in a language's pending work, so the language can be
+   * published alone. See the mutation service.
+   *
+   * @experimental
+   */
+  // Reached through the service container (`getService`), which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async discardSharedChanges(
+    params: Parameters<SingleMutationService["discardSharedChanges"]>[0]
+  ): ReturnType<SingleMutationService["discardSharedChanges"]> {
+    // A write to one language's pending work: its rules see that language, as a save of it does.
+    return withRuleLanguage(
+      writeLanguagesFor(this.localization, params.locale ?? undefined),
+      () => this.mutationService.discardSharedChanges(params)
     );
   }
 
@@ -392,7 +440,11 @@ export class SingleEntryService extends BaseService {
       everyLanguageOf(this.localization),
       () =>
         withWriteParts({ shared: movesShared(undefined) }, () =>
-          this.publishAllService.publishAllLocales(slug, options)
+          // Every language it puts live, and each held draft it promotes, is settled in one
+          // pass for the translators once it commits, rather than one pass per language.
+          settleTranslationsTogether(() =>
+            this.publishAllService.publishAllLocales(slug, options)
+          )
         )
     );
     await this.afterWrite(result, options?.disableRevalidate === true);
@@ -472,7 +524,10 @@ export class SingleEntryService extends BaseService {
         if (direction === "publish") {
           return asServiceResult(
             await withRuleLanguage(everyLanguage, () =>
-              this.publishAllService.publishAllLocales(slug, moveOptions)
+              // Settled in one pass for the translators, as a publish of every language is.
+              settleTranslationsTogether(() =>
+                this.publishAllService.publishAllLocales(slug, moveOptions)
+              )
             )
           );
         }

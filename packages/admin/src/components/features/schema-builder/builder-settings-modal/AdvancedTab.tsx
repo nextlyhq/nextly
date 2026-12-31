@@ -26,6 +26,7 @@ import {
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 
+import { useWorkflowCandidates } from "@admin/hooks/queries/useWorkflows";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import {
   recallPreference,
@@ -42,6 +43,12 @@ import type { BuilderSettingsValues } from "../BuilderSettingsModal";
 // Each switch's name and its state while unset come from its description,
 // which the new-entity dialog's folded options read too.
 import { advancedSwitch, isSwitchOn } from "./advanced-switches";
+import {
+  type DraftSwitchKey,
+  namedWorkflow,
+  workflowLabelOf,
+} from "./workflow-choice";
+import { WorkflowSetting } from "./WorkflowSetting";
 
 const SHOW_SYSTEM_STORAGE_KEY = "builder.showSystemInternals";
 
@@ -51,6 +58,11 @@ type Props = {
   kind: BuilderKind;
   values: BuilderSettingsValues;
   onChange: (next: BuilderSettingsValues) => void;
+  /**
+   * Whether the entity is being created: there, choosing a workflow turns on the switches it
+   * needs and locks them while it is chosen; in its settings, the choice waits for them instead.
+   */
+  mode?: "create" | "edit";
 };
 
 export function AdvancedTab({
@@ -58,6 +70,7 @@ export function AdvancedTab({
   kind,
   values,
   onChange,
+  mode = "edit",
 }: Props): JSX.Element {
   const set = <K extends keyof BuilderSettingsValues>(
     key: K,
@@ -72,6 +85,15 @@ export function AdvancedTab({
   const { locales } = useLocalization();
   const i18nConfigured = locales.length > 0;
   const i18nLocked = !i18nConfigured && values.i18n !== true;
+
+  // At create, a chosen workflow holds on the switches it needs, saying which one needs them;
+  // the switches it turned on are said under the choice.
+  const workflowLabel = useChosenWorkflowLabel(
+    values,
+    fields.includes("workflow")
+  );
+  const lockedBy = mode === "create" ? workflowLabel : null;
+  const [turnedOn, setTurnedOn] = useState<DraftSwitchKey[]>([]);
 
   return (
     <div className="space-y-4 py-2">
@@ -91,9 +113,25 @@ export function AdvancedTab({
         <SwitchRow
           ariaLabel={advancedSwitch("status").ariaLabel}
           label={advancedSwitch("status").label}
-          help="Records get a status column. Public callers see only published."
+          help={
+            lockedBy !== null
+              ? `${lockedBy} needs drafts and publishing. Choose No workflow to turn this off.`
+              : "Records get a status column. Public callers see only published."
+          }
           checked={isSwitchOn(values, "status")}
           onChange={v => set("status", v)}
+          disabled={lockedBy !== null}
+        />
+      )}
+
+      {fields.includes("workflow") && (
+        <WorkflowSetting
+          mode={mode}
+          kind={kind}
+          values={values}
+          onChange={onChange}
+          turnedOn={turnedOn}
+          onTurnedOn={setTurnedOn}
         />
       )}
 
@@ -118,9 +156,14 @@ export function AdvancedTab({
           <SwitchRow
             ariaLabel={advancedSwitch("versions").ariaLabel}
             label={advancedSwitch("versions").label}
-            help="Record every save so earlier versions can be previewed and restored. Turning it off keeps the versions already recorded but stops new ones; it does not add drafts."
+            help={
+              lockedBy !== null
+                ? `${lockedBy} keeps its drafts in the version history. Choose No workflow to turn this off.`
+                : "Record every save so earlier versions can be previewed and restored. Turning it off keeps the versions already recorded but stops new ones; it does not add drafts."
+            }
             checked={isSwitchOn(values, "versions")}
             onChange={v => set("versions", v)}
+            disabled={lockedBy !== null}
           />
           {/* Retention, shown only when history is on: how many durable versions
               to keep per document. */}
@@ -164,6 +207,19 @@ export function AdvancedTab({
       {fields.includes("showSystemFields") && <ShowSystemFieldsSwitch />}
     </div>
   );
+}
+
+/**
+ * The label of the workflow `values` name, from the candidates as read, else its slug; `null`
+ * where none is named.
+ */
+function useChosenWorkflowLabel(
+  values: BuilderSettingsValues,
+  offered: boolean
+): string | null {
+  const { data } = useWorkflowCandidates(offered);
+  const slug = namedWorkflow(values);
+  return slug === null ? null : workflowLabelOf(data?.items, slug);
 }
 
 /**

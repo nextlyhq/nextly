@@ -94,6 +94,20 @@ export function storedAddressOf(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
+/**
+ * Where the page builder serves `collection`'s entries: the address its code
+ * declares, which wins, else the one its template stores (`stored`, the
+ * template row's Address as read), else null, where no entry is a page.
+ * The one answer every surface that says where a collection is served reads.
+ */
+export function servedAddressOf(
+  declared: ReadonlyMap<string, string>,
+  collection: string,
+  stored: unknown
+): string | null {
+  return declared.get(collection) ?? storedAddressOf(stored);
+}
+
 /** The template already serving its collection at an address. */
 export interface AddressedTemplate {
   readonly id: string;

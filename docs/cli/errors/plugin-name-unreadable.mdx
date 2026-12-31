@@ -1,0 +1,31 @@
+---
+title: PLUGIN_NAME_UNREADABLE
+description: "A plugin was named by something that is neither a name to look up (a short name or a package name, with an optional version) nor a folder, git or web address."
+---
+
+## Cause
+
+A plugin was named by something that is neither a name to look up (a short name or a package name, with an optional version) nor a folder, git or web address.
+
+Nextly reads a plugin's name in one of three ways:
+
+- a short name for one of Nextly's own plugins, looked up only in the catalogue that ships with each release: `seo`, `forms`, `page-builder`, `mcp`, `ai`;
+- a package name: scoped (`@acme/nextly-seo`) or starting with `nextly-plugin-` (`nextly-plugin-sitemap`);
+- a folder, git or web address, or a packed `.tgz` file, used as given.
+
+Either name may have a version, a range or a tag after `@` (`seo@1.2.0`, `@acme/nextly-seo@latest`). Anything else is refused rather than passed on, because npm would still read some of these as a package on the registry: an alias such as `seo@npm:other`, or a word with characters a package name can't hold. Nothing is changed.
+
+## Fix
+
+- Give the plugin's short name, its package name, or its folder, git or web address.
+- To install from a git or web address, give the address alone (`github:acme/nextly-seo`), not after a name.
+- An `npm:` alias isn't read. Give the package's own name instead.
+
+## Example
+
+```text
+✗ "seo@npm:other" is not a plugin name Nextly can read.
+  Why:  A plugin is named by its short name, its package name (with a version if you like), or a folder, git or web address. Anything else is refused rather than looked up on npm. Nothing was changed.
+  Next: Name it by its short name (`seo`), by its package name (`@acme/nextly-seo` or `nextly-plugin-seo`, optionally `@1.2.0`), or by its folder, git or web address. An `npm:` alias isn't read.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-name-unreadable  (PLUGIN_NAME_UNREADABLE)
+```

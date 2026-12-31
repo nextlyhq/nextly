@@ -52,6 +52,11 @@ import {
 } from "@admin/components/features/entries/EntryForm/document-panel-mode";
 import { useRailCollapsed } from "@admin/components/features/entries/EntryForm/useRailCollapsed";
 import {
+  type MediaViewMode,
+  outlinedMediaView,
+} from "@admin/components/features/media-library/media-library-view";
+import { MediaListLoading } from "@admin/components/features/media-library/MediaListView/MediaListLoading";
+import {
   HISTORY_COLUMN,
   HISTORY_FRAME,
   HISTORY_PICKER,
@@ -94,7 +99,10 @@ import {
   LIST_TOOLBAR_ROW,
   LIST_TOOLBAR_SEARCH,
 } from "@admin/components/ui/table/list-view/toolbar-layout";
-import { MEDIA_GRID_CLASSES } from "@admin/constants/media";
+import {
+  DEFAULT_MEDIA_SKELETON_COUNT,
+  MEDIA_GRID_CLASSES,
+} from "@admin/constants/media";
 import { cn } from "@admin/lib/utils";
 
 import { LOADING_FRAME_TIMES, useDelayedReveal } from "./delayed-reveal";
@@ -465,6 +473,12 @@ export function ListToolbarOutline(): JSX.Element {
   );
 }
 
+/**
+ * A collection's entry list's head actions, by width: its New button alone,
+ * since the API button is off until the reader turns it on in Columns.
+ */
+export const ENTRY_LIST_HEAD_ACTIONS: readonly number[] = [112];
+
 /** A collection's (or any list's) page: its head, then its table. */
 export function ListOutline({
   title,
@@ -667,22 +681,63 @@ export function FormOutline({
   );
 }
 
-/** The media library: its head, then a grid of square tiles. */
+/**
+ * Media's items while their view is not known yet: the grid's square tiles, or
+ * the list's own loading rows, in the shape of `view`, and for no view a
+ * neutral box that is neither. Drawn by Media's loading outline, and by Media
+ * itself while it waits for the person's view, in the same view's shape. Media
+ * draws the grid's in its own card and padding, where its grid stands, as the
+ * outline's grid tiles have always stood a little apart from Media's. Each is
+ * marked `data-media-outline`, telling it from a view drawn.
+ */
+export function MediaItemsOutline({
+  view,
+}: {
+  view: MediaViewMode | undefined;
+}): JSX.Element {
+  if (view === "list") {
+    return (
+      <div data-media-outline="list">
+        <MediaListLoading />
+      </div>
+    );
+  }
+  if (view === "grid") {
+    return (
+      // The media grid's own classes, so each tile stands where a real one
+      // lands.
+      <div className={MEDIA_GRID_CLASSES} data-media-outline="grid">
+        {Array.from({ length: DEFAULT_MEDIA_SKELETON_COUNT }, (_, tile) => (
+          <OutlineBar key={tile} className="aspect-square w-full rounded-lg" />
+        ))}
+      </div>
+    );
+  }
+  return <div className="min-h-64" data-media-outline="neutral" />;
+}
+
+/**
+ * The media library: its head, then its items in the shape of the person's
+ * view where this device knows it (`outlinedMediaView`): a grid of square
+ * tiles, or the list's own loading rows in the list's own card, so the view's
+ * shape stays when Media takes over the wait. Where the device knows no
+ * view, the neutral outline, so nobody sees a grid before their list. Read
+ * once, as the outline mounts.
+ */
 export function MediaOutline(): JSX.Element {
+  const [view] = useState(outlinedMediaView);
   return (
     <ScreenOutline>
       <PageContainer>
         <div className="flex flex-col gap-8">
           <PageHeadOutline title="Media" actions={[112]} />
-          {/* The media grid's own classes, so each tile stands where a real one lands. */}
-          <div className={MEDIA_GRID_CLASSES}>
-            {Array.from({ length: 12 }, (_, tile) => (
-              <OutlineBar
-                key={tile}
-                className="aspect-square w-full rounded-lg"
-              />
-            ))}
-          </div>
+          {view === "grid" ? (
+            <MediaItemsOutline view={view} />
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <MediaItemsOutline view={view} />
+            </div>
+          )}
         </div>
       </PageContainer>
     </ScreenOutline>
@@ -852,13 +907,17 @@ export function HistoryOutline(): JSX.Element {
   return (
     <ScreenOutline className={HISTORY_FRAME}>
       <div className={HISTORY_COLUMN}>
-        {/* The trail, then the title row with its two actions. */}
-        <OutlineBar soft className="h-3 w-[220px]" />
+        {/* The trail, in a row as tall as the trail's own line and with its
+            margin, then the title row with its two actions, each as tall as
+            the small buttons the page draws there. */}
+        <div className="mb-2 flex h-5 items-center">
+          <OutlineBar soft className="h-3 w-[220px]" />
+        </div>
         <div data-frame-part="history-head" className="flex items-center gap-3">
           <OutlineBar className="h-5 w-[180px]" />
           <div className="ml-auto flex gap-2">
-            <OutlineBar soft className="h-8 w-24" />
-            <OutlineBar soft className="h-8 w-32" />
+            <OutlineBar soft className="h-[var(--nx-control-height-md)] w-24" />
+            <OutlineBar soft className="h-[var(--nx-control-height-md)] w-32" />
           </div>
         </div>
         <div className={HISTORY_PICKER}>

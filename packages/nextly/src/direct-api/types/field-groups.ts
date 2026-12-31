@@ -104,8 +104,8 @@ export interface FieldGroupDefinition {
    */
   localized: boolean;
 
-  /** Source of the field group definition */
-  source: "code" | "ui";
+  /** Source of the field group definition; `plugin:<name>` for one a plugin contributes */
+  source: "code" | "ui" | `plugin:${string}`;
 
   /** Whether the field group is locked (code-first field groups are locked) */
   locked: boolean;
@@ -153,7 +153,7 @@ export interface FieldGroupDefinition {
  */
 export interface FindFieldGroupsArgs extends DirectAPIConfig {
   /** Filter by source type */
-  source?: "code" | "ui";
+  source?: "code" | "ui" | `plugin:${string}`;
 
   /**
    * Filter by migration status.
@@ -189,129 +189,6 @@ export interface FindFieldGroupsArgs extends DirectAPIConfig {
  * ```
  */
 export interface FindFieldGroupBySlugArgs extends DirectAPIConfig {
-  /** Field group slug (required) */
-  slug: string;
-}
-
-/**
- * Arguments for creating a field group definition.
- *
- * Only UI-created field groups can be created via the Direct API.
- * Code-first field groups are synced automatically (HMR listener or
- * `nextly db:sync`).
- *
- * @example
- * ```typescript
- * const fieldGroup = await nextly.fieldGroups.create({
- *   slug: 'testimonial',
- *   label: 'Testimonial',
- *   fields: [
- *     { type: 'text', name: 'quote', required: true },
- *     { type: 'text', name: 'author' },
- *     { type: 'upload', name: 'avatar', relationTo: 'media' },
- *   ],
- *   admin: {
- *     category: 'Blocks',
- *     icon: 'Quote',
- *   },
- * });
- * ```
- */
-export interface CreateFieldGroupArgs extends DirectAPIConfig {
-  /** Field group slug (required) */
-  slug: string;
-
-  /** Display label (required) */
-  label: string;
-
-  /** Field configurations (required) */
-  fields: Record<string, unknown>[];
-
-  /** Optional description */
-  description?: string;
-
-  /** Admin UI configuration */
-  admin?: {
-    /** Category for organizing field groups */
-    category?: string;
-    /** Icon identifier */
-    icon?: string;
-    /** Whether hidden from UI navigation */
-    hidden?: boolean;
-    /** Description text */
-    description?: string;
-    /** Preview image URL */
-    imageURL?: string;
-  };
-}
-
-/**
- * Arguments for updating a field group definition.
- *
- * Code-first (locked) field groups cannot be updated via the Direct API.
- *
- * @example
- * ```typescript
- * const updated = await nextly.fieldGroups.update({
- *   slug: 'testimonial',
- *   data: {
- *     label: 'Customer Testimonial',
- *     admin: { category: 'Social Proof' },
- *   },
- * });
- * ```
- */
-export interface UpdateFieldGroupArgs extends DirectAPIConfig {
-  /** Field group slug (required) */
-  slug: string;
-
-  /** Update data */
-  data: {
-    /** Updated display label */
-    label?: string;
-
-    /** Updated description */
-    description?: string;
-
-    /** Updated field configurations */
-    fields?: Record<string, unknown>[];
-
-    /**
-     * Whether this field group stores translatable values per locale.
-     *
-     * Omitted leaves the persisted setting alone. Changing it MOVES DATA: enabling seeds the
-     * companion table from the main one and drops those columns, disabling restores and archives
-     * them. Enabling requires the app's `localization` config, without which the tables would take
-     * a shape the runtime cannot write to.
-     */
-    localized?: boolean;
-
-    /** Updated admin configuration */
-    admin?: {
-      category?: string;
-      icon?: string;
-      hidden?: boolean;
-      description?: string;
-      imageURL?: string;
-    };
-  };
-}
-
-/**
- * Arguments for deleting a field group definition.
- *
- * Deletion will fail if:
- * - The field group is locked (code-first)
- * - Any collection, single, or other field group references this field group
- *
- * @example
- * ```typescript
- * const result = await nextly.fieldGroups.delete({ slug: 'testimonial' });
- * console.log(result.message);    // e.g. "Field group deleted."
- * console.log(result.item.slug);  // "testimonial"
- * ```
- */
-export interface DeleteFieldGroupArgs extends DirectAPIConfig {
   /** Field group slug (required) */
   slug: string;
 }

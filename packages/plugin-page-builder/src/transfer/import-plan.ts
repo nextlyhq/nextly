@@ -31,6 +31,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  classIconOf,
   COMPONENT_INSTANCE_TYPE,
   MAX_BREAKPOINTS_PER_AXIS,
   remapTokenReferences,
@@ -67,7 +68,7 @@ import {
 import {
   collectDocumentReferences,
   emptyReferences,
-  imageExposureIds,
+  exposureLookups,
 } from "./transfer-references";
 
 /** An item already on the site. */
@@ -377,6 +378,20 @@ function settle(
   return choice;
 }
 
+/**
+ * Whether a style here is the file's, as the import would write it: the same
+ * look binding (a box's shared style and a button's look with one name are
+ * not one class), the same values and the same icon (a style drawing another
+ * icon is another style).
+ */
+function sameStyleHere(named: NamedClass, written: NamedClass): boolean {
+  return (
+    named.blockType === written.blockType &&
+    sameJsonValue(named.styles, written.styles) &&
+    sameJsonValue(classIconOf(named), classIconOf(written))
+  );
+}
+
 /** Shared styles: reused when identical, else added, renamed or pointed at one here. */
 function planClasses(
   listed: readonly NamedClass[],
@@ -405,13 +420,7 @@ function planClasses(
       entry.orderIndex,
       maps
     );
-    // The same look binding too: a box's shared style and a button's look
-    // with one name and one look are not one class.
-    if (
-      named !== undefined &&
-      named.blockType === written.blockType &&
-      sameJsonValue(named.styles, written.styles)
-    ) {
+    if (named !== undefined && sameStyleHere(named, written)) {
       map.set(entry.id, named.id);
       ledger.reused.push({
         kind: "class",
@@ -660,9 +669,10 @@ function fileReferences(
   danglingMedia: string[];
   counts: Map<string, { styles: number; hides: number }>;
 } {
-  const images = new Map(
-    file.components.map(item => [item.id, imageExposureIds(item.content)])
-  );
+  // Each component's image and block style exposures, so the media and the
+  // styles its copies choose are counted among what the file brings.
+  const exposures = exposureLookups(file.components);
+
   const references = emptyReferences();
   const documents: BlockDocument[] = [
     ...file.components.map(item => item.content),
@@ -685,7 +695,7 @@ function fileReferences(
   for (const document of documents) {
     collectDocumentReferences(document, references, {
       mediaProps,
-      imageExposures: id => images.get(id) ?? new Set(),
+      ...exposures,
     });
     countStyles(document.settings?.styles);
     if (!Array.isArray(document.nodes)) continue;
@@ -841,10 +851,10 @@ function refusedAddition(
   room: number
 ): string | undefined {
   if (!mayAdd)
-    return "Adding a breakpoint needs the right to manage site settings.";
+    return "Adding a screen size needs the right to manage site settings.";
   if (room > 0) return undefined;
   const kind = entry.axis === "viewport" ? "device" : "container";
-  return `This site already has ${String(MAX_BREAKPOINTS_PER_AXIS)} ${kind} breakpoints, the most it can hold.`;
+  return `This site already has ${String(MAX_BREAKPOINTS_PER_AXIS)} ${kind} screen sizes, the most it can hold.`;
 }
 
 /** What stops an unmatched breakpoint's choice, if anything does. */
@@ -856,13 +866,13 @@ function breakpointProblem(
   if (choice === undefined) {
     return {
       code: "BREAKPOINT_UNDECIDED",
-      message: `Choose whether to add the "${entry.label}" breakpoint (${String(entry.maxWidth)}px) or drop its styles.`,
+      message: `Choose whether to add the "${entry.label}" screen size (${String(entry.maxWidth)}px) or drop its styles.`,
     };
   }
   if (choice === "add" && whyNotAdd !== undefined) {
     return {
       code: "BREAKPOINT_NOT_ADDABLE",
-      message: `The "${entry.label}" breakpoint cannot be added: ${whyNotAdd}`,
+      message: `The "${entry.label}" screen size cannot be added: ${whyNotAdd}`,
     };
   }
   return undefined;

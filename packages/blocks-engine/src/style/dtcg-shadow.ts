@@ -16,7 +16,11 @@
  *
  * @module style/dtcg-shadow
  */
-import { shadowLayerParts, type ShadowPart } from "./css-value-shadow";
+import {
+  shadowColourOpacity,
+  shadowLayerParts,
+  type ShadowPart,
+} from "./css-value-shadow";
 import { type DtcgNode, isPlainObject } from "./dtcg-format";
 
 /** The conversions a shadow is written with. */
@@ -29,6 +33,12 @@ export interface ShadowWriters {
   ) => { value: number; unit: string } | undefined;
   /** A `var()` of a colour variable as an alias (`{color.brand}`), or `undefined`. */
   readonly alias: (text: string) => string | undefined;
+  /**
+   * A `var()` of a colour variable as the colour it holds in light mode, or
+   * `undefined`: how a variable drawn at an opacity is written, since an
+   * alias cannot carry an opacity. Absent, such a layer has no native value.
+   */
+  readonly colourValue?: (text: string) => string | undefined;
 }
 
 /** The conversions a shadow is read back with: each to CSS, or `undefined`. */
@@ -123,11 +133,27 @@ function sizesOf(
   return sizes;
 }
 
-/** A layer's colour as the format writes it, or `undefined`. */
+/**
+ * A layer's colour as the format writes it, or `undefined`. A colour at an
+ * opacity is written as the colour it resolves to, its variable's light
+ * value for a variable, with the opacity in its alpha; the variable and the
+ * opacity themselves travel in the exact CSS the caller keeps beside it.
+ */
 function colourOf(
   part: ShadowPart,
   write: ShadowWriters
 ): DtcgNode | string | undefined {
+  const atOpacity =
+    part.kind === "colour" ? shadowColourOpacity(part.text) : undefined;
+  if (atOpacity !== undefined) {
+    const colour = /^var\(/i.test(atOpacity.colour)
+      ? write.colourValue?.(atOpacity.colour)
+      : atOpacity.colour;
+    const node = colour === undefined ? undefined : write.colour(colour);
+    return node === undefined
+      ? undefined
+      : withOpacity(node, atOpacity.opacity);
+  }
   if (part.kind === "colour") return write.colour(part.text);
   if (part.kind === "reference") return write.alias(part.text);
   return undefined;
@@ -169,4 +195,10 @@ function layerFromDtcg(
   ];
   if (parts.some(part => part === undefined)) return undefined;
   return [...(layer.inset === true ? ["inset"] : []), ...parts].join(" ");
+}
+
+/** A DTCG colour drawn at an opacity: its own alpha times the opacity. */
+function withOpacity(node: DtcgNode, opacity: number): DtcgNode {
+  const own = typeof node.alpha === "number" ? node.alpha : 1;
+  return { ...node, alpha: Math.round(own * opacity * 100) / 10000 };
 }

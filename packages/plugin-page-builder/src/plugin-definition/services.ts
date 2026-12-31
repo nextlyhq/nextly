@@ -9,6 +9,7 @@ import {
   SITE_BLOCKS_SERVICE,
   SITE_NAMED_QUERIES_SERVICE,
   SITE_PAGE_DATA_LIMIT_SERVICE,
+  SITE_RENDER_OPTIONS_SERVICE,
 } from "@nextlyhq/blocks-react";
 import type { PluginContributions } from "@nextlyhq/plugin-sdk";
 
@@ -22,14 +23,15 @@ import {
 import { breakpointRemovalJob } from "../breakpoint-removal/job";
 import { BREAKPOINT_REMOVAL_SERVICE } from "../breakpoint-removal/service";
 import { PAGES_CONTENT_FIELD, PAGES_SLUG } from "../collections/pages";
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { TEMPLATE_PICKS_SLUG, TEMPLATES_SLUG } from "../collections/templates";
 import { componentDeleteJob } from "../component-delete/sweep";
 import {
   COMPOSITION_SERVICE,
   compositionService,
 } from "../composition-service";
-import { defaultLayoutJob } from "../default-layout/ensure-default";
+import { defaultLayoutJob } from "../default-layout/sets-pass";
 import { DESIGN_SEO_SERVICE, designSeoService } from "../design-seo";
+import { HOME_PAGE_SERVICE, homePageService } from "../home-page/service";
 import {
   COMPONENT_DELETE_REWRITE_SERVICE,
   componentDeleteRewriteService,
@@ -37,6 +39,7 @@ import {
 import type { PageBuilderContentDirectApi } from "../page-content";
 import { RETIRED_CLEANUP_SERVICE } from "../retired-cleanup";
 import { retiredCleanupJob } from "../retired-cleanup-job";
+import { SITE_STYLE_CODE_SERVICE } from "../site-style-load";
 import { usageBackfillJob } from "../usage-backfill-job";
 import {
   backfillScopes,
@@ -51,7 +54,11 @@ import {
 import type { BindingReportParts } from "./bindings";
 import type { BreakpointRemovalParts } from "./breakpoints";
 import type { retiredReader } from "./components";
-import { componentStoreOf, pageDataLimitOf } from "./options";
+import {
+  componentStoreOf,
+  pageDataLimitOf,
+  siteRenderOptionsOf,
+} from "./options";
 import type { Definition } from "./state";
 
 /** The services other code reaches through `ctx.services.plugins`. */
@@ -93,6 +100,14 @@ export function pluginServices(
             maxQueries: pageDataLimitOf(opts),
           }),
         }),
+    // And the remote hosts and document limits its pages are drawn under,
+    // which a route given none of its own draws under too, so a site states
+    // them once, here, for the editor and its routes alike.
+    [SITE_RENDER_OPTIONS_SERVICE.service]: () => siteRenderOptionsOf(opts),
+    // And the site style the site's code states, which `loadSiteStyle`
+    // layers the stored one over where a route hands it no `defaults`, so a
+    // published page keeps every setting the code locks.
+    [SITE_STYLE_CODE_SERVICE]: () => ({ siteStyle: opts.siteStyle }),
     // The index-wide facts behind "used on N pages", bound to the
     // installation. Offered as a service because answering needs the
     // installed context — which collections the registry holds, which
@@ -131,6 +146,17 @@ export function pluginServices(
     // collection's entry under its template address. Read as committed,
     // through the store every save's collision check writes.
     [CONTENT_ADDRESS_SERVICE]: () => requireContentAddresses(),
+    // Which page the site serves at `/`, read and set by server code of the
+    // site's own, through the one path the admin's route sets it by.
+    [HOME_PAGE_SERVICE]: () =>
+      homePageService(() => {
+        if (def.state.homePage === null) {
+          throw new Error(
+            "[page-builder] the homepage was asked for before the plugin was installed"
+          );
+        }
+        return def.state.homePage;
+      }, def.siteHomePage),
     // What the design drawing a page says about it (its title,
     // description and share image), for a plugin that asks about a page
     // outside a request: worked out by the route's own derivation, over
@@ -148,6 +174,8 @@ export function pluginServices(
         },
         templatesCollection:
           ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
+        templatePicksCollection:
+          ctx.self.collections[TEMPLATE_PICKS_SLUG] ?? TEMPLATE_PICKS_SLUG,
         // Loaded when first asked: the renderer's Next-coupled entry is
         // needed only once a page is asked about.
         derive: async args => {

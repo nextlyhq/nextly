@@ -18,7 +18,7 @@
  * any service was handed.
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   defineCollection,
@@ -86,7 +86,10 @@ async function boot(options: { drafts?: boolean } = {}) {
     fieldGroups: [
       defineFieldGroup({
         slug: "seo",
-        fields: [text({ name: "metaTitle", required: true })],
+        fields: [
+          text({ name: "metaTitle", required: true }),
+          text({ name: "note" }),
+        ],
       }),
     ],
     collections: [
@@ -142,31 +145,63 @@ describe("transactional writes carry field groups (integration)", () => {
     expect(booted.fired).toContain("seo:beforeChange");
   });
 
-  it("rolls the whole batch back when a row's component fails validation", async () => {
-    // A component instance is validated by the field-group service's own
-    // pass, which runs AFTER the parent row is inserted. Under the batch's
-    // default `stopOnError: false`, a soft per-item failure would leave that
-    // parent committed without the component it promised. The failure is
-    // marked write-integrity instead, which the batch loop aborts on.
+  // The row refused after a good one, and before it.
+  it.each([
+    ["last", ["Good", "Bad"]],
+    ["first", ["Bad", "Good"]],
+  ])(
+    "rolls the whole batch back when a row's component fails validation, that row %s",
+    async (_place, titles) => {
+      // A component instance is validated by the field-group service's own
+      // pass, which runs AFTER the parent row is inserted. Under the batch's
+      // default `stopOnError: false`, a soft per-item failure would leave that
+      // parent committed without the component it promised. The failure is
+      // marked write-integrity instead, which the batch loop aborts on.
+      const booted = await boot();
+      current = booted.instance;
+
+      const result = await booted.service.createMany(
+        "pages",
+        titles.map(title => ({
+          title,
+          // Filled in, and without the one field it requires.
+          seo: title === "Bad" ? { note: "only this" } : { metaTitle: "m" },
+        })),
+        { overrideAccess: true }
+      );
+
+      // Nothing committed: not the bad row, and not the good one beside it.
+      const list = await booted.handler.listEntries({
+        collectionName: "pages",
+        overrideAccess: true,
+      });
+      expect(list.data?.docs).toEqual([]);
+      expect(result).toMatchObject({ successful: 0, failed: 2, ids: [] });
+    }
+  );
+
+  it("stores a row whose optional component nobody filled in, without one", async () => {
+    // An empty component counts as none, so what it requires is not asked for.
     const booted = await boot();
     current = booted.instance;
 
     const result = await booted.service.createMany(
       "pages",
       [
-        { title: "Good", seo: { metaTitle: "present" } },
-        { title: "Bad", seo: {} },
+        { title: "Filled", seo: { metaTitle: "present" } },
+        { title: "Empty", seo: {} },
       ],
       { overrideAccess: true }
     );
 
-    expect(result.failed).toBeGreaterThan(0);
-    // Nothing committed: not the bad row, and not the good one before it.
-    const list = await booted.handler.listEntries({
+    expect(result).toMatchObject({ successful: 2, failed: 0, errors: [] });
+    const read = await booted.handler.getEntry({
       collectionName: "pages",
+      entryId: result.ids[1],
       overrideAccess: true,
     });
-    expect(list.data?.docs ?? []).toEqual([]);
+    expect(read.data?.title).toBe("Empty");
+    expect(read.data?.seo ?? null).toBeNull();
   });
 
   it("updateEntryInTransaction persists a field-group value", async () => {
@@ -235,4 +270,118 @@ describe("transactional writes carry field groups (integration)", () => {
     expect(live.data?.title).toBe("Home");
     expect(seo(live.data)).toBe("live");
   });
+
+  // The recording of where a component's text came from runs after the row is
+  // written, like every other post-write capture. A failure there must roll
+  // the batch back, not soften into a per-item failure that commits rows
+  // whose recording never landed: the batch aborts on a marked write-integrity
+  // failure alone, so the recording site has to mark it.
+  it("rolls the whole update batch back when a component's recording fails", async () => {
+    const booted = await bootLocalized();
+    current = booted.instance;
+
+    const created = await booted.service.createMany(
+      "pages",
+      [
+        { title: "First", seo: { metaTitle: "first meta" } },
+        { title: "Second", seo: { metaTitle: "second meta" } },
+      ],
+      { overrideAccess: true }
+    );
+    expect(created.errors).toEqual([]);
+    expect(created.successful).toBe(2);
+
+    const entryService = booted.instance.getService(
+      "collectionService"
+    ) as unknown as {
+      entryService: {
+        mutationService: { recordComponentProvenance: () => Promise<void> };
+      };
+    };
+    // Each patch carries a version claim (`_overwrite`), so the batch's items
+    // are written for real and reach their recording, rather than being
+    // refused for no version before anything is written. The first item
+    // records as it would, so the batch is proven to roll a written, recorded
+    // row back together with the failed one.
+    const recorder = entryService.entryService.mutationService;
+    // The original, bound before the spy replaces the property: bound after,
+    // the reference would be the spy itself, and its once-mocked rejection
+    // would land on the first item's nested self-call instead of the second.
+    const real = recorder.recordComponentProvenance.bind(recorder);
+    const spy = vi.spyOn(recorder, "recordComponentProvenance");
+    spy.mockImplementationOnce(real);
+    spy.mockRejectedValueOnce(new Error("recording failed"));
+
+    const result = await booted.service.updateMany(
+      "pages",
+      created.ids.map(id => ({
+        id,
+        data: {
+          seo: { metaTitle: `changed ${id.slice(0, 4)}` },
+          _overwrite: true,
+        },
+      })),
+      { overrideAccess: true }
+    );
+
+    expect(result.successful).toBe(0);
+    expect(result.failed).toBe(2);
+    // The batch answered the integrity abort with its generic accounting: the
+    // operational detail of the recording failure stays out of the result.
+    expect(
+      result.errors.every(e => !e.error.includes("recording failed"))
+    ).toBe(true);
+    // Both writes reached their recording: the first recorded for real, and
+    // the second was the failure the batch answered.
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    // Every write rolled back with the batch: nothing changed.
+    const list = await booted.handler.listEntries({
+      collectionName: "pages",
+      overrideAccess: true,
+    });
+    expect((list.data?.docs ?? []).map(doc => seo(doc))).toEqual([
+      "first meta",
+      "second meta",
+    ]);
+  });
 });
+
+/** A boot of a localized site, whose component writes record where text came from. */
+async function bootLocalized() {
+  const instance = await createTestNextly({
+    localization: { locales: ["en", "es"], defaultLocale: "en" },
+    fieldGroups: [
+      defineFieldGroup({
+        slug: "seo",
+        fields: [text({ name: "metaTitle", required: true })],
+      }),
+    ],
+    collections: [
+      defineCollection({
+        slug: "pages",
+        localized: true,
+        fields: [
+          text({ name: "title" }),
+          fieldGroup({ name: "seo", component: "seo" }),
+        ],
+      }),
+    ],
+  });
+  return {
+    instance,
+    handler: instance.getService("collectionsHandler") as unknown as Handler,
+    service: instance.getService("collectionService") as unknown as Service & {
+      updateMany: (
+        slug: string,
+        entries: { id: string; data: Record<string, unknown> }[],
+        context: Record<string, unknown>
+      ) => Promise<{
+        successful: number;
+        failed: number;
+        ids: string[];
+        errors: { index: number; error: string }[];
+      }>;
+    },
+  };
+}

@@ -17,6 +17,7 @@ import type {
 } from "@nextlyhq/adapter-drizzle/types";
 
 import { toDbError } from "../database/errors";
+import type { NextlyServiceConfig } from "../di/register";
 import { whenServicesRegistered } from "../di/service-access";
 import type { HeldDocument } from "../domains/public-addresses/held-listing";
 import {
@@ -34,6 +35,10 @@ import {
   siteTypes,
   type PublicAddressType,
 } from "../domains/public-addresses/public-address";
+import {
+  registerSiteRoot,
+  runningConfig,
+} from "../domains/public-addresses/site-root";
 import { NextlyError } from "../errors/nextly-error";
 import type { HookOwner } from "../hooks/types";
 
@@ -103,6 +108,41 @@ export interface PublicAddressParticipant {
   ): Promise<void>;
 }
 
+/**
+ * @experimental A plugin's answer to which of its entries the site serves at
+ * its home root (`/`, or `/<locale>` in another language), for
+ * {@link PluginPublicAddresses.siteRoot}.
+ */
+export interface SiteRootProvider {
+  /**
+   * The slug of the collection the entry is in: one the plugin contributes
+   * with `siteContent: true` and a `publicAddress`.
+   */
+  collection: string;
+  /**
+   * The id of the entry served at the home root of `locale`, or null where
+   * none is. Read on `transaction` where one is given (inside a save), so it
+   * sees the save's own writes and takes no second connection; read as last
+   * committed otherwise. Asked once for a whole page of entries, never once
+   * for each.
+   */
+  holderIn(
+    locale: string,
+    options: { transaction?: PluginCollectionTransaction }
+  ): Promise<string | null>;
+}
+
+/**
+ * @experimental A document for {@link PluginPublicAddresses.recheck}: its
+ * collection's slug, its id, and its stored values as read on the
+ * transaction, which decide what it holds.
+ */
+export interface RecheckedDocument {
+  collection: string;
+  id: string;
+  document: Readonly<Record<string, unknown>>;
+}
+
 /** @experimental A refused update from {@link PluginPublicAddresses.move}. */
 export interface RefusedAddressUpdate {
   update: HeldAddressUpdate;
@@ -117,6 +157,21 @@ export interface PluginPublicAddresses {
   /** Stop taking part. */
   withdraw(participant: PublicAddressParticipant): void;
   /**
+   * Choose which entry of one of this plugin's collections the site serves
+   * at its home root: core then answers the home root as that entry's address,
+   * wherever it answers one (its canonical link, what a save holds, the
+   * sitemap), in place of the address its template gives it. A site has one
+   * home root, so one collection may be answered for.
+   *
+   * When the choice changes, tell the participants with {@link move}, on
+   * the transaction that changes it, as a save would.
+   *
+   * @throws NextlyError `CONFIGURATION_ERROR` where the collection is not one
+   * this plugin contributes as the site's content, or another already
+   * answers for the root
+   */
+  siteRoot(provider: SiteRootProvider): void;
+  /**
    * Make `updates` together, on `transaction` (from
    * `ctx.services.collections.withTransaction`): every participant is asked
    * about each, the whole batch in view, and told the ones nobody refused.
@@ -124,6 +179,17 @@ export interface PluginPublicAddresses {
    */
   move(
     updates: readonly HeldAddressUpdate[],
+    transaction: PluginCollectionTransaction
+  ): Promise<{ refused: RefusedAddressUpdate[] }>;
+  /**
+   * Work out again what each of `documents` holds now, as a save of it
+   * would, and make those updates as {@link move} does, on `transaction`:
+   * for a change that moves addresses without saving the documents, such
+   * as a new choice of {@link siteRoot}. What a document holds is decided
+   * by core alone, so it never differs from what its next save holds.
+   */
+  recheck(
+    documents: readonly RecheckedDocument[],
     transaction: PluginCollectionTransaction
   ): Promise<{ refused: RefusedAddressUpdate[] }>;
   /**
@@ -147,9 +213,9 @@ export interface PluginPublicAddresses {
    */
   fingerprint(): Promise<string>;
   /**
-   * The site's own content types, declared in code or made in the Schema
-   * Builder, never a plugin's own or the system's: what a catch-up walks
-   * with `held`. Waits for the boot to finish, as `held` does.
+   * The site's content types, declared in code or made in the Schema Builder,
+   * and the Singles a plugin contributes; never a plugin's collection or the
+   * system's types: what a catch-up walks with `held`. Waits for the boot to finish, as `held` does.
    */
   types(): Promise<PublicAddressType[]>;
   /**
@@ -178,6 +244,11 @@ export interface PublicAddressesDeps {
   onTeardown: (undo: () => void) => void;
   /** The database's dialect, read when a participant's statement fails. */
   dialect: () => SupportedDialect;
+  /**
+   * The configuration the site runs with: which plugin contributes each
+   * collection, and which hold the site's content.
+   */
+  config?: Pick<NextlyServiceConfig, "plugins" | "collections">;
 }
 
 /**
@@ -248,20 +319,30 @@ export function pluginPublicAddresses(
     withdraw(participant) {
       removeParticipant(runnerOf(participant));
     },
+    siteRoot(provider) {
+      const undo = registerSiteRoot(
+        provider.collection,
+        deps.owner,
+        (locale, tx) =>
+          tx === undefined
+            ? provider.holderIn(locale, {})
+            : withWriteTransactionToken(
+                tx,
+                transaction => provider.holderIn(locale, { transaction }),
+                "ctx.publicAddresses"
+              ),
+        // The configuration core reads addresses from, the plugins'
+        // collections folded in, where it is registered yet.
+        runningConfig() ?? deps.config
+      );
+      deps.onTeardown(undo);
+    },
     async move(updates, transaction) {
-      const { tx, scope } = transactionOf(transaction);
-      // Refused once the transaction has ended, and held open until the whole
-      // move settles, as every method taking this token is: a participant's
-      // writes must never run after the caller's transaction is gone.
-      scope.assertOpen();
-      return scope.track(
-        settleMoves(updates, tx).catch((error: unknown) => {
-          // A participant may have recorded before another failed: the
-          // transaction must roll back for it even if the caller catches
-          // this, or the records would disagree about who holds an address.
-          scope.fail(error);
-          throw error;
-        })
+      return onTransaction(transaction, tx => settleMoves(updates, tx));
+    },
+    async recheck(documents, transaction) {
+      return onTransaction(transaction, async tx =>
+        settleMoves(await updatesNow(documents, tx), tx)
       );
     },
     held: async args => (await heldListing()).heldPage(args),
@@ -294,6 +375,62 @@ function heldListing() {
 /** The addresses each document holds, loaded when first asked, as above. */
 function heldAddresses() {
   return import("../domains/public-addresses/held-addresses");
+}
+
+/**
+ * `work` on the transaction `transaction` stands for: refused once the
+ * transaction has ended, and held open until the work settles, as every
+ * method taking this token is, since a participant's writes must never run
+ * after the caller's transaction is gone.
+ */
+async function onTransaction<T>(
+  transaction: PluginCollectionTransaction,
+  work: (tx: TransactionContext) => Promise<T>
+): Promise<T> {
+  const { tx, scope } = transactionOf(transaction);
+  scope.assertOpen();
+  return scope.track(
+    work(tx).catch((error: unknown) => {
+      // A participant may have recorded before another failed: the
+      // transaction must roll back for it even if the caller catches this,
+      // or the records would disagree about who holds an address.
+      scope.fail(error);
+      throw error;
+    })
+  );
+}
+
+/**
+ * What each of `documents` holds now, read on `tx` as the save path reads a
+ * saved document, so a recheck and the next save never disagree.
+ */
+async function updatesNow(
+  documents: readonly RecheckedDocument[],
+  tx: TransactionContext
+): Promise<HeldAddressUpdate[]> {
+  const held = await heldAddresses();
+  const updates: HeldAddressUpdate[] = [];
+  for (const { collection, id, document } of documents) {
+    const title = document.title;
+    updates.push({
+      holder: {
+        collection,
+        id,
+        ...(typeof title === "string" && title !== "" ? { label: title } : {}),
+      },
+      holds: await held.heldIn(
+        held.typeOfWrite(collection),
+        await held.readEveryLanguage(tx, {
+          collection,
+          id,
+          data: document,
+          operation: "update",
+        }),
+        tx
+      ),
+    });
+  }
+  return updates;
 }
 
 /**

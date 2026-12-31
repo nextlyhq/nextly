@@ -4,7 +4,8 @@
  * Builder deleted it in development: its tables, its translations table among
  * them, under the data-loss consent that names its table, which lists the
  * translations table with its rows beside it. `migrate:down` of the delete
- * brings the table back with an empty translations table.
+ * brings the table back with an empty translations table, and its definition
+ * with it.
  *
  * Two databases, each the commands reach through `DATABASE_URL` as an app's
  * would: the Builder's, where the entity is created and deleted in
@@ -30,6 +31,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createScratchDatabase } from "../../../../__tests__/helpers/fresh-database";
+import { asItsOwnProcess } from "../../../../cli/commands/__tests__/helpers/as-its-own-process";
 import { runMigrate } from "../../../../cli/commands/migrate";
 import { runMigrateCreate } from "../../../../cli/commands/migrate-create";
 import { runMigrateDown } from "../../../../cli/commands/migrate-down";
@@ -59,7 +61,15 @@ import { clearRegistryRowCache } from "../../../dynamic-collections/services/col
 import { ensureI18nArchive } from "../../../i18n/migration/ensure-archive";
 import type { SingleEntryService } from "../../../singles/services/single-entry-service";
 import { resolveSingleTableName } from "../../../singles/services/resolve-single-table-name";
-import { resolveComponentTableName } from "../../utils/resolve-table-name";
+import {
+  eachSite,
+  seedSite,
+} from "../../../field-groups/__tests__/helpers/both-sites";
+import { resolveRegistryTableName } from "../../../field-groups/storage/resolve-storage-names";
+import {
+  type FieldGroupNaming,
+  fieldGroupTableNameFor,
+} from "../../../field-groups/services/field-group-storage-names";
 import { setNonInteractive } from "../can-prompt";
 
 /** The configuration the commands load. */
@@ -193,7 +203,10 @@ const META = "dpl_meta";
  */
 interface Kind {
   word: string;
+  slug: string;
   table: string;
+  /** The registry table its definition is a row of, on `adapter`. */
+  registry: (adapter: DrizzleAdapter) => Promise<string>;
   create: () => Promise<unknown>;
   /** Writes an entry and its Spanish translation; none for a field group, which no entry owns here. */
   write?: (site: TestNextly) => Promise<void>;
@@ -207,6 +220,8 @@ const CARD = "dpl_card";
 const KINDS: Kind[] = [
   {
     word: "collection",
+    slug: NOTES,
+    registry: () => Promise.resolve("dynamic_collections"),
     table: `dc_${NOTES}`,
     create: async () => {
       await dispatchComponents(
@@ -251,6 +266,8 @@ const KINDS: Kind[] = [
   },
   {
     word: "Single",
+    slug: HERO,
+    registry: () => Promise.resolve("dynamic_singles"),
     table: resolveSingleTableName({ slug: HERO }),
     create: () =>
       dispatchSingles(
@@ -281,7 +298,11 @@ const KINDS: Kind[] = [
   },
   {
     word: "field group",
-    table: resolveComponentTableName(CARD),
+    slug: CARD,
+    registry: resolveRegistryTableName,
+    get table() {
+      return fieldGroupTableNameFor(siteNaming, CARD);
+    },
     create: () =>
       dispatchComponents(
         "createComponent",
@@ -296,6 +317,12 @@ const KINDS: Kind[] = [
     remove: () => dispatchComponents("deleteComponent", { slug: CARD }, {}),
   },
 ];
+
+/**
+ * The names the case's site keeps its field groups on: what its Builder saves write its history on,
+ * and so what the database it deploys to is set up on.
+ */
+let siteNaming: FieldGroupNaming = "current";
 
 let dir: string;
 let closers: Array<() => Promise<void>> = [];
@@ -427,11 +454,13 @@ function dryRun() {
   );
 }
 
-/** `nextly migrate:down` of the last migration, with the data-loss consent. */
-function migrateDown() {
+/** `nextly migrate:down` of the last migration, with the data-loss consent, beside the site on `adapter`. */
+function migrateDown(adapter: DrizzleAdapter) {
   loaded.config = PROJECT;
-  return command(context =>
-    runMigrateDown({ cwd: dir, step: 1, acceptDataLoss: true }, context)
+  return asItsOwnProcess(adapter, () =>
+    command(context =>
+      runMigrateDown({ cwd: dir, step: 1, acceptDataLoss: true }, context)
+    )
   );
 }
 
@@ -470,9 +499,31 @@ async function leftOf(
   };
 }
 
-describe.each(getConfiguredTestDialects())(
-  "a translated entity deleted in the Builder, on a deployed database (%s)",
-  dialect => {
+/** The names and types of the fields `adapter`'s registry records for `kind`'s entity, or undefined with no row. */
+async function definitionOf(
+  adapter: DrizzleAdapter,
+  dialect: TestDialect,
+  kind: Kind
+): Promise<string[] | undefined> {
+  const q = (name: string) =>
+    dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+  const [row] = await adapter.executeQuery<{ fields: unknown }>(
+    `SELECT ${q("fields")} FROM ${q(await kind.registry(adapter))} WHERE ${q("slug")} = '${kind.slug}'`
+  );
+  if (row === undefined) return undefined;
+  const fields = (
+    typeof row.fields === "string" ? JSON.parse(row.fields) : row.fields
+  ) as { name: string; type: string }[];
+  return fields.map(field => `${field.name}: ${field.type}`);
+}
+
+describe.each(eachSite())(
+  "a translated entity deleted in the Builder, on a deployed database (%s, a site on the %s names)",
+  (dialect, naming) => {
+    beforeEach(() => {
+      siteNaming = naming;
+    });
+
     /**
      * Create the entity in the Builder, apply it to the deployed database with
      * an entry there, delete it in the Builder, and apply the delete to the
@@ -484,6 +535,7 @@ describe.each(getConfiguredTestDialects())(
       consent: AcceptDataLossOption = true
     ) {
       const own = await openDatabase(dialect, "builder");
+      await seedSite(siteNaming, own.adapter, dialect);
       const deployed = await openDatabase(dialect, "deployed");
 
       reach(dialect, own.url);
@@ -499,6 +551,7 @@ describe.each(getConfiguredTestDialects())(
         await kind.write(await start(deployed.adapter));
       }
       const before = await leftOf(deployed.adapter, dialect, kind.table);
+      const defined = await definitionOf(deployed.adapter, dialect, kind);
 
       // Deleted in the Builder, which writes the delete's migration.
       reach(dialect, own.url);
@@ -510,7 +563,7 @@ describe.each(getConfiguredTestDialects())(
       await start(deployed.adapter);
       const deleted = await migrate(consent);
       const after = await leftOf(deployed.adapter, dialect, kind.table);
-      return { before, deleted, after, deployed };
+      return { before, defined, deleted, after, deployed };
     }
 
     describe.each(KINDS)("a $word", kind => {
@@ -545,8 +598,9 @@ describe.each(getConfiguredTestDialects())(
         ).toEqual({ table: false, translationsTable: false });
       }, 180_000);
 
-      it("comes back by migrate:down with its table and an empty translations table", async () => {
+      it("comes back by migrate:down with its table, an empty translations table and its definition", async () => {
         const {
+          defined,
           deleted,
           after: gone,
           deployed,
@@ -557,8 +611,12 @@ describe.each(getConfiguredTestDialects())(
           table: false,
           translationsTable: false,
         });
+        expect(defined).not.toBeUndefined();
+        expect(
+          await definitionOf(deployed.adapter, dialect, kind)
+        ).toBeUndefined();
 
-        const down = await migrateDown();
+        const down = await migrateDown(deployed.adapter);
         const after = await leftOf(deployed.adapter, dialect, kind.table);
 
         expect(down.code, down.said).toBeUndefined();
@@ -568,6 +626,11 @@ describe.each(getConfiguredTestDialects())(
           translationsTable: true,
           translations: 0,
         });
+        // Its definition with them, though the file the DOWN returns to, its translations
+        // table's, has no snapshot to say it.
+        expect(await definitionOf(deployed.adapter, dialect, kind)).toEqual(
+          defined
+        );
       }, 180_000);
     });
 
@@ -678,11 +741,15 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
   }
 );
 
-describe.each(getConfiguredTestDialects())(
-  "what a deleted translated collection left, on a deployed database (%s)",
-  dialect => {
+describe.each(eachSite())(
+  "what a deleted translated collection left, on a deployed database (%s, a site on the %s names)",
+  (dialect, naming) => {
+    beforeEach(() => {
+      siteNaming = naming;
+    });
+
     const KEPT = "dpl_kept";
-    const META_TABLE = resolveComponentTableName(META);
+    const META_TABLE = fieldGroupTableNameFor(naming, META);
     const notes = KINDS[0]!;
 
     const q = (name: string) =>
@@ -722,6 +789,7 @@ describe.each(getConfiguredTestDialects())(
       options: { legacyArchive?: boolean } = {}
     ) {
       const own = await openDatabase(dialect, "builder");
+      await seedSite(siteNaming, own.adapter, dialect);
       const deployed = await openDatabase(dialect, "deployed");
 
       reach(dialect, own.url);

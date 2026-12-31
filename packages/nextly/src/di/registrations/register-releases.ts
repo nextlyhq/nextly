@@ -23,9 +23,9 @@ import {
 } from "../../domains/collections/release-links";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { runSweepNow } from "../../domains/jobs/jobs-runner";
+import { audienceHolders } from "../../domains/notices/notice-audience";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { registerCoreReleaseCheckSources } from "../../domains/releases/readiness/core-sources";
-import { recordReleaseActivity } from "../../domains/releases/release-activity";
 import { RELEASE_OVERDUE_NOTICE } from "../../domains/releases/release-overdue-notice";
 import { RELEASE_STOPPED_NOTICE } from "../../domains/releases/release-stopped-notice";
 import type { ReleaseTargetCaller } from "../../domains/releases/release-targets";
@@ -77,7 +77,15 @@ export function wiredReleasesRepository(
     async () =>
       languageChangeContentCache().revalidator()
         ? registryRevalidateConfigs()
-        : { collections: [], singles: [] }
+        : { collections: [], singles: [] },
+    // Who a stopped or overdue release alerts beside its creator: everyone
+    // who may publish releases, read on this same adapter as every notice
+    // audience is found.
+    () =>
+      audienceHolders(adapter, {
+        action: "publish",
+        resource: RELEASES_RESOURCE,
+      })
   );
 }
 
@@ -262,11 +270,6 @@ export function registerReleaseServices({
           );
           return new Set(readable.map(member => member.id));
         },
-
-        // Renames and deletions go to the activity log through the settings
-        // seam, which resolves the log from the container per call, so this
-        // depends on no registration order.
-        recordActivity: recordReleaseActivity,
 
         // What the link check reads of content, held by this service so a
         // call reads through the registration that built it. Soft, so

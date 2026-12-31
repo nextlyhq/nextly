@@ -1,0 +1,24 @@
+---
+title: CONTENT_WOULD_GO_LIVE
+description: "A save that may only leave a draft would have changed what visitors see, so nothing was saved."
+---
+
+## Cause
+
+A save that may only leave a draft would have changed what visitors see, so nothing was saved.
+
+`create` and `update` only save drafts. Where Draft/Published is off, every save is live at once. Where it is on and drafts of published entries are not kept, a change of a published entry is live at once.
+
+## Fix
+
+- Turn on Draft/Published (`status: true`) and drafts (`versions: { drafts: true }`) for the collection or the Single, so that a change waits until somebody publishes it.
+- Or make the change in the admin, where you decide that it goes live.
+
+## Example
+
+```text
+✗ This would change what visitors see, and only a draft can be saved here. Nothing was saved.
+  Why:  These commands save drafts and never publish. Whether a change waits as a draft is the collection's or the Single's own setting.
+  Next: Make the change in the admin, or keep drafts with `status: true` and `versions: { drafts: true }`.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-would-go-live  (CONTENT_WOULD_GO_LIVE)
+```

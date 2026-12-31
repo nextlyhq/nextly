@@ -26,6 +26,7 @@ import {
   planRemoveExposedSlot,
   planRemoveExposure,
   planRenameExposure,
+  planSetExposureShown,
   sameStoredValue,
   type BlockDocument,
   type ComponentDocument,
@@ -39,9 +40,9 @@ import {
   type RetiredExposures,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../../editor-state";
 import { fieldLabel, propLabel } from "../../inspector/inspector";
 import type { BuilderOp } from "../../op-vocabulary";
+import type { EditorState } from "../../store/editor-state";
 import { blockLabel } from "../add/inserter";
 
 /**
@@ -96,6 +97,7 @@ export const EXPOSURE_TYPE_LABEL: Readonly<
   link: "Link",
   visibility: "Visibility",
   select: "Choice",
+  style: "Style",
 };
 
 /** The component a document is, or `undefined` for a page or a pattern. */
@@ -130,8 +132,13 @@ function isReadableField(entry: unknown): entry is ExposedProperty {
   ) {
     return false;
   }
-  // Every field but visibility drives a prop, named by its path.
-  return entry.type === "visibility" || typeof entry.propPath === "string";
+  // Every field but visibility and a block style drives a prop, named by
+  // its path.
+  return (
+    entry.type === "visibility" ||
+    entry.type === "style" ||
+    typeof entry.propPath === "string"
+  );
 }
 
 /** The ids of the slots a component exposes. */
@@ -153,8 +160,19 @@ export function propExposure(
   return exposedFields(component).find(
     field =>
       field.type !== "visibility" &&
+      field.type !== "style" &&
       field.nodeId === nodeId &&
       field.propPath === propPath
+  );
+}
+
+/** The field letting placements choose a node's block style, if one does. */
+export function styleExposure(
+  component: ComponentDocument,
+  nodeId: string
+): ExposedProperty | undefined {
+  return exposedFields(component).find(
+    field => field.type === "style" && field.nodeId === nodeId
   );
 }
 
@@ -187,17 +205,17 @@ export function exposeOffer(
 
 /** Why the engine refused an edit, as an author reads it. */
 const PROBLEM_SENTENCE: Readonly<Record<ExposureEditProblem, string>> = {
-  "not-a-component": "Fields can only be added in a component’s own view.",
-  "unknown-exposure": "That field is no longer on this component.",
+  "not-a-component": "Properties can only be added in a component’s own view.",
+  "unknown-exposure": "That property is no longer on this component.",
   "unknown-node": "That block is no longer in this component.",
   "unknown-prop": "That block no longer has this property.",
   "not-exposable":
     "Pages have no control for this property, so it stays the same everywhere it is used.",
   "content-only":
-    "This block is in an area locked to its content, and this property isn’t content, so pages couldn’t change it. Loosen the lock to let each page change it.",
-  "invalid-label": "Give the field a name.",
+    "This block is in a part locked to its content, and this property isn’t content, so pages couldn’t change it. Loosen the lock to let each page change it.",
+  "invalid-label": "Give the property a name.",
   "invalid-exposure":
-    "This component’s fields are stored in a shape that can’t be edited here. Remove the broken field first.",
+    "This component’s properties are stored in a shape that can’t be edited here. Remove the broken property first.",
   "exceeds-limits": "This change would make the component too large to save.",
 };
 
@@ -288,10 +306,35 @@ export function applyFieldEdit(
 
 /** What the planners read from the editor and the host, gathered once. */
 export interface FieldEditContext {
-  readonly editor: Pick<EditorState, "apply" | "lockDefinitions" | "limits">;
+  readonly editor: Pick<
+    EditorState,
+    "apply" | "lockDefinitions" | "limits" | "documentNow"
+  >;
+  /**
+   * The component as the panel drew it. An edit is planned from the editor's
+   * document at the moment it is made instead (see `componentNow`), and this
+   * only where the editor holds no component then.
+   */
   readonly component: ComponentDocument;
   /** The ids a new field must avoid, or why they are not known yet. */
   readonly reserved: RetiredExposures | ReservedUnavailable;
+}
+
+/**
+ * The component as the editor holds it at the moment of an edit.
+ *
+ * An edit is one op replacing the whole property list, planned from a copy of
+ * the component. Planned from the copy the panel last drew, a panel that had
+ * not drawn since (the inspector keeps a hidden tab mounted and undrawn, so a
+ * name typed there survives) dropped every property exposed since, with no
+ * step to show for it. The editor's own document at this moment is the copy
+ * the op is applied to, so it is the one planned from.
+ */
+export function componentNow(context: {
+  readonly editor: Pick<EditorState, "documentNow">;
+  readonly component: ComponentDocument;
+}): ComponentDocument {
+  return editedComponent(context.editor.documentNow()) ?? context.component;
 }
 
 /**
@@ -313,7 +356,8 @@ export function exposeProp(
   propPath: string,
   label: string
 ): FieldEditOutcome {
-  const { editor, component } = context;
+  const { editor } = context;
+  const component = componentNow(context);
   const retired = additionRetired(context.reserved);
   if ("reason" in retired) return retired;
   return applyFieldEdit(
@@ -337,7 +381,32 @@ export function exposeVisibility(
   nodeId: string,
   label: string
 ): FieldEditOutcome {
-  const { editor, component } = context;
+  return exposeNode(context, { nodeId, visibility: true }, label);
+}
+
+/**
+ * Let placements choose a node's block style, among its type's, through a
+ * new style field. The block style the node wears now stays the component's
+ * own, which every page without a value of its own shows.
+ */
+export function exposeStyle(
+  context: FieldEditContext,
+  nodeId: string,
+  label: string
+): FieldEditOutcome {
+  return exposeNode(context, { nodeId, style: true }, label);
+}
+
+/** A new field driving the node itself: its visibility or its block style. */
+function exposeNode(
+  context: FieldEditContext,
+  target:
+    | { readonly nodeId: string; readonly visibility: true }
+    | { readonly nodeId: string; readonly style: true },
+  label: string
+): FieldEditOutcome {
+  const { editor } = context;
+  const component = componentNow(context);
   const retired = additionRetired(context.reserved);
   if ("reason" in retired) return retired;
   return applyFieldEdit(
@@ -345,7 +414,7 @@ export function exposeVisibility(
     component,
     planExposeProperty(
       component,
-      { nodeId, visibility: true, label },
+      { ...target, label },
       {
         definitions: editor.lockDefinitions,
         retired,
@@ -361,11 +430,31 @@ export function renameField(
   id: string,
   label: string
 ): FieldEditOutcome {
-  const { editor, component } = context;
+  const { editor } = context;
+  const component = componentNow(context);
   return applyFieldEdit(
     editor,
     component,
     planRenameExposure(component, id, label, editor.limits)
+  );
+}
+
+/**
+ * Whether a visibility field's block shows where a page and its variant
+ * choose nothing: its default, as a text field's is its block's own words.
+ * One undo step, as a rename is.
+ */
+export function setShownByDefault(
+  context: Omit<FieldEditContext, "reserved">,
+  id: string,
+  shown: boolean
+): FieldEditOutcome {
+  const { editor } = context;
+  const component = componentNow(context);
+  return applyFieldEdit(
+    editor,
+    component,
+    planSetExposureShown(component, id, shown, editor.limits)
   );
 }
 
@@ -422,7 +511,7 @@ export function removalSentences(
         : ` This component is placed directly in ${where}.`;
   const placements =
     removing.kind === "field"
-      ? `When you publish this component, every use of it that set this field loses its value.${pages}`
+      ? `When you publish this component, every use of it that set this property loses its value.${pages}`
       : `When you publish this component, the blocks each use of it added here are removed.${pages}`;
   const variants = edit.prunedVariants.map(variant => ({
     variant: variant.variant,
@@ -452,6 +541,7 @@ export function fieldSource(
   if (node === undefined) return MISSING_BLOCK;
   const block = blockLabel(node.type);
   if (field.type === "visibility") return `${block}, shown or hidden`;
+  if (field.type === "style") return `${block} block style`;
   const prop = inSentence(propWord(node.type, field.propPath));
   if (prop.toLowerCase() === block.toLowerCase()) return block;
   const line = `${block} ${prop}`;

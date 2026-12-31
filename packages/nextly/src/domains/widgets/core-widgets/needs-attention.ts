@@ -26,16 +26,18 @@ import {
   type WidgetReadServices,
 } from "../declaration/define-widget";
 import { processHeld } from "../process-held";
+import type { WidgetScope } from "../widget-scope";
 
 import { CORE_WIDGET_ID } from "./ids";
 
 /**
  * The digest for the caller a card's read services were bound for, within
- * the card's signal and as of the batch's instant.
+ * the card's signal and as of the batch's instant, with the work the batch's
+ * core cards share, so a fact System health reads too is read once.
  */
 type CardDigestRead = (
   services: WidgetReadServices,
-  opts: { signal: AbortSignal; now: Date }
+  opts: { signal: AbortSignal; now: Date; scope?: WidgetScope }
 ) => Promise<readonly AttentionDigestItem[]>;
 
 /**
@@ -73,7 +75,7 @@ export const needsAttentionWidget = defineWidget({
     max: { w: 12, h: 6 },
   },
   hidesWhenEmpty: true,
-  load: async ({ services, signal, now }) => {
+  load: async ({ services, signal, now, scope }) => {
     const cardDigest = provided.read;
     if (cardDigest === undefined) {
       // Booted without the attention source: a fault of the install, never
@@ -82,7 +84,7 @@ export const needsAttentionWidget = defineWidget({
         logContext: { reason: "attention-digest-not-provided" },
       });
     }
-    const items = await cardDigest(services, { signal, now });
+    const items = await cardDigest(services, { signal, now, scope });
     // Each item as plain fields, which is what reaches the browser.
     return { items: items.map(item => ({ ...item })) };
   },

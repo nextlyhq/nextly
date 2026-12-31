@@ -3,9 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import { styleControlsFor } from "./style-controls";
 import {
+  linkedSideGroup,
+  linkedValueOf,
   logicalSideGroup,
   LOGICAL_SIDES,
   physicalSideName,
+  sidesAgree,
+  sidesAroundTheBox,
 } from "./style-sides";
 
 /** One catalog entry, as the array actually stores them. */
@@ -136,5 +140,93 @@ describe("physicalSideName", () => {
         direction: "ltr",
       })
     ).toBeUndefined();
+  });
+});
+
+describe("linkedSideGroup", () => {
+  it("links a border's four widths, under their own field", () => {
+    const group = linkedSideGroup("border", controlsOf("border"));
+    expect(group?.path).toEqual(["width"]);
+    expect(group?.sides.map(control => control.path.join("."))).toEqual(
+      LOGICAL_SIDES.map(side => `width.${side}`)
+    );
+  });
+
+  it("leaves the spacing box's sides and a position's offsets alone", () => {
+    // Margin and padding draw their own box; a position's offsets are the
+    // pin's. Only the properties that offer one value for four sides link.
+    expect(linkedSideGroup("padding", controlsOf("padding"))).toBeUndefined();
+    expect(linkedSideGroup("margin", controlsOf("margin"))).toBeUndefined();
+    expect(linkedSideGroup("position", controlsOf("position"))).toBeUndefined();
+  });
+
+  it("declines a border drawing fewer than its four widths", () => {
+    // A Divider draws its top border alone, named Thickness.
+    const one = controlsOf("border").filter(
+      control => control.path.join(".") !== "width.blockEnd"
+    );
+    expect(linkedSideGroup("border", one)).toBeUndefined();
+  });
+});
+
+describe("sidesAroundTheBox", () => {
+  const sides = () => linkedSideGroup("border", controlsOf("border"))?.sides;
+  const named = (
+    orientation: { writingMode: string; direction: string } | undefined
+  ) =>
+    sidesAroundTheBox(sides() ?? [], orientation).map(
+      control => control.path[1]
+    );
+
+  it("goes Top, Right, Bottom, Left on a left-to-right element", () => {
+    expect(named({ writingMode: "horizontal-tb", direction: "ltr" })).toEqual([
+      "blockStart",
+      "inlineEnd",
+      "blockEnd",
+      "inlineStart",
+    ]);
+  });
+
+  it("goes Top, Right, Bottom, Left on a right-to-left one too", () => {
+    // Right there is the inline start.
+    expect(named({ writingMode: "horizontal-tb", direction: "rtl" })).toEqual([
+      "blockStart",
+      "inlineStart",
+      "blockEnd",
+      "inlineEnd",
+    ]);
+  });
+
+  it("keeps the shorthand's order where no side has a plain name", () => {
+    expect(named(undefined)).toEqual([...LOGICAL_SIDES]);
+  });
+});
+
+describe("sidesAgree", () => {
+  it("agrees on four equal values, and on four unset ones", () => {
+    expect(sidesAgree(["2px", "2px", "2px", "2px"])).toBe(true);
+    expect(sidesAgree([undefined, undefined, undefined, undefined])).toBe(true);
+  });
+
+  it("agrees on one variable four times, whatever order its keys came in", () => {
+    const token = { $token: "border.thin", times: 2 };
+    const reordered = { times: 2, $token: "border.thin" };
+    expect(sidesAgree([token, reordered, token, token])).toBe(true);
+  });
+
+  it("differs where one side differs or is unset", () => {
+    expect(sidesAgree(["4px", "2px", "2px", "2px"])).toBe(false);
+    expect(sidesAgree(["2px", "2px", undefined, "2px"])).toBe(false);
+  });
+});
+
+describe("linkedValueOf", () => {
+  it("takes the first side's value, as the box goes round", () => {
+    expect(linkedValueOf(["4px", "2px", "2px", "2px"])).toBe("4px");
+  });
+
+  it("takes the first side that holds one where the first holds none", () => {
+    expect(linkedValueOf([undefined, "3px", undefined, "1px"])).toBe("3px");
+    expect(linkedValueOf([undefined, undefined])).toBeUndefined();
   });
 });

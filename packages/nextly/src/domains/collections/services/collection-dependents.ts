@@ -99,6 +99,12 @@ export interface EntityToDelete {
    * references as this collection's.
    */
   readonly fieldSlug?: string | null;
+  /**
+   * The plugin that declares it, where one does. What that plugin added to the entity's own tables
+   * is its own and goes with it, as its collection does when it is pruned; what any other owner
+   * added still refuses the delete. Absent for the app's own and the Builder's entities.
+   */
+  readonly plugin?: string;
 }
 
 /** How a set of deletes is judged. */
@@ -449,7 +455,15 @@ export async function findEntityDependents(
         kind === "collection"
           ? []
           : retainedKeysInto(own, records, new Set(records.tables)),
-      elements: records.elements.filter(element => own.has(element.table)),
+      elements: records.elements.filter(
+        element =>
+          own.has(element.table) &&
+          !(
+            entity.plugin !== undefined &&
+            element.owner.kind === "plugin" &&
+            element.owner.id === entity.plugin
+          )
+      ),
     };
     if (hasAny(dependents)) {
       // Entities of different kinds may share a slug and be deleted together; a later one is
@@ -743,8 +757,27 @@ async function readDependentRecords(
     keys:
       extension === null ? [] : foreignKeysInto(extension, new Set(allTables)),
     liveKeys: valueOf(live),
-    elements: distinctElements([...valueOf(compiled), ...valueOf(recorded)]),
+    // Each owner of an element kept apart: a record naming another owner for an element the
+    // configuration declares is not hidden behind the declaration, so a same-plugin exemption
+    // below never takes another owner's part with it.
+    elements: distinctElementsByOwner([
+      ...valueOf(compiled),
+      ...valueOf(recorded),
+    ]),
   };
+}
+
+/** `elements` with each element kept once per owner (`distinctElements`, owner by owner). */
+function distinctElementsByOwner(
+  elements: readonly ElementOnTable[]
+): ElementOnTable[] {
+  const byOwner = new Map<string, ElementOnTable[]>();
+  for (const element of elements) {
+    const owner =
+      element.owner.kind === "plugin" ? `plugin:${element.owner.id}` : "app";
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), element]);
+  }
+  return [...byOwner.values()].flatMap(owned => distinctElements(owned));
 }
 
 /** Each record whose read failed, with why, in the order a refusal names them. */

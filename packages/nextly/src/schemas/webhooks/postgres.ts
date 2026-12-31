@@ -87,13 +87,27 @@ export const nextlyEvents = pgTable(
  * once at creation. `secretHash` is a JSON array of active-secret hashes so
  * zero-downtime rotation can be added later without a migration.
  */
+// Kept parallel per dialect: each dialect's Drizzle column builders differ.
+// fallow-ignore-next-line code-duplication
 export const nextlyWebhooks = pgTable(
   "nextly_webhooks",
   {
     id: text("id").primaryKey(),
     name: varchar("name", { length: 255 }).notNull(),
+    // The target address, sealed with the site's main secret: it often carries
+    // the receiver's own key (Slack, Discord and Zapier links do).
     url: text("url").notNull(),
+    // Its scheme, host and at most its path's first word, for screens, alerts and logs;
+    // never the rest of the path, the query or the fragment. Empty only on a
+    // row written before addresses were sealed, until `nextly migrate` fills it.
+    urlPrefix: varchar("url_prefix", { length: 300 }),
     enabled: boolean("enabled").notNull().default(true),
+    // "Send from this staging site": whether a person switched this endpoint
+    // on for this staging site, whose webhooks are off one by one until they
+    // are. Off by default, so every row an installation already holds reads
+    // as off; a production site never sets it, so a copy of its database
+    // sends nothing from a staging site.
+    sendFromStaging: boolean("send_from_staging").notNull().default(false),
     // JSON array of subscribed event types.
     eventTypes: jsonb("event_types").notNull(),
     // Structured, versioned filter spec (collections, changedFields, ...).
@@ -120,6 +134,19 @@ export const nextlyWebhooks = pgTable(
     // (the delivery foreign key still resolves to a real endpoint). NULL means
     // live; a timestamp means retired and hidden from every read.
     deletedAt: timestamp("deleted_at", { withTimezone: false }),
+    // The run of deliveries that failed for good with no success between
+    // them: how many, and when the first failed. NULL when there is no run.
+    // Kept on the row, beside the delivery's own write, so the switch-off
+    // rule never scans the delivery log.
+    failureCount: integer("failure_count"),
+    failingSince: timestamp("failing_since", { withTimezone: false }),
+    // When the site switched the endpoint off after a day of failing, and
+    // why (the last error, in plain words). `switched_off_until` is when a
+    // person turned it back on: the window the missed events come from,
+    // kept until they are resent or the offer is declined.
+    switchedOffAt: timestamp("switched_off_at", { withTimezone: false }),
+    switchedOffReason: text("switched_off_reason"),
+    switchedOffUntil: timestamp("switched_off_until", { withTimezone: false }),
   },
   t => [index("nextly_webhooks_enabled_idx").on(t.enabled)]
 );

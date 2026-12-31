@@ -1,28 +1,45 @@
 "use client";
 
 /**
- * The question asked before a publish that would leave a page's components or
- * Layout unpublished: publish the page only, or publish them too.
+ * The question asked before a publish that would leave a page's components,
+ * its Layout or the design changes of the shared styles it draws with
+ * unpublished: publish the page only, or publish them too.
  *
- * It never blocks. "Publish page only" is the leading choice, because
- * publishing a page before its parts is an ordinary order of work; the dialog
- * makes sure the author knows what visitors will see. "Publish both" (or
- * "Publish all") is offered only for documents this author may publish, and
- * each is published as them: one they cannot publish is named with the reason
- * and left as it is. Cancel, Esc and a click outside call the publish off,
- * which leaves the save state unchanged.
+ * It never blocks. For components and the Layout, "Publish page only" is the
+ * leading choice, because publishing a page before its parts is an ordinary
+ * order of work: visitors see the page as it was meant, its parts as they
+ * were last published. For shared styles, "Publish design changes too" is
+ * ticked to begin with and the leading choice reads "Publish page with
+ * design changes", because a page published without them is not just older:
+ * its blocks go live without their styles, and a style made since is not
+ * there at all. Unticking it says so, naming the styles, before the page goes
+ * live alone. Every part is offered only to an author who may publish it,
+ * and each is published as them: one they cannot publish is named with the
+ * reason and left as it is. Cancel, Esc and a click outside call the publish
+ * off, which leaves the save state unchanged.
  *
- * Asked from the action runner's before-action hook, so every way of
- * publishing asks it, from the top bar, the menu or a plugin's `run`. A check
+ * Asked from the action runner's before-action hook, right before the page
+ * goes live (`beforeGoingLive`), so every way of publishing asks it, from the
+ * top bar, the menu or a plugin's `run`, and a Publish that opens the choice
+ * of what goes live instead asks there, once (`PublishOfferSection`). A check
  * that cannot be made publishes as before: the server still says afterwards
  * what went live without its parts. An edit made while the server answers is
  * asked about too, before the publish goes ahead.
  *
+ * The design changes are read by the companion that offers the site's
+ * waiting changes (`DesignChangesOffer`), which lends this question how to
+ * read and publish those on the styles the page draws with
+ * (`page-style-question`); where it has lent nothing, nothing is asked about
+ * them.
+ *
  * @module admin/publish-offer
  */
+import type { ComponentLookup } from "@nextlyhq/blocks-engine";
 import {
   useBeforeDocumentAction,
-  writePluginRoute,
+  useDocumentDetails,
+  useDocumentFieldsOfType,
+  useDocumentIdentity,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -33,42 +50,70 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
-  Checkbox,
-  toast,
 } from "@nextlyhq/ui";
-import { Component, PanelRight, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import {
   useCallback,
   useEffect,
-  useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type JSX,
 } from "react";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
-import {
-  MAX_PUBLISHED_DEPENDENCIES,
-  PUBLISH_DEPENDENCIES_ROUTE_PATH,
-  PUBLISH_READINESS_ROUTE_PATH,
-  type PublishDependenciesRequest,
-  type PublishDependenciesResult,
-  type PublishReadinessRequest,
-  type PublishReadinessResponse,
-  type UnpublishedDependency,
+import { BLOCKS_TYPE } from "../fields/blocks-type";
+import type {
+  PublishReadinessRequest,
+  PublishReadinessResponse,
+  UnpublishedDependency,
 } from "../publish-readiness-contract";
 
+import type { DesignChangeItem } from "./editor/design/design-changes";
+import {
+  askOtherDesignChanges,
+  askPageStyles,
+  lendPageSource,
+  pageStyleItems,
+  type OtherDesignChanges,
+  type PageStyleChanges,
+} from "./page-style-question";
+import {
+  askReadiness,
+  consequenceFor,
+  DependencyRows,
+  keyOf,
+  listedOrder,
+  publishWithPage,
+  STYLE_PART_WORDS,
+  StylePart,
+  stylesChosen,
+  withheldParts,
+  type ChosenWithPage,
+  type PublishSubject,
+} from "./publish-offer-parts";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
+import { useTemplatePublishQuestion } from "./template-publish-question";
 
-/** What is being published, in the words the dialog uses for it. */
-export type PublishSubject = "page" | "component" | "header & footer set";
+// Where they were first written, for the modules that import them from here.
+export {
+  askReadiness,
+  publishChosen,
+  type PublishSubject,
+} from "./publish-offer-parts";
 
-/** The author's answer. */
+/**
+ * The author's answer: the page alone as far as its components go, or with
+ * those chosen, and with each the design changes chosen to go too.
+ */
 export type PublishChoice =
   | { kind: "cancel" }
-  | { kind: "only" }
-  | { kind: "with"; dependencies: readonly UnpublishedDependency[] };
+  | { kind: "only"; styles?: readonly DesignChangeItem[] }
+  | {
+      kind: "with";
+      dependencies: readonly UnpublishedDependency[];
+      styles?: readonly DesignChangeItem[];
+    };
 
 /** What the hook is asked about, read when a publish starts. */
 export interface PublishOfferInput {
@@ -84,7 +129,18 @@ export interface PublishOfferInput {
    * the one that asks for all of them (see `useFormPublishOffer`).
    */
   readonly enabled?: boolean;
+  /**
+   * The document's form, by which the design changes on the shared styles
+   * the page draws with are found (`page-style-question`). Without it,
+   * nothing is asked about them.
+   */
+  readonly form?: object;
+  /** The components the documents place, as the editor has read them. */
+  readonly components?: () => ComponentLookup;
 }
+
+/** No components, for a surface that has read none. */
+const NO_COMPONENTS: ComponentLookup = new Map();
 
 /**
  * How many times one publish asks, the draft having changed while it was
@@ -111,79 +167,191 @@ function readinessRequest(input: PublishOfferInput): PublishReadinessRequest {
  */
 export function usePublishOffer(input: PublishOfferInput): JSX.Element {
   const { ask, dialog } = usePublishAsk(input.subject);
+  const template = useTemplatePublishQuestion();
+  const identity = useDocumentIdentity();
   const latest = useRef(input);
   useEffect(() => {
     latest.current = input;
   });
+  // What this question publishes, lent by the one surface of the form that
+  // asks, so the site's design changes offer leaves the page's styles to it.
+  const { form } = input;
+  const asking = input.enabled !== false;
+  useEffect(() => {
+    if (form === undefined || !asking) return undefined;
+    return lendPageSource(form, {
+      documents: () => latest.current.documents(),
+      components: () => latest.current.components?.() ?? NO_COMPONENTS,
+    });
+  }, [form, asking]);
 
   useBeforeDocumentAction(async (action, store) => {
     if (!PUBLISHING_ACTIONS.has(action)) return;
-    const { subject, enabled } = latest.current;
-    if (enabled === false) return;
-    // The form stays editable while the server answers, and the store writes
-    // the draft as it is when it writes: an edit made meanwhile was not asked
-    // about, so the draft is asked about again until the answer is about the
-    // one stored.
-    for (let asked = 0; asked < MAX_ASKS; asked++) {
-      const request = readinessRequest(latest.current);
-      const askedAbout = JSON.stringify(request);
-      const unchanged = () =>
-        JSON.stringify(readinessRequest(latest.current)) === askedAbout;
-      const readiness = await askReadiness(request);
-      // An answer about a draft since edited is not put to the author.
-      if (!unchanged()) continue;
-      const choice = await ask(readiness);
-      // Nothing goes live for a store a failed write will refuse: the page
-      // would stay as it was while its parts went live without it.
-      if (!(await store.writesSettled())) return;
-      // Compared before any part is published, so a draft asked about again,
-      // or refused, has put nothing live without its page.
-      if (!unchanged()) continue;
-      if (choice?.kind === "with" && readiness !== null) {
-        const result = await publishChosen(choice.dependencies);
-        reportLeftUnpublished(result, readiness, subject);
-      }
-      // Made again just before the write, after the handlers that run after
-      // this one and the writes the store waits for: a change in that time
-      // runs this again, about the draft as it is.
-      store.checkBeforeWrite(unchanged);
-      return;
-    }
-    throw new Error(
-      `This ${subject} kept changing while it was checked, so it wasn't published. Publish again once you've finished editing.`
+    if (latest.current.enabled === false) return;
+    // A template's publish first says what it does to its collection's
+    // entries, from its own dry run, on every press, before anything is
+    // stored: whether the press publishes at once or opens the choice of
+    // what goes live. Called off, nothing is published.
+    const templateId = templateBeingPublished(
+      latest.current.documents(),
+      identity
     );
+    if (templateId !== null) await template.ask(templateId, "");
+    // Asked right before the page goes live, and only then: a Publish that
+    // stores the work and opens the choice of what goes live instead asks
+    // there (`PublishOfferSection`), so one press asks once.
+    store.beforeGoingLive(async live => {
+      const { subject } = latest.current;
+      // The form stays editable while the server answers, and the store
+      // writes the draft as it is when it writes: an edit made meanwhile was
+      // not asked about, so the draft is asked about again until the answer
+      // is about the one stored.
+      for (let asked = 0; asked < MAX_ASKS; asked++) {
+        const request = readinessRequest(latest.current);
+        const askedAbout = JSON.stringify(request);
+        const unchanged = () =>
+          JSON.stringify(readinessRequest(latest.current)) === askedAbout;
+        // The design changes on the styles it draws with are read with the
+        // parts it places, about the same documents.
+        const [readiness, styles] = await Promise.all([
+          askReadiness(request),
+          askPageStyles(latest.current.form, () => request.documents),
+        ]);
+        // An answer about a draft since edited is not put to the author.
+        if (!unchanged()) continue;
+        const choice = await ask(readiness, styles);
+        // The site's other waiting design changes, asked after this question
+        // and published with its answer once both are in: called off at
+        // either, nothing is published. It leaves out exactly the changes
+        // this question named, so one this question could not read is
+        // asked about there rather than nowhere.
+        const others = await askOtherDesignChanges(
+          latest.current.form,
+          pageStyleItems(styles)
+        );
+        // Nothing goes live for a store a failed write will refuse: the page
+        // would stay as it was while its parts went live without it.
+        if (!(await live.writesSettled())) return;
+        // Compared before any part is published, so a draft asked about
+        // again, or refused, has put nothing live without its page.
+        if (!unchanged()) continue;
+        await publishWithPage(
+          chosenWithPage(choice, readiness, styles, others),
+          subject
+        );
+        // Made again just before the write, after the steps that run after
+        // this one and the writes the store waits for: a change in that time
+        // runs this again, about the draft as it is.
+        live.checkBeforeWrite(unchanged);
+        return;
+      }
+      throw new Error(
+        `This ${subject} kept changing while it was checked, so it wasn't published. Publish again once you've finished editing.`
+      );
+    });
   });
 
-  return dialog;
+  return (
+    <>
+      {dialog}
+      {template.dialog}
+    </>
+  );
+}
+
+/**
+ * What `choice` and the answer about the site's other design changes put
+ * live with the page, as one publish puts it: every design change chosen in
+ * either, published together.
+ */
+function chosenWithPage(
+  choice: PublishChoice | null,
+  readiness: PublishReadinessResponse | null,
+  styles: PageStyleChanges | null,
+  others: OtherDesignChanges | null = null
+): ChosenWithPage {
+  const answered = choice === null || choice.kind === "cancel" ? null : choice;
+  return {
+    design: designChosen(answered?.styles ?? [], styles, others),
+    parts: answered?.kind === "with" ? answered.dependencies : [],
+    readiness,
+  };
+}
+
+/**
+ * The design changes the page's answer chose, `fromPage`, with those chosen
+ * in the answer about the site's others, and how to publish them: null when
+ * neither chose one.
+ */
+function designChosen(
+  fromPage: readonly DesignChangeItem[],
+  styles: PageStyleChanges | null,
+  others: OtherDesignChanges | null
+): ChosenWithPage["design"] {
+  const items = [...fromPage, ...(others?.items ?? [])];
+  const publish = styles?.publish ?? others?.publish;
+  return publish === undefined || items.length === 0
+    ? null
+    : { items, publish };
+}
+
+/**
+ * The saved template this publish stores, by id: a document of kind
+ * `template` in a saved entry. Null for any other document, and for a
+ * template not saved yet, which has no dry run to ask.
+ */
+function templateBeingPublished(
+  documents: readonly unknown[],
+  identity: ReturnType<typeof useDocumentIdentity>
+): string | null {
+  const [first] = documents;
+  const isTemplate =
+    typeof first === "object" &&
+    first !== null &&
+    (first as { kind?: unknown }).kind === "template";
+  return isTemplate && identity?.documentId !== undefined
+    ? identity.documentId
+    : null;
+}
+
+/** Nothing a page places is unpublished: the parts of a question about styles alone. */
+const NO_PARTS: PublishReadinessResponse = { dependencies: [], missing: 0 };
+
+/** Whether a readiness answer names anything the page places that isn't live. */
+function namesParts(readiness: PublishReadinessResponse | null): boolean {
+  return (
+    readiness !== null &&
+    (readiness.dependencies.length > 0 || readiness.missing > 0)
+  );
 }
 
 /**
  * The question asked before a publish, and the dialog that asks it: `ask`
- * puts it when the readiness answer calls for one, and answers the author's
- * choice, or null when there was nothing to ask; called off, it throws.
+ * puts it when the readiness answer, or the design changes on the styles
+ * the page draws with, call for one, and answers the author's choice, or
+ * null when there was nothing to ask; called off, it throws.
  */
 function usePublishAsk(subject: PublishSubject): {
   ask: (
-    readiness: PublishReadinessResponse | null
+    readiness: PublishReadinessResponse | null,
+    styles?: PageStyleChanges | null
   ) => Promise<PublishChoice | null>;
   dialog: JSX.Element;
 } {
   const [question, setQuestion] = useState<{
     readiness: PublishReadinessResponse;
+    styles: PageStyleChanges | null;
     answer: (choice: PublishChoice) => void;
   } | null>(null);
   const ask = useCallback(
     async (
-      readiness: PublishReadinessResponse | null
+      readiness: PublishReadinessResponse | null,
+      styles: PageStyleChanges | null = null
     ): Promise<PublishChoice | null> => {
-      if (
-        readiness === null ||
-        (readiness.dependencies.length === 0 && readiness.missing === 0)
-      ) {
-        return null;
-      }
+      const parts = namesParts(readiness) ? readiness : null;
+      if (parts === null && styles === null) return null;
       const choice = await new Promise<PublishChoice>(answer => {
-        setQuestion({ readiness, answer });
+        setQuestion({ readiness: parts ?? NO_PARTS, styles, answer });
       });
       setQuestion(null);
       if (choice.kind === "cancel") {
@@ -198,6 +366,7 @@ function usePublishAsk(subject: PublishSubject): {
     dialog: (
       <PublishOfferDialog
         readiness={question?.readiness ?? null}
+        styles={question?.styles ?? null}
         subject={subject}
         onAnswer={choice => question?.answer(choice)}
       />
@@ -241,10 +410,7 @@ export function usePublishQuestion(subject: PublishSubject): PublishQuestion {
           `This ${subject} can no longer be published from here, so nothing it uses was published either.`
         );
       }
-      if (choice?.kind === "with" && readiness !== null) {
-        const result = await publishChosen(choice.dependencies);
-        reportLeftUnpublished(result, readiness, subject);
-      }
+      await publishWithPage(chosenWithPage(choice, readiness, null), subject);
     },
     [ask, subject]
   );
@@ -252,69 +418,29 @@ export function usePublishQuestion(subject: PublishSubject): PublishQuestion {
 }
 
 /**
- * The readiness answer, or null when it could not be had. A failed check is
- * not a reason to stop a publish: the after-publish notice still reports a
- * page that went live without its parts.
+ * The blocks documents of the document being edited, but the field at
+ * `except`'s: every blocks field the form stores, read from its fields and
+ * values rather than from which fields are drawn. A field in a collapsed row,
+ * or beside the one a full-screen editor draws, is stored by a publish too.
+ * Null outside a document editor.
  */
-export async function askReadiness(
-  request: PublishReadinessRequest
-): Promise<PublishReadinessResponse | null> {
-  try {
-    const answer = await writePluginRoute<PublishReadinessResponse>({
-      plugin: PAGE_BUILDER_PLUGIN_NAME,
-      path: PUBLISH_READINESS_ROUTE_PATH,
-      body: request,
-    });
-    // An answer without its list is not one to act on: publishing goes ahead
-    // as it would have without the question.
-    return Array.isArray(answer?.dependencies) ? answer : null;
-  } catch {
-    return null;
-  }
+export function useBlocksDocuments(): ((except?: string) => unknown[]) | null {
+  const read = useDocumentFieldsOfType(BLOCKS_TYPE);
+  return useMemo(
+    () =>
+      read === null
+        ? null
+        : (except?: string) =>
+            read()
+              .filter(field => field.path !== except)
+              .map(field => field.value),
+    [read]
+  );
 }
 
 /**
- * Publish the chosen documents, as the author. A request that fails outright
- * refuses the publish: the author asked for the page and its parts together,
- * and putting the page live alone would not be what they chose.
- */
-export async function publishChosen(
-  dependencies: readonly UnpublishedDependency[]
-): Promise<PublishDependenciesResult> {
-  const published: PublishDependenciesResult["published"][number][] = [];
-  const refused: PublishDependenciesResult["refused"][number][] = [];
-  // In batches the route accepts, in order, so each still goes live after
-  // the parts it places.
-  for (let at = 0; at < dependencies.length; at += MAX_PUBLISHED_DEPENDENCIES) {
-    const batch = dependencies.slice(at, at + MAX_PUBLISHED_DEPENDENCIES);
-    let answer: { item: PublishDependenciesResult } | undefined;
-    try {
-      answer = await writePluginRoute<{ item: PublishDependenciesResult }>({
-        plugin: PAGE_BUILDER_PLUGIN_NAME,
-        path: PUBLISH_DEPENDENCIES_ROUTE_PATH,
-        body: {
-          dependencies: batch.map(({ kind, id }) => ({ kind, id })),
-        } satisfies PublishDependenciesRequest,
-      });
-    } catch (error) {
-      const why =
-        error instanceof Error ? error.message : "the request failed.";
-      throw new Error(
-        published.length === 0
-          ? `Nothing was published: ${why} Try again, or publish the page only.`
-          : `${String(published.length)} were published and the rest weren't: ${why} Try again to publish the rest, or publish the page only.`,
-        { cause: error }
-      );
-    }
-    published.push(...(answer?.item.published ?? []));
-    refused.push(...(answer?.item.refused ?? []));
-  }
-  return { published, refused };
-}
-
-/**
- * The blocks fields of each form, by name, each with a read of its value, so
- * one Publish asks one question about all of them.
+ * The blocks fields of each form, by name, so one Publish asks one question
+ * about all of them, asked by the first registered.
  */
 interface FormFields {
   readonly values: Map<string, () => unknown>;
@@ -336,10 +462,11 @@ function fieldsOf(form: object): FormFields {
  * The publish question for a blocks field on an entry form.
  *
  * A form may hold several blocks fields, and each mounts this. They register
- * with their form, and the first registered asks, once, about all of their
- * documents; the others render nothing and let the publish through. A
- * question per field would show a part once per field, and cancelling a later
- * one could leave parts an earlier one published live beside a draft.
+ * with their form, and the first registered asks, once, about every blocks
+ * field the form stores, drawn or not (`useBlocksDocuments`); the others
+ * render nothing and let the publish through. A question per field would
+ * show a part once per field, and cancelling a later one could leave parts
+ * an earlier one published live beside a draft.
  */
 export function useFormPublishOffer(input: {
   /** The form, the same object for every field on it (its `control`). */
@@ -349,8 +476,11 @@ export function useFormPublishOffer(input: {
   readonly layout: string | null;
   readonly siteDefault?: boolean;
   readonly subject: PublishSubject;
+  /** The components the form's documents place, as the field has read them. */
+  readonly components?: () => ComponentLookup;
 }): JSX.Element {
   const fields = fieldsOf(input.form);
+  const stored = useBlocksDocuments();
   const value = useRef(input.value);
   useEffect(() => {
     value.current = input.value;
@@ -373,54 +503,54 @@ export function useFormPublishOffer(input: {
     // elects the first once its effects run.
     () => false
   );
+  // Inside the form body a document view shows (the page editor's Details),
+  // the view asks this question before every publish itself: asked here too,
+  // it would be asked twice.
+  const inView = useDocumentDetails() !== null;
   return usePublishOffer({
-    documents: () => [...fields.values.values()].map(read => read()),
+    // Outside a document editor, which names no fields, the fields drawn.
+    documents: () =>
+      stored === null
+        ? [...fields.values.values()].map(read => read())
+        : stored(),
     layout: input.layout,
     ...(input.siteDefault === undefined
       ? {}
       : { siteDefault: input.siteDefault }),
     subject: input.subject,
-    enabled: asking,
+    enabled: asking && !inView,
+    form: input.form,
+    ...(input.components === undefined ? {} : { components: input.components }),
   });
 }
 
-/** Say which documents the author asked for stayed unpublished, and why. */
-export function reportLeftUnpublished(
-  result: PublishDependenciesResult,
+/**
+ * The dialog's heading: what the page places that isn't live, where
+ * anything is, else the shared styles whose design changes aren't.
+ */
+function dialogHeading(
   readiness: PublishReadinessResponse,
+  styles: PageStyleChanges | null,
   subject: PublishSubject
-): void {
-  if (result.refused.length === 0) return;
-  const named = new Map(
-    readiness.dependencies.map(entry => [`${entry.kind}:${entry.id}`, entry])
-  );
-  const lines = result.refused.map(refusal => {
-    const entry = named.get(`${refusal.kind}:${refusal.id}`);
-    return `${entry === undefined ? "One" : nameOf(entry)}: ${refusal.reason}`;
-  });
-  toast.warning(
-    result.refused.length === 1
-      ? `1 wasn't published with this ${subject}`
-      : `${String(result.refused.length)} weren't published with this ${subject}`,
-    { description: lines.join(" "), duration: 10_000 }
-  );
+): string {
+  if (namesParts(readiness) || styles === null) {
+    return headingFor(readiness, subject);
+  }
+  return STYLE_PART_WORDS.heading(styles.items.length, subject);
 }
 
-/** A dependency as the dialog names it. */
-function nameOf(entry: UnpublishedDependency): string {
-  if (entry.title !== null) return entry.title;
-  return entry.kind === "layout"
-    ? "A header & footer set you can't view"
-    : "A component you can't view";
-}
-
-/** Why the dialog will not publish an entry, or null when it may. */
-function withheldBecause(entry: UnpublishedDependency): string | null {
-  if (entry.mayPublish) return null;
-  if (entry.title === null) return "You can't view it";
-  return entry.kind === "layout"
-    ? "You can't publish header & footer sets"
-    : "You can't publish components";
+/** What visitors will see meanwhile, of the parts and of the styles. */
+function dialogConsequence(
+  readiness: PublishReadinessResponse,
+  styles: PageStyleChanges | null,
+  subject: PublishSubject
+): string {
+  return [
+    namesParts(readiness) ? consequenceFor(readiness, subject) : "",
+    styles === null ? "" : STYLE_PART_WORDS.consequence(subject),
+  ]
+    .filter(part => part !== "")
+    .join(" ");
 }
 
 /** The dialog's heading for what the page needs. */
@@ -428,17 +558,14 @@ function headingFor(
   readiness: PublishReadinessResponse,
   subject: PublishSubject
 ): string {
-  const components = readiness.dependencies.filter(
-    entry => entry.kind === "component"
-  ).length;
-  const layout = readiness.dependencies.some(entry => entry.kind === "layout");
+  const { components, layout } = withheldParts(readiness);
   if (components === 0 && !layout) {
     return readiness.missing === 1
       ? `This ${subject} uses a component that no longer exists`
       : `This ${subject} uses components that no longer exist`;
   }
   if (components === 0)
-    return `This ${subject}'s header & footer set isn't published`;
+    return `This ${subject}'s header & footer isn't published`;
   const noun =
     components === 1 ? "1 component" : `${String(components)} components`;
   // Live, each named for a new setting only its unpublished changes have.
@@ -451,43 +578,138 @@ function headingFor(
     } published`;
   }
   return layout
-    ? `This ${subject}'s header & footer set and ${noun} aren't published`
+    ? `This ${subject}'s header & footer and ${noun} aren't published`
     : `This ${subject} uses ${noun} that ${
         components === 1 ? "isn't" : "aren't"
       } published`;
 }
 
-/** What visitors will see meanwhile. */
-function consequenceFor(
-  readiness: PublishReadinessResponse,
-  subject: PublishSubject
-): string {
-  const layout = readiness.dependencies.some(entry => entry.kind === "layout");
-  const components = readiness.dependencies.some(
-    entry => entry.kind === "component" && entry.newSettings !== true
+/** The dialog's heading and what visitors will see meanwhile. */
+function OfferHeader({
+  readiness,
+  styles,
+  subject,
+}: {
+  readiness: PublishReadinessResponse | null;
+  styles: PageStyleChanges | null;
+  subject: PublishSubject;
+}): JSX.Element {
+  return (
+    // Left-aligned at every width, so the icon and the list below sit on one
+    // edge.
+    <AlertDialogHeader className="text-left sm:text-left">
+      <AlertDialogTitle className="flex items-start gap-2">
+        <TriangleAlert
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 text-warning"
+        />
+        <span>
+          {readiness === null ? "" : dialogHeading(readiness, styles, subject)}
+        </span>
+      </AlertDialogTitle>
+      <AlertDialogDescription>
+        {readiness === null
+          ? ""
+          : dialogConsequence(readiness, styles, subject)}
+      </AlertDialogDescription>
+    </AlertDialogHeader>
   );
-  const newSettings = readiness.dependencies.some(
-    entry => entry.kind === "component" && entry.newSettings === true
+}
+
+/** The shared styles' part of the question, named apart beside parts. */
+function StylesInQuestion({
+  styles,
+  readiness,
+  subject,
+  publishToo,
+  onPublishTooChange,
+}: {
+  styles: PageStyleChanges;
+  readiness: PublishReadinessResponse | null;
+  subject: PublishSubject;
+  publishToo: boolean;
+  onPublishTooChange: (publishToo: boolean) => void;
+}): JSX.Element {
+  return (
+    <div className="space-y-2">
+      {/* Named apart where the heading names the parts instead. */}
+      {namesParts(readiness) ? (
+        <p className="text-sm font-medium text-foreground">
+          {STYLE_PART_WORDS.heading(styles.items.length, subject)}
+        </p>
+      ) : null}
+      <StylePart
+        styles={styles}
+        subject={subject}
+        publishToo={publishToo}
+        onPublishTooChange={onPublishTooChange}
+      />
+    </div>
   );
-  const parts = [
-    components
-      ? `Visitors see nothing where an unpublished component sits until it's published.`
-      : null,
-    newSettings
-      ? `Visitors see a component without its new setting until it's published, and publishing it publishes its other unpublished changes too.`
-      : null,
-    layout
-      ? `Until its header & footer set is published, the ${subject} is shown inside the site's default header & footer set.`
-      : null,
-    readiness.missing > 0
-      ? `${
-          readiness.missing === 1
-            ? "A component it places no longer exists"
-            : `${String(readiness.missing)} components it places no longer exist`
-        }, so nothing shows there.`
-      : null,
-  ];
-  return parts.filter(part => part !== null).join(" ");
+}
+
+/** "Publish both", or "Publish all" and how many, by the parts chosen. */
+function bothOrAll(count: number): string {
+  return count === 1 ? "Publish both" : `Publish all ${String(count + 1)}`;
+}
+
+/**
+ * Cancel, the offer of the parts chosen, and the leading choice: the page
+ * alone as far as its parts go, with the design changes chosen either way.
+ */
+function OfferFooter({
+  subject,
+  offered,
+  chosen,
+  chosenStyles,
+  onAnswer,
+  onlyLabel,
+  withLabel = bothOrAll,
+}: {
+  subject: PublishSubject;
+  /** Whether any part is offered to this author. */
+  offered: boolean;
+  chosen: readonly UnpublishedDependency[];
+  chosenStyles: readonly DesignChangeItem[];
+  onAnswer: (choice: PublishChoice) => void;
+  onlyLabel?: string;
+  withLabel?: (count: number) => string;
+}): JSX.Element {
+  const withStyles = chosenStyles.length > 0;
+  const leading = withStyles
+    ? STYLE_PART_WORDS.withThem(subject)
+    : (onlyLabel ?? `Publish ${subject} only`);
+  return (
+    <AlertDialogFooter className="gap-2 sm:justify-between">
+      {/* The dialog's own cancel, so it takes the first focus: Enter never
+          publishes, and closing answers "cancel" through `onOpenChange`. */}
+      <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
+      <div className="flex flex-col-reverse gap-2 sm:flex-row">
+        {offered ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={chosen.length === 0}
+            onClick={() =>
+              onAnswer({
+                kind: "with",
+                dependencies: chosen,
+                styles: chosenStyles,
+              })
+            }
+          >
+            {`${withLabel(chosen.length)}${withStyles ? " with design changes" : ""}`}
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          onClick={() => onAnswer({ kind: "only", styles: chosenStyles })}
+        >
+          {leading}
+        </Button>
+      </div>
+    </AlertDialogFooter>
+  );
 }
 
 /**
@@ -496,12 +718,16 @@ function consequenceFor(
  */
 export function PublishOfferDialog({
   readiness,
+  styles = null,
   subject,
   onAnswer,
   onlyLabel,
   withLabel,
 }: {
+  /** What the page places that isn't live; null while nothing is asked. */
   readiness: PublishReadinessResponse | null;
+  /** The design changes on the styles the page draws with, where any wait. */
+  styles?: PageStyleChanges | null;
   subject: PublishSubject;
   onAnswer: (choice: PublishChoice) => void;
   /** The leading choice's words; "Publish {subject} only" by default. */
@@ -509,27 +735,17 @@ export function PublishOfferDialog({
   /** The offer's words, given how many it would publish. */
   withLabel?: (count: number) => string;
 }): JSX.Element {
-  const listId = useId();
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set());
+  const [publishToo, setPublishToo] = useState(true);
   // A new question starts with everything the author may publish chosen.
   useEffect(() => {
     setUnchecked(new Set());
-  }, [readiness]);
+    setPublishToo(true);
+  }, [readiness, styles]);
 
-  // Published deepest first, but listed in the order the page places them:
-  // the server's order reversed, with a Layout, which wraps the page, last.
   const publishOrder = readiness?.dependencies ?? [];
-  const entries = [
-    ...publishOrder.filter(entry => entry.kind === "component").reverse(),
-    ...publishOrder.filter(entry => entry.kind === "layout"),
-  ];
-  const keyOf = (entry: UnpublishedDependency) => `${entry.kind}:${entry.id}`;
   const offered = publishOrder.filter(entry => entry.mayPublish);
   const chosen = offered.filter(entry => !unchecked.has(keyOf(entry)));
-  const offerWords =
-    withLabel ??
-    ((count: number) =>
-      count === 1 ? "Publish both" : `Publish all ${String(count + 1)}`);
 
   return (
     <AlertDialog
@@ -539,100 +755,31 @@ export function PublishOfferDialog({
       }}
     >
       <AlertDialogContent className="max-w-lg">
-        {/* Left-aligned at every width, so the icon and the list below sit
-            on one edge. */}
-        <AlertDialogHeader className="text-left sm:text-left">
-          <AlertDialogTitle className="flex items-start gap-2">
-            <TriangleAlert
-              aria-hidden
-              className="mt-0.5 size-4 shrink-0 text-warning"
-            />
-            <span>
-              {readiness === null ? "" : headingFor(readiness, subject)}
-            </span>
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {readiness === null ? "" : consequenceFor(readiness, subject)}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-
-        {entries.length === 0 ? null : (
-          <ul
-            id={listId}
-            aria-label="Not published"
-            className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border"
-          >
-            {entries.map(entry => {
-              const key = keyOf(entry);
-              const withheld = withheldBecause(entry);
-              const checkboxId = `${listId}-${key}`;
-              const Icon = entry.kind === "layout" ? PanelRight : Component;
-              return (
-                <li key={key} className="flex items-center gap-3 px-3 py-2">
-                  {withheld === null ? (
-                    <Checkbox
-                      id={checkboxId}
-                      checked={!unchecked.has(key)}
-                      onCheckedChange={checked => {
-                        setUnchecked(previous => {
-                          const next = new Set(previous);
-                          if (checked === true) next.delete(key);
-                          else next.add(key);
-                          return next;
-                        });
-                      }}
-                    />
-                  ) : (
-                    <span aria-hidden className="size-4 shrink-0" />
-                  )}
-                  <Icon
-                    aria-hidden
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  <label
-                    htmlFor={withheld === null ? checkboxId : undefined}
-                    // Wrapped rather than cut off: a long title is read whole.
-                    className="min-w-0 flex-1 text-sm break-words"
-                  >
-                    {nameOf(entry)}
-                    <span className="sr-only">
-                      {entry.kind === "layout"
-                        ? ", header & footer set"
-                        : ", component"}
-                    </span>
-                  </label>
-                  {withheld === null ? null : (
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {withheld}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+        <OfferHeader readiness={readiness} styles={styles} subject={subject} />
+        <DependencyRows
+          entries={listedOrder(publishOrder)}
+          unchecked={unchecked}
+          onUncheckedChange={setUnchecked}
+        />
+        {styles === null ? null : (
+          <StylesInQuestion
+            styles={styles}
+            readiness={readiness}
+            subject={subject}
+            publishToo={publishToo}
+            onPublishTooChange={setPublishToo}
+          />
         )}
-
-        <AlertDialogFooter className="gap-2 sm:justify-between">
-          {/* The dialog's own cancel, so it takes the first focus: Enter
-              never publishes, and closing answers "cancel" through
-              `onOpenChange`. */}
-          <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row">
-            {offered.length === 0 ? null : (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={chosen.length === 0}
-                onClick={() => onAnswer({ kind: "with", dependencies: chosen })}
-              >
-                {offerWords(chosen.length)}
-              </Button>
-            )}
-            <Button type="button" onClick={() => onAnswer({ kind: "only" })}>
-              {onlyLabel ?? `Publish ${subject} only`}
-            </Button>
-          </div>
-        </AlertDialogFooter>
+        <OfferFooter
+          subject={subject}
+          offered={offered.length > 0}
+          chosen={chosen}
+          // The design changes go with whichever choice the author makes.
+          chosenStyles={stylesChosen(styles, publishToo)}
+          onAnswer={onAnswer}
+          {...(onlyLabel === undefined ? {} : { onlyLabel })}
+          {...(withLabel === undefined ? {} : { withLabel })}
+        />
       </AlertDialogContent>
     </AlertDialog>
   );

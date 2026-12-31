@@ -11,18 +11,24 @@
  * @module components/features/releases/__tests__/AddDocumentsDialog.test
  */
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor } from "@admin/__tests__/utils";
 
 import type { PickerDocument } from "../add-documents";
 import { AddDocumentsDialog } from "../AddDocumentsDialog";
+import { releaseWhenLine } from "../release-page";
+import { readerZone } from "../release-timezone";
 
 const { state } = vi.hoisted(() => ({
   state: {
     granted: [] as string[],
     documents: [] as PickerDocument[],
     singlesUnfiltered: false,
+    unread: [] as string[],
+    /** What the picker last asked its sources for. */
+    filters: null as unknown,
   },
 }));
 
@@ -33,17 +39,23 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
 }));
 
 vi.mock("../useAddDocumentsSources", () => ({
-  useAddDocumentsSources: () => ({
-    scopes: [
-      { kind: "collection", slug: "posts", label: "Posts" },
-      { kind: "collection", slug: "pages", label: "Pages" },
-    ],
-    documents: state.documents,
-    truncated: [],
-    singlesUnfiltered: state.singlesUnfiltered,
-    isPending: false,
-    isError: false,
-  }),
+  useAddDocumentsSources: (filters: { scope: unknown }) => {
+    state.filters = filters;
+    return {
+      scopes: [
+        { kind: "collection", slug: "posts", label: "Posts" },
+        { kind: "collection", slug: "pages", label: "Pages" },
+        { kind: "single", slug: "homepage", label: "Homepage" },
+      ],
+      scope: filters.scope,
+      documents: state.documents,
+      truncated: [],
+      unread: state.unread,
+      singlesUnfiltered: state.singlesUnfiltered,
+      isPending: false,
+      isError: false,
+    };
+  },
 }));
 
 // Linked documents are named by the release page's own read; here, by id.
@@ -147,6 +159,7 @@ beforeEach(() => {
     "unpublish-pages",
   ];
   state.singlesUnfiltered = false;
+  state.unread = [];
   state.documents = [
     doc("posts", "p1", "First post"),
     doc("posts", "p2", "Second post"),
@@ -158,13 +171,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(inRelease: string[] = []) {
+/** A release not yet scheduled, as its page holds it. */
+const AUTUMN = {
+  id: "r1",
+  title: "Autumn",
+  state: "draft",
+  scheduledAt: null,
+  timezone: null,
+  publishedAt: null,
+  updatedAt: "2026-11-20T09:00:00.000Z",
+} as const;
+
+function open(
+  inRelease: string[] = [],
+  release: ComponentProps<typeof AddDocumentsDialog>["release"] = AUTUMN
+) {
   const onOpenChange = vi.fn();
   render(
     <AddDocumentsDialog
       open
       onOpenChange={onOpenChange}
-      release={{ id: "r1", title: "Autumn" }}
+      release={release}
       inRelease={new Set(inRelease)}
     />
   );
@@ -222,6 +249,141 @@ describe("which documents may be picked", () => {
   });
 });
 
+describe("the collection chips", () => {
+  const chips = () =>
+    screen
+      .getByRole("group", { name: "Collection" })
+      .querySelectorAll("button");
+
+  it("offers All, each collection the reader may act on, and the Singles, with All chosen", () => {
+    open();
+    expect([...chips()].map(chip => chip.textContent)).toEqual([
+      "All collections",
+      "Posts",
+      "Pages",
+      "Singles",
+    ]);
+    expect(
+      screen.getByRole("button", { name: "All collections" })
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(state.filters).toMatchObject({ scope: { kind: "all" } });
+  });
+
+  it("narrows the list to the chosen collection, and says which is chosen", async () => {
+    open();
+    await userEvent.click(screen.getByRole("button", { name: "Posts" }));
+    expect(state.filters).toMatchObject({
+      scope: { kind: "collection", slug: "posts" },
+    });
+    expect(screen.getByRole("button", { name: "Posts" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(
+      screen.getByRole("button", { name: "All collections" })
+    ).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(screen.getByRole("button", { name: "Singles" }));
+    expect(state.filters).toMatchObject({ scope: { kind: "singles" } });
+  });
+
+  it("turns Has unpublished changes on and off as a chip of its own", async () => {
+    open();
+    const pending = screen.getByRole("button", {
+      name: "Has unpublished changes",
+    });
+    expect(pending).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(pending);
+    expect(pending).toHaveAttribute("aria-pressed", "true");
+    expect(state.filters).toMatchObject({ pendingOnly: true });
+    // The collection chosen is kept: the two narrow together.
+    expect(state.filters).toMatchObject({ scope: { kind: "all" } });
+  });
+});
+
+describe("what marks a picked row and a chip", () => {
+  // A site's brand may make the accent token a strong colour, which leaves a
+  // row's muted lines unreadable on it; picked rows and unpressed chips' hover
+  // use the light primary wash the admin's lists mark a selection with.
+  it("marks a picked row with the primary wash, never accent", async () => {
+    open();
+    const row = box("First post").closest("li");
+    expect(row).not.toHaveClass("bg-primary/5");
+    await userEvent.click(box("First post"));
+    expect(row).toHaveClass("bg-primary/5");
+    expect(row?.className).not.toMatch(/\bbg-accent\b/);
+  });
+
+  it("gives an unpressed chip the primary wash on hover, never accent", () => {
+    open();
+    const chip = screen.getByRole("button", { name: "Posts" });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(chip).toHaveClass("hover:bg-primary/5");
+    expect(chip.className).not.toMatch(/\bhover:bg-accent\b/);
+  });
+});
+
+describe("each document's state", () => {
+  it("is a chip with words: Draft, Changed or Published", () => {
+    state.documents = [
+      doc("posts", "p1", "Not yet out"),
+      {
+        ...doc("posts", "p2", "Live with edits"),
+        status: "published",
+        pendingChange: true,
+      },
+      {
+        ...doc("pages", "g1", "Live and quiet"),
+        status: "published",
+        pendingChange: false,
+      },
+    ];
+    open();
+    // The state is a chip of its own, not words run into the row's text.
+    const chipOf = (title: string) =>
+      box(title).closest("li")?.querySelector('[data-slot^="badge"]')
+        ?.textContent;
+    expect(chipOf("Not yet out")).toBe("Draft");
+    expect(chipOf("Live with edits")).toBe("Changed");
+    expect(chipOf("Live and quiet")).toBe("Published");
+  });
+});
+
+describe("the sheet", () => {
+  it("names the release it adds to, and opens on the search", () => {
+    open();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("Add documents");
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      "to “Autumn”"
+    );
+    expect(screen.getByLabelText("Find a document")).toHaveFocus();
+  });
+
+  it("says when a scheduled release runs, as the release page beside it says it", () => {
+    const release = {
+      ...AUTUMN,
+      state: "scheduled",
+      scheduledAt: "2026-12-04T09:00:00.000Z",
+      timezone: "Europe/London",
+    } as const;
+    open([], release);
+    const { lead, time } = releaseWhenLine(release, {
+      readerZone: readerZone(),
+      now: Date.now(),
+    });
+    expect(lead).toBe("Goes live");
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      `to “Autumn” · Goes live ${time?.local}`
+    );
+  });
+
+  it("closes on Escape", async () => {
+    const { onOpenChange } = open();
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
 describe("Singles under Has unpublished changes", () => {
   it("are still listed, and the picker says the filter does not apply to them", () => {
     state.singlesUnfiltered = true;
@@ -251,6 +413,22 @@ describe("Singles under Has unpublished changes", () => {
     expect(
       screen.queryByText(/doesn't apply to Singles/)
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("a collection that could not be read", () => {
+  it("is named below the documents that were", () => {
+    state.unread = ["Pages", "Homepage"];
+    open();
+    expect(screen.getByRole("list", { name: "Documents" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Documents from Pages, Homepage couldn't be loaded.")
+    ).toBeInTheDocument();
+  });
+
+  it("goes unsaid where there is none", () => {
+    open();
+    expect(screen.queryByText(/couldn't be loaded/)).not.toBeInTheDocument();
   });
 });
 

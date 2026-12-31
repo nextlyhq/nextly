@@ -15,11 +15,12 @@ import type { DeliveredAdminEntry } from "nextly/config";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getSpy, branding } = vi.hoisted(() => ({
+const { getSpy, branding, components } = vi.hoisted(() => ({
   getSpy: vi.fn(),
   branding: {
     current: {} as { contributions?: Record<string, unknown> },
   },
+  components: new Map<string, unknown>(),
 }));
 
 vi.mock("@admin/lib/api/protectedApi", () => ({
@@ -27,6 +28,9 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => branding.current,
+}));
+vi.mock("@admin/lib/plugins/component-registry", () => ({
+  getComponent: (path: string) => components.get(path),
 }));
 
 import {
@@ -79,6 +83,7 @@ const sectionRead = () =>
 let client: QueryClient;
 
 beforeEach(() => {
+  components.clear();
   getSpy.mockReset();
   getSpy.mockResolvedValue({ items: [] });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -255,5 +260,68 @@ describe("the form inside the editor", () => {
     expect(getSpy).toHaveBeenCalledWith(
       "/plugins/@acme/notes/notes?collection=posts&entry=a%2Fb"
     );
+  });
+});
+
+/**
+ * A part whose code loads on its first draw would be drawn empty, its answer
+ * already in hand, and filled in a moment later, pushing what stands under
+ * it. So the page asks for the code of the parts it starts reads for, with
+ * those reads.
+ */
+describe("a page asking for its started parts' code", () => {
+  /** A component that says how to fetch its code ahead of its first draw. */
+  function lazyComponent(): { preload: ReturnType<typeof vi.fn> } {
+    const preload = vi.fn();
+    const component = Object.assign(() => null, { preload });
+    components.set("@acme/designs/admin#Design", component);
+    return { preload };
+  }
+
+  it("asks for the code of a part it starts a read for", () => {
+    const { preload } = lazyComponent();
+    renderHook(
+      () => usePlaceStartupReads([{ place: "collection.edit", ids: IDS }]),
+      { wrapper: wrapper(client) }
+    );
+    expect(preload).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks once, however often the page draws again", () => {
+    const { preload } = lazyComponent();
+    const { rerender } = renderHook(
+      () => usePlaceStartupReads([{ place: "collection.edit", ids: IDS }]),
+      { wrapper: wrapper(client) }
+    );
+    rerender();
+    rerender();
+    expect(preload).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing for a part offered on other collections", () => {
+    deliver({ collections: ["pages"] });
+    const { preload } = lazyComponent();
+    renderHook(
+      () => usePlaceStartupReads([{ place: "collection.edit", ids: IDS }]),
+      { wrapper: wrapper(client) }
+    );
+    expect(preload).not.toHaveBeenCalled();
+  });
+
+  it("leaves alone a component with no way to fetch ahead, or none registered", () => {
+    components.set("@acme/designs/admin#Design", () => null);
+    expect(() =>
+      renderHook(
+        () => usePlaceStartupReads([{ place: "collection.edit", ids: IDS }]),
+        { wrapper: wrapper(client) }
+      )
+    ).not.toThrow();
+    components.clear();
+    expect(() =>
+      renderHook(
+        () => usePlaceStartupReads([{ place: "collection.edit", ids: IDS }]),
+        { wrapper: wrapper(client) }
+      )
+    ).not.toThrow();
   });
 });

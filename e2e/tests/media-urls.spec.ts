@@ -28,9 +28,11 @@ test("an uploaded image loads in the media library on a port other than 3000", a
   const image = page.getByRole("img", { name: "any-port.png" }).first();
   await expect(image).toBeVisible();
 
-  // The URL is a path, resolved on this page's own origin.
+  // The URL is a path, resolved on this page's own origin: the admin draws
+  // local media through its own gated media route, which serves the stored
+  // file under its uploads path.
   const src = await image.getAttribute("src");
-  expect(src).toMatch(/^\/uploads\//);
+  expect(src).toMatch(/^\/admin\/api\/media\/file\/uploads\//);
   // And the browser really loaded it: an image that failed to load has no
   // natural width.
   await expect

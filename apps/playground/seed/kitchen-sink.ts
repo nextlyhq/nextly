@@ -316,11 +316,13 @@ export const KITCHEN_SINK_DOCUMENT: BlockDocument = {
               caption: "An image can carry a caption.",
             },
           },
+          // A named icon: version 2 stores whether an icon is decorative, and
+          // one with a label is read out, so it says so.
           {
             id: "ks-icon",
             type: "core/icon",
-            version: 1,
-            props: { icon: "lucide:star", label: "A star" },
+            version: 2,
+            props: { icon: "lucide:star", decorative: false, label: "A star" },
           },
           // A gallery admits only images, which is the asymmetry it documents:
           // `core/image` declares no parent, so an image is placeable anywhere.
@@ -426,6 +428,32 @@ export const KITCHEN_SINK_DOCUMENT: BlockDocument = {
             version: 1,
             props: { label: "Get started", href: "/signup" },
           },
+          // A menu: its links in a row, one with sub-links in a dropdown.
+          {
+            id: "ks-menu",
+            type: "core/menu",
+            version: 1,
+            props: {
+              ariaLabel: "Kitchen sink menu",
+              links: [
+                { id: "ks-menu-home", label: "Home", href: "/" },
+                {
+                  id: "ks-menu-services",
+                  label: "Services",
+                  href: "/services",
+                  children: [
+                    {
+                      id: "ks-menu-repairs",
+                      label: "Repairs",
+                      href: "/repairs",
+                    },
+                    { id: "ks-menu-parts", label: "Parts", href: "/parts" },
+                  ],
+                },
+                { id: "ks-menu-contact", label: "Contact", href: "/contact" },
+              ],
+            },
+          },
           // A form is here for its controls. A host CSS reset takes away the
           // border and background a user agent draws on an input, and a control
           // with neither, on a page of the same colour, is present, focusable,
@@ -433,7 +461,9 @@ export const KITCHEN_SINK_DOCUMENT: BlockDocument = {
           {
             id: "ks-form",
             type: "core/form",
-            version: 2,
+            // Version 3 sends each field under the name written into it, which
+            // every field below already has.
+            version: 3,
             props: {
               submitText: "Send",
               fields: [

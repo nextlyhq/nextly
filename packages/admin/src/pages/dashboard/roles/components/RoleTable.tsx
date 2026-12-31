@@ -9,10 +9,11 @@ import { BulkActionBar } from "@admin/components/features/entries/EntryList/Bulk
 import { RoleDeleteDialog } from "@admin/components/features/role-management/RoleDeleteDialog";
 import { BulkDeleteDialog } from "@admin/components/shared/bulk-action-dialogs";
 import { toast } from "@admin/components/ui";
-import type {
-  DataTableSelection,
-  NextlyColumn,
-  RowAction,
+import {
+  type DataTableSelection,
+  type NextlyColumn,
+  type RowAction,
+  rowActionsName,
 } from "@admin/components/ui/table/data-table";
 import { ShortIdCell } from "@admin/components/ui/table/data-table/short-id-cell";
 import {
@@ -332,6 +333,7 @@ export default function RoleTable(): JSX.Element {
         primaryColumn="roleName"
         selection={selection}
         rowActions={rowActions}
+        rowActionsLabel={role => rowActionsName(role.roleName)}
         registryKey="roles"
         ariaLabel="Roles table"
         pagination={

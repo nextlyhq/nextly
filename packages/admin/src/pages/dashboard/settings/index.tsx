@@ -14,12 +14,12 @@ import {
 import type React from "react";
 import { useEffect } from "react";
 import { useForm, type Control } from "react-hook-form";
-import { z } from "zod";
 
 import {
   SettingsLayout,
   SettingsSection,
 } from "@admin/components/features/settings";
+import { UsageDataSection } from "@admin/components/features/usage-data";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PlaceTabs, TargetSlot } from "@admin/components/shared/target-slot";
 import { toast } from "@admin/components/ui";
@@ -30,6 +30,7 @@ import {
 } from "@admin/hooks/queries/useGeneralSettings";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
+import { z } from "@admin/lib/forms/form-zod";
 import { useT } from "@admin/lib/i18n/I18nProvider";
 import { settingsChangesAllowed } from "@admin/lib/permissions/settings-changes";
 import type {
@@ -115,31 +116,40 @@ const TIME_FORMAT_OPTIONS = [
 // ============================================================
 
 const formSchema = z.object({
-  applicationName: z.string().max(255).optional(),
-  siteUrl: z
-    .string()
-    .refine(
-      val => !val || /^https?:\/\/.+/.test(val),
-      "Site URL must start with http:// or https://"
-    )
-    .optional(),
-  adminEmail: z
-    .string()
-    .refine(
-      val => !val || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val),
-      "Please enter a valid email address"
-    )
-    .optional(),
-  timezone: z.string().optional(),
-  dateFormat: z.string().optional(),
-  timeFormat: z.string().optional(),
-  logoUrl: z
-    .string()
-    .refine(
-      val => !val || /^https?:\/\/.+/.test(val),
-      "Logo URL must start with http:// or https://"
-    )
-    .optional(),
+  applicationName: z.optional(z.string().check(z.maxLength(255))),
+  siteUrl: z.optional(
+    z
+      .string()
+      .check(
+        z.refine(
+          val => !val || /^https?:\/\/.+/.test(val),
+          "Site URL must start with http:// or https://"
+        )
+      )
+  ),
+  adminEmail: z.optional(
+    z
+      .string()
+      .check(
+        z.refine(
+          val => !val || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val),
+          "Please enter a valid email address"
+        )
+      )
+  ),
+  timezone: z.optional(z.string()),
+  dateFormat: z.optional(z.string()),
+  timeFormat: z.optional(z.string()),
+  logoUrl: z.optional(
+    z
+      .string()
+      .check(
+        z.refine(
+          val => !val || /^https?:\/\/.+/.test(val),
+          "Logo URL must start with http:// or https://"
+        )
+      )
+  ),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -351,6 +361,13 @@ const SettingsGeneralPage: React.FC = () => {
                         </Button>
                       )}
                     </FormActions>
+
+                    {/* ── Section: Usage data ── saved at once through its
+                        own route, so it sits below the form's Save Changes,
+                        which does not cover it, a section's gap after it. */}
+                    <div className="mt-8">
+                      <UsageDataSection />
+                    </div>
                   </SettingsLayout>
                 </form>
               </Form>

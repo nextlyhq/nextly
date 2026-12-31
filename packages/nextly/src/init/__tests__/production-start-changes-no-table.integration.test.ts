@@ -544,10 +544,10 @@ describe.each(getConfiguredTestDialects())(
           }
         };
         expect(await tables(), "the translation table was migrated").toContain(
-          "comp_pscn_hero_locales"
+          "fg_pscn_hero_locales"
         );
         const drop = await adapterFor();
-        await drop.executeQuery("DROP TABLE comp_pscn_hero_locales");
+        await drop.executeQuery("DROP TABLE fg_pscn_hero_locales");
         await drop.disconnect().catch(() => undefined);
 
         vi.stubEnv("NODE_ENV", "production");
@@ -568,21 +568,24 @@ describe.each(getConfiguredTestDialects())(
             { params: Promise.resolve({ params: path }) }
           );
           await startSettled();
-          expect(await tables()).not.toContain("comp_pscn_hero_locales");
+          expect(await tables()).not.toContain("fg_pscn_hero_locales");
           return;
         }
-        expect(await tables()).toContain("comp_pscn_hero_locales");
+        expect(await tables()).toContain("fg_pscn_hero_locales");
         // The translations are written and read in each language.
         const { item } = (await nextly.create({
+          overrideAccess: true,
           collection: "pscn_pages",
           data: { title: "home", hero: { heading: "Hello" } },
         } as never)) as unknown as { item: { id: string } };
         const inEnglish = (await nextly.findByID({
+          overrideAccess: true,
           collection: "pscn_pages",
           id: String(item.id),
           depth: 1,
         } as never)) as { hero: { id: string; heading: string } };
         await nextly.update({
+          overrideAccess: true,
           collection: "pscn_pages",
           id: String(item.id),
           locale: "es",
@@ -594,6 +597,7 @@ describe.each(getConfiguredTestDialects())(
         const read = async (locale: string) =>
           (
             (await nextly.findByID({
+              overrideAccess: true,
               collection: "pscn_pages",
               id: String(item.id),
               depth: 1,

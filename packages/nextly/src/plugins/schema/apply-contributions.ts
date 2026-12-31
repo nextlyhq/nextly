@@ -20,6 +20,8 @@
  * @module plugins/schema/apply-contributions
  */
 
+import { asFilesCollection } from "../../collections/config/collection-files";
+import type { CollectionConfig } from "../../collections/config/define-collection";
 import type { FieldConfig } from "../../collections/fields/types";
 import type { AuthorableFieldConfig } from "../../collections/fields/types/plugin-field";
 import type { NextlyServiceConfig } from "../../di/register";
@@ -1113,6 +1115,33 @@ export function assertRegisteredKeepTheirKind(
 }
 
 /**
+ * A plugin's collection, made a collection of files where it declares
+ * `files`, exactly as `defineCollection` makes an app's: the file fields and
+ * the admin default from `asFilesCollection`, and its option judged by the
+ * rule an app's is. A problem stops the fold, naming the plugin, as an app
+ * collection's stops the start; a collection without `files` passes as it is.
+ */
+function pluginFilesCollection(
+  collection: CollectionConfig,
+  owner: string
+): CollectionConfig {
+  const judged = asFilesCollection(collection);
+  if (judged.problems.length === 0) return judged.collection;
+  throw NextlyError.validation({
+    errors: judged.problems.map(problem => ({
+      path: `plugins.${owner}.collections.${collection.slug}.${problem.path}`,
+      code: "FILES_INVALID",
+      message: `Plugin '${owner}', collection '${collection.slug}': ${problem.message}`,
+    })),
+    logContext: {
+      reason: "plugin-files-collection-invalid",
+      plugin: owner,
+      collection: collection.slug,
+    },
+  });
+}
+
+/**
  * Apply each plugin's `renameMap`, then fold the resolved
  * collections/singles/components into the config arrays (config-first, then
  * topo order). Pure. Throws `NEXTLY_SCHEMA_SLUG_COLLISION` on a plugin-involved
@@ -1146,7 +1175,9 @@ function mergeRenamed(
       config.collections ?? [],
       renamed.map(r => ({
         owner: r.owner,
-        entities: r.contributes.collections,
+        entities: r.contributes.collections?.map(collection =>
+          pluginFilesCollection(collection, r.owner)
+        ),
       }))
     ),
     singles: mergeKind(

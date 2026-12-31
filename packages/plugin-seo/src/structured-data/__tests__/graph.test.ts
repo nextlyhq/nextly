@@ -317,15 +317,18 @@ describe("a page's structured data", () => {
     });
   });
 
-  it("names nobody for a relationship read without its entry, and says the route is the fix", async () => {
+  it("names nobody for a relationship whose entry was not read, and says visitors can't read it", async () => {
     const { nodes, problems } = await buildStructuredData(
       context(),
-      postInput({ ...POST, writer: undefined, author: "a1" }),
+      {
+        ...postInput({ ...POST, writer: undefined, author: "a1" }),
+        related: { author: { authors: {} } },
+      },
       ANSWER,
       rules({ posts: { type: "article" } })
     );
 
-    // The id is not a name, and nothing is read beyond what the route read.
+    // The id is not a name, and nothing is read while the graph is built.
     expect(nodeOf(nodes, "Article")).toBeUndefined();
     expect(JSON.stringify(nodes)).not.toContain('"a1"');
     expect(problems).toEqual([
@@ -333,7 +336,7 @@ describe("a page's structured data", () => {
         type: "article",
         detail: "author",
         message: "Missing: author.",
-        fix: "route",
+        fix: "access",
         field: "author",
       },
     ]);
@@ -359,7 +362,10 @@ describe("a page's structured data", () => {
 
     const unread = await buildStructuredData(
       context(),
-      about({ author: "a1" }),
+      {
+        ...about({ author: "a1" }),
+        related: { "details.author": { authors: {} } },
+      },
       ANSWER,
       single
     );
@@ -371,7 +377,7 @@ describe("a page's structured data", () => {
     );
 
     expect(nodeOf(unread.nodes, "Article")).toBeUndefined();
-    expect(unread.problems.map(problem => problem.fix)).toEqual(["route"]);
+    expect(unread.problems.map(problem => problem.fix)).toEqual(["access"]);
     expect(nodeOf(read.nodes, "Article")?.author).toEqual({
       "@type": "Person",
       "@id": `${ORIGIN}/authors/sara-khan#person`,
@@ -595,6 +601,91 @@ const TYPE_CASES: TypeCase[] = [
     },
   },
   {
+    // A place as content models keep one: an address group with its state
+    // and postal code, a map point, a phone and rows of opening hours, of
+    // a kind of business every place of the type shares.
+    type: "localBusiness",
+    needs: ["streetAddress", "openingHours"],
+    mapping: { businessType: { value: "AutoDealer" } },
+    fields: {
+      address: {
+        street: "1 Main St",
+        street2: "Unit 4",
+        city: "Springfield",
+        state: "CO",
+        postalCode: "80525",
+        country: "US",
+      },
+      geo: { latitude: 40.58, longitude: "-105.08" },
+      phone: "+1 555 0100",
+      openingHours: [
+        {
+          days: ["Mon", "Tue", "Wed", "Thu", "Fri"],
+          opens: "7:30",
+          closes: "17:00",
+        },
+        { days: "Saturday", opens: "08:00", closes: "12:00" },
+      ],
+    },
+    expected: {
+      "@type": "AutoDealer",
+      url: PAGE_URL,
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: "1 Main St, Unit 4",
+        addressLocality: "Springfield",
+        addressRegion: "CO",
+        postalCode: "80525",
+        addressCountry: "US",
+      },
+      telephone: "+1 555 0100",
+      geo: { "@type": "GeoCoordinates", latitude: 40.58, longitude: -105.08 },
+      openingHoursSpecification: [
+        {
+          "@type": "OpeningHoursSpecification",
+          dayOfWeek: [
+            "https://schema.org/Monday",
+            "https://schema.org/Tuesday",
+            "https://schema.org/Wednesday",
+            "https://schema.org/Thursday",
+            "https://schema.org/Friday",
+          ],
+          opens: "07:30",
+          closes: "17:00",
+        },
+        {
+          "@type": "OpeningHoursSpecification",
+          dayOfWeek: "https://schema.org/Saturday",
+          opens: "08:00",
+          closes: "12:00",
+        },
+      ],
+    },
+  },
+  {
+    type: "newsArticle",
+    needs: ["author", "datePublished", "image"],
+    mapping: {},
+    fields: { writer: "Sara Khan", publishedAt: "2026-11-01" },
+    expected: {
+      "@type": "NewsArticle",
+      headline: "Surfer SEO vs Rext AI",
+      datePublished: "2026-11-01",
+      author: { "@type": "Person", name: "Sara Khan" },
+    },
+  },
+  {
+    type: "service",
+    needs: [],
+    mapping: {},
+    fields: {},
+    expected: {
+      "@type": "Service",
+      name: "Surfer SEO vs Rext AI",
+      url: PAGE_URL,
+    },
+  },
+  {
     type: "review",
     needs: ["author", "itemReviewed", "itemType", "rating"],
     mapping: { itemType: { value: "software application" } },
@@ -782,9 +873,12 @@ describe("each type a content type can be mapped to", () => {
     );
 
     expect(problems).toEqual([]);
+    // Named as text, the person is the one whose page this is.
     expect(nodeOf(nodes, "ProfilePage")?.mainEntity).toEqual({
       "@type": "Person",
+      "@id": `${PAGE_URL}#person`,
       name: "Sara Khan",
+      url: PAGE_URL,
     });
   });
 
@@ -876,6 +970,7 @@ describe("the type a page is described as", () => {
     expect(STRUCTURED_DATA_TYPE_KEYS).toEqual([
       "article",
       "blogPosting",
+      "newsArticle",
       "techArticle",
       "webPage",
       "aboutPage",
@@ -890,6 +985,7 @@ describe("the type a page is described as", () => {
       "videoObject",
       "review",
       "localBusiness",
+      "service",
     ]);
   });
 });
@@ -1062,5 +1158,81 @@ describe("the row's save stamp", () => {
     // A group's field is the page's own value, whatever it is called.
     expect(isSaveStamp("updated.at")).toBe(false);
     expect(isSaveStamp("meta.updatedAt")).toBe(false);
+  });
+});
+
+describe("a date kept as a day alone", () => {
+  /** The same site, its posts declaring `fields` beside their own. */
+  function withFields(fields: readonly Record<string, unknown>[]) {
+    const ctx = context();
+    const read = ctx.services.collections.getCollection.bind(
+      ctx.services.collections
+    );
+    return {
+      ...ctx,
+      services: {
+        ...ctx.services,
+        collections: {
+          ...ctx.services.collections,
+          getCollection: async (...args: Parameters<typeof read>) => {
+            const collection = (await read(...args)) as unknown as {
+              schemaDefinition: { fields: unknown[] };
+            };
+            return {
+              ...collection,
+              schemaDefinition: {
+                fields: [...collection.schemaDefinition.fields, ...fields],
+              },
+            };
+          },
+        },
+      },
+    } as PluginContext;
+  }
+
+  /** A day-only date field, as `date()` declares one by default. */
+  const DAY = { name: "publishedAt", type: "date" };
+
+  it("is stated as the date alone, not midnight in UTC", async () => {
+    for (const stored of [
+      "2026-11-26T00:00:00.000Z",
+      new Date("2026-11-26T00:00:00.000Z"),
+    ]) {
+      const { nodes } = await buildStructuredData(
+        withFields([DAY]),
+        postInput({ ...POST, publishedAt: stored }),
+        ANSWER,
+        rules()
+      );
+      expect(nodeOf(nodes, "Article")?.datePublished).toBe("2026-11-26");
+      expect(nodeOf(nodes, "WebPage")?.datePublished).toBe("2026-11-26");
+    }
+  });
+
+  it("keeps its time where the field holds a time too", async () => {
+    const { nodes } = await buildStructuredData(
+      withFields([
+        {
+          ...DAY,
+          admin: { date: { pickerAppearance: "dayAndTime" } },
+        },
+      ]),
+      postInput({ ...POST, publishedAt: "2026-11-26T09:30:00.000Z" }),
+      ANSWER,
+      rules()
+    );
+    expect(nodeOf(nodes, "Article")?.datePublished).toBe(
+      "2026-11-26T09:30:00.000Z"
+    );
+  });
+
+  it("states a day-only correction date as the date alone too", async () => {
+    const { nodes } = await buildStructuredData(
+      withFields([DAY, { name: "correctedAt", type: "date" }]),
+      postInput({ ...POST, correctedAt: "2026-11-28T00:00:00.000Z" }),
+      ANSWER,
+      rules()
+    );
+    expect(nodeOf(nodes, "Article")?.dateModified).toBe("2026-11-28");
   });
 });

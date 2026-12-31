@@ -231,6 +231,8 @@ vi.mock("./publish-offer", () => ({
   usePublishOffer: () => null,
   useFormPublishOffer: () => null,
   usePublishQuestion: () => ({ offer: () => Promise.resolve(), dialog: null }),
+  // No other blocks field of the document's: the editor stores its own.
+  useBlocksDocuments: () => null,
   // Page checks asks which parts aren't published; answered as unknown, so
   // it lists none and these tests stay on what they test.
   askReadiness: async () => null,
@@ -254,6 +256,14 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // The empty page's starter pages read, offering none: no case here starts
   // a page from one.
   readPluginRoute: async () => ({ items: [] }),
@@ -348,6 +358,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
     };
   },
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,

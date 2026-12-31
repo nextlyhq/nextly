@@ -36,6 +36,7 @@ import {
   type SchemaRenameResolution,
   type SchemaSaveHints,
 } from "./schemaApi";
+import { readTranslationUnits, type TranslationUnit } from "./translationUnits";
 
 /**
  * Build query string for pagination and search using shared utility
@@ -136,6 +137,8 @@ type SingleApiType = {
       locale?: string;
       fallbackLocale?: string;
       translationStatus?: boolean;
+      /** Every language's stored value of each translatable field, under `_allLocales`. */
+      everyLanguage?: boolean;
       /**
        * Opt into the working-draft overlay, so an editor sees this Single's
        * pending change rather than the published document. Gated server-side on
@@ -156,6 +159,11 @@ type SingleApiType = {
     direction: PublishPartsDirection,
     choice: PublishPartsChoice
   ) => Promise<PublishPartsResult>;
+  /** @experimental */
+  readonly translationUnits: (
+    slug: string,
+    locale: string
+  ) => Promise<readonly TranslationUnit[]>;
 };
 
 /**
@@ -304,6 +312,11 @@ export const singleApi: SingleApiType = {
       fallbackLocale?: string;
       translationStatus?: boolean;
       /**
+       * Every language's stored value of each translatable field, under
+       * `_allLocales` as field name, then language.
+       */
+      everyLanguage?: boolean;
+      /**
        * Opt into the working-draft overlay, so an editor sees this Single's
        * pending change rather than the published document. Gated server-side on
        * an update-capability probe, so passing it never widens what a
@@ -322,6 +335,7 @@ export const singleApi: SingleApiType = {
       params.set("fallback-locale", options.fallbackLocale);
     }
     if (options?.translationStatus) params.set("translation-status", "1");
+    if (options?.everyLanguage) params.set("translations", "all");
     if (options?.draft) params.set("draft", "1");
     // context is trusted; pass status=all so a freshly-created Single
     // (auto-created with status='draft') is reachable. Without this
@@ -372,6 +386,16 @@ export const singleApi: SingleApiType = {
     }>(`/singles/${slug}/${direction}`, publishPartsBody(choice));
     return result.item;
   },
+
+  /**
+   * The Single's translatable texts in one language, as this reader may know them.
+   * Hits `GET /api/singles/{slug}/translation-units`.
+   */
+  translationUnits: (
+    slug: string,
+    locale: string
+  ): Promise<readonly TranslationUnit[]> =>
+    readTranslationUnits(`/singles/${slug}`, locale),
 } as const;
 
 // ============================================================

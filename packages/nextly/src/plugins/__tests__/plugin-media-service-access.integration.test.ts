@@ -46,6 +46,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../test-nextly";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const PDF = pdfDocument("plugin");
 
@@ -198,7 +199,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       });
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       await seedPermissions(t);
       ownerId = await account(t, "owner@example.com");
       holderId = await account(t, "holder@example.com", [
@@ -439,7 +440,7 @@ describe.each(getConfiguredTestDialects())(
         try {
           await runAsPrincipal(
             makePrincipal("accounts:account", "acc_frame", { verified: true }),
-            () => media.upload(input("in-a-frame.pdf"))
+            () => media.upload(input("in-a-frame.pdf"), { as: "system" })
           );
         } finally {
           getEventBus().off("media.uploaded", handler);
@@ -453,10 +454,12 @@ describe.each(getConfiguredTestDialects())(
         const broad = {
           actorType: "apiKey" as const,
           permissions: ["read-media", "create-media", "delete-media"],
+          grants: grantsNamed(["read-media", "create-media", "delete-media"]),
         };
         const narrow = {
           actorType: "apiKey" as const,
           permissions: ["read-media", "create-media"],
+          grants: grantsNamed(["read-media", "create-media"]),
         };
         let seen: readonly string[] | undefined;
         const handler = () => {
@@ -476,8 +479,16 @@ describe.each(getConfiguredTestDialects())(
         expect(seen).toEqual(narrow.permissions);
       });
 
-      it("stays trusted with no options at all", async () => {
-        const uploaded = await media.upload(input("system.pdf"));
+      it("is checked as a visitor's with no options at all", async () => {
+        await expect(media.upload(input("nobody.pdf"))).rejects.toMatchObject({
+          code: "AUTH_REQUIRED",
+        });
+      });
+
+      it("stays trusted when it asks as the system", async () => {
+        const uploaded = await media.upload(input("system.pdf"), {
+          as: "system",
+        });
         expect(await exists(uploaded.id)).toBe(true);
       });
 

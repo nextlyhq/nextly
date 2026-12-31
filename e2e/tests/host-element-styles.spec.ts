@@ -22,13 +22,91 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { resetToDefault } from "./support/dashboard-layout";
+import { defaultSizeOf } from "./support/dashboard-sizes";
 import { LOCK } from "./support/locks";
+import { ok } from "./support/releases-api";
 import { test } from "./support/test";
 import { canvasFrame } from "./support/canvas-frame";
 
-// The canvas test writes the homepage's layout, which other specs share; see
+// The canvas test writes the homepage's layout, and the dashboard test places a
+// card on the reader's dashboard, both shared with other specs; see
 // support/locks.ts. A lock holds for the whole file.
-test.describe.configure({ lock: [LOCK.homepage] });
+test.describe.configure({ lock: [LOCK.homepage, LOCK.dashboard] });
+
+/** The card whose header line the paragraph is read from. */
+const SUBTITLED_CARD = "core/count";
+
+/** The reader's layout as the layout read answers it, with what a write needs. */
+interface LayoutRead {
+  version: number;
+  scope: string;
+  placements: Array<{
+    id: string;
+    widgetId: string;
+    w: number;
+    h: number;
+    removed?: boolean;
+    config?: Record<string, unknown>;
+  }>;
+}
+
+async function readLayout(page: Page): Promise<LayoutRead> {
+  return ok<LayoutRead>(await page.request.get("/admin/api/dashboard/layout"));
+}
+
+/**
+ * Put a Count card for posts on the reader's dashboard, replacing any other
+ * Count card. A card set to a collection is titled by it, with its widget's name
+ * on the line beneath, so its header draws that paragraph whatever its data
+ * holds: on every dashboard, in both reads, the same element.
+ *
+ * Returns what puts the reader's dashboard back as it was, for the test to run
+ * however it ends, so the dashboard specs after it read the layout they expect:
+ * the default again for a reader who had none of their own, their own cards
+ * otherwise.
+ */
+async function placeSubtitledCard(page: Page): Promise<() => Promise<void>> {
+  const before = await readLayout(page);
+  const others = before.placements.filter(
+    placement => placement.widgetId !== SUBTITLED_CARD
+  );
+  await ok(
+    await page.request.put("/admin/api/dashboard/layout", {
+      data: {
+        placements: [
+          {
+            id: "e2e-host-styles-count",
+            widgetId: SUBTITLED_CARD,
+            ...(await defaultSizeOf(page, SUBTITLED_CARD)),
+            removed: false,
+            config: { collection: "posts" },
+          },
+          ...others,
+        ],
+        version: before.version,
+        scope: before.scope,
+      },
+    })
+  );
+  return async () => {
+    // Version 0 is no saved layout: the reader followed the default.
+    if (before.version === 0) {
+      await resetToDefault(page);
+      return;
+    }
+    const now = await readLayout(page);
+    await ok(
+      await page.request.put("/admin/api/dashboard/layout", {
+        data: {
+          placements: before.placements,
+          version: now.version,
+          scope: now.scope,
+        },
+      })
+    );
+  };
+}
 
 /**
  * Rules a site's own stylesheet commonly carries, written to differ from the
@@ -109,14 +187,15 @@ async function dashboardStyles(page: Page): Promise<Styles> {
   const main = page.locator("#nextly-main-content:visible");
   const styles: Styles = {
     heading: await stylesOf(main.getByRole("heading", { level: 1 })),
-    // The Content card's summary line: a card on every dashboard, and the
-    // same element in both reads. The first paragraph on the page is not:
-    // another spec finishing a setup step takes the setup card's away.
+    // The placed Count card's header line, the widget's name beneath the
+    // collection it counts: the same element in both reads. The first
+    // paragraph on the page is not: another spec finishing a setup step takes
+    // the setup card's away. A missing line fails the read rather than leaving
+    // the paragraph uncompared.
     paragraph: await stylesOf(
       main
-        .getByRole("region", { name: "Content", exact: true })
-        .locator("p")
-        .first()
+        .getByTestId(`widget-cell-${SUBTITLED_CARD}`)
+        .getByTestId("widget-card-subtitle")
     ),
     button: await stylesOf(
       page.getByRole("button", { name: "Customize dashboard" })
@@ -137,67 +216,73 @@ test("the admin's dashboard looks the same in a site that styles bare elements",
 }) => {
   // The admin with no site rule in the document: what it should look like.
   await gotoAdmin(page, "");
-  const alone = await dashboardStyles(page);
+  const restoreLayout = await placeSubtitledCard(page);
+  try {
+    await gotoAdmin(page, "");
+    const alone = await dashboardStyles(page);
 
-  // The site page, with the site's rules.
-  await page.goto("/e2e-site");
-  await expect(page.getByTestId("site-harness")).toBeVisible();
-  await page.addStyleTag({ content: SITE_RULES });
-  // The positive control: the rules are live in this document. The heading is
-  // drawn at the rule's 36px, the paragraph in its red.
-  const site = page.getByTestId("site-harness");
-  await expect(site.getByRole("heading", { level: 1 })).toHaveCSS(
-    "font-size",
-    "36px"
-  );
-  await expect(site.locator("p")).toHaveCSS("color", "rgb(200, 0, 0)");
+    // The site page, with the site's rules.
+    await page.goto("/e2e-site");
+    await expect(page.getByTestId("site-harness")).toBeVisible();
+    await page.addStyleTag({ content: SITE_RULES });
+    // The positive control: the rules are live in this document. The heading is
+    // drawn at the rule's 36px, the paragraph in its red.
+    const site = page.getByTestId("site-harness");
+    await expect(site.getByRole("heading", { level: 1 })).toHaveCSS(
+      "font-size",
+      "36px"
+    );
+    await expect(site.locator("p")).toHaveCSS("color", "rgb(200, 0, 0)");
 
-  // Into the admin through the site's link, without a document load, so the
-  // site's rules stay in the document.
-  await site.getByRole("link", { name: "Open the admin" }).click();
-  await expect(
-    page.getByRole("navigation").getByRole("link", { name: "Dashboard" })
-  ).toBeVisible({ timeout: 30_000 });
-  expect(
-    await page.evaluate(() =>
-      [...document.querySelectorAll("style")].some(style =>
-        style.textContent?.includes("e2e: a site's element rules")
+    // Into the admin through the site's link, without a document load, so the
+    // site's rules stay in the document.
+    await site.getByRole("link", { name: "Open the admin" }).click();
+    await expect(
+      page.getByRole("navigation").getByRole("link", { name: "Dashboard" })
+    ).toBeVisible({ timeout: 30_000 });
+    expect(
+      await page.evaluate(() =>
+        [...document.querySelectorAll("style")].some(style =>
+          style.textContent?.includes("e2e: a site's element rules")
+        )
       )
-    )
-  ).toBe(true);
+    ).toBe(true);
 
-  // Each card title in the title style of the card type ramp, and wholly
-  // inside its lines: the title's own span, cut to one line under a subtitle
-  // and to two lines without one, shows the whole height of its text.
-  // Read once the cards have drawn, which the dashboard does after its data.
-  await expect(cardTitles(page).first()).toBeVisible({ timeout: 30_000 });
-  const titles = await cardTitles(page).all();
-  expect(titles.length).toBeGreaterThan(0);
-  for (const title of titles) {
-    await expect(title).toHaveCSS("font-size", "14px");
-    await expect(title).toHaveCSS("line-height", "20px");
-    const fits = await title
-      .locator(":scope > span")
-      .first()
-      .evaluate(span => span.scrollHeight <= span.clientHeight);
-    expect(fits).toBe(true);
+    // Each card title in the title style of the card type ramp, and wholly
+    // inside its lines: the title's own span, cut to one line under a subtitle
+    // and to two lines without one, shows the whole height of its text.
+    // Read once the cards have drawn, which the dashboard does after its data.
+    await expect(cardTitles(page).first()).toBeVisible({ timeout: 30_000 });
+    const titles = await cardTitles(page).all();
+    expect(titles.length).toBeGreaterThan(0);
+    for (const title of titles) {
+      await expect(title).toHaveCSS("font-size", "14px");
+      await expect(title).toHaveCSS("line-height", "20px");
+      const fits = await title
+        .locator(":scope > span")
+        .first()
+        .evaluate(span => span.scrollHeight <= span.clientHeight);
+      expect(fits).toBe(true);
+    }
+
+    // And every element read looks as it does with no site rule at all. The
+    // cards are compared where both reads drew them: another spec's content can
+    // bring a card in or take one out between the reads, and what is compared
+    // here is each element's look, not which cards the dashboard shows.
+    const amid = await dashboardStyles(page);
+    const shared = Object.keys(alone).filter(key => key in amid);
+    // Never satisfied by an empty comparison: the page's own elements always,
+    // and at least one card's title.
+    expect(shared).toEqual(
+      expect.arrayContaining(["heading", "paragraph", "button", "link"])
+    );
+    expect(shared.some(key => key.startsWith("card title"))).toBe(true);
+    expect(Object.fromEntries(shared.map(key => [key, amid[key]]))).toEqual(
+      Object.fromEntries(shared.map(key => [key, alone[key]]))
+    );
+  } finally {
+    await restoreLayout();
   }
-
-  // And every element read looks as it does with no site rule at all. The
-  // cards are compared where both reads drew them: another spec's content can
-  // bring a card in or take one out between the reads, and what is compared
-  // here is each element's look, not which cards the dashboard shows.
-  const amid = await dashboardStyles(page);
-  const shared = Object.keys(alone).filter(key => key in amid);
-  // Never satisfied by an empty comparison: the page's own elements always,
-  // and at least one card's title.
-  expect(shared).toEqual(
-    expect.arrayContaining(["heading", "paragraph", "button", "link"])
-  );
-  expect(shared.some(key => key.startsWith("card title"))).toBe(true);
-  expect(Object.fromEntries(shared.map(key => [key, amid[key]]))).toEqual(
-    Object.fromEntries(shared.map(key => [key, alone[key]]))
-  );
 });
 
 /** The homepage single's API, whose layout the Page Builder edits. */

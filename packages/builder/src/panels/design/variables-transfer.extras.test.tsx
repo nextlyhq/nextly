@@ -13,7 +13,7 @@ import {
   type NamedClass,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { Toaster } from "@nextlyhq/ui";
+import { Toaster, toast } from "@nextlyhq/ui";
 import {
   act,
   cleanup,
@@ -24,7 +24,15 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { EditClasses } from "../../styles/block-style-actions";
 import type { CatalogueFamilyView, FontCatalogue } from "./font-catalogue-view";
@@ -89,6 +97,7 @@ function Host({
   catalogue,
   storeNow = async () => true,
   meanwhile = tokens => tokens,
+  oneStep,
 }: {
   tokens: SiteTokenSet;
   classes?: readonly NamedClass[];
@@ -99,6 +108,8 @@ function Host({
   storeNow?: (tokens: SiteTokenSet) => Promise<boolean | VariablesStored>;
   /** The variables as an edit made meanwhile leaves them, read as current. */
   meanwhile?: (tokens: SiteTokenSet) => SiteTokenSet;
+  /** Begins one step of the host's history. */
+  oneStep?: Parameters<typeof useVariablesTransfer>[0]["oneStep"];
 }): React.JSX.Element {
   const latest = React.useRef(tokens);
   const transfer = useVariablesTransfer({
@@ -115,6 +126,7 @@ function Host({
     currentClasses: () => classes,
     ...(onEditClasses === undefined ? {} : { onEditClasses }),
     ...(catalogue === undefined ? {} : { catalogue }),
+    ...(oneStep === undefined ? {} : { oneStep }),
   });
   return (
     <>
@@ -141,6 +153,22 @@ function WithFonts({
 
 afterEach(() => {
   cleanup();
+  // Sonner keeps its toasts in a store of its own module, which outlives the
+  // Toaster each test mounts, and a Toaster that mounts is handed every toast
+  // still active in it (sonner 2.0.8). Dismissed here, a toast one test leaves
+  // on screen does not show again in the next test's Toaster.
+  toast.dismiss();
+});
+
+// A toast closing when the file ends removes itself 200 ms later
+// (sonner's `TIME_BEFORE_UNMOUNT`), after the test environment is gone, and
+// React's state update then reads a `window` that no longer exists. Every
+// toast is dismissed and given that time while the environment is still here.
+afterAll(async () => {
+  act(() => {
+    toast.dismiss();
+  });
+  await act(() => new Promise(resolve => setTimeout(resolve, 250)));
 });
 
 beforeAll(() => {
@@ -222,7 +250,7 @@ describe("importing a file with text styles and the site's design data", () => {
     const also = within(preview).getByRole("heading", {
       name: "Also in the file",
     });
-    expect(also.parentElement?.textContent).toContain("Site text: Body");
+    expect(also.parentElement?.textContent).toContain("Default text: Body");
     expect(also.parentElement?.textContent).toContain(
       "Fluid sizes grow from 320px to 1440px wide"
     );
@@ -241,7 +269,7 @@ describe("importing a file with text styles and the site's design data", () => {
   });
 
   it("stores the variables, then the text styles that name them, then the Site text that follows them", async () => {
-    // Three writes, each a step of the history. The site refuses a text
+    // Three writes, kept by the host as one step of its history. The site refuses a text
     // style naming a variable it doesn't hold, so the variables go first;
     // it refuses to remove a text style a row still follows, so the rows go
     // last and Undo takes them back first, then the text styles, then the
@@ -327,6 +355,83 @@ describe("importing a file with text styles and the site's design data", () => {
     expect(
       await screen.findByText("Imported 3 variables and 1 text style.")
     ).toBeDefined();
+  });
+
+  it("makes the three writes one step of the host's history", async () => {
+    // Each write said as it is made, with the step it was made in: a write
+    // outside one, or a second step, would need an Undo of its own.
+    const writes: string[] = [];
+    let begun = 0;
+    let inside: string | null = null;
+    const oneStep = () => {
+      begun += 1;
+      const name = `step ${String(begun)}`;
+      return <T,>(write: () => T): T => {
+        inside = name;
+        try {
+          return write();
+        } finally {
+          inside = null;
+        }
+      };
+    };
+    const made = (what: string): void => {
+      writes.push(`${what} in ${inside ?? "no step"}`);
+    };
+    render(
+      <WithFonts
+        tokens={{ tokens: [] }}
+        oneStep={oneStep}
+        storeNow={async () => {
+          made("variables");
+          return true;
+        }}
+        onEditClasses={async () => {
+          made("text styles");
+          return undefined;
+        }}
+        onChange={() => made("Site text")}
+      />
+    );
+    await chooseFile("variables.tokens.json", exported());
+    // Nothing is begun by looking at the summary.
+    expect(begun).toBe(0);
+    const preview = await screen.findByRole("dialog", {
+      name: "Import variables",
+    });
+    fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(writes).toHaveLength(3));
+    expect(writes).toEqual([
+      "variables in step 1",
+      "text styles in step 1",
+      "Site text in step 1",
+    ]);
+  });
+
+  it("says which text styles the import would update, apart from those it adds", async () => {
+    render(
+      <WithFonts
+        tokens={{ tokens: [] }}
+        classes={[
+          { ...eyebrow, styles: { base: { base: { fontSize: "1rem" } } } },
+        ]}
+        onEditClasses={async () => undefined}
+      />
+    );
+    const lead: NamedClass = {
+      ...eyebrow,
+      id: "ts-lead",
+      slug: "lead",
+      label: "Lead",
+    };
+    await chooseFile(
+      "variables.tokens.json",
+      exportDtcgWithTheme(SOURCE, [eyebrow, lead])[0]?.text ?? ""
+    );
+    const styles = await screen.findByRole("heading", { name: "Text styles" });
+    expect(styles.parentElement?.textContent).toContain(
+      "Lead, Eyebrow (updated)"
+    );
   });
 
   it("keeps a Site text edit made while the text styles were being stored", async () => {
@@ -422,7 +527,7 @@ describe("importing a file with text styles and the site's design data", () => {
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(
       await screen.findByText(
-        "The text styles weren't imported, so neither was Site text."
+        "The text styles weren't imported, so neither was Default text."
       )
     ).toBeDefined();
     expect(await screen.findByText("Imported 3 variables.")).toBeDefined();
@@ -476,7 +581,7 @@ describe("importing a file with text styles and the site's design data", () => {
     fireEvent.click(within(preview).getByRole("button", { name: "Import" }));
     expect(
       await screen.findByText(
-        "Only some of the variables were saved, so the text styles and Site text weren't imported."
+        "Only some of the variables were saved, so the text styles and Default text weren't imported."
       )
     ).toBeDefined();
     expect(

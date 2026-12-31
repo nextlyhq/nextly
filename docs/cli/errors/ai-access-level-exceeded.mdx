@@ -1,0 +1,26 @@
+---
+title: AI_ACCESS_LEVEL_EXCEEDED
+description: "An agent asked through the site's command door for a run above what the site's AI access level lets agents run, so it was refused before anything was changed."
+---
+
+## Cause
+
+An agent asked through the site's command door for a run above what the site's AI access level lets agents run, so it was refused before anything was changed.
+
+The site's AI access level caps what an agent pass may run through the command door: Read only lets agents read, Drafts lets them save drafts as well, and Full lets them make changes others see. The cap holds whatever the person the agent acts for may do. The run's level is its own, so an operation that is a draft can count as a change when its input or target raises it, such as an update of many entries at once.
+
+A person's own CLI sign-in and an ordinary API key are not capped by the level: they are held to their own permissions. A critical run is refused for every caller until approvals are available through the door ([`APPROVALS_NOT_AVAILABLE`](/docs/cli/errors/approvals-not-available)).
+
+## Fix
+
+- Ask someone who manages AI access to raise the level in Settings › AI › Access. The next call uses the new level.
+- Or run it yourself with your own sign-in, within your own permissions.
+
+## Example
+
+```text
+✗ This site's AI access is Read only, which lets agents run reads, and this run of `nextly media orphans` is a change. Nothing was changed. Someone who manages AI access can change the level in Settings › AI › Access.
+  Why:  The site's AI access level caps what agents may run through its command door, whatever the person they act for may do; the run's level counts what its input and target raise it to.
+  Next: Ask someone who manages AI access to raise the level in Settings › AI › Access, or run it with your own sign-in rather than an agent pass.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-access-level-exceeded  (AI_ACCESS_LEVEL_EXCEEDED)
+```

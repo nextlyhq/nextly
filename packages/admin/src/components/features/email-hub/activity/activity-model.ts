@@ -19,6 +19,9 @@ import type {
   QueuedEmailState,
   RecipientKind,
 } from "@admin/services/emailActivityApi";
+import type { EmailRule } from "@admin/services/emailProviderApi";
+
+import { LOG_PROVIDER_TYPE } from "../sending/setup-copy";
 
 /** One row of the list: a delivery of a send that was not queued, or a queued email. */
 export interface ActivityRow {
@@ -40,6 +43,9 @@ export interface ActivityRow {
   erased: boolean;
 }
 
+/** Why a held queued email waits, in the list and its sheet. */
+export const HELD_DETAIL = "Nothing is sent while the site is held.";
+
 /** What the outcome filter offers: a delivery's two, and queued email's states. */
 export type OutcomeFilter =
   | "any"
@@ -48,6 +54,7 @@ export type OutcomeFilter =
   | "waiting"
   | "retrying"
   | "sending"
+  | "held"
   | "cancelled";
 
 /** The outcome filter's choices, in the order it offers them. */
@@ -61,6 +68,7 @@ export const OUTCOME_FILTERS: ReadonlyArray<{
   { value: "retrying", label: "Retrying" },
   { value: "waiting", label: "Waiting" },
   { value: "sending", label: "Sending" },
+  { value: "held", label: "Held" },
   { value: "cancelled", label: "Cancelled" },
 ];
 
@@ -214,9 +222,31 @@ export function dueText(due: Date | null, now: Date, attempt: string): string {
     : `${attempt} overdue by ${spanText(-ms)}`;
 }
 
-/** The row's "what happened" line. */
-export function whatHappened(row: ActivityRow, now: Date): WhatHappened {
+/** The environments a site can be in, as the email rule names them. */
+type SiteEnvironment = EmailRule["environment"];
+
+/**
+ * What a row the log took says: written to the log, not sent, naming the
+ * site whose environment writes every email there ("(local site)"). A
+ * production site's log took it only for want of a provider, so it names no
+ * site.
+ */
+function writtenToLog(environment: SiteEnvironment | undefined): string {
+  return environment === undefined || environment === "production"
+    ? "Written to the log"
+    : `Written to the log (${environment} site)`;
+}
+
+/** The row's "what happened" line, on a site in `environment` where known. */
+export function whatHappened(
+  row: ActivityRow,
+  now: Date,
+  environment?: SiteEnvironment
+): WhatHappened {
   const failure = row.failureReason ?? undefined;
+  if (row.status === "sent" && row.provider?.type === LOG_PROVIDER_TYPE) {
+    return { title: writtenToLog(environment) };
+  }
   if (row.source === "delivery") {
     return row.status === "sent"
       ? { title: "Sent" }
@@ -227,6 +257,9 @@ export function whatHappened(row: ActivityRow, now: Date): WhatHappened {
       return { title: dueText(row.nextAttemptAt, now, "First attempt") };
     case "sending":
       return { title: "With the provider now" };
+    // Held stays as it is until a person chooses: no attempt is due.
+    case "held":
+      return { title: "Held", detail: HELD_DETAIL };
     case "sent":
       return { title: "Sent" };
     case "retrying": {
@@ -258,6 +291,9 @@ export function outcomeBadge(row: ActivityRow): {
       return { label: "Retrying", variant: "warning" };
     case "sending":
       return { label: "Sending", variant: "info" };
+    // Red, as held is everywhere in the admin.
+    case "held":
+      return { label: "Held", variant: "destructive" };
     case "waiting":
       return { label: "Waiting", variant: "default" };
     case "cancelled":

@@ -156,6 +156,45 @@ describe("dropping a slot's databases", () => {
   });
 });
 
+describe("how provisioning and removal log in to MySQL", () => {
+  /*
+   * The suites log in from the host as root@'%' through mysql2, which since
+   * 3.26 cannot finish a caching_sha2_password login the server has not cached
+   * yet without TLS, and the cache is empty after every `docker start`. A
+   * client login over the socket is root@'localhost' and caches nothing for
+   * root@'%'; one over TCP is root@'%', over TLS, and does. So after a start,
+   * `pnpm worktree provision` logging in over TCP is what lets the suites in.
+   */
+  const overTcp = args => {
+    const host = args.indexOf("-h");
+    return args[0] === "mysql" && host !== -1 && args[host + 1] === "127.0.0.1";
+  };
+  /** The client arguments of every statement `act` runs in the MySQL container. */
+  function mysqlLogins(act) {
+    const logins = [];
+    act((_cmd, args) => {
+      if (args[1] === "nextly-mysql-test") logins.push(args.slice(2));
+      return "";
+    });
+    return logins;
+  }
+
+  it("provisions over TCP, not the socket", () => {
+    const logins = mysqlLogins(run => provisionDatabases(3, { run, isRunning: () => true }));
+    // The existence check and the create: both reached, so an empty list of
+    // socket logins below is not a list of no logins at all.
+    expect(logins).toHaveLength(2);
+    expect(logins.filter(args => !overTcp(args))).toEqual([]);
+  });
+
+  it("drops over TCP as well", () => {
+    const logins = mysqlLogins(run => dropDatabases(3, { run, isRunning: () => true }));
+    // The per-worker listing and the drop.
+    expect(logins).toHaveLength(2);
+    expect(logins.filter(args => !overTcp(args))).toEqual([]);
+  });
+});
+
 describe("reading git's worktree listing", () => {
   const porcelain = [
     "worktree /repo",

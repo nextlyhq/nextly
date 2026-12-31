@@ -61,3 +61,43 @@ export async function awaitStartInFlight(): Promise<void> {
     if (startInFlight() === start) return;
   }
 }
+
+const globalForReady = globalThis as unknown as {
+  __nextly_pluginsReadyHeld?: Promise<void> | null;
+};
+
+/**
+ * Hold the readers that wait for a start (`awaitPluginsReady`) until the
+ * returned release is called. A development start holds the plugins' `onReady`
+ * pass for its schema apply, and the services read as registered before that
+ * pass has run; held here, a reader does not use them before the plugins have
+ * finished starting, which a pass run inside registration already ensured.
+ * Released once, whether the pass ran or failed. A later hold replaces this
+ * one, and a release clears only its own.
+ *
+ * @internal
+ */
+export function holdPluginsReady(): () => void {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  globalForReady.__nextly_pluginsReadyHeld = held;
+  return () => {
+    if (globalForReady.__nextly_pluginsReadyHeld === held) {
+      globalForReady.__nextly_pluginsReadyHeld = null;
+    }
+    release();
+  };
+}
+
+/**
+ * Wait until no `onReady` pass is held (`holdPluginsReady`). Resolves at once
+ * when none is, and never rejects: a pass that failed releases the services,
+ * which the reader then finds unregistered.
+ *
+ * @internal
+ */
+export async function awaitPluginsReady(): Promise<void> {
+  await (globalForReady.__nextly_pluginsReadyHeld ?? undefined);
+}

@@ -133,6 +133,10 @@ export function CanvasZoomControl({
   const zoomIn = steppedZoom(zoom, appliedScale, "in");
   const canZoomOut = !Object.is(writeZoom(zoomOut), writeZoom(zoom));
   const canZoomIn = !Object.is(writeZoom(zoomIn), writeZoom(zoom));
+  const name =
+    zoom.kind === "fit"
+      ? `Canvas zoom: Fit, ${shown}`
+      : `Canvas zoom: ${shown}`;
 
   return (
     // Each step button and the menu at the editor's control height, with the
@@ -148,10 +152,16 @@ export function CanvasZoomControl({
         `steppedZoom` already existed and was exported with no caller: the
         capability was reachable from a host and not from the editor.
       */}
+      {/*
+        Each step button steps aside where the editor's top bar is tight
+        (`data-topbar-tight`): the menu holds every step, so nothing it
+        offers is lost.
+      */}
       <button
         type="button"
         onClick={() => onChange(zoomOut)}
         disabled={!canZoomOut}
+        data-topbar-tight=""
         aria-label="Zoom out"
         title="Zoom out"
         className="focus-visible:ring-ring inline-flex size-[var(--nx-builder-control-height,1.75rem)] items-center justify-center rounded disabled:opacity-40 focus-visible:ring-2 focus-visible:outline-none"
@@ -173,14 +183,18 @@ export function CanvasZoomControl({
            * and that is the whole difference between the two states. In the
            * words drawn, so someone who says "Fit 60%" reaches it.
            */
-          aria-label={
-            zoom.kind === "fit"
-              ? `Canvas zoom: Fit, ${shown}`
-              : `Canvas zoom: ${shown}`
-          }
+          aria-label={name}
+          // The name as a tooltip too, for the "Fit" a crowded bar hides.
+          title={name}
         >
+          {/* "Fit · " steps aside where the editor's top bar is crowded
+              (`data-topbar-word`), leaving the number; the name and the
+              tooltip keep the mode. */}
           <span aria-hidden="true">
-            {zoom.kind === "fit" ? `Fit · ${shown}` : shown}
+            {zoom.kind === "fit" ? (
+              <span data-topbar-word="">Fit · </span>
+            ) : null}
+            {shown}
           </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
@@ -222,6 +236,7 @@ export function CanvasZoomControl({
         type="button"
         onClick={() => onChange(zoomIn)}
         disabled={!canZoomIn}
+        data-topbar-tight=""
         aria-label="Zoom in"
         title="Zoom in"
         className="focus-visible:ring-ring inline-flex size-[var(--nx-builder-control-height,1.75rem)] items-center justify-center rounded disabled:opacity-40 focus-visible:ring-2 focus-visible:outline-none"

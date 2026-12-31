@@ -19,7 +19,9 @@
  *   behind. `destroyRegisteredPlugins` and `clearServices`, not
  *   `shutdownServices`: the latter disconnects the adapter, which the command
  *   is still using (and on MySQL, releasing the connection drops a migrate
- *   lock bound to it).
+ *   lock bound to it). It first waits for the readiness warm-up the boot
+ *   began in the background: the command closes the connection as soon as
+ *   this returns, and a read still to come would fail on the closed pool.
  *
  * Every plugin's `init()` runs during the boot, which is the point: a hook is
  * documented as running against a booted context, and one booted without its
@@ -31,10 +33,11 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { SanitizedNextlyConfig } from "../../collections/config/define-config";
+import type { RegistrationMode } from "../../di/registration-mode";
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginConsent } from "../../plugins/plugin-consent";
 import type { PluginContext } from "../../plugins/plugin-context";
-import type { CommandContext } from "../program";
+import type { CommandContext } from "../context";
 
 /**
  * How long a command waits, after a plugin's hook, for the event handlers it
@@ -54,6 +57,11 @@ export interface PluginHookBootInputs {
   logger: CommandContext["logger"];
   /** The project `--cwd` names, whose Next.js and React the start judges. */
   projectRoot: string;
+  /**
+   * How the site starts: `plan-only` for a dry run, which serves the schema as stored and makes
+   * no schema or review-state write of its own (`RegistrationMode`); `full` otherwise.
+   */
+  mode?: RegistrationMode;
   /** Wraps the boot, as the lifecycle command's install-state gate does. */
   wrapBoot?: (boot: () => Promise<void>) => Promise<void>;
   /**
@@ -84,6 +92,9 @@ export async function withBootedPlugins<T>(
     destroyRegisteredPlugins,
   } = await import("../../di/register");
   const { isServicesRegistered } = await import("../../di/service-access");
+  const { stopCompanionReadinessWarmUp } = await import(
+    "../../init/warm-companion-readiness"
+  );
   const { buildServiceConfig } = await import(
     "../../init/build-service-config"
   );
@@ -118,23 +129,28 @@ export async function withBootedPlugins<T>(
     // throws after that point leaves their `init()` work running with the
     // registered flag never set.
     const boot = async (): Promise<void> => {
-      await registerServices({
-        ...buildServiceConfig({
-          // The config as the app wrote it. The boot runs every `setup`
-          // transformer and contribution fold itself; booting from a config
-          // that holds their result ran each twice.
-          config: {
-            ...inputs.appConfig,
-            db: { ...inputs.appConfig.db, runMigrationsOnBoot: false },
-          },
-          pluginConsent: inputs.pluginConsent,
-          adapter: inputs.adapter,
-          imageProcessor: getImageProcessor(),
-          hookRegistry: getHookRegistry(),
-          logger: inputs.logger,
-        }),
-        appRoot: inputs.projectRoot,
-      });
+      await registerServices(
+        {
+          ...buildServiceConfig({
+            // The config as the app wrote it. The boot runs every `setup`
+            // transformer and contribution fold itself; booting from a config
+            // that holds their result ran each twice.
+            config: {
+              ...inputs.appConfig,
+              db: { ...inputs.appConfig.db, runMigrationsOnBoot: false },
+            },
+            pluginConsent: inputs.pluginConsent,
+            adapter: inputs.adapter,
+            imageProcessor: getImageProcessor(),
+            hookRegistry: getHookRegistry(),
+            logger: inputs.logger,
+          }),
+          appRoot: inputs.projectRoot,
+        },
+        // `full` unless the command asks for a start that writes nothing of its own. Started
+        // only for the hooks, so a plugin leaves out work only a serving start can finish.
+        { mode: inputs.mode ?? "full", forPluginHooks: true }
+      );
     };
     await (inputs.wrapBoot === undefined ? boot() : inputs.wrapBoot(boot));
     const value = await work(name => getInitializedPluginContext(name));
@@ -142,6 +158,8 @@ export async function withBootedPlugins<T>(
     return { value, handlersFinished };
   } finally {
     if (!settled) await settle();
+    // Before the teardown, while the command's connection is still open.
+    await stopCompanionReadinessWarmUp();
     await destroyRegisteredPlugins();
     clearServices();
   }

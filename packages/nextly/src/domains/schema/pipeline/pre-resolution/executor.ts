@@ -52,8 +52,11 @@ import {
 // templates. Eliminates the byte-identical-SQL drift risk.
 import { referenceConversionStatements } from "../reference-list-conversion";
 import { conversionForRename } from "../rename-conversion";
+import { assertSaveHoldKept } from "../save-hold-check";
 import { assertSchemaLockHeld, markedForSchemaLock } from "../schema-lock";
 import { generateSQL } from "../sql-templates/index";
+
+import { assertCollationsKeepValuesApart } from "./collation-keeps-values-apart";
 
 interface AsyncExecuteHandle {
   execute(query: unknown): Promise<unknown>;
@@ -104,6 +107,9 @@ export async function executePreResolutionOps(
   // safe moment to discover that the data will not convert is before the first statement.
   await assertConversionsAreSafe(txOrDb, ordered, dialect);
   await assertNarrowingsFit(txOrDb, ordered, dialect);
+  // A unique index rebuilt under a collation that pads trailing spaces would
+  // refuse `tail ` beside `tail` half way through; asked here instead.
+  await assertCollationsKeepValuesApart(txOrDb, ordered, dialect);
   await record.refusalsPassed?.();
 
   for (const statement of leadingStatements) {
@@ -177,7 +183,10 @@ const NO_RECORD: RanStatements = {
   finished: () => undefined,
 };
 
-/** `runRaw`, telling `record` as the statement starts and once it has run. */
+/**
+ * `runRaw`, telling `record` as the statement starts and once it has run. A save that lost its hold
+ * starts none; a session's setting put back (`runRaw` alone) is no statement of the save's.
+ */
 async function runTold(
   txOrDb: unknown,
   statement: string,
@@ -185,7 +194,7 @@ async function runTold(
   record: RanStatements
 ): Promise<void> {
   record.starting(statement);
-  await runRaw(txOrDb, statement, dialect);
+  await runRaw(txOrDb, statement, dialect, assertSaveHoldKept);
   record.finished(statement);
 }
 
@@ -428,6 +437,10 @@ function orderForExecution(ops: Operation[]): Operation[] {
     ...dropIndexes,
     ...dropColumns,
     ...dropTables,
+    // A collation change restates the column as it stands, by the name every
+    // rename has left it, so it runs before any conversion or type change
+    // (which carries the collation) rather than undoing one.
+    ...ops.filter(op => op.type === "change_column_collation"),
     ...referenceListConversions,
     // Last, like the conversions and for the same reason: a MySQL string narrowing
     // (`isMysqlStringNarrowing`) names its column as every rename has left it.
@@ -611,10 +624,13 @@ function statementsForOp(op: Operation, dialect: SupportedDialect): string[] {
 export async function runRaw(
   txOrDb: unknown,
   sqlString: string,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  /** Asked last, just before the statement is sent. */
+  asked: () => Promise<void> = () => Promise.resolve()
 ): Promise<void> {
   // A run that lost the schema lock starts no further statement (`assertSchemaLockHeld`).
   await assertSchemaLockHeld();
+  await asked();
   if (dialect === "sqlite") {
     // better-sqlite3 / drizzle-orm/better-sqlite3 uses synchronous .run()
     // (and tx wrappers also expose .run()). The F3 pipeline runs SQLite

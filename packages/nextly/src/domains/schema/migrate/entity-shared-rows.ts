@@ -3,13 +3,15 @@
  * it from tables every entity shares, listed before the consent is asked.
  *
  * Deleting an entity removes its rows from each shared table: its field-group
- * values, its archived translations and the record of where its translations
- * came from, its history rows (autosaves, version pins and readers' "seen"
- * markers), its readers' dashboard pins, the record of the media its documents
- * use, and its documents' review state where workflows keep one. Each is listed as that entity's rows in that table, belonging to
- * its main table, so a consent naming the main table covers them and naming
- * the shared table still covers every deletion in it. The record of content
- * events is not among them: a deletion leaves those events in place.
+ * values, its archived translations, the record of where its translations
+ * came from and the translations suggested for its documents, its history rows
+ * (autosaves, version pins and readers' "seen" markers), its readers' dashboard
+ * pins, the record of the media its documents use, and its documents' review
+ * state where workflows keep one. Each is listed as that entity's rows in that
+ * table, belonging to its main table, so a consent naming the main table covers
+ * them and naming the shared table still covers every deletion in it. The
+ * record of content events is not among them: a deletion leaves those events in
+ * place.
  *
  * A run reads the entities from the registry (`readCoveredEntities`), and
  * lists, in the file that drops an entity's main table, one entry for each
@@ -60,6 +62,13 @@ interface SharedTable {
   reason: string;
   kindColumn: string;
   slugColumn: string;
+  /**
+   * The kinds the table stores an entity of `kind`'s rows under, where they
+   * are not the entity's own kind alone: a recent item of a collection's entry
+   * is kind "entry", and a collection's pins are its entries' (kind
+   * "collection") and its own (kind "collection-list").
+   */
+  kindValues?: (kind: string) => readonly string[];
   /** Narrows the rows further: the versions table's autosaves alone. */
   only?: (dialect: SupportedDialect) => SQL;
 }
@@ -82,6 +91,13 @@ const SHARED_TABLES: readonly SharedTable[] = [
     // Purged with it.
     table: "nextly_translation_sources",
     reason: "the source text its translations were made from",
+    kindColumn: "scope_kind",
+    slugColumn: "scope_slug",
+  },
+  {
+    // Purged with it.
+    table: "nextly_translation_suggestions",
+    reason: "the translations suggested for its documents",
     kindColumn: "scope_kind",
     slugColumn: "scope_slug",
   },
@@ -111,6 +127,16 @@ const SHARED_TABLES: readonly SharedTable[] = [
     reason: "its readers' dashboard pins",
     kindColumn: "target_type",
     slugColumn: "target_slug",
+    // Every kind `deletePinsOfTarget` deletes when the whole collection goes.
+    kindValues: kind =>
+      kind === "collection" ? ["collection", "collection-list"] : [kind],
+  },
+  {
+    table: "nextly_recent_items",
+    reason: "its readers' records of having opened it",
+    kindColumn: "target_type",
+    slugColumn: "target_slug",
+    kindValues: kind => [kind === "collection" ? "entry" : kind],
   },
   {
     table: "nextly_media_usage",
@@ -413,9 +439,17 @@ function entityWhere(
   shared: SharedTable,
   entity: { kind: string; slug: string }
 ): SQL {
+  const kinds = shared.kindValues?.(entity.kind) ?? [entity.kind];
+  const kindColumn = sql.identifier(shared.kindColumn);
   return sql.join(
     [
-      sql`${sql.identifier(shared.kindColumn)} = ${entity.kind}`,
+      // One kind is compared as before; several are matched as a set.
+      kinds.length === 1
+        ? sql`${kindColumn} = ${kinds[0]}`
+        : sql`${kindColumn} IN (${sql.join(
+            kinds.map(kind => sql`${kind}`),
+            sql`, `
+          )})`,
       sql`${sql.identifier(shared.slugColumn)} = ${entity.slug}`,
       ...(shared.only === undefined ? [] : [shared.only(reader.dialect)]),
     ],

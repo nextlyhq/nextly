@@ -14,7 +14,7 @@ import {
 import { act, renderHook } from "@testing-library/react";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-import { useEditorState } from "../editor-state";
+import { useEditorState } from "../store/editor-state";
 import { commitProp, propRefusal } from "./inspector-content-tab";
 
 beforeEach(() => {

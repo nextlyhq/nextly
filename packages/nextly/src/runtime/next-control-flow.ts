@@ -6,7 +6,7 @@
  * digest alone (`isHTTPAccessFallbackError`, `isRedirectError`). Built here so
  * a not-found or a redirect still reaches Next.js when `next/navigation`
  * cannot be loaded: a deployment whose trace left out a module it requires.
- * The formats are next 16.4's (`client/components/not-found.js`,
+ * The formats are Next.js 16's (`client/components/not-found.js`,
  * `client/components/redirect.js`), and a test holds them to the installed
  * Next.js's own checks, so a release that changes one fails there.
  *

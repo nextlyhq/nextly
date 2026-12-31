@@ -18,16 +18,22 @@
 import type { FieldConfig } from "../../../collections/fields/types";
 import { NextlyError } from "../../../errors";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
+import { refusedByDatabase } from "../../../errors/refused-by-database";
 import { addressableFields } from "../../../shared/addressable-fields";
 import { convertTimestampsToCamelCase } from "../../../shared/lib/case-conversion";
+import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
-import { validateEntryData } from "../../../shared/lib/entry-validation";
+import {
+  NOT_AN_ENTRY_WRITE,
+  validateEntryData,
+} from "../../../shared/lib/entry-validation";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import {
   pluginEmptyValue,
   storageTypeToken,
 } from "../../../shared/lib/plugin-storage";
 import type { Logger } from "../../../shared/types";
+import type { SupportedDialect } from "../../../types/database";
 import { decodeEachLanguage } from "../../i18n/read-in-language";
 import { getFieldType } from "../../schema/field-types/field-type-registry";
 import { relationshipStoresJson } from "../../schema/services/field-column-descriptor";
@@ -145,6 +151,9 @@ export async function assertValidPluginDefault(
 
   const issues = await validateEntryData({ [name]: value }, [checked], {
     mode: "create",
+    // A plugin field's declared default, judged as the Single is registered:
+    // the plugin's own code, which no caller writes.
+    write: NOT_AN_ENTRY_WRITE,
     // The value IS the default, so an empty one is what the column will hold
     // rather than a field the writer left alone. Judged as an omission it
     // skipped both the primitive check and the type's own rules.
@@ -631,7 +640,10 @@ export function serializeJsonFields(
     if (!("name" in field) || !field.name) continue;
 
     if (shouldTreatAsJson(field) && result[field.name] != null) {
-      result[field.name] = toJsonColumnValue(result[field.name]);
+      // A decimal in a group or a repeater is stored as JSON's number, its text turned into it.
+      result[field.name] = toJsonColumnValue(
+        decimalTextAsNumbers(result[field.name], field)
+      );
     }
   }
 
@@ -682,8 +694,10 @@ export function normalizeUploadFields(
  * Build a failure SingleResult from an arbitrary error.
  *
  * Recognises NextlyError (canonical throw type) — exposes `statusCode` and
- * `publicMessage`. Falls back to the generic shape for non-NextlyError errors
- * so unknown failures don't leak driver text onto the wire.
+ * `publicMessage`. A failure the database raised for a reason it names is
+ * answered by that reason (`refusedByDatabase`). Falls back to the generic
+ * shape for any other error so unknown failures don't leak driver text onto the
+ * wire.
  *
  * Used only by the legacy result-shape callers (single-mutation-service,
  * single-query-service). Once those migrate to throw-based handlers,
@@ -722,9 +736,13 @@ export function singleWithoutDocumentResult(): SingleResult {
 }
 
 export function buildSingleErrorResult(
-  error: unknown,
-  defaultMessage: string
+  thrown: unknown,
+  defaultMessage: string,
+  dialect: SupportedDialect,
+  // Whether the write had committed before this failure (`refusedByDatabase`).
+  { written = false }: { written?: boolean } = {}
 ): SingleResult {
+  const error = refusedByDatabase(thrown, dialect, { written }) ?? thrown;
   // NextlyError — the canonical error class. Use publicMessage so the wire
   // never sees logMessage / cause / stack.
   if (NextlyError.is(error)) {

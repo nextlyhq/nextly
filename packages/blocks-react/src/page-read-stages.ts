@@ -34,11 +34,17 @@ import {
   type DefinitionsById,
   type DocumentLimits,
   type LayoutRegion,
+  type NamedClass,
   type PaginatedList,
   type SiteSheetInput,
   type StyleCompileContext,
 } from "@nextlyhq/blocks-engine";
-import { createElement, type ReactElement } from "react";
+import {
+  createElement,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import {
   conditionDayStart,
@@ -71,6 +77,7 @@ import {
   listPropsAsBound,
 } from "./list-collections";
 import { outlineForPart, pageOutline, withOutline } from "./outline";
+import { withMainLandmark, type MainLandmark } from "./page-landmarks";
 import { layoutPartSheets, type PagePart } from "./page-parts";
 import { outlinePartOf, PageRenderer } from "./page-renderer";
 import {
@@ -81,6 +88,11 @@ import {
   regateDocument,
   type PreparedDocument,
 } from "./prepare-document";
+import {
+  holdsStickyBlock,
+  STICKY_REGION_ATTRIBUTE,
+  StickyRegionRule,
+} from "./region-sticky";
 import type { BlockResolver } from "./resolver";
 import { entrySubjectOf, type ConditionGate } from "./visibility";
 
@@ -110,6 +122,13 @@ export interface PageReadTerms {
   readonly resolver: BlockResolver;
   readonly limits?: DocumentLimits | undefined;
   readonly styleContext?: StyleCompileContext | undefined;
+  /**
+   * The site's styles the page is drawn with, for a component copy's block
+   * style, as the renderer reconciles them.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly namedClasses?: readonly NamedClass[] | undefined;
   /** The route's own zone, which a page's dates use before the site's. */
   readonly timeZone?: string | undefined;
   /** The site's named queries, a custom source's items read by. */
@@ -230,6 +249,9 @@ function drawn(
       ...(terms.styleContext === undefined
         ? {}
         : { styleContext: terms.styleContext }),
+      ...(terms.namedClasses === undefined
+        ? {}
+        : { namedClasses: terms.namedClasses }),
       ...(definitions.size === 0 ? {} : { definitions }),
     }),
   };
@@ -794,6 +816,7 @@ export type SharedRendererProps = Pick<
   | "hostPolicy"
   | "bindings"
   | "onBindingIssues"
+  | "fontsStylesheet"
 >;
 
 /** The page's own renderer props, less the site sheet decision. */
@@ -811,7 +834,9 @@ export type PageRendererElementProps = Omit<
  * region, and the Layout is the only place that knows which is which; the
  * attribute is the stable hook for a host's own CSS or a test, independent of
  * the markup a component draws inside. Neither wrapper adds a style: the
- * region's own page root carries every rule the component compiled to.
+ * region's own page root carries every rule the component compiled to. The
+ * one exception is a header holding a Sticky block, whose landmark and page
+ * root take no box so the block can stick (`region-sticky.ts`).
  *
  * The site sheet is emitted ONCE, by whichever document is drawn first. Every
  * document's own rules are anchored at one specificity and settled by source
@@ -827,7 +852,12 @@ export type PageRendererElementProps = Omit<
  */
 export function drawWithRegions(args: {
   regions: readonly DrawnRegion[];
-  page: PageRendererElementProps;
+  /**
+   * What is drawn between the header and the footer: the page's own blocks,
+   * or, around a page written in code (the site frame), that page's own
+   * React children, drawn as they are.
+   */
+  content: DrawnContent;
   shared: SharedRendererProps;
   siteStyles: SiteSheetInput | undefined;
   definitions: DefinitionsById;
@@ -836,8 +866,13 @@ export function drawWithRegions(args: {
    * naming the component that defines it, not the page around it.
    */
   formsFor?: (componentId: string) => PageForms;
+  /**
+   * The content inside one `<main>` with a skip link first (`page-landmarks`);
+   * absent, the content is drawn as it is and the site's layout owns both.
+   */
+  main?: MainLandmark;
 }): ReactElement[] {
-  const { regions, page, shared, siteStyles, definitions, formsFor } = args;
+  const { regions, content, shared, siteStyles, definitions, formsFor } = args;
   const header = regions.find(part => part.region.area === "header");
   const footer = regions.find(part => part.region.area === "footer");
   // In the order they are drawn: header, page, footer.
@@ -846,28 +881,32 @@ export function drawWithRegions(args: {
     "page" as const,
     ...(footer === undefined ? [] : [footer]),
   ];
+  const page = "page" in content ? content.page : undefined;
+  // The parts a renderer draws: the frame's children are not one, so the
+  // site sheet goes to the first region instead, before the page's markup.
+  const rendered = parts.filter(part => part !== "page" || page !== undefined);
   // One answer for every surface drawing a page inside its Layout: which part
   // emits the site sheet, and the scope each part compiles under.
   const sheets = layoutPartSheets({
-    parts: parts.map(
+    parts: rendered.map(
       (part): PagePart => (part === "page" ? part : part.region.area)
     ),
     styleContext: shared.styleContext,
     siteStyles,
     pageScope:
-      typeof page.styles?.scope === "string" ? page.styles.scope : undefined,
+      typeof page?.styles?.scope === "string" ? page.styles.scope : undefined,
   });
   // Each part's props, then ONE outline over all of them in drawing order,
   // set on every part's context: a heading in the header and one on the page
   // with the same words get two anchors, and an id an author gave a block in
   // the footer is never made for a heading on the page.
-  const drawnParts = parts.map((part, index) => {
+  const drawnParts = rendered.map((part, index) => {
     const sheet = sheets[index] ?? {};
     if (part === "page") {
       return {
         area: "content" as const,
         key: "page",
-        props: { ...page, ...sheet },
+        props: { ...(page as PageRendererElementProps), ...sheet },
       };
     }
     const area = part.region.area;
@@ -897,22 +936,67 @@ export function drawWithRegions(args: {
   const outline = pageOutline(
     drawnParts.map(part => outlinePartOf(part.props, part.area))
   );
-  return drawnParts.map(({ area, key, props }) => {
-    const drawn = createElement(PageRenderer, {
-      ...props,
-      // The page's outline as this part reads it: node ids are unique only
-      // within one document, so a part's blocks find their own anchors.
-      context: withOutline(
-        props.context ?? createStandaloneContext(),
-        outlineForPart(outline, area)
-      ),
-      key,
-    });
-    return area === "content"
-      ? drawn
-      : createElement(area, { key: area, "data-nextly-region": area }, drawn);
-  });
+  const drawnElements: ReactElement[] = drawnParts.map(
+    ({ area, key, props }) => {
+      const drawn = createElement(PageRenderer, {
+        ...props,
+        // The page's outline as this part reads it: node ids are unique only
+        // within one document, so a part's blocks find their own anchors.
+        context: withOutline(
+          props.context ?? createStandaloneContext(),
+          outlineForPart(outline, area)
+        ),
+        key,
+      });
+      if (area === "content") return drawn;
+      // A header holding a Sticky block lets it stick against the page
+      // (`region-sticky.ts`); every other region is drawn as it always was.
+      if (
+        area === "header" &&
+        holdsStickyBlock(props.document, props.prepared)
+      ) {
+        return createElement(
+          area,
+          {
+            key: area,
+            "data-nextly-region": area,
+            [STICKY_REGION_ATTRIBUTE]: "",
+          },
+          createElement(StickyRegionRule),
+          drawn
+        );
+      }
+      return createElement(
+        area,
+        { key: area, "data-nextly-region": area },
+        drawn
+      );
+    }
+  );
+  // The frame's children go where the page would have been drawn.
+  const contentIndex = header === undefined ? 0 : 1;
+  const ordered =
+    page === undefined
+      ? [
+          ...drawnElements.slice(0, contentIndex),
+          createElement(
+            Fragment,
+            { key: "page" },
+            "children" in content ? content.children : null
+          ),
+          ...drawnElements.slice(contentIndex),
+        ]
+      : drawnElements;
+  return withMainLandmark(ordered, contentIndex, args.main);
 }
+
+/**
+ * What a page drawn inside its Layout shows between the header and the
+ * footer: its own blocks, or the React children of a page written in code.
+ */
+export type DrawnContent =
+  | { readonly page: PageRendererElementProps }
+  | { readonly children: ReactNode };
 
 /** What a page render works from, its lists' terms and list page with it. */
 export interface StagedPage extends PageInputs {

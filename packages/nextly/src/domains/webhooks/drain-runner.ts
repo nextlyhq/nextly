@@ -13,7 +13,14 @@
  * @module domains/webhooks/drain-runner
  */
 
-import type { DeliverDatabase, DeliverTransport } from "./deliver";
+import { siteHeldGate, type HeldGate } from "../environments/held/gate";
+
+import {
+  siteWebhookRule,
+  type DeliverDatabase,
+  type DeliverTransport,
+} from "./deliver";
+import type { WebhookRuleSource } from "./delivery-policy";
 import type { WebhookEndpointRegistry } from "./endpoint-registry";
 import type { FanOutDatabase } from "./fan-out";
 import { runDrain, type RunDrainDeps, type RunDrainResult } from "./run-drain";
@@ -130,6 +137,18 @@ export interface RunWebhookDrainOptions {
    * without a configured secret.
    */
   decryptSecret?: (ciphertext: string) => string;
+  /**
+   * Whether the site is held. Defaults to the running site's own gate, so
+   * every drain the site runs asks it; injectable so a test can drive a held
+   * or a released site.
+   */
+  held?: HeldGate;
+  /**
+   * The webhook rule of the site's environment. Defaults to the running
+   * site's own, so every drain the site runs follows it; injectable so a
+   * test can drive a site of one environment or another.
+   */
+  rule?: WebhookRuleSource;
 }
 
 /**
@@ -159,9 +178,11 @@ export function runWebhookDrain(
       now: options?.now,
       batchSize: options?.deliverBatchSize,
       requestTimeoutMs: options?.requestTimeoutMs,
+      rule: options?.rule ?? siteWebhookRule,
     },
     maxRounds: options?.maxRounds,
     maxDurationMs: options?.maxDurationMs,
     retention: options?.retention,
+    held: options?.held ?? siteHeldGate,
   });
 }

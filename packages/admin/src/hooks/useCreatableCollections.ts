@@ -17,7 +17,7 @@
 import { useMemo } from "react";
 
 import { keptOffDashboard } from "@admin/components/features/dashboard/kept-off-dashboard";
-import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
+import { useContentMenuCollections } from "@admin/hooks/queries/useContentMenu";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import type { ApiCollection } from "@admin/types/entities";
 
@@ -34,9 +34,10 @@ export interface CreatableCollections {
 }
 
 export function useCreatableCollections(): CreatableCollections {
-  // Every page of collections, not the first alone: a type past it would be
-  // missing from the menu and the palette, and its recent slug dropped.
-  const { data, isLoading, error } = useEveryNavCollection();
+  // The Content menu's own read: whole rather than paged, and without the
+  // types a site or plugin declares `internal`, so nothing is offered for
+  // creation that the Content menu does not list.
+  const { data, isLoading, error } = useContentMenuCollections();
   const { canAccessCollection, content } = useCurrentUserPermissions();
   const collections = useMemo(
     () =>

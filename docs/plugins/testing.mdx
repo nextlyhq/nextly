@@ -64,6 +64,9 @@ const t = await createTestNextly({
 Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
 `capability-not-listed`) names the option and the value to pass.
 
+A part under `whenAllowed` follows the same option: list the plugin in `pluginConsent` to test it
+with the part, and leave it out to test the plugin every other site gets.
+
 ## What to assert
 
 - **Schema:** your contributed collections/fields exist; `extend` added the fields it
@@ -83,6 +86,24 @@ Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
     expect(undeclaredPluginRoutes(myPlugin())).toEqual([]);
   });
   ```
+
+- **Icons:** every icon your plugin names for the admin's sidebar and menus (its own
+  `appearance.icon`, its menu items' and their children's, its person's-menu item's) is
+  one the admin draws. The admin carries a curated set of Lucide icons, and a name
+  outside it is drawn as a generic fallback without a warning. The check reads the
+  admin's own icon set, so install `@nextlyhq/admin` (the same version as your other
+  Nextly packages) as a dev dependency, even for a plugin with no admin screens:
+
+  ```ts
+  import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
+  import { expect, it } from "vitest";
+  import { myPlugin } from "../src";
+
+  it("names only icons the admin draws", () => {
+    expect(iconsTheAdminCannotDraw(myPlugin())).toEqual([]);
+  });
+  ```
+
 - **Uninstall:** removing the plugin orphans its tables and `nextly prune` would drop
   only `plugin:*` provenance (see [Schema & data lifecycle](/docs/plugins/schema)).
 
@@ -106,5 +127,53 @@ a polluted/drifted dev database can mask migration-diff bugs.
 
 Also use **realistic scoped plugin names** in fixtures (`@acme/nextly-plugin-thing`, not
 `@t/x`) so length/constraint problems surface.
+
+## Testing two writes that race
+
+A race test needs one write blocked behind another at a known moment. A delay only
+guesses at that moment: when the blocked side is slow to start, the test passes without
+the race ever happening. `untilSomeoneWaitsOnALock(t)` (`@experimental`) waits for the
+moment itself. It resolves once another session in the test's database is waiting on a
+lock, and fails after `timeoutMs` (10 seconds by default) when nothing ever waits, which
+is what a missing lock looks like.
+
+```ts
+import {
+  createTestNextly,
+  untilSomeoneWaitsOnALock,
+} from "@nextlyhq/plugin-sdk/testing";
+import { myPlugin } from "../src";
+import { holdTheRow, saveTheRow } from "./race-helpers"; // your test's own gate and write
+
+const t = await createTestNextly({
+  plugins: [myPlugin()],
+  dialect: "postgresql",
+});
+
+try {
+  const release = await holdTheRow(t); // a transaction that keeps the row's lock
+  const save = saveTheRow(t); // the write that has to wait behind it
+  try {
+    await untilSomeoneWaitsOnALock(t); // the save is now blocked on that lock
+  } finally {
+    release(); // let the held transaction go, even when the barrier failed
+    await Promise.allSettled([save]); // and let the save finish before the teardown
+  }
+  await save; // fails here when the save itself failed
+  // …assert on what the two writes left behind
+} finally {
+  await t.destroy();
+}
+```
+
+- **PostgreSQL and MySQL only.** SQLite has one writer at a time and no view of a writer
+  waiting, so the barrier refuses there. Skip the test on SQLite, for example with
+  `it.skipIf(dialect === "sqlite")` inside `describe.each(getConfiguredTestDialects())`.
+- **Release, then settle the save, in a `finally`.** A barrier that fails would otherwise
+  leave the held transaction open, and the teardown waiting on it would hang and hide the
+  failure. `Promise.allSettled` waits for the save without throwing, so the barrier's own
+  error is the one the test reports.
+- **To assert on the barrier after releasing**, turn it into a value first:
+  `const waited = await untilSomeoneWaitsOnALock(t).then(() => true, () => false);`.
 
 See also: [Author guide](/docs/plugins/author-guide) · [Schema & data lifecycle](/docs/plugins/schema).

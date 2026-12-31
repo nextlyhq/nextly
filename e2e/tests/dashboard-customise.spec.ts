@@ -511,9 +511,10 @@ test.describe("on a phone, with touch", () => {
     // Resize: in the card's settings drawer, which takes the whole width of the screen. The
     // menu holds no sizes.
     await menu(0).tap();
-    await expect(includingHidden(page).getByRole("menuitemradio")).toHaveCount(
-      0
-    );
+    // Hidden ones too: a role lookup leaves them out unless asked.
+    await expect(
+      includingHidden(page).getByRole("menuitemradio", { includeHidden: true })
+    ).toHaveCount(0);
     await page.getByRole("menuitem", { name: "Settings…" }).tap();
     const drawer = page.getByTestId("widget-settings-drawer");
     await expect(drawer).toBeVisible();

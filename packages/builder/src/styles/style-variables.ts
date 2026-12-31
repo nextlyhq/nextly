@@ -18,9 +18,15 @@ import type {
   TokenMode,
 } from "@nextlyhq/blocks-engine";
 
-import { typeScaleProperty } from "../panels/design/tokens-studio";
+import { DESKTOP_PREVIEW_WIDTH } from "../canvas/canvas-width";
+import { FLUID_WORDS, STARTER_VALUE_WORDS } from "../glossary/editor-words";
+import {
+  lengthFamilyOf,
+  typeScaleProperty,
+} from "../panels/design/tokens-studio";
+import { isWidth } from "../panels/design/widths";
 
-import { lengthInPx } from "./fluid-size";
+import { fluidReading, lengthInPx, pxAtWidth } from "./fluid-size";
 import { variableLabel, variablesFor, type SiteVariable } from "./style-colour";
 
 /**
@@ -76,6 +82,95 @@ export function tokenForTypedName(
 // the fluid-size maths, which reads lengths too and imports nothing else.
 export { lengthInPx };
 
+/** What a spacing value is for: one kind of spacing, or any of them. */
+export type SpacingUse = Exclude<NonNullable<SiteVariable["purpose"]>, "width">;
+
+/** What a spacing value is judged for a field by. */
+type SpacingValue = Pick<SiteVariable, "identity" | "name" | "purpose">;
+
+/**
+ * Each use by the words its variables' code names carry, for a value that
+ * doesn't say what it is for: `space.stack` and `space.columns` are gaps,
+ * `space.section-y`, `space.gutter` and `space.card` paddings, and a site's
+ * own `gap.*` or `*-padding` names say theirs.
+ */
+const SPACING_USES: readonly (readonly [RegExp, SpacingUse])[] = [
+  [/(^|[.-])(gap|stack|columns)($|[.-])/, "gap"],
+  [/(^|[.-])(padding|section-y|gutter|card)($|[.-])/, "padding"],
+];
+
+/** The use a field's property is for, by the property it writes. */
+function fieldUseOf(cssProperty: string): SpacingUse | undefined {
+  if (/(^|-)gap$/.test(cssProperty)) return "gap";
+  if (/(^|-)margin(-|$)/.test(cssProperty)) return "margin";
+  // A padding wherever the property names one, as the field's offer reads
+  // it: a block's own padding written as a custom property is one too.
+  return /(^|-)padding(-|$)/.test(cssProperty) ? "padding" : undefined;
+}
+
+/**
+ * What a spacing value is for: what it says, else what its name does, else
+ * any spacing (a scale step, `space.md`). The one reading every list and
+ * Design's own choice take.
+ */
+export function spacingUseOf(variable: SpacingValue): SpacingUse {
+  // A width is no spacing value, so no list asks what spacing it is for.
+  if (variable.purpose !== undefined && variable.purpose !== "width") {
+    return variable.purpose;
+  }
+  // By its identity too, which a rename leaves alone: a renamed `space.card`
+  // is still the card's padding, unless its new name says another use.
+  for (const spelling of [variable.name, variable.identity]) {
+    const named = SPACING_USES.find(([words]) => words.test(spelling));
+    if (named !== undefined) return named[1];
+  }
+  return "any";
+}
+
+/**
+ * Whether a spacing value fits what this field is for: a gap's values and
+ * those for any on a gap. Every value fits a field with no use of its own
+ * (a width, a Spacer's height).
+ */
+export function suitsField(
+  variable: SpacingValue,
+  cssProperty: string
+): boolean {
+  const use = fieldUseOf(cssProperty);
+  if (use === undefined) return true;
+  const is = spacingUseOf(variable);
+  return is === use || is === "any";
+}
+
+/** The values a field's list shows first, and those it leaves out until asked. */
+interface FieldValues {
+  readonly fitting: readonly SiteVariable[];
+  readonly rest: readonly SiteVariable[];
+}
+
+/**
+ * A field's values as its list offers them: those that fit it, the ones made
+ * for its kind before those for any, and the rest. The value the field holds
+ * now is among the first whatever it is for, so it stays marked in the list.
+ */
+export function valuesForField(
+  offered: readonly SiteVariable[],
+  cssProperty: string,
+  held: string | undefined
+): FieldValues {
+  const use = fieldUseOf(cssProperty);
+  if (use === undefined) return { fitting: offered, rest: [] };
+  const fits = (variable: SiteVariable): boolean =>
+    variable.identity === held || suitsField(variable, cssProperty);
+  const part = (variable: SiteVariable): number =>
+    spacingUseOf(variable) === use ? 0 : 1;
+  return {
+    // A stable sort, so each part keeps the order it was given in.
+    fitting: offered.filter(fits).sort((a, b) => part(a) - part(b)),
+    rest: offered.filter(variable => !fits(variable)),
+  };
+}
+
 /**
  * Whether a variable is ONE length that changes with the page: `clamp()`,
  * `min()`, `max()` or `calc()` over the viewport, a container or a
@@ -96,22 +191,84 @@ function isFluidLength(variable: ValueOfKind): boolean {
  * {@link SiteVariable}, so the Variables tab, which lists the site's tokens
  * rather than picker records, words its rows through the same rule.
  */
-export type ValueOfKind = Pick<SiteVariable, "kind" | "value">;
+export type ValueOfKind = Pick<SiteVariable, "kind" | "value" | "purpose"> & {
+  /** The code name, which says a radius or a width from another length. */
+  readonly name?: string;
+};
 
 /**
- * A variable's value in words short enough for a row: the value itself, or
- * "Fluid" for a length that changes with the page, whose whole text crowded
- * the name out of a list row. The whole value stays in the row's tooltip.
+ * The px one of the site's widths comes to on the desktop preview's screen,
+ * or `undefined` for any other value and for a width that can't be read
+ * there (`100%`). Read at that one screen, so a width is said and drawn the
+ * same in the Design panel and in every list.
+ */
+function desktopWidthPx(variable: ValueOfKind): number | undefined {
+  const { name } = variable;
+  if (name === undefined || !isWidth({ ...variable, name })) return undefined;
+  return pxAtWidth(variable.value, DESKTOP_PREVIEW_WIDTH);
+}
+
+/**
+ * The smallest corner that rounds any block into a pill, as the starter
+ * "Round" is stored.
+ */
+const PILL_RADIUS_PX = 9999;
+
+/** Whether a variable is a radius large enough to round any block. */
+function isPillRadius(variable: ValueOfKind): boolean {
+  if (variable.name === undefined || variable.kind !== "dimension") {
+    return false;
+  }
+  if (
+    lengthFamilyOf({
+      name: variable.name,
+      kind: variable.kind,
+      purpose: variable.purpose,
+    }) !== "radius"
+  ) {
+    return false;
+  }
+  return (lengthInPx(variable.value) ?? 0) >= PILL_RADIUS_PX;
+}
+
+/**
+ * A variable's value in words short enough for a row: the value itself; a
+ * length that changes with the page by its two ends ("32 → 48 px"), whose
+ * whole text crowded the name out of a list row, or "Fluid" where its ends
+ * can't be read; one of the site's widths in px, whatever unit it is written
+ * in; or "pill" for a radius large enough to round any block.
+ * The whole value stays in the row's tooltip ({@link variableValueTitle}).
  */
 export function variableValueText(variable: ValueOfKind): string {
-  return isFluidLength(variable) ? "Fluid" : variable.value;
+  if (isPillRadius(variable)) return STARTER_VALUE_WORDS.pill;
+  const fluid = isFluidLength(variable);
+  const ends = fluid ? fluidReading(variable.value) : undefined;
+  if (ends !== undefined) return ends.short;
+  const width = desktopWidthPx(variable);
+  if (width !== undefined) return `${String(Math.round(width))}px`;
+  return fluid ? FLUID_WORDS.fluid : variable.value;
+}
+
+/**
+ * A variable's value in full, for the tooltip of a row showing it in brief:
+ * a fluid length as the sentence ("32 px on small screens, growing to 48 px
+ * on large ones"), anything else as written.
+ */
+export function variableValueTitle(variable: ValueOfKind): string {
+  const fluid = isFluidLength(variable)
+    ? fluidReading(variable.value)
+    : undefined;
+  return fluid?.full ?? variable.value;
 }
 
 /** What a list draws beside a variable's name to show its value. */
 export type VariableSample =
   /** The name itself, drawn at the type size, within {@link TYPE_SAMPLE_PX}. */
   | { readonly kind: "type"; readonly px: number }
-  /** A bar as wide as the length, up to {@link BAR_SAMPLE_MAX_PX}. */
+  /**
+   * A bar as wide as the length, up to {@link BAR_SAMPLE_MAX_PX}; for a
+   * width, that much of the longest bar as it takes of the screen.
+   */
   | { readonly kind: "bar"; readonly px: number }
   /** A small box casting the shadow. */
   | { readonly kind: "shadow"; readonly value: string }
@@ -136,9 +293,10 @@ const TYPE_SAMPLE_PX = { min: 10, max: 28 } as const;
 const BAR_SAMPLE_MAX_PX = 64;
 
 /**
- * The sample for one variable: a type size as its name at that size, any
- * other length as a bar scaled to it, a shadow as itself, and nothing for a
- * value that cannot be drawn faithfully here.
+ * The sample for one variable: a type size as its name at that size, a width
+ * as its share of the desktop preview's screen, any other length as a bar
+ * scaled to it, a shadow as itself, and nothing for a value that cannot be
+ * drawn faithfully here.
  */
 export function variableSample(variable: SiteVariable): VariableSample {
   if (variable.kind === "shadow") {
@@ -146,6 +304,12 @@ export function variableSample(variable: SiteVariable): VariableSample {
   }
   if (variable.kind !== "dimension") return { kind: "none" };
   if (isFluidLength(variable)) return { kind: "fluid" };
+  // Drawn as long as it is, every width would fill the bar and look alike.
+  const width = desktopWidthPx(variable);
+  if (width !== undefined) {
+    const share = Math.min(1, Math.max(0, width / DESKTOP_PREVIEW_WIDTH));
+    return { kind: "bar", px: Math.round(share * BAR_SAMPLE_MAX_PX) };
+  }
   // Through any other function (`calc(1rem + 2px)`) it has no length here
   // to draw, though it is fixed: drawn as nothing rather than as fluid.
   if (variable.value.includes("(")) return { kind: "none" };

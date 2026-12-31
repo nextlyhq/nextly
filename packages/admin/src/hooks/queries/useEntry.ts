@@ -23,11 +23,9 @@
  * @see services/entryApi.ts - Entry API client
  */
 
-import type {
-  UseQueryOptions,
-  NoInfer,
-  UseQueryResult,
-} from "@tanstack/react-query";
+// `NoInfer` below is TypeScript's own: TanStack Query stopped exporting its
+// copy, which did the same job before the language had one.
+import type { UseQueryOptions, UseQueryResult } from "@tanstack/react-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useIsKnownSingle } from "@admin/hooks/current-user-access";

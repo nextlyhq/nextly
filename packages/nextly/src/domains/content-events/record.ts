@@ -9,6 +9,7 @@
  */
 
 import { NextlyError } from "../../errors";
+import { ATTRIBUTION_NAME_LENGTH } from "../../schemas/audit/widths";
 import {
   CONTENT_EVENTS_TABLE,
   CONTENT_EVENT_PARTS_TABLE,
@@ -19,6 +20,7 @@ import { CONTENT_EVENT_ACTOR_PRINCIPAL_KIND_LENGTH } from "../../schemas/content
 import { toJsonColumnValue } from "../../shared/lib/json-column-value";
 import { isJsonValue } from "../../shared/lib/json-value";
 import { uuidV7 } from "../../utils/uuid-v7";
+import { storedAttribution } from "../audit/attribution";
 import type { PrincipalDigests } from "../audit/principal-digest";
 import {
   isMissingTable,
@@ -107,6 +109,7 @@ const FIELD_LIMITS = {
   subjectId: 255,
   actorId: 255,
   actorName: 255,
+  actorAgentName: ATTRIBUTION_NAME_LENGTH,
   actorPrincipalKind: CONTENT_EVENT_ACTOR_PRINCIPAL_KIND_LENGTH,
   fromState: 64,
   toState: 64,
@@ -302,6 +305,16 @@ export async function recordContentEvent(
     subjectId: subject.id,
     actorId: actor.kind === "system" ? null : actor.id,
     actorName: actor.name ?? null,
+    // Checked here too, at the record's own door: a caller that builds its
+    // actor by hand skips contentEventActor, and a name holding a credential
+    // must not reach the row either way.
+    actorAgentName:
+      actor.kind === "system" || !actor.agentName
+        ? null
+        : storedAttribution(
+            { agent: { name: actor.agentName } },
+            "content-event"
+          ).agentName,
     actorPrincipalKind: actor.kind === "principal" ? actor.principalKind : null,
     fromState: input.fromState ?? null,
     toState: input.toState ?? null,

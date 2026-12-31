@@ -165,10 +165,12 @@ describe("blog template: bylineFromCreator inside its caller's transaction", () 
     expect(effects).toHaveLength(1);
 
     await effects[0]();
+    // Trusted server work: the shared instance is checked unless it asks.
     expect(update).toHaveBeenCalledWith({
       collection: "posts",
       id: "post-1",
       data: { byline: "author-1", _rev: "1" },
+      overrideAccess: true,
     });
   });
 

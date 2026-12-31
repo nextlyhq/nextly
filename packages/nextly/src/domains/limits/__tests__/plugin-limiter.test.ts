@@ -804,6 +804,28 @@ describe("a rule that changes while its entries live", () => {
       "admitted"
     );
   });
+
+  it("gives back nothing of several taken under a window once the rule is a backoff, and leaves its count as it is", async () => {
+    const { limiter } = setup();
+    const before = limiter("@test/limits", {
+      r: { type: "window", windows: [{ max: 5, perMs: HOUR }] },
+    });
+    const taken = await before.reserve([{ rule: "r", key: "k", amount: 3 }]);
+    if (taken.status !== "admitted") throw new Error("not admitted");
+
+    const after = limiter("@test/limits", {
+      r: { type: "backoff", free: 2, waitsMs: [HOUR], forgetAfterMs: HOUR },
+    });
+    const once = async () =>
+      (await after.reserve([{ rule: "r", key: "k" }])).status;
+    expect(await once()).toBe("admitted");
+
+    expect(await after.release(taken.reservation)).toEqual({ status: "done" });
+
+    // The second of two free sets the wait, as it would with nothing released.
+    expect(await once()).toBe("admitted");
+    expect(await once()).toBe("refused");
+  });
 });
 
 describe("giving back however many reservations are outstanding", () => {
@@ -1022,6 +1044,238 @@ describe("an entry written by the previous release", () => {
     expect(
       (state as { windows: { buckets: unknown[] }[] }).windows[0]?.buckets
     ).toEqual([]);
+  });
+});
+
+describe("taking several at once", () => {
+  const PER_MINUTE = (max: number): LimitRule => ({
+    type: "window",
+    windows: [{ max, perMs: MINUTE }],
+  });
+  const several = () => {
+    const { limiter, time, store, writes } = setup();
+    const rules = {
+      reads: PER_MINUTE(300),
+      changes: PER_MINUTE(10),
+      both: {
+        type: "window",
+        windows: [
+          { max: 5, perMs: MINUTE },
+          { max: 8, perMs: HOUR },
+        ],
+      } as LimitRule,
+      backoff: RULES.backoff,
+    };
+    return { time, store, writes, limits: limiter("@test/limits", rules) };
+  };
+  /** How many more single attempts `rule` has room for on "k", counting them. */
+  const roomLeft = async (limits: PluginLimiter, rule: string) => {
+    let room = 0;
+    while ((await limits.reserve([{ rule, key: "k" }])).status === "admitted") {
+      room += 1;
+    }
+    return room;
+  };
+
+  it("counts the whole amount in one write, or none of it", async () => {
+    const { limits, writes } = several();
+    const taken = await limits.reserve([
+      { rule: "changes", key: "k", amount: 7 },
+    ]);
+    expect(taken).toMatchObject({
+      status: "admitted",
+      reservation: { entries: [{ rule: "changes", amount: 7, counted: true }] },
+    });
+    expect(writes).toHaveLength(1);
+
+    const refused = await limits.reserve([
+      { rule: "changes", key: "k", amount: 4 },
+    ]);
+    expect(refused).toMatchObject({
+      status: "refused",
+      refusedBy: ["changes"],
+      entries: [{ hadRoom: false, counted: false }],
+    });
+    // The refusal wrote nothing, so the three there was room for are there.
+    expect(writes).toHaveLength(1);
+    expect(await roomLeft(limits, "changes")).toBe(3);
+  });
+
+  it("leaves what others spent as it was, however large the amount refused", async () => {
+    const { limits } = several();
+    await limits.reserve([{ rule: "reads", key: "k", amount: 201 }]);
+    for (let i = 0; i < 60; i += 1) {
+      const refused = await limits.reserve([
+        { rule: "reads", key: "k", amount: 100 },
+      ]);
+      expect(refused.status).toBe("refused");
+    }
+    expect(await roomLeft(limits, "reads")).toBe(99);
+  });
+
+  it("takes amounts under two rules together: both, or neither", async () => {
+    const { limits } = several();
+    const ask = (reads: number, changes: number) =>
+      limits.reserve([
+        { rule: "reads", key: "k", amount: reads },
+        { rule: "changes", key: "k", amount: changes },
+      ]);
+    expect((await ask(20, 8)).status).toBe("admitted");
+    // Room for the reads and not for the changes: neither is taken.
+    expect(await ask(20, 3)).toMatchObject({
+      status: "refused",
+      refusedBy: ["changes"],
+      entries: [
+        { rule: "reads", hadRoom: true, counted: false },
+        { rule: "changes", hadRoom: false, counted: false },
+      ],
+    });
+    expect(await roomLeft(limits, "reads")).toBe(280);
+    expect(await roomLeft(limits, "changes")).toBe(2);
+  });
+
+  it("says to wait until the amount fits, not until one does", async () => {
+    const { limits, time } = several();
+    await limits.reserve([{ rule: "changes", key: "k", amount: 2 }]);
+    time.advance(20 * SECOND);
+    await limits.reserve([{ rule: "changes", key: "k", amount: 7 }]);
+    const waitFor = async (amount: number) => {
+      const answer = await limits.reserve([
+        { rule: "changes", key: "k", amount },
+      ]);
+      if (answer.status !== "refused") throw new Error("not refused");
+      return answer.retryAfterMs;
+    };
+    // One of ten is free. Three fit once the first two have left their minute,
+    // four only once the seven have, twenty seconds later.
+    const three = await waitFor(3);
+    const four = await waitFor(4);
+    expect(four - three).toBeGreaterThan(15 * SECOND);
+
+    time.advance(three - 1);
+    expect(await waitFor(3)).toBe(1);
+    time.advance(1);
+    expect(
+      (await limits.reserve([{ rule: "changes", key: "k", amount: 3 }])).status
+    ).toBe("admitted");
+  });
+
+  it("says an amount no wait makes fit never does, by the smallest of a rule's windows", async () => {
+    const { limits } = several();
+    const ask = (amount: number) =>
+      limits.reserve([
+        { rule: "both", key: "k", amount },
+        { rule: "reads", key: "k", amount },
+      ]);
+    const never = await ask(6);
+    expect(never).toMatchObject({
+      status: "refused",
+      refusedBy: ["both"],
+      neverFits: ["both"],
+    });
+    if (never.status !== "refused") throw new Error("not refused");
+    // Still a number a caller can put in a header.
+    expect(Number.isFinite(never.retryAfterMs)).toBe(true);
+    // The control: the most the smallest window takes fits, and a refusal
+    // that waiting does cure doesn't say never.
+    expect((await ask(5)).status).toBe("admitted");
+    const later = await ask(5);
+    expect(later.status).toBe("refused");
+    expect(later).not.toHaveProperty("neverFits");
+  });
+
+  it("gives back the whole amount, once, under every rule or those named", async () => {
+    const { limits } = several();
+    const taken = await limits.reserve([
+      { rule: "reads", key: "k", amount: 100 },
+      { rule: "changes", key: "k", amount: 9 },
+    ]);
+    if (taken.status !== "admitted") throw new Error("not admitted");
+    // As another instance is handed it.
+    const reservation = JSON.parse(
+      JSON.stringify(taken.reservation)
+    ) as typeof taken.reservation;
+    await limits.reserve([{ rule: "changes", key: "k" }]);
+    // Full: nine and one of ten.
+    expect(await roomLeft(limits, "changes")).toBe(0);
+
+    await limits.release(reservation, { rules: ["changes"] });
+    await limits.release(reservation, { rules: ["changes"] });
+    expect(await roomLeft(limits, "changes")).toBe(9);
+    await limits.release(reservation);
+    expect(await roomLeft(limits, "reads")).toBe(300);
+  });
+
+  it("admits no more than the rule allows of many amounts asked for at once", async () => {
+    const { limits } = several();
+    const answers = await Promise.all(
+      Array.from({ length: 50 }, () =>
+        limits.reserve([{ rule: "reads", key: "k", amount: 7 }])
+      )
+    );
+    expect(answers.filter(a => a.status === "admitted")).toHaveLength(42);
+    expect(await roomLeft(limits, "reads")).toBe(6);
+  });
+
+  it("answers for one as it does with no amount given", async () => {
+    const { limits } = several();
+    const plain = await limits.reserve([{ rule: "changes", key: "a" }]);
+    const one = await limits.reserve([
+      { rule: "changes", key: "a", amount: 1 },
+    ]);
+    if (plain.status !== "admitted" || one.status !== "admitted") {
+      throw new Error("not admitted");
+    }
+    expect(plain.reservation.entries).toEqual([
+      { rule: "changes", key: "a", hadRoom: true, counted: true },
+    ]);
+    expect(one.reservation.entries).toEqual(plain.reservation.entries);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Infinity, 10_001, "2", null])(
+    "refuses %s as an amount",
+    async amount => {
+      const { limits, writes } = several();
+      await expect(
+        limits.reserve([{ rule: "reads", key: "k", amount: amount as number }])
+      ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+      expect(writes).toEqual([]);
+    }
+  );
+
+  it.each([
+    ["a backoff rule, which counts attempts in a row", { rule: "backoff" }],
+    [
+      "a count made whatever the room, which nothing would bound",
+      { rule: "reads", count: "always" as const },
+    ],
+  ])("refuses more than one for %s", async (_name, entry) => {
+    const { limits } = several();
+    await expect(
+      limits.reserve([{ key: "k", amount: 2, ...entry }])
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    // The control: one is what it has always taken.
+    expect(
+      (await limits.reserve([{ key: "k", amount: 1, ...entry }])).status
+    ).toBe("admitted");
+  });
+
+  it("refuses to give back an amount no reservation holds", async () => {
+    const { limits } = several();
+    const taken = await limits.reserve([
+      { rule: "reads", key: "k", amount: 3 },
+    ]);
+    if (taken.status !== "admitted") throw new Error("not admitted");
+    const { reservation } = taken;
+    await expect(
+      limits.release({
+        ...reservation,
+        entries: reservation.entries.map(entry => ({
+          ...entry,
+          amount: -100,
+        })),
+      })
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
   });
 });
 

@@ -13,6 +13,7 @@ export {
   type JobDefinitionInput,
   type JobRetryPolicy,
 } from "./job-registry";
+export { UnrecoverableJobError } from "./unrecoverable-job-error";
 export {
   BACKOFF_BASE_MS,
   BACKOFF_CAP_MS,

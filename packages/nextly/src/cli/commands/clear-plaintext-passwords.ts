@@ -38,23 +38,19 @@ import type { Command } from "commander";
 import type { PasswordHasher } from "../../auth/password/policy";
 import { PlainTextPasswordCleanup } from "../../domains/users/services/plaintext-password-cleanup";
 import { consoleLogger } from "../../services/shared";
-import { exitWithError } from "../errors";
-import { passwordClearUnconfirmed } from "../errors/areas/commands";
 // Types only: the program hands this module its context factory, so this
 // module adds no runtime import of the program that registers it.
-import type { CommandContext, GlobalOptions } from "../program";
+import type { CommandContext, GlobalOptions } from "../context";
+import { exitWithError } from "../errors";
+import { passwordClearUnconfirmed } from "../errors/areas/commands";
 import { withAdapter, type CLIDatabaseAdapter } from "../utils/adapter";
 import { loadConfig } from "../utils/config-loader";
 
+// The words only, never the registration: see `command-words`.
 import {
   CLEAR_PLAINTEXT_PASSWORDS_COMMAND,
   CONFIRM_DEFAULT_HASHER,
-} from "./clear-plaintext-passwords.command";
-
-export {
-  CLEAR_PLAINTEXT_PASSWORDS_COMMAND,
-  registerClearPlaintextPasswordsCommand,
-} from "./clear-plaintext-passwords.command";
+} from "./command-words";
 
 /**
  * The warning every count carries: the configured hasher's values are never

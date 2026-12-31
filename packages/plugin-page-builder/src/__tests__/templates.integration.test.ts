@@ -40,11 +40,14 @@ import type { TemplateActionResult } from "../templates/template-actions-contrac
 
 import { created, holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Someone who looks after templates, short of nothing. */
 const TEMPLATE_AUTHOR = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-templates",
 ];
 
@@ -212,7 +215,7 @@ describe.each(getConfiguredTestDialects())(
       return found.items.length;
     }
 
-    it("gives a collection its template as a draft", async () => {
+    it("gives a collection its template as a draft, from the Article start where it has a title", async () => {
       const t = await boot();
       const { cookie } = await holding(t, TEMPLATE_AUTHOR);
 
@@ -228,13 +231,37 @@ describe.each(getConfiguredTestDialects())(
         collection: "posts",
         status: "draft",
       });
+      // Posts have a title field and nothing else Article connects.
+      expect(item.start).toBe("article");
+      expect(item.connects).toEqual(["title"]);
       const row = await stored(t, item.template?.id ?? "");
       expect(row.collection).toBe("posts");
+      expect(row.status).toBe("draft");
+      expect(row.content).toMatchObject({ kind: "template" });
+      expect(JSON.stringify(row.content)).toContain('{"$bind":"title"}');
+    });
+
+    it("gives a collection an empty template when Blank is asked", async () => {
+      const t = await boot();
+      const { cookie } = await holding(t, TEMPLATE_AUTHOR);
+
+      const answered = await act(cookie, {
+        action: {
+          kind: "create-template",
+          collection: "posts",
+          start: "blank",
+        },
+      });
+
+      expect(answered.status).toBe(200);
+      const item = answered.body.item as TemplateActionResult;
+      expect(item.start).toBe("blank");
+      const row = await stored(t, item.template?.id ?? "");
       expect(row.status).toBe("draft");
       expect(row.content).toMatchObject({ kind: "template", nodes: [] });
     });
 
-    it("refuses a second template for the collection, naming the first, by the route and the Direct API", async () => {
+    it("makes a second template an alternate through the route, and refuses a second default on the Direct API, naming the first", async () => {
       const t = await boot();
       const { cookie } = await holding(t, TEMPLATE_AUTHOR);
       const first = await act(cookie, {
@@ -253,14 +280,19 @@ describe.each(getConfiguredTestDialects())(
           title: "Another",
         },
       });
-      expect(second.status).toBe(409);
-      expect(errorOf(second.body).message).toBe(
-        `The collection "posts" already has a template: "Post page" (${String(firstId)}). ` +
-          "A collection has one template; change that one, or delete it first."
-      );
+      expect(second.status).toBe(200);
+      const alternate = (second.body.item as TemplateActionResult).template;
+      expect(alternate).toMatchObject({
+        title: "Another",
+        collection: "posts",
+        alternate: true,
+      });
+      expect(
+        (await stored(t, alternate?.id ?? "")).collection ?? null
+      ).toBeNull();
 
-      // The guard sits on the write, not on the route: a create the route
-      // never sees is refused the same way.
+      // A second default, which the route never writes, is refused on the
+      // write itself, naming the first.
       let thrown: unknown;
       try {
         await t.nextly.create({
@@ -273,7 +305,7 @@ describe.each(getConfiguredTestDialects())(
       }
       expect(NextlyError.isConflict(thrown)).toBe(true);
       expect((thrown as NextlyError).publicMessage).toContain(String(firstId));
-      expect(await templateCount(t)).toBe(1);
+      expect(await templateCount(t)).toBe(2);
     });
 
     it("lets exactly one of two racing creates through, and names it to the other", async () => {
@@ -308,13 +340,15 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot();
       const { cookie } = await holding(t, TEMPLATE_AUTHOR);
       const first = await act(cookie, {
-        action: { kind: "create-template", collection: "posts", publish: true },
+        action: { kind: "create-template", collection: "posts" },
       });
       const firstId =
         (first.body.item as TemplateActionResult).template?.id ?? "";
+      await act(cookie, { action: { kind: "publish-template", id: firstId } });
       expect((await stored(t, firstId)).status).toBe("published");
 
-      // Unpublished, it is still the collection's template: a second is refused.
+      // Unpublished, it is still the collection's default: a second create
+      // under the same name is refused, the name being taken.
       await t.nextly.update({
         collection: TEMPLATES_SLUG,
         id: firstId,
@@ -324,7 +358,8 @@ describe.each(getConfiguredTestDialects())(
       const refused = await act(cookie, {
         action: { kind: "create-template", collection: "posts" },
       });
-      expect(refused.status).toBe(409);
+      expect(refused.status).toBe(422);
+      expect(await templateCount(t)).toBe(1);
 
       // The collection it draws cannot be moved while that collection exists.
       let thrown: unknown;
@@ -381,7 +416,11 @@ describe.each(getConfiguredTestDialects())(
     it("asks each action's right before reading anything", async () => {
       const t = await boot();
       const reader = await holding(t, ["read-templates"]);
-      const creator = await holding(t, ["read-templates", "create-templates"]);
+      const creator = await holding(t, [
+        "read-templates",
+        "create-templates",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
 
       // No create right: refused, even for a collection that does not exist,
       // so the answer says nothing about which collections there are.
@@ -391,11 +430,12 @@ describe.each(getConfiguredTestDialects())(
         });
         expect(answered.status).toBe(403);
       }
-      // Creating and publishing at once needs both rights.
+      // A create always makes a draft: asking it to publish too is refused
+      // as a request the action does not take, and nothing is made.
       const publishing = await act(creator.cookie, {
         action: { kind: "create-template", collection: "posts", publish: true },
       });
-      expect(publishing.status).toBe(403);
+      expect(publishing.status).toBe(400);
       expect(await templateCount(t)).toBe(0);
 
       const draft = await act(creator.cookie, {
@@ -575,6 +615,7 @@ describe.each(getConfiguredTestDialects())(
           "publish-components",
           "read-components",
           "update-components",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
 
         const answered = await post(cookie, ["components", "from-selection"], {
@@ -615,7 +656,8 @@ describe.each(getConfiguredTestDialects())(
                 tx,
                 TEMPLATES_SLUG,
                 id,
-                data
+                data,
+                { as: "system" }
               )
             )
             .then(

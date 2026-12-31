@@ -12,7 +12,6 @@
  */
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { z } from "zod";
 
 import { writePluginRoute } from "@admin/hooks/queries/usePluginRouteMutation";
 import { isApiError } from "@admin/lib/api/parseApiError";
@@ -20,20 +19,24 @@ import type {
   BlockCatalog,
   BlockCatalogItem,
 } from "@admin/lib/builder/outline/block-rows";
+import { z } from "@admin/lib/forms/form-zod";
 
 /**
  * The listing's answer, parsed at the boundary rather than trusted: the
  * admin cannot import the plugin's own contract (the plugin depends on the
  * admin, not the other way), so a changed shape fails here and reads as a
  * listing that could not be read, never as blocks with fields missing.
+ * Written with `zod/mini`, as every admin schema is, so no route ships zod's
+ * chained API; exported for the test that holds it to the chained schema it
+ * replaced.
  */
-const LISTING = z.object({
+export const LISTING = z.object({
   items: z.array(
     z.object({
       name: z.string(),
       label: z.string(),
       description: z.string(),
-      source: z.string().nullable(),
+      source: z.nullable(z.string()),
       matchedBy: z.array(z.string()),
       props: z.array(
         z.object({ name: z.string(), label: z.string(), type: z.string() })

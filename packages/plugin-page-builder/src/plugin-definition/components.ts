@@ -27,7 +27,10 @@ import {
   storedUseCheck,
   storeLifecycle,
 } from "../component-delete/guards";
-import { componentDeleteRoutes } from "../component-delete/route";
+import {
+  componentDeleteRoutes,
+  pagesChoosingPart,
+} from "../component-delete/route";
 import {
   componentFactsRoute,
   componentStoreShape,
@@ -37,10 +40,13 @@ import { componentFromSelectionRoute } from "../component-from-selection-route";
 import { indexHostFinder } from "../component-hosts";
 import {
   componentPageReach,
+  readOnceEach,
   sitePageReachSources,
+  type PageReachSources,
 } from "../component-page-reach";
 import { registerComponentReadinessNotice } from "../component-readiness-hook";
 import { componentUsageIndex } from "../component-usage";
+import { componentUsedOnRoute } from "../component-used-on-route";
 import { manifestRoute } from "../composition-manifest";
 import { registerCompositionRejudge } from "../composition-rejudge";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
@@ -69,12 +75,15 @@ import { reconcileRetired } from "../retired-history";
 import { retiredPins } from "../retired-pins";
 import { allRetired, retiredStore } from "../retired-store";
 import { savePatternRoute } from "../save-pattern-route";
-import { siteLocales as siteLocalesOf } from "../site-style-route";
+import {
+  mayReadForBuilderDrawing,
+  siteLocales as siteLocalesOf,
+} from "../site-style-route";
 import { readEntryBlocksFields } from "../templates/entry-content-fields";
 import { templateTargets } from "../templates/template-guard";
 import { exportRoutes } from "../transfer/export-route";
 import { importRoute } from "../transfer/import-route";
-import { listDocumentsUsingEach } from "../usage-count";
+import { listDocumentsUsingEach, type UsageCount } from "../usage-count";
 import { usageHealthService } from "../usage-health-service";
 import { usageTableOf, usageTableRows } from "../usage-index-tables";
 import { variantUseRoute } from "../variant-use-route";
@@ -87,7 +96,7 @@ import {
 } from "./install-context";
 import { componentStoreOf, type PageBuilderOptions } from "./options";
 import type { Definition } from "./state";
-import type { UsageParts } from "./usage";
+import { usageParts, type UsageParts } from "./usage";
 
 /**
  * Wire the publish-readiness notice, unless the host turned it off.
@@ -545,6 +554,21 @@ export function installComponentRemoval(
         componentDeleteRewriteService(requireRewriteInstall)
       ),
       lifecycle,
+      // A delete made any other way names the pages that chose the
+      // component as their own header or footer, as Delete component does.
+      partPages: {
+        collection: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
+        choosing: async id => {
+          // Imported at call time, as the page-reach count does, so the
+          // entry stays free of the runtime graph.
+          const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+          return pagesChoosingPart(
+            await getCachedNextly(),
+            ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
+            id
+          );
+        },
+      },
     });
   }
   state.rewriteInstall = rewriteInstallFor(
@@ -554,6 +578,64 @@ export function installComponentRemoval(
     () => usage.reconcile
   );
   return state.rewriteInstall;
+}
+
+/**
+ * How many pages a change to a component reaches, for one request: through
+ * other components by the usage index, and through the header and footer
+ * pages draw, read live, the site's default included. The banner over a
+ * component's own view, the Components list's "Used on" and Delete
+ * component's refusal all say it.
+ */
+function pageReachOf(
+  def: Definition
+): (ctx: PluginRouteContext) => (id: string) => Promise<UsageCount> {
+  const { opts, requireInstalled } = def;
+  return ctx => {
+    // Built once for the request, whatever number of components it counts:
+    // the index's health, its rows and the site's Layouts and settings do
+    // not depend on the component asked about (`readOnceEach`).
+    let shared: Promise<PageReachSources> | undefined;
+    const sources = async (): Promise<PageReachSources> => {
+      const rows = usageTableRows(
+        requireInstalled().db,
+        usageTableOf(componentUsageIndex)
+      );
+      const health =
+        await usageHealthService(requireInstalled).read(componentUsageIndex);
+      // Imported at call time, as the Layout choices route does, so the
+      // entry stays free of the runtime graph.
+      const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+      return readOnceEach(
+        sitePageReachSources({
+          nextly: await getCachedNextly(),
+          slugs: {
+            layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+            settings:
+              ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
+              PAGE_BUILDER_SETTINGS_SLUG,
+          },
+          pagesCollection: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
+          componentsCollection:
+            componentStoreOf(opts).collection ??
+            ctx.self.collections[COMPONENTS_SLUG] ??
+            COMPONENTS_SLUG,
+          notPages: new Set([
+            ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
+            ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+          ]),
+          documentsUsingEach: componentIds =>
+            listDocumentsUsingEach({
+              index: componentUsageIndex,
+              rows,
+              referenceIds: componentIds,
+              health,
+            }),
+        })
+      );
+    };
+    return async id => componentPageReach(id, await (shared ??= sources()));
+  };
 }
 
 /** The routes components and patterns contribute, by name. */
@@ -570,6 +652,7 @@ export function routesForComponents(
   readonly savePattern: PluginRoute;
   readonly patternCapability: PluginRoute;
   readonly componentFacts: PluginRoute;
+  readonly componentUsedOn: PluginRoute;
   readonly removalHolds: PluginRoute[];
   readonly variantUse: PluginRoute;
   readonly componentFromSelection: PluginRoute;
@@ -602,7 +685,15 @@ export function routesForComponents(
       sourceOf: name => def.blocks.sourceOf(name),
     }),
     patternLibrary: patternLibraryRoute(),
-    componentLibrary: componentLibraryRoute(componentStoreOf(opts)),
+    // Each component with the pages using it, from the usage index, so the
+    // editor can say how widely a component reaches.
+    // And the published definitions to someone who may only read a page,
+    // by the one rule every read that draws a page for them asks.
+    componentLibrary: componentLibraryRoute(
+      componentStoreOf(opts),
+      usageParts(def).componentUsagesOf(),
+      ctx => mayReadForBuilderDrawing(ctx, componentStoreOf(opts))
+    ),
     savePattern: savePatternRoute(def.blocks),
     // What the editor may offer this caller: saving a pattern, making a
     // component or updating a pattern from a selection, and opening a
@@ -618,47 +709,15 @@ export function routesForComponents(
       // How many pages a change reaches, for the banner over the view:
       // through other components by the same index, and through the
       // Layouts wrapping pages, read live, the site's default included.
-      countPages: ctx => async id => {
-        const rows = usageTableRows(
-          requireInstalled().db,
-          usageTableOf(componentUsageIndex)
-        );
-        const health =
-          await usageHealthService(requireInstalled).read(componentUsageIndex);
-        // Imported at call time, as the Layout choices route does, so the
-        // entry stays free of the runtime graph.
-        const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
-        return componentPageReach(
-          id,
-          sitePageReachSources({
-            nextly: await getCachedNextly(),
-            slugs: {
-              layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
-              settings:
-                ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
-                PAGE_BUILDER_SETTINGS_SLUG,
-            },
-            pagesCollection: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
-            componentsCollection:
-              componentStoreOf(opts).collection ??
-              ctx.self.collections[COMPONENTS_SLUG] ??
-              COMPONENTS_SLUG,
-            notPages: new Set([
-              ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
-              ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
-            ]),
-            documentsUsingEach: componentIds =>
-              listDocumentsUsingEach({
-                index: componentUsageIndex,
-                rows,
-                referenceIds: componentIds,
-                health,
-              }),
-          })
-        );
-      },
+      countPages: pageReachOf(def),
       // The ids a published removal retired; `null` adds no field.
       readRetired: readRetiredFor,
+    }),
+    // How many pages use each component on a page of the Components list,
+    // by the same count as the banner, for the list's "Used on" column.
+    componentUsedOn: componentUsedOnRoute({
+      store: componentStoreOf(opts),
+      countPages: pageReachOf(def),
     }),
     // A removal's hold at publish: the count taken again, and while held
     // no write sets a removed field (`removal-hold`).
@@ -719,12 +778,18 @@ export function routesForComponents(
       reconcile: () => usage.reconcile,
       origins: () => usage.origins,
       blocks: def.blocks,
+      // The site's styles, so a detached copy keeps the style it wore.
+      siteClasses: async () =>
+        (await state.composition?.siteDefinitions?.())?.classes,
     }),
     // Delete component: the dry run, each step of the delete as the
     // person who started it, and its progress. A component's own delete
     // refuses every write that does not come through here.
     componentDelete: componentDeleteRoutes({
       store: componentStoreOf(opts),
+      // A used component's refusal says on how many pages, by the count
+      // the Components list's "Used on" says.
+      pageReach: pageReachOf(def),
       install: () => {
         const installed = requireRewriteInstall();
         return {

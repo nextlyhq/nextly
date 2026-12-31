@@ -10,10 +10,21 @@
  *
  * @module next-blocks-route
  */
-import { hashId, mayPaginateList } from "@nextlyhq/blocks-engine";
+import {
+  compileSiteTokenSheet,
+  hashId,
+  mayPaginateList,
+  type BlockDocument,
+  type DefinitionsById,
+  type NamedClass,
+  type SiteSheetInput,
+  type StoredPageParts,
+  type StyleCompileContext,
+} from "@nextlyhq/blocks-engine";
 import {
   cacheComponentsEnabled,
   cachedFind,
+  isDraftModeRequest,
   nextlyTags,
   releaseBoundedRevalidate,
   nextlySingleTags,
@@ -39,29 +50,43 @@ import type {
   QueryBudget,
   ReadClaim,
 } from "./context";
+import type { PageForms } from "./forms-context";
 import { resolveLucideIcon } from "./icons/lucide";
 import {
   hasDefaultColumnGap,
   imageSizingFor,
+  imageBaseShaped,
   siteSizesBlocks,
   type ImageCopies,
 } from "./image-slot";
+import type { LinkComponent } from "./link-element";
 import { routeCustomCss } from "./next-custom-css";
-import { drawnDocumentOf, fittedFor } from "./next-documents";
+import {
+  drawnDocumentOf,
+  embeddedDraftsFor,
+  emptyDocument,
+  fittedFor,
+} from "./next-documents";
 import {
   listPageSlug,
   linkLanguageOf,
   entryPathResolver,
 } from "./next-entry-paths";
-import { ownPlugins, routedFormsFor } from "./next-forms";
+import { withFontVersions } from "./next-font-versions";
+import { routedFormsFor } from "./next-forms";
 import { checkedLayoutsProvider } from "./next-layouts";
+import { nextLinkFor, withBasePath } from "./next-link";
 import {
   MEDIA_TAG_COLLECTION,
   inRequestLanguage,
   mediaResolver,
   type MediaReadCache,
 } from "./next-media";
-import { namedQueryHostFor, namedListPages } from "./next-named-queries";
+import {
+  namedQueryHostFor,
+  namedListPages,
+  type NamedQueryFailedRuns,
+} from "./next-named-queries";
 import {
   type SiteStylesInput,
   isSiteStylesProvider,
@@ -78,11 +103,20 @@ import {
 import {
   readerFor,
   dataFor,
+  ownPlugins,
   routeMaxQueries,
   siteBlocks,
   siteBoundConfig,
+  siteRenderedConfig,
 } from "./next-readers";
 import { metadataValuesOf, derivePageSeo } from "./next-seo";
+import {
+  ownMainTarget,
+  skipLinkWords,
+  withMainLandmark,
+  type MainLandmark,
+  type SkipLinkLabel,
+} from "./page-landmarks";
 import {
   effectiveLimits,
   listDayInputs,
@@ -91,12 +125,15 @@ import {
   readPageStages,
   stagedContext,
   drawWithRegions,
+  type DrawnRegion,
   type EntrySource,
   type PageRendererElementProps,
   type SharedRendererProps,
 } from "./page-read-stages";
-import { PageRenderer } from "./page-renderer";
+import { PageRenderer, sharedStyleInputs } from "./page-renderer";
 import { pageBindingRun } from "./prepare-document";
+import { routeSiteStyles } from "./route-site-styles";
+import type { PageStyles } from "./styles";
 
 /**
  * Keys the CMS sets on the row it returns.
@@ -243,22 +280,79 @@ function codeSummary(issues: readonly PageIssue[]): string {
  * read, tagged with the Singles it names, as it caches its other reads: the
  * page is prerendered, and under Cache Components a prerender refuses a read
  * outside the cache that takes the current time, as a Single's read does.
+ *
+ * A render the route's draft gate grants the drafts of what the page embeds
+ * (a preview) is told so, and its read is never cached: the site style as it
+ * is being edited must not reach a cache another visitor is served from.
+ * Asked only after the cheaper answers, so a visit reads nothing more.
  */
 async function configuredSiteStylesFor(
   config: BlocksPageConfig,
   isPublic: boolean,
-  window: number | false | undefined
+  window: number | false | undefined,
+  drafts: () => Promise<boolean>
 ): Promise<SiteStylesInput | undefined> {
   const provider = config.siteStyles;
   if (!isSiteStylesProvider(provider)) return provider;
-  if (!isPublic) return await provider.read();
+  if (await drafts()) return await provider.read({ drafts: true });
+  if (!isPublic) return await provider.read({ drafts: false });
   // `null` stands for "none" inside the cache, which keeps values as JSON.
-  const read = await cachedFind(async () => (await provider.read()) ?? null, {
-    tags: provider.singles.flatMap(slug => nextlySingleTags(slug)),
-    keyParts: siteStylesKey(config, provider),
-    revalidate: await releaseBoundedRevalidate(window),
-  });
+  const read = await cachedFind(
+    async () => (await provider.read({ drafts: false })) ?? null,
+    {
+      tags: provider.singles.flatMap(slug => nextlySingleTags(slug)),
+      keyParts: siteStylesKey(config, provider),
+      revalidate: await releaseBoundedRevalidate(window),
+    }
+  );
   return read ?? undefined;
+}
+
+/**
+ * The site's font faces as their own stylesheet, and the name of its bytes,
+ * as a published page of the route `config` builds draws them: the site
+ * style read as that route reads it, each self-hosted font at its file's
+ * current version, through the one emitter the site sheet uses. For the
+ * stylesheet's own route (`fontsStylesheet`), which serves these bytes by
+ * that name. Empty where the site self-hosts no font.
+ *
+ * @experimental
+ */
+export async function siteFontsSheet(
+  config: BlocksPageConfig
+): Promise<{ readonly css: string; readonly contentHash: string }> {
+  const site = await withFontVersions(
+    await configuredSiteStylesFor(config, true, undefined, () =>
+      Promise.resolve(false)
+    ),
+    config,
+    readerFor(config),
+    { window: undefined }
+  );
+  return (
+    compileSiteTokenSheet({ fonts: site?.fonts ?? [] }).fonts ?? {
+      css: "",
+      contentHash: "",
+    }
+  );
+}
+
+/**
+ * The read terms a page is drawn under: with the site's styles reconciled as
+ * the renderer reconciles them, so the preparation it reuses has each
+ * component copy wearing the block style its style property names.
+ */
+function drawnTermsOf(
+  terms: ReturnType<typeof readTermsOf>,
+  styleContext: StyleCompileContext | undefined,
+  siteStyles: SiteSheetInput | undefined
+): ReturnType<typeof readTermsOf> & {
+  readonly namedClasses?: readonly NamedClass[];
+} {
+  const namedClasses = sharedStyleInputs(styleContext, siteStyles).namedClasses;
+  return namedClasses === undefined || namedClasses === null
+    ? terms
+    : { ...terms, namedClasses };
 }
 
 /**
@@ -352,9 +446,53 @@ export function blocksRouteConfig(
   /** A Single's page reads its entry as a Single, not from a collection. */
   entrySource: EntrySource = "collection"
 ): ContentRouteConfig<ReactElement> {
+  return blocksRouteParts(given, isPublic, listWindow, entrySource).route;
+}
+
+/**
+ * What the site frame draws in place of an entry's page: a page written in
+ * code, as its React children, inside the header and footer it chose.
+ */
+export interface FrameDrawing {
+  readonly children: ReactNode;
+  /** The header and footer the frame chose, as a page would store them. */
+  readonly parts: StoredPageParts;
+  /** The main landmark and skip link, or none where the site draws its own. */
+  readonly main: MainLandmark | undefined;
+  /** The page's own address, so a menu marks its link as the current page. */
+  readonly path?: string;
+  /**
+   * What a failed run of a named query in the header or footer does, read
+   * after the frame's own catch has returned (`NamedQueryFailedRuns`).
+   */
+  readonly failedRuns?: NamedQueryFailedRuns;
+}
+
+/**
+ * The route's config, and the one function that draws a page inside its
+ * Layout, which the route's `render` and the site frame both call: what a page
+ * reads, how its header and footer are chosen, read and drawn, and the site
+ * styles, fonts, custom CSS and forms around them come from one place.
+ */
+export function blocksRouteParts(
+  given: BlocksPageConfig,
+  isPublic: boolean,
+  listWindow: number | false | undefined = given.revalidate,
+  entrySource: EntrySource = "collection"
+): {
+  route: ContentRouteConfig<ReactElement>;
+  drawPage: (
+    entry: ContentEntry,
+    context: RenderContext,
+    frame?: FrameDrawing
+  ) => Promise<ReactElement>;
+} {
   // Site-bound blocks and named queries, read through the started instance
-  // where their page builder did not start in this module copy.
-  const config = siteBoundConfig(given);
+  // where their page builder did not start in this module copy. Each page,
+  // its metadata and its list's pages are drawn under `siteRenderedConfig` of
+  // this, read per render once the site has started, so the page builder's
+  // `remotePatterns` and `limits` reach a route that states none of its own.
+  const bound = siteBoundConfig(given);
   const {
     field,
     blocks,
@@ -362,7 +500,9 @@ export function blocksRouteConfig(
     styleContext,
     data,
     blockFallback,
-    limits,
+    // Read per render from `siteRenderedConfig`, where the page builder's
+    // fills a route that states none.
+    limits: _limits,
     metadata,
     // Consumed by the resolvers built below rather than forwarded: passing them
     // on would hand `createContentRoute` options it does not define.
@@ -372,9 +512,16 @@ export function blocksRouteConfig(
     resolveEntryPath: _resolveEntryPath,
     layouts: _layouts,
     timeZone: _timeZone,
+    // Read off `bound` where the page is drawn, never forwarded.
+    main: _main,
+    skipLinkLabel: _skipLinkLabel,
+    links: _links,
+    linkPrefetch: _linkPrefetch,
+    // Read off `bound` where the page is drawn, never forwarded.
+    fontsStylesheet: _fontsStylesheet,
     notFound,
     ...routeConfig
-  } = config;
+  } = bound;
   const missHandler = perRequestNotFound(notFound, isPublic);
   if (data !== undefined && typeof data !== "function") {
     throw new Error(
@@ -386,12 +533,12 @@ export function blocksRouteConfig(
   // Checked when the route is built, not when the first page is requested: a
   // provider of the wrong shape would otherwise surface as stale regions on a
   // cached page, long after the deploy that introduced it.
-  const layoutsProvider = checkedLayoutsProvider(config.layouts);
+  const layoutsProvider = checkedLayoutsProvider(bound.layouts);
   // One resolver object for the route, handed to both the preparation and the
   // renderer: the renderer reuses a preparation only for the very resolver it
   // was made with.
   const resolver = blocks ?? siteBlocks();
-  warnOfUnknownTimeZone(config.timeZone);
+  warnOfUnknownTimeZone(bound.timeZone);
   // A public route reads its images inside the cache, as it reads the rest of
   // the page, within the page's own window; an access-enforced one reads them
   // per request, as it reads the rest.
@@ -427,6 +574,8 @@ export function blocksRouteConfig(
     entry: ContentEntry,
     context: RenderContext
   ): Promise<DerivedPageSeo> {
+    // Under the values the page itself is drawn under.
+    const config = siteRenderedConfig(bound);
     // The page as it is drawn, so its title, description and image
     // come from the entry's own content where a template draws it.
     const document = drawnDocumentOf(entry, field, context, config);
@@ -471,7 +620,7 @@ export function blocksRouteConfig(
       // A later page of the page's list is its own address, so its
       // canonical names it rather than the list's first page.
       listPageSlug(context.slug, context.page),
-      limits,
+      config.limits,
       styleContext,
       config.hostPolicy?.remotePatterns,
       inputs.definitions,
@@ -483,7 +632,7 @@ export function blocksRouteConfig(
     return derived;
   }
 
-  return {
+  const route: ContentRouteConfig<ReactElement> = {
     ...routeConfig,
     ...(missHandler === undefined ? {} : { notFound: missHandler }),
     // The page is tagged for the records its BLOCKS read, not only for the
@@ -495,18 +644,25 @@ export function blocksRouteConfig(
     // merged rather than replacing what the caller passed.
     tags: [
       ...(routeConfig.tags ?? []),
-      ...nextlyTags(config.mediaCollection ?? MEDIA_TAG_COLLECTION),
+      ...nextlyTags(bound.mediaCollection ?? MEDIA_TAG_COLLECTION),
+      // The media library's, where a site style may draw fonts from it: a
+      // font's address names its file's version, so replacing the file
+      // expires the page even on a route drawing images from a collection of
+      // its own.
+      ...(bound.siteStyles === undefined
+        ? []
+        : nextlyTags(MEDIA_TAG_COLLECTION)),
       ...routeConfig.collections.flatMap(collection => nextlyTags(collection)),
       // The singles a `siteStyles` provider reads, for the same reason the
       // media collection is above: that read goes through the Direct API and
       // contributes no tag of its own, so a write to the single would otherwise
       // invalidate nothing this page carries.
-      ...(isSiteStylesProvider(config.siteStyles)
-        ? config.siteStyles.singles
+      ...(isSiteStylesProvider(bound.siteStyles)
+        ? bound.siteStyles.singles
         : []
       ).flatMap(slug => nextlySingleTags(slug)),
       // The singles the site's custom CSS is read from, for the same reason.
-      ...(config.customCss?.singles ?? []).flatMap(slug =>
+      ...(bound.customCss?.singles ?? []).flatMap(slug =>
         nextlySingleTags(slug)
       ),
     ],
@@ -528,6 +684,8 @@ export function blocksRouteConfig(
     // terms for comparing days, so the route never serves a page the list's
     // own links do not name, nor refuses one they do.
     listPages: async (entry, context) => {
+      // Under the values the page itself is drawn under.
+      const config = siteRenderedConfig(bound);
       // The page as it is drawn: a list split into pages inside the entry's
       // own content, which a template draws, is the page's list.
       const document = drawnDocumentOf(entry, field, context, config);
@@ -619,12 +777,40 @@ export function blocksRouteConfig(
         ? 1
         : listPagesOf(list.props, counted.matching);
     },
-    render: async (entry, context) => {
+    render: async (entry, context) => await drawPage(entry, context),
+  };
+  return { route, drawPage };
+
+  /**
+   * One page drawn inside its Layout: the entry's, or, given `frame`, the
+   * frame's children in its place, with no entry of their own (blocks in the
+   * header bound to the page draw nothing).
+   */
+  async function drawPage(
+    entry: ContentEntry,
+    context: RenderContext,
+    frame?: FrameDrawing
+  ): Promise<ReactElement> {
+    {
+      // The page builder's `remotePatterns` and `limits` where the route
+      // states none, read now that the route's entry read has started the
+      // site.
+      const config = siteRenderedConfig(bound);
       // The page as it is drawn: a template's with the entry's own blocks
       // content composed in (`drawnDocumentOf`), fitted below to the
-      // components it places once their definitions are read.
-      const drawnFirst = drawnDocumentOf(entry, field, context, config);
-      const resolved = styles ? await styles(entry, context) : undefined;
+      // components it places once their definitions are read. The frame's
+      // page is its children: no document of its own.
+      /** What an entry's page is drawn from: its own document and styles. */
+      const entryDrawing = (): PageDrawing => ({
+        document: drawnDocumentOf(entry, field, context, config),
+        fit: fittedFor(entry, field, context, config),
+        styles: async () => (styles ? await styles(entry, context) : undefined),
+        parts: undefined,
+        path: undefined,
+      });
+      const drawn = frame === undefined ? entryDrawing() : frameDrawing(frame);
+      const drawnFirst = drawn.document;
+      const resolved = await drawn.styles();
 
       // Built from the reader the ROUTE resolved this entry through, handed
       // over in the context. A page and the records it embeds then always come
@@ -676,6 +862,10 @@ export function blocksRouteConfig(
         field,
         route: context,
         language: linkLanguageOf(config.locale, context.locale),
+        // The frame's page is served at its own `path`, as given: forms in
+        // its header and footer come back there, never to an address made
+        // again from a slug.
+        ...(drawn.path === undefined ? {} : { servedAt: drawn.path }),
         cacheScope: config.cacheScope,
         revalidate: await releaseBoundedRevalidate(listWindow),
       });
@@ -705,8 +895,14 @@ export function blocksRouteConfig(
         queries: budget,
         resolveMedia: media.resolve,
         resolveEntryPath: entryPaths.resolve,
+        // Many links at once with their entries' titles, read as a visitor
+        // reads the entries: one read per collection for a whole menu.
+        resolveEntryLinks: entryPaths.links,
         // The published page draws the Lucide set, vendored with this package.
         resolveIcon: resolveLucideIcon,
+        // Links to the site's own pages move without a reload where the site
+        // turned it on (`softLinkOf`).
+        ...(await softLinkOf(bound, () => showsDrafts(config, entry, context))),
         // A list whose source is a named query runs it as a visitor reads.
         namedQueries: namedQueryHostFor({
           config,
@@ -714,15 +910,30 @@ export function blocksRouteConfig(
           window: listWindow,
           budget,
           context,
+          failedRuns: frame?.failedRuns,
         }),
         // The page of its list this address draws, and where the others are.
         forms: forms?.page,
+        // The frame's page has no entry to name its address: its own `path`.
+        pageAddress: drawn.path,
       });
 
-      const configuredSiteStyles = await configuredSiteStylesFor(
+      // Each self-hosted font drawn at its file's current version, read
+      // outside the site style's own cached read, under the media tags.
+      const configuredSiteStyles = await withFontVersions(
+        await configuredSiteStylesFor(
+          config,
+          isPublic,
+          listWindow,
+          // A preview granted the drafts of what this page embeds draws the
+          // site's style as it is being edited too.
+          async () =>
+            (await embeddedDraftsFor(config, entry, context)).kind !==
+            "published"
+        ),
         config,
-        isPublic,
-        listWindow
+        readerFor(config),
+        mediaCache
       );
       // The host's custom CSS checker and the site's CSS, read for this
       // render; none without a source.
@@ -731,18 +942,10 @@ export function blocksRouteConfig(
       // answer to "what are this site's breakpoints" is how the shared sheet
       // and the page sheet come to disagree about which at-rules a tier is
       // emitted under — and the disagreement is invisible, because each sheet
-      // is internally consistent.
-      const siteBreakpoints =
-        configuredSiteStyles?.breakpoints ?? styleContext?.breakpoints;
-      // A route emits the site sheet by DEFAULT: without it every `{ $token }`
-      // resolves to nothing, which is the defect this closes. It needs a
-      // breakpoint set to compile the block-default tier under, so a route that
-      // states neither its own nor a style context gets no sheet rather than one
-      // compiled against breakpoints nobody chose.
-      const siteStyles =
-        siteBreakpoints === undefined
-          ? undefined
-          : { ...configuredSiteStyles, breakpoints: siteBreakpoints };
+      // is internally consistent. A route emits the site sheet by DEFAULT:
+      // without it every `{ $token }` resolves to nothing.
+      const siteStyles = routeSiteStyles(configuredSiteStyles, styleContext);
+      const siteBreakpoints = siteStyles.breakpoints;
 
       // Everything the page reads before it draws, in the route's order, by
       // the stages the editor's count runs too: the components it places,
@@ -754,7 +957,11 @@ export function blocksRouteConfig(
       // route serves later pages (a Single's gives no addresses, so its list
       // shows one page and claims its own read); a list whose read cannot be
       // claimed draws no links, as the route serves none of its later pages.
-      const terms = readTermsOf(config, resolver);
+      const terms = drawnTermsOf(
+        readTermsOf(config, resolver),
+        styleContext,
+        siteStyles
+      );
       const staged = await readPageStages({
         terms,
         sources: routeReadSources({
@@ -765,11 +972,12 @@ export function blocksRouteConfig(
           layoutsProvider,
           window: listWindow,
           budget,
+          parts: drawn.parts,
         }),
         document: drawnFirst,
         // Fitted to the components it places: the entry's content is cut to
         // the room their expansion leaves, so every placement resolves.
-        fit: fittedFor(entry, field, context, config),
+        fit: drawn.fit,
         entrySource,
         where: context,
         budget,
@@ -815,14 +1023,17 @@ export function blocksRouteConfig(
             hasDefaultColumnGap(siteStyles?.tokens),
             // A block's own width bounds its images only where no class or
             // block default of the site's can draw it wider.
-            siteSizesBlocks(siteStyles)
+            siteSizesBlocks(siteStyles),
+            // A picture's own height bounds it only where the site's Image
+            // defaults set no size or proportion of their own.
+            imageBaseShaped(siteStyles)
           ),
         },
         blocks: resolver,
         styleContext,
         ...customCss,
         blockFallback,
-        limits,
+        limits: config.limits,
         // Spread conditionally: `PageRenderer` distinguishes an absent policy
         // from one present and undefined, and passing the second would state a
         // posture the site never chose.
@@ -832,9 +1043,21 @@ export function blocksRouteConfig(
         ...(bindings === undefined
           ? {}
           : { bindings, onBindingIssues: bindingIssueLog(context) }),
+        // The site's fonts from their own stylesheet, where the route links
+        // them (`fontsStylesheetOf`).
+        ...(await fontsStylesheetOf(bound, () =>
+          showsDrafts(config, entry, context)
+        )),
       };
+      const main = routeMainLandmark(bound, context.locale, () =>
+        ownMainTarget(document, page.prepared, definitions)
+      );
       const pageProps: PageRendererElementProps = {
         ...shared,
+        // A page whose own blocks draw its `main`, where the route draws the
+        // skip link: that `main` takes the link's target id. Handed to the
+        // page's content alone, never to the header's or footer's blocks.
+        ...withMainLandmarkId(shared.context, main?.ownMainId),
         document,
         styles: resolved,
         // Spread conditionally: a page holding no instance resolves to an
@@ -847,43 +1070,235 @@ export function blocksRouteConfig(
         ...(page.prepared === null ? {} : { prepared: page.prepared }),
       };
 
+      if (frame !== undefined) {
+        return drawFrame({
+          frame,
+          regions,
+          pageProps,
+          shared,
+          siteStyles,
+          regionDefinitions,
+          formsFor: forms?.region,
+        });
+      }
       // What the route draws around the page (the page's own code, from
       // the page builder), asked of the page's own stored value.
       const surroundings = await surroundingsOf(config, entry, field, context);
-      // The structured data the route worked out for this page, from the
-      // same answer as its head, placed with the page it describes.
-      if (regions.length === 0) {
-        return withSurroundings(
-          withStructuredData(
-            createElement(PageRenderer, {
-              ...pageProps,
-              ...(siteStyles === undefined ? {} : { siteStyles }),
-            }),
-            context.structuredData
-          ),
-          surroundings
-        );
-      }
       return withSurroundings(
+        // The structured data the route worked out for this page, from the
+        // same answer as its head, placed with the page it describes.
         withStructuredData(
-          createElement(
-            Fragment,
-            null,
-            ...drawWithRegions({
-              regions,
-              page: pageProps,
-              shared,
-              siteStyles,
-              definitions: regionDefinitions,
-              formsFor: forms?.region,
-            })
-          ),
+          drawRoutePage({
+            regions,
+            pageProps,
+            shared,
+            siteStyles,
+            regionDefinitions,
+            formsFor: forms?.region,
+            main,
+          }),
           context.structuredData
         ),
         surroundings
       );
-    },
+    }
+  }
+}
+
+/**
+ * The link component a page's blocks draw links to the site's own pages
+ * with, where the route turned soft links on (`links: "soft"`), prefetching
+ * as `linkPrefetch` says. A page that shows drafts (`showsDrafts`) never
+ * prefetches: it is drawn for its author alone, so each prefetch would be a
+ * render for that one person.
+ */
+async function softLinkOf(
+  bound: Pick<BlocksPageConfig, "links" | "linkPrefetch">,
+  drafts: () => Promise<boolean>
+): Promise<{ readonly link?: LinkComponent }> {
+  if (bound.links !== "soft") return {};
+  return {
+    link: nextLinkFor(
+      (await drafts()) ? false : (bound.linkPrefetch ?? "auto")
+    ),
   };
+}
+
+/**
+ * Where the page links the site's fonts from (`fontsStylesheet`), the app's
+ * base path included, since a `<link>` the page draws gets none from Next.js.
+ * None for a page that shows drafts (`showsDrafts`): the stylesheet serves
+ * the published fonts, so a draft's keep to the inline sheet.
+ */
+async function fontsStylesheetOf(
+  bound: Pick<BlocksPageConfig, "fontsStylesheet">,
+  drafts: () => Promise<boolean>
+): Promise<{ readonly fontsStylesheet?: (contentHash: string) => string }> {
+  const href = bound.fontsStylesheet;
+  if (href === undefined || (await drafts())) return {};
+  return { fontsStylesheet: contentHash => withBasePath(href(contentHash)) };
+}
+
+/**
+ * Whether the page drawn shows drafts: a published page's pending changes
+ * (its working draft), a page never published, a page drawing the drafts of
+ * what it embeds, or any page drawn in a draft-mode request.
+ */
+async function showsDrafts(
+  config: BlocksPageConfig,
+  entry: ContentEntry,
+  context: RenderContext
+): Promise<boolean> {
+  if (entry[WORKING_DRAFT_KEY] === true || entry.status === "draft") {
+    return true;
+  }
+  if ((await embeddedDraftsFor(config, entry, context)).kind !== "published") {
+    return true;
+  }
+  return await isDraftModeRequest();
+}
+
+/**
+ * The route's main landmark and skip link, where it asks for them. A page
+ * whose own blocks draw a `main` (`ownMainIdOf`, `ownMainTarget`) keeps
+ * it, and the skip link points at its rendered id, the author's where it has
+ * one; no second one is drawn.
+ */
+function routeMainLandmark(
+  bound: { readonly main?: boolean; readonly skipLinkLabel?: SkipLinkLabel },
+  locale: string | undefined,
+  ownMainIdOf: () => string | undefined
+): MainLandmark | undefined {
+  if (bound.main !== true) return undefined;
+  // Asked only where the route draws the landmark: a walk of the page.
+  const ownMainId = ownMainIdOf();
+  return {
+    skipLinkWords: skipLinkWords(bound.skipLinkLabel, locale),
+    ...(ownMainId === undefined ? {} : { ownMainId }),
+  };
+}
+
+/** The page's context with its own main's target id, where it has one. */
+function withMainLandmarkId(
+  context: PageContext | undefined,
+  ownMainId: string | undefined
+): { context?: PageContext } {
+  if (ownMainId === undefined || context === undefined) return {};
+  return { context: { ...context, mainLandmarkId: ownMainId } };
+}
+
+/** What one page is drawn from, an entry's or the site frame's. */
+interface PageDrawing {
+  readonly document: BlockDocument;
+  readonly fit: ((definitions: DefinitionsById) => BlockDocument) | undefined;
+  readonly styles: () => Promise<PageStyles | undefined>;
+  /** The header and footer chosen in place of the entry's, for the frame. */
+  readonly parts: StoredPageParts | undefined;
+  /** The page's own address where no entry names it, for the frame. */
+  readonly path: string | undefined;
+}
+
+/**
+ * What the site frame's page is drawn from: no document of its own (its
+ * children stand in for it), no stored styles, its chosen parts and path.
+ */
+function frameDrawing(frame: FrameDrawing): PageDrawing {
+  return {
+    document: emptyDocument(),
+    fit: undefined,
+    styles: () => Promise.resolve(undefined),
+    parts: frame.parts,
+    path: frame.path,
+  };
+}
+
+/**
+ * An entry's page inside its Layout: alone where no region is drawn, as it
+ * always was, or inside the main landmark with the skip link first where
+ * one is asked for; between its header and footer otherwise.
+ */
+function drawRoutePage(args: {
+  regions: readonly DrawnRegion[];
+  pageProps: PageRendererElementProps;
+  shared: SharedRendererProps;
+  siteStyles: SiteSheetInput | undefined;
+  regionDefinitions: DefinitionsById;
+  formsFor: ((componentId: string) => PageForms) | undefined;
+  main: MainLandmark | undefined;
+}): ReactElement {
+  const { regions, pageProps, siteStyles, main } = args;
+  if (regions.length === 0) {
+    const drawn = createElement(PageRenderer, { ...pageProps, siteStyles });
+    if (main === undefined) return drawn;
+    return createElement(
+      Fragment,
+      null,
+      ...withMainLandmark(
+        [createElement(Fragment, { key: "page" }, drawn)],
+        0,
+        main
+      )
+    );
+  }
+  return createElement(
+    Fragment,
+    null,
+    ...drawWithRegions({
+      regions,
+      content: { page: pageProps },
+      shared: args.shared,
+      siteStyles,
+      definitions: args.regionDefinitions,
+      ...(args.formsFor === undefined ? {} : { formsFor: args.formsFor }),
+      ...(main === undefined ? {} : { main }),
+    })
+  );
+}
+
+/**
+ * The frame's children inside the header and footer drawn for it. With
+ * neither part to draw, the site sheet is still placed, by an empty page
+ * render, so the site's variables and fonts reach the children all the same.
+ */
+function drawFrame(args: {
+  frame: FrameDrawing;
+  regions: readonly DrawnRegion[];
+  pageProps: PageRendererElementProps;
+  shared: SharedRendererProps;
+  siteStyles: SiteSheetInput | undefined;
+  regionDefinitions: DefinitionsById;
+  formsFor: ((componentId: string) => PageForms) | undefined;
+}): ReactElement {
+  const { frame, regions, pageProps, shared, siteStyles } = args;
+  if (regions.length === 0) {
+    return createElement(
+      Fragment,
+      null,
+      createElement(PageRenderer, {
+        ...pageProps,
+        siteStyles,
+        key: "site-sheet",
+      }),
+      ...withMainLandmark(
+        [createElement(Fragment, { key: "page" }, frame.children)],
+        0,
+        frame.main
+      )
+    );
+  }
+  return createElement(
+    Fragment,
+    null,
+    ...drawWithRegions({
+      regions,
+      content: { children: frame.children },
+      shared,
+      siteStyles,
+      definitions: args.regionDefinitions,
+      ...(args.formsFor === undefined ? {} : { formsFor: args.formsFor }),
+      ...(frame.main === undefined ? {} : { main: frame.main }),
+    })
+  );
 }
 
 /**

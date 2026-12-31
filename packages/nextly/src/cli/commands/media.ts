@@ -58,6 +58,9 @@ import { installRegistryResolver } from "../utils/registry-resolver";
 
 export type { MediaReferences };
 
+/** The project's configuration, as `loadConfig` answers it. */
+type LoadedConfig = Awaited<ReturnType<typeof loadConfig>>;
+
 /** What counts as a media item referring to a file. */
 interface ReferenceOptions {
   /**
@@ -376,6 +379,21 @@ const MEDIA_APPLY: ProjectGuard = {
   configOutsideProject: mediaConfigOutsideProject,
 };
 
+/**
+ * `nextly media make-thumbnails` without `--dry-run`, which stores files and
+ * records them on media items: refused from outside the project as `--apply`
+ * is, in its own words.
+ */
+const MAKE_THUMBNAILS_RUN = {
+  ran: "nextly media make-thumbnails was run",
+  to: "make its thumbnails",
+};
+const MAKE_THUMBNAILS: ProjectGuard = {
+  outsideProject: cwd => mediaApplyOutsideProject(cwd, MAKE_THUMBNAILS_RUN),
+  configOutsideProject: (configPath, cwd) =>
+    mediaConfigOutsideProject(configPath, cwd, MAKE_THUMBNAILS_RUN),
+};
+
 /** `nextly media reindex-usage`, which rebuilds the database's usage record. */
 const REINDEX_USAGE: ProjectGuard = {
   outsideProject: cwd => mediaReindexOutsideProject(cwd),
@@ -428,7 +446,7 @@ function enterProject(
  * given or discovered, that is not the project's own (`assertConfigInside`),
  * or from another directory.
  */
-async function projectConfig(
+export async function projectConfig(
   cwd: string,
   configPath: string | undefined,
   guard: ProjectGuard | null,
@@ -578,11 +596,48 @@ export async function mediaRemoveSizesAction(
   );
 }
 
-/** The action of `nextly media reindex-usage`, loaded when it runs. */
-export async function mediaReindexUsageAction(
+/**
+ * The action of `nextly media make-thumbnails`, loaded when it runs: gives
+ * image items uploaded before admin thumbnails existed their thumbnails and
+ * main color. A real run writes files and rows, so it refuses from outside
+ * the project; `--dry-run` only reads, over a read-only connection.
+ */
+export async function mediaMakeThumbnailsAction(
   cmdOptions: { dryRun?: boolean },
   cmd: Command
 ): Promise<void> {
+  const dryRun = cmdOptions.dryRun === true;
+  await runMediaCommand(
+    cmd,
+    dryRun ? null : MAKE_THUMBNAILS,
+    async ({ context, drizzle, mediaStorage }) => {
+      const { runMakeThumbnails } = await import(
+        "../../domains/media/make-thumbnails"
+      );
+      const { getImageProcessor } = await import(
+        "../../storage/image-processor"
+      );
+      return runMakeThumbnails(
+        {
+          adapter: drizzle,
+          storage: mediaStorage,
+          source: mediaStorage.getAdapterForCollection("media"),
+          images: getImageProcessor(),
+          logger: context.logger,
+        },
+        { dryRun, say: line => console.log(line) }
+      );
+    },
+    { readOnly: dryRun }
+  );
+}
+
+/** The action of `nextly media reindex-usage`, loaded when it runs. */
+export async function mediaReindexUsageAction(
+  cmdOptions: { dryRun?: boolean; acceptRemoved?: boolean },
+  cmd: Command
+): Promise<void> {
+  const accepted = { acceptRemoved: cmdOptions.acceptRemoved === true };
   const context = createContext(cmd.optsWithGlobals());
   let adapter: CLIDatabaseAdapter | null = null;
   try {
@@ -620,7 +675,9 @@ export async function mediaReindexUsageAction(
       installRegistryResolver(readOnly);
       reportDryRun(
         context.logger,
-        await plannedOrRefused(() => reindexUsagePlan(readOnly, context.logger))
+        await plannedOrRefused(() =>
+          reindexUsagePlan(loaded.config, readOnly, context.logger, accepted)
+        )
       );
       await opened.disconnect();
       process.exit(0);
@@ -635,7 +692,8 @@ export async function mediaReindexUsageAction(
     const result = await reindexUsageWithServices(
       loaded,
       drizzle,
-      context.logger
+      context.logger,
+      accepted
     );
     console.log(
       `Read ${result.documents} document(s); the record holds ${result.rows} use(s) of media items.`
@@ -656,18 +714,29 @@ export async function mediaReindexUsageAction(
  * since a rebuild reads each document to find it.
  */
 async function reindexUsagePlan(
+  config: LoadedConfig["config"],
   adapter: DrizzleAdapter,
-  logger: Logger
+  logger: Logger,
+  accepted: { acceptRemoved: boolean }
 ): Promise<DryRunPlan> {
   const [
-    { planMediaUsageReindex },
+    { assertUsageTableExists, planMediaUsageReindex },
     { CollectionRegistryService },
     { SingleRegistryService },
+    { assertCodeDescribesDatabase },
   ] = await Promise.all([
     import("../../domains/media/usage/reindex-usage"),
     import("../../domains/collections/services/collection-registry-service"),
     import("../../domains/singles/services/single-registry-service"),
+    import("./media-reindex-definitions"),
   ]);
+  await assertUsageTableExists(adapter);
+  const notes = await assertCodeDescribesDatabase(
+    config,
+    adapter,
+    logger,
+    accepted
+  );
   const plan = await planMediaUsageReindex({
     adapter,
     collections: {
@@ -700,6 +769,7 @@ async function reindexUsagePlan(
       },
     ],
     notes: [
+      ...notes,
       "The rebuilt record's count is not simulated: a real run reads each document to find its uses.",
     ],
   };
@@ -718,11 +788,15 @@ interface MediaCommandRun {
  * (with a `guard`, refusing from outside it, since the database settings may
  * then be another project's), connects to its database, sets up its media
  * storage, and exits with the status `body` answers, disconnecting either way.
+ * With `readOnly`, the database is opened as a dry run opens it
+ * (`openCommandAdapter`): nothing is made, and one that is not there is
+ * reported as the real run's refusal, with exit 0.
  */
 async function runMediaCommand(
   cmd: Command,
   guard: ProjectGuard | null,
-  body: (run: MediaCommandRun) => Promise<number>
+  body: (run: MediaCommandRun) => Promise<number>,
+  options: { readOnly?: boolean } = {}
 ): Promise<void> {
   const context = createContext(cmd.optsWithGlobals());
   let adapter: CLIDatabaseAdapter | null = null;
@@ -737,19 +811,33 @@ async function runMediaCommand(
       context.logger
     );
     const db = databaseEnvOrThrow();
-    // A failure here already carries its code: `createCliAdapter` gives it one.
-    adapter = await createCliAdapter({
+    const connection = {
       dialect: db.dialect,
       databaseUrl: db.databaseUrl,
       logger: context.options.verbose ? context.logger : undefined,
-    });
+    };
+    if (options.readOnly === true) {
+      const opened = await openCommandAdapter(
+        { ...connection, dryRun: true },
+        context.logger
+      );
+      if (opened === undefined) process.exit(0);
+      adapter = opened;
+    } else {
+      // A failure here already carries its code: `createCliAdapter` gives it one.
+      adapter = await createCliAdapter(connection);
+    }
     const drizzle = adapter as unknown as DrizzleAdapter;
     installRegistryResolver(drizzle);
-    // Local disk is where the app keeps it, `public/uploads` in the
-    // project, resolved from --cwd rather than from where this runs.
+    // Local disk is where the app keeps it, `.nextly/uploads` in the
+    // project (and `public/uploads` until a site moves its files), resolved
+    // from --cwd rather than from where this runs.
     const mediaStorage = initializeMediaStorage({
       plugins: config.storage,
-      local: { uploadDir: path.resolve(cwd, "public/uploads") },
+      local: {
+        uploadDir: path.resolve(cwd, ".nextly/uploads"),
+        previousUploadDir: path.resolve(cwd, "public/uploads"),
+      },
     });
     const code = await body({
       context,
@@ -770,15 +858,19 @@ async function runMediaCommand(
  * record through them: every collection's entries, every Single and every
  * email template, read the way a write reads them.
  *
- * Booted as the plugin lifecycle command boots, with the config as the app
- * wrote it and boot migrations off, and torn down in a `finally`, so a
- * rebuild that fails leaves no running plugins behind. The connection stays
- * open for the caller to close.
+ * The code and the database are compared first (`assertCodeDescribesDatabase`).
+ * Then booted `plan-only`, with the config as the app wrote it: the stored
+ * definitions are served as they are, and nothing of the schema is written.
+ * No plugin starts, since the rebuild asks nothing of one, so a site's secret
+ * is not needed. Torn down in a `finally`, so a rebuild that fails leaves no
+ * readiness read the boot began still running: the connection stays open for
+ * the caller to close, which it does at once.
  */
 async function reindexUsageWithServices(
-  loaded: Awaited<ReturnType<typeof loadConfig>>,
+  loaded: LoadedConfig,
   adapter: DrizzleAdapter,
-  logger: Logger
+  logger: Logger,
+  accepted: { acceptRemoved: boolean }
 ): Promise<ReindexUsageResult> {
   const { registerServices, clearServices, destroyRegisteredPlugins } =
     await import("../../di/register");
@@ -788,25 +880,46 @@ async function reindexUsageWithServices(
   );
   const { getImageProcessor } = await import("../../storage/image-processor");
   const { getHookRegistry } = await import("../../hooks/hook-registry");
-  const { reindexMediaUsage } = await import(
+  const { assertUsageTableExists, reindexMediaUsage } = await import(
     "../../domains/media/usage/reindex-usage"
   );
-  const { appConfig, pluginConsent, projectRoot } = loaded;
+  const { fieldGroupLanguages } = await import(
+    "../../domains/media/usage/stored-languages"
+  );
+  const { assertCodeDescribesDatabase } = await import(
+    "./media-reindex-definitions"
+  );
+  const { stopCompanionReadinessWarmUp } = await import(
+    "../../init/warm-companion-readiness"
+  );
+  const { appConfig, config, pluginConsent, projectRoot } = loaded;
+  await assertUsageTableExists(adapter);
+  for (const note of await assertCodeDescribesDatabase(
+    config,
+    adapter,
+    logger,
+    accepted
+  )) {
+    logger.warn(note);
+  }
   try {
-    await registerServices({
-      ...buildServiceConfig({
-        config: {
-          ...appConfig,
-          db: { ...appConfig.db, runMigrationsOnBoot: false },
-        },
-        pluginConsent,
-        adapter,
-        imageProcessor: getImageProcessor(),
-        hookRegistry: getHookRegistry(),
-        logger,
-      }),
-      appRoot: projectRoot,
-    });
+    await registerServices(
+      {
+        ...buildServiceConfig({
+          config: {
+            ...appConfig,
+            db: { ...appConfig.db, runMigrationsOnBoot: false },
+          },
+          pluginConsent,
+          adapter,
+          imageProcessor: getImageProcessor(),
+          hookRegistry: getHookRegistry(),
+          logger,
+        }),
+        appRoot: projectRoot,
+      },
+      { mode: "plan-only", startPlugins: false }
+    );
     return await reindexMediaUsage({
       adapter,
       collections: {
@@ -814,21 +927,30 @@ async function reindexUsageWithServices(
           (
             await getService("collectionRegistryService").getAllCollections()
           ).map(collection => collection.slug),
-        rebuild: slug =>
-          getService("collectionService").rebuildMediaUsage(slug),
+        rebuild: (slug, heldLanguages) =>
+          getService("collectionService").rebuildMediaUsage(
+            slug,
+            heldLanguages
+          ),
       },
       singles: {
         slugs: async () =>
           (await getService("singleRegistryService").getAllSingles()).map(
             single => single.slug
           ),
-        rebuild: slug =>
-          getService("singleEntryService").rebuildMediaUsage(slug),
+        rebuild: (slug, heldLanguages) =>
+          getService("singleEntryService").rebuildMediaUsage(
+            slug,
+            heldLanguages
+          ),
       },
+      heldLanguages: () => fieldGroupLanguages(adapter, logger),
       meta: getService("metaService"),
       say: line => console.log(line),
     });
   } finally {
+    // Before the teardown, while the command's connection is still open.
+    await stopCompanionReadinessWarmUp();
     await destroyRegisteredPlugins();
     clearServices();
   }

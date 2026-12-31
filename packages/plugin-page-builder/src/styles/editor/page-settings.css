@@ -1,0 +1,409 @@
+/*
+ * Page settings: the dialog with its tabs (General, More details, Code), the
+ * share preview, and the page's settings in the right panel when nothing is
+ * selected.
+ *
+ * The dialog carries the builder's tokens, and the right panel sits in the
+ * builder's chrome, so text and lines take the builder's tokens. Surfaces the
+ * builder has no token for (the muted ground, the link blue of a search
+ * result's title) keep the admin's.
+ */
+
+/* Children spaced as a column: a gap below each but the last. */
+.nx-pb-page-settings__section > :not(:last-child) {
+  margin-block: 0 0.5rem;
+}
+
+.nx-pb-page-settings__code > :not(:last-child) {
+  margin-block: 0 1rem;
+}
+
+.nx-pb-page-settings__tab > :not(:last-child) {
+  margin-block: 0 1.5rem;
+}
+
+/* ---------------------------------------------------------------- dialog */
+/*
+ * One height for every tab, so moving between them never resizes it. Site
+ * settings' dialog is drawn the same.
+ */
+.nx-pb-page-settings,
+.nx-pb-site-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  height: min(85vh, 720px);
+  max-width: 680px;
+  padding: 0;
+}
+
+/* What Settings opens (menus, tooltips, its own dialogs) is drawn here, one
+   layer above the dialog (layer 51), so a menu opened inside it is never
+   behind it. No size of its own: what it holds positions itself on the
+   screen. */
+.nx-pb-site-settings__overlays {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 52;
+}
+
+/* While Settings is open the page around it takes no pointer, the toasts
+   with it; a toast Settings raises (a new font's "Undo") is still pressed,
+   and pressing it leaves Settings open. */
+body:has(.nx-pb-site-settings[data-state="open"]) [data-sonner-toast] {
+  pointer-events: auto;
+}
+
+.nx-pb-page-settings__header,
+.nx-pb-site-settings__header {
+  padding-inline: 1.5rem;
+  padding-top: 1.5rem;
+}
+
+.nx-pb-page-settings__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-pb-page-settings__tabs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.nx-pb-page-settings__body,
+.nx-pb-site-settings__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 1.5rem 1.5rem;
+}
+
+.nx-pb-page-settings__body {
+  padding-top: 1rem;
+}
+
+/* Said once at the top while the page takes no edits. */
+.nx-pb-page-settings__read-only {
+  margin-inline: 1.5rem;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+  background-color: var(--nx-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* The row of tabs, with "Site settings ▸" apart at its right. */
+.nx-pb-page-settings__tab-row {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  margin-inline: 1.5rem;
+  margin-top: 0.75rem;
+}
+
+.nx-pb-page-settings__tab-list-box {
+  flex: 1;
+  min-width: 0;
+}
+
+.nx-pb-page-settings__tab-list {
+  justify-content: flex-start;
+}
+
+/* On the same rail as the tabs, so the row reads as one line. */
+.nx-pb-page-settings__site {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 2.5rem;
+  padding-left: 0.75rem;
+  border-bottom: 1px solid var(--nx-builder-border);
+}
+
+/* The line every tab ends with, and the way to the document's form. */
+.nx-pb-page-settings__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.75rem 1.5rem;
+  border-top: 1px solid var(--nx-builder-border);
+}
+
+.nx-pb-page-settings__form-link {
+  height: auto;
+  margin-left: auto;
+  padding-inline: 0;
+}
+
+/* ------------------------------------------------------------- General */
+.nx-pb-page-settings__home {
+  padding-top: 0.75rem;
+}
+
+.nx-pb-page-settings__home-address {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-page-settings__home-line {
+  padding-top: 0.25rem;
+}
+
+/* A button and the line saying what it did, side by side. */
+.nx-pb-page-settings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* -------------------------------------------------------- More details */
+/* Another field the builder edits, with its way in. */
+.nx-pb-page-settings__editor-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+}
+
+/* ------------------------------------------------------- share preview */
+.nx-pb-share-card {
+  max-width: 420px;
+  overflow: hidden;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-share-card__image {
+  width: 100%;
+  height: 10rem;
+  border-bottom: 1px solid var(--nx-builder-border);
+  object-fit: cover;
+}
+
+/* Where the image is named rather than shown. */
+.nx-pb-share-card__no-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 10rem;
+  border-bottom: 1px solid var(--nx-builder-border);
+  background-color: var(--nx-muted);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-share-card__caption {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.625rem 0.75rem;
+}
+
+.nx-pb-share-card__description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ------------------------------------------- the right panel's settings */
+.nx-pb-doc-settings__all {
+  justify-content: center;
+  width: 100%;
+}
+
+.nx-pb-doc-settings__address {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+/* The fixed start of the address, quieter than the part typed after it. */
+.nx-pb-doc-settings__before {
+  flex-shrink: 1;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-doc-settings__slug {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
+.nx-pb-doc-settings__home-address {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 13px;
+}
+
+.nx-pb-doc-settings__copy {
+  flex-shrink: 0;
+}
+
+/* A headed part of the panel, ruled off from the rows above it. */
+.nx-pb-doc-settings__section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--nx-builder-border);
+}
+
+.nx-pb-doc-settings__section-heading {
+  margin: 0;
+}
+
+/* The whole heading folds the part, so the target is as wide as the row. */
+.nx-pb-doc-settings__fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 1.5rem;
+  border-radius: calc(var(--radius) - 4px);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: var(--text-sm--line-height);
+  text-align: start;
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-doc-settings__fold:focus-visible,
+.nx-pb-doc-settings__way:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+.nx-pb-doc-settings__chevron {
+  flex-shrink: 0;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-doc-settings__fold[aria-expanded="false"] .nx-pb-doc-settings__chevron {
+  transform: rotate(-90deg);
+}
+
+.nx-pb-doc-settings__line {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text);
+}
+
+/* Where the page's other fields are. */
+.nx-pb-doc-settings__elsewhere {
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px dashed var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  overflow-wrap: anywhere;
+  color: var(--nx-builder-text-muted);
+}
+
+/* Underlined, since it is a way on inside a sentence. */
+.nx-pb-doc-settings__way {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: var(--nx-builder-text);
+}
+
+/* ------------------------------------ the "Page settings | Block" choice */
+/* The choice stays in view while what it chooses scrolls under it. */
+.nx-pb-page-or-block {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.nx-pb-page-or-block > .nx-inspector,
+.nx-pb-page-or-block__panel {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.nx-pb-page-or-block__panel[hidden] {
+  display: none;
+}
+
+/*
+ * Two equal halves on one quiet ground, the one shown raised from it: the top
+ * bar's "Page | Details" is the filled pair, and this one is inside its Page.
+ */
+.nx-pb-page-or-block__choice {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 0.75rem 0.75rem 0;
+  padding: 2px;
+  border-radius: calc(var(--radius) - 2px);
+  background-color: var(--nx-muted);
+}
+
+.nx-pb-page-or-block__option {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 1.75rem;
+  padding-inline: 0.5rem;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) - 4px);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* Bordered too, so the raised half shows in dark mode and forced colors. */
+.nx-pb-page-or-block__option[aria-pressed="true"] {
+  border-color: var(--nx-builder-border);
+  background-color: var(--nx-background);
+  font-weight: 600;
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-page-or-block__option[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .nx-pb-page-or-block__option[aria-pressed="false"]:not(
+      [aria-disabled="true"]
+    ):hover {
+    color: var(--nx-builder-text);
+  }
+}
+
+.nx-pb-page-or-block__option:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}

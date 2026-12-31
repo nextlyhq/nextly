@@ -7,9 +7,10 @@
  * starts with, and the program prints it as the run begins, once the
  * environment files are read and before any of the command's code is
  * imported:
- * - a command that uses a database names it, with the run's mode and where
- *   its URL came from (`Database: …`), the line it would otherwise print only
- *   once connected;
+ * - a command that uses a database names it, whether it is on this machine,
+ *   the run's mode and where its URL came from (`● local · …` or
+ *   `● LIVE database …`), the line it would otherwise print only once
+ *   connected;
  * - a command that does not prints a short line saying what it is starting;
  * - a command that answers at once (its own code is light) prints its own
  *   first line, and declares so.
@@ -20,8 +21,6 @@
  * @module cli/first-line
  */
 import type { Command } from "commander";
-
-import { announceMode, announceStart } from "./environment";
 
 /**
  * Whether a command that starts with its own line may reach a database: one
@@ -36,7 +35,7 @@ export type StartLineDatabase =
 
 /** The line a command starts with. */
 export type FirstLine =
-  /** The `Database: …` line naming the database the run uses. */
+  /** The line naming the database the run uses and where it is (`● local · …`, `● LIVE database …`). */
   | { kind: "database" }
   /** A short line saying what the command is starting, and whether it may connect after it. */
   | { kind: "start"; line: string; database: StartLineDatabase }
@@ -88,15 +87,4 @@ export function declareFirstLine<C extends Command>(
 /** The line `command` declared it starts with, or `undefined` when it declared none. */
 export function declaredFirstLine(command: Command): FirstLine | undefined {
   return DECLARED.get(command);
-}
-
-/**
- * Prints the first line `command` declared, through the writer the program set
- * for the run (nothing under `--quiet`). The database line is printed once a
- * run, so the command's own connection does not print it again.
- */
-export function printFirstLine(command: Command): void {
-  const first = DECLARED.get(command);
-  if (first?.kind === "database") announceMode();
-  else if (first?.kind === "start") announceStart(first.line);
 }

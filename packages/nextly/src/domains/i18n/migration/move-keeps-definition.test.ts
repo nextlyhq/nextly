@@ -31,6 +31,38 @@ describe("lostOnMove", () => {
     ).toEqual([]);
   });
 
+  it("loses nothing from a slug moved into a column created comparing it exactly", () => {
+    const slug = [{ field: "slug", column: "slug" }];
+    const binary = new Map<string, ColumnExtras>([
+      [
+        "slug",
+        { comment: null, charset: "utf8mb4", collation: "utf8mb4_0900_bin" },
+      ],
+    ]);
+    // The translations table's default compares otherwise, but the column the
+    // move creates names `utf8mb4_0900_bin` (`receivingColumnDefinition`).
+    expect(lostOnMove(slug, binary, UTF8MB4, new Map(), "mysql")).toEqual([]);
+    // An existing receiving column is judged as it stands.
+    expect(
+      lostOnMove(
+        slug,
+        binary,
+        UTF8MB4,
+        new Map([
+          [
+            "slug",
+            {
+              comment: null,
+              charset: "utf8mb4",
+              collation: "utf8mb4_0900_ai_ci",
+            },
+          ],
+        ]),
+        "mysql"
+      )
+    ).toEqual([{ field: "slug", column: "slug", lost: ["collation"] }]);
+  });
+
   it("loses a comment wherever the column has one", () => {
     expect(lostOnMove(moved, extras({ comment: "kept" }), NONE)).toEqual([
       { field: "summary", column: "summary", lost: ["comment"] },

@@ -37,6 +37,7 @@ import {
   respondDoc,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
+import { isReadRefusal } from "nextly/runtime";
 import { z } from "nextly/zod";
 
 import {
@@ -50,7 +51,7 @@ import { isEmptyValue, previewOf, thumbnailOf } from "./binding-preview";
 import { collectionNaming } from "./bindings-report/readable";
 import { labelOf } from "./collection-labels";
 import { PAGES_SLUG } from "./collections/pages";
-import { TEMPLATES_SLUG } from "./collections/templates";
+import { TEMPLATE_PICKS_SLUG, TEMPLATES_SLUG } from "./collections/templates";
 import { readBodyWith } from "./composition-route-kit";
 import { editorReaderAsCaller, publicSourceReader } from "./entry-reads";
 import { pageBuilderContent } from "./page-content";
@@ -113,7 +114,11 @@ export interface BindingFieldsReads {
     ref: FieldsRef,
     select: readonly string[]
   ): Promise<Readonly<Record<string, unknown>> | null>;
-  /** The source as a visitor reads it, published only; `null` when none is. */
+  /**
+   * The source as a visitor reads it, published only; `null` when none is. A
+   * collection no visitor may read answers with core's refusal, thrown, which
+   * the listing takes as nothing public (`readAsVisitors`).
+   */
   published(
     ref: FieldsRef,
     select: readonly string[]
@@ -177,6 +182,36 @@ function returned(
 }
 
 /**
+ * What a visitor reads of a source. One visitors are refused, as any
+ * collection is until it is opened to them, is nothing public whatever its
+ * field shapes say: the person editing still has its fields to choose from,
+ * each marked as not public. Any other failure is thrown, so a read that
+ * broke is never taken for a source that is private.
+ */
+async function readAsVisitors(
+  ref: FieldsRef,
+  kind: { readonly collection: string } | { readonly single: string },
+  names: readonly string[],
+  reads: BindingFieldsReads
+): Promise<Pick<SourceRead, "published" | "publicShapes" | "publicSource">> {
+  const [published, publicShapes] = await Promise.all([
+    reads.published(ref, names).catch((error: unknown) => {
+      if (isReadRefusal(error)) return "refused" as const;
+      throw error;
+    }),
+    reads.publicShapes(kind),
+  ]);
+  if (published === "refused") {
+    return { published: null, publicShapes: [], publicSource: false };
+  }
+  return {
+    published,
+    publicShapes: publicShapes ?? [],
+    publicSource: publicShapes !== undefined,
+  };
+}
+
+/**
  * One source read as the caller, its declared fields narrowed to those the
  * read returned; `undefined` when there is no such source or the gate
  * refused it.
@@ -192,16 +227,10 @@ async function readSource(
   const names = declared.slice(0, MOST_FIELDS).map(shape => shape.name);
   const row = await reads.asEditor(ref, names);
   if (row === null) return undefined;
-  const [published, publicShapes] = await Promise.all([
-    reads.published(ref, names),
-    reads.publicShapes(kind),
-  ]);
   return {
     shapes: returned(declared, row),
     row,
-    published,
-    publicShapes: publicShapes ?? [],
-    publicSource: publicShapes !== undefined,
+    ...(await readAsVisitors(ref, kind, names, reads)),
   };
 }
 
@@ -634,6 +663,8 @@ async function pagesOf(
   }
   const content = pageBuilderContent({
     templatesCollection: ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
+    templatePicksCollection:
+      ctx.self.collections[TEMPLATE_PICKS_SLUG] ?? TEMPLATE_PICKS_SLUG,
   });
   const design = await content.templates
     .readFor(collection, entry.id, locale)
@@ -737,7 +768,11 @@ export function bindingFieldsRoute(): {
     checksAccess: true, // The handler judges each caller.
     noStore: true,
     handler: async (req, ctx) => {
-      const body = await readBodyWith(req, BindingFieldsBody, "binding fields");
+      const body = await readBodyWith(
+        req,
+        BindingFieldsBody,
+        "connectable fields"
+      );
       return respondDoc(
         await readBindingFields(
           body,

@@ -548,6 +548,13 @@ async function stillWaiting(job: string): Promise<boolean> {
  * Removes the queued jobs of changes whose expiry has landed. One a jobs run took meanwhile is
  * left to finish, and one that could not be removed runs again: an expiry made twice only
  * refreshes the pages once more.
+ *
+ * The chains' links go first, then the rows by id, one after the other. A row queued ahead is
+ * link 0 of its chain, so both withdrawals reach it: made at once, each in its own transaction,
+ * they would race for it, and which one removed it (whether its run's end was read and written
+ * or not) would depend on timing, with two transactions waiting on one row's locks. By its chain
+ * it goes without that read where no attempt ran, and the withdrawal by id then removes only a
+ * row no chain covers (one queued after a commit, or in place of a taken row).
  */
 async function withdrawGrantsExpiries(
   jobs: readonly string[],
@@ -563,12 +570,12 @@ async function withdrawGrantsExpiries(
       writeAheadKey(chain, link)
     )
   );
-  await Promise.all([
-    ...jobs.map(job => repository.withdrawUnclaimed(job).catch(() => false)),
-    links.length === 0
-      ? Promise.resolve(0)
-      : repository.withdrawUnclaimedByDedupeKeys(links).catch(() => 0),
-  ]);
+  if (links.length > 0) {
+    await repository.withdrawUnclaimedByDedupeKeys(links).catch(() => 0);
+  }
+  await Promise.all(
+    jobs.map(job => repository.withdrawUnclaimed(job).catch(() => false))
+  );
 }
 
 /** Arms this process's next try, unless one is armed or under way. */

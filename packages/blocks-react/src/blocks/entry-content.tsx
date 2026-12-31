@@ -37,6 +37,7 @@ import type {
   PageContext,
 } from "../context";
 import {
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   ENTRY_CONTENT_DRAWN_ATTRIBUTE,
   ENTRY_CONTENT_NOTE_ATTRIBUTE,
 } from "../editor-markers";
@@ -86,7 +87,11 @@ function AlertMark(): ReactElement {
   );
 }
 
-/** The canvas's note, in its tone, the entry's title set apart before it. */
+/**
+ * The canvas's note, in its tone, the entry's title set apart before it,
+ * and the one action it offers after its words. Pressing the action is the
+ * canvas's (see its click): a block draws, it never edits the page.
+ */
 function Note({ note }: { note: EntryContentNote }): ReactElement {
   return (
     <p {...{ [ENTRY_CONTENT_NOTE_ATTRIBUTE]: note.tone }}>
@@ -97,6 +102,14 @@ function Note({ note }: { note: EntryContentNote }): ReactElement {
             fainter than the title it names. */}
         <span>{note.lead === undefined ? note.words : ` ${note.words}`}</span>
       </span>
+      {note.action === undefined ? null : (
+        <button
+          type="button"
+          {...{ [ENTRY_CONTENT_ACTION_ATTRIBUTE]: note.action.kind }}
+        >
+          {note.action.label}
+        </button>
+      )}
     </p>
   );
 }
@@ -145,10 +158,11 @@ export const entryContent: BlockDefinition<EntryContentProps, PageContext> =
   defineBlock({
     name: ENTRY_CONTENT_TYPE,
     version: 1,
-    // What an author reads, in the Add panel and the block card: one plain line.
-    // What the block does, for whoever maintains it: draws the entry's own
-    // blocks field inside the collection's template, read-only.
-    description: "Shows the entry’s own blocks content, read-only.",
+    // What an author reads, in the Add panel and the block card: one plain line,
+    // the same for every collection's template, so it says "entry". What the
+    // block does, for whoever maintains it: draws the entry's own blocks field
+    // inside the collection's template, read-only.
+    description: "Where each entry's own Page Builder content appears.",
     // Palette metadata. Under a heading of its own, which the Add panel
     // offers only while a template is open.
     editor: {

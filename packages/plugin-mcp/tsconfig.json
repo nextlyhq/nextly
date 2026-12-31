@@ -6,8 +6,17 @@
     // declarations with oxc, one file at a time and without a type checker.
     "isolatedDeclarations": true,
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "jsx": "react-jsx"
   },
   "include": ["src/**/*"],
-  "exclude": ["dist", "node_modules", "**/*.test.ts"]
+  // The engine's test fixtures stay out of the build program, as its tests do;
+  // `tsconfig.tests.json` type-checks them.
+  "exclude": [
+    "dist",
+    "node_modules",
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "src/engine/__tests__/**"
+  ]
 }

@@ -63,7 +63,7 @@ describe("the media edit dialog's focus point", () => {
 
     expect(
       screen.getByRole("img", { name: "Coastline at dusk" })
-    ).toHaveAttribute("src", "/uploads/coast.jpg");
+    ).toHaveAttribute("src", "/admin/api/media/file/uploads/coast.jpg");
     expect(screen.queryByText(/1:1|16:9|4:3/)).toBeNull();
     expect(screen.queryByText(/\(\s*30\s*,\s*40\s*\)/)).toBeNull();
 
@@ -165,5 +165,32 @@ describe("the media edit dialog's layout", () => {
     const form = screen.getByLabelText(/alt text/i).closest("form");
     const panels = form?.querySelector(":scope > div > div");
     expect(panels).toHaveClass("flex-col", "sm:flex-row");
+  });
+});
+
+// The field's own `maxLength` stops typing past the limit, and the dialog
+// draws no field messages, so the schema's bound shows only as a save that
+// does not happen, for a value set past the limit without typing.
+describe("the media edit dialog's alt text limit", () => {
+  it("saves alt text at the limit", async () => {
+    const { onSave } = renderDialog();
+    fireEvent.change(screen.getByLabelText(/Alt text/), {
+      target: { value: "a".repeat(500) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it("saves nothing past it", async () => {
+    const { onSave } = renderDialog();
+    fireEvent.change(screen.getByLabelText(/Alt text/), {
+      target: { value: "a".repeat(501) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    // Give a save every chance to happen.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(onSave).not.toHaveBeenCalled();
   });
 });

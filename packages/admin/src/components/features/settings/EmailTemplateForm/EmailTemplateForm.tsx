@@ -301,7 +301,7 @@ export function EmailTemplateForm({
       }
       if (!writtenInsert.current?.(name)) {
         toast.info(
-          "Click into a heading, text, button label or alt text, then insert the variable."
+          "Click into a heading, text, button label or alt text, then add the variable."
         );
       }
     },

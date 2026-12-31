@@ -14,13 +14,20 @@ import { DEFAULT_RETENTION_MS } from "nextly/api/jobs-list-types";
 import type { JobListItem as ServerJobListItem } from "nextly/api/jobs-list-types";
 
 export {
+  ATTENTION_INCLUDES_STUCK,
   ATTENTION_STATES,
   DEFAULT_RETENTION_MS,
   JOB_DISPLAY_STATUSES,
   jobNeedsAttention,
+  storedNarrowingFor,
   storedStatesFor,
+  type JobActionRefusalReason,
   type JobDisplayStatus,
+  type JobPersonAction,
 } from "nextly/api/jobs-list-types";
+
+/** The two things a person can do to one job from its row. */
+export type JobAction = "retry" | "cancel";
 
 /**
  * A job as the ADMIN receives it, which is not quite what the server emits.
@@ -66,6 +73,12 @@ export interface ListJobsParams {
    * window finds none whenever N healthy jobs ran more recently.
    */
   states?: readonly string[];
+  /**
+   * Stuck jobs, narrowed by their mark on the server: `"only"` keeps only
+   * them, `"also"` adds every one of them to `states`. A Stuck job is stored
+   * `pending`, so asking by state alone would fetch every waiting job.
+   */
+  stuck?: "only" | "also";
 }
 
 /** The window sizes the screen offers. The endpoint's own ceiling is 200. */

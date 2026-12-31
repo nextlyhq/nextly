@@ -27,6 +27,7 @@ import { cn } from "@admin/lib/utils";
 import { DOCUMENT_EDITOR_FRAME_ATTRIBUTE } from "./document-bar-height";
 import type { DocumentPanelMode } from "./document-panel-mode";
 import type { DocumentPlace } from "./document-place";
+import { PhoneActionBarFrame } from "./PhoneActionBar";
 
 /**
  * How the document panel's inner column sticks: under the bar rather than
@@ -107,27 +108,31 @@ export function DocumentEditorLayout({
         inTopBar && "[--document-bar-height:0px]"
       )}
     >
-      <TargetSlot
-        {...place}
-        builtIns={{
-          "document-bar": (
-            <>
-              {bar}
-              {banners}
-            </>
-          ),
-          editor: (
-            <>
-              {notices}
-              {/* `relative`: a floating panel's column spans this row, over
-                  the fields, rather than the page. */}
-              <div className="relative flex flex-1 flex-col items-stretch @4xl/content:flex-row">
-                {children}
-              </div>
-            </>
-          ),
-        }}
-      />
+      {/* On a phone the document's main action sits in a bar at the
+          editor's foot, after everything the editor draws. */}
+      <PhoneActionBarFrame shown={panelMode === "sheet"}>
+        <TargetSlot
+          {...place}
+          builtIns={{
+            "document-bar": (
+              <>
+                {bar}
+                {banners}
+              </>
+            ),
+            editor: (
+              <>
+                {notices}
+                {/* `relative`: a floating panel's column spans this row, over
+                    the fields, rather than the page. */}
+                <div className="relative flex flex-1 flex-col items-stretch @4xl/content:flex-row">
+                  {children}
+                </div>
+              </>
+            ),
+          }}
+        />
+      </PhoneActionBarFrame>
     </div>
   );
 }

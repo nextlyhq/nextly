@@ -11,6 +11,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock } from "./support/canvas-frame";
+import { openPanelMenu } from "./support/inspector-top";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -51,10 +52,18 @@ async function createPage(request: APIRequestContext): Promise<string> {
   return id;
 }
 
-/** The editor on a new page, the section selected, its Style tab open. */
+/** The editor on a new page, the section selected, Style › Size open. */
 async function openStyle(page: Page, id: string): Promise<void> {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+  await openSize(page);
+}
+
+/**
+ * Select the section and open Size on its Style tab, where it is closed:
+ * holding a min height doesn't open it.
+ */
+async function openSize(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
     timeout: 60_000,
   });
@@ -62,10 +71,13 @@ async function openStyle(page: Page, id: string): Promise<void> {
     .first()
     .click({ position: { x: 4, y: 4 } });
   await expect(page.locator("[data-block-card]")).toBeVisible();
-  await page
-    .getByTestId("inspector")
-    .getByRole("tab", { name: "Style", exact: true })
-    .click();
+  const inspector = page.getByTestId("inspector");
+  await inspector.getByRole("tab", { name: "Style", exact: true }).click();
+  const size = inspector.getByRole("button", {
+    name: /^Size(\s?has changes)?$/,
+  });
+  if ((await size.getAttribute("aria-expanded")) !== "true") await size.click();
+  await expect(minHeightField(page)).toBeVisible();
 }
 
 /** The Min height field, which holds the section's 120px. */
@@ -157,21 +169,12 @@ test("Show CSS names prints them under each label, and is kept across a reload",
   const field = minHeightField(page);
   await expect(field.locator(".nx-css-names")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Panel options" }).click();
+  await openPanelMenu(page);
   await page.getByRole("menuitemcheckbox", { name: "Show CSS names" }).click();
   await expect(field.locator(".nx-css-names")).toHaveText("min-height");
 
   await page.reload();
-  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
-    timeout: 60_000,
-  });
-  await canvasBlock(page, SECTION)
-    .first()
-    .click({ position: { x: 4, y: 4 } });
-  await page
-    .getByTestId("inspector")
-    .getByRole("tab", { name: "Style", exact: true })
-    .click();
+  await openSize(page);
   await expect(minHeightField(page).locator(".nx-css-names")).toHaveText(
     "min-height"
   );

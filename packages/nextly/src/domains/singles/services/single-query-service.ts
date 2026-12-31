@@ -39,6 +39,7 @@ import {
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { currentPrincipal } from "../../../auth/principal-scope";
 import { SYSTEM_ACTOR } from "../../../auth/request-actor";
+import { ownIdentityFieldNames } from "../../../collections/config/declared-config";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { getDialectTables } from "../../../database";
 import {
@@ -122,8 +123,12 @@ import {
   stripPasswordFieldValues,
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
-import { readLocksRows } from "../../../shared/lib/read-transaction-scope";
+import {
+  pooledAdapterOf,
+  readLocksRows,
+} from "../../../shared/lib/read-transaction-scope";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
+import { refusedWrite } from "../../../shared/lib/write-refusal";
 import type { Logger } from "../../../shared/types";
 import { fieldTrustOf } from "../../collections/services/collection-query-service";
 import { entryDetails } from "../../collections/services/entry-details";
@@ -142,7 +147,9 @@ import {
   fillCompanionFields,
   populateCompanionFields,
   populateCompanionFieldsAllLocales,
+  populateComponentOnlyTranslationStatus,
   populateTranslationStatus,
+  readComponentLanguages,
   selectEntryWithCompanion,
   structuresBeside,
 } from "../../i18n/companion-join";
@@ -189,6 +196,7 @@ import {
   type SharedStructureShape,
   splitStoredValue,
 } from "../../i18n/shared-structure";
+import { withoutFingerprint } from "../../media/hash-backfill/without-fingerprint";
 import {
   NO_RELEASE_VISIBILITY,
   type ReleaseVisibility,
@@ -240,6 +248,10 @@ import { readSingleForCreation } from "./single-first-row";
 import { recordSingleProvenance } from "./single-provenance";
 import { singleReadPlan, tableProjection } from "./single-read-plan";
 import { applyReadShape } from "./single-read-shape";
+import {
+  creationRefused,
+  rememberRefusedCreation,
+} from "./single-refused-creation";
 import type { SingleRegistryService } from "./single-registry-service";
 import {
   assertNoNestedPasswordDefault,
@@ -262,6 +274,23 @@ import {
  * the system column or receives a wrong-typed default.
  */
 const SINGLE_IDENTITY_FIELDS = new Set(["title", "slug"]);
+
+/**
+ * The `title`/`slug` a Single's author declared as fields of their own (`ownIdentityFieldNames`),
+ * with their label/slug seed removed from `defaults`. Such a field is content, not Nextly's
+ * identity: no system field stands in its place, so the seed is not its value. Removed before any
+ * default is resolved, so a function default reading the document built so far never sees the
+ * label as the author's value; the field then takes its own default like any other, and an
+ * optional one starts empty.
+ */
+function withoutOwnIdentitySeeds(
+  defaults: Record<string, unknown>,
+  codeFirstFields: readonly unknown[] | undefined
+): ReadonlySet<string> {
+  const own = new Set<string>(ownIdentityFieldNames(codeFirstFields));
+  for (const name of own) delete defaults[name];
+  return own;
+}
 
 /**
  * A Single's default document, built but not yet written. The read path judges
@@ -643,6 +672,19 @@ export type SingleDraftPromotionRefused = (args: {
   authenticatedScope?: AuthenticatedScope;
 }) => Promise<boolean>;
 
+/**
+ * Whether a language's change kept whole edits values every language of the
+ * Single shares: `SinglePublishAllService.wholeChangeEditsShared`, handed in by
+ * the service that holds both, so the editor read asks the judgement a publish
+ * of that language alone is refused by (`SHARED_EDITS_PENDING`).
+ */
+export type SingleWholeChangeEditsShared = (args: {
+  slug: string;
+  singleMeta: DynamicSingleRecord;
+  entryId: string;
+  snapshot: unknown;
+}) => Promise<boolean>;
+
 export class SingleQueryService extends BaseService {
   /** Persists version snapshots; used when a versioned Single is auto-created. */
   private readonly versionCapture = new VersionCaptureService();
@@ -736,7 +778,14 @@ export class SingleQueryService extends BaseService {
      * change to a caller who may publish and not update only where this says
      * no; absent, it shows them none.
      */
-    private readonly draftPromotionRefused?: SingleDraftPromotionRefused
+    private readonly draftPromotionRefused?: SingleDraftPromotionRefused,
+    /**
+     * Whether a language's change kept whole edits shared values, from the
+     * service that refuses a publish of that language alone over them. The
+     * editor read of the language is told the answer; absent, it is told
+     * nothing.
+     */
+    private readonly wholeChangeEditsShared?: SingleWholeChangeEditsShared
   ) {
     super(adapter, logger);
   }
@@ -965,8 +1014,10 @@ export class SingleQueryService extends BaseService {
         : undefined;
     // The shared part's pending change concerns every language, so each
     // language's editor read says whether there is one.
+    // Told only on a translated Single: an untranslated one has no shared part to publish apart
+    // from a language, so it has no shared changes to wait or to be discarded.
     const withSharedSignal = (document: SingleDocument): SingleDocument =>
-      parts
+      parts && singleMeta.localized === true
         ? {
             ...document,
             _sharedChangesPending: parts.shared !== undefined,
@@ -1069,12 +1120,68 @@ export class SingleQueryService extends BaseService {
       overlaid = { ...doc, ...shown };
     }
     (overlaid as Record<string, unknown>)._isWorkingDraft = true;
+    // Kept whole, whether this language's change edits shared values (`keptWholeSignal`).
+    Object.assign(
+      overlaid,
+      await this.keptWholeSignal({
+        slug,
+        singleMeta,
+        live: doc,
+        entryId,
+        draftLocale: view.draftLocale,
+        snapshot: workingDraft.snapshot,
+      })
+    );
     return {
       doc: withSharedSignal(overlaid),
       ...(typeof view.draftLocale === "string"
         ? { pending: { locale: view.draftLocale, values: shown } }
         : {}),
     };
+  }
+
+  /**
+   * What the editor read of a language is told about its change kept whole: the change holds the
+   * whole Single, its shared values too, and a publish of that language alone is refused while they
+   * differ from the live ones. Told by that refusal's own judgement (`wholeChangeEditsShared`),
+   * asked only where it can matter: a translated Single with something live, under the layout that
+   * keeps a language's change whole, for a change this read has just shown. Beside it, that the
+   * change is kept whole, so a discard is worded for this language's held shared values rather than
+   * for a shared draft every language saves into. Booleans, so no value of the change reaches the
+   * caller beyond what the read showed; nothing where the question does not arise. Told even where
+   * the only shared field the change edits is one the caller may not read: it names no field, and
+   * without it a caller would be refused the language's publish with no word of why.
+   */
+  private async keptWholeSignal(args: {
+    slug: string;
+    singleMeta: DynamicSingleRecord;
+    /** The live document the change is laid over. */
+    live: SingleDocument;
+    entryId: string;
+    draftLocale: string | null;
+    snapshot: unknown;
+  }): Promise<{
+    _sharedChangesPending?: boolean;
+    _sharedChangesKeptWhole?: true;
+  }> {
+    if (
+      draftsKeptByPart() ||
+      typeof args.draftLocale !== "string" ||
+      args.singleMeta.localized !== true ||
+      args.live.status !== "published" ||
+      this.wholeChangeEditsShared === undefined
+    ) {
+      return {};
+    }
+    const edited = await this.wholeChangeEditsShared({
+      slug: args.slug,
+      singleMeta: args.singleMeta,
+      entryId: args.entryId,
+      snapshot: args.snapshot,
+    });
+    return edited
+      ? { _sharedChangesPending: true, _sharedChangesKeptWhole: true }
+      : { _sharedChangesPending: false };
   }
 
   /**
@@ -1959,7 +2066,8 @@ export class SingleQueryService extends BaseService {
             trusted: fieldTrustOf(options),
           })
         ),
-        "Failed to get Single document"
+        "Failed to get Single document",
+        this.adapter.dialect
       );
     }
   }
@@ -2129,6 +2237,7 @@ export class SingleQueryService extends BaseService {
       revealed,
       localeChain: translations.localeChain,
       mainIdColumn: (translations.mainTable as { id?: unknown }).id,
+      dialect: this.adapter.dialect,
     });
     if (!condition) return true;
     // The id alone: a read that selects some fields reads only those columns,
@@ -2394,8 +2503,8 @@ export class SingleQueryService extends BaseService {
   /**
    * Attach a per-locale `_translations` map (which languages are translated + each
    * one's draft/published status) to the document, for the admin editor's per-language status
-   * pills. No-op when localization is off or the single isn't localized. Mirrors the collection
-   * read path's `populateTranslationMeta`.
+   * pills. No-op when localization is off or the Single keeps no translatable value per
+   * language. Mirrors the collection read path's `populateTranslationMeta`.
    */
   /**
    * Attach the per-locale overview, converting a strict failure into the
@@ -2445,9 +2554,12 @@ export class SingleQueryService extends BaseService {
     /** The Single ids a due release reveals to this read. */
     revealed: ReadonlySet<unknown>
   ): Promise<void> {
-    // Gate on THIS single's flag, not just app-level localization — a non-localized single has
-    // no companion, so there is no per-locale translation status to attach.
-    if (!this.localization || singleMeta.localized !== true) return;
+    // Gate on where the Single's translatable values live, as the write and the other translation
+    // paths in this file do, not on the product's own flag: a site that keeps every translatable
+    // value per language stores a Single's text there whether it is marked translatable or not,
+    // and its top-level components' text with it. One that keeps nothing per language has no
+    // per-locale translation status to attach.
+    if (!this.localization || !storesPerLanguage(singleMeta)) return;
     const companion = buildCompanionSchema({
       slug,
       tableName: singleMeta.tableName,
@@ -2455,7 +2567,6 @@ export class SingleQueryService extends BaseService {
       dialect: this.adapter.dialect,
       status: publishesPerLanguage(singleMeta),
     });
-    if (!companion) return;
     // Which languages hold a pending change. One document here, but the same
     // batched lookup the collection read uses, so both overviews answer the
     // question the same way.
@@ -2471,6 +2582,35 @@ export class SingleQueryService extends BaseService {
             [docId]
           )
         : undefined;
+    if (!companion) {
+      // No translation table of its own: a Single whose only translatable text is in its
+      // top-level components still has an overview, read from those components alone, as on a
+      // collection.
+      await populateComponentOnlyTranslationStatus({
+        adapter: this.adapter,
+        parentTable: singleMeta.tableName,
+        fields: singleMeta.fields,
+        rows: [doc],
+        locales: this.localization.locales.map(l => l.code),
+        defaultLocale: this.localization.defaultLocale,
+        staleness: !publicRead,
+        provenance: (await translationProvenancePresent(
+          this.adapter,
+          this.logger
+        ))
+          ? {
+              scopeKind: "single" as const,
+              scopeSlug: slug,
+              dialect: this.adapter.dialect,
+              ...provenanceFieldsOf([]),
+            }
+          : undefined,
+        pendingChangeLocales,
+        idKey: "id",
+        revealed,
+      });
+      return;
+    }
     // Resolved once and read twice — see the collection path for why probing a companion that is
     // not `ready` costs an introspection for an answer that is discarded.
     const readiness = await resolveCompanionSchemaReadiness(
@@ -2490,9 +2630,25 @@ export class SingleQueryService extends BaseService {
           ...provenanceFieldsOf(companion.localizedFields),
         }
       : undefined;
+    // A language whose only text is in a top-level component keeps it on that component's own
+    // translation table, as on a collection: such a language is translated, and judged stale
+    // with the components' stamps beside its own row's.
+    const componentLanguages =
+      readiness === "ready" &&
+      (typeof docId === "string" || typeof docId === "number")
+        ? await readComponentLanguages({
+            adapter: this.adapter,
+            parentTable: singleMeta.tableName,
+            fields: singleMeta.fields,
+            ids: [docId],
+            locales: this.localization.locales.map(l => l.code),
+            stamps: !publicRead,
+          })
+        : undefined;
     await populateTranslationStatus({
       db: this.adapter.getDrizzle(),
       companionTable: companion.table,
+      componentLanguages,
       pendingChangeLocales,
       provenance,
       localizedFields: companion.localizedFields,
@@ -2614,6 +2770,9 @@ export class SingleQueryService extends BaseService {
     const codeFirstFields = this.singleRegistryService.getCodeFirstFields(
       singleMeta.slug
     );
+    // The author's own `title`/`slug`, whose label/slug seed is dropped before any default is
+    // resolved (`withoutOwnIdentitySeeds`).
+    const ownIdentity = withoutOwnIdentitySeeds(defaults, codeFirstFields);
     // Both lists are read at the row's level (`fieldsStoredOnRow`): a field inside a group with no
     // name is a column of this row, with a default like one beside the group, and a required one
     // is NOT NULL, so leaving it out of this insert failed the first read.
@@ -2711,8 +2870,13 @@ export class SingleQueryService extends BaseService {
       // which still needs the label). When a Single redefines `title`/`slug` as a
       // NON-text column, the string seed is invalid regardless of whether the
       // field is required: use its type default when required, otherwise drop the
-      // seed so it is never inserted/seeded into (e.g.) a numeric column.
-      if (SINGLE_IDENTITY_FIELDS.has(field.name)) {
+      // seed so it is never inserted/seeded into (e.g.) a numeric column. An
+      // author's own `title`/`slug` had its seed dropped above, and takes the
+      // last branch like any other field.
+      if (
+        SINGLE_IDENTITY_FIELDS.has(field.name) &&
+        !ownIdentity.has(field.name)
+      ) {
         // A Single's table is built by the same service that builds collections. The question
         // asked here — does this kind store text — is answered the same way whatever built the
         // table, so the builtBy cannot change the outcome; it is stated rather than defaulted so
@@ -3017,7 +3181,8 @@ export class SingleQueryService extends BaseService {
     );
     const { companion: companionData } = splitLocalizedWrite(
       localizedDefaults,
-      localizedFields
+      localizedFields,
+      "name"
     );
     const companionStatus = companion.hasStatus
       ? (status ?? "draft")
@@ -3092,14 +3257,41 @@ export class SingleQueryService extends BaseService {
   > {
     const answered = await this.answerWithoutCreating(slug, options);
     if (answered !== null) return { answer: answered };
-    if (options.createIfMissing === false) {
+    // Built and not stored where the caller asked not to create it, and
+    // where this login already refused to store it (`single-refused-creation`).
+    // Keyed on the pooled adapter, not a read scope's view of it, so a read
+    // inside a transaction sees what one outside remembered.
+    const pooled = pooledAdapterOf(this.adapter);
+    if (
+      options.createIfMissing === false ||
+      creationRefused(pooled, singleMeta.tableName)
+    ) {
       return this.unstoredDefaultDocument(slug, singleMeta, options);
     }
+    // A creation that joins a caller's transaction can be refused by that
+    // transaction alone, one opened to read only, which says nothing about
+    // the login. That refusal is the caller's to handle, as any failure of
+    // work joining its transaction: on MySQL, with no savepoint for the
+    // joined part, the transaction can no longer commit.
+    const joinsCallersTransaction = pooled.inTransaction();
     this.logger.info("Auto-creating Single document", { slug });
-    return {
-      doc: await this.createDefaultDocumentOnce(singleMeta),
-      translations: undefined,
-    };
+    try {
+      return {
+        doc: await this.createDefaultDocumentOnce(singleMeta),
+        translations: undefined,
+      };
+    } catch (error) {
+      // A login that may only read refuses the creation: the read still
+      // answers, with the defaults built and not stored, and says so once.
+      if (joinsCallersTransaction || !refusedWrite(error)) throw error;
+      if (rememberRefusedCreation(pooled, singleMeta.tableName)) {
+        this.logger.warn(
+          `Could not store the default document of the Single "${slug}": the database login may not write. Its defaults are answered and nothing is stored until someone saves it, or a login that may write reads it.`,
+          { slug }
+        );
+      }
+      return this.unstoredDefaultDocument(slug, singleMeta, options);
+    }
   }
 
   /**
@@ -3150,7 +3342,11 @@ export class SingleQueryService extends BaseService {
     // A container placing a component is split by that component's fields, as the seed splits it.
     const { companion: values } = splitLocalizedWrite(
       built.localizedDefaults,
-      await withComponentShapes(seed.localizedFields, this.adapter.getDrizzle())
+      await withComponentShapes(
+        seed.localizedFields,
+        this.adapter.getDrizzle()
+      ),
+      "name"
     );
     const status = (built.document as { status?: string }).status;
     return {
@@ -3779,8 +3975,8 @@ export class SingleQueryService extends BaseService {
       return rows.map(row => {
         const camel = keysToCamelCase(row) as Record<string, unknown>;
         // URLs as the storage wrote them, as the relationship path returns
-        // them (normalizeMediaUrls).
-        return normalizeMediaUrls(camel);
+        // them (normalizeMediaUrls), and without the file's fingerprint.
+        return normalizeMediaUrls(withoutFingerprint(camel));
       });
     } catch (error) {
       // Raised, not swallowed. Returning [] here degrades a failed fetch into

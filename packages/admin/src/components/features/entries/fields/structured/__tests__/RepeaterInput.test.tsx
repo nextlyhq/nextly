@@ -205,4 +205,57 @@ describe("RepeaterInput", () => {
       screen.queryByRole("button", { name: /Add Testimonial/i })
     ).not.toBeInTheDocument();
   });
+
+  // A field's width is applied once inside repeating rows: each field is a
+  // column of the row itself, the child the full-width override reaches, so
+  // its own w-1/2 never halves its half again.
+  it("lays two half-width fields side by side, each half of its row and not a quarter", () => {
+    const halves: RepeaterFieldConfig = {
+      type: "repeater",
+      name: "people",
+      label: "People",
+      fields: [
+        { type: "text", name: "first", admin: { width: "50%" } } as never,
+        { type: "text", name: "last", admin: { width: "50%" } } as never,
+      ],
+    };
+    function HalvesHarness() {
+      const methods = useForm({
+        defaultValues: { people: [{ first: "Ada", last: "Lovelace" }] },
+      });
+      return (
+        <FormProvider {...methods}>
+          <RepeaterInput
+            name={"people" as never}
+            field={halves}
+            control={methods.control}
+            renderField={field => (
+              <div
+                data-field={(field as { name: string }).name}
+                className="w-1/2"
+              />
+            )}
+          />
+        </FormProvider>
+      );
+    }
+    const { container } = render(<HalvesHarness />);
+    const drawn = ["first", "last"].map(name =>
+      container.querySelector(`[data-field="${name}"]`)
+    );
+    // Each field is the direct child of its own column, which the row lays
+    // out at half its width; nothing between lets its own w-1/2 apply again.
+    const columns = drawn[0]?.parentElement?.parentElement;
+    for (const field of drawn) {
+      expect(field?.parentElement).toHaveAttribute(
+        "data-slot",
+        "field-row-column"
+      );
+      expect(field?.parentElement?.parentElement).toBe(columns);
+    }
+    expect(columns).toHaveAttribute("data-slot", "field-row-columns");
+    expect(columns?.style.getPropertyValue("--field-row-columns")).toBe(
+      "50fr 50fr"
+    );
+  });
 });

@@ -1,0 +1,91 @@
+---
+title: Settings shared by code and the admin
+description: Which Page Builder settings your code and the admin both set, how a change in the admin shows, and how to lock a setting in code.
+---
+
+A few of the Page Builder's settings can be set in two places: in your site's code, in
+`pageBuilder({ siteStyle })`, and in the admin, in **Settings** and the **Design** panel.
+The value in your code is the starting value. Someone who manages the site can change it
+in the admin, and the admin always shows that they did. Where a setting must not change
+without a deploy, lock it in code.
+
+## The settings both can set
+
+| Setting | In code | In the admin |
+| --- | --- | --- |
+| Screen sizes | `siteStyle.breakpoints` | Settings › Screen sizes |
+| CSS variable prefix | `siteStyle.tokens.prefix` | Settings › Code › For developers |
+| Fluid text range | `siteStyle.tokens.fluidRange` | Design › Text |
+| Dark mode switch | `siteStyle.tokens.darkMode` | Not on screen (the API only) |
+
+Colors, fonts, text styles and shared styles are lists rather than single settings: the
+admin adds to the ones your code supplies and changes them one at a time in the Design
+panel, and they can't be locked this way.
+
+## Which value the site uses
+
+Each setting is read as three values: your code's, the admin's change (if there is one),
+and whether your code locks it.
+
+- **Not changed in the admin:** the site uses your code's value. Change it in code and
+  deploy, and the site uses the new value.
+- **Changed in the admin:** the site uses the admin's value. Beside it, the admin shows
+  **Changed here**, your code's value ("Your code says Tablet · up to 1024px") and
+  **Use the code value**, which removes the change. From then on your code decides again.
+  Saving the same value your code has stores nothing, so it never hides a later code
+  change.
+- **Fluid text, once sizes are made fluid in the editor:** those sizes were made across
+  the range in use when they were saved, so the site keeps that range for them. After you
+  change the range in code, the Design panel shows **Changed here** beside the fluid text
+  range, and **Use the code value** remakes the sizes across your new range.
+- **Locked in code:** the site always uses your code's value. The admin shows it
+  read-only, marked **Set by your developer**, and every write of another value is
+  refused, through Settings, the Design panel, the API and your own server code alike.
+
+## Lock a setting
+
+Write the setting as `{ value, locked: true }` in place of the value alone:
+
+```ts
+import { pageBuilder } from "@nextlyhq/plugin-page-builder";
+import { defineConfig } from "nextly";
+
+export default defineConfig({
+  plugins: [
+    pageBuilder({
+      siteStyle: {
+        breakpoints: {
+          value: {
+            viewport: [
+              { id: "tablet", label: "Tablet", maxWidth: 1024 },
+              { id: "mobile", label: "Mobile", maxWidth: 640 },
+            ],
+            container: [],
+          },
+          locked: true,
+        },
+        tokens: {
+          tokens: [],
+          // Your own CSS names --brand- variables, so the prefix stays.
+          prefix: { value: "--brand-", locked: true },
+        },
+      },
+    }),
+  ],
+});
+```
+
+A plain value keeps working as it always has: it is a starting value the admin can
+change. `{ value, locked: false }` means the same.
+
+Your published pages keep every setting you lock with nothing more to write:
+`loadSiteStyle()` in your page route reads `siteStyle`, locks included, from
+`pageBuilder()`. A route that still hands it `loadSiteStyle({ defaults })` keeps working;
+hand it the same object. Every option and its default:
+[pageBuilder() options](/docs/page-builder/options).
+
+## Header and footer drawn in code
+
+A site whose own code draws its header and footer (`siteHeaderFooter: "code"`) is not
+offered the site header and footer pickers in Settings, and a save of them through the
+API is refused.

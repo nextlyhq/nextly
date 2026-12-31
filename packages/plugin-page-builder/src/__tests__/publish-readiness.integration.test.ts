@@ -25,6 +25,7 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { writeLayoutSettings } from "../default-layout/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
@@ -78,6 +79,9 @@ interface ApiKeys {
 
 const ORIGIN = "http://localhost";
 
+/** A collection holding blocks fields in a repeater's rows. */
+const SECTIONED = "sectioned";
+
 const idOf = (created: { item: { id: string | number } }) =>
   String(created.item.id);
 
@@ -108,6 +112,22 @@ const pageDocument = (places: readonly string[]) => ({
   kind: "page",
   nodes: [heading("page-h"), ...placing(places)],
 });
+
+/**
+ * A page document a stored request read back, by the components it places:
+ * the read answers what is stored, which may carry more than was written.
+ */
+const readBackPlacing = (ids: readonly string[]) =>
+  expect.objectContaining({
+    kind: "page",
+    nodes: expect.arrayContaining(
+      ids.map(componentId =>
+        expect.objectContaining({
+          props: expect.objectContaining({ componentId }),
+        })
+      )
+    ),
+  });
 
 /** One request to a plugin route, as `key`. */
 function route(path: string, key: string, body: unknown): Promise<Response> {
@@ -166,6 +186,8 @@ describe.each(getConfiguredTestDialects())(
     let blindAuthor = "";
     /** Publishes pages and Layouts; may not read components at all. */
     let layoutAuthor = "";
+    /** Reads components and Layouts; may not read pages. */
+    let outsider = "";
     let card = "";
     let badge = "";
     let header = "";
@@ -196,6 +218,22 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
         plugins: [pageBuilder()],
+        collections: [
+          {
+            // Blocks fields in a repeater's rows, which no field draws until
+            // its row is opened.
+            slug: SECTIONED,
+            status: true,
+            fields: [
+              { name: "title", type: "text" },
+              {
+                name: "sections",
+                type: "repeater",
+                fields: [{ name: "body", type: BLOCKS_TYPE }],
+              },
+            ],
+          } as never,
+        ],
       });
       direct = t.nextly as unknown as Direct;
 
@@ -242,8 +280,11 @@ describe.each(getConfiguredTestDialects())(
         `update-${LAYOUTS_SLUG}`,
         `publish-${LAYOUTS_SLUG}`,
       ]);
+      outsider = await keyHolding("outsider", reads);
       siteEditor = await keyHolding("site-editor", [
         ...pageGrants,
+        `read-${SECTIONED}`,
+        `update-${SECTIONED}`,
         ...reads,
         `update-${COMPONENTS_SLUG}`,
         `publish-${COMPONENTS_SLUG}`,
@@ -332,6 +373,132 @@ describe.each(getConfiguredTestDialects())(
       ]);
       const ids = new Set([badge, card, header]);
       expect(answer.dependencies.some(entry => ids.has(entry.id))).toBe(false);
+    });
+
+    /** The readiness of the page as stored, read by the server as `key`. */
+    async function storedReadiness(key: string): Promise<Response> {
+      // The page's content is kept once for every language.
+      return route(PUBLISH_READINESS_ROUTE_PATH, key, {
+        stored: { collection: PAGES_SLUG, id: page },
+        fields: [],
+        sharedFields: ["content"],
+        locales: [],
+        layout: null,
+      });
+    }
+
+    it("answers what the page needs as stored, read as the author, as for the page sent, with the documents it read", async () => {
+      const res = await storedReadiness(pageAuthor);
+      expect(res.status, await res.clone().text()).toBe(200);
+      const answer = (await res.json()) as PublishReadinessResponse;
+      expect(answer).toEqual({
+        dependencies: [
+          { kind: "component", id: badge, title: "Badge", mayPublish: false },
+          {
+            kind: "component",
+            id: card,
+            title: "Pricing card",
+            mayPublish: false,
+          },
+        ],
+        missing: 0,
+        // What the editor reads the shared styles the page draws with from.
+        documents: [readBackPlacing([card])],
+      });
+    });
+
+    it("refuses an author who may not read the page, naming none of its parts", async () => {
+      const res = await storedReadiness(outsider);
+      expect(res.status).toBe(403);
+      const said = await res.text();
+      expect(said).not.toContain(card);
+      expect(said).not.toContain(badge);
+    });
+
+    it("answers for the blocks fields in a repeater's rows, each row by its index", async () => {
+      const make = async (collection: string, data: Record<string, unknown>) =>
+        idOf(
+          await direct.create({
+            collection,
+            data: { status: "draft", ...data },
+            overrideAccess: true,
+          })
+        );
+      const banner = await make(COMPONENTS_SLUG, {
+        title: "Row banner",
+        slug: "row-banner",
+        content: componentDocument("banner"),
+      });
+      const live = await make(COMPONENTS_SLUG, {
+        title: "Row quote",
+        slug: "row-quote",
+        content: componentDocument("quote"),
+        status: "published",
+      });
+      // Two rows: the first places a live component, the second one that
+      // isn't published.
+      const sectioned = await make(SECTIONED, {
+        title: "Sectioned",
+        sections: [
+          { body: pageDocument([live]) },
+          { body: pageDocument([banner]) },
+        ],
+      });
+
+      const res = await route(PUBLISH_READINESS_ROUTE_PATH, siteEditor, {
+        stored: { collection: SECTIONED, id: sectioned },
+        fields: [],
+        sharedFields: ["sections.0.body", "sections.1.body"],
+        locales: [],
+        layout: null,
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect((await res.json()) as PublishReadinessResponse).toEqual({
+        dependencies: [
+          {
+            kind: "component",
+            id: banner,
+            title: "Row banner",
+            mayPublish: true,
+          },
+        ],
+        missing: 0,
+        documents: [readBackPlacing([live]), readBackPlacing([banner])],
+      });
+    });
+
+    it("answers for the Layout alone, where the shared fields carry no blocks field", async () => {
+      const res = await route(PUBLISH_READINESS_ROUTE_PATH, pageAuthor, {
+        stored: { collection: PAGES_SLUG, id: page },
+        fields: [],
+        locales: [],
+        layout: landing,
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect((await res.json()) as PublishReadinessResponse).toEqual({
+        dependencies: [
+          {
+            kind: "component",
+            id: header,
+            title: "Site header",
+            mayPublish: false,
+          },
+          { kind: "layout", id: landing, title: "Landing", mayPublish: false },
+        ],
+        missing: 0,
+        // No blocks field goes live, so none was read.
+        documents: [],
+      });
+    });
+
+    it("refuses a stored request naming no field and no Layout", async () => {
+      const res = await route(PUBLISH_READINESS_ROUTE_PATH, siteEditor, {
+        stored: { collection: PAGES_SLUG, id: page },
+        fields: [],
+        sharedFields: [],
+        locales: [],
+      });
+      expect(res.status).toBe(400);
     });
 
     it("publishes none of it for that author, and still publishes their page", async () => {

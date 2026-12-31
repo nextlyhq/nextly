@@ -23,6 +23,7 @@ import {
   nextlyWebhookDeliveries,
 } from "../../../schemas/webhooks/sqlite";
 import { users } from "../../../schemas/users/sqlite";
+import { openWebhookUrl, sealWebhookUrl, webhookUrlPrefix } from "../address";
 import { buildEnvelope } from "../envelope";
 import { recordEvent } from "../record-event";
 import { WebhookEndpointRegistry } from "../endpoint-registry";
@@ -108,12 +109,16 @@ describe("webhook delivery engine (real SQLite)", () => {
       secrets?: string[];
       headers?: Record<string, string> | null;
       eventTypes?: WebhookEventType[];
+      /** The address as stored: readable by default, as before sealing. */
+      url?: string;
+      urlPrefix?: string | null;
     } = {}
   ): Promise<void> {
     await adapter.insert("nextly_webhooks", {
       id,
       name: id,
-      url: `https://example.com/${id}`,
+      url: opts.url ?? `https://example.com/${id}`,
+      url_prefix: opts.urlPrefix ?? null,
       enabled: true,
       event_types: opts.eventTypes ?? ["entry.updated"],
       filter: null,
@@ -423,6 +428,75 @@ describe("webhook delivery engine (real SQLite)", () => {
     expect(row.attemptCount).toBe(1);
     // The lease is released, not stranded.
     expect(row.lockedUntil).toBeNull();
+  });
+
+  describe("a sealed address", () => {
+    const KEY = "deliver-test-main-secret";
+    // The key is the path's tail and the query, as a chat service's is.
+    const KEYED_URL =
+      "https://hooks.example.com/services/T0001/B0001/k3yInThePath?token=s3cret";
+
+    async function storedAttempts(id: string): Promise<string> {
+      const rows = await adapter.executeQuery<{ attempts: string }>(
+        `SELECT attempts FROM nextly_webhook_deliveries WHERE id = '${id}'`
+      );
+      return String(rows[0].attempts);
+    }
+
+    it("is opened only to send, and a transport error quoting it is recorded by its host", async () => {
+      await seedWebhook("wh_s", {
+        url: sealWebhookUrl(KEYED_URL, KEY),
+        urlPrefix: webhookUrlPrefix(KEYED_URL),
+      });
+      await seedEvent("evt_1");
+      await seedDelivery("dlv_1", "wh_s", "evt_1");
+      const sentTo: string[] = [];
+      // A transport whose error quotes the address it was given, as a
+      // fetch failure's message can.
+      const transport: DeliverTransport = async url => {
+        sentTo.push(url);
+        throw new Error(`request to ${url} failed, reason: socket hang up`);
+      };
+
+      await deliverDueDeliveries(
+        deps(transport, {
+          openUrl: (stored: string) => openWebhookUrl(stored, KEY),
+        })
+      );
+
+      expect(sentTo).toEqual([KEYED_URL]);
+      const row = await getDelivery("dlv_1");
+      expect(row.lastError).toContain("hooks.example.com");
+      for (const recorded of [
+        row.lastError ?? "",
+        await storedAttempts("dlv_1"),
+      ]) {
+        expect(recorded).not.toContain("k3yInThePath");
+        expect(recorded).not.toContain("s3cret");
+      }
+    });
+
+    it("fails for good without sending when it was sealed with another main secret", async () => {
+      await seedWebhook("wh_s", {
+        url: sealWebhookUrl(KEYED_URL, "another-servers-main-secret"),
+        urlPrefix: webhookUrlPrefix(KEYED_URL),
+      });
+      await seedEvent("evt_1");
+      await seedDelivery("dlv_1", "wh_s", "evt_1");
+      const { transport, calls } = makeTransport(200);
+
+      const result = await deliverDueDeliveries(
+        deps(transport, {
+          openUrl: (stored: string) => openWebhookUrl(stored, KEY),
+        })
+      );
+
+      expect(result.failed).toBe(1);
+      expect(calls).toHaveLength(0);
+      const row = await getDelivery("dlv_1");
+      expect(row.status).toBe("failed");
+      expect(row.lastError).toBe("address could not be read");
+    });
   });
 
   it("runs a full drain: fans out a seeded event and delivers it", async () => {

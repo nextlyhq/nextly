@@ -1,6 +1,6 @@
 /**
- * The selected block's text sizes as the canvas draws them: the computed
- * font size and line height of the element it renders as, at the device
+ * The selected block's sizes as the canvas draws them: the computed font
+ * size, line height and width of the element it renders as, at the device
  * being edited.
  *
  * What a size field shows for a size reaching it from elsewhere when that
@@ -24,8 +24,21 @@ export const RENDERED_TEXT_SIZES = {
 } as const;
 
 /**
+ * Everything the canvas reads of the block's drawn size, by CSS property:
+ * its text sizes, and the width it is drawn at, which a Fixed width starts
+ * from. The text sizes stay their own list, the ones a field shows for a
+ * variable reaching it.
+ */
+export const RENDERED_LENGTHS: typeof RENDERED_TEXT_SIZES & {
+  readonly width: "width";
+} = {
+  ...RENDERED_TEXT_SIZES,
+  width: "width",
+};
+
+/**
  * Computed values by CSS property, as the canvas resolved them, for the
- * properties in `RENDERED_TEXT_SIZES`. A property absent here was not read.
+ * properties in `RENDERED_LENGTHS`. A property absent here was not read.
  */
 export type RenderedLengthsValue = Readonly<Record<string, string>>;
 

@@ -32,10 +32,22 @@ function renderPanel({
   suppress,
   isMobile = false,
   selectedMain = "settings",
+  content = {},
+  visibleMenuItemIds = ["dashboard", "settings", "collections", "singles"],
+  contentAnswered = true,
+  contentTitleHref,
 }: {
   suppress: boolean;
   isMobile?: boolean;
   selectedMain?: string;
+  /** What the panel's content is handed: here, only which content kinds the reader has. */
+  content?: { hasCollectionsSection?: boolean; hasSinglesSection?: boolean };
+  /** The rail ids the panel opens for, as the sidebar hands them (`panelSectionIds`). */
+  visibleMenuItemIds?: string[];
+  /** Whether the answer about the reader's content is in hand. */
+  contentAnswered?: boolean;
+  /** Where the Content panel's title leads, as the sidebar hands it. */
+  contentTitleHref?: string;
 }) {
   return render(
     <ChromeSuppressionProvider>
@@ -43,10 +55,12 @@ function renderPanel({
       <SubSidebarPanel
         isMobile={isMobile}
         selectedMain={selectedMain}
-        visibleMenuItemIds={["dashboard", "settings", "collections", "singles"]}
+        visibleMenuItemIds={visibleMenuItemIds}
         isFolderTreeVisible={false}
         standaloneLabel=""
-        content={{} as never}
+        content={content as never}
+        contentAnswered={contentAnswered}
+        {...(contentTitleHref === undefined ? {} : { contentTitleHref })}
       />
     </ChromeSuppressionProvider>
   );
@@ -84,6 +98,40 @@ describe("SubSidebarPanel's track on the wide layout", () => {
     cleanup();
     renderPanel({ suppress: false, selectedMain: "dashboard" });
     expect(widthClasses()).toEqual(["w-0"]);
+  });
+
+  it("holds no track on a content page where the reader may open nothing", () => {
+    // The page saying there is no content they can open starts at the rail's
+    // edge: no empty column beside it.
+    // As the sidebar hands it: neither content section is the reader's, so
+    // neither is among the ids the panel opens for.
+    renderPanel({
+      suppress: false,
+      selectedMain: "collections",
+      content: { hasCollectionsSection: false, hasSinglesSection: false },
+      visibleMenuItemIds: ["dashboard", "settings"],
+    });
+    expect(widthClasses()).toEqual(["w-0"]);
+    cleanup();
+    // The control: with something to open, the same page holds its track.
+    renderPanel({
+      suppress: false,
+      selectedMain: "collections",
+      content: { hasCollectionsSection: true, hasSinglesSection: false },
+    });
+    expect(widthClasses()).toEqual(["w-64"]);
+  });
+
+  it("keeps the track while the answer about content is one kept for another language", () => {
+    // That answer grants nothing, which reads as a reader with no content.
+    renderPanel({
+      suppress: false,
+      selectedMain: "collections",
+      content: { hasCollectionsSection: false, hasSinglesSection: false },
+      visibleMenuItemIds: ["dashboard", "settings"],
+      contentAnswered: false,
+    });
+    expect(widthClasses()).toEqual(["w-64"]);
   });
 
   it("holds nothing in the track while the selection owns no panel", () => {
@@ -129,7 +177,7 @@ describe("SubSidebarPanel on the narrow layout", () => {
 });
 
 describe("SubSidebarPanel's title", () => {
-  it("goes to the Content overview from the Content panel, from either kind", () => {
+  it("goes to Content's own address from the Content panel, from either kind, which leads where Content lands", () => {
     renderPanel({ suppress: false, selectedMain: "collections" });
     expect(screen.getByRole("link", { name: "Content" })).toHaveAttribute(
       "href",
@@ -141,6 +189,18 @@ describe("SubSidebarPanel's title", () => {
     expect(screen.getByRole("link", { name: "Content" })).toHaveAttribute(
       "href",
       "/admin/content"
+    );
+  });
+
+  it("goes where the sidebar says from a Single's page, which names the Single being left", () => {
+    renderPanel({
+      suppress: false,
+      selectedMain: "singles",
+      contentTitleHref: "/admin/content?leaving=homepage",
+    });
+    expect(screen.getByRole("link", { name: "Content" })).toHaveAttribute(
+      "href",
+      "/admin/content?leaving=homepage"
     );
   });
 

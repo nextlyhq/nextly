@@ -175,7 +175,7 @@ describe("a many-to-many's cardinality, as the Builder's controls set it", () =>
       relationTo: ["lm_tags", "lm_other"],
     };
     expect(builderFieldErrors([loaded]).get(loaded.id)?.message).toBe(
-      'Relationship field "tags" keeps its links for one collection: pick only one'
+      '"Tags" keeps its links for one collection: pick only one'
     );
   });
 

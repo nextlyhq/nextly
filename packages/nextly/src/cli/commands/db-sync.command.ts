@@ -12,6 +12,8 @@ import { withBusyTableBounds } from "../busy-table-options";
 import { withDryRun } from "../dry-run";
 import { DATABASE_LINE, declareFirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
+import { FLAG_HELP } from "../render/flags";
+import { declareRunsUntilStopped } from "../usage-data/runs-until-stopped";
 
 /**
  * Register the dev command with the program
@@ -78,6 +80,8 @@ export function registerDbSyncCommand(program: Command): void {
       "Confirm the database is backed up, so the run can bring data an earlier Nextly release stored up to date: hash stored passwords, remove passwords from version history, convert retired manage permissions (required without a terminal; ignored when there is nothing of the kind)",
       false
     )
+    // Read for this one run only, as every command reads it.
+    .option("--production-database", FLAG_HELP.productionDatabase, false)
     // The data-loss consent for the push's column drops, handed on as
     // NEXTLY_ACCEPT_DATA_LOSS (`exportDataLossConsent`). Only drops: renames
     // and type changes still need a terminal to answer their prompts.
@@ -89,4 +93,6 @@ export function registerDbSyncCommand(program: Command): void {
     lazyAction(async () => (await import("./db-sync")).dbSyncAction)
   );
   declareFirstLine(command, DATABASE_LINE);
+  // With `--watch` it runs until stopped, so its usage data is sent as it starts.
+  declareRunsUntilStopped(command, options => options.watch === true);
 }

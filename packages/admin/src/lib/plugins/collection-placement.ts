@@ -8,9 +8,13 @@ import type { PluginMetadata } from "@admin/types/branding";
  *
  * Not from the display group the collection happens to sit under. `admin.group`
  * is an optional heading, so a collection declaring none cannot be found by
- * group at all — and a lookup keyed on it reports "no placement", which reads
- * as "belongs under Plugins". The collection is then listed under Plugins and
- * under wherever its plugin actually placed it.
+ * group at all, and a lookup keyed on it would report no placement for a
+ * collection its plugin did place.
+ *
+ * `undefined` when no plugin claims the collection or names a placement. The
+ * panels that list plugin collections each list those placed in them alone,
+ * so a plugin collection placed nowhere, or named by a retired place
+ * ("plugins"), is listed in none.
  *
  * @module lib/plugins/collection-placement
  */
@@ -23,21 +27,4 @@ export function resolveCollectionPlacement(
     (plugin.collections ?? []).includes(collectionName)
   );
   return meta?.placement ?? meta?.group ?? undefined;
-}
-
-/**
- * Whether a plugin collection is rendered somewhere other than the Plugins
- * panel, and so must not also be listed inside it.
- *
- * An undeclared placement means Plugins, which is why this is not simply
- * `placement !== "plugins"` applied to an optional value: a collection whose
- * plugin declares nothing belongs here, and treating "unknown" as "elsewhere"
- * would hide it from every section.
- */
-export function isCollectionPlacedElsewhere(
-  collectionName: string,
-  pluginMetadata: readonly PluginMetadata[] | undefined
-): boolean {
-  const placement = resolveCollectionPlacement(collectionName, pluginMetadata);
-  return placement !== undefined && placement !== "plugins";
 }

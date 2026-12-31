@@ -148,12 +148,14 @@ const CASES: readonly Case[] = [
     content: { builderSection: "Columns" },
   },
   {
+    // A whole-column link, as on Box and Card.
     type: "core/column",
     label: "Column",
-    props: { as: "div" },
+    props: { as: "div", link: "/pricing" },
     slots: true,
     parent: { type: "core/columns", props: { as: "div" } },
-    content: "none",
+    section: "Link",
+    edit: NEW_TAB,
   },
   {
     type: "core/card",

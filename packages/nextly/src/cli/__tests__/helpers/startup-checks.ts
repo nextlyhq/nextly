@@ -6,6 +6,7 @@
  * first-line declarations live in a module both the program and the judge use:
  * loaded apart, the judge would read a registry the program never wrote to.
  */
+
 export { createProgram } from "../../program";
 // The variable that stops a run at a named point, and the line it writes there.
 export {
@@ -23,3 +24,5 @@ export {
   firstNonBlankLine,
   wrongFirstLine,
 } from "./first-line-invocations";
+// Every run the check makes reads as a person's.
+export { asPerson } from "./person-environment";

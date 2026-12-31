@@ -20,8 +20,12 @@ import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { typedStyleText, useLiveDraft, type LiveDraft } from "../../live-draft";
-import { fieldStep, scrubModifiersOf } from "../../scrub-gesture";
+import { fieldStep, scrubModifiersOf } from "../../shared/scrub-gesture";
+import {
+  typedStyleText,
+  useLiveDraft,
+  type LiveDraft,
+} from "../../store/live-draft";
 import type {
   StyleControl,
   StyleControlKind,
@@ -32,7 +36,6 @@ import { commitOnEnter } from "../commit-on-enter";
 import { useFieldDescription } from "../css-hint";
 
 import { useUnsetHint } from "./inherited-value";
-import { CompactSides, fieldDescribedBy } from "./spacing-box";
 import {
   StyleTargetContext,
   TypesLiveContext,
@@ -148,14 +151,6 @@ export function useHeldBlur(
       if (!open.current && !within(event.relatedTarget)) flush();
     },
   };
-}
-
-/**
- * A side's tooltip: its whole value, for one the narrow cell cannot show, or
- * none where there is nothing to show or the field is not a side.
- */
-function sideTitle(compact: boolean, draft: string): string | undefined {
-  return compact && draft !== "" ? draft : undefined;
 }
 
 /**
@@ -502,9 +497,7 @@ export function TextField({
   // Typed since focus: the text is then shown as typed, since a unit on its
   // way in ("2c" for "2ch") would read as a unit to leave out and be cut.
   const [typing, setTyping] = useTyping(editing);
-  // A side of the spacing box says "–" while unset: a hint would not fit.
-  const compact = React.useContext(CompactSides);
-  const hint = useUnsetHint(unsetWords(compact, fallbackHint, control));
+  const hint = useUnsetHint(fallbackHint ?? placeholderFor(control));
   const { commit, onChange } = useFieldWrites({
     draft,
     stored,
@@ -520,12 +513,9 @@ export function TextField({
     <Input
       id={id}
       {...shownText(display, typing, draft, hint)}
-      // A side of the spacing box is narrow: its whole value is in its
-      // tooltip, for one the cell cannot show.
-      title={sideTitle(compact, draft)}
       // A value, not words: no list of earlier entries over the field.
       autoComplete="off"
-      aria-describedby={fieldDescribedBy(described, compact, id)}
+      aria-describedby={described}
       aria-invalid={invalid ? true : undefined}
       // Written as it is typed, so the canvas follows; the stretch of typing
       // is one undo step, which blur and Enter end.
@@ -843,42 +833,25 @@ const FIXED_PLACEHOLDER: Partial<Record<StyleLeaf["kind"], string>> = {
 };
 
 /**
- * A length's hint, which depends on what the catalog lets this one hold.
- *
- * The form alone, never the keyword list: a field shows about twenty
- * characters, and a hint cut off mid-word ("16px or 50%, or xx-sm…") says
- * less than a short one. The keywords stay valid to type.
+ * A number's hint, which names its bounds when the catalog gives it both, in
+ * full as people write them ("0 to 10,000"), in the unit the field shows
+ * beside it.
  */
-function dimensionHint(
-  leaf: Extract<StyleLeaf, { kind: "dimension" }>
-): string {
-  // A line's width as a line is usually drawn: "16px" read as a heavy frame.
-  if (/^(border|outline)(-.+)?-width$/.test(leaf.cssProperty)) return "1px";
-  return leaf.allowPercentage === true ? "16px or 50%" : "16px";
-}
-
-/** A number's hint, which names its bounds when the catalog gives it both. */
 function numberHint(leaf: Extract<StyleLeaf, { kind: "number" }>): string {
   if (leaf.min === undefined || leaf.max === undefined) return "a number";
-  return `${leaf.min} to ${leaf.max}`;
+  return `${BOUND.format(leaf.min)} to ${BOUND.format(leaf.max)}`;
 }
+
+/** A bound in a number's hint, grouped by thousands as US English writes it. */
+const BOUND = new Intl.NumberFormat("en-US");
 
 /** A hint at the form this leaf takes, from the catalog rather than a list here. */
-export function placeholderFor(control: StyleControl): string {
+function placeholderFor(control: StyleControl): string {
   const { leaf } = control;
-  if (leaf.kind === "dimension") return dimensionHint(leaf);
+  // None for a length: an empty one shows nothing, or the value in force
+  // where one reaches it, never an example number, which reads as a value
+  // the field holds.
+  if (leaf.kind === "dimension") return "";
   if (leaf.kind === "number") return numberHint(leaf);
   return FIXED_PLACEHOLDER[leaf.kind] ?? "Not set";
-}
-
-/**
- * What a field says while nothing is set: "–" on a side of the spacing box,
- * where a hint would not fit, else its own hint or the control's.
- */
-function unsetWords(
-  compact: boolean,
-  fallbackHint: string | undefined,
-  control: StyleControl
-): string {
-  return compact ? "–" : (fallbackHint ?? placeholderFor(control));
 }

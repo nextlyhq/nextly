@@ -38,10 +38,12 @@ import { Breadcrumbs } from "@admin/components/shared";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
+import { WayBackLink } from "@admin/components/shared/way-back-link";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { useCollectionSchema } from "@admin/hooks/queries/useCollections";
 import { navigateTo, replaceTo } from "@admin/lib/navigation";
+import { useContentTrail } from "@admin/lib/navigation/content-trail";
 import {
   getComponent,
   type CustomEditViewProps,
@@ -75,15 +77,19 @@ function CreateEntryBreadcrumbs({
   collectionSlug: string;
   collectionLabel: string;
 }) {
+  // Where the new entry sits, by the one trail model.
+  const trail = useContentTrail({
+    kind: "entry",
+    collection: collectionSlug,
+    plural: collectionLabel,
+    listHref: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collectionSlug }),
+    title: "Create New Entry",
+  });
   return (
     <Breadcrumbs
       items={[
-        { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-        {
-          label: collectionLabel,
-          href: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collectionSlug }),
-        },
-        { label: "Create New Entry" },
+        ...trail.steps.map(step => ({ ...step })),
+        { label: trail.current },
       ]}
     />
   );
@@ -189,9 +195,7 @@ function CreateEntryScreen({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );
@@ -213,9 +217,7 @@ function CreateEntryScreen({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );
@@ -231,9 +233,7 @@ function CreateEntryScreen({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );

@@ -33,6 +33,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import { getCachedNextly } from "../../init";
 import { env } from "../../lib/env";
 import type { GeneralSettingsService } from "../../services/general-settings/general-settings-service";
+import { loadNextModule, requireNextApi } from "../next-api";
 
 import type { PreviewLinkChecks, VerifiedPreviewLink } from "./preview-route";
 
@@ -97,25 +98,41 @@ export const defaultLinkChecks: PreviewLinkChecks = {
   },
 };
 
+type DraftModeFn = () => Promise<{ enable: () => void }>;
+type CookiesFn = () => Promise<{
+  get: (name: string) => { value: string } | undefined;
+}>;
+
 /**
- * Next's draft mode.
- *
- * Imported inside the call rather than at the top of the file. `next/headers`
- * resolves only within a request, so a static import would make merely loading
- * this module fail in every other context — including the CLI, which loads a
- * user config whose module graph reaches `nextly/runtime`.
+ * `name` from `next/headers`, loaded inside the call rather than at the top of
+ * the file. `next/headers` resolves only within a request, so a static import
+ * would make merely loading this module fail in every other context —
+ * including the CLI, which loads a user config whose module graph reaches
+ * `nextly/runtime`. It goes through `loadNextModule` because an ESM import of
+ * it fails under Node's loader where nextly is a server-external package
+ * (`runtime/next-api.ts`).
  */
-export async function defaultDraftMode(): Promise<{ enable: () => void }> {
-  const { draftMode } = await import("next/headers");
-  return draftMode();
+function fromNextHeaders<T>(name: "cookies" | "draftMode"): T {
+  const headers = loadNextModule("next/headers");
+  if (!headers) {
+    throw NextlyError.configuration({
+      logMessage: `The preview route calls ${name} from next/headers, and Next.js is not installed here.`,
+      logContext: { specifier: "next/headers", name },
+    });
+  }
+  return requireNextApi<T>(headers, "next/headers", name);
 }
 
-/** The request's cookies, imported inside the call for the same reason. */
+/** Next's draft mode. */
+export async function defaultDraftMode(): Promise<{ enable: () => void }> {
+  return fromNextHeaders<DraftModeFn>("draftMode")();
+}
+
+/** The request's cookies. */
 export async function defaultCookies(): Promise<{
   get: (name: string) => { value: string } | undefined;
 }> {
-  const { cookies } = await import("next/headers");
-  return cookies();
+  return fromNextHeaders<CookiesFn>("cookies")();
 }
 
 /**

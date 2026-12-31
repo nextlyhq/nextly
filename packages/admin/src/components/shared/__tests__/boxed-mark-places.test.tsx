@@ -5,7 +5,7 @@
  * tests), the sign-in card, and the phone header a screen falls back to when
  * it takes the top bar away. With a logo configured, each draws that logo.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@admin/__tests__/utils";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -35,6 +35,16 @@ vi.mock("@admin/context/providers/MediaProvider", () => ({
 }));
 vi.mock("@admin/hooks/useRouter", () => ({
   useRouter: () => ({ pathname: "/admin/collections/posts" }),
+}));
+// The held banner asks the server through a query client this test doesn't
+// mount; it has no part in the header's mark.
+vi.mock("@admin/components/features/environments/HeldBanner", () => ({
+  HeldBanner: () => null,
+}));
+// The environment mark reads the same answer, which these tests don't give.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
 }));
 
 import { useSuppressAdminChrome } from "@admin/components/layout/ChromeSuppression";

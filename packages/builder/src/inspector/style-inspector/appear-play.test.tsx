@@ -21,7 +21,7 @@ import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppearPlay } from "./appear-play";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { StyleTargetContext } from "./style-field-surroundings";
 import type { StyleTarget } from "./style-target";
 

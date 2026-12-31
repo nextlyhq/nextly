@@ -1,9 +1,12 @@
 /**
  * The one address every "open this document" link uses: a list row, a
  * dashboard card's row. A collection opens its entries where it says
- * (`admin.opensIn`); else in a view asking to open first for its main field;
- * else in the form. A reader who may not update the entry, and an entry asked
- * for in a language other than the default, get the form.
+ * (`admin.opensIn`); else in a view asking to open first for its field type,
+ * on the one such field it has or the one it names (`admin.mainField`),
+ * wherever that field sits; else in the form. A reader who may not update the entry gets the form,
+ * unless that view draws a document read-only for them (`opensForReaders`); an
+ * entry asked for in a language other than the default gets its translation
+ * page, or the form where it keeps no text per language that is known.
  */
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -12,7 +15,6 @@ import type { RegisteredDocumentView } from "@admin/lib/plugins/document-view-re
 import {
   documentAddress,
   documentOpeningView,
-  mainFieldOf,
   type OpenableCollection,
 } from "../document-address";
 
@@ -58,27 +60,103 @@ beforeEach(() => {
   views = [BUILDER, REVIEW];
 });
 
-describe("the default, by the collection's main field", () => {
-  it("opens a page, whose main field is the view's field type, in that view, naming the field", () => {
+describe("the default, by the field a view opens first for", () => {
+  it("opens a page, whose blocks field comes first, in that view, naming the field", () => {
     expect(open({ fields: [title, slug, blocks("content")] })).toBe(
       "/admin/collections/pages/42/builder?field=content"
     );
   });
 
-  it("opens a post, whose blocks field comes after an excerpt, as a form", () => {
+  it("opens a post, whose blocks field comes after an excerpt, in that view too", () => {
     expect(
       open(
         { fields: [title, slug, excerpt, blocks("sections")] },
         editor,
         "posts"
       )
-    ).toBe("/admin/collections/posts/42");
+    ).toBe("/admin/collections/posts/42/builder?field=sections");
   });
 
-  it("opens on the first of two blocks fields when it comes right after the title", () => {
+  it("opens an entry whose blocks field is its last, after several others", () => {
+    expect(
+      open({
+        fields: [
+          title,
+          excerpt,
+          { name: "author", type: "relationship" },
+          { name: "publishedAt", type: "date" },
+          blocks("body"),
+        ],
+      })
+    ).toBe("/admin/collections/pages/42/builder?field=body");
+  });
+
+  it("reads into an unnamed group, as the form lays it out, wherever the group sits", () => {
+    expect(
+      open({
+        fields: [title, { type: "group", fields: [blocks("content")] }],
+      })
+    ).toBe("/admin/collections/pages/42/builder?field=content");
+    expect(
+      open({
+        fields: [
+          title,
+          excerpt,
+          {
+            type: "group",
+            fields: [{ name: "intro", type: "text" }, blocks("content")],
+          },
+        ],
+      })
+    ).toBe("/admin/collections/pages/42/builder?field=content");
+  });
+
+  it("opens on the field a collection with two names as its main field", () => {
+    expect(
+      open({
+        fields: [title, blocks("hero"), excerpt, blocks("body")],
+        admin: { mainField: "body" },
+      })
+    ).toBe("/admin/collections/pages/42/builder?field=body");
+    expect(
+      open({
+        fields: [title, blocks("hero"), excerpt, blocks("body")],
+        admin: { mainField: "hero" },
+      })
+    ).toBe("/admin/collections/pages/42/builder?field=hero");
+  });
+
+  it("opens one with two that names neither in the view with no field, so the view asks which, rather than guess the first", () => {
+    // Boot refuses such a collection made in code; one made in the Schema
+    // Builder after boot reaches the admin unchecked.
     expect(open({ fields: [title, blocks("hero"), blocks("body")] })).toBe(
-      "/admin/collections/pages/42/builder?field=hero"
+      "/admin/collections/pages/42/builder"
     );
+  });
+
+  it("opens the form, not another field's view, while the view of the field it names is not published", () => {
+    // Its plugin switched off: the canvas view is gone, the builder is not.
+    expect(
+      open({
+        fields: [title, blocks("body"), { name: "art", type: "canvas" }],
+        admin: { mainField: "art" },
+      })
+    ).toBe("/admin/collections/pages/42");
+  });
+
+  it("opens one whose several are different views' fields, and names none, as a form", () => {
+    views = [
+      BUILDER,
+      {
+        fieldType: "canvas",
+        path: "canvas",
+        component: "@acme/canvas#View",
+        opensFirst: "mainField",
+      },
+    ];
+    expect(
+      open({ fields: [title, blocks("body"), { name: "art", type: "canvas" }] })
+    ).toBe("/admin/collections/pages/42");
   });
 
   it("opens a collection with no blocks field as a form", () => {
@@ -87,7 +165,7 @@ describe("the default, by the collection's main field", () => {
     );
   });
 
-  it("passes over a hidden first blocks field, so the form opens", () => {
+  it("passes over a hidden blocks field, so the form opens", () => {
     expect(
       open({
         fields: [title, blocks("layout", { admin: { hidden: true } }), excerpt],
@@ -95,10 +173,14 @@ describe("the default, by the collection's main field", () => {
     ).toBe("/admin/collections/pages/42");
   });
 
-  it("reads into an unnamed group, as the form lays it out", () => {
+  it("passes over a hidden one beside a shown one, which needs no name", () => {
     expect(
       open({
-        fields: [title, { type: "group", fields: [blocks("content")] }],
+        fields: [
+          title,
+          blocks("legacy", { admin: { hidden: true } }),
+          blocks("content"),
+        ],
       })
     ).toBe("/admin/collections/pages/42/builder?field=content");
   });
@@ -114,34 +196,11 @@ describe("the default, by the collection's main field", () => {
     ).toBe("/admin/collections/pages/42");
   });
 
-  it("skips the field the collection titles its entries by", () => {
-    expect(
-      open({
-        fields: [{ name: "name", type: "text" }, blocks("content")],
-        admin: { useAsTitle: "name" },
-      })
-    ).toBe("/admin/collections/pages/42/builder?field=content");
-  });
-
-  it("skips the system title and slug the collections list puts first, as well as the field it titles entries by", () => {
-    // The shape the admin is given: the list adds `title` and `slug` in front
-    // of a collection that does not declare them.
-    expect(
-      open({
-        fields: [
-          title,
-          slug,
-          { name: "name", type: "text" },
-          blocks("content"),
-        ],
-        admin: { useAsTitle: "name" },
-      })
-    ).toBe("/admin/collections/pages/42/builder?field=content");
-  });
-
   it("reads the legacy schemaDefinition shape the collections list carries", () => {
     expect(
-      open({ schemaDefinition: { fields: [title, blocks("content")] } })
+      open({
+        schemaDefinition: { fields: [title, excerpt, blocks("content")] },
+      })
     ).toBe("/admin/collections/pages/42/builder?field=content");
   });
 
@@ -177,6 +236,15 @@ describe("a collection that says where its entries open", () => {
     ).toBe("/admin/collections/posts/42/builder?field=sections");
   });
 
+  it("opens a field-type view it names on the field it names as its main field", () => {
+    expect(
+      open({
+        fields: [title, blocks("hero"), blocks("body")],
+        admin: { opensIn: "builder", mainField: "body" },
+      })
+    ).toBe("/admin/collections/pages/42/builder?field=body");
+  });
+
   it("opens in a view declared on the collection itself", () => {
     expect(
       open(
@@ -207,10 +275,41 @@ describe("the two ways back to the form", () => {
     );
   });
 
-  it("opens the form in a language other than the default", () => {
+  it("opens the form in a language other than the default, where it may keep one text", () => {
     expect(open(page, { ...editor, locale: "ar" })).toBe(
       "/admin/collections/pages/42?locale=ar"
     );
+  });
+
+  it("opens the translation page of a document known to keep text per language", () => {
+    expect(
+      open({ ...page, localized: true }, { ...editor, locale: "ar" })
+    ).toBe("/admin/translations/collections/pages/42?locale=ar");
+    // Reading it is enough: the page shows a reader its text, read-only.
+    expect(
+      open(
+        { ...page, localized: true },
+        { canUpdate: false, defaultLocale: "en", locale: "ar" }
+      )
+    ).toBe("/admin/translations/collections/pages/42?locale=ar");
+  });
+
+  it("opens the form, in no language, for the default one asked for by name", () => {
+    expect(
+      open(
+        { ...page, localized: true },
+        { canUpdate: false, defaultLocale: "en", locale: "en" }
+      )
+    ).toBe("/admin/collections/pages/42");
+  });
+
+  it("leaves the form to decide where the site's default is not known", () => {
+    expect(
+      open(
+        { fields: [title, excerpt], localized: true },
+        { canUpdate: true, locale: "fr" }
+      )
+    ).toBe("/admin/collections/pages/42?locale=fr");
   });
 
   it("opens where the rule says for the default language", () => {
@@ -226,15 +325,90 @@ describe("the two ways back to the form", () => {
   });
 });
 
+describe("a reader who may not update the document", () => {
+  // In no language: the document is read-only for them wherever it opens.
+  const reader = { canUpdate: false, readsOnly: true, defaultLocale: "en" };
+  const page = { fields: [title, blocks("content")] };
+  // The same view, drawing a document read-only for readers.
+  const READ_BUILDER: RegisteredDocumentView = {
+    ...BUILDER,
+    opensForReaders: true,
+  };
+
+  it("opens the view the rule names where it draws a document read-only for them", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(open(page, reader)).toBe(
+      "/admin/collections/pages/42/builder?field=content"
+    );
+  });
+
+  it("opens a Single there too", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(
+      documentAddress({ kind: "single", slug: "homepage" }, page, reader, views)
+    ).toBe("/admin/singles/homepage/builder?field=content");
+  });
+
+  it("still opens the form for a collection without such a field", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(open({ fields: [title, excerpt] }, reader)).toBe(
+      "/admin/collections/pages/42"
+    );
+  });
+
+  it("opens the form where the view does not say it opens for readers", () => {
+    // The rule names the builder, which edits only: the form, as before.
+    expect(open(page, reader)).toBe("/admin/collections/pages/42");
+  });
+
+  it("opens the form where the collection says so, whatever the view says", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(open({ ...page, admin: { opensIn: "form" } }, reader)).toBe(
+      "/admin/collections/pages/42"
+    );
+  });
+
+  it("is judged on the view the rule names, not on another that opens for readers", () => {
+    // The collection opens in its review view, which edits; the builder
+    // opening for readers does not make the rule pick it instead.
+    views = [READ_BUILDER, REVIEW];
+    expect(
+      open({ ...page, admin: { opensIn: "review" } }, reader, "posts")
+    ).toBe("/admin/collections/posts/42");
+  });
+
+  it("keeps the form for someone who may update only other languages", () => {
+    // Not a reader: the view would open editable for them, and edit the
+    // default language they may not change.
+    views = [READ_BUILDER, REVIEW];
+    expect(open(page, { canUpdate: false, defaultLocale: "en" })).toBe(
+      "/admin/collections/pages/42"
+    );
+    expect(
+      open(page, { canUpdate: false, readsOnly: false, defaultLocale: "en" })
+    ).toBe("/admin/collections/pages/42");
+  });
+
+  it("still opens the translation page in a language other than the default", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(
+      open({ ...page, localized: true }, { ...reader, locale: "ar" })
+    ).toBe("/admin/translations/collections/pages/42?locale=ar");
+  });
+});
+
 describe("a Single, by the same rule", () => {
   // A Homepage: a title and a page layout, so the builder is its main field.
   const homepage: OpenableCollection = {
     fields: [title, blocks("layout")],
   };
-  // Contact details: an email first, so it stays a form though it has a
-  // blocks field further down.
+  // Contact details: an email first and a blocks field further down.
   const contact: OpenableCollection = {
     fields: [{ name: "email", type: "email" }, blocks("extras")],
+  };
+  // Opening hours: no blocks field at all.
+  const hours: OpenableCollection = {
+    fields: [{ name: "weekdays", type: "text" }],
   };
   const single = (
     collection: OpenableCollection | undefined,
@@ -254,8 +428,31 @@ describe("a Single, by the same rule", () => {
     );
   });
 
-  it("opens as its form when its first field is anything else", () => {
-    expect(single(contact, editor, "contact")).toBe("/admin/singles/contact");
+  it("opens in the builder when its blocks field comes after others", () => {
+    expect(single(contact, editor, "contact")).toBe(
+      "/admin/singles/contact/builder?field=extras"
+    );
+  });
+
+  it("opens in the builder on the field it names, of two", () => {
+    expect(
+      single(
+        {
+          fields: [
+            blocks("top"),
+            { name: "email", type: "email" },
+            blocks("extras"),
+          ],
+          admin: { mainField: "extras" },
+        },
+        editor,
+        "contact"
+      )
+    ).toBe("/admin/singles/contact/builder?field=extras");
+  });
+
+  it("opens as its form when it has no blocks field", () => {
+    expect(single(hours, editor, "hours")).toBe("/admin/singles/hours");
   });
 
   it("opens the form, read-only, for a reader who may not update it", () => {
@@ -264,10 +461,16 @@ describe("a Single, by the same rule", () => {
     );
   });
 
-  it("opens the form in a language other than the default", () => {
+  it("opens the form in a language other than the default, where it may keep one text", () => {
     expect(single(homepage, { ...editor, locale: "ar" })).toBe(
       "/admin/singles/homepage?locale=ar"
     );
+  });
+
+  it("opens the translation page of one that keeps text per language", () => {
+    expect(
+      single({ ...homepage, localized: true }, { ...editor, locale: "ar" })
+    ).toBe("/admin/translations/singles/homepage?locale=ar");
   });
 
   it("opens the form when it says so, whatever its main field", () => {
@@ -278,8 +481,16 @@ describe("a Single, by the same rule", () => {
 
   it("opens where it says, on its first field of the view's type", () => {
     expect(
-      single({ ...contact, admin: { opensIn: "builder" } }, editor, "contact")
-    ).toBe("/admin/singles/contact/builder?field=extras");
+      single(
+        {
+          ...hours,
+          fields: [...(hours.fields ?? []), blocks("extras")],
+          admin: { opensIn: "builder" },
+        },
+        editor,
+        "hours"
+      )
+    ).toBe("/admin/singles/hours/builder?field=extras");
   });
 
   it("never opens in a view declared on a collection of the same slug", () => {
@@ -301,26 +512,6 @@ describe("a Single, by the same rule", () => {
   it("opens as its form while the builder is not published (its plugin is off)", () => {
     views = [];
     expect(single(homepage)).toBe("/admin/singles/homepage");
-  });
-});
-
-describe("mainFieldOf", () => {
-  it("is the first top-level field that is not hidden, the title or the slug", () => {
-    expect(mainFieldOf({ fields: [title, slug, excerpt] })?.path).toBe(
-      "excerpt"
-    );
-  });
-
-  it("passes over a field inside a hidden unnamed group", () => {
-    expect(
-      mainFieldOf({
-        fields: [
-          title,
-          { type: "group", admin: { hidden: true }, fields: [blocks("a")] },
-          excerpt,
-        ],
-      })?.path
-    ).toBe("excerpt");
   });
 });
 
@@ -347,11 +538,21 @@ describe("documentOpeningView", () => {
     ).toBeUndefined();
   });
 
-  it("is none for a post, whose main field is an excerpt", () => {
+  it("is the view for a post, whose blocks field comes after an excerpt", () => {
     expect(
       documentOpeningView(
         { kind: "collection", slug: "posts" },
         { fields: [title, excerpt, blocks("sections")] },
+        views
+      )
+    ).toBe(BUILDER);
+  });
+
+  it("is none for a collection without a blocks field", () => {
+    expect(
+      documentOpeningView(
+        { kind: "collection", slug: "categories" },
+        { fields: [title, excerpt] },
         views
       )
     ).toBeUndefined();

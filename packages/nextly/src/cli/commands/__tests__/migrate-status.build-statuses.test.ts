@@ -14,8 +14,8 @@ import {
   failedRollbacksSinceApply,
   ledgerRecords,
   pluginModuleEntries,
-  summaryLine,
 } from "../migrate-status";
+import { summaryLine } from "../migrate-status-report";
 
 describe("buildMigrationStatuses", () => {
   it("reconciles a ledger filename (.sql) with the discovered file name (no ext)", () => {
@@ -50,6 +50,31 @@ describe("buildMigrationStatuses", () => {
       false
     );
     expect(statuses.some(s => s.status === "pending")).toBe(false);
+  });
+});
+
+describe("a plugin's migration whose part the configuration leaves off", () => {
+  const record = (name: string) => ({
+    id: name,
+    filename: `plugin:@acme/door/${name}`,
+    sha256: "abc",
+    status: "applied" as const,
+    appliedBy: null,
+    durationMs: 1,
+    errorJson: null,
+    appliedAt: new Date("2026-01-01T00:00:00Z"),
+  });
+
+  it("is told apart from one the plugin no longer ships", () => {
+    const statuses = buildMigrationStatuses(
+      [],
+      [record("0001_apps"), record("0002_gone")],
+      new Set(["plugin:@acme/door/0001_apps"])
+    );
+    expect(statuses.map(({ status }) => status)).toEqual([
+      "applied (part off)",
+      "applied (file missing)",
+    ]);
   });
 });
 
@@ -339,6 +364,28 @@ describe("ledgerRecords", () => {
         rollback("nothing_applied", 3000),
       ])
     ).toEqual([]);
+  });
+
+  it("finds a failed rollback of a migration an early release recorded without .sql", () => {
+    // An early release recorded app migrations bare; `migrate:down` records its rollback under
+    // the ledger key, with `.sql`. Both spellings are one migration, as every reader takes them.
+    const applied = ledgerRecords([
+      event("0001_a", "applied", 1000),
+      event("0002_b.sql", "applied", 1000),
+    ]);
+    const rollback = (filename: string) => ({
+      ...event(filename, "failed", 2000),
+      eventType: "file_rollback" as const,
+      note: `${NO_TRANSACTION_ROLLBACK_NOTE} migrate:down failed: x`,
+    });
+    const failures = failedRollbacksSinceApply(applied, [
+      rollback("0001_a.sql"),
+      rollback("0002_b"),
+    ]);
+    expect(failures.map(f => [f.filename, f.possiblyPartial]).sort()).toEqual([
+      ["0001_a", true],
+      ["0002_b.sql", true],
+    ]);
   });
 
   it("lists a rollback that recorded no outcome as stopped and possibly partial", () => {

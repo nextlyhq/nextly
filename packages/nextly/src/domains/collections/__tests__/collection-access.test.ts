@@ -43,6 +43,7 @@ import {
   resetCallerAccess,
 } from "./collection-test-helpers";
 import { loadDialectTables } from "../../../database/dialect-tables";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // The postgresql tables this file reads; the unit setup loads only
 // the run's own dialect, as an app's adapter would.
@@ -106,6 +107,14 @@ vi.mock("../../i18n/runtime/companion-io", async importOriginal => ({
   ...(await importOriginal<object>()),
   companionTableExists: vi.fn(async () => true),
   companionHasStatusColumn: vi.fn(async () => true),
+}));
+
+// A write of one language also asks whether that companion carries the stamp
+// column a write moves, as every current install's does. The answer is read
+// from the table's own columns, so it is given here for the same reason.
+vi.mock("../../i18n/runtime/companion-probes", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  companionHasColumn: vi.fn(async () => true),
 }));
 
 vi.mock("../../../collections/fields/guards", () => ({
@@ -1161,6 +1170,7 @@ describe("publish-transition access control", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-posts"],
+          grants: grantsNamed(["update-posts"]),
         },
       },
       { title: "no status change", _overwrite: true }

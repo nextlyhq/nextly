@@ -18,6 +18,7 @@ import type { JSX, ReactNode } from "react";
 
 import { Badge } from "@admin/components/ui";
 import { formatDateTime } from "@admin/lib/dates/format";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 
 import { normalizeStoredValue } from "./normalize-stored-value";
@@ -351,7 +352,12 @@ function UploadValue({ entry }: { entry: unknown }) {
       {src ? (
         // Decorative: the name beside it, and the alt text shown under the
         // name, describe it, so a screen reader hears the description once.
-        <img src={src} alt="" className="h-8 w-8 object-cover" loading="lazy" />
+        <img
+          src={adminMediaSrc(src)}
+          alt=""
+          className="h-8 w-8 object-cover"
+          loading="lazy"
+        />
       ) : (
         <span className="h-8 w-8 bg-muted" aria-hidden="true" />
       )}

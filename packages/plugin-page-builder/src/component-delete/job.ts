@@ -1,6 +1,12 @@
 /**
- * Delete component: turn every copy of a component into plain blocks, then
- * delete it. The one way a component is deleted (`guards.ts`).
+ * Delete component: delete a component nothing uses. The one way a component
+ * is deleted (`guards.ts`).
+ *
+ * A component in use is never deleted, and no document is ever changed to
+ * make it unused: the person is told where it is used, and changes those
+ * pages themselves. A delete would otherwise leave pages quietly drawing
+ * nothing where it was, or, had its copies been turned into plain blocks,
+ * pages that no longer follow it.
  *
  * ## The steps, as the run's row records them
  *
@@ -8,54 +14,52 @@
  *    no write may add a copy (`host-rewrite/fence.ts`). Opened by a person core's
  *    own delete gate lets delete THIS component (`mayDeleteEntry`), asked
  *    again before every step.
- * 2. **Check before converting** (`preflight`, a slice per step, its cursor on
- *    the row; `judge.ts`). Anything that would stop the delete part way stops
- *    it here, with no host changed, the person's rights over each document
- *    included. Stopped, the fence comes down and the answer lists why. A save
- *    holding the component meanwhile resets the cursor, so the check starts
- *    over, and each move on is a compare-and-set on the cursor it read.
- * 3. **Convert** (`converting`, `final`, `done`): the host rewrite, a bounded
- *    tick per request, as the person. Its two walks end with every host read
- *    again under the fence. The component itself may not change meanwhile, so
- *    every copy converts from one definition (`host-rewrite/in-transaction.ts`).
- * 4. **Finished with documents left** (a pending draft, a host that kept
- *    changing, one the person may not change after all): the fence comes down
- *    and the component is kept. Starting again picks up there: what was
- *    converted reads as unchanged.
- * 5. **Delete** (`deleting`): moved from `done` by compare-and-set, so a save
- *    re-queueing a document since sends the run back instead
- *    (`host-rewrite/in-transaction.ts`). The component is deleted as the
- *    person, the run's id in the hook context, which the delete guard
- *    requires.
- * 6. **Deleted** (`deleted`): the row stays for good, as the tombstone that
- *    refuses any save still holding the component, however long it was held,
- *    and its progress is dropped with the move. A run at `deleting` whose
- *    component is still there is a delete stopped part way, reported as
- *    running, and carried on by its starter's next step.
+ * 2. **Check** (`preflight`, a slice per step, its cursor on the row;
+ *    `judge.ts`). Any use found stops it: the fence comes down and the answer
+ *    lists where it is used. A save holding the component meanwhile resets
+ *    the cursor, so the check starts over, and each move on is a
+ *    compare-and-set on the cursor it read.
+ * 3. **Checked** (`done`): once the last slice found no use, moved from
+ *    `preflight` by compare-and-set on the cursor, so a save that reset it
+ *    makes the move miss. A save landing now, while the run is at `done`,
+ *    sends it back to `converting` (`host-rewrite/in-transaction.ts`), which
+ *    this module reads as "check again from the start".
+ * 4. **Delete** (`deleting`): moved from `done` by compare-and-set, under the
+ *    composition graph lock (`FenceStore.advance`), so a save or a Layout
+ *    write since sends the run back instead. Which pages chose it as their
+ *    own header or footer is read once more, since no fence covers that
+ *    choice. The component is deleted as the person, the run's id in the
+ *    hook context, which the delete guard requires; the Layout and site
+ *    default guards judge that delete as they judge any other.
+ * 5. **Deleted** (`deleted`): the row stays for good, as the tombstone that
+ *    refuses any save still holding the component, however long it was held.
+ *    A run at `deleting` whose component is still there is a delete stopped
+ *    part way, reported as checking, and carried on by its starter's next
+ *    step.
+ *
+ * A run an earlier version left converting (`converting`, `final`, or `done`
+ * before this version's check) is checked again from the start. Nothing is
+ * converted.
  *
  * ## Who it runs as, and when it runs
  *
- * Every write is the person's who started it, made in their own requests:
- * nothing in core lets a background job act as a stored person. So each call
- * of the delete route by that person carries the delete on by one step, and
- * the dialog calls it until it is finished. Closing the dialog pauses the
- * delete; calling again resumes it. Anyone else is refused while it runs.
- * The sweep (`sweep.ts`) only finishes a delete that stopped after its write;
- * it never writes a host or deletes a component.
+ * Each call of the delete route by the person who started it carries the
+ * delete on by one step, and the dialog calls it until it is finished.
+ * Anyone else is refused while it runs. The sweep (`sweep.ts`) only finishes
+ * a delete that stopped after its write; it never deletes a component.
  *
  * @module component-delete/job
  */
-import { NextlyError, type PluginWriteCheck } from "@nextlyhq/plugin-sdk";
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { Nextly } from "nextly";
 
-import {
-  CLOSABLE_PHASES,
-  type DeletionRun,
-  type FenceStore,
-  type StoredPhase,
+import { documentKeyOf } from "../host-rewrite/contract";
+import type {
+  DeletionRun,
+  FenceStore,
+  StoredPhase,
 } from "../host-rewrite/fence";
 import { PREFLIGHT_RESTART } from "../host-rewrite/in-transaction";
-import type { ProgressCounts } from "../host-rewrite/progress";
 import {
   runStarterOf,
   type ComponentDeleteRewriteService,
@@ -65,24 +69,18 @@ import {
 import {
   DELETE_BUSY_REASON,
   type ComponentDeleteResult,
-  type DeleteProgress,
+  type DocumentList,
+  type PageReach,
 } from "./contract";
-import { MOST_NAMED, type NamingDeps } from "./hosts";
-import {
-  judge,
-  leftDocuments,
-  STEP_DOCUMENTS,
-  STEP_MS,
-  type Judged,
-} from "./judge";
+import { namedDocuments } from "./hosts";
+import { judge, type JudgeDeps, type Judged } from "./judge";
 import { MESSAGES, SOMEONE_ELSE_IS_DELETING } from "./words";
 
 /** The hook-context key the delete's own write carries the run's id under. */
 export const COMPONENT_DELETE_CONTEXT_KEY = "pageBuilder.componentDelete";
 
 /** What the delete needs, injected so a test can drive it. */
-export interface ComponentDeleteDeps extends NamingDeps {
-  readonly componentId: string;
+export interface ComponentDeleteDeps extends JudgeDeps {
   /** The component store: its collection. */
   readonly components: string;
   /** The caller, as the rewrite takes them. */
@@ -95,9 +93,6 @@ export interface ComponentDeleteDeps extends NamingDeps {
   readonly nextly: Pick<Nextly, "find" | "findByID" | "delete">;
   /** Whether core's delete gate lets the caller delete THIS component. */
   readonly mayDeleteIt: () => Promise<boolean>;
-  /** Whether core's gates let the caller make this write. */
-  readonly mayWrite: (check: PluginWriteCheck) => Promise<boolean>;
-  readonly now: () => Date;
 }
 
 /** What one call answers: the envelope's message and item. */
@@ -106,8 +101,11 @@ export interface ComponentDeleteAnswer {
   readonly item: ComponentDeleteResult;
 }
 
+/** The phases an earlier version's converting walk left a run at. */
+const WALKED: readonly StoredPhase[] = ["converting", "final", "done"];
+
 /**
- * A dry run: what deleting would do over one slice of the documents, changing
+ * A dry run: where it is used, over one slice of the documents, changing
  * nothing, and the delete already open, if any.
  */
 export async function planComponentDelete(
@@ -120,30 +118,34 @@ export async function planComponentDelete(
     deps.runs.runFor(deps.componentId, "delete"),
   ]);
   const judged = await judge(deps, after);
-  return answer(deps, planStatus(judged), {
+  return answer(deps, statusOf(judged), {
     mayDelete,
     run: runInfo(deps, run),
-    plan: judged.plan,
-    ...stoppedBy(judged),
+    ...found(judged),
   });
 }
 
-/** What a dry run's slice comes to. */
-function planStatus(judged: Judged): ComponentDeleteResult["status"] {
+/**
+ * What a slice comes to: a use first, since that is what the person acts on,
+ * then anything else that stops it, then whether there is more to read.
+ */
+function statusOf(judged: Judged): ComponentDeleteResult["status"] {
+  const { using } = judged.plan;
+  if (using.named.length + using.unreadable + using.more > 0) return "used";
   if (judged.blocked) return "refused";
-  const { convert, drafts } = judged.plan;
-  const found =
-    convert.named.length + convert.unreadable + convert.more > 0 ||
-    drafts.named.length + drafts.unreadable + drafts.more > 0;
-  if (found) return "used";
   return judged.plan.complete ? "none" : "counting";
 }
 
-/** What stops a delete, as an answer carries it. */
-function stoppedBy(
+/** What the check found, as an answer carries it. */
+function found(
   judged: Judged
-): Pick<ComponentDeleteResult, "layouts" | "left" | "leftMore"> {
+): Pick<
+  ComponentDeleteResult,
+  "plan" | "pages" | "layouts" | "left" | "leftMore"
+> {
   return {
+    plan: judged.plan,
+    ...(judged.pages === undefined ? {} : { pages: judged.pages }),
     ...(judged.layouts === undefined ? {} : { layouts: judged.layouts }),
     ...(judged.left.length === 0 ? {} : { left: judged.left }),
     ...(judged.leftMore === 0 ? {} : { leftMore: judged.leftMore }),
@@ -174,8 +176,7 @@ export async function stepComponentDelete(
   if (held !== null && !isMine(deps, held)) throw someoneElse(deps);
   // A precondition of every step, judged for THIS component by core's own
   // gate: a rule that lets the caller delete some components does not let
-  // them convert the copies of one it refuses. A delete they had open stops,
-  // with nothing further converted.
+  // them delete one it refuses. A delete they had open stops.
   if (!(await deps.mayDeleteIt())) return refuseNotGranted(deps, held);
   const run =
     held ??
@@ -201,7 +202,10 @@ async function refuseNotGranted(
   deps: ComponentDeleteDeps,
   held: DeletionRun | null
 ): Promise<ComponentDeleteAnswer> {
-  if (held !== null && !(await closeAt(deps, held, CLOSABLE_PHASES))) {
+  if (
+    held !== null &&
+    !(await deps.runs.closeRun(held.id, ["preflight", ...WALKED]))
+  ) {
     const now = await deps.runs.runFor(deps.componentId, "delete");
     if (now !== null && isMine(deps, now) && now.phase === "deleted") {
       return carryOn(deps, now);
@@ -215,7 +219,7 @@ async function refuseNotGranted(
   });
 }
 
-/** The open delete's progress, changing nothing. */
+/** The open delete's state, changing nothing. */
 export async function componentDeleteProgress(
   deps: ComponentDeleteDeps
 ): Promise<ComponentDeleteAnswer> {
@@ -228,11 +232,7 @@ export async function componentDeleteProgress(
   await requireReadable(deps);
   const mayDelete = await deps.mayDeleteIt();
   if (run === null) return answer(deps, "idle", { mayDelete, run: null });
-  return answer(deps, run.phase === "preflight" ? "preflight" : "running", {
-    mayDelete,
-    run: runInfo(deps, run),
-    progress: progressOf(await deps.rewrite.counts(deps.componentId)),
-  });
+  return answer(deps, "preflight", { mayDelete, run: runInfo(deps, run) });
 }
 
 /** Whether the run's delete has committed. */
@@ -251,18 +251,34 @@ async function carryOn(
 ): Promise<ComponentDeleteAnswer> {
   switch (run.phase) {
     case "preflight":
-      return preflight(deps, run);
+      return check(deps, run);
     case "deleting":
       return deleteIt(deps, run);
     case "deleted":
       return answer(deps, "done", { mayDelete: true, run: runInfo(deps, run) });
     default:
-      return convert(deps, run);
+      return checkAgain(deps, run);
   }
 }
 
-/** Where a preflight slice starts: the first document after a restart. */
-function preflightStart(cursor: string | null): string | null {
+/**
+ * A run sent back to `converting` by a save after the check, or left at a
+ * converting walk by an earlier version: its check starts again from the
+ * first document. Lost to a second request that moved it, the run as it
+ * stands answers.
+ */
+async function checkAgain(
+  deps: ComponentDeleteDeps,
+  run: DeletionRun
+): Promise<ComponentDeleteAnswer> {
+  if (await deps.runs.advance(run.id, run.phase, "preflight", null)) {
+    return check(deps, { ...run, phase: "preflight", cursor: null });
+  }
+  return checking(deps);
+}
+
+/** Where a check's slice starts: the first document after a restart. */
+function checkStart(cursor: string | null): string | null {
   return cursor === null || cursor.startsWith(PREFLIGHT_RESTART)
     ? null
     : cursor;
@@ -270,103 +286,84 @@ function preflightStart(cursor: string | null): string | null {
 
 /**
  * Step 2, one slice: stop with nothing changed, go on to the next slice, or,
- * once the last is judged, go on to convert. Each move on is from the cursor
- * the slice started at, so a save that reset it meanwhile (the check starts
- * over) makes the move miss, and the next step judges from the first
- * document again.
+ * once the last is judged with no use found, go on to the delete. Each move
+ * on is from the cursor the slice started at, so a save that reset it
+ * meanwhile (the check starts over) makes the move miss, and the next step
+ * judges from the first document again.
  */
-async function preflight(
+async function check(
   deps: ComponentDeleteDeps,
   run: DeletionRun
 ): Promise<ComponentDeleteAnswer> {
-  const judged = await judge(deps, preflightStart(run.cursor));
+  const judged = await judge(deps, checkStart(run.cursor));
+  const at = { phase: "preflight" as const, cursor: run.cursor };
   if (judged.blocked) {
-    if (!(await closeAt(deps, run, ["preflight"]))) {
-      const moved = await fromNow(deps);
-      if (moved !== null) return moved;
+    if (!(await deps.runs.closeRun(run.id, ["preflight"]))) {
+      // Moved on since it was read, by a second request of the same person.
+      return checking(deps);
     }
-    return answer(deps, "refused", {
+    return answer(deps, statusOf(judged), {
       mayDelete: true,
       run: null,
-      plan: judged.plan,
-      ...stoppedBy(judged),
+      ...found(judged),
+      ...(await pagesWhereMissing(deps, judged.pages)),
     });
   }
-  const at = { phase: "preflight" as const, cursor: run.cursor };
-  const to = judged.plan.complete
-    ? { phase: "converting" as const, cursor: null }
-    : { phase: "preflight" as const, cursor: judged.plan.next };
-  await deps.runs.advanceFrom(run.id, at, to);
-  const now = await deps.runs.runFor(deps.componentId, "delete");
-  const step = now?.phase === "converting" ? "converting" : "preflight";
-  return answer(deps, step === "converting" ? "running" : "preflight", {
-    mayDelete: true,
-    run: { yours: true, step },
-    progress: progressOf(NO_COUNTS),
-  });
-}
-
-/** Steps 3 and 4: one bounded tick of the conversion, and what follows it. */
-async function convert(
-  deps: ComponentDeleteDeps,
-  run: DeletionRun
-): Promise<ComponentDeleteAnswer> {
-  const report = await deps.rewrite.rewrite({
-    componentId: deps.componentId,
-    caller: deps.caller,
-    maxDocuments: STEP_DOCUMENTS,
-    deadline: new Date(deps.now().getTime() + STEP_MS),
-  });
-  const counts = await deps.rewrite.counts(deps.componentId);
-  if (!report.finished) return running(deps, run, counts);
-  if (counts.left > 0) {
-    const rows = await deps.rewrite.leftPage(deps.componentId, MOST_NAMED);
-    // Closed only while still done: a save re-queueing a document since sent
-    // it back to converting, and a second request may have moved it on.
-    if (!(await closeAt(deps, run, ["done"]))) {
-      const moved = await fromNow(deps);
-      if (moved !== null) return moved;
-    }
-    return answer(deps, "partly-done", {
-      mayDelete: true,
-      run: null,
-      left: await leftDocuments(deps, rows, report),
-      ...(counts.left > rows.length
-        ? { leftMore: counts.left - rows.length }
-        : {}),
-      progress: progressOf(counts),
+  if (!judged.plan.complete) {
+    await deps.runs.advanceFrom(run.id, at, {
+      phase: "preflight",
+      cursor: judged.plan.next,
     });
+    return checking(deps);
+  }
+  if (
+    !(await deps.runs.advanceFrom(run.id, at, { phase: "done", cursor: null }))
+  ) {
+    // A save reset the check while this slice read: it starts again.
+    return checking(deps);
   }
   if (!(await deps.runs.advance(run.id, "done", "deleting", null))) {
-    // A save re-queued a document after the final walk: convert it first.
-    return running(deps, run, counts);
+    // A save since the check sent the run back: check again.
+    return checking(deps);
   }
-  return deleteIt(deps, { ...run, phase: "deleting" });
+  return deleteIt(deps, { ...run, phase: "deleting", cursor: null });
 }
 
-/** The answer of a delete still converting. */
-function running(
-  deps: ComponentDeleteDeps,
-  run: DeletionRun,
-  counts: ProgressCounts
-): ComponentDeleteAnswer {
-  return answer(deps, "running", {
+/** The answer of a delete still checking, from the run as it stands. */
+async function checking(
+  deps: ComponentDeleteDeps
+): Promise<ComponentDeleteAnswer> {
+  const now = await deps.runs.runFor(deps.componentId, "delete");
+  if (now !== null && isMine(deps, now) && afterTheDelete(now)) {
+    return carryOn(deps, now);
+  }
+  return answer(deps, "preflight", {
     mayDelete: true,
-    run: runInfo(deps, run),
-    progress: progressOf(counts),
+    run: now === null ? null : runInfo(deps, now),
   });
 }
 
 /**
- * Step 5: delete the component as the person, then leave the tombstone. A
- * delete that failed leaves the component and takes the fence down, unless
- * it committed before failing, which a read tells.
+ * Step 4: read once more which pages chose it for a part, delete the
+ * component as the person, then leave the tombstone. A delete stopped by a
+ * page's choice, or refused, leaves the component and takes the fence down,
+ * unless it committed before failing, which a read tells.
  */
 async function deleteIt(
   deps: ComponentDeleteDeps,
   run: DeletionRun
 ): Promise<ComponentDeleteAnswer> {
   if (await componentExists(deps)) {
+    const chosen = await pagesChoosingIt(deps);
+    if (chosen !== null) {
+      await stepBack(deps, run);
+      return answer(deps, "used", {
+        mayDelete: true,
+        run: null,
+        plan: { complete: true, next: null, using: chosen },
+        ...(await pagesWhereMissing(deps, undefined)),
+      });
+    }
     try {
       await deps.nextly.delete({
         collection: deps.components,
@@ -376,13 +373,7 @@ async function deleteIt(
       });
     } catch (error) {
       if (await componentExists(deps)) {
-        // The delete was refused and the component is there: the run goes
-        // back to `done`, by compare-and-set from `deleting`, and is closed
-        // from there, so no request ever closes a run at `deleting` or
-        // `deleted`. Lost to a second request that moved it, it is left.
-        if (await deps.runs.advance(run.id, "deleting", "done", null)) {
-          await closeAt(deps, run, ["done"]);
-        }
+        await stepBack(deps, run);
         throw error;
       }
     }
@@ -395,49 +386,51 @@ async function deleteIt(
   });
 }
 
-/** Close the run read as `run`, only while it is still at one of `at`. */
-function closeAt(
-  deps: ComponentDeleteDeps,
-  run: DeletionRun,
-  at: readonly StoredPhase[]
-): Promise<boolean> {
-  return deps.runs.closeRun(run.id, at);
+/**
+ * The pages that chose it as their own header or footer now, named for the
+ * person; `null` when there are none. A read that could not finish counts as
+ * a choice, named by nothing.
+ */
+async function pagesChoosingIt(
+  deps: ComponentDeleteDeps
+): Promise<DocumentList | null> {
+  const pages = deps.pagesCollection;
+  if (deps.partPages === undefined || pages === undefined) return null;
+  const read = await deps.partPages();
+  if (read.ids.length === 0 && read.complete) return null;
+  const list = await namedDocuments(
+    deps,
+    read.ids.map(id => documentKeyOf({ kind: "collection", slug: pages, id }))
+  );
+  return read.complete ? list : { ...list, unreadable: list.unreadable + 1 };
 }
 
 /**
- * The answer from the run as it stands now, for a request whose close missed:
- * the caller's own delete carried on from where it is, or `null` when there is
- * no run of theirs to answer from.
+ * The page count a refusal says, where the slice that stopped it was not the
+ * first (which counts them) and the host counts them.
  */
-async function fromNow(
-  deps: ComponentDeleteDeps
-): Promise<ComponentDeleteAnswer | null> {
-  const now = await deps.runs.runFor(deps.componentId, "delete");
-  if (now === null || !isMine(deps, now)) return null;
-  if (afterTheDelete(now)) return carryOn(deps, now);
-  return answer(deps, now.phase === "preflight" ? "preflight" : "running", {
-    mayDelete: true,
-    run: runInfo(deps, now),
-    progress: progressOf(await deps.rewrite.counts(deps.componentId)),
-  });
+async function pagesWhereMissing(
+  deps: ComponentDeleteDeps,
+  pages: PageReach | undefined
+): Promise<{ pages?: PageReach }> {
+  if (pages !== undefined) return { pages };
+  if (deps.pageReach === undefined) return {};
+  const reach = await deps.pageReach();
+  return { pages: { count: reach.documents, complete: reach.complete } };
 }
 
-/** The counts of a run with no progress yet. */
-const NO_COUNTS: ProgressCounts = {
-  rewritten: 0,
-  unchanged: 0,
-  left: 0,
-  pending: 0,
-};
-
-/** The progress counts, as an answer reports them. */
-function progressOf(counts: ProgressCounts): DeleteProgress {
-  return {
-    converted: counts.rewritten,
-    unchanged: counts.unchanged,
-    left: counts.left,
-    pending: counts.pending,
-  };
+/**
+ * Take a run at `deleting` back and close it: to `done` by compare-and-set,
+ * and closed from there, so no request ever closes a run at `deleting` or
+ * `deleted`. Lost to a second request that moved it, it is left.
+ */
+async function stepBack(
+  deps: ComponentDeleteDeps,
+  run: DeletionRun
+): Promise<void> {
+  if (await deps.runs.advance(run.id, "deleting", "done", null)) {
+    await deps.runs.closeRun(run.id, ["done"]);
+  }
 }
 
 /** Whether the run is at or past its delete. */
@@ -491,20 +484,9 @@ function answer(
   rest: Omit<ComponentDeleteResult, "componentId" | "status">
 ): ComponentDeleteAnswer {
   return {
-    message: messageOf(status),
+    message: MESSAGES[status],
     item: { componentId: deps.componentId, status, ...rest },
   };
-}
-
-function messageOf(status: ComponentDeleteResult["status"]): string {
-  switch (status) {
-    case "partly-done":
-      return MESSAGES.partlyDone;
-    case "preflight":
-      return MESSAGES.running;
-    default:
-      return MESSAGES[status];
-  }
 }
 
 /**

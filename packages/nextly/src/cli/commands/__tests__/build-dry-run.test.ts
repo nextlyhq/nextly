@@ -3,18 +3,23 @@
  * schemas, their index and the types file, and writes none of them. Where the
  * real build would fail, the dry run names the failure and still exits 0.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../../errors/nextly-error";
+import { getCoreVersion } from "../../../plugins/core-version";
 import { folderSnapshot } from "../../__tests__/helpers/folder-snapshot";
 import type { CommandContext } from "../../program";
 import type { LoadConfigResult } from "../../utils/config-loader";
 import type { Logger } from "../../utils/logger";
 import { runBuild } from "../build";
+import {
+  DEFAULT_DB_CONFIG,
+  DEFAULT_TYPESCRIPT_CONFIG,
+} from "../../../shared/types/config";
 
 const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
@@ -54,8 +59,14 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true });
 });
 
-/** A project folder whose config `loadConfig` answers with `collections`. */
-function project(collections: unknown[]): string {
+/**
+ * A project folder whose config `loadConfig` answers with `collections`, and
+ * `typescript` over the default `typescript` settings.
+ */
+function project(
+  collections: unknown[],
+  typescript: { zod?: boolean } = {}
+): string {
   const dir = mkdtempSync(join(tmpdir(), "nextly-build-dry-run-"));
   dirs.push(dir);
   loadConfig.mockResolvedValue({
@@ -64,9 +75,13 @@ function project(collections: unknown[]): string {
       singles: [],
       fieldGroups: [],
       plugins: [],
-      typescript: { outputFile: "./src/types/nextly-types.ts" },
+      typescript: {
+        ...DEFAULT_TYPESCRIPT_CONFIG,
+        outputFile: "./src/types/nextly-types.ts",
+        ...typescript,
+      },
       // What the config loader fills in when a project names no folder.
-      db: { schemasDir: "./src/db/schemas" },
+      db: { ...DEFAULT_DB_CONFIG, schemasDir: "./src/db/schemas" },
     },
     configPath: join(dir, "nextly.config.ts"),
     dependencies: [],
@@ -83,6 +98,39 @@ function stubExit() {
   });
 }
 
+describe("nextly build and the coding tools' Nextly server", () => {
+  it("says when the server is set to another version than core's, and nothing where it matches or none was set up", async () => {
+    const dir = project([posts]);
+    stubExit();
+    const record = (version: string) =>
+      writeFileSync(
+        join(dir, ".nextly-agents.json"),
+        JSON.stringify({
+          version: 1,
+          pinned: { ".mcp.json": version },
+          files: { ".mcp.json": { mcpServers: ["nextly"] } },
+        })
+      );
+    const build = async (): Promise<string[]> => {
+      const { logger, lines } = captureLogger();
+      const context: CommandContext = { logger, options: {}, cwd: dir };
+      await runBuild(
+        { cwd: dir, skipMigrationsCheck: true, dryRun: true },
+        context
+      );
+      return lines.filter(line => line.includes("coding tools"));
+    };
+
+    expect(await build()).toEqual([]);
+    record("0.0.0-older");
+    expect(await build()).toEqual([
+      `Your coding tools' Nextly server is set to 0.0.0-older, but this project has ${getCoreVersion()}. Run \`npx --no nextly agents setup --refresh\`.`,
+    ]);
+    record(getCoreVersion());
+    expect(await build()).toEqual([]);
+  });
+});
+
 describe("nextly build --dry-run", () => {
   it("names every file the build writes and writes none of them", async () => {
     const dir = project([posts]);
@@ -92,7 +140,7 @@ describe("nextly build --dry-run", () => {
     const context: CommandContext = { logger, options: {}, cwd: dir };
 
     await runBuild(
-      { cwd: dir, skipMigrationsCheck: true, dryRun: true },
+      { cwd: dir, skipMigrationsCheck: true, dryRun: true, zod: true },
       context
     );
 
@@ -115,7 +163,7 @@ describe("nextly build --dry-run", () => {
     stubExit();
     const context: CommandContext = { logger, options: {}, cwd: dir };
 
-    await runBuild({ cwd: dir, skipMigrationsCheck: true }, context);
+    await runBuild({ cwd: dir, skipMigrationsCheck: true, zod: true }, context);
 
     const written = Object.keys(folderSnapshot(dir));
     expect(written).toContain("src/types/nextly-types.ts");
@@ -139,13 +187,51 @@ describe("nextly build --dry-run", () => {
     // And the other way round: no types file, the Zod files still named.
     lines.length = 0;
     await runBuild(
-      { cwd: dir, skipMigrationsCheck: true, dryRun: true, types: false },
+      {
+        cwd: dir,
+        skipMigrationsCheck: true,
+        dryRun: true,
+        types: false,
+        zod: true,
+      },
       context
     );
     expect(lines.some(line => line.includes("nextly-types.ts"))).toBe(false);
     expect(lines.some(line => /^Would write .*zod.*posts/.test(line))).toBe(
       true
     );
+  });
+
+  // Zod schemas are opt-in, as in `generate:types`: a plain build writes none,
+  // `typescript.zod: true` writes them, and `--no-zod` wins over the config.
+  it("writes Zod schemas only where typescript.zod or --zod asks", async () => {
+    const zodLines = (lines: string[]) =>
+      lines.filter(line => /^Would write .*zod/.test(line));
+
+    const plain = project([posts]);
+    const first = captureLogger();
+    stubExit();
+    await runBuild(
+      { cwd: plain, skipMigrationsCheck: true, dryRun: true },
+      { logger: first.logger, options: {}, cwd: plain }
+    );
+    expect(first.lines).toContain("Would write src/types/nextly-types.ts");
+    expect(zodLines(first.lines)).toEqual([]);
+
+    const asked = project([posts], { zod: true });
+    const second = captureLogger();
+    await runBuild(
+      { cwd: asked, skipMigrationsCheck: true, dryRun: true },
+      { logger: second.logger, options: {}, cwd: asked }
+    );
+    expect(zodLines(second.lines)).toHaveLength(2);
+
+    const third = captureLogger();
+    await runBuild(
+      { cwd: asked, skipMigrationsCheck: true, dryRun: true, zod: false },
+      { logger: third.logger, options: {}, cwd: asked }
+    );
+    expect(zodLines(third.lines)).toEqual([]);
   });
 
   it("ends a project with no schema as every dry run ends", async () => {

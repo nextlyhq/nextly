@@ -165,6 +165,37 @@ export async function boxOf(
 }
 
 /**
+ * Wait until a block stays where it is for half a second.
+ *
+ * A page just opened can still move down while the editor settles, and a
+ * press aimed before that lands on the block above. Waited for before the
+ * press rather than pressed again after it, so a press on a page at rest
+ * that takes the wrong block still fails.
+ */
+export async function settledBlock(page: Page, id: string): Promise<void> {
+  let last = "";
+  let since = Date.now();
+  await expect
+    .poll(
+      async () => {
+        const { x, y } = await boxOf(page, id);
+        const at = `${x},${y}`;
+        if (at !== last) {
+          last = at;
+          since = Date.now();
+        }
+        return Date.now() - since;
+      },
+      {
+        message: `block ${id} to stay where it is`,
+        intervals: [50],
+        timeout: 15_000,
+      }
+    )
+    .toBeGreaterThanOrEqual(500);
+}
+
+/**
  * Click a block at its right edge, halfway down, with modifiers held if asked.
  *
  * Held through the keyboard rather than a locator click's `modifiers`, so the
@@ -183,6 +214,33 @@ export async function clickBlock(
   for (const key of modifiers) await page.keyboard.down(key);
   await page.mouse.click(box.x + box.width - 8, box.y + box.height / 2);
   for (const key of [...modifiers].reverse()) await page.keyboard.up(key);
+}
+
+/**
+ * Press the selected block's toolbar "More actions", reaching it as an
+ * author's pointer does: up from the selected block, straight to the button.
+ *
+ * The bar is drawn above the block, often over the block before it, and a
+ * pointer that comes onto the bar from another block is taken to point at
+ * that block, so the bar lets it through. A pointer coming up from the
+ * selection is heading for the buttons. A test's pointer jumps rather than
+ * moves, so it is put on the selection first, under the button.
+ */
+export async function pressBlockMenu(page: Page, id: string): Promise<void> {
+  const more = page
+    .getByTestId("canvas")
+    .getByRole("button", { name: "More actions" });
+  await expect(more).toBeVisible();
+  const button = await more.boundingBox();
+  if (button === null) throw new Error("[e2e] the block menu drew no box");
+  const selected = await boxOf(page, id);
+  // Under the button where the block reaches that far, else its nearest edge.
+  const x = Math.min(
+    Math.max(button.x + button.width / 2, selected.x + 2),
+    selected.x + selected.width - 2
+  );
+  await page.mouse.move(x, selected.y + 2);
+  await more.click();
 }
 
 /**
@@ -344,6 +402,42 @@ export async function openEditorWith(
   // The block must be ON SCREEN before anything is aimed at it: a gesture sent
   // at an element that has not rendered lands on the page behind it.
   await expect(await block(page, firstId)).toBeVisible({ timeout: 30_000 });
+  await headerSettled(page, firstId);
+}
+
+/**
+ * Wait for the site's header above the Homepage to be drawn and still.
+ *
+ * The Homepage is drawn inside the site's default header and footer, which
+ * arrive after its blocks, and the header grows again as its links to the
+ * site's pages come in. Each draw moves every block below it down, so a
+ * gesture aimed at a block measured before then lands on another one. Its
+ * header area shows the header or, where the default has none, the
+ * "No header yet" band; then the first block keeps its place for half a
+ * second.
+ */
+export async function headerSettled(
+  page: Page,
+  firstId: string
+): Promise<void> {
+  const root = await canvasRoot(page);
+  await expect(
+    root
+      .locator('[data-nx-region="header"], [data-nx-region-empty="header"]')
+      .first()
+  ).toBeVisible({ timeout: 30_000 });
+  const first = await block(page, firstId);
+  const tops: number[] = [];
+  await expect
+    .poll(
+      async () => {
+        tops.push((await first.boundingBox())?.y ?? Number.NaN);
+        const last = tops.slice(-3);
+        return last.length === 3 && last.every(top => top === last[0]);
+      },
+      { intervals: [250], timeout: 30_000 }
+    )
+    .toBe(true);
 }
 
 /**

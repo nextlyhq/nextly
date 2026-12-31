@@ -16,13 +16,13 @@ import { planChangedAfterConsent } from "../../domains/schema/migrate/plan-chang
 import { serializeCollection } from "../../domains/schema/services/code-generator";
 import type { DynamicCollectionRecord } from "../../schemas/dynamic-collections/types";
 import type { CollectionRegistryService } from "../../services/collections/collection-registry-service";
+import type { CommandContext } from "../context";
 import { reportDryRun, type DryRunChange, type DryRunPlan } from "../dry-run";
 import { exitWithError } from "../errors";
 import {
   promoteCollectionNotFound,
   syncConfirmationRequired,
 } from "../errors/areas/sync";
-import type { CommandContext } from "../program";
 import type { Logger } from "../utils/logger";
 import { answered } from "../utils/prompt-cancelled";
 

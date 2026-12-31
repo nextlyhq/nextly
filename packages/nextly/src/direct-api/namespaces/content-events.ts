@@ -11,16 +11,16 @@
  * @module direct-api/namespaces/content-events
  */
 import {
-  readSubjectEvents,
+  readSubjectEventItems,
+  type SubjectEventItem,
   type SubjectEventsCaller,
   type SubjectEventsQuery,
 } from "../../api/subject-events";
 import type { ContentEventSubject } from "../../domains/content-events/record";
-import type { ContentEventRecord } from "../../domains/content-events/repository";
 import type { DirectAPIConfig, ListResult } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { accessOptions, mergeConfig, runAsCaller } from "./helpers";
+import { contentAccess, mergeConfig, runAsCaller } from "./helpers";
 
 /** What `contentEvents.list` takes: a subject, a query, and the caller. */
 export type ContentEventsListArgs = DirectAPIConfig &
@@ -29,9 +29,11 @@ export type ContentEventsListArgs = DirectAPIConfig &
 export interface ContentEventsNamespace {
   /**
    * A page of a subject's events, newest first, as `{ items, meta }`. The next
-   * page passes the last item's id as `before`.
+   * page passes the last item's id as `before`. An event a release made
+   * carries `release` beside it: whether its name may link to it, and who
+   * started the run.
    */
-  list(args: ContentEventsListArgs): Promise<ListResult<ContentEventRecord>>;
+  list(args: ContentEventsListArgs): Promise<ListResult<SubjectEventItem>>;
 }
 
 export function createContentEventsNamespace(
@@ -43,7 +45,7 @@ export function createContentEventsNamespace(
     // person of an operation that set this one going.
     list: async args =>
       runAsCaller(ctx.defaultConfig, args, callArgs =>
-        readSubjectEvents(
+        readSubjectEventItems(
           callArgs.subject,
           queryOf(callArgs),
           callerOf(mergeConfig(ctx.defaultConfig, callArgs))
@@ -70,7 +72,7 @@ function queryOf(args: ContentEventsListArgs): SubjectEventsQuery {
  * answers the same caller here.
  */
 function callerOf(config: DirectAPIConfig): SubjectEventsCaller {
-  const access = accessOptions(config);
+  const access = contentAccess(config);
   return {
     // Trusted only when the merged config says so, as a collection read is: a
     // call forwarding `overrideAccess: undefined` replaces the instance's

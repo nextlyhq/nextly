@@ -41,6 +41,7 @@ import { heading } from "./heading";
 import { icon } from "./icon";
 import { image } from "./image";
 import { list } from "./list";
+import { menu } from "./menu";
 import { paragraph } from "./paragraph";
 import { quote } from "./quote";
 import { richText } from "./rich-text";
@@ -101,6 +102,7 @@ export {
 } from "./heading";
 export { image, IMAGE_LOADING, type ImageProps } from "./image";
 export { list, LIST_KINDS, type ListProps } from "./list";
+export { menu, type MenuProps } from "./menu";
 export { paragraph, type ParagraphProps } from "./paragraph";
 export { quote, type QuoteProps } from "./quote";
 export { richText, type RichTextBlockProps } from "./rich-text";
@@ -207,6 +209,7 @@ type CoreBlockList = [
   typeof icon,
   typeof collectionLoop,
   typeof entryContent,
+  typeof menu,
 ];
 
 export const coreBlocks: CoreBlockList[number][] = [
@@ -246,4 +249,6 @@ export const coreBlocks: CoreBlockList[number][] = [
   // Holds no child of its own to meet first: the entry's blocks are composed
   // into it for drawing, never stored.
   entryContent,
+  // A site's navigation: one block holding its links as a list, no children.
+  menu,
 ] satisfies CoreBlockList;

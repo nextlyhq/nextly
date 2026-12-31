@@ -81,15 +81,9 @@ export function propWrites(
   return code[value];
 }
 
-/** What a Section's Height shortcut writes, by choice. */
-export function heightShortcutWrites(fullScreen: string): {
-  readonly auto: string;
-  readonly screen: string;
-} {
-  return {
-    auto: declarationsText([{ property: "min-height", value: "auto" }]),
-    screen: declarationsText([{ property: "min-height", value: fullScreen }]),
-  };
+/** What a Section's Full screen writes over its Min height field. */
+export function fullScreenWrites(fullScreen: string): string {
+  return declarationsText([{ property: "min-height", value: fullScreen }]);
 }
 
 /** What a Button's Size shortcut writes, by choice. */
@@ -143,7 +137,7 @@ export const BUILT_IN_WRITES = {
   anchor: "id",
   /** CSS classes: names added to the root element's `class`. */
   cssClasses: "class",
-  /** Keep out of search previews. */
+  /** Leave this text out of Google's search snippets. */
   searchPreviews: "data-nosnippet",
 } as const;
 

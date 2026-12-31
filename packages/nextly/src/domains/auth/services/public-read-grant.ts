@@ -50,6 +50,8 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { Logger } from "../../../services/shared";
 
+import { permissionKey } from "./permission-service";
+
 /**
  * The `nextly_meta` key listing the permissions boot seeding has granted
  * Public, by permission id, with the Public role's id. A permission deleted
@@ -100,9 +102,9 @@ interface PublicReadGrantSeeding {
    * caller by its rules, never handed to everyone at boot. Absent, none does.
    */
   holdsFiles?: (slug: string) => boolean;
-  /** Every permission's id, by its slug (`read-posts`). */
+  /** Every permission's id, by its action and resource (`permissionKey`). */
   permissionIds: () => Promise<Map<string, string>>;
-  /** The permission slugs the role holds now. */
+  /** The permissions the role holds now, by action and resource (`permissionKey`). */
   publicHolds: (roleId: string) => Promise<Set<string>>;
   /**
    * The permissions enabled plugins declare for Public, each with the plugin
@@ -162,10 +164,12 @@ interface PublicReadGrantSeeding {
 }
 
 /**
- * Every permission's id, by its slug, orphaned ones included so a grant on
- * one is still recognised as made: read page by page, to the last.
+ * Every permission's id, by its action and resource, which identify it where
+ * its slug, the two joined, may name another as well. Orphaned ones are
+ * included so a grant on one is still recognised as made: read page by page,
+ * to the last.
  */
-export async function permissionIdsBySlug(permissions: {
+export async function permissionIdsByKey(permissions: {
   listPermissions(options: {
     page: number;
     limit: number;
@@ -183,7 +187,7 @@ export async function permissionIdsBySlug(permissions: {
       includeOrphaned: true,
     });
     for (const { id, action, resource } of data) {
-      ids.set(permissionSlug(action, resource), String(id));
+      ids.set(permissionKey(action, resource), String(id));
     }
     pages = meta.totalPages;
   }
@@ -329,6 +333,22 @@ interface Recorded {
 }
 
 /**
+ * Of `ids`, those not recorded as granted to `roleId`: grants recorded for
+ * another role, a Public role since removed and made again, count for
+ * nothing. The one answer both the claim and the unlocked look ahead of it
+ * give.
+ */
+function unrecorded(
+  recorded: Recorded | null,
+  roleId: string,
+  ids: readonly string[]
+): string[] {
+  const granted =
+    recorded !== null && recorded.role === roleId ? recorded.granted : [];
+  return ids.filter(id => !granted.includes(id));
+}
+
+/**
  * Claims `ids` in the recorded grants, on `executor`, the transaction they are
  * made in, keeping only ids of permissions that still exist, and records the
  * plugin of each claimed id in `declaring`. Grants recorded for another role,
@@ -356,7 +376,7 @@ async function claimGrants(
     }
     const ours = recorded.role === roleId;
     const granted = ours ? recorded.granted : [];
-    const claimed = ids.filter(id => !granted.includes(id));
+    const claimed = unrecorded(recorded, roleId, ids);
     if (claimed.length === 0) return [];
     const next: Recorded = {
       role: roleId,
@@ -500,7 +520,7 @@ async function withdrawFromFiles(
     .filter(({ kind, slug }) => kind === "collection" && holdsFiles(slug))
     .flatMap(({ slug }) =>
       (["read", ...WRITES.collection] as const).flatMap(action => {
-        const id = ids.get(permissionSlug(action, slug));
+        const id = ids.get(permissionKey(action, slug));
         return id === undefined ? [] : [{ id, action, resource: slug }];
       })
     );
@@ -556,7 +576,7 @@ function listing(asked: readonly Asked[], held: Set<string>): string | null {
   const named = new Map<Listed, string[]>();
   const name = (group: Listed | null, action: Action, slug: string) => {
     const permission = permissionSlug(action, slug);
-    if (group === null || held.has(permission)) return;
+    if (group === null || held.has(permissionKey(action, slug))) return;
     named.set(group, [...(named.get(group) ?? []), permission]);
   };
   for (const { target, read, writes } of asked) {
@@ -614,7 +634,8 @@ function lostReadsNotice(
   const lines = asked.flatMap(({ target, read }) => {
     const lost = lostRead(target, read);
     const permission = permissionSlug("read", target.slug);
-    if (lost === null || held.has(permission)) return [];
+    if (lost === null || held.has(permissionKey("read", target.slug)))
+      return [];
     const kind = target.kind === "single" ? "Single" : "collection";
     return [
       lost === "no-rule"
@@ -782,12 +803,12 @@ async function decide(
       ...pluginGrants,
     ].filter(opensFiles),
   ].flatMap(({ action, resource }) => {
-    const id = ids.get(permissionSlug(action, resource));
+    const id = ids.get(permissionKey(action, resource));
     return id === undefined ? [] : [{ id, action, resource }];
   });
   const declaring = new Map(
     pluginGrants.flatMap(grant => {
-      const id = ids.get(permissionSlug(grant.action, grant.resource));
+      const id = ids.get(permissionKey(grant.action, grant.resource));
       return id === undefined ? [] : [[id, grant] as const];
     })
   );
@@ -844,16 +865,27 @@ export async function seedPublicReadGrants(
   // edit made meanwhile. The claim and the grant commit or roll back
   // together. One the role holds already is claimed and left as it is, and
   // one whose permission was edited meanwhile into another is left out.
-  await addOnce(roleId, wanted, (asWanted, executor) =>
-    claimGrants(
-      meta,
-      roleId,
-      asWanted,
-      declaring,
-      new Set(ids.values()),
-      executor
-    )
+  // Read first, without a lock: where every grant wanted is recorded as made
+  // already, the claim finds nothing and nothing is added, so a start that
+  // grants nothing new queues no content expiry to then withdraw. A grant
+  // recorded since this read was recorded by a seeding that made it.
+  const unclaimed = unrecorded(
+    await meta.get<Recorded>(PUBLIC_GRANTED_META_KEY),
+    roleId,
+    wanted.map(({ id }) => id)
   );
+  if (unclaimed.length > 0) {
+    await addOnce(roleId, wanted, (asWanted, executor) =>
+      claimGrants(
+        meta,
+        roleId,
+        asWanted,
+        declaring,
+        new Set(ids.values()),
+        executor
+      )
+    );
+  }
 
   // Read once the grants are made, so neither names a read just granted.
   const held = await publicHolds(roleId);

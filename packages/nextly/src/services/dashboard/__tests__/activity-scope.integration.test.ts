@@ -74,4 +74,45 @@ describe("activity feed scope (sqlite integration)", () => {
     // hand-written SQL behind it were removed rather than corrected.
     expect(result.hasMore).toBe(false);
   });
+
+  it("leaves a system run's row out of the feed and its count, whoever may read it", async () => {
+    current = await createTestNextly({ dialect: "sqlite" });
+    const actorId = "scope-actor";
+    await current.adapter.insert("users", {
+      id: actorId,
+      name: "Scope Actor",
+      email: "scope-actor@test.local",
+      is_active: true,
+    });
+    const activityLog = current.getService("activityLogService");
+    await activityLog.logActivity({
+      actorType: "user",
+      userId: actorId,
+      action: "create",
+      collection: "posts",
+      entryTitle: "Visible Post",
+    });
+    // A run's one row: the Activity log's, under a namespace in scope.
+    await activityLog.logActivity({
+      actorType: "plugin",
+      userId: "@acme/seo",
+      action: "run",
+      collection: "system-runs",
+      subjectKind: "settings",
+      entryId: "run-1",
+      entryTitle: "@acme/seo",
+    });
+    const scope = someResources(["posts", "system-runs"]);
+    const caller = { user: { id: actorId, roles: [] } };
+
+    const result = await activityLog.getRecentActivity({ scope, caller });
+    expect(result.activities.map(a => a.entryTitle)).toEqual(["Visible Post"]);
+
+    const counted = await activityLog.countRecentActivity({
+      since: new Date(Date.now() - 60_000),
+      scope,
+      caller,
+    });
+    expect(counted.count).toBe(1);
+  });
 });

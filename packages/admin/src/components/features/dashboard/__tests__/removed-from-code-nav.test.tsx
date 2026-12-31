@@ -4,6 +4,7 @@
  * every other entity is listed as before, unmarked.
  */
 import { TooltipProvider } from "@nextlyhq/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -32,6 +33,20 @@ const lists = vi.hoisted(() => ({
       },
     },
   ] as Array<Record<string, unknown>>,
+}));
+
+// The person's folds are their preferences: none differ from their default
+// here, and a fold is sent and not waited on.
+vi.mock("@admin/lib/api/protectedApi", () => ({
+  protectedApi: {
+    get: () =>
+      Promise.resolve({
+        contentFolds: [],
+        contentLastList: null,
+        editorPanel: "open",
+      }),
+    patch: () => new Promise<never>(() => {}),
+  },
 }));
 
 vi.mock("@admin/hooks/useSidebarContentLists", () => ({
@@ -150,6 +165,37 @@ describe("the Content navigation's removed-from-code mark", () => {
   });
 });
 
+/**
+ * The Content panel's props over these collections: one Collections heading
+ * listing them all, as a server that sets no groups answers, searched by
+ * nothing, every page arrived.
+ */
+function panelProps(collections: ReadonlyArray<Record<string, unknown>>) {
+  const types = {
+    collections: collections as never,
+    singles: [],
+    plugin: { collections: 0, singles: 0 },
+  };
+  return {
+    groups: [
+      {
+        kind: "collections" as const,
+        // The fixture's records carry each collection's slug as its name.
+        items: collections.map(c => ({
+          kind: "collection" as const,
+          slug: String(c.name),
+        })),
+      },
+    ],
+    listed: types,
+    matched: types,
+    available: { collections: true, singles: true },
+    complete: { collections: true, singles: true },
+    search: "",
+    isActive: () => false,
+  };
+}
+
 describe("the Content panel's Removed fold", () => {
   it("keeps removed collections out of the list, behind a fold that starts closed", async () => {
     const { ContentCollections } = await import(
@@ -162,20 +208,19 @@ describe("the Content panel's Removed fold", () => {
     function Panel() {
       const folds = useContentFolds();
       return (
-        <ContentCollections
-          matched={lists.collections as never}
-          pluginMatches={0}
-          loading={false}
-          search=""
-          isActive={() => false}
-          folds={folds}
-        />
+        <ContentCollections {...panelProps(lists.collections)} folds={folds} />
       );
     }
     render(
-      <TooltipProvider>
-        <Panel />
-      </TooltipProvider>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <TooltipProvider>
+          <Panel />
+        </TooltipProvider>
+      </QueryClientProvider>
     );
 
     // The everyday list holds only what is in the code.
@@ -200,11 +245,7 @@ describe("the Content panel's Removed fold", () => {
     render(
       <TooltipProvider>
         <ContentCollections
-          matched={kept as never}
-          pluginMatches={0}
-          loading={false}
-          search=""
-          isActive={() => false}
+          {...panelProps(kept)}
           folds={{ isFolded: () => false, toggle: () => {} }}
         />
       </TooltipProvider>

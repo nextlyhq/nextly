@@ -34,9 +34,10 @@ import {
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
 
+import { FONT_ROLE_WORDS } from "../../glossary/editor-words";
 import { declarationsText } from "../../inspector/code-hints";
 
-import { drawsBold, roleStack, siteFamilies } from "./font-library";
+import { roleStack, siteFamilies } from "./font-library";
 
 /** The two site-wide fonts. */
 export type FontRole = "body" | "heading";
@@ -46,6 +47,21 @@ const FONT_ROLE_TOKEN: Readonly<Record<FontRole, string>> = {
   body: "font.body",
   heading: "font.heading",
 };
+
+/** The role a font variable holds, by the variable's identity, or none. */
+export function fontRoleOfVariable(identity: string): FontRole | undefined {
+  return (Object.keys(FONT_ROLE_TOKEN) as FontRole[]).find(
+    role => FONT_ROLE_TOKEN[role] === identity
+  );
+}
+
+/**
+ * What a role says while no row sets it: Body is the site's own font, and
+ * headings take the body text's.
+ */
+export function unsetRoleWords(role: FontRole): string {
+  return role === "body" ? FONT_ROLE_WORDS.ownFont : FONT_ROLE_WORDS.sameAsBody;
+}
 
 /** The heading rows, which the Headings font points together. */
 const HEADING_ROWS: readonly SiteTextRole[] = [
@@ -261,6 +277,28 @@ export function fontRoleSetting(
   return stack !== undefined && stacks.every(each => each === stack)
     ? { kind: "set", stack }
     : { kind: "mixed" };
+}
+
+/**
+ * What a Body or Headings font's own variable says in place of its value
+ * where that value is not what the role draws, so the variables list gives
+ * the same answer as the role's rows and the Fonts screen: the role's words
+ * while no row sets it ("Same as body"), "Set per heading" while the heading
+ * rows differ, and the font the rows draw where they set one of their own.
+ * `undefined` for any other variable, and where the rows draw its value.
+ */
+export function roleVariableWords(
+  tokens: SiteTokenSet,
+  identity: string
+): string | undefined {
+  const role = fontRoleOfVariable(identity);
+  if (role === undefined) return undefined;
+  const setting = fontRoleSetting(tokens, role);
+  if (setting.kind === "unset") return unsetRoleWords(role);
+  if (setting.kind === "mixed") return FONT_ROLE_WORDS.mixed;
+  const own = drawnStack(tokens, tokenRef(identity), "light");
+  if (own === setting.stack) return undefined;
+  return firstFamily(setting.stack) ?? setting.stack;
 }
 
 /**
@@ -599,61 +637,4 @@ export function firstFamily(stack: string): string | undefined {
     return undefined;
   }
   return reading.parts[0]?.part.name.toLowerCase();
-}
-
-/** The cut a heading is missing, and how to add it where it can be. */
-export interface MissingBold {
-  /** The family, as first written. */
-  readonly family: string;
-  /**
-   * What to ask the catalogue for, for a family the site got from it; absent
-   * for an uploaded one, which only a new file can give a bold.
-   */
-  readonly add?: {
-    readonly id: string;
-    readonly weights: readonly number[];
-    readonly styles: readonly ("normal" | "italic")[];
-    readonly subsets: readonly string[];
-  };
-}
-
-/** The catalogue request that adds a family's bold, where it came from one. */
-function boldRequest(faces: readonly FontFaceDef[]): MissingBold["add"] {
-  const id = faces.find(face => face.source?.kind === "google")?.source?.id;
-  if (id === undefined) return undefined;
-  const subsets = [
-    ...new Set(
-      faces.flatMap(face =>
-        face.source?.subset === undefined ? [] : [face.source.subset]
-      )
-    ),
-  ];
-  return {
-    id,
-    weights: [700],
-    styles: ["normal"],
-    subsets: subsets.length === 0 ? ["latin"] : subsets,
-  };
-}
-
-/**
- * The family headings are drawn in with no face at 600 or heavier, so a
- * browser thickens a lighter one for every bold heading; `undefined` when
- * they have a bold, or are not drawn in one of the site's families.
- *
- * Headings drawn in the Body font ("Same as body") are judged by it.
- */
-export function missingBold(
-  tokens: SiteTokenSet,
-  families: readonly RoleFamily[]
-): MissingBold | undefined {
-  const heading = fontRoleSetting(tokens, "heading");
-  const drawn =
-    heading.kind === "unset" ? fontRoleSetting(tokens, "body") : heading;
-  if (drawn.kind !== "set") return undefined;
-  const key = firstFamily(drawn.stack);
-  const family = families.find(each => each.family.toLowerCase() === key);
-  if (family === undefined || drawsBold(family.faces)) return undefined;
-  const add = boldRequest(family.faces);
-  return { family: family.family, ...(add === undefined ? {} : { add }) };
 }

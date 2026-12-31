@@ -31,6 +31,7 @@ import {
   isSuperAdminOrThrow,
 } from "../../services/lib/permissions";
 import { Nextly, nextly } from "../nextly";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const FORBIDDEN = { code: "FORBIDDEN", statusCode: 403 };
 const AUTH_REQUIRED = { code: "AUTH_REQUIRED", statusCode: 401 };
@@ -115,7 +116,7 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
       });
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       const seeder = t.getService("permissionSeedService") as unknown as {
         seedSystemPermissions: () => Promise<unknown>;
         seedAllCollectionPermissions: () => Promise<unknown>;
@@ -324,7 +325,11 @@ describe.each(getConfiguredTestDialects())(
           new Nextly({
             overrideAccess: false,
             user: { id: superAdminId },
-            actor: { actorType: "apiKey", permissions },
+            actor: {
+              actorType: "apiKey",
+              permissions,
+              grants: grantsNamed(permissions),
+            },
           });
 
         await expect(

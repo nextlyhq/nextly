@@ -100,6 +100,16 @@ export interface ColumnSpec {
   // Recorded so a consumer that legitimately needs the width can ask for it
   // without re-deriving it from a string the strip has already flattened.
   typeModifier?: string;
+  // The collation a MySQL text column compares by, where it matters: the
+  // desired side states it only for a column that must compare exactly (a
+  // collection's `slug`, the server's exact NO PAD collation such as
+  // `utf8mb4_0900_bin`), and MySQL introspection reports the
+  // live one for every text column. `""` stands for "the table's default",
+  // for a snapshot written before collations were recorded. The diff plans a
+  // change only where both sides state one and they differ, so a column the
+  // desired side says nothing about is never moved, and a live side compared
+  // with a snapshot that recorded none reports no drift.
+  collation?: string;
 }
 
 export interface IndexSpec {
@@ -124,6 +134,19 @@ export interface IndexSpec {
    * indexes would find the right number and the wrong ones.
    */
   expression?: string;
+  /**
+   * PostgreSQL's access method, where it is not the default B-tree: `hash`,
+   * for an equality-only lookup on a column with no length bound. A B-tree
+   * entry must fit about a third of a page (2,704 bytes), so a longer value
+   * fails the write that stores it; a hash index keeps a fixed-size hash of
+   * any value. PostgreSQL builds one on a single column and never as unique.
+   * MySQL and SQLite ignore it.
+   *
+   * Not part of an index's identity (`indexKey`): introspection reads an
+   * index's keys, not its method, so keying on it would plan the index again
+   * on every push.
+   */
+  method?: "hash";
 }
 
 /**
@@ -248,6 +271,7 @@ export type Operation =
   | ChangeColumnTypeOp
   | ChangeColumnNullableOp
   | ChangeColumnDefaultOp
+  | ChangeColumnCollationOp
   | AddIndexOp
   | DropIndexOp
   | AddCheckOp
@@ -347,6 +371,13 @@ export interface ChangeColumnTypeOp {
   nullable?: boolean;
   columnDefault?: string;
   /**
+   * The collation the column must keep, where the desired side states one
+   * (MySQL's slug): `MODIFY COLUMN` resets a collation it does not restate.
+   */
+  collation?: string;
+  /** The collation the column had before, which the inverse restates. */
+  fromCollation?: string;
+  /**
    * The same two facts about the column BEFORE the change.
    *
    * Carried for the same reason `fromType` is: an inverse operation has to restate the definition it
@@ -372,6 +403,24 @@ export interface ChangeColumnDefaultOp {
   columnName: string;
   fromDefault: string | undefined;
   toDefault: string | undefined;
+}
+
+/**
+ * A MySQL column moved to another collation, its values unchanged: `MODIFY
+ * COLUMN` restates the whole column, so the desired `column` is carried.
+ * Moving to an exact NO PAD collation (`utf8mb4_0900_bin`,
+ * `utf8mb4_nopad_bin`) can never make two stored values equal, so a unique
+ * index over the column always rebuilds. One that pads trailing spaces
+ * (`utf8mb4_bin`) can, and the apply refuses it first where it would
+ * (`assertCollationsKeepValuesApart`).
+ */
+export interface ChangeColumnCollationOp {
+  type: "change_column_collation";
+  tableName: string;
+  columnName: string;
+  column: ColumnSpec;
+  fromCollation: string;
+  toCollation: string;
 }
 
 export interface AddIndexOp {
@@ -500,6 +549,9 @@ export interface ChangeForeignKeyActionOp {
 export const PRE_RESOLUTION_OP_TYPES: ReadonlyArray<Operation["type"]> = [
   "rename_column",
   "rename_table",
+  // Run as core's own statement on either route: drizzle-kit reads no
+  // collation, so it would neither plan nor keep one.
+  "change_column_collation",
   "drop_index",
   "drop_column",
   "drop_table",

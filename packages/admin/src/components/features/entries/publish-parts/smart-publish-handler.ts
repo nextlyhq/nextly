@@ -10,7 +10,10 @@
 import type { FieldConfig } from "nextly/config";
 
 import type { SubmitOutcome } from "../EntryForm/submit-outcome";
-import type { DocumentActionOutcome } from "../EntryForm/useDocumentActionBindings";
+import type {
+  DocumentActionOutcome,
+  GoingLive,
+} from "../EntryForm/useDocumentActionBindings";
 import type { EntryFormIntent } from "../EntryForm/useEntryForm";
 
 import { editsSharedFields } from "./shared-edits";
@@ -51,12 +54,19 @@ function savesWithoutPublishing(
 export function smartPublishHandler(
   smartPublish: SmartPublish | undefined,
   editor: SmartPublishEditor
-): { onPublish?: () => Promise<DocumentActionOutcome> } {
+): {
+  onPublish?: (goingLive: GoingLive) => Promise<DocumentActionOutcome>;
+  publishDefersGoingLive?: true;
+} {
   if (smartPublish === undefined) return {};
   const save = savesWithoutPublishing(editor);
   return {
-    onPublish: () =>
+    // The steps run before the language on screen goes live run only where it does: a press
+    // that opens the choice of what goes live instead asks there.
+    publishDefersGoingLive: true,
+    onPublish: goingLive =>
       smartPublish({
+        goingLive,
         publish: () => editor.submit(undefined, "publish"),
         save:
           save === undefined ? undefined : () => editor.submit(undefined, save),

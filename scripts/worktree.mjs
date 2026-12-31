@@ -348,10 +348,26 @@ function containerRunning(container) {
   }
 }
 
+/**
+ * The MySQL client every statement here runs inside the container, logged in
+ * over TCP rather than the socket.
+ *
+ * The suites log in from the host as root@'%', without TLS, through mysql2.
+ * MySQL 8's caching_sha2_password needs either TLS or the server's RSA key for
+ * a login its cache does not hold yet, as after every start of this
+ * tmpfs-backed container, and mysql2 3.26 no longer fetches that key over a
+ * plain connection. Over the socket this client logs in as root@'localhost',
+ * a different account, and root@'%' stays uncached. Over TCP it logs in as
+ * root@'%', with TLS, which the client negotiates by default and the server
+ * offers. That full login puts root@'%' in the cache, so the suites' logins
+ * after it succeed. Nothing about the account or its plugin changes.
+ */
+const MYSQL_CLIENT = ["mysql", "-h", "127.0.0.1", "-uroot", "-proot"];
+
 function sqlArgs(engine, container, statement) {
   return engine === "postgres"
     ? ["exec", container, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", statement]
-    : ["exec", container, "mysql", "-uroot", "-proot", "-e", statement];
+    : ["exec", container, ...MYSQL_CLIENT, "-e", statement];
 }
 
 /**
@@ -400,7 +416,7 @@ export function provisionDatabases(
         ? run("docker", ["exec", container, "psql", "-U", "postgres", "-tAc",
             `SELECT 1 FROM pg_database WHERE datname='${name}'`],
             { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
-        : run("docker", ["exec", container, "mysql", "-uroot", "-proot", "-Nse",
+        : run("docker", ["exec", container, ...MYSQL_CLIENT, "-Nse",
             `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='${name}'`],
             { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
       if (exists) {
@@ -436,7 +452,7 @@ function workerDatabasesOf(engine, container, name, run) {
     ? run("docker", ["exec", container, "psql", "-U", "postgres", "-tAc",
         `SELECT datname FROM pg_database WHERE datname ~ '${pattern}'`],
         { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
-    : run("docker", ["exec", container, "mysql", "-uroot", "-proot", "-Nse",
+    : run("docker", ["exec", container, ...MYSQL_CLIENT, "-Nse",
         `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME REGEXP '${pattern}'`],
         { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   // Checked again here, so only a name of exactly that shape is ever put into

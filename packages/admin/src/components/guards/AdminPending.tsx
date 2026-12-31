@@ -213,20 +213,38 @@ export function AdminBusy({
   );
 }
 
-/** The server could not answer, after its retries. */
+/**
+ * The server could not answer, after its retries. Where it is up but Nextly
+ * could not start on it, and it said why and what to run, the screen says
+ * that instead: only a server outside production names a start failure, so a
+ * production one shows the plain message. The reason is the server's own
+ * text, its lines and indents kept, since each names a command. One screen
+ * for both keeps the shell every route downloads small.
+ */
 export function AdminUnavailable({
   onRetry,
+  startFailure = null,
 }: {
   onRetry: () => void;
+  /** Why Nextly could not start, as the server said it; otherwise null. */
+  startFailure?: string | null;
 }): React.JSX.Element {
   return (
     <StatusFrame role="alert">
       <p className="text-lg font-semibold text-foreground">
-        The admin can&apos;t reach the server.
+        {startFailure === null
+          ? "The admin can't reach the server."
+          : "Nextly couldn't start."}
       </p>
-      <p className="max-w-md text-base text-muted-foreground">
-        It may still be starting, or it may be down. Try again in a moment.
-      </p>
+      {startFailure === null ? (
+        <p className="max-w-md text-base text-muted-foreground">
+          It may still be starting, or it may be down. Try again in a moment.
+        </p>
+      ) : (
+        <p className="max-w-2xl whitespace-pre-wrap text-left text-sm text-muted-foreground">
+          {startFailure}
+        </p>
+      )}
       <Button onClick={onRetry}>Try again</Button>
     </StatusFrame>
   );

@@ -24,11 +24,15 @@ import {
   useMemo,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
+  useRef,
   forwardRef,
   type RefAttributes,
   type ForwardRefExoticComponent,
+  type ReactNode,
 } from "react";
 
+import { entryTitleValue } from "@admin/components/features/entries/entry-title";
 import {
   FileText,
   PanelsTopLeft,
@@ -37,9 +41,10 @@ import {
 } from "@admin/components/icons";
 import { useHoldForDecidingColumns } from "@admin/components/shared/loading-frame/delayed-reveal";
 import { RangeField } from "@admin/components/shared/range-field";
-import type {
-  NextlyColumn,
-  RowAction,
+import {
+  rowActionsName,
+  type NextlyColumn,
+  type RowAction,
 } from "@admin/components/ui/table/data-table";
 import {
   HeldPluginColumnsPass,
@@ -48,13 +53,22 @@ import {
 } from "@admin/components/ui/table/data-table/DataTableView";
 import { pluginColumnsDeciding } from "@admin/components/ui/table/data-table/plugin-registry";
 import {
+  CAPPED_ADDRESS_CELL,
+  CAPPED_TITLE_CELL,
+} from "@admin/components/ui/table/data-table/row-actions";
+import {
   ListView,
   type ListColumnsControl,
 } from "@admin/components/ui/table/list-view";
 import { navigateTo } from "@admin/lib/navigation";
 import type { WayIn } from "@admin/lib/navigation/document-address";
+import {
+  useActionHolds,
+  type EntryHolds,
+} from "@admin/lib/plugins/action-holds";
 
 import { BulkActionBar } from "./BulkActionBar";
+import { drawsAsText } from "./EntryTableCell";
 import {
   buildEntryColumns,
   getEntryTitleField,
@@ -208,6 +222,11 @@ export interface EntryTableProps {
    * collection's own columns.
    */
   declaredColumns?: readonly NextlyColumn<Record<string, unknown>>[];
+  /**
+   * Plugins' declared cells drawn beside each row's title, after it, in the
+   * title column; the title column is drawn as it always was without them.
+   */
+  titleMarks?: (row: Record<string, unknown>) => ReactNode;
   /** Created date lower bound (YYYY-MM-DD) */
   createdFrom?: string;
   /** Created date upper bound (YYYY-MM-DD) */
@@ -287,6 +306,105 @@ function PluginFilterMenuSections({
 }
 
 /**
+ * A cell's content in a box capped by `className`: past the cap the browser
+ * cuts it with "…", and the box's tooltip holds the whole of what is drawn,
+ * read from the drawn text itself, so a title shown in another language, or
+ * marked with its language, is held whole as it is shown.
+ */
+function CappedText({
+  className,
+  children,
+}: {
+  className: string;
+  children: ReactNode;
+}): ReactNode {
+  const box = useRef<HTMLSpanElement>(null);
+  // After every draw, since the drawn text may change without the cell's
+  // props doing so (a translated title arriving).
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element) element.title = element.textContent ?? "";
+  });
+  return (
+    <span ref={box} data-capped-text="" className={className}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * Whether a column's cells are a line of text, which a cap can cut: as the
+ * list's cell draws its field (`drawsAsText`). A title or address column of
+ * another type (a checkbox, chips, an image) is left as it is: a capped box
+ * would clip what it draws and move a centred checkbox, and its tooltip
+ * would read nothing useful. The built-in title and address columns name no
+ * field type: they are text.
+ */
+function drawsText(column: NextlyColumn<Record<string, unknown>>): boolean {
+  return column.fieldType === undefined || drawsAsText(column.fieldType);
+}
+
+/**
+ * `columns` with the title's and the address's cells capped, each by its
+ * own width: a long title or slug no longer widens its column past the cap,
+ * and where the window is narrower still, the column gives way (`shrink`)
+ * and its text is cut sooner. So a list with its default columns fits a
+ * narrow window, and the whole text is in the cell's tooltip.
+ */
+function withCappedText(
+  columns: readonly NextlyColumn<Record<string, unknown>>[],
+  titleField: string | undefined
+): readonly NextlyColumn<Record<string, unknown>>[] {
+  return columns.map(column => {
+    const cell = column.cell;
+    const shrink =
+      column.name === titleField
+        ? "title"
+        : column.name === "slug"
+          ? "address"
+          : undefined;
+    if (shrink === undefined || cell === undefined || !drawsText(column)) {
+      return column;
+    }
+    const cap = shrink === "title" ? CAPPED_TITLE_CELL : CAPPED_ADDRESS_CELL;
+    return {
+      ...column,
+      shrink,
+      cell: context => <CappedText className={cap}>{cell(context)}</CappedText>,
+    };
+  });
+}
+
+/**
+ * `columns` with `marks` drawn after the title in the title column: the
+ * column's own cell first, as it is drawn without them, then the marks.
+ */
+function withTitleMarks(
+  columns: readonly NextlyColumn<Record<string, unknown>>[],
+  titleField: string | undefined,
+  marks: ((row: Record<string, unknown>) => ReactNode) | undefined
+): readonly NextlyColumn<Record<string, unknown>>[] {
+  if (marks === undefined) return columns;
+  return columns.map(column => {
+    const cell = column.cell;
+    if (column.name !== titleField || cell === undefined) return column;
+    return {
+      ...column,
+      cell: context => (
+        // Held to the cell's width: without a limit the row is as wide as the
+        // title's own cap, and a title whose column has given way is drawn
+        // over the next one. Within it the title is cut and the marks stay
+        // whole.
+        <span className="inline-flex max-w-full min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate">{cell(context)}</span>
+          {marks(context.row)}
+        </span>
+      ),
+    };
+  });
+}
+
+/**
  * The table's row selection, and the bulk actions it is offered for. Rows are
  * selectable only when some bulk action is offered on them, and a row's
  * Delete only with the delete permission. A plugin's declared bulk action
@@ -303,6 +421,42 @@ function useEntryTableSelection(
     offered,
     ...useEntrySelection(offered.any || declaredBulkActions.length > 0),
   };
+}
+
+/**
+ * A plugin's holds on the rows shown, and on the rows selected on another
+ * page, read once for all of them: a selection kept across pages still
+ * holds Delete selected for a held row no longer on screen. While the
+ * selection is among the rows shown, the read is the shown rows' alone.
+ */
+function useShownRowHolds(
+  collection: string,
+  entries: readonly EntryRow[],
+  selected: readonly string[]
+): ReadonlyMap<string, EntryHolds> {
+  const ids = useMemo(() => {
+    const shown = entries.map(rowId);
+    const onScreen = new Set(shown);
+    return [...shown, ...selected.filter(id => !onScreen.has(id))];
+  }, [entries, selected]);
+  return useActionHolds(collection, ids);
+}
+
+/**
+ * Why Delete selected can't run: the reason a plugin holds the first held
+ * row's Delete, where any selected row is held. The whole action is held
+ * rather than the row skipped, so a delete never quietly leaves out a row
+ * the author chose.
+ */
+function bulkDeleteHold(
+  holds: ReadonlyMap<string, EntryHolds>,
+  selected: readonly string[]
+): string | undefined {
+  for (const id of selected) {
+    const reason = holds.get(id)?.delete;
+    if (reason !== undefined) return reason;
+  }
+  return undefined;
 }
 
 /** Plugins' declared bulk actions as the bulk bar draws them, judged on `selected`. */
@@ -352,6 +506,7 @@ export const EntryTable: ForwardRefExoticComponent<
     declaredRowActions,
     declaredBulkActions,
     declaredColumns,
+    titleMarks,
     createdFrom = "",
     createdTo = "",
     updatedFrom = "",
@@ -400,14 +555,20 @@ export const EntryTable: ForwardRefExoticComponent<
   // Plugins' declared columns are drawn after them and always shown: they
   // arrive only once the reader is known, and the chooser's stored choice is
   // kept against a fixed set of columns, so they are not offered there.
-  const columns = useMemo(
-    () => [...ownColumns, ...(declaredColumns ?? [])],
-    [ownColumns, declaredColumns]
-  );
-
   const titleField = useMemo(
     () => getEntryTitleField(collection),
     [collection]
+  );
+  const columns = useMemo(
+    () => [
+      ...withTitleMarks(
+        withCappedText(ownColumns, titleField),
+        titleField,
+        titleMarks
+      ),
+      ...(declaredColumns ?? []),
+    ],
+    [ownColumns, titleField, titleMarks, declaredColumns]
   );
 
   // The workflow's moves over the selection, each refusal named by the row's title.
@@ -434,7 +595,7 @@ export const EntryTable: ForwardRefExoticComponent<
   // columns from too.
   const pass = usePluginColumnsPass();
   const columnsDeciding = useMemo(
-    () => pluginColumnsDeciding(collection.slug, registered, pass),
+    () => pluginColumnsDeciding(collection.slug, registered, pass, true),
     [collection.slug, registered, pass]
   );
   const holdForColumns = useHoldForDecidingColumns(
@@ -483,6 +644,9 @@ export const EntryTable: ForwardRefExoticComponent<
   // Row navigation + actions
   // -------------------------------------------------------------------------
 
+  // Why a plugin holds a row's Delete now, read once for the rows shown.
+  const holds = useShownRowHolds(collection.slug, entries, selected);
+
   const rowActions = useMemo(
     () =>
       (row: EntryRow): RowAction<EntryRow>[] => {
@@ -507,6 +671,9 @@ export const EntryTable: ForwardRefExoticComponent<
               ),
             onSelect: () => navigateTo(way.address),
           })),
+          // Plugins' actions before Delete, so the destructive action is
+          // last in the menu, set apart, as the builder's menus keep it.
+          ...(declaredRowActions ?? []),
           ...(offered.delete
             ? [
                 {
@@ -514,14 +681,14 @@ export const EntryTable: ForwardRefExoticComponent<
                   label: "Delete",
                   icon: <Trash2 className="h-4 w-4" />,
                   destructive: true,
+                  disabledReason: () => holds.get(id)?.delete,
                   onSelect: () => onDelete(id),
                 },
               ]
             : []),
-          ...(declaredRowActions ?? []),
         ];
       },
-    [onEdit, rowWaysIn, onDelete, offered.delete, declaredRowActions]
+    [onEdit, rowWaysIn, onDelete, offered.delete, declaredRowActions, holds]
   );
 
   // -------------------------------------------------------------------------
@@ -730,6 +897,7 @@ export const EntryTable: ForwardRefExoticComponent<
               selectedCount={selected.length}
               collection={collection}
               onDelete={() => onBulkDelete(selected)}
+              deleteHold={bulkDeleteHold(holds, selected)}
               onUpdate={
                 onBulkUpdate
                   ? data => onBulkUpdate(selected, data, versions)
@@ -772,11 +940,17 @@ export const EntryTable: ForwardRefExoticComponent<
         // No selection removes the checkbox column, on every width.
         selection={selection}
         rowActions={rowActions}
+        // Each row's actions button is named for the entry, by what the
+        // entry is called rather than everything its title cell draws.
+        rowActionsLabel={row =>
+          rowActionsName(entryTitleValue(row, titleField))
+        }
         sort={sort}
         onSortChange={onSortChange}
         rowHref={row => entryHref(rowId(row))}
         primaryColumn={titleField}
         registryKey={collection.slug}
+        registryCollection
         ariaLabel="Entries table"
         emptyMessage={
           globalFilter

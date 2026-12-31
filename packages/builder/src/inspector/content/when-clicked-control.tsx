@@ -27,6 +27,7 @@ import { findNode, optionLabel } from "@nextlyhq/blocks-engine";
 import { whenClickedOf } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
+import { FieldRow } from "../field-row";
 import { HeldByLock } from "../held-by-lock";
 import { propLabel, type EditableProp } from "../inspector";
 
@@ -160,36 +161,35 @@ export function WhenClickedField({
   return (
     <div className="nx-when-clicked" data-content-control="when-clicked">
       <HeldByLock reasonId={held ? reasonId : undefined}>
-        {/* In the column the other rows' fields take beside their bind
-            buttons, so its edges line up with theirs. */}
-        <div className="nx-binding-row">
-          <div className="nx-inspector__field" data-content-control="select">
-            {/* Named by the section it heads, which already says the words,
-              so the row draws the choices alone. */}
-            <SegmentedChoice
-              id={id}
-              labelledBy={`${id}-label`}
-              options={options}
-              labels={options.map(labelOf)}
-              value={shown}
-              disabled={held}
-              // Only the choice is written, so a stored link stays for the
-              // next time Link is chosen. Following the gallery is the
-              // picture's own choice cleared.
-              onChoose={next => {
-                if (next === shown) return;
-                onCommitMany({
-                  [group.choice]: next === FOLLOW_GALLERY ? undefined : next,
-                });
-              }}
-            />
-            <span id={`${id}-label`} hidden>
-              {prop === undefined
-                ? "When clicked"
-                : propLabel(prop.name, prop.schema)}
-            </span>
-          </div>
-        </div>
+        {/* A choice, beside its name as every choice is; its control ends
+            at the edge every row's does, the end slot kept after it. */}
+        <FieldRow
+          label={
+            prop === undefined
+              ? "When clicked"
+              : propLabel(prop.name, prop.schema)
+          }
+          labelId={`${id}-label`}
+          data-content-control="select"
+        >
+          <SegmentedChoice
+            id={id}
+            labelledBy={`${id}-label`}
+            options={options}
+            labels={options.map(labelOf)}
+            value={shown}
+            disabled={held}
+            // Only the choice is written, so a stored link stays for the
+            // next time Link is chosen. Following the gallery is the
+            // picture's own choice cleared.
+            onChoose={next => {
+              if (next === shown) return;
+              onCommitMany({
+                [group.choice]: next === FOLLOW_GALLERY ? undefined : next,
+              });
+            }}
+          />
+        </FieldRow>
       </HeldByLock>
       {shown === "link" ? (
         <LinkGroupField group={group.link} {...context} />

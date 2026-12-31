@@ -154,9 +154,10 @@ export function readingLists(prefix: string): object[] {
 
 /**
  * Open the builder on a page with the page data meter showing in the top
- * bar: the page's own count is read from Page settings, then the site's
- * limit is lowered to it, so the page is at its limit and the bar shows the
- * meter, near it. The count is the page's, whatever the list reads.
+ * bar: the page's own count is read from Page checks, which says it at every
+ * level (the meter shows only near the limit), then the site's limit is
+ * lowered to it, so the page is at its limit and the bar shows the meter,
+ * near it. The count is the page's, whatever the list reads.
  */
 export async function openWithMeter(
   page: Page,
@@ -164,13 +165,22 @@ export async function openWithMeter(
   options: { width?: number; height?: number; theme?: Theme } = {}
 ): Promise<{ count: number; limit: number }> {
   await openBuilder(page, id, options);
-  const settingsLine = page.locator('.nx-read-meter[data-place="settings"]');
-  await expect(settingsLine).toHaveText(/^Page data: \d+ of \d+/, {
+  await page
+    .locator('[data-topbar="end"]')
+    .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })
+    .click();
+  const content = page
+    .getByRole("dialog", { name: "Page checks" })
+    .getByRole("region", { name: "Content and data" });
+  await expect(content).toContainText(/Content this page loads: \d+ of \d+/, {
     timeout: 60_000,
   });
   const count = Number(
-    /Page data: (\d+) of/.exec((await settingsLine.textContent()) ?? "")?.[1]
+    /Content this page loads: (\d+) of/.exec(
+      (await content.textContent()) ?? ""
+    )?.[1]
   );
+  await page.keyboard.press("Escape");
   // One past the count: near the limit (80% or more of it), with every read
   // the page makes still allowed, so the meter is "near", never "over".
   const limit = count + 1;
@@ -220,4 +230,25 @@ export async function revealGapAdd(page: Page, add: Locator): Promise<void> {
 /** The editor's top bar. */
 export function topBar(page: Page) {
   return page.locator('header[aria-label="Editor actions"]');
+}
+
+/**
+ * Open a section of the right panel's shown tab by its heading, unless it is
+ * open already. Only a tab's first section opens by itself: a section that
+ * holds values says so on its heading and stays closed until it is opened.
+ */
+export async function openPanelSection(
+  page: Page,
+  tab: "Content" | "Style" | "Advanced",
+  section: string
+): Promise<void> {
+  const heading = page
+    .getByRole("tabpanel", { name: tab })
+    .getByRole("button", {
+      name: new RegExp(`^${section}(\\s?has changes)?$`),
+    });
+  if ((await heading.getAttribute("aria-expanded")) !== "true") {
+    await heading.click();
+  }
+  await expect(heading).toHaveAttribute("aria-expanded", "true");
 }

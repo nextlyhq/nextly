@@ -49,6 +49,14 @@ export function presentedApiKey(request: Request): string | null {
 }
 
 /**
+ * Whether `token` has a signed token's shape: three dot-separated parts. An
+ * API key has no dot in it, so the two can't be taken for each other.
+ */
+export function isSignedToken(token: string): boolean {
+  return token.split(".").length === 3;
+}
+
+/**
  * The user whose session verifies, as every session reader verifies it: the
  * signature, the expiry and the account's revocation, through `getSession`.
  * A read that fails is no session: the request then spends the budget of

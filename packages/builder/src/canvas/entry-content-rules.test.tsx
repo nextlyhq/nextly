@@ -21,7 +21,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { blockDuplication } from "./duplicate-block";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   duplicationRefusal,
   entryContentRefusal,
@@ -268,7 +268,7 @@ describe("saving a selection holding Entry content as a section or a component",
   const anyParent = { parentsOf: () => undefined };
   const offer = { mayCreate: true, mayUpdatePattern: true };
   const PATTERN =
-    "Entry content belongs in its template, so it can’t be saved to Saved sections.";
+    "Entry content belongs in its template, so it can’t be saved to Sections.";
   const COMPONENT =
     "Entry content belongs in its template, so it can’t be saved in a component.";
   const box = {
@@ -293,7 +293,7 @@ describe("saving a selection holding Entry content as a section or a component",
     ).find(action => action.id === id);
   }
 
-  it("dims Save as section…, Update a saved section and Turn into component…, saying why", () => {
+  it("dims Save as section…, Update a section and Turn into component…, saying why", () => {
     // The block holding it, and the two of them selected together.
     for (const ids of [["box"], ["ec"], ["box", "h"]]) {
       expect(verb(ids, "save-as-pattern"), ids.join()).toMatchObject({

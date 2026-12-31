@@ -74,7 +74,7 @@ export interface CopiedBlocks {
 
 /** Said when copied blocks come from another site. */
 export const FOREIGN_SITE_REFUSAL =
-  "These blocks were copied on another site, so they can’t be pasted here. To move blocks between sites, save them as a section, then use Export and Import on the Saved sections list.";
+  "These blocks were copied on another site, so they can’t be pasted here. To move blocks between sites, save them as a section, then use Export and Import on the Sections list.";
 
 /** Said when copied blocks were written in a format this builder does not read. */
 export const OTHER_VERSION_REFUSAL =

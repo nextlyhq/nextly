@@ -10,20 +10,22 @@
  *   overlap, at Fit and at 100%, its text the same size at both. A card
  *   centred on the screen lands on the footer.
  * - "＋ Add a block" opens the picker by the button and adds at the page's
- *   top level, with the left side open and hidden; "Insert a saved section"
- *   opens Add on its Saved sections tab with focus in its search, and a
- *   saved section clicked there lands at the top level.
+ *   top level, with the left side open and hidden; "Add a section"
+ *   opens Add on its Sections tab with focus in its search, and a
+ *   section clicked there lands at the top level.
  * - A Heading dragged from Add onto the start area lands at the top level,
  *   and the area shows as where it drops while it is dragged.
  * - By keyboard alone: Tab to "＋ Add a block", Enter, Enter, and the caret
  *   is in the new Heading.
- * - An empty page opens on Add, though Layers was last open; with the left
- *   side hidden, it stays hidden. Selecting, deselecting and emptying a page
+ * - An empty page opens with the left side as the author left it (Layers
+ *   stays Layers, Add is not opened for it), and with it hidden, it stays
+ *   hidden; the start area offers "Start typing", "＋ Add a block" and the
+ *   saved section either way. Selecting, deselecting and emptying a page
  *   neither opens nor closes a side, nor changes the canvas's width.
  * - The published empty page draws no start area.
  *
  * Each test makes its own pages, named uniquely, so no lock is needed: the
- * Layout is the page's own choice, not the site's default.
+ * header and the footer are the page's own choice, not the site's default.
  *
  * @module tests/builder-canvas-start-area.spec
  */
@@ -36,6 +38,7 @@ import {
 
 import { canvasRoot, structure } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { partComponent } from "./support/site-parts";
 import { includingHidden, test } from "./support/test";
 
 const API = "/admin/api";
@@ -60,46 +63,35 @@ function heading(id: string, text: string) {
   return { id, type: "core/heading", version: 1, props: { text, level: "h2" } };
 }
 
-/** A Layout with a header and a footer, each a component of one heading. */
-async function createLayout(request: APIRequestContext): Promise<string> {
+/** A header and a footer, each a component of one heading, and their ids. */
+async function createParts(
+  request: APIRequestContext
+): Promise<{ header: string; footer: string }> {
   const t = stamp();
-  const part = (area: string) =>
-    created(request, `${API}/collections/components/entries`, {
+  const part = (area: "header" | "footer") =>
+    partComponent(request, {
       title: `Start ${area} ${t}`,
       slug: `start-${area}-${t}`,
-      status: "published",
-      content: {
-        formatVersion: 1,
-        kind: "component",
-        nodes: [heading(`${area}-h`, `The ${area}`)],
-      },
+      area,
+      nodes: [heading(`${area}-h`, `The ${area}`)],
     });
-  const header = await part("header");
-  const footer = await part("footer");
-  return created(request, `${API}/collections/layouts/entries`, {
-    title: `Start layout ${t}`,
-    slug: `start-layout-${t}`,
-    areas: [
-      { area: "header", component: header },
-      { area: "footer", component: footer },
-    ],
-    status: "published",
-  });
+  return { header: await part("header"), footer: await part("footer") };
 }
 
-/** An empty page titled "About us …", in its own Layout, and its title. */
+/** An empty page titled "About us …", with its own header and footer, and its title. */
 async function createEmptyPage(
   request: APIRequestContext,
   nodes: readonly object[] = []
 ): Promise<{ id: string; title: string }> {
   const t = stamp();
-  const layout = await createLayout(request);
+  const { header, footer } = await createParts(request);
   const title = `About us ${t}`;
   const id = await created(request, PAGES, {
     title,
     slug: `about-us-${t}`,
     status: "draft",
-    layout,
+    header,
+    footer,
     content: { formatVersion: 1, kind: "page", nodes },
   });
   return { id, title };
@@ -123,7 +115,7 @@ function addBlock(page: Page): Locator {
 
 function savedSection(page: Page): Locator {
   return startArea(page).getByRole("button", {
-    name: "Insert a saved section",
+    name: "Add a section",
   });
 }
 
@@ -234,7 +226,7 @@ test.describe("the start area of an empty page", () => {
     }
   });
 
-  test("inserts a saved section from its own tab, with the left side open and hidden", async ({
+  test("inserts a section from its own tab, with the left side open and hidden", async ({
     page,
   }) => {
     const t = stamp();
@@ -255,10 +247,14 @@ test.describe("the start area of an empty page", () => {
       await openBuilder(page, id);
       if (hidden) await hideLeft(page);
       await savedSection(page).click();
-      await expect(
-        page.getByRole("tab", { name: "Saved sections" })
-      ).toHaveAttribute("aria-selected", "true");
-      const search = page.getByRole("combobox", { name: "Insert a block" });
+      await expect(page.getByRole("tab", { name: "Sections" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+      // The Sections tab names its search for what it adds.
+      const search = page.getByRole("combobox", {
+        name: "Add a section",
+      });
       await expect(search).toBeFocused();
       await search.fill(name);
       await page.getByRole("option", { name: new RegExp(name) }).click();
@@ -276,6 +272,11 @@ test.describe("the start area of an empty page", () => {
     ) {
       await railButton(page, "Add").click();
     }
+    // The editor's canvas is mounted into the frame once the frame's page is
+    // ready, after the region and the start area are drawn. A press before
+    // then has no canvas to drag onto and is left alone, so the drag waits
+    // for the canvas itself, not only its region.
+    await expect(await canvasRoot(page)).toBeAttached({ timeout: 60_000 });
     await startArea(page).scrollIntoViewIfNeeded();
     const from = await page
       .getByRole("option", { name: "Heading", exact: true })
@@ -331,7 +332,7 @@ test.describe("the start area of an empty page", () => {
 test.describe("the panels around an empty page", () => {
   test.describe.configure({ timeout: 240_000 });
 
-  test("an empty page opens on Add though Layers was last open, and a hidden left side stays hidden", async ({
+  test("an empty page opens with the left side as it was, and a hidden left side stays hidden", async ({
     page,
   }) => {
     // Layers left open on a page with a block.
@@ -349,15 +350,24 @@ test.describe("the panels around an empty page", () => {
       "true"
     );
 
+    // An empty page doesn't open Add by itself: its start area offers the
+    // ways in on the canvas, "Start typing" first.
     const empty = await createEmptyPage(page.request);
     await openBuilder(page, empty.id);
-    await expect(railButton(page, "Add")).toHaveAttribute(
+    await expect(
+      startArea(page).getByRole("button", { name: "Start typing" })
+    ).toBeVisible();
+    await expect(railButton(page, "Layers")).toHaveAttribute(
       "aria-pressed",
       "true"
     );
+    await expect(railButton(page, "Add")).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
     await expect(
       page.getByRole("combobox", { name: "Insert a block" })
-    ).toBeVisible();
+    ).toBeHidden();
 
     // Hidden by the author, it stays hidden on the next empty page; the
     // start area still offers both ways in.
@@ -383,7 +393,7 @@ test.describe("the panels around an empty page", () => {
     const sides = async () => ({
       left: await leftToggle(page).getAttribute("aria-pressed"),
       inspector: await page
-        .getByRole("button", { name: "Inspector", exact: true })
+        .getByRole("button", { name: "Right panel", exact: true })
         .getAttribute("aria-pressed"),
       width: Math.round(
         (await page.getByRole("region", { name: "Canvas" }).boundingBox())

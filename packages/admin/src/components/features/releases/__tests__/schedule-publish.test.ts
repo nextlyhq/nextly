@@ -11,7 +11,7 @@ import {
   defaultScheduleWall,
   scheduledReleaseTitle,
   scheduleTimeProblem,
-} from "../schedule-publish";
+} from "../schedule-dialog";
 
 describe("the release's name", () => {
   it("is the document's title", () => {

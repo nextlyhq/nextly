@@ -14,7 +14,6 @@
  * assigned offers Unassign.
  *
  * @module components/features/entries/review/AssignPicker
- * @experimental
  */
 
 import {
@@ -120,6 +119,7 @@ export function AssignPicker({
   // People are read once the menu is first opened, and only for a person who
   // may list them: the roles alone are offered to everyone else.
   const [opened, setOpened] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [search, setSearch] = useState("");
   const mayListPeople = has("read-users");
   const people = useUsers(peopleQuery(search), {
@@ -142,14 +142,24 @@ export function AssignPicker({
   };
 
   return (
-    <DropdownMenu onOpenChange={open => open && setOpened(true)}>
+    <DropdownMenu
+      open={menuOpen}
+      onOpenChange={open => {
+        // An assignment on its way keeps the menu shut rather than the button
+        // disabled: the menu hands focus back to the button as it closes, and
+        // a disabled button would drop it to the page.
+        if (open && assign.isPending) return;
+        setMenuOpen(open);
+        if (open) setOpened(true);
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
           size="sm"
           variant="outline"
           className="h-7 self-start px-2 text-xs"
-          disabled={assign.isPending}
+          aria-disabled={assign.isPending ? true : undefined}
         >
           Assign…
         </Button>

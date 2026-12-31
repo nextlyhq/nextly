@@ -98,7 +98,7 @@ async function expose(page: Page, prop: string, name: string): Promise<void> {
 }
 
 function fieldsList(page: Page): Locator {
-  return page.getByRole("region", { name: "Fields" });
+  return page.getByRole("region", { name: "Properties" });
 }
 
 test.describe("a component's exposed fields", () => {
@@ -114,9 +114,16 @@ test.describe("a component's exposed fields", () => {
     await select(page, "cf-heading");
     await expose(page, "text", "Headline");
     await expose(page, "level", "Heading level");
-    await page
-      .getByRole("button", { name: "Let each page hide Heading" })
-      .click();
+    // Whether the block shows is one of Advanced's Visibility settings, and
+    // the next blocks' props are back on Content.
+    const tabs = page.getByTestId("inspector");
+    await tabs.getByRole("tab", { name: "Advanced" }).click();
+    const hide = page.getByRole("button", {
+      name: "Let each page hide Heading",
+    });
+    await hide.click();
+    await expect(hide).toHaveAttribute("aria-pressed", "true");
+    await tabs.getByRole("tab", { name: "Content" }).click();
 
     await select(page, "cf-body");
     await expose(page, "content", "Body");
@@ -153,7 +160,9 @@ test.describe("a component's exposed fields", () => {
       ["Call to action", "Link"],
     ] as const) {
       const item = list.getByRole("listitem").filter({
-        has: page.getByRole("textbox", { name: `Name of the field ${name}` }),
+        has: page.getByRole("textbox", {
+          name: `Name of the property ${name}`,
+        }),
       });
       await expect(item).toHaveCount(1);
       // The type is the row's icon, named for a screen reader.
@@ -189,14 +198,15 @@ test.describe("a component's exposed fields", () => {
 
     const list = fieldsList(page);
     await list
-      .getByRole("button", { name: "Remove the field Headline" })
+      .getByRole("button", { name: "Remove the property Headline" })
       .click();
     const dialog = page.getByRole("dialog", {
-      name: "Remove the field “Headline”?",
+      name: "Remove the property “Headline”?",
     });
     await expect(dialog).toBeVisible();
+    // "Property", the editor's word for a component's field.
     await expect(dialog).toContainText(
-      "every use of it that set this field loses its value"
+      "every use of it that set this property loses its value"
     );
     await expect(dialog).toContainText(
       "Night: loses its value, and with nothing left it shows the defaults"
@@ -207,12 +217,12 @@ test.describe("a component's exposed fields", () => {
     await expect(list.getByRole("listitem")).toHaveCount(1);
 
     await list
-      .getByRole("button", { name: "Remove the field Headline" })
+      .getByRole("button", { name: "Remove the property Headline" })
       .click();
-    await dialog.getByRole("button", { name: "Remove field" }).click();
+    await dialog.getByRole("button", { name: "Remove property" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(list.getByRole("listitem")).toHaveCount(0);
-    await expect(list).toContainText("No fields yet");
+    await expect(list).toContainText("No properties yet");
   });
 
   test("never gives a new field the id of one a published removal retired", async ({

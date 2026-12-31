@@ -23,6 +23,7 @@ import type { EntryDesignsResponse } from "../templates/entry-designs-contract";
 
 type Provider = (ctx: {
   target: string;
+  collection?: boolean;
   deciding?: (until: Promise<unknown>) => unknown[];
 }) => unknown[];
 type Transform = (columns: { name: string }[]) => { name: string }[];
@@ -94,7 +95,12 @@ function answer(
       templateReadable: true,
       templateAllowed: true,
       mayCreateTemplate: false,
-      mayGiveDesign: false,
+      alternates: [],
+      picks: {},
+      mayPick: false,
+      mayMakeTemplate: false,
+      servedBySite: null,
+      address: "/blog",
       entry: null,
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },
@@ -106,14 +112,22 @@ function answer(
 /** What the providers said their columns wait on, by list, as last asked. */
 const decidingOn = new Map<string, Promise<unknown>>();
 
-/** Every provider registered for `target` or every list, asked once. */
-function columnsOf(target: string): { name?: string; header?: unknown }[] {
+/**
+ * Every provider registered for `target` or every list, asked once, as a
+ * collection's entry list asks: `collection` true unless given (`false` for a
+ * list that says it is not one, `"unsaid"` for one that does not say).
+ */
+function columnsOf(
+  target: string,
+  collection: boolean | "unsaid" = true
+): { name?: string; header?: unknown }[] {
   decidingOn.delete(target);
   return providers
     .filter(each => each.target === target || each.target === "*")
     .flatMap(each =>
       each.provider({
         target,
+        ...(collection === "unsaid" ? {} : { collection }),
         deciding: until => {
           decidingOn.set(target, until);
           return [];
@@ -161,6 +175,17 @@ function page(ids: string[]) {
 }
 
 describe("the Design column", () => {
+  it("asks nothing about a list that is not a collection's entry list", () => {
+    registerEntryDesignColumn();
+    // Media, users, roles: no read, no column, and nothing to wait on.
+    for (const list of ["media", "users", "roles"]) {
+      expect(columnsOf(list, false)).toEqual([]);
+      expect(decidingOn.has(list)).toBe(false);
+    }
+    expect(reads).toEqual([]);
+    expect(providers.map(each => each.target)).toEqual(["*"]);
+  });
+
   it("is added only to a collection with a template, after one read of it", async () => {
     answers = {
       posts: answer({ id: "t1", title: "Blog post", status: "published" }),
@@ -173,7 +198,9 @@ describe("the Design column", () => {
     // The first draw of each list asks; nothing is added yet, and each list
     // is told its columns wait on that read, so it holds its rows for it.
     expect(columnsOf("posts")).toEqual([]);
-    expect(columnsOf("users")).toEqual([]);
+    // A list that does not say whether it is a collection's entry list (one
+    // drawn by code that predates the flag) is asked about as before.
+    expect(columnsOf("users", "unsaid")).toEqual([]);
     expect(decidingOn.has("users")).toBe(true);
     // A redraw asks nothing more, and waits on the same read.
     const waitedOn = decidingOn.get("users");
@@ -450,6 +477,36 @@ describe("the rows on screen, past a capped answer", () => {
     // One path for the whole page, never one per row.
     expect([...new Set(lookups)]).toEqual([
       "/templates/entry-designs?collection=posts&entries=p1,p2,p9",
+    ]);
+  });
+
+  it("names the alternate a row picked, from one lookup of the page's rows, whatever the collection's answer's size", async () => {
+    const FEATURED = {
+      id: "a1",
+      title: "Blog post · Featured",
+      status: "published",
+    } as const;
+    const whole = answer(BLOG_POST);
+    cellRead = {
+      data: { ...whole, meta: { ...whole.meta, alternates: [FEATURED] } },
+      error: null,
+    };
+    const looked = answer(BLOG_POST);
+    lookupRead = {
+      data: {
+        ...looked,
+        meta: { ...looked.meta, alternates: [FEATURED], picks: { p2: "a1" } },
+      },
+      error: null,
+    };
+    render(page(["p1", "p2"]));
+
+    await waitFor(() =>
+      expect(screen.getByText("Blog post · Featured")).toBeTruthy()
+    );
+    expect(screen.getAllByText("Collection template")).toHaveLength(1);
+    expect([...new Set(lookups)]).toEqual([
+      "/templates/entry-designs?collection=posts&entries=p1,p2",
     ]);
   });
 

@@ -13,6 +13,8 @@
  */
 import {
   defaultSiteTokens,
+  directionRunsAsColumn,
+  displayLinesUp,
   resolveSiteTokens,
   type BreakpointSet,
   type SiteTokenSet,
@@ -86,6 +88,11 @@ export interface ImageSlot {
    * styles say, so no block narrows the slot by its own size.
    */
   readonly siteSizesBlocks?: boolean;
+  /**
+   * Whether the site's defaults for the Image block set a size or a proportion
+   * ({@link imageBaseShaped}); where they do, no picture is sized by its height alone.
+   */
+  readonly imageBaseShaped?: boolean;
 }
 
 /** The slot of a block at the top of a page: each device's whole width. */
@@ -252,7 +259,12 @@ export function imageSizingFor(
    * Whether the site's named classes or block defaults size blocks
    * ({@link siteSizesBlocks}); where they do, no block narrows by its size.
    */
-  sizedBySite = false
+  sizedBySite = false,
+  /**
+   * Whether the site's defaults for the Image block set a size or a proportion
+   * ({@link imageBaseShaped}); where they do, no picture is sized by its height alone.
+   */
+  imageBaseShapedBySite = false
 ): {
   imageCopies?: ImageCopies;
   imageSlot?: ImageSlot;
@@ -266,6 +278,7 @@ export function imageSizingFor(
       ...rootImageSlot(breakpoints),
       ...(defaultColumnGap ? { columnsDivide: true } : {}),
       ...(sizedBySite ? { siteSizesBlocks: true } : {}),
+      ...(imageBaseShapedBySite ? { imageBaseShaped: true } : {}),
     },
     ...(firstBlockId === undefined ? {} : { firstBlockId }),
   };
@@ -372,6 +385,81 @@ export function narrowForOwnSize(slot: ImageSlot, styles: unknown): ImageSlot {
   };
 }
 
+/** The properties that set a block's width or proportion, besides the width it is given. */
+const SHAPING = [
+  "width",
+  "minWidth",
+  "maxWidth",
+  "aspectRatio",
+  "minHeight",
+] as const;
+
+/**
+ * The height a block's own styles set and nothing else could size it by: a length (not a share of
+ * its container) at the base breakpoint in its resting state, no height in any other state or
+ * breakpoint, and no width, minimum or maximum width, aspect ratio or minimum height anywhere.
+ * Undefined otherwise. With its proportions, such a height alone decides how wide a picture is.
+ */
+export function ownHeightAlone(styles: unknown): number | undefined {
+  const byState = recordOf(styles) ?? {};
+  for (const [state, byPoint] of Object.entries(byState)) {
+    for (const [id, stored] of Object.entries(recordOf(byPoint) ?? {})) {
+      const values = recordOf(stored) ?? {};
+      if (SHAPING.some(property => values[property] !== undefined)) {
+        return undefined;
+      }
+      const atRestingBase = state === "base" && id === "base";
+      if (
+        !atRestingBase &&
+        (values.height !== undefined || values.maxHeight !== undefined)
+      ) {
+        return undefined;
+      }
+    }
+  }
+  return fixedLength(recordOf(recordOf(byState.base)?.base)?.height);
+}
+
+/** A slot as wide as a picture `height` tall with these proportions draws, never wider than it was. */
+export function narrowToHeight(
+  slot: ImageSlot,
+  height: number,
+  proportions: number
+): ImageSlot {
+  const drawn = Math.ceil(height * proportions);
+  return {
+    ...slot,
+    devices: slot.devices.map(device => ({
+      ...device,
+      width: Math.min(device.width, drawn),
+    })),
+  };
+}
+
+/** A length in CSS pixels where it is one (`px` or `rem`), not a share of anything. */
+function fixedLength(value: unknown): number | undefined {
+  if (typeof value === "string" && value.trim().endsWith("%")) return undefined;
+  return lengthIn(value, 0);
+}
+
+/**
+ * Whether the site's own defaults for the Image block set a size or a proportion of their own, any
+ * of which a block's height alone cannot see. Read from what the site's sheet is compiled from.
+ */
+export function imageBaseShaped(
+  site: { readonly blockBases?: Readonly<Record<string, unknown>> } | undefined
+): boolean {
+  const base = site?.blockBases?.["core/image"];
+  return Object.values(recordOf(base) ?? {}).some(byPoint =>
+    Object.values(recordOf(byPoint) ?? {}).some(stored => {
+      const values = recordOf(stored) ?? {};
+      return [...SHAPING, "height", "maxHeight"].some(
+        property => values[property] !== undefined
+      );
+    })
+  );
+}
+
 /** The size properties a block's own width is judged by. */
 const OWN_SIZE = ["width", "maxWidth", "minWidth"] as const;
 
@@ -411,17 +499,62 @@ interface SizedNode {
 }
 
 /**
+ * Whether a stored flex direction runs along a row, as the style compiler
+ * reads it (`directionRunsAsColumn`). Unset, a flex box runs as a row; a
+ * value that is not a string is no direction the compiler writes.
+ */
+function runsAsRow(direction: unknown): boolean {
+  if (direction === undefined) return true;
+  return typeof direction === "string" && !directionRunsAsColumn(direction);
+}
+
+/**
+ * The ids of the children a container lines up side by side, as Layout ›
+ * Row does: a flex row set on the node itself, at its base, in its resting
+ * state. That is the layout every device starts from, so a row that stacks
+ * on a phone still counts. `undefined` for a stack, a grid, a plain box, or a
+ * row set only on another device or state; a row a class, a site default or
+ * custom CSS draws is not read, and its children draw as anywhere else.
+ */
+function rowItemsOf(node: SizedNode): readonly string[] | undefined {
+  const base = recordOf(recordOf(recordOf(node.styles)?.base)?.base);
+  if (
+    base === undefined ||
+    typeof base.display !== "string" ||
+    !displayLinesUp(base.display)
+  )
+    return undefined;
+  if (!runsAsRow(base.flexDirection)) return undefined;
+  const children = recordOf(node.slots)?.children;
+  if (!Array.isArray(children)) return undefined;
+  return children.flatMap(child => {
+    const id = recordOf(child)?.id;
+    return typeof id === "string" ? [id] : [];
+  });
+}
+
+/**
  * The context a container hands its children: the slot narrowed by its own
- * size and, for a row of columns, divided among them; and marked eager inside
- * the page's first top-level block. `undefined` where the page sizes no
- * images, so the children are handed nothing new.
+ * size and, for a row of columns, divided among them; marked eager inside
+ * the page's first top-level block; and, for a container laid out as a row,
+ * the ids of the children it lines up (`rowItems`), so an Image among them
+ * draws as one in a row does. By id, so the list never reaches what those
+ * children hold in turn. `undefined` where the page sizes no images and the
+ * container is no row, so the children are handed nothing new.
  */
 export function childImageContext<
-  C extends { imageSlot?: ImageSlot; firstBlockId?: string },
+  C extends {
+    imageSlot?: ImageSlot;
+    firstBlockId?: string;
+    rowItems?: readonly string[];
+  },
 >(ctx: C | undefined, node: SizedNode | undefined): C | undefined {
-  const slot = ctx?.imageSlot;
-  if (ctx === undefined || node === undefined || slot === undefined) {
-    return undefined;
+  if (ctx === undefined || node === undefined) return undefined;
+  const rowItems = rowItemsOf(node);
+  const row = rowItems === undefined ? {} : { rowItems };
+  const slot = ctx.imageSlot;
+  if (slot === undefined) {
+    return rowItems === undefined ? undefined : { ...ctx, ...row };
   }
   let next = narrowForOwnSize(slot, node.styles);
   if (
@@ -438,5 +571,9 @@ export function childImageContext<
   const eager =
     slot.eager === true ||
     (node.id !== undefined && node.id === ctx.firstBlockId);
-  return { ...ctx, imageSlot: eager ? { ...next, eager: true } : next };
+  return {
+    ...ctx,
+    ...row,
+    imageSlot: eager ? { ...next, eager: true } : next,
+  };
 }

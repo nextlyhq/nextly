@@ -328,7 +328,7 @@ describeEachDialect("the in-transaction phase", dialect => {
         "articles",
         id,
         { title: "draft three", _overwrite: true },
-        {}
+        { as: "system" }
       );
     });
 
@@ -450,7 +450,7 @@ describeEachDialect(
           tx,
           "orders",
           { title: "one" },
-          {}
+          { as: "system" }
         );
         const createdId = String(created.id);
         await collections.updateEntryInTransaction(
@@ -458,7 +458,7 @@ describeEachDialect(
           "orders",
           createdId,
           { title: "two", _overwrite: true },
-          {}
+          { as: "system" }
         );
         return createdId;
       });
@@ -489,14 +489,14 @@ describeEachDialect(
             tx,
             "orders",
             { title: "rolled back" },
-            {}
+            { as: "system" }
           );
           await collections.updateEntryInTransaction(
             tx,
             "orders",
             String(created.id),
             { title: "rolled back too", _overwrite: true },
-            {}
+            { as: "system" }
           );
           throw failure;
         })
@@ -541,7 +541,7 @@ describeEachDialect(
           tx,
           "orders",
           { title: "one" },
-          {}
+          { as: "system" }
         );
         return String(created.id);
       });
@@ -553,12 +553,14 @@ describeEachDialect(
           "orders",
           id,
           { title: "two", _overwrite: true },
-          {}
+          { as: "system" }
         );
       });
       // Registered all along now, so the next write runs it.
       await collections.withTransaction(async tx => {
-        await collections.deleteEntryInTransaction(tx, "orders", id, {});
+        await collections.deleteEntryInTransaction(tx, "orders", id, {
+          as: "system",
+        });
       });
 
       expect(handed).toEqual([{ op: "delete", title: "two" }]);
@@ -581,7 +583,7 @@ describeEachDialect(
             tx,
             "orders",
             { title: "refused" },
-            {}
+            { as: "system" }
           );
         })
       );

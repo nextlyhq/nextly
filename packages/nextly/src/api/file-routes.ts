@@ -11,6 +11,11 @@
  *   its bytes as an attachment, or 303 to a link that lasts at most a minute,
  *   as the collection's `delivery` says. A file the caller may not read, one
  *   that does not exist and one not yet ready are one 404.
+ * - `PUT /admin/api/files/local/:token` and `GET /admin/api/files/local/:token`
+ *   are the two ends of the local disk's signed private-file links: the
+ *   bytes of an upload link (answered 204), and the file a download link
+ *   names (200, as the checked download answers). The token alone decides:
+ *   an expired, altered or misused one is refused with 403.
  *
  * A collection without `files`, an upload that does not exist and one that
  * is not the caller's are all answered with the same 404. A cookie-carried
@@ -37,6 +42,7 @@ import {
 import { NextlyError } from "../errors/nextly-error";
 import { ensureServicesInitialized } from "../route-handler";
 import { attachmentDisposition } from "../storage/private-files";
+import { getMediaStorage } from "../storage/storage";
 
 import { PRIVATE_NO_STORE_HEADERS } from "./authenticated-read";
 import {
@@ -69,6 +75,32 @@ function downloadResponse(opened: OpenedFile): Response {
       ...DOWNLOAD_HEADERS,
       "Content-Type": opened.mimeType,
       "Content-Disposition": attachmentDisposition(opened.filename),
+      "Content-Length": String(opened.size),
+      [SKIP_DATE_FORMATTING_HEADER]: "1",
+    },
+  });
+}
+
+/**
+ * The answer for a local download link: the file's bytes, with the headers
+ * the checked download answers with and the type and disposition the link
+ * was signed with. A file gone since the link was made is a 404.
+ */
+async function localFileResponse(token: string): Promise<Response> {
+  const opened = await getMediaStorage()
+    .getLocalPrivateStore()
+    .openDownload(token);
+  if (opened === null) {
+    throw NextlyError.notFound({
+      logContext: { reason: "local-file-link-target-missing" },
+    });
+  }
+  return new Response(opened.stream, {
+    status: 200,
+    headers: {
+      ...DOWNLOAD_HEADERS,
+      "Content-Type": opened.mimeType,
+      "Content-Disposition": opened.disposition,
       "Content-Length": String(opened.size),
       [SKIP_DATE_FORMATTING_HEADER]: "1",
     },
@@ -114,14 +146,29 @@ export const handleFileRoute: (
     method: string,
     routeParams: Record<string, string>
   ): Promise<Response> => {
+    // A local file link carries no cookie and recognises nobody: its token
+    // is the whole credential, so another site sending it is no different
+    // from this one, as for a bucket's signed link.
+    const localLink =
+      method === "receiveLocalFile" || method === "sendLocalFile";
     // Before the body is read or anyone recognised.
-    refuseCrossSiteWrite(request);
+    if (!localLink) refuseCrossSiteWrite(request);
     // A signed-in person's request carries no staff credential, which is
     // what boots the app for other routes, so this one boots it itself, from
     // the handler's own configuration, as the router would.
     await ensureServicesInitialized();
     const slug = routeParams.slug ?? "";
     switch (method) {
+      case "receiveLocalFile":
+        await getMediaStorage()
+          .getLocalPrivateStore()
+          .receiveUpload(routeParams.token ?? "", request);
+        return new Response(null, {
+          status: 204,
+          headers: PRIVATE_NO_STORE_HEADERS,
+        });
+      case "sendLocalFile":
+        return localFileResponse(routeParams.token ?? "");
       case "startFileUpload": {
         const started = await startUpload(
           request,

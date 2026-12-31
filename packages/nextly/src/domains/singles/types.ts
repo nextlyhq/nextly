@@ -17,6 +17,7 @@ import type {
   HookExemptRead,
   TrustBound,
 } from "../../services/collections/trust-grant";
+import type { SuggestionAcceptance } from "../i18n/pipeline/acceptance";
 import type { FieldSources } from "../versions/restored-from";
 
 /**
@@ -114,6 +115,15 @@ export interface GetSingleOptions {
    * @internal
    */
   revisionLocale?: string;
+
+  /**
+   * A read of every translation (`translations: "all"`) judged in `locale`
+   * alone, as each other language is asked alone and withheld where its rule
+   * refuses it (`readLanguagesFor`). The translation page's read only.
+   *
+   * @internal
+   */
+  otherLanguagesAskedAlone?: boolean;
 
   /**
    * The fields to answer with, as a collection read selects them
@@ -266,12 +276,27 @@ export interface UpdateSingleOptions {
    */
   restoredFrom?: FieldSources;
   /**
+   * The suggestion this write accepts, as server code states it: recorded over
+   * what the body claims, and taken out in the write's own transaction. No
+   * client can state one.
+   *
+   * @internal
+   */
+  acceptance?: SuggestionAcceptance;
+  /**
    * Set when this write restores a recorded save of a working draft: its
    * content was never live, so on a published Single it must be held as the
    * working draft. Where the Single can no longer hold one, the write is
    * refused rather than applied to the live row.
    */
   requireHeldDraft?: boolean;
+  /**
+   * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+   * change included, is refused with nothing written (`refuseSaveGoingLive`).
+   *
+   * @internal
+   */
+  staysDraft?: boolean;
   /**
    * Locale for localized fields.
    * Reserved for future i18n support.

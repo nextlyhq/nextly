@@ -1,5 +1,7 @@
 "use client";
 
+import { useCallback } from "react";
+
 import { Check, Copy } from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
 import { useCopyToClipboard } from "@admin/hooks/useCopyToClipboard";
@@ -23,16 +25,50 @@ export function formatId(id: string | null | undefined): string {
 }
 
 /**
+ * What a refused copy says: the id on screen is shortened, so the toast shows
+ * the whole id to copy by hand.
+ */
+function copyRefused(id: string | null | undefined): void {
+  toast.error("Couldn't copy the ID", { description: id ?? "" });
+}
+
+/** Copies a document's id whole, the panel's button's copy. */
+function useCopyDocumentId(id: string | null | undefined): {
+  copied: boolean;
+  copy: () => void;
+} {
+  return useCopyToClipboard(id ?? "", () => copyRefused(id));
+}
+
+/**
+ * "Copy ID" as the title's menu runs it: the id copied whole, each copy that
+ * lands said in a toast, since the menu has closed and no mark beside the id
+ * is on screen. Said from the copy itself rather than from the button's
+ * "copied" mark, which stays on for a moment and so would not say a second
+ * copy made straight after the first.
+ */
+export function useCopyIdAction(id: string | null | undefined): () => void {
+  return useCallback(() => {
+    // A document not yet saved has no id to copy.
+    if (!id) return;
+    if (!navigator.clipboard?.writeText) {
+      copyRefused(id);
+      return;
+    }
+    navigator.clipboard.writeText(id).then(
+      () => toast.success("ID copied"),
+      () => copyRefused(id)
+    );
+  }, [id]);
+}
+
+/**
  * A document's id, shortened, and a control that copies it whole. The rail
  * draws it on a wide screen and the meta strip wherever the rail is not, so
  * the id is offered at every width, copied the same way.
  */
 export function DocumentIdCopy({ id }: { id?: string | null | undefined }) {
-  // The id on screen is shortened, so a copy the browser refuses says so and
-  // shows the whole id to copy by hand.
-  const { copied, copy } = useCopyToClipboard(id ?? "", () =>
-    toast.error("Couldn't copy the ID", { description: id ?? "" })
-  );
+  const { copied, copy } = useCopyDocumentId(id);
 
   return (
     <>

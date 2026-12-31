@@ -38,7 +38,9 @@
  */
 import {
   checkTokenKind,
+  codeNameOf,
   emitTokenBlocks,
+  inStoredOrder,
   tokenDisplayLabel,
   tokenKindExample,
   tokenLabelIssue,
@@ -71,6 +73,7 @@ import {
   renamedInOrder,
   withoutIdentity,
 } from "./colour-groups";
+import { isWidth, siteDefaultFirst, type NamedValue } from "./widths";
 
 /**
  * What each kind is called in the interface.
@@ -81,7 +84,7 @@ import {
  * own identifier.
  */
 export const TOKEN_KIND_LABELS: Readonly<Record<TokenKind, string>> = {
-  color: "Colour",
+  color: "Color",
   dimension: "Size",
   fontFamily: "Font",
   fontWeight: "Weight",
@@ -168,6 +171,8 @@ export interface TokenRow {
   /** What the author reads and edits. */
   readonly name: string;
   readonly kind: TokenKind;
+  /** What it says it is for, where it says: a kind of spacing, or width. */
+  readonly purpose?: SiteToken["purpose"];
   /** The value for the mode being shown, falling back to light. */
   readonly value: string;
   /**
@@ -276,6 +281,7 @@ function rowOf(
     identity: tokenIdentity(token),
     name: token.name,
     kind: token.kind,
+    purpose: token.purpose,
     value: own ?? token.values.light,
     inherited: own === undefined,
     issues:
@@ -355,7 +361,7 @@ export function tokenNameIssue(
   name: string
 ): string | undefined {
   const trimmed = name.trim();
-  if (trimmed === "") return "A token needs a name.";
+  if (trimmed === "") return "A variable needs a name.";
   // Asked of the token the rename would PRODUCE, not of the label alone. A
   // rename keeps a working identity pinned, so a long label is fine — but where
   // the current identity is one the engine cannot write, the rename re-pins to
@@ -375,7 +381,7 @@ export function tokenNameIssue(
     return `A name holds at most ${MAX_TOKEN_NAME_SEGMENTS} dot-separated parts.`;
   }
   if (problem?.reason === "length") {
-    return `A name is at most ${MAX_TOKEN_NAME_LENGTH} characters when it is what the token is written under.`;
+    return `A name is at most ${MAX_TOKEN_NAME_LENGTH} characters when it is what the variable is written under.`;
   }
   // Compared by the custom property each token is WRITTEN under, not by the
   // name an author reads. The mapping is deliberately not injective — a dot and
@@ -389,7 +395,7 @@ export function tokenNameIssue(
   // reads: two tokens answering to one name is a table nobody can use, whatever
   // each is written under.
   if (others.some(token => token.name === trimmed)) {
-    return `Another token is already called "${trimmed}".`;
+    return `Another variable is already called "${trimmed}".`;
   }
 
   // And this one is what the engine writes. The name-to-property mapping is
@@ -563,9 +569,9 @@ const LINE_HEIGHT_REFUSAL =
 export const LINE_HEIGHT_MIXED =
   "Light and dark line heights are both numbers, like 1.4, or both lengths, like 24px. Use the light value first to change which.";
 
-/** Whether a variable is a line height of the type scale, by its code name. */
-function isLineHeightToken(token: { name: string }): boolean {
-  return token.name.startsWith(LINE_HEIGHT_PREFIX);
+/** Whether a variable is a line height, by its code name; a width is none. */
+function isLineHeightToken(token: NamedValue): boolean {
+  return !isWidth(token) && token.name.startsWith(LINE_HEIGHT_PREFIX);
 }
 
 /**
@@ -823,13 +829,13 @@ const VARIABLE_GROUPS: readonly VariableGroup[] = [
 
 /** Each group's heading, in plain words. */
 const VARIABLE_GROUP_LABELS: Readonly<Record<VariableGroup, string>> = {
-  colours: "Colours",
+  colours: "Colors",
   type: "Type scale",
   fonts: "Fonts and weights",
   spacing: "Spacing",
   radius: "Radius",
   shadows: "Shadows",
-  content: "Content width",
+  content: "Widths",
   other: "Other values",
 };
 
@@ -898,8 +904,6 @@ const SPACING_PREFIXES = ["space.", "spacing.", "gap."];
  */
 const BUTTON_PADDING_PREFIX = "button.padding";
 
-/** The site's content width, which has a group of its own. */
-const CONTENT_WIDTH = "content.width";
 const RADIUS_PREFIX = "radius.";
 
 /** The families a length variable belongs to, each made for its own fields. */
@@ -908,21 +912,21 @@ export type LengthFamily = "font-size" | "line-height" | "spacing" | "radius";
 /**
  * The family a length variable belongs to, read from its code name as the
  * Design panel groups it, or `undefined` for a length that names none (a
- * content width) and for anything that is not a length.
+ * width) and for anything that is not a length.
  *
  * The inspector offers each field its own family, so a padding lists the
  * spacing steps and a radius the radii; asked here so the Design panel's
  * groups and the inspector's lists cannot disagree about what a variable is.
  */
-export function lengthFamilyOf(token: {
-  name: string;
-  kind: TokenKind;
-}): LengthFamily | undefined {
+export function lengthFamilyOf(token: NamedValue): LengthFamily | undefined {
+  if (isWidth(token)) return undefined;
   const type = typeScaleProperty(token);
   if (type !== undefined) return type;
   if (token.kind !== "dimension") return undefined;
   if (token.name.startsWith(RADIUS_PREFIX)) return "radius";
-  return SPACING_PREFIXES.some(prefix => token.name.startsWith(prefix))
+  // One that says what spacing it is for is spacing, whatever its name.
+  return token.purpose !== undefined ||
+    SPACING_PREFIXES.some(prefix => token.name.startsWith(prefix))
     ? "spacing"
     : undefined;
 }
@@ -936,10 +940,10 @@ export function lengthFamilyOf(token: {
  * once so the panel's "Type scale" group and the inspector's offer of a type
  * size only where text is sized cannot disagree about what a type size is.
  */
-export function typeScaleProperty(token: {
-  name: string;
-  kind: TokenKind;
-}): "font-size" | "line-height" | undefined {
+export function typeScaleProperty(
+  token: NamedValue
+): "font-size" | "line-height" | undefined {
+  if (isWidth(token)) return undefined;
   if (token.kind !== "dimension" && token.kind !== "number") return undefined;
   if (token.name.startsWith(SIZE_PREFIX)) return "font-size";
   if (token.name.startsWith(LINE_HEIGHT_PREFIX)) return "line-height";
@@ -953,13 +957,10 @@ export function typeScaleProperty(token: {
  *
  * Exported so the inspector's variable list groups exactly as Design does.
  */
-export function variableGroupOf(token: {
-  name: string;
-  kind: TokenKind;
-}): VariableGroup {
+export function variableGroupOf(token: NamedValue): VariableGroup {
   if (token.kind === "color") return "colours";
   if (token.kind === "shadow") return "shadows";
-  if (token.name === CONTENT_WIDTH) return "content";
+  if (isWidth(token)) return "content";
   if (token.kind === "fontFamily" || token.kind === "fontWeight") {
     return "fonts";
   }
@@ -988,6 +989,7 @@ export interface VariableEntry {
 
 /** A row's kind in words, as the panel tells two rows of one name apart. */
 function kindWordOf(row: TokenRow): string {
+  if (isWidth(row)) return "width";
   const family = lengthFamilyOf(row);
   if (family === "font-size") return "type size";
   if (family === "line-height") return "line height";
@@ -1046,7 +1048,7 @@ export function variableGroups(
   const stored = tokens?.tokens ?? [];
   const lineHeights = new Map<string, TokenRow>();
   for (const row of rows) {
-    if (row.name.startsWith(LINE_HEIGHT_PREFIX)) {
+    if (isLineHeightToken(row)) {
       lineHeights.set(row.name.slice(LINE_HEIGHT_PREFIX.length), row);
     }
   }
@@ -1086,22 +1088,44 @@ export function variableGroups(
 
 /**
  * A group's rows in the order they are listed: colours in the site's colour
- * order, the one every picker lists them in; any other kind as stored.
+ * order; every other kind in the site's stored order, read by the one rule
+ * every list shares, so a move in one list never reorders another. Spacing
+ * lists its own values first, then the Spacing steps, each in its order, and
+ * Widths lists Content width first.
  */
 function inListedOrder(
   group: VariableGroup,
   entries: VariableEntry[],
   tokens: SiteTokenSet | undefined
 ): VariableEntry[] {
-  if (group !== "colours") return entries;
-  const rank = new Map(
-    colourOrder(tokens).map((identity, at) => [identity, at])
+  if (group === "colours") {
+    const rank = new Map(colourOrder(tokens).map((id, at) => [id, at]));
+    const last = rank.size;
+    return [...entries].sort(
+      (a, b) =>
+        (rank.get(a.row.identity) ?? last) - (rank.get(b.row.identity) ?? last)
+    );
+  }
+  const listed = inStoredOrder(
+    entries,
+    entry => entry.row.identity,
+    tokens?.order
   );
-  return [...entries].sort(
-    (a, b) =>
-      (rank.get(a.row.identity) ?? rank.size) -
-      (rank.get(b.row.identity) ?? rank.size)
-  );
+  if (group === "content") return siteDefaultFirst(listed);
+  if (group !== "spacing") return listed;
+  const step = (entry: VariableEntry) => isSpacingStep(tokens, entry);
+  return [...listed.filter(e => !step(e)), ...listed.filter(step)];
+}
+
+/** The display group a spacing value is listed under "Spacing steps" by. */
+export const SPACING_STEPS_GROUP = "Spacing steps";
+
+/** Whether a Spacing row is one of the Spacing steps, by its display group. */
+export function isSpacingStep(
+  tokens: SiteTokenSet | undefined,
+  entry: VariableEntry
+): boolean {
+  return tokens?.tokens[entry.row.at]?.group === SPACING_STEPS_GROUP;
 }
 
 /**
@@ -1217,6 +1241,7 @@ export type NewVariable =
   | "type size"
   | "spacing"
   | "radius"
+  | "width"
   | "shadow"
   | Exclude<TokenKind, "color" | "shadow">;
 
@@ -1225,9 +1250,12 @@ const NEW_VARIABLES: Readonly<
   Record<NewVariable, { prefix: string; kind: TokenKind; value: string }>
 > = {
   colour: { prefix: "color", kind: "color", value: "#000000" },
-  "type size": { prefix: "font-size", kind: "dimension", value: "16px" },
+  // In rem, as the built-in type sizes are, so it follows the reader's
+  // text size.
+  "type size": { prefix: "font-size", kind: "dimension", value: "1rem" },
   spacing: { prefix: "space", kind: "dimension", value: "16px" },
   radius: { prefix: "radius", kind: "dimension", value: "4px" },
+  width: { prefix: "content", kind: "dimension", value: "960px" },
   shadow: { prefix: "shadow", kind: "shadow", value: TOKEN_KIND_SEEDS.shadow },
   dimension: { prefix: "size", kind: "dimension", value: "0px" },
   fontFamily: { prefix: "font", kind: "fontFamily", value: "sans-serif" },
@@ -1252,6 +1280,7 @@ const NEW_WORDS: Readonly<Record<NewVariable, string>> = {
   "type size": "new-size",
   spacing: "new-spacing",
   radius: "new-radius",
+  width: "new-width",
   shadow: "new-shadow",
   dimension: "new-size",
   fontFamily: "new-font",
@@ -1285,6 +1314,7 @@ export function addVariable(
       name: `${spec.prefix}.${words}`,
       kind: spec.kind,
       values: { light: spec.value },
+      ...(what === "width" ? { purpose: "width" } : {}),
     },
   ];
   if (what === "type size") {
@@ -1314,14 +1344,21 @@ export function addVariable(
 export function labelNewVariable(
   tokens: SiteTokenSet,
   at: number,
-  label: string
+  label: string,
+  /**
+   * What the code name is made from, where that isn't the label: a variable
+   * named from its kind and value says its kind in its prefix already, so
+   * "Radius 12 px" makes `radius.12-px`.
+   */
+  codeWords: string = label
 ): SiteTokenSet {
   const token = tokens.tokens[at];
   if (token === undefined || token.id !== undefined) {
     return relabelToken(tokens, at, label);
   }
   const relabelled = relabelToken(tokens, at, label);
-  const slug = slugOf(label);
+  // The engine's one code-name rule, which an imported name follows too.
+  const slug = codeNameOf(codeWords);
   if (slug === "") return relabelled;
   const dot = token.name.indexOf(".");
   const prefix = dot === -1 ? token.name : token.name.slice(0, dot);
@@ -1389,7 +1426,7 @@ export function duplicateVariable(
   const words = freeWords(
     tokens,
     prefix,
-    slugOf(copyLabel) || "copy",
+    codeNameOf(copyLabel) || "copy",
     partner !== undefined
   );
   const copies: SiteToken[] = [
@@ -1433,19 +1470,11 @@ function withoutId(token: SiteToken): SiteToken {
   return rest;
 }
 
-/** A label as code-name words: lowercase letters, digits and dashes. */
-function slugOf(label: string): string {
-  return label
-    .normalize("NFKD")
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-+|-+$/g, "");
-}
-
 /**
  * Words free under `prefix` (and under the line-height prefix too, for a type
  * size), suffixed `-2`, `-3`… when taken. Compared as custom properties, which
- * is the real uniqueness boundary, against names and identities alike.
+ * is the real uniqueness boundary, against names and identities alike. Cut
+ * where the whole name would be longer than one the engine writes.
  */
 function freeWords(
   tokens: SiteTokenSet,
@@ -1458,8 +1487,13 @@ function freeWords(
     !used.has(tokenCustomProperty(`${prefix}.${candidate}`, "")) &&
     (!withLineHeight ||
       !used.has(tokenCustomProperty(`${LINE_HEIGHT_PREFIX}${candidate}`, "")));
-  if (free(words)) return words;
-  for (let n = 2; ; n += 1) {
-    if (free(`${words}-${n}`)) return `${words}-${n}`;
+  const longest = withLineHeight
+    ? Math.max(prefix.length + 1, LINE_HEIGHT_PREFIX.length)
+    : prefix.length + 1;
+  for (let n = 1; ; n += 1) {
+    const tail = n === 1 ? "" : `-${n}`;
+    const room = Math.max(1, MAX_TOKEN_NAME_LENGTH - longest - tail.length);
+    const candidate = `${words.slice(0, room).replace(/-$/, "")}${tail}`;
+    if (free(candidate)) return candidate;
   }
 }

@@ -106,6 +106,13 @@ export interface NextlyColumn<Row extends object = Record<string, unknown>> {
    * do not move as the rows arrive; extra room is shared among them.
    */
   width?: number;
+  /**
+   * How the column gives way when the list is short of room: a "title" or
+   * "address" column takes its share of what the other columns leave, down
+   * to a floor, and its capped text is cut there. Left out, the column keeps
+   * its content's width.
+   */
+  shrink?: "title" | "address";
   /** Arbitrary bag for plugin/extension metadata (fieldType, pluginId, editable, ...). */
   meta?: Record<string, unknown>;
 }
@@ -119,10 +126,33 @@ export interface RowAction<Row extends object = Record<string, unknown>> {
   isVisible?: (row: Row) => boolean;
   /** Disable (but still show) for specific rows. */
   isDisabled?: (row: Row) => boolean;
+  /**
+   * Why the action can't run on a row now, shown under it in the menu; the
+   * action is drawn disabled wherever a reason is given.
+   */
+  disabledReason?: (row: Row) => string | undefined;
   /** Destructive styling (e.g. delete). */
   destructive?: boolean;
   onSelect: (row: Row) => void;
 }
+
+/**
+ * A per-row action that leads somewhere rather than running: the row's
+ * address, or none for a row it can't open, where it is drawn disabled as an
+ * action that can't run. Drawn as a link inside the row's menu, so it opens in
+ * a new tab like any other link (Cmd-, Ctrl- or middle-click) and is announced
+ * as one. Only `DataTableView` takes it, beside `RowAction`.
+ */
+interface RowLinkAction<Row extends object>
+  extends Omit<RowAction<Row>, "onSelect"> {
+  href: (row: Row) => string | undefined;
+  onSelect?: never;
+}
+
+/** What a `DataTableView` row's menu draws: actions that run, and actions that lead somewhere. */
+export type DataTableRowAction<Row extends object = Record<string, unknown>> =
+  | RowAction<Row>
+  | RowLinkAction<Row>;
 
 /** A bulk action (rendered in the selection bar shown when rows are selected). */
 export interface BulkAction<Row extends object = Record<string, unknown>> {

@@ -11,8 +11,31 @@ import {
 } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
+import { useSendingSettings } from "@admin/hooks/queries/useEmailProviders";
+
 import { LazySendTestPanel } from "./LazySendTestPanel";
 import type { TestableProvider } from "./SendTestPanel";
+
+/**
+ * What a test of the provider is: a real email through it, unless the site's
+ * environment writes every email to the log, which the panel then says why.
+ * Read once the dialog is open, as its content is drawn only then.
+ */
+function TestPromise({ providerName }: { providerName: string }): JSX.Element {
+  if (useSendingSettings().data?.rule?.route === "log") {
+    return (
+      <>
+        A test of <strong>{providerName}</strong>, written to the log instead of
+        sent.
+      </>
+    );
+  }
+  return (
+    <>
+      A real email through <strong>{providerName}</strong>.
+    </>
+  );
+}
 
 /**
  * "Send a test" for an existing provider, from its row or its page: the same
@@ -40,7 +63,7 @@ export function SendTestDialog({
         <DialogHeader>
           <DialogTitle>Send a test</DialogTitle>
           <DialogDescription>
-            A real email through <strong>{providerName}</strong>.
+            <TestPromise providerName={providerName} />
           </DialogDescription>
         </DialogHeader>
         {/* Keyed by provider, so a test's result never carries over to the

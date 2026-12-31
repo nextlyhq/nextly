@@ -51,7 +51,11 @@ for (const { collection, singular, button } of CASES) {
     // the create form.
     await gotoAdmin(page, `/collections/${collection}`);
     await page
-      .getByRole("button", { name: `New ${singular}`, exact: true })
+      // "New <singular>" in sentence case, as the list writes it.
+      .getByRole("button", {
+        name: `New ${singular.toLowerCase()}`,
+        exact: true,
+      })
       .click();
     await expect(page).toHaveURL(createPath);
 
@@ -71,7 +75,7 @@ for (const { collection, singular, button } of CASES) {
     // trail ends in the entry's title where the create form says "New ...".
     const trail = page.getByRole("navigation", { name: "Breadcrumb" });
     await expect(trail).toContainText(name);
-    await expect(trail).not.toContainText(`New ${singular}`);
+    await expect(trail).not.toContainText(`New ${singular.toLowerCase()}`);
     const entryUrl = page.url();
 
     // A refresh opens the same entry: the address is real.

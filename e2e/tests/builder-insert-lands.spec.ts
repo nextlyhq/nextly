@@ -8,8 +8,10 @@
  *
  * - A Heading clicked with a Section selected is the Section's last child.
  *   A panel that added after the selection stores it beside the Section.
- * - Box, then Box, stores two sibling Boxes. A rule that put every block
- *   inside a selected container would nest the second in the first.
+ * - Box, then Box, nests the second in the first: an empty container takes
+ *   the new block inside. Then, with that Box (now holding one) selected,
+ *   a third Box goes after it. A rule that kept two siblings, or put every
+ *   block inside a selected container, stores a different shape.
  * - Five Text blocks clicked in a row inside a Section are five siblings in
  *   it. A rule that put a block inside the last one added would nest them.
  * - A Section clicked with a Heading inside a Section selected stores two
@@ -18,10 +20,11 @@
  * - The "+" in the gap below a Section adds in that gap, even though the
  *   Section is then selected. A "+" that only selected the Section would
  *   put a Heading inside it.
- * - One component added by a click, by Enter on its tile, from the
- *   Components panel and from search, each with the Section selected, lands
- *   inside the Section each time. A surface with a placement of its own
- *   stores its copy somewhere else.
+ * - One component added from Components reached by Add's "Open Components",
+ *   by Enter in Components' search, from its row there and from the editor's
+ *   search, each with the Section selected, lands inside the Section each
+ *   time. A surface with a placement of its own stores its copy somewhere
+ *   else.
  *
  * Each test makes its own page, named uniquely, so no lock is needed.
  *
@@ -216,6 +219,13 @@ function placementLine(page: Page) {
   return page.locator(".nx-insert-panel__placement").first();
 }
 
+/** The Add panel's Inside / After switch's pressed half. */
+function pressedHalf(page: Page) {
+  return page
+    .getByRole("group", { name: "Where the next block goes" })
+    .locator('[aria-pressed="true"]');
+}
+
 function tile(page: Page, label: string) {
   return page.getByRole("option", { name: label, exact: true });
 }
@@ -241,9 +251,9 @@ test.describe("where a clicked block lands", () => {
     await select(page, HERO);
     await openAdd(page);
 
-    await expect(placementLine(page)).toHaveText(
-      "Adding inside Hero, at the end"
-    );
+    // With a Section selected the line is the Inside / After switch, at
+    // rest on where a content block goes: inside Hero.
+    await expect(pressedHalf(page)).toHaveText("Inside Hero");
     await tile(page, "Heading").click();
     await announced(page, "Heading added inside Hero, at the end");
     // The new Heading is the selection, and the next click's anchor. The
@@ -258,7 +268,9 @@ test.describe("where a clicked block lands", () => {
     ]);
   });
 
-  test("Box, then Box, makes two sibling Boxes", async ({ page }) => {
+  test("Box, then Box, nests the second in the empty first; a third Box goes after the filled one", async ({
+    page,
+  }) => {
     const id = await createPage(page.request, true);
     await openBuilder(page, id);
     await openAdd(page);
@@ -267,15 +279,30 @@ test.describe("where a clicked block lands", () => {
       "Adding at the end of the page"
     );
     await tile(page, "Box").click();
-    // The new Box is the selection; another Box goes after it, as its tile
-    // says.
+    // The new, empty Box is the selection: another Box goes inside it, as
+    // its tile says.
+    await expect(tile(page, "Box")).toHaveAccessibleDescription(
+      /^Goes inside Box, at the end\./
+    );
+    const [first] = await selection(page);
+    if (first === undefined)
+      throw new Error("[e2e] the new Box is not selected");
+    await tile(page, "Box").click();
+
+    // That first Box now holds a block: a Box added with it selected goes
+    // after it, a sibling, as before.
+    await select(page, first);
+    await openAdd(page);
     await expect(tile(page, "Box")).toHaveAccessibleDescription(
       /^Goes after Box\./
     );
     await tile(page, "Box").click();
     await saveDraft(page);
 
-    expect(await shape(page.request, id)).toEqual(["core/box", "core/box"]);
+    expect(await shape(page.request, id)).toEqual([
+      { "core/box": ["core/box"] },
+      "core/box",
+    ]);
   });
 
   test("five Text blocks clicked inside a Section are five siblings in it", async ({
@@ -352,7 +379,7 @@ test.describe("where a clicked block lands", () => {
     ]);
   });
 
-  test("a click, Enter, the Components panel and search put one block in one place", async ({
+  test("Add's link to Components, Enter, a Components row and search put one block in one place", async ({
     page,
   }) => {
     const title = `Badge ${stamp()}`;
@@ -361,19 +388,31 @@ test.describe("where a clicked block lands", () => {
     await openBuilder(page, id);
     const combobox = page.getByRole("combobox", { name: "Insert a block" });
 
-    // A click on its Add tile.
+    // Add lists no component: its search says one matches, and its link
+    // opens Components on that search, where a click places it.
     await select(page, HERO);
     await openAdd(page);
     await combobox.fill(title);
-    await tile(page, title).click();
+    await page
+      .locator(".nx-insert-panel")
+      .getByRole("button", { name: "Open Components" })
+      .click();
+    const componentsSearch = page.getByRole("searchbox", {
+      name: "Search components",
+    });
+    await expect(componentsSearch).toHaveValue(title);
+    await page
+      .locator(".nx-components-panel")
+      .getByRole("button", { name: title, exact: true })
+      .click();
     await announced(page, `${title} added inside Hero, at the end`);
     await expect.poll(() => heroChildren(page)).toBe(2);
 
-    // Enter on its Add tile.
+    // Enter in Components' search places its first match.
     await select(page, HERO);
-    await openAdd(page);
-    await combobox.fill(title);
-    await combobox.press("Enter");
+    await openPanel(page, "Components");
+    await componentsSearch.fill(title);
+    await componentsSearch.press("Enter");
     await expect.poll(() => heroChildren(page)).toBe(3);
 
     // Its row in the Components panel.

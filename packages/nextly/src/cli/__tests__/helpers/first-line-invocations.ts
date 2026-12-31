@@ -26,7 +26,49 @@ import { commandAt, commandPaths } from "./answer-only-invocations";
 export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
+    agents: [],
+    // A dry run: stopped at its first line before anything is read, and it would change nothing.
+    "agents setup": ["--tools", "claude-code", "--dry-run"],
     build: [],
+    ai: [],
+    "ai setup": ["--provider", "openai", "--yes", "--dry-run"],
+    "ai status": [],
+    "ai test": [],
+    approvals: [],
+    // A request ID as a site makes one; without `--site` the run is refused before anything is read.
+    "approvals get": ["6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b"],
+    "approvals list": [],
+    "approvals reject": ["6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b"],
+    "api-keys": [],
+    // Without `--site` the run is refused before anything is read.
+    "api-keys request": ["--name", "Deploy bot", "--token-type", "read-only"],
+    codemods: [],
+    // A report over the test's own folder: it changes nothing.
+    "codemods run": ["checked-server-calls"],
+    plan: [],
+    // Without `--site` the run is refused before the plan is read.
+    "plan run": ["plan.json"],
+    commands: [],
+    // A shell's script: it reads nothing, so any shell names it.
+    completion: ["bash"],
+    content: [],
+    // The run is stopped before anything is read or saved.
+    "content create": ["--collection", "posts", "--data", '{"fields":{}}'],
+    "content describe": ["--collection", "posts"],
+    // An entry's ID and its collection: the run is stopped before anything reads either.
+    "content get": [
+      "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+      "--collection",
+      "posts",
+    ],
+    "content list": ["--collection", "posts"],
+    "content update": [
+      "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+      "--collection",
+      "posts",
+      "--data",
+      '{"fields":{}}',
+    ],
     "db:sync": [],
     events: [],
     "events abandon": [],
@@ -37,11 +79,29 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "generate:widget": ["first-line-widget"],
     "i18n:convert-zoned-dates": [],
     "i18n:restore": ["--collection", "fl_posts"],
+    info: [],
     init: [],
+    jobs: [],
+    // A run ID as a site's run record makes one; the run is stopped before anything reads it.
+    "jobs cancel": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "jobs get": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "jobs list": [],
+    "jobs resume": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    login: ["https://first-line.invalid"],
+    logout: ["https://first-line.invalid"],
+    // Stopped at its first line, before the server would read standard input.
+    mcp: [],
     media: [],
+    // An item's ID and a file's name: the run is stopped before anything reads either.
+    "media delete": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "media get": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "media list": [],
+    "media make-thumbnails": [],
+    "media move-uploads": [],
     "media orphans": [],
     "media reindex-usage": [],
     "media remove-sizes": [],
+    "media upload": ["photo.jpg"],
     migrate: [],
     "migrate:baseline": [],
     "migrate:check": [],
@@ -57,19 +117,36 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "plugins info": ["first-line-plugin"],
     "plugins install": [],
     "plugins list": [],
+    "plugins search": [],
     "plugins uninstall": ["first-line-plugin"],
+    "plugins update": ["first-line-plugin"],
     prune: [],
     "repair-columns": [],
     "setup-token": [],
+    setup: [],
+    "setup token": [],
+    sites: [],
+    // A site nothing answers at: the run stops at its first line before calling it.
+    "sites add": ["first-line", "https://first-line.invalid"],
+    "sites list": [],
+    "sites remove": ["first-line"],
     telemetry: [],
+    trash: [],
+    "trash empty": [],
+    "trash list": [],
+    "trash restore": ["first-line-id"],
     "telemetry disable": [],
     "telemetry enable": [],
     "telemetry reset": [],
     "telemetry status": [],
     upgrade: [],
+    users: [],
+    "users create": ["--role", "admin"],
+    "users create-admin": [],
     "users:clear-plaintext-passwords": [],
     "users:create-admin": [],
     "webhooks:prune": [],
+    whoami: [],
     "workflow:move-stranded": [
       "--to",
       "draft",
@@ -79,6 +156,14 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
       "timing",
     ],
     "workflow:stranded": [],
+    workflows: [],
+    "workflows get": ["--collection", "posts"],
+    "workflows status": [
+      "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39",
+      "--collection",
+      "posts",
+    ],
+    "workflows waiting": [],
   };
 
 /**
@@ -145,7 +230,8 @@ export function commandPathOf(
 
 /**
  * Why `line`, the first a run of the command `path` names printed, is not the
- * one it declared, or `undefined` when it is: the `Database: …` line, its
+ * one it declared, or `undefined` when it is: the database line (`● local · …`,
+ * `● LIVE database …` or `● no database …`), its
  * start line, or, for a command that prints its own at once, any line but
  * Commander's refusal (the arguments never reached it). A parent that only
  * holds subcommands (`hasAction`) answers with its help.
@@ -166,9 +252,9 @@ export function wrongFirstLine(
   const first = declaredFirstLine(command);
   if (first === undefined) return "declares no first line";
   if (first.kind === "database") {
-    return line.startsWith("Database: ")
+    return /^● (local · |LIVE database |no database )/.test(line)
       ? undefined
-      : `expected the Database line, got: ${line}`;
+      : `expected the database line, got: ${line}`;
   }
   if (first.kind === "start") {
     return line === first.line

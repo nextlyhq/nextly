@@ -34,9 +34,11 @@ import {
   PNG_1X1,
   pdfDocument,
 } from "../../services/upload-validation/__tests__/format-fixtures";
+import type { InternalDeleteMediaArgs } from "../namespaces/media";
 import { Nextly } from "../nextly";
 
 import { account, role, seedPermissions } from "./checked-access-fixtures";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 /** Every permission the media write routes name. */
 const MEDIA_WRITES = ["create-media", "update-media", "delete-media"];
@@ -96,7 +98,7 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
       });
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       await seedPermissions(t);
 
       // The install's first account holds super-admin, which answers every
@@ -201,6 +203,7 @@ describe.each(getConfiguredTestDialects())(
         const readOnly: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media"],
+          grants: grantsNamed(["read-media"]),
         };
         const asKey = new Nextly({
           overrideAccess: false,
@@ -217,6 +220,7 @@ describe.each(getConfiguredTestDialects())(
         const writer: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media", "create-media"],
+          grants: grantsNamed(["read-media", "create-media"]),
         };
         const uploaded = await new Nextly({
           overrideAccess: false,
@@ -273,6 +277,7 @@ describe.each(getConfiguredTestDialects())(
           actor: {
             actorType: "apiKey",
             permissions: ["read-media", "create-media", "update-media"],
+            grants: grantsNamed(["read-media", "create-media", "update-media"]),
           },
         });
         const uploaded = await key.media.upload({ file: file("keyed.pdf") });
@@ -291,7 +296,11 @@ describe.each(getConfiguredTestDialects())(
         const keyed = new Nextly({
           overrideAccess: false,
           user: { id: lackerId },
-          actor: { actorType: "apiKey", permissions: ["read-media"] },
+          actor: {
+            actorType: "apiKey",
+            permissions: ["read-media"],
+            grants: grantsNamed(["read-media"]),
+          },
         });
         const uploaded = await keyed.media.upload({
           file: file("named-person.pdf"),
@@ -310,10 +319,12 @@ describe.each(getConfiguredTestDialects())(
         const broad: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media", "create-media", "delete-media"],
+          grants: grantsNamed(["read-media", "create-media", "delete-media"]),
         };
         const narrow: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media", "create-media"],
+          grants: grantsNamed(["read-media", "create-media"]),
         };
         let seen: readonly string[] | undefined;
         const handler = () => {
@@ -342,6 +353,7 @@ describe.each(getConfiguredTestDialects())(
         const key: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media", "create-media"],
+          grants: grantsNamed(["read-media", "create-media"]),
         };
         const before = await fileCount();
         await expect(
@@ -400,18 +412,26 @@ describe.each(getConfiguredTestDialects())(
 
       it("lets only delete-media delete, one or many", async () => {
         const one = await stored("to-delete.pdf");
+        const durably = await stored("to-delete-durably.pdf");
         const many = await stored("to-delete-many.pdf");
+        const inside: InternalDeleteMediaArgs = { id: durably, durable: true };
         for (const other of [creatorId, updaterId]) {
           await expect(
             checkedAs(other).media.delete({ id: one })
+          ).rejects.toMatchObject(refused);
+          await expect(
+            checkedAs(other).media.delete(inside)
           ).rejects.toMatchObject(refused);
           await expect(
             checkedAs(other).media.bulkDelete({ ids: [many] })
           ).rejects.toMatchObject(refused);
         }
         await checkedAs(deleterId).media.delete({ id: one });
+        expect(await exists(durably)).toBe(true);
+        await checkedAs(deleterId).media.delete(inside);
         await checkedAs(deleterId).media.bulkDelete({ ids: [many] });
         expect(await exists(one)).toBe(false);
+        expect(await exists(durably)).toBe(false);
         expect(await exists(many)).toBe(false);
       });
     });

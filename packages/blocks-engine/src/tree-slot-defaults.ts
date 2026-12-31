@@ -53,6 +53,8 @@ export interface SlotDefaultSource {
         rendersNothing?: (props: never) => boolean;
         /** The label an author knows the block by, read to word a refusal. */
         editor?: { readonly label?: string };
+        /** Whether it may store a Disabled style state, read by validation. */
+        mayBeDisabled?: boolean;
       }
     | undefined;
 }

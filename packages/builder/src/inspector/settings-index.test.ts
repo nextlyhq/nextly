@@ -1,14 +1,13 @@
 /**
- * The settings index: what a typed word finds, what Only changed keeps, and
+ * The settings index: what a typed word finds, what Set here keeps, and
  * what the panel says of it.
  */
 import { describe, expect, it } from "vitest";
 
 import {
   changedElsewhere,
-  elsewhereLine,
   entryMatches,
-  filterEntries,
+  filterSettings,
   normalise,
   resultsAnnouncement,
   tabCounts,
@@ -57,7 +56,7 @@ const RADIUS = entry({
 const REL = entry({
   tab: "advanced",
   id: "rel",
-  label: "Link relationship",
+  label: "Tell search engines",
   options: ["No follow", "Sponsored"],
   sectionLabel: "HTML",
 });
@@ -90,8 +89,9 @@ describe("finding a setting by a word", () => {
     expect(found("corners")).toEqual(["borderRadius"]);
   });
 
-  it("finds Link relationship by nofollow", () => {
+  it("finds Tell search engines by nofollow, and by link relationship", () => {
     expect(found("nofollow")).toEqual(["rel"]);
+    expect(found("link relationship")).toEqual(["rel"]);
   });
 
   it("finds a setting by its section", () => {
@@ -106,18 +106,18 @@ describe("finding a setting by a word", () => {
 describe("filtering", () => {
   it("keeps what is changed and matches, both at once, in the panel's order", () => {
     expect(
-      filterEntries(ALL, { query: "colour", onlyChanged: true }).map(
+      filterSettings(ALL, { query: "colour", onlyChanged: true }).map(
         each => each.id
       )
     ).toEqual(["backgroundColor"]);
     expect(
-      filterEntries(ALL, { query: "", onlyChanged: true }).map(each => each.id)
+      filterSettings(ALL, { query: "", onlyChanged: true }).map(each => each.id)
     ).toEqual(["backgroundColor"]);
   });
 
   it("counts each tab's matches and says them", () => {
     const counts = tabCounts(
-      filterEntries(ALL, { query: "o", onlyChanged: false })
+      filterSettings(ALL, { query: "o", onlyChanged: false })
     );
     expect(counts).toEqual({ content: 0, style: 4, advanced: 1 });
     expect(resultsAnnouncement(counts)).toBe(
@@ -149,8 +149,9 @@ describe("where else a target holds values", () => {
         ],
       }
     );
-    expect(elsewhereLine(counts)).toBe(
-      "Also changed on Tablet (2) · Hover (1)"
-    );
+    expect(counts).toEqual({
+      devices: [{ id: "md", label: "Tablet", count: 2 }],
+      states: [{ id: "hover", label: "Hover", count: 1 }],
+    });
   });
 });

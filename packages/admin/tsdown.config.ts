@@ -9,7 +9,7 @@ import {
   NOTICES_FILE,
   packageFileOf,
   thirdPartyNotices,
-} from "./scripts/third-party-notices.mjs";
+} from "../../scripts/third-party-notices.mjs";
 
 // ESM __dirname equivalent
 const __filename = fileURLToPath(import.meta.url);
@@ -78,15 +78,12 @@ const NO_EXTERNAL_DEPS = [
   "react-hook-form",
   "zod",
   // UI utilities
-  "tailwind-variants",
   "tailwindcss-animate",
   "cmdk",
   "lucide-react",
   "sonner",
   "next-themes",
   "react-dropzone",
-  // Table
-  "@tanstack/react-table",
   // shadcn
   "@shadcn/ui",
 ];
@@ -176,7 +173,8 @@ const recordBundleModules: Rolldown.Plugin = {
  * The build drops each module's `@license` banner (`comments.legal: false`
  * below): `lucide-react` alone repeats one per icon, about 32 KB of what the
  * admin ships. The licences still travel with the code, written here from each
- * bundled package's own licence file (`scripts/third-party-notices.mjs`).
+ * bundled package's own licence file (the root's
+ * `scripts/third-party-notices.mjs`).
  */
 const writeThirdPartyNotices: Rolldown.Plugin = {
   name: "nextly:third-party-notices",
@@ -187,7 +185,7 @@ const writeThirdPartyNotices: Rolldown.Plugin = {
     this.emitFile({
       type: "asset",
       fileName: NOTICES_FILE,
-      source: thirdPartyNotices(moduleIds),
+      source: thirdPartyNotices(moduleIds, "@nextlyhq/admin"),
     });
   },
 };
@@ -210,22 +208,44 @@ const BUILD_NODE_ENV = process.env.NODE_ENV ?? "production";
 /** Where the admin's pages live; a chunk whose entry is one of them is a route. */
 const PAGES_DIR = `${path.join(__dirname, "src", "pages")}${path.sep}`;
 
+/** A CodeMirror grammar's own module, a `dist/index.js` like every other's. */
+const GRAMMAR = /[\\/]@codemirror[\\/](lang-[\w-]+)[\\/]/;
+
+/**
+ * The one grammar a chunk that would be called `dist` holds, or undefined. Read
+ * from its modules: a grammar other pages import as well has no entry module.
+ */
+function grammarOf(chunk: {
+  name: string;
+  moduleIds: string[];
+}): string | undefined {
+  if (chunk.name !== "dist") return undefined;
+  const held = new Set(
+    chunk.moduleIds.flatMap(id => GRAMMAR.exec(id)?.[1] ?? [])
+  );
+  return held.size === 1 ? [...held][0] : undefined;
+}
+
 /**
  * A chunk's file name: `page.<path under src/pages>-<hash>.mjs` for a lazily
- * loaded page, `<name>-<hash>.mjs` for anything else.
+ * loaded page, `lang-<language>-<hash>.mjs` for a code language's grammar,
+ * `<name>-<hash>.mjs` for anything else.
  *
  * A Lexical module resolved through the `production` condition is a
- * `<Name>.prod.mjs` file, so its chunk would be named `<Name>.prod`. The
+ * `<Name>.prod.js` file (`.prod.mjs` before Lexical 0.51), so its chunk would
+ * be named `<Name>.prod`. The
  * suffix is dropped: the bundle budgets pin each lazy chunk by its name, and
  * which of Lexical's builds was resolved does not make it another route.
  */
 function chunkFileName(chunk: {
   name: string;
   facadeModuleId: string | null;
+  moduleIds: string[];
 }): string {
   const { facadeModuleId } = chunk;
   if (!facadeModuleId?.startsWith(PAGES_DIR)) {
-    return `${chunk.name.replace(/\.prod$/, "")}-[hash].mjs`;
+    const name = grammarOf(chunk) ?? chunk.name;
+    return `${name.replace(/\.prod$/, "")}-[hash].mjs`;
   }
   const page = facadeModuleId
     .slice(PAGES_DIR.length)
@@ -360,9 +380,22 @@ export default defineConfig([
     // (`page.dashboard.users.create-<hash>.mjs`) rather than its file name,
     // which many pages share (`index`, `create`, `[id]`). The bundle budgets
     // pin each route by this name, so it has to be unique and survive a
-    // rebuild; every other chunk keeps the default name.
+    // rebuild; so has each code language's grammar, a package's `index` too.
+    // Every other chunk keeps the default name.
     outputOptions: {
       chunkFileNames: chunkFileName,
+      // The rules the editor's "Schedule…" and the scheduling dialog both
+      // read, in a chunk of their own. Left to the default, they land in a
+      // chunk of the editor's publish actions, so the dialog, loaded only
+      // once it is opened, counts the whole editor as its own code.
+      codeSplitting: {
+        groups: [
+          {
+            name: "release-scheduling",
+            test: /[\\/]src[\\/]components[\\/]features[\\/]releases[\\/](schedule-publish|useSchedulingInFlight)\.ts$/,
+          },
+        ],
+      },
       // No `@license` banners in the chunks: the bundled packages' licences
       // ship once, in `THIRD-PARTY-NOTICES` (`writeThirdPartyNotices`). The
       // `@__PURE__` annotations stay, so an application's bundler can still

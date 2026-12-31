@@ -7,12 +7,12 @@
  * only be read with SQL. So a scheduled release that did not publish looked
  * exactly like one that was not due yet.
  *
- * ## Read-only, deliberately
+ * ## A read, and only a read
  *
- * No retry, no cancel, no requeue. Those are writes on already-authorized work
- * and each needs its own decision about who may perform it; shipping them
- * beside a read would settle those questions by omission. What this closes is
- * the silent-failure gap, which is the part that costs somebody a morning.
+ * Retry and Cancel are writes, each with its own route (`jobs-action-route`)
+ * and its rule in the jobs domain. This route only reports what they left:
+ * who retried or cancelled each job, and when, and a running job's pending
+ * cancel.
  *
  * ## Why it takes the same permission as running the queue
  *
@@ -26,7 +26,8 @@
  */
 
 import { container } from "../di";
-import { jobDisplayStatus } from "../domains/jobs/job-display-status";
+import { toJobListRow } from "../domains/jobs/job-list-row";
+import type { JobRegistry } from "../domains/jobs/job-registry";
 import type { JobsRepository } from "../domains/jobs/jobs-repository";
 import { NextlyError } from "../errors";
 import { getCachedNextly } from "../init";
@@ -96,6 +97,28 @@ function readStates(request: Request): JobState[] | undefined {
   return JOB_STATES.filter(state => asked.includes(state));
 }
 
+/**
+ * Whether to narrow to Stuck jobs (`only`), or to add every Stuck job to the
+ * states asked for (`also`, how "everything that needs attention" is asked,
+ * since a Stuck job is stored `pending`). Absent: neither. Refused when it is
+ * anything else, for the reason an unknown state is.
+ */
+function readStuck(request: Request): "only" | "also" | undefined {
+  const raw = new URL(request.url).searchParams.get("stuck");
+  if (raw === null || raw.length === 0) return undefined;
+  if (raw === "only" || raw === "also") return raw;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "stuck",
+        code: "unknown_stuck_filter",
+        message: `Unknown stuck filter "${raw}". Use "only" or "also".`,
+      },
+    ],
+    logContext: { stuck: raw },
+  });
+}
+
 /** Clamped rather than refused: a caller asking for too much gets the ceiling. */
 function readLimit(request: Request): number {
   const raw = new URL(request.url).searchParams.get("limit");
@@ -150,10 +173,14 @@ export const listJobsRoute = withErrorHandler(async (request: Request) => {
    * it does not happen at all.
    */
   const states = readStates(request);
+  // Stuck jobs are narrowed by their mark in the query too, for the reason
+  // the slug is: a window of every pending job would crowd them out.
+  const stuck = readStuck(request);
   const window = await repository.listRecent({
     limit: limit + 1,
     ...(slug === undefined ? {} : { slug }),
     ...(states === undefined ? {} : { states }),
+    ...(stuck === undefined ? {} : { stuck }),
   });
   const hasNext = window.length > limit;
   const rows = hasNext ? window.slice(0, limit) : window;
@@ -163,18 +190,9 @@ export const listJobsRoute = withErrorHandler(async (request: Request) => {
   // the shape the admin is typed against are one declaration. A field added
   // here without adding it there is a compile error rather than a property the
   // client renders as `undefined`.
-  const items: JobListRow[] = rows.map(row => ({
-    id: row.id,
-    slug: row.slug,
-    state: row.state,
-    status: jobDisplayStatus(row, now),
-    attemptCount: row.attemptCount,
-    lastError: row.lastError,
-    runAt: row.runAt,
-    nextAttemptAt: row.nextAttemptAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }));
+  // The one mapping the person actions answer with too (`toJobListRow`).
+  const registry = container.get<JobRegistry>("jobRegistry");
+  const items: JobListRow[] = rows.map(row => toJobListRow(row, now, registry));
 
   /*
    * The canonical list envelope, not a shape invented for this endpoint. A

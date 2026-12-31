@@ -18,9 +18,13 @@ import {
   COMPONENT_IMPORT_MAP_FILENAME,
   COMPONENT_PATHS_FILENAME,
 } from "../../../plugins/codegen/component-import-map";
-import { definePlugin } from "../../../plugins/plugin-context";
+import { definePlugin } from "../../../plugins/define-plugin";
 import { folderSnapshot } from "../../__tests__/helpers/folder-snapshot";
 import { dryRunLines } from "../../dry-run";
+import {
+  DEFAULT_DB_CONFIG,
+  DEFAULT_TYPESCRIPT_CONFIG,
+} from "../../../shared/types/config";
 
 const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
@@ -66,16 +70,22 @@ const blockPlugins = [
  * run writes the types, a Zod schema and index, the block manifest and the
  * component map.
  */
-async function project(plugins: unknown[] = blockPlugins): Promise<string> {
+async function project(
+  plugins: unknown[] = blockPlugins,
+  typescript: { zod?: boolean } = {}
+): Promise<string> {
   const cwd = await mkdtemp(join(tmpdir(), "nextly-types-dry-run-"));
   dirs.push(cwd);
   await mkdir(join(cwd, "src/app"), { recursive: true });
-  config(plugins);
+  config(plugins, typescript);
   return cwd;
 }
 
-/** Makes the loaded config the project's, with `plugins` as its plugins. */
-function config(plugins: unknown[]): void {
+/**
+ * Makes the loaded config the project's, with `plugins` as its plugins and
+ * `typescript` over the default `typescript` settings.
+ */
+function config(plugins: unknown[], typescript: { zod?: boolean } = {}): void {
   loadConfig.mockResolvedValue({
     configPath: "nextly.config.ts",
     config: {
@@ -86,8 +96,12 @@ function config(plugins: unknown[]): void {
       fieldGroups: [],
       users: { fields: [] },
       plugins,
-      typescript: { outputFile: "src/types/nextly-types.ts" },
-      db: { schemasDir: "src/db/schemas" },
+      typescript: {
+        ...DEFAULT_TYPESCRIPT_CONFIG,
+        outputFile: "src/types/nextly-types.ts",
+        ...typescript,
+      },
+      db: { ...DEFAULT_DB_CONFIG, schemasDir: "src/db/schemas" },
     },
   });
 }
@@ -135,7 +149,7 @@ describe("generate:types --dry-run", () => {
     const cwd = await project();
     const before = folderSnapshot(cwd);
 
-    const printed = await run(cwd, { dryRun: true });
+    const printed = await run(cwd, { dryRun: true, zod: true });
 
     expect(report(printed)).toEqual(
       dryRunLines({
@@ -149,14 +163,41 @@ describe("generate:types --dry-run", () => {
     const cwd = await project();
     const before = folderSnapshot(cwd);
 
-    await run(cwd, { dryRun: true });
-    await run(cwd);
+    await run(cwd, { dryRun: true, zod: true });
+    await run(cwd, { zod: true });
 
     const added = Object.entries(folderSnapshot(cwd))
       .filter(([path, hash]) => hash !== "dir" && before[path] === undefined)
       .map(([path]) => path)
       .sort();
     expect(added).toEqual([...WRITES].sort());
+  });
+
+  // Zod schemas are opt-in: a plain run writes none, `typescript.zod: true`
+  // writes them, and a flag wins over the config either way.
+  const withoutZod = WRITES.filter(target => !target.includes("/zod/")).map(
+    target => ({ action: "write" as const, target })
+  );
+
+  it("plans no Zod files on a plain run", async () => {
+    const cwd = await project();
+
+    const printed = await run(cwd, { dryRun: true });
+
+    expect(report(printed)).toEqual(dryRunLines({ changes: withoutZod }));
+  });
+
+  it("plans the Zod files where typescript.zod is true, and --no-zod still leaves them out", async () => {
+    const cwd = await project(blockPlugins, { zod: true });
+
+    expect(report(await run(cwd, { dryRun: true }))).toEqual(
+      dryRunLines({
+        changes: WRITES.map(target => ({ action: "write", target })),
+      })
+    );
+    expect(report(await run(cwd, { dryRun: true, zod: false }))).toEqual(
+      dryRunLines({ changes: withoutZod })
+    );
   });
 
   it("leaves the Zod files out under --no-zod", async () => {
@@ -224,8 +265,11 @@ describe("generate:types --dry-run", () => {
         fieldGroups: [],
         users: { fields: [] },
         plugins: [],
-        typescript: { outputFile: "src/types/nextly-types.ts" },
-        db: { schemasDir: "src/db/schemas" },
+        typescript: {
+          ...DEFAULT_TYPESCRIPT_CONFIG,
+          outputFile: "src/types/nextly-types.ts",
+        },
+        db: { ...DEFAULT_DB_CONFIG, schemasDir: "src/db/schemas" },
       },
     });
     const exit = vi.spyOn(process, "exit").mockImplementation(code => {

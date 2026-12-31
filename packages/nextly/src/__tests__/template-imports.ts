@@ -23,6 +23,10 @@ const TEMPLATES = `${path.resolve(SRC, "../../../templates").split(path.sep).joi
 const TEMPLATE_IMPORTS: Record<string, string> = {
   nextly: path.resolve(SRC, "index.ts"),
   "nextly/config": path.resolve(SRC, "config.ts"),
+  // The plugin template's `definePlugin` is the SDK's re-export of this
+  // package's own, so its plugin loads as it ships. A name the SDK adds of its
+  // own is not found here, and a test importing one fails rather than guessing.
+  "@nextlyhq/plugin-sdk": path.resolve(SRC, "index.ts"),
 };
 
 /** The Vite plugin resolving a template's nextly imports to this source. */

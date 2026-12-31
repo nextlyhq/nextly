@@ -17,6 +17,7 @@ vi.mock("@admin/services/workflowApi", async importOriginal => ({
   fetchReviewState: fetchSpy,
 }));
 
+import { storedStampOf } from "../review-words";
 import { useEditorReview } from "../useEditorReview";
 
 const post = {
@@ -62,5 +63,29 @@ describe("a new stored stamp", () => {
         ])
       )
     );
+  });
+});
+
+describe("the stored stamp", () => {
+  it("moves with a store that leaves the stored time as it was", () => {
+    // A save within the second the document was last stored keeps a
+    // timestamp that counts in seconds; its version always moves.
+    const before = {
+      updatedAt: "2026-12-06T15:00:00.000Z",
+      status: "draft",
+      _rev: "r1",
+    };
+    const after = { ...before, _rev: "r2" };
+    expect(storedStampOf(after)).not.toBe(storedStampOf(before));
+  });
+
+  it("stays put where nothing was stored", () => {
+    // The control: the same read twice is the same stamp.
+    const read = {
+      updatedAt: "2026-12-06T15:00:00.000Z",
+      status: "draft",
+      _rev: "r1",
+    };
+    expect(storedStampOf({ ...read })).toBe(storedStampOf(read));
   });
 });

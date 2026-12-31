@@ -9,6 +9,10 @@
  * Mailpit remains the recommended local inbox and ships in this repository's
  * docker-compose; this is the zero-setup floor beneath it, not a replacement.
  *
+ * It is also where a local site, and a staging site with no catch-all
+ * address, writes every email, whatever provider is set up
+ * (`environments/catch-all/email-rule`); its line then names the site.
+ *
  * @module domains/email/services/providers/log-provider
  */
 
@@ -16,6 +20,7 @@ import {
   emailMaskingEnabled,
   maskEmails,
 } from "../../../../observability/mask-emails";
+import type { SiteEnvironment } from "../../../environments/environments";
 import type { EmailProviderAdapter } from "../../types";
 
 /** The registered type id for the fallback transport. */
@@ -39,6 +44,13 @@ export interface LogProviderConfig {
    * construction, for the reason `includeBody` is.
    */
   maskAddresses: boolean;
+  /**
+   * The site whose environment writes every email to the log, whatever
+   * provider is set up, named in the line as the delivery log names it
+   * ("local site"). Absent, the line says no provider is set up, which is the
+   * only other reason an email reaches the log.
+   */
+  site?: SiteEnvironment;
 }
 
 /**
@@ -99,18 +111,20 @@ export function createLogProvider(
       };
       // Every field, the subject included: a subject can name the recipient.
       const envelope = config.maskAddresses ? maskEmails(written) : written;
+      // Why it is here: the site's environment, or no provider set up.
+      const why =
+        config.site === undefined
+          ? "[nextly/email] no provider configured, message written to the log:"
+          : `[nextly/email] message written to the log (${config.site} site):`;
 
       if (config.includeBody) {
         console.info(
-          "[nextly/email] no provider configured, message written to the log:",
+          why,
           JSON.stringify(envelope, null, 2),
           `\n${options.html}`
         );
       } else {
-        console.info(
-          "[nextly/email] no provider configured, message written to the log:",
-          JSON.stringify(envelope)
-        );
+        console.info(why, JSON.stringify(envelope));
       }
 
       return Promise.resolve({ success: true, messageId: logMessageId() });

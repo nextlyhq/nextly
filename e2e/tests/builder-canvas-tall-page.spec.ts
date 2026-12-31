@@ -119,7 +119,18 @@ test.describe("a page taller than the screen", () => {
       await layers.click();
     }
     const tree = page.getByRole("tree", { name: "Layers" });
-    await tree.locator(`[data-nx-layer="${LAST}"]`).click();
+    const row = tree.locator(`[data-nx-layer="${LAST}"]`);
+    // Layers draws only the rows in its view, as a long list does, and with
+    // the site's header and footer rows beside them the last block's row is
+    // not among them at first: the list is scrolled to it, as an author does.
+    await tree.hover();
+    await expect
+      .poll(async () => {
+        await page.mouse.wheel(0, 400);
+        return row.count();
+      })
+      .toBe(1);
+    await row.click();
     await expect(canvasBlock(page, LAST)).toHaveAttribute(
       "data-nx-selected",
       "primary"

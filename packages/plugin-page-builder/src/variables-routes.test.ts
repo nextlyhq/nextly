@@ -12,7 +12,11 @@ import {
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
-import { variableUsagePath, variableWhereUsedPath } from "./library-contract";
+import {
+  variableUncountedPath,
+  variableUsagePath,
+  variableWhereUsedPath,
+} from "./library-contract";
 import type { StoredDocuments, StoredUse } from "./shared-style-rescan";
 import type { SharedStyleUsageSource } from "./shared-styles-routes";
 import {
@@ -181,13 +185,28 @@ describe("the variable routes' permissions", () => {
       ["GET", "/variables/where-used", undefined],
       ["POST", "/variables/remove", "update-renamed_site-style"],
       ["POST", "/variables/clean-up", "update-renamed_site-style"],
+      ["GET", "/variables/uncounted", undefined],
     ]);
   });
 
   it("refuses a read to a caller who may not read Design, before reading anything", async () => {
     const usage = vi.fn(() => usageOf(WHOLE).source);
-    const [usageRoute, whereUsedRoute] = variableRoutes({ ...setup, usage });
+    const uncovered = vi.fn(() => ({
+      list: async function* () {},
+      forms: async () => [],
+    }));
+    const routes = variableRoutes({ ...setup, usage, uncovered });
+    const [usageRoute, whereUsedRoute] = routes;
+    const uncountedRoute = routes.at(-1);
     for (const ctx of [holding("read-pages"), { ...holding(), caller: null }]) {
+      expect(
+        await refusal(
+          uncountedRoute!.handler(
+            new Request(`http://local${variableUncountedPath(["t-accent"])}`),
+            ctx as never
+          )
+        )
+      ).toMatchObject({ code: "FORBIDDEN" });
       expect(
         await refusal(
           usageRoute!.handler(usageRequest("t-accent"), ctx as never)
@@ -203,6 +222,7 @@ describe("the variable routes' permissions", () => {
       ).toMatchObject({ code: "FORBIDDEN" });
     }
     expect(usage).not.toHaveBeenCalled();
+    expect(uncovered).not.toHaveBeenCalled();
   });
 });
 
@@ -825,7 +845,11 @@ describe("the in-use check every removal makes", () => {
       },
     });
     // Asked by usage key: the identity, and the property it is written under.
-    expect(uses).toHaveBeenCalledWith(["t-accent", "var:--site-t-accent"]);
+    // The walk is handed the removal's signal, to stop by once its time is up.
+    expect(uses).toHaveBeenCalledWith(
+      ["t-accent", "var:--site-t-accent"],
+      expect.any(AbortSignal)
+    );
   });
 
   it("names no document when made for a write whose author it cannot ask", async () => {
@@ -1503,7 +1527,7 @@ describe("the in-use check, bound to the stored documents", () => {
     ],
     singles: async () => [],
     rowsAfter: async () => ({ items: rows, hasNext: false }),
-    rowForms: async () => [],
+    rowsForms: async () => new Map(),
     singleForms: async () => [],
   });
 
@@ -1720,7 +1744,7 @@ describe("a variable named through var(), as a shadow names its colour", () => {
     ],
     singles: async () => [],
     rowsAfter: async () => ({ items: rows, hasNext: false }),
-    rowForms: async () => [],
+    rowsForms: async () => new Map(),
     singleForms: async () => [],
   });
 

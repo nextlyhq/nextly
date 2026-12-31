@@ -20,8 +20,14 @@
  * @module components/features/entries/publish-parts/PublishPartsDialog
  */
 
-import type { JSX } from "react";
-import { useId, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type RefObject,
+} from "react";
 
 import { AlertTriangle, Loader2 } from "@admin/components/icons";
 import {
@@ -45,6 +51,7 @@ import {
 import {
   apiErrorMessage,
   validationIssues,
+  type ValidationIssue,
 } from "@admin/lib/api/parseApiError";
 import {
   refusedAsChangedSince,
@@ -62,6 +69,11 @@ import type { PartReview } from "@admin/types/workflows";
 
 import { useReturnFocusOnClose } from "../../releases/dialog-opener";
 import type { LanguageLabel } from "../publishAllOutcomes";
+import {
+  DISCARD_SHARED_CHANGES,
+  sharedEditsPendingMessage,
+  type SharedDiscardOffer,
+} from "../shared-changes/shared-changes-copy";
 
 import { changedSinceDescribed, sameMarks } from "./described-changes";
 import type { TranslationOverview } from "./out-of-date";
@@ -81,6 +93,10 @@ import {
   withLanguage,
   type PartsChoice,
 } from "./publish-parts-choice";
+import {
+  usePartsSections,
+  type PublishPartsChosen,
+} from "./publish-parts-sections";
 import {
   describedPastReview,
   readyProblems,
@@ -136,6 +152,23 @@ export interface PublishPartsDialogProps {
    * menu, rather than at the choice of parts.
    */
   asksReason?: boolean;
+  /**
+   * Offer to discard the language's shared changes when the server refuses
+   * to publish it without them: the way to publish the language alone. The
+   * dialog closes first, and the editor asks before discarding.
+   */
+  onDiscardSharedChanges?: () => void;
+  /**
+   * What the editor offers for those changes, as its status line does: the
+   * discard, or why it waits (unsaved edits). Absent where it offers none,
+   * so the dialog offers none either rather than a button that only closes.
+   */
+  sharedDiscardOffer?: SharedDiscardOffer;
+  /**
+   * A field of the document by its label, for refusals that name fields.
+   * Absent, a refusal over shared changes names no field.
+   */
+  fieldLabelOf?: (name: string) => string;
 }
 
 /** The request that asks what publishing every language would do. */
@@ -204,7 +237,38 @@ function answerOf(query: {
   return query.isError ? undefined : query.data;
 }
 
+/** Whether `error` is an `AbortError`: a step the person called off. */
+function isAbort(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
 /** Whether the server refuses to publish a chosen language without the shared fields. */
+/**
+ * The admin's own sentence for a language refused over its shared changes,
+ * from what the refusal names (its language and the fields, by name), never
+ * the server's: that one spells fields and flags as the API does.
+ */
+function sharedEditsSaid(
+  labelOf: LanguageLabel,
+  fieldLabelOf: ((name: string) => string) | undefined
+): (issue: ValidationIssue) => string | undefined {
+  return issue => {
+    if (issue.code !== SHARED_EDITS_PENDING) return undefined;
+    const names = (issue.path ?? "")
+      .split(",")
+      .map(name => name.trim())
+      .filter(name => name !== "");
+    return sharedEditsPendingMessage({
+      language: issue.locale === undefined ? undefined : labelOf(issue.locale),
+      fields: fieldLabelOf === undefined ? [] : names.map(fieldLabelOf),
+    });
+  };
+}
+
 function needsShared(refusal: unknown): boolean {
   return validationIssues(refusal).some(
     issue => issue.code === SHARED_EDITS_PENDING
@@ -282,9 +346,12 @@ function useDescribedParts({
     enabled: asksEvery,
   });
   const settling = asksEvery && beingAsked(every);
-  // Where a language's change holds the shared values too, the editor's read does not say they
-  // changed; the server does, refusing the language without them. From then on they are a choice
-  // to make for as long as the dialog is open.
+  // Where a language's change holds the shared values too (kept whole), the editor's read says so
+  // (`_sharedChangesPending` beside `_sharedChangesKeptWhole`), which arrives as `sharedPending`
+  // and chooses them, since the language is refused without them. Where the read did not say so
+  // (a change saved since it, or a server that does not tell), the server's refusal of the
+  // language without them does; from then on they are a choice to make for as long as the dialog
+  // is open.
   const [editsShared, setEditsShared] = useState(false);
   const known = {
     languages,
@@ -419,9 +486,12 @@ function usePartsMove({
   onPublished,
   onOpenChange,
   onRefused,
+  before,
   choice,
   request,
+  moved,
   parts,
+  confirming,
 }: Pick<
   PublishPartsDialogProps,
   | "target"
@@ -433,10 +503,19 @@ function usePartsMove({
   | "onOpenChange"
 > & {
   onRefused: () => void;
+  /**
+   * The steps the dialog's sections give (`useBeforePublishParts`), run with
+   * the parts as sent before a publish moves them.
+   */
+  before: (chosen: PublishPartsChosen, signal: AbortSignal) => Promise<void>;
   /** The parts as the person chose them. */
   choice: PartsChoice;
   /** What is sent: the choice, less what is not offered. */
   request: PartsChoice;
+  /** What goes live: what is sent, and the shared fields a first publish takes with it. */
+  moved: PartsChoice;
+  /** The confirm under way, aborted when the dialog closes: it then sends nothing. */
+  confirming: RefObject<AbortController | null>;
   /** The parts as the server describes them, and so what is sent was made of. */
   parts: DescribedParts;
 }): {
@@ -453,7 +532,41 @@ function usePartsMove({
     choice: PartsChoice;
     marks: PartMarks | undefined;
   } | null>(null);
+  // What a section's step refused the publish with, and whether the steps
+  // are running: the confirm is held while they do.
+  const [stepRefusal, setStepRefusal] = useState<Error | null>(null);
+  const [stepping, setStepping] = useState(false);
+  /**
+   * The sections' steps, before a publish: true to go on. A step called off
+   * keeps the dialog open with nothing published and nothing said, as the
+   * person's own answer; one that fails says why, in the dialog.
+   */
+  const stepsLetPublish = async (signal: AbortSignal): Promise<boolean> => {
+    if (direction !== "publish") return true;
+    setStepRefusal(null);
+    setStepping(true);
+    try {
+      await before({ locales: moved.locales, shared: moved.shared }, signal);
+      return true;
+    } catch (error) {
+      if (!isAbort(error)) {
+        setStepRefusal(
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+      return false;
+    } finally {
+      setStepping(false);
+    }
+  };
   const confirm = async (withoutReview?: string): Promise<void> => {
+    const controller = new AbortController();
+    confirming.current?.abort();
+    confirming.current = controller;
+    if (!(await stepsLetPublish(controller.signal))) return;
+    // Closed while the steps ran: the person called it off before anything
+    // was sent.
+    if (controller.signal.aborted) return;
     // As they were when the person confirmed them, past a review the server refuses to describe
     // too: it says what it described them from.
     // A server that said neither leaves what publishing every language was described from.
@@ -495,10 +608,13 @@ function usePartsMove({
   const ofThisChoice = refused !== null && sameParts(refused.choice, choice);
   return {
     confirm,
-    pending: move.isPending,
-    error: ofThisChoice ? move.error : null,
+    pending: move.isPending || stepping,
+    error: stepRefusal ?? (ofThisChoice ? move.error : null),
     refusedMarks: ofThisChoice ? refused.marks : undefined,
-    forgetRefusal: () => setRefused(null),
+    forgetRefusal: () => {
+      setRefused(null);
+      setStepRefusal(null);
+    },
   };
 }
 
@@ -600,6 +716,33 @@ function focusMainButton(event: Event): void {
   main.focus();
 }
 
+/**
+ * The confirm under way, aborted on a close, when the dialog leaves the page,
+ * and when the parts chosen change: a confirm still waiting on a section's
+ * step, and the step, then know it was called off, made for the dialog and
+ * the parts as they were.
+ */
+function useConfirming(
+  open: boolean,
+  choice: PartsChoice
+): RefObject<AbortController | null> {
+  const confirming = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!open) confirming.current?.abort();
+  }, [open]);
+  const chosenKey = `${choice.locales.join(",")}|${String(choice.shared)}`;
+  useEffect(() => {
+    confirming.current?.abort();
+  }, [chosenKey]);
+  useEffect(
+    () => () => {
+      confirming.current?.abort();
+    },
+    []
+  );
+  return confirming;
+}
+
 export function PublishPartsDialog(
   props: PublishPartsDialogProps
 ): JSX.Element {
@@ -610,6 +753,7 @@ export function PublishPartsDialog(
     props.asksReason === true ? "" : null
   );
   const returnFocus = useReturnFocusOnClose(open);
+  const backFromReason = useFocusBackFromReason(reason, setReason);
   const translated = languages.length > 0;
   const parts = useDescribedParts({
     open,
@@ -622,21 +766,35 @@ export function PublishPartsDialog(
   const { request } = parts;
   const { rows, facts } = useDrawnParts({ ...props, choice, parts });
   const describeAgain = useDescribePartsAgain(props.target);
+  // What plugins add to a publish: drawn under the parts, and asked before
+  // they go live.
+  const sections = usePartsSections();
+  // What goes live, a first publish's shared fields among it: what a section
+  // is asked about, though the request leaves them to the server.
+  const moved = movedParts(request, { languages, ...parts });
+  const confirming = useConfirming(open, choice);
   const move = usePartsMove({
     ...props,
     choice,
     request,
+    moved,
+    confirming,
     parts,
+    before: sections.before,
     onRefused: () => setReason(null),
   });
   // What the server refuses, by part: from the move when it was refused, else from the
   // description, which is refused for the same reasons the move would be.
   const refusal = move.error ?? parts.error;
-  const refused = refusalsByPart(refusal, [...languages, SHARED_PATH]);
+  const refused = refusalsByPart(
+    refusal,
+    [...languages, SHARED_PATH],
+    sharedEditsSaid(labelOf, props.fieldLabelOf)
+  );
   // What holds Publish where a workflow governs the document, each with its fix. A field it
   // lists is said there, and not again among the general refusals.
   const problems = problemsOf(review, direction, {
-    choice: movedParts(request, { languages, ...parts }),
+    choice: moved,
     refusal,
     translated,
     labelOf,
@@ -695,6 +853,13 @@ export function PublishPartsDialog(
           />
         </fieldset>
         <Facts facts={facts} />
+        {direction === "publish"
+          ? sections.draw({
+              document: props.target,
+              locales: moved.locales,
+              shared: moved.shared,
+            })
+          : null}
 
         {review === undefined ? null : (
           <ReadyToPublish
@@ -725,12 +890,19 @@ export function PublishPartsDialog(
             labelOf,
           })}
         />
+        <DiscardSharedOffer
+          refusal={refusal}
+          onScreen={props.currentLocale}
+          offer={props.sharedDiscardOffer}
+          onDiscard={props.onDiscardSharedChanges}
+          onClose={() => onOpenChange(false)}
+        />
 
         {reason !== null ? (
           <ReasonFooter
             ready={readyPastReview && reason.trim() !== ""}
             pending={move.pending}
-            onBack={() => setReason(null)}
+            onBack={backFromReason.back}
             onConfirm={() => void confirmWithoutReview(reason.trim())}
           />
         ) : (
@@ -746,6 +918,7 @@ export function PublishPartsDialog(
             onWithoutReview={
               offersWithoutReview ? () => setReason("") : undefined
             }
+            withoutReviewRef={backFromReason.ref}
           />
         )}
       </DialogContent>
@@ -851,6 +1024,71 @@ function Facts({ facts }: { facts: readonly string[] }): JSX.Element | null {
   );
 }
 
+/**
+ * Whether the refusal is over the shared changes of the language on screen:
+ * the only language the editor's discard reaches. Kept whole, a publish of
+ * another language chosen in the dialog can be refused over that language's
+ * own changes, which a discard from this editor would not touch.
+ */
+function sharedEditsRefusedFor(
+  refusal: unknown,
+  language: string | undefined
+): boolean {
+  if (language === undefined) return false;
+  return validationIssues(refusal).some(
+    issue => issue.code === SHARED_EDITS_PENDING && issue.locale === language
+  );
+}
+
+/**
+ * The way to publish a language alone when it is refused over its shared
+ * changes: discard them, which the editor asks before doing. Drawn only for
+ * that refusal of the language on screen, and only as the editor offers it:
+ * the action, or why it waits, in the words its status line uses.
+ */
+function DiscardSharedOffer({
+  refusal,
+  onScreen,
+  offer,
+  onDiscard,
+  onClose,
+}: {
+  refusal: unknown;
+  /** The language on screen, whose shared changes the editor's discard reaches. */
+  onScreen: string | undefined;
+  offer: SharedDiscardOffer | undefined;
+  onDiscard: (() => void) | undefined;
+  onClose: () => void;
+}): JSX.Element | null {
+  if (
+    onDiscard === undefined ||
+    offer === undefined ||
+    !sharedEditsRefusedFor(refusal, onScreen)
+  ) {
+    return null;
+  }
+  if (!offer.offered) {
+    return <p className="text-sm text-muted-foreground">{offer.reason}</p>;
+  }
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      // The dialog lays its parts out on a grid, which stretches a child across it: from the
+      // tablet width up the action keeps its own width under the refusal it answers, and on a
+      // phone it spans the dialog as the footer's buttons do.
+      className="sm:justify-self-start"
+      onClick={() => {
+        onClose();
+        onDiscard();
+      }}
+    >
+      {DISCARD_SHARED_CHANGES}
+    </Button>
+  );
+}
+
 /** The check under way, and what was refused that names no part. */
 function Outcome({
   checking,
@@ -921,6 +1159,34 @@ function ReasonFooter({
   );
 }
 
+/**
+ * Focus on the way back from the reason publishing without review asks for: the reason takes
+ * "Publish without review…" off the page, so Back gives focus to it again once it is drawn.
+ */
+function useFocusBackFromReason(
+  reason: string | null,
+  setReason: (reason: string | null) => void
+): {
+  ref: RefObject<HTMLButtonElement | null>;
+  /** Leaves the reason, and gives focus back once the button is drawn again. */
+  back: () => void;
+} {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [back, setBack] = useState(false);
+  useEffect(() => {
+    if (!back || reason !== null) return;
+    ref.current?.focus();
+    setBack(false);
+  }, [back, reason]);
+  return {
+    ref,
+    back: () => {
+      setReason(null);
+      setBack(true);
+    },
+  };
+}
+
 /** Cancel, publish without review where that is offered, or move the parts chosen. */
 function ChoiceFooter({
   label,
@@ -932,6 +1198,7 @@ function ChoiceFooter({
   onCancel,
   onConfirm,
   onWithoutReview,
+  withoutReviewRef,
 }: {
   label: string;
   destructive: boolean;
@@ -944,6 +1211,8 @@ function ChoiceFooter({
   onCancel: () => void;
   onConfirm: () => void;
   onWithoutReview: (() => void) | undefined;
+  /** Where Back from the reason gives focus again. */
+  withoutReviewRef?: RefObject<HTMLButtonElement | null>;
 }): JSX.Element {
   return (
     <DialogFooter>
@@ -952,6 +1221,7 @@ function ChoiceFooter({
       </Button>
       {onWithoutReview === undefined ? null : (
         <Button
+          ref={withoutReviewRef}
           type="button"
           variant="outline"
           disabled={!readyPastReview}

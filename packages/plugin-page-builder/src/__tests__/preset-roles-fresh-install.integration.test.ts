@@ -35,8 +35,13 @@ const PAGES = "pages";
 const RULES: Record<string, (action: string) => boolean> = {
   admin: () => true,
   editor: () => true,
+  // The trash's `restore` and `empty` go with `delete`: an Author neither
+  // brings a deleted entry back nor removes one for good (core's Author
+  // preset, since nextlyhq/nextly#5258 added the trash).
   author: action =>
-    !["delete", "publish", "unpublish", "manage"].includes(action),
+    !["delete", "publish", "unpublish", "manage", "restore", "empty"].includes(
+      action
+    ),
   viewer: action => action === "read",
 };
 

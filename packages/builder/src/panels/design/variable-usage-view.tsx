@@ -13,7 +13,8 @@ import type { NamedClass } from "@nextlyhq/blocks-engine";
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { USAGE_COUNT_WORDS } from "../../glossary/words";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { sharedStyleKindName } from "../../styles/shared-style-library";
 import { blockLabel } from "../add/inserter";
 
@@ -47,9 +48,19 @@ function variablesSource(
   return {
     usage: async (ids, signal) => {
       const read = await access.usage(ids, signal);
-      return { ...read, values: read.variables };
+      // Each floor says whether the site is still counting it, so a row can
+      // tell "still checking" from a floor nothing will make whole.
+      const values =
+        read.whole || read.counting === undefined
+          ? read.variables
+          : new Map(
+              [...read.variables].map(
+                ([id, reach]) =>
+                  [id, { ...reach, counting: read.counting }] as const
+              )
+            );
+      return { ...read, values };
     },
-    ...(access.count === undefined ? {} : { count: access.count }),
   };
 }
 
@@ -88,33 +99,56 @@ export interface VariableUsageHere {
 }
 
 /**
- * How widely the row's variable is used, as its tooltip: shown when the row
- * is pointed at or takes focus, so keyboard and touch users meet it too.
- * Above the row and at its end. Closed until its usage is read, and while
- * the row's editor or menu is open: opened
- * by the row's focus, it stayed up over the editor in a browser and took the
- * first Escape meant for the editor.
+ * The row's tooltip: its whole name, which the row cuts only past two
+ * lines, and how widely it is used ("Used in 14 places", "Not used", or
+ * "Still checking" while the count is being read). Shown when the row is
+ * pointed at or takes focus, so keyboard and touch users meet it too. Above
+ * the row and at its end. Closed while the row's editor or menu is open:
+ * opened by the row's focus, it stayed up over the editor in a browser and
+ * took the first Escape meant for the editor.
  */
 export function CountTip({
+  name,
   reach,
+  counted = reach !== undefined,
   quiet = false,
   children,
 }: {
+  /** The row's whole name. */
+  name: string;
   reach: VariableReach | undefined;
+  /**
+   * Whether the host counts usage at all: while it does and nothing is
+   * read yet, the tooltip says so. Where it does not, only the name shows.
+   */
+  counted?: boolean;
   /** True while the row's editor is open. */
   quiet?: boolean;
   children: React.ReactElement;
 }): React.JSX.Element {
-  // Wrapped whether or not the count has arrived, and only closed until it
-  // has: wrapping the row once its count arrived replaced the row's button,
-  // and the keyboard's focus on the row went with it.
+  const usage =
+    reach === undefined
+      ? counted
+        ? USAGE_COUNT_WORDS.stillChecking
+        : undefined
+      : variableCountWords(reach);
+  // Wrapped whether or not the count has arrived, so the row's button is
+  // never replaced under the keyboard's focus as it arrives.
   return (
     <TooltipProvider delayDuration={300}>
       <ChromeTooltip
         side="top"
         align="end"
-        content={reach === undefined ? null : variableCountWords(reach)}
-        disabled={reach === undefined || quiet}
+        className="nx-vars__tip"
+        content={
+          <>
+            <span className="nx-vars__tip-name">{name}</span>
+            {usage === undefined ? null : (
+              <span className="nx-vars__tip-usage">{usage}</span>
+            )}
+          </>
+        }
+        popupOpen={quiet}
       >
         {children}
       </ChromeTooltip>

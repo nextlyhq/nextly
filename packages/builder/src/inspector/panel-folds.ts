@@ -32,29 +32,22 @@ function allKey(tab: string): string {
   return `${tab}:*`;
 }
 
-/** What a section's opening falls back to when nothing is remembered. */
-export interface SectionDefault {
-  /** Whether it holds a value for what is being edited. */
-  readonly holdsValue: boolean;
-  /** Whether it is the tab's first section. */
-  readonly first: boolean;
-}
-
 /**
  * Whether a section is open: as the author last left it, else as they last
- * left the whole tab, else open when it holds a value or is the tab's first.
+ * left the whole tab, else only when it is the tab's first.
+ *
+ * Holding a value is no reason to open: the closed heading already says how
+ * many values it holds ("Spacing · 2 set"), and a panel that unfolds every
+ * section a block has touched moves the controls about from one block to the
+ * next, so the author never finds them where they left them.
  */
 export function sectionOpens(
   folds: SectionFolds,
   tab: string,
   label: string,
-  fallback: SectionDefault
+  first: boolean
 ): boolean {
-  return (
-    folds[foldKey(tab, label)] ??
-    folds[allKey(tab)] ??
-    (fallback.holdsValue || fallback.first)
-  );
+  return folds[foldKey(tab, label)] ?? folds[allKey(tab)] ?? first;
 }
 
 /** The folds with the oldest dropped past {@link MAX_SECTION_FOLDS}. */

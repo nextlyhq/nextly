@@ -111,6 +111,14 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // The empty page's starter pages read, offering none: no case here starts
   // a page from one.
   readPluginRoute: async () => ({ items: [] }),
@@ -142,6 +150,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No document around the field: the state every case here was written
   // against, and the one that offers every component.
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -175,6 +187,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The session a header edited in place opens; none is opened here.
   useDocumentSession: () => closedDocumentSession(),
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,
@@ -298,7 +311,7 @@ describe("a save that committed and then partly failed", () => {
     fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: name },
     });
-    fireEvent.click(screen.getByRole("radio", { name: "Section" }));
+    fireEvent.click(screen.getByRole("radio", { name: "A full-width band" }));
     fireEvent.click(screen.getByRole("button", { name: /save section/i }));
     await vi.waitFor(() =>
       expect(
@@ -350,7 +363,10 @@ describe("a save that committed and then partly failed", () => {
     await saveAs("Hero");
 
     expect(reported).toEqual([
-      { message: "Saved to Saved sections", warnings: [] },
+      {
+        message: "Saved a copy as “Hero”. Adding it to a page adds a copy.",
+        warnings: [],
+      },
     ]);
   });
 });

@@ -51,7 +51,7 @@ import {
 } from "../../pipeline/pushschema-pipeline-stubs";
 import { RegexRenameDetector } from "../../pipeline/rename-detector";
 import { DrizzleStatementExecutor } from "../../services/drizzle-statement-executor";
-import { resolveComponentTableName } from "../../utils/resolve-table-name";
+import { fieldGroupTableNameFor } from "../../../field-groups/services/field-group-storage-names";
 import * as keptElements from "../kept-elements";
 import { SchemaOwnersRepository } from "../schema-owners-repository";
 
@@ -76,6 +76,16 @@ type FieldList = Parameters<
 >[0]["collections"][string]["fields"];
 
 /** The plugin: an index on the collection's own `code` column. */
+/**
+ * The plugin listed in the configuration whose index a case builds by hand: what it built on the
+ * app's table is another owner's, which a change of the app's never takes. It declares nothing.
+ */
+const listed = definePlugin({
+  name: PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+});
+
 const indexer = definePlugin({
   name: PLUGIN,
   version: "1.0.0",
@@ -386,6 +396,7 @@ describeEachDialect(
           dialect,
           localization: LOCALIZATION,
           collections: [defineCollection({ slug: SLUG, fields: first })],
+          plugins: [listed],
         });
         await buildMigratedIndex(handle, dialect, "code");
         const before = await shapeOf(handle, dialect);
@@ -398,17 +409,12 @@ describeEachDialect(
 
         expect(pushed.success, JSON.stringify(pushed)).toBe(false);
         const message = pushed.success ? "" : pushed.error.message;
-        // The plugin is in no configuration here, so the push keeps what it added and says so
-        // (`refuseChangesToKeptElements`), before this change's own check is asked.
         for (const part of [
           "code",
           PLUGIN,
           MIGRATED_INDEX,
           TABLE,
-          "is no longer in the configuration",
-          "nothing was applied",
-          // An uninstall looks the plugin up in the configuration, so it is put back first.
-          `Add "${PLUGIN}" back to the configuration, uninstall it with \`nextly plugins uninstall ${PLUGIN}\`, then remove it from the configuration and apply the change again.`,
+          "Its owner removes it first",
         ]) {
           expect(message).toContain(part);
         }
@@ -474,7 +480,7 @@ describeEachDialect(
 
     it("applies removing a field group's field, keeping the plugin's column, its index and its values on the shared table", async () => {
       const GROUP = "rk_kept_cards";
-      const groupTable = resolveComponentTableName(GROUP);
+      const groupTable = fieldGroupTableNameFor("current", GROUP);
       const card = (withNote: boolean) =>
         defineFieldGroup({
           slug: GROUP,
@@ -536,6 +542,7 @@ describeEachDialect(
       handle = await createTestNextly({
         dialect,
         collections: [defineCollection({ slug: SLUG, fields: fields(true) })],
+        plugins: [listed],
       });
       await buildMigratedIndex(handle, dialect, "code");
       const before = await shapeOf(handle, dialect);
@@ -590,7 +597,7 @@ describeEachDialect(
 
     it("refuses removing a field group's field whose column in its shared table a plugin's recorded index stands on", async () => {
       const GROUP = "rk_cards";
-      const groupTable = resolveComponentTableName(GROUP);
+      const groupTable = fieldGroupTableNameFor("current", GROUP);
       const group = (withCode: boolean) =>
         defineFieldGroup({
           slug: GROUP,
@@ -610,6 +617,7 @@ describeEachDialect(
         dialect,
         fieldGroups: [group(true)],
         collections: [posts],
+        plugins: [listed],
       });
       await buildMigratedIndex(handle, dialect, "code", groupTable);
       const shape = async () => {

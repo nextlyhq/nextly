@@ -75,7 +75,7 @@ vi.mock("../../../domains/schema/migrate/command-access", () => ({
 // `program` imports every command, `migrate` with its whole graph among them;
 // the command under test takes only its context factory from it, and is
 // handed its context here.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({
     logger: {
       debug: () => {},

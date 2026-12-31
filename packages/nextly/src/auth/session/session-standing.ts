@@ -314,8 +314,14 @@ export function createSessionStandingCache(options: {
  * A token with no epoch claim was signed before the claim existed and reads
  * as epoch zero. One whose claim is not a whole number of zero or more was
  * not signed by core, and answers undefined, which the check refuses.
+ *
+ * Exported for the one reader that needs the epoch itself, not only whether
+ * the account admits it: an AI-app consent records a pass at the session's
+ * epoch, so a session cut off on another instance cannot found one.
  */
-function tokenEpoch(claims: Record<string, unknown>): number | undefined {
+export function tokenEpoch(
+  claims: Record<string, unknown>
+): number | undefined {
   const signed = Object.prototype.hasOwnProperty.call(
     claims,
     SESSION_EPOCH_CLAIM

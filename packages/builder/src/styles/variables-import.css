@@ -1,0 +1,144 @@
+/*
+ * The Design panel's import, beyond the preview's own rules in
+ * variables.css: the cards of the groups a file adds, the question where its
+ * colors without a group go, and the panel's message about what an import
+ * skipped. Apart from variables.css only for that file's length.
+ */
+
+/* The import preview's new groups: one card each, its colors' strip, its
+   name and count, and a "New group" badge where the site has no such group;
+   names wrap under them at any width. */
+.nx-vars-import__groups {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nx-vars-import__group {
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-sm);
+}
+
+.nx-vars-import__group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.nx-vars-import__group-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nx-vars-import__group .nx-vars-import__names {
+  margin-top: 0.25rem;
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}
+
+.nx-vars-import__strip {
+  display: inline-flex;
+  flex: none;
+  width: 4.5rem;
+  height: 0.625rem;
+  overflow: hidden;
+  border: 1px solid var(--nx-border);
+  border-radius: 3px;
+}
+
+.nx-vars-import__strip i {
+  flex: 1;
+}
+
+.nx-vars-import__count {
+  font-weight: 400;
+  color: var(--nx-muted-foreground);
+}
+
+.nx-vars-import__badge {
+  margin-left: auto;
+  padding: 0 0.375rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--nx-foreground);
+  border: 1px solid var(--nx-border);
+  border-radius: 999px;
+  background: var(--nx-muted);
+}
+
+/* The one question the preview asks of the author, set apart with the
+   info tint so it reads as the place to answer. */
+.nx-vars-import__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.5rem;
+  border: 1px solid var(--nx-info-solid);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklch, var(--nx-info-solid) 8%, transparent);
+}
+
+.nx-vars-import__ask .nx-vars-import__names {
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}
+
+.nx-vars-import__ask-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+/* What an import skipped, at the top of the Design panel until dismissed:
+   drawn on the panel's warning-tinted notice (.nx-vars__notice), the words
+   in the admin's own text colour so they read in both themes. */
+.nx-vars-notice {
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--nx-foreground);
+}
+
+.nx-vars-notice__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nx-vars-notice__head {
+  margin: 0;
+  font-weight: 600;
+}
+
+.nx-vars-notice__lines {
+  margin: 0.25rem 0 0;
+  padding-left: 1rem;
+}
+
+.nx-vars-notice__dismiss {
+  flex: none;
+}
+
+/* The notice's live region, always mounted: while it is empty it takes no
+   place in the panel's column, so the column's gap doesn't open for it. */
+.nx-vars-notice-live:empty {
+  position: absolute;
+}
+
+/* The import preview's offer to remove the starter spacing and radius: a
+   checkbox beside its words, with a quieter note under them. */
+.nx-vars-import__offer {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.nx-vars-import__offer-note {
+  margin: 0.125rem 0 0;
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}

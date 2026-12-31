@@ -56,6 +56,9 @@ function fakeAdapter(events: string[]): DrizzleAdapter {
   };
   const adapter = {
     tableExists: () => Promise.resolve(false),
+    // The dialect the change's row locks are taken in; no one acts here, so
+    // none is taken.
+    getCapabilities: () => ({ dialect: "sqlite" }),
     transaction: async <T>(work: (t: typeof tx) => Promise<T>): Promise<T> => {
       const result = await work(tx);
       events.push("commit");

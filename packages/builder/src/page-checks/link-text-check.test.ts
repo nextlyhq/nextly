@@ -3,11 +3,22 @@
  * ones ("click here", "read more"), and a linked icon with no label. Called
  * over stored documents with no DOM.
  */
-import type { BlockDocument, BlockNode } from "@nextlyhq/blocks-engine";
-import { describe, expect, it } from "vitest";
+import {
+  clearBlocks,
+  registerBlocks,
+  type BlockDocument,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { LINK_TEXT_CHECK } from "./link-text-check";
 import { runPageChecks } from "./page-checks";
+
+// The core blocks registered, as the editor registers them: a linked Box,
+// Card or Column is known by its definition, as the page's compile knows it.
+beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
+afterEach(() => clearBlocks());
 
 function block(
   id: string,
@@ -98,6 +109,58 @@ describe("the link text check", () => {
         fix: { tab: "content", id: "label" },
       }),
     ]);
+  });
+
+  it("flags a button with an icon and no text, opening its Screen reader label", () => {
+    // The icon is hidden from screen readers, so only a Screen reader label
+    // can name the button; Label is not what is missing.
+    expect(
+      findings(button("a", { label: "", icon: "lucide:arrow-right" }))
+    ).toEqual([
+      expect.objectContaining({
+        group: "accessibility",
+        nodeId: "a",
+        what: "Icon button has no label",
+        todo: "Say what it does in Screen reader label, like “Open the menu”.",
+        fix: { tab: "content", id: "ariaLabel" },
+      }),
+    ]);
+  });
+
+  it("flags a button whose icon is bound to a field and has no text", () => {
+    // The bound icon draws, hidden from screen readers, as a chosen one does.
+    expect(
+      findings(
+        button(
+          "a",
+          { label: "" },
+          {
+            bindings: {
+              icon: { source: "entry", path: "badge" } as never,
+            },
+          }
+        )
+      )
+    ).toEqual([
+      expect.objectContaining({
+        nodeId: "a",
+        what: "Icon button has no label",
+        fix: { tab: "content", id: "ariaLabel" },
+      }),
+    ]);
+  });
+
+  it("leaves an icon button named by its Screen reader label, or by its text", () => {
+    expect(
+      findings(
+        button("a", {
+          label: "",
+          icon: "lucide:arrow-right",
+          ariaLabel: "Next page",
+        }),
+        button("b", { label: "Start Browsing", icon: "lucide:arrow-right" })
+      )
+    ).toEqual([]);
   });
 
   it("judges a screen reader label's own words, opening it", () => {
@@ -390,5 +453,140 @@ describe("the link text check", () => {
         fix: { tab: "content", id: "text" },
       }),
     ]);
+  });
+
+  /** A heading's words with bold on some of them, and a word's own link. */
+  const formatted = (...children: unknown[]) => ({
+    root: { type: "root", children: [{ type: "paragraph", children }] },
+  });
+
+  it("reads a linked heading's formatted words as its words", () => {
+    // Bold on one word changes nothing about what the link says.
+    const text = formatted(
+      { type: "text", text: "Read ", format: 1 },
+      { type: "text", text: "more", format: 0 }
+    );
+    expect(
+      findings(block("h", "core/heading", { text, level: "h2", href: "/x" }))
+    ).toEqual([
+      expect.objectContaining({
+        nodeId: "h",
+        what: "Link text doesn’t say where it goes: “Read more”",
+      }),
+    ]);
+    const named = formatted({
+      type: "text",
+      text: "Our pricing plans",
+      format: 1,
+    });
+    expect(
+      findings(
+        block("h", "core/heading", { text: named, level: "h2", href: "/x" })
+      )
+    ).toEqual([]);
+  });
+
+  it("judges a word's link in a heading, and not one inside a heading that links as a whole", () => {
+    // Inside the heading's own link a word's link is drawn as its words, so
+    // only the heading's words are judged there.
+    const text = formatted(
+      { type: "text", text: "Our pricing plans, ", format: 0 },
+      {
+        type: "link",
+        url: "/more",
+        children: [{ type: "text", text: "click here", format: 0 }],
+      }
+    );
+    expect(findings(block("h", "core/heading", { text, level: "h2" }))).toEqual(
+      [
+        expect.objectContaining({
+          nodeId: "h",
+          what: "Link text doesn’t say where it goes: “click here”",
+        }),
+      ]
+    );
+    expect(
+      findings(block("h", "core/heading", { text, level: "h2", href: "/x" }))
+    ).toEqual([]);
+  });
+});
+
+describe("a linked Box, Card or Column", () => {
+  const heading = (id: string, text: string, extra = {}) =>
+    block(id, "core/heading", { text, level: "h3" }, extra);
+  const container = (
+    type: string,
+    props: Record<string, unknown>,
+    children: BlockNode[] = []
+  ) =>
+    block("c", `core/${type}`, props, {
+      ...(children.length === 0 ? {} : { slots: { children } }),
+    });
+
+  it.each([
+    ["box", "Linked box has no link text"],
+    ["card", "Linked card has no link text"],
+    ["column", "Linked column has no link text"],
+  ])(
+    "flags a linked %s that nothing but its address names, opening its Screen reader label",
+    (type, what) => {
+      expect(
+        findings(
+          container(type, { link: "/pricing" }, [
+            block("t", "core/text", { text: "Words" }),
+          ])
+        )
+      ).toEqual([
+        expect.objectContaining({
+          group: "accessibility",
+          nodeId: "c",
+          what,
+          todo: "Add link text so screen readers can name this link.",
+          fix: { tab: "content", id: "linkLabel" },
+        }),
+      ]);
+    }
+  );
+
+  it("flags one linked to an entry, which its entry's title alone would name", () => {
+    expect(
+      findings(container("card", { entryCollection: "pages", entryId: "p" }))
+    ).toEqual([expect.objectContaining({ nodeId: "c" })]);
+  });
+
+  it("leaves one named by its Screen reader label, a heading inside, or a bound label", () => {
+    expect(
+      findings(
+        container("card", { link: "/a", linkLabel: "Our pricing" }),
+        {
+          ...container("box", { link: "/b" }, [
+            block(
+              "i",
+              "core/box",
+              {},
+              {
+                slots: { children: [heading("h", "Pricing plans")] },
+              }
+            ),
+          ]),
+          id: "c2",
+        },
+        {
+          ...container("column", { link: "/c" }),
+          id: "c3",
+          bindings: { linkLabel: { $bind: "title" } },
+        }
+      )
+    ).toEqual([]);
+  });
+
+  it("leaves one that links nowhere, or somewhere the page refuses", () => {
+    expect(
+      findings(
+        container("card", {}),
+        { ...container("box", { link: "javascript:alert(1)" }), id: "c2" },
+        { ...container("section", { link: "/x" }), id: "c3" }
+      )
+    ).toEqual([]);
   });
 });

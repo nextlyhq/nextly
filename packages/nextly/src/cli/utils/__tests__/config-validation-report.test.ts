@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -29,7 +30,10 @@ import { clearConfigCache, loadConfig } from "../config-loader";
 let dir: string;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "nextly-config-report-"));
+  // Resolved, because a command run in the folder names it by `process.cwd()`, which the
+  // operating system answers with the real path: on macOS the temporary folder sits behind a
+  // link (`/var` is `/private/var`), so the unresolved path never matched what was printed.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "nextly-config-report-")));
   clearConfigCache();
   // A developer's machine unless a test says otherwise: under `CI` the source line is not shown,
   // and the runner that runs these sets it.

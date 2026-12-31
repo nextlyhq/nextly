@@ -42,7 +42,7 @@ import {
   type DocumentLimits,
   type RetiredExposures,
 } from "@nextlyhq/blocks-engine";
-import { NextlyError } from "@nextlyhq/plugin-sdk";
+import { DRY_RUN_CONTEXT, NextlyError } from "@nextlyhq/plugin-sdk";
 
 import type { ClassUsageDirectApi } from "./class-usage-runtime";
 import { retiredKey } from "./collections/component-retired-exposures";
@@ -575,6 +575,7 @@ export function registerPublishRecount(args: {
       data?: unknown;
       originalData?: unknown;
       executor?: unknown;
+      context?: unknown;
     };
     const data = fields.data;
     if (!isPlainRecord(data)) return;
@@ -599,7 +600,7 @@ export function registerPublishRecount(args: {
             path: args.componentField,
             code: REMOVAL_RECOUNT,
             message:
-              "This component's removed fields are waiting to be published, and can't be published as part of a batch or import. Publish the component on its own.",
+              "This component's removed properties are waiting to be published, and can't be published as part of a batch or import. Publish the component on its own.",
           },
         ],
       });
@@ -609,20 +610,29 @@ export function registerPublishRecount(args: {
     if (grown.length === 0) return;
     // A hold whose count has grown is ended with the refusal, so the publish
     // asked again takes a hold for the new count and is judged on that one
-    // alone, rather than refused until the old lease runs out.
-    for (const hold of grown) {
-      await args.holds().release(String(id), hold.token);
+    // alone, rather than refused until the old lease runs out. Not by a dry
+    // run: the release deletes on its own connection, which the dry run's
+    // rollback cannot undo, and the publish that is made ends it.
+    if (!isDryRun(fields.context)) {
+      for (const hold of grown) {
+        await args.holds().release(String(id), hold.token);
+      }
     }
     throw NextlyError.validation({
       errors: [
         {
           path: args.componentField,
           code: REMOVAL_RECOUNT,
-          message: `More documents place this component than when its removed fields were confirmed: ${now.complete ? "" : "at least "}${String(now.documents)} now. Publish again to review the new count.`,
+          message: `More documents place this component than when its removed properties were confirmed: ${now.complete ? "" : "at least "}${String(now.documents)} now. Publish again to review the new count.`,
         },
       ],
     });
   });
+}
+
+/** Whether a hook's context is a dry run's (`DRY_RUN_CONTEXT`). */
+function isDryRun(context: unknown): boolean {
+  return isPlainRecord(context) && context[DRY_RUN_CONTEXT] === true;
 }
 
 /**
@@ -777,7 +787,7 @@ function* eachHold(
 
 /** The refusal's words. */
 function refusal(title: string): string {
-  return `A field of the component “${title}” is being removed right now, so it can’t be given a value here. Save again in a moment; it won’t be part of the component after that.`;
+  return `A property of the component “${title}” is being removed right now, so it can’t be given a value here. Save again in a moment; it won’t be part of the component after that.`;
 }
 
 /**

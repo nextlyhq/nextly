@@ -52,6 +52,22 @@ export function LibraryNotices({
   );
 }
 
+/**
+ * What a search for a slider is told: there is no slider block, and the
+ * gallery offered below it is a grid. Without it the gallery would answer as
+ * if it were the slider asked for.
+ */
+export function SliderNotice({ shown }: { shown: boolean }): React.JSX.Element {
+  // Always in the page, rendered and empty until a search fills it, so a
+  // screen reader announces the line when it comes: a live region that is
+  // hidden, or arrives already holding its words, may not be announced.
+  return (
+    <p role="status" className="nx-insert-panel__note" data-slider-notice="">
+      {shown ? "No slider block yet. Gallery shows pictures in a grid." : ""}
+    </p>
+  );
+}
+
 /** A tier of the host's library, as a notice names it. */
 export type LibraryTier = "patterns" | "components";
 
@@ -133,6 +149,15 @@ function RetryButton({
 }
 
 /**
+ * Each tier as a notice names it to an author. The key is the host's name for
+ * the tier; patterns are offered as sections, so that is the word shown.
+ */
+const TIER_WORDS: Readonly<Record<LibraryTier, string>> = {
+  patterns: "sections",
+  components: "components",
+};
+
+/**
  * The surface's own tier when it is in one state, as the word a sentence
  * names it with — or nothing. Each surface reports only the tier it offers,
  * so it never reports content that could not appear in it.
@@ -141,6 +166,6 @@ function tiersIn(
   library: InsertPanelProps["library"],
   state: LibraryTierState,
   tier: LibraryTier
-): LibraryTier | undefined {
-  return library?.[tier] === state ? tier : undefined;
+): string | undefined {
+  return library?.[tier] === state ? TIER_WORDS[tier] : undefined;
 }

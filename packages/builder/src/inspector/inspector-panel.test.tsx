@@ -42,7 +42,7 @@ import {
 import type { ContentServices } from "./content/content-controls";
 import { editedStyleState, InspectorPanel } from "./inspector-panel";
 import { applyOp } from "../ops";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions";
 
 /** Verbs as a host shares them: the menu's locked answers are the same list. */
@@ -160,8 +160,8 @@ describe("what InspectorPanel forwards to the style tab", () => {
   });
 
   it("names Content and Style for the inspector's own tab rules", () => {
-    // Named for the stylesheet's compact underlined tab rules, which apply
-    // to the inspector's tabs only.
+    // Named for the stylesheet's segmented tab bar rules, which apply to the
+    // inspector's tabs only.
     register();
     render(<InspectorPanel editor={editorFor(documentOf({}))} />);
     const style = screen.getByRole("tab", { name: "Style" });
@@ -457,6 +457,8 @@ describe("the picture the canvas draws, carried to the focal point", () => {
     );
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const size = screen.getByRole("button", { name: /^Size/ });
+    if (size.getAttribute("aria-expanded") !== "true") fireEvent.click(size);
 
     const backdrop = document.querySelector(
       ".nx-focal__picture"
@@ -473,21 +475,28 @@ function cardTitle(): HTMLElement {
 }
 
 describe("InspectorPanel block card", () => {
-  it("shows the icon, the author's label beside the type, and the description", () => {
+  it("shows the icon and the author's label beside the type, the description in its help", () => {
     mount({ name: "Hero title" });
 
     const card = document.querySelector("[data-block-card]") as HTMLElement;
     expect(within(card).getByRole("heading").textContent).toBe(
       "Hero title · Heading"
     );
-    expect(within(card).getByText("A heading.")).toBeDefined();
     expect(card.querySelector(".nx-block-icon")).not.toBeNull();
+    // The description is not drawn on the card: it waits in the ⓘ beside
+    // the name, so the top of the panel keeps to one line.
+    expect(within(card).queryByText("A heading.")).toBeNull();
+    fireEvent.click(
+      within(card).getByRole("button", { name: "About this block" })
+    );
+    expect(
+      within(
+        screen.getByRole("dialog", { name: "About this block" })
+      ).getByText("A heading.")
+    ).toBeDefined();
   });
 
-  it("sets the icon in a tile, and the description on one line beside the name, whole in its title", () => {
-    // The design's card: a tile, then the name over a one-line description.
-    // Cut to one line on screen, so the whole sentence is kept in the
-    // element (read in full by a screen reader) and offered on hover.
+  it("sets the icon in a tile, then the name, its ⓘ, Find a setting and the menu on one line", () => {
     mount({ name: "Hero title" });
 
     const card = document.querySelector("[data-block-card]") as HTMLElement;
@@ -495,9 +504,27 @@ describe("InspectorPanel block card", () => {
     expect(tile?.querySelector(".nx-block-icon")).toBeTruthy();
     const text = card.querySelector(".nx-block-card__text");
     expect(text?.querySelector("h2")).toBeTruthy();
-    const description = text?.querySelector(".nx-block-card__description");
-    expect(description?.textContent).toBe("A heading.");
-    expect(description?.getAttribute("title")).toBe("A heading.");
+    expect(card.querySelector(".nx-block-card__description")).toBeNull();
+    // In the card's reading order: the name, its help, the search, the menu.
+    const order = [
+      text?.querySelector("h2"),
+      within(card).getByRole("button", { name: "About this block" }),
+      within(card).getByRole("button", { name: "Find a setting" }),
+      within(card).getByRole("button", { name: "Actions for Hero title" }),
+    ];
+    for (let index = 1; index < order.length; index++) {
+      const before = order[index - 1];
+      const after = order[index];
+      expect(
+        before !== null &&
+          before !== undefined &&
+          after !== null &&
+          after !== undefined &&
+          (before.compareDocumentPosition(after) &
+            Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0
+      ).toBe(true);
+    }
   });
 
   it("leaves the editor around the card's menu in the accessibility tree", () => {
@@ -1184,8 +1211,8 @@ describe("a refused row survives its own commit", () => {
     fireEvent.blur(field);
 
     expect(editor.apply).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain(
-      "already uses that id"
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Another block already uses this anchor. Pick another so links jump to the right place."
     );
   });
 });
@@ -1450,7 +1477,7 @@ describe("a node carrying both a css id and a legacy id attribute", () => {
       .getAllByRole("alert")
       .map(each => each.textContent ?? "")
       .join(" ");
-    expect(said).toContain("already uses that id");
+    expect(said).toContain("already uses this anchor");
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
@@ -1897,7 +1924,7 @@ describe("a refused id while an unrelated attribute saves", () => {
     expect(
       screen
         .queryAllByRole("alert")
-        .some(each => each.textContent?.includes("already uses that id"))
+        .some(each => each.textContent?.includes("already uses this anchor"))
     ).toBe(true);
   });
 });
@@ -1939,7 +1966,7 @@ describe("the block set the collision check answers about", () => {
 
     expect(editor.apply).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toContain(
-      "already uses that id"
+      "already uses this anchor"
     );
   });
 
@@ -2277,14 +2304,14 @@ describe("a block inside an area locked to its content", () => {
     openCardMenu("Headline");
     const lock = screen.getByRole("menuitem", { name: /^Lock/ });
     expect(lock.getAttribute("aria-disabled")).toBe("true");
-    expect(lock.textContent).toContain("The area it sits in fixes this.");
+    expect(lock.textContent).toContain("The part it sits in fixes this.");
   });
 
   it("says why, in the words the store's refusal uses, tied to the controls it holds", () => {
     mountHeld();
 
     const reason = screen.getByText(
-      "This area of Hero is locked to its content. Headline's design and settings can't change here."
+      "This part of Hero is locked to its content. Headline's design and settings can't change here."
     );
     const held = screen.getByLabelText("Align").closest("fieldset");
     expect(held?.getAttribute("aria-describedby")).toBe(reason.id);

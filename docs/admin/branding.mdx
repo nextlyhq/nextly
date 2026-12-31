@@ -1,9 +1,9 @@
 ---
 title: Branding
-description: Customize the admin panel logo, favicon, brand colors, and Visual Schema Builder visibility.
+description: Customize the admin panel logo, favicon, brand colors, and Schema Builder visibility.
 ---
 
-The `admin.branding` key in `nextly.config.ts` controls the visual identity of the admin panel. You can replace the default logo, set a custom favicon, override the primary and accent brand colors, and toggle the Visual Schema Builder's visibility.
+The `admin.branding` key in `nextly.config.ts` controls the visual identity of the admin panel. You can replace the default logo, set a custom favicon, override the primary and accent brand colors, and toggle the Schema Builder's visibility.
 
 ## Full example
 
@@ -97,13 +97,13 @@ admin: {
 | `primary` | hex string | Primary brand color (replaces the default blue): buttons, active states, links, focus rings, field accents. |
 | `accent` | hex string | Accent brand color (replaces the default cyan): secondary highlights. |
 
-Foreground colors for text and icons over each background are calculated automatically to meet WCAG AA contrast — you do not configure them. Both tokens are converted to HSL on the server and injected as CSS custom properties (`--primary`, `--primary-foreground`, `--accent`, `--accent-foreground`) so the change applies globally without runtime JS work. Invalid hex values are silently dropped; only `#rrggbb` is recognised.
+Foreground colors for text and icons over each background are calculated automatically to meet WCAG AA contrast — you do not configure them. So is the primary button's hover: a shade of the primary that moves away from its label (darker under white text, lighter under dark text; a near-black or near-white primary, with contrast to spare, moves toward it instead), so the label keeps 4.5:1 while the pointer is on it. Both colors are converted to HSL on the server and injected as CSS custom properties (`--nx-primary`, `--nx-primary-foreground`, `--nx-primary-hover`, `--nx-accent`, `--nx-accent-foreground`) so the change applies globally without runtime JS work. Invalid hex values are silently dropped; only `#rrggbb` is recognised.
 
 If your `nextly.config.ts` is imported by your app's `layout.tsx`, you can render the generated CSS yourself with `getBrandingCss(config.admin?.branding)` from `nextly/config` to avoid a flash of default colors before the admin's runtime fetch.
 
 ## Schema Builder visibility
 
-The Visual Schema Builder (Collections Builder, Singles Builder, Field Groups Builder) is off in production, whatever the configuration says: schema reaches production through migrations (see [Production migrations](/docs/guides/production-migrations)). Outside production it is on, and `showBuilder: false` turns it off.
+The Schema Builder (Collections Builder, Singles Builder, Field Groups Builder) is off in production, whatever the configuration says: schema reaches production through migrations (see [Production migrations](/docs/guides/production-migrations)). Outside production it is on, and `showBuilder: false` turns it off.
 
 Off, the builder is unavailable to everyone, super-admins included: its sidebar entry is hidden, a direct visit to a builder page returns to the dashboard, and the server refuses every schema change made through the admin API with a `BUILDER_DISABLED` error. Entry editing is unaffected.
 
@@ -135,10 +135,10 @@ The setting is evaluated on the server and sent to the admin in the `/admin/api/
 | `favicon` | `string` | — | Custom favicon URL |
 | `colors.primary` | `string` (hex) | — | Primary brand color |
 | `colors.accent` | `string` (hex) | — | Accent brand color |
-| `showBuilder` | `boolean` | on outside production | `false` turns the Visual Schema Builder off outside production; it is always off in production |
+| `showBuilder` | `boolean` | on outside production | `false` turns the Schema Builder off outside production; it is always off in production |
 
 ## Next steps
 
 - [Customization](/docs/admin/customization) — sidebar config, plugin overrides, navigation permissions
 - [Admin Panel Overview](/docs/admin) — full navigation and feature guide
-- [Visual Schema Builder](/docs/schema-builder) — what it does and how to use it
+- [Schema Builder](/docs/schema-builder) — what it does and how to use it

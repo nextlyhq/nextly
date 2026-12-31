@@ -108,7 +108,7 @@ describe.each(getConfiguredTestDialects())(
       // holds it, as a site admin would grant it: the direct door's visitor
       // then reaches the field group's create rule.
       await grantPublic(t, ["update-cpages"]);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       const writer = (
         await trusted.users.create({
           email: "writer@example.com",
@@ -169,7 +169,11 @@ describe.each(getConfiguredTestDialects())(
       const res = await handlers.PATCH!(
         new Request(`http://localhost/api/${path.join("/")}`, {
           method: "PATCH",
-          headers: { cookie: writerCookie, "content-type": "application/json" },
+          headers: {
+            cookie: writerCookie,
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
           body: JSON.stringify({ ...data, _overwrite: true }),
         }),
         { params: Promise.resolve({ params: path }) }

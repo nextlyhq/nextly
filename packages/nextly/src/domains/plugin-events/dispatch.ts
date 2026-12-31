@@ -42,12 +42,22 @@ import {
 } from "../../schemas/plugin-events";
 import { nextAttempt } from "../jobs/job-backoff";
 
+import {
+  abandonedDeliveryAlerts,
+  pluginOfSubscriber,
+} from "./delivery-abandoned-notice";
 import type { DurableSubscribers } from "./subscribers";
 
 /** Tries before a delivery is kept as failed. */
 const DEFAULT_MAX_ATTEMPTS = 10;
 /** How long a dispatcher holds a delivery it is running. */
 const DEFAULT_LEASE_MS = 60_000;
+/**
+ * The first retry's delay for a delivery: one second. Plugin event
+ * deliveries keep the base they were built on; the background jobs' slower
+ * default is a decision about jobs, and this queue's budget was sized for it.
+ */
+const PLUGIN_EVENT_BACKOFF_BASE_MS = 1_000;
 /** Events fanned out, and deliveries run, per pass at most. */
 const DEFAULT_BATCH = 100;
 /** The longest failure kept on a delivery. */
@@ -273,24 +283,42 @@ export async function dispatchDurableEvents(
     orderBy: [{ column: "nextAttemptAt", direction: "asc" }],
     limit: batch,
   });
-  for (const delivery of due) {
-    if (spent()) return result;
-    const outcome = await runDelivery({
-      adapter,
-      dialect,
-      subscribers,
-      delivery,
-      runnerId,
-      at: now(),
-      now,
-      leaseMs,
-      maxAttempts,
-      random: options.random,
-      dueWhere,
+  // Each plugin's latest success this pass, to fix what was given up on for
+  // it: told once per plugin when the pass ends, not once per delivery.
+  const latestSuccess = new Map<string, Date>();
+  const closeFixedAlerts = () =>
+    // Bounded by the pass's own time: past it, the rest closes later.
+    abandonedDeliveryAlerts().delivered(latestSuccess, {
+      deadline: options.deadline,
     });
-    if (outcome !== "skipped") result[outcome] += 1;
+  try {
+    for (const delivery of due) {
+      if (spent()) return result;
+      const outcome = await runDelivery({
+        adapter,
+        dialect,
+        subscribers,
+        delivery,
+        runnerId,
+        at: now(),
+        now,
+        leaseMs,
+        maxAttempts,
+        random: options.random,
+        dueWhere,
+        deadline: options.deadline,
+        settled: (subscriber, settledAt) =>
+          latestSuccess.set(pluginOfSubscriber(subscriber), settledAt),
+      });
+      if (outcome !== "skipped") result[outcome] += 1;
+    }
+    return result;
+  } finally {
+    // However the pass ends, a delivery that throws included: the
+    // successes that already landed fix what they fix. Never throws, so the
+    // pass's own error is the one that reaches its caller.
+    await closeFixedAlerts();
   }
-  return result;
 }
 
 /**
@@ -318,6 +346,14 @@ interface RunDelivery {
   maxAttempts: number;
   random?: () => number;
   dueWhere: DueWhere;
+  /**
+   * Told when this dispatcher's success landed: its write settled the
+   * delivery. A success whose lease another dispatcher took is not one, as
+   * that dispatcher records the outcome.
+   */
+  settled?: (subscriber: string, at: Date) => void;
+  /** The pass's deadline, epoch milliseconds: what the alert may spend. */
+  deadline?: number;
 }
 
 /** Claim one delivery, run it, and record what happened. */
@@ -401,13 +437,14 @@ async function runDelivery(
       maxAttempts: run.maxAttempts,
       now: run.now(),
       random: run.random,
+      baseMs: PLUGIN_EVENT_BACKOFF_BASE_MS,
     });
     const recorded = {
       ...released,
       attemptCount: attempt,
       lastError: failureOf(error),
     };
-    await adapter.transaction(tx =>
+    const written = await adapter.transaction(tx =>
       tx.updateCount(
         PLUGIN_EVENT_DELIVERIES_TABLE,
         next.outcome === "retry"
@@ -421,12 +458,30 @@ async function runDelivery(
         { and: mine }
       )
     );
-    return next.outcome === "retry" ? "retried" : "failed";
+    if (next.outcome === "retry") return "retried";
+    // Given up on: super admins are told, once this dispatcher's write is
+    // the one that landed (a lease run out leaves the outcome to another).
+    // The alert never throws, so the pass goes on whatever it meets.
+    if (written > 0) {
+      await abandonedDeliveryAlerts().failed(
+        {
+          id: delivery.id,
+          subscriber: delivery.subscriber,
+          failedAt: run.now(),
+        },
+        // A passing failure is not tried again past the pass's own time.
+        { deadline: run.deadline }
+      );
+    }
+    return "failed";
   }
 
+  // The success's time, taken before its write: a give-up recorded while the
+  // write is under way is later than it, and stays open.
+  const settledAt = run.now();
   // Delivered: and when it was the event's last open delivery, the event is
   // finished.
-  await adapter.transaction(tx =>
+  const landed = await adapter.transaction(tx =>
     settleDelivery(tx, run.dialect, delivery.eventId, at, () =>
       tx.updateCount(
         PLUGIN_EVENT_DELIVERIES_TABLE,
@@ -442,6 +497,7 @@ async function runDelivery(
       )
     )
   );
+  if (landed) run.settled?.(delivery.subscriber, settledAt);
   return "delivered";
 }
 

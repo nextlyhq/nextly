@@ -74,7 +74,10 @@ import { ArrowRight, ChevronDown, LayoutGrid } from "lucide-react";
 import { useId, useMemo, useState, type JSX, type ReactNode } from "react";
 
 import type { ComponentLibraryState } from "./component-library-client";
-import { sectionAddress, showsAnotherLanguage } from "./editor/builder-address";
+import {
+  sectionAddress,
+  showsAnotherLanguage,
+} from "./editor/mount/builder-address";
 import { entryBlockResolver } from "./entry-block-resolver";
 import type { PageRenderInputs } from "./page-render-inputs";
 import { pageSections, type PageSection } from "./page-sections";

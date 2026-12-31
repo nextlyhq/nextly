@@ -12,7 +12,11 @@ import { Lock } from "lucide-react";
 import * as React from "react";
 
 import { isHTMLElement } from "../../canvas/dom-kind";
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
+import {
+  PANEL_EMPTY_WORDS,
+  regionHasNoBlocks,
+} from "../../glossary/panel-help-words";
 
 /** The region Layers shows the blocks of while it is edited in place. */
 export interface LayersEditedRegion {
@@ -91,10 +95,14 @@ export function layersTitleOf(region: LayersEditedRegion | undefined): string {
     : `${EDITOR_WORDS.layers} · ${region.label}`;
 }
 
-/** What Layers says with no blocks to show, of the page or of the region. */
+/**
+ * What Layers says with no blocks to show, of the page or of the region; the
+ * empty state's button, not a sentence, says where blocks come from.
+ */
 export function emptyNoteOf(region: LayersEditedRegion | undefined): string {
-  const whose = region === undefined ? "This page" : region.label;
-  return `${whose} has no blocks yet. Open Add in the rail to place one.`;
+  return region === undefined
+    ? PANEL_EMPTY_WORDS.layers.title
+    : regionHasNoBlocks(region.label);
 }
 
 /**

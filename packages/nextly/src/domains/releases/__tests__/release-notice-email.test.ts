@@ -38,6 +38,8 @@ vi.mock("../release-notice-links", () => ({
 const {
   createReleaseNoticeEmailJob,
   emailReleaseNotice,
+  enqueueReleaseNoticeEmail,
+  RELEASE_NOTICE_EMAIL_JOB,
   releaseNoticeEmailKey,
   releaseNoticeMessage,
 } = await import("../release-notice-email");
@@ -46,9 +48,8 @@ const { getNextlyLogger, setNextlyLogger } = await import(
 );
 const { RELEASE_OVERDUE_NOTICE } = await import("../release-overdue-notice");
 const { RELEASE_STOPPED_NOTICE } = await import("../release-stopped-notice");
-const { clearNoticeKindsForTests, registerNoticeKind } = await import(
-  "../../notices/notice-kinds"
-);
+const { clearNoticeKindsForTests, noticeEmailTiming, registerNoticeKind } =
+  await import("../../notices/notice-kinds");
 const { NOTICES_TABLE } = await import("../../../schemas/notices/table-name");
 type NoticesDb = import("../../notices/notices-service").NoticesDb;
 type SendOptions = Parameters<
@@ -262,6 +263,76 @@ describe("a release notice's email", () => {
         "n1"
       )
     ).toBeNull();
+  });
+});
+
+describe("when a release notice's email goes", () => {
+  it("is queued to run at once, not an hour on as an email that waits to be read", async () => {
+    const inserted: Array<{ table: string; row: Record<string, unknown> }> = [];
+    const tx = {
+      insert: vi.fn(async (table: string, row: Record<string, unknown>) => {
+        inserted.push({ table, row });
+        return [];
+      }),
+    };
+    const now = new Date("2026-10-29T09:10:00.000Z");
+
+    // Each release kind, as the releases repository queues it.
+    for (const kind of [RELEASE_STOPPED_NOTICE, RELEASE_OVERDUE_NOTICE]) {
+      inserted.length = 0;
+      await enqueueReleaseNoticeEmail(tx as never, kind, "n1", now);
+      expect(inserted).toHaveLength(1);
+      // No run-at: due as soon as it is queued.
+      expect(inserted[0]?.row.run_at).toBeNull();
+    }
+
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]?.table).toBe("nextly_jobs");
+    expect(inserted[0]?.row).toMatchObject({
+      slug: RELEASE_NOTICE_EMAIL_JOB,
+      input: { noticeId: "n1" },
+      created_at: now,
+    });
+    // No run-at: due as soon as it is queued.
+    expect(inserted[0]?.row.run_at).toBeNull();
+    // The kinds' declared timing, which a person's settings show, says the same.
+    expect(noticeEmailTiming(RELEASE_STOPPED_NOTICE)).toBe("immediate");
+    expect(noticeEmailTiming(RELEASE_OVERDUE_NOTICE)).toBe("immediate");
+  });
+
+  it("is sent though its notice was read before the job ran, since it does not wait to be read", async () => {
+    site.releases.add("r1");
+    const base = holding(NOTICE, "owner@example.com");
+    // The notice as it stands once read: a read asking for it unread finds nothing.
+    const read = {
+      ...base,
+      select: async (
+        table: string,
+        query?: { where?: { and: Array<{ column: string }> } }
+      ) => {
+        const asksUnread =
+          table === NOTICES_TABLE &&
+          (query?.where?.and ?? []).some(
+            condition => condition.column === "readAt"
+          );
+        return asksUnread ? [] : base.select(table, query as never);
+      },
+    } as unknown as NoticesDb;
+    // Positive control: the stand-in does answer "read" to the unread question.
+    expect(
+      await read.select(NOTICES_TABLE, {
+        where: { and: [{ column: "readAt", op: "IS NULL" }] },
+      } as never)
+    ).toEqual([]);
+    const email = sender();
+
+    await emailReleaseNotice({ db: read, email }, "n1");
+
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(email.send.mock.calls[0][0]).toMatchObject({
+      to: "owner@example.com",
+      idempotencyKey: releaseNoticeEmailKey("n1"),
+    });
   });
 });
 

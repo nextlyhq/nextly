@@ -6,6 +6,8 @@
  * @module builder-speed/browser
  */
 
+import { signIn as signInThroughForm } from "../admin-speed/playground.mjs";
+
 import {
   BASE,
   HEADING,
@@ -184,14 +186,10 @@ export function roundsOf(requests) {
   return Math.max(0, ...depth.values());
 }
 
+/** Opens the admin at `BASE` and signs in through its form as `USER`. */
 export async function signIn(page) {
   await page.goto(`${BASE}/admin`, { timeout: 120_000 });
-  await page.getByRole("textbox", { name: /email/i }).fill(USER.email);
-  await page.getByRole("textbox", { name: /password/i }).fill(USER.password);
-  await page.getByRole("button", { name: /sign in|log in/i }).click();
-  await page
-    .locator('aside[data-shell-answers="settled"]')
-    .waitFor({ timeout: 300_000 });
+  await signInThroughForm(page, USER);
 }
 
 /** The fixture pages' ids, read by slug through the API the admin uses. */

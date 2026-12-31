@@ -1,0 +1,25 @@
+---
+title: PLUGIN_ADD_NEEDS_APPROVAL
+description: "`nextly plugins add` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing."
+---
+
+## Cause
+
+`nextly plugins add` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.
+
+`nextly plugins add` shows the plan, then asks once whether to apply it. It asks only at a terminal: in a script, a CI runner or a coding agent's shell there is no one to answer, and with `--json` it asks nothing so standard output stays one document. Adding a plugin installs code and changes your project, so without an answer it needs `--yes` to go on. The run was refused before anything was installed or changed, and ended with exit code 2.
+
+## Fix
+
+- Read the plan the command printed (or `nextly plugins add <name> --plan --json`).
+- Run the command the message gives, which is yours with `--yes` added: `nextly plugins add <name> --yes`.
+- Or run it at a terminal without `--yes`, and answer the question.
+
+## Example
+
+```text
+✗ The plan to add @nextlyhq/plugin-seo was not applied: nobody approved it.
+  Why:  There is no terminal to ask at. Adding a plugin installs code and changes the project, so it needs `--yes` to go on without a question. Nothing was changed.
+  Next: Read the plan, then run `nextly plugins add seo --yes` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-approval  (PLUGIN_ADD_NEEDS_APPROVAL)
+```

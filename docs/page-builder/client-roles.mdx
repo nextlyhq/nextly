@@ -1,0 +1,63 @@
+---
+title: Ready-made client roles
+description: Two roles for clients, Content editor and Page builder, built from the Page Builder's permissions and ready to assign.
+---
+
+The Page Builder comes with two roles for the people a site is built for. Both are listed in
+**Security › Roles**, ready to assign. Neither is given to anyone until an admin assigns it.
+
+| Role               | Slug             | What it may do                                                                                                                                                                         |
+| ------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Content editor** | `content-editor` | Change words, images and links on pages; pick the site's block styles and named values, its spacing steps included; edit entries of the site's collections; publish                       |
+| **Page builder**   | `page-builder`   | Everything a Content editor may, and add, move and remove blocks, place the site's sections and components, and make and delete pages                                                    |
+
+Neither may change layout and spacing values, use custom values, edit the design system or
+edit code. Those stay with the designer. The server refuses such a change whichever way it is
+sent, and the refusal names the permission it needs (see
+[What a role may change](/docs/page-builder/roles)).
+
+## What each holds
+
+Each role is the site's **Editor** with some things taken out. It edits and publishes every
+collection the Editor reaches, including one opened to the Editor later. What is taken out:
+
+- From both:
+  - the page editor permissions **Change layout and spacing**, **Use custom values**, **Edit
+    the design system** and **Edit code**;
+  - every change to sections, components, header & footer sets, templates, and the site's
+    Design, settings and code. Both may still read them, which is what placing a section or
+    picking one of the site's styles needs;
+  - deleting media. Both may upload, choose and replace images, but a deleted image would
+    leave every page that uses it without it.
+- From Content editor also:
+  - **Build with approved sections and components**;
+  - making and deleting pages. A page it made could hold no blocks, so a new page is the
+    designer's, or a Page builder's.
+
+Publishing follows each collection's **Can publish** level, as it does for the Editor.
+
+## Changing one: copy it
+
+Both roles are built in, like Editor and Author, so their permissions can't be changed in
+place. Nextly keeps each in step with the Editor at every development start and every
+`nextly migrate`, so a later
+release can correct them. To make a variant, open the role and choose **Copy to change**. The
+copy starts with the same permissions and is yours to change: for example, copy **Page builder**
+and turn on **Change layout and spacing** for a client who should set spacing values.
+
+## Upgrading, and a role of your own with the same name
+
+On an existing site, both roles appear at the first development start or `nextly migrate` after
+upgrading.
+Nobody holds them until an admin assigns them, and no other role changes.
+
+If your site already has a role with the slug `content-editor` or `page-builder`, or the name
+**Content editor** or **Page builder** (spelled the same; on MySQL, in any letter case), Nextly
+leaves your role exactly as it is and doesn't make the ready-made one. Each development start
+and `nextly migrate` says so in the log. Rename your role to have the
+ready-made one made, or keep yours.
+
+If the Page Builder is removed, both roles become ordinary roles at the next development start or
+`nextly migrate`: they keep what they hold, and an admin can change or delete them. Adding the
+Page Builder back later leaves them as they are, since an admin may have changed them; rename
+them to have the ready-made ones made again.

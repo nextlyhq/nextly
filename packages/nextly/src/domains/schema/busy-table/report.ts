@@ -199,6 +199,7 @@ function nextStep(stop: BusyTableStop): string {
       "`--lock-timeout-total` (or `NEXTLY_LOCK_TIMEOUT` / `NEXTLY_LOCK_TIMEOUT_TOTAL`)."
     );
   }
+  if (stop.resume !== undefined) return stop.resume;
   if (stop.direction === "down") return nextStepDown(stop);
   // Stopped with no retry, in a transaction that rolled back whole: nothing of the file stayed but
   // what the statement itself keeps (a sequence's position), and the file applies from its start.

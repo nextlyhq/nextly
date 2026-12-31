@@ -20,6 +20,9 @@ import { pageBuilderContent } from "../page-content";
 import { pageBuilder } from "../plugin";
 import { PAGE_CODE_SAVED_AUDIT } from "../site-code/page-code-audit";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+import { keyScope } from "./key-scope";
+
 // No request here, so no draft mode: the published page as a visitor gets it.
 vi.mock("next/headers", () => ({
   draftMode: async () => ({ isEnabled: false }),
@@ -106,6 +109,7 @@ describe.each(getConfiguredTestDialects())(
       "create-pages",
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "publish-pages",
     ];
 
@@ -293,10 +297,10 @@ describe.each(getConfiguredTestDialects())(
           collectionName: "pages",
           entryId: id,
           userId: manager,
-          authenticatedScope: {
-            actorType: "apiKey",
-            permissions: [...EDIT_PAGES, "manage-page-builder-site"],
-          },
+          authenticatedScope: keyScope([
+            ...EDIT_PAGES,
+            "manage-page-builder-site",
+          ]),
         },
         { content: page(CODE), _overwrite: true }
       );

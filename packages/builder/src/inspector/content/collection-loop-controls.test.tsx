@@ -22,7 +22,7 @@ import {
 } from "./collection-loop-controls";
 import { ShowWhen } from "../../conditions/condition-controls";
 import type { ContentServices, LoopCollection } from "./content-controls";
-import { useEditorState } from "../../editor-state";
+import { useEditorState } from "../../store/editor-state";
 
 afterEach(cleanup);
 

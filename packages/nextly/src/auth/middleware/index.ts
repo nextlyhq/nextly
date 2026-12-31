@@ -12,7 +12,9 @@ import {
   isTruthyParam,
   parseWhereParam,
 } from "../../dispatcher/helpers/validation";
+import { agentKeyRefusalNow } from "../../domains/agent-access/caller/agent-key-access";
 import { EVERY_LOCALE } from "../../domains/i18n/locale-selector";
+import type { MetaService } from "../../domains/meta/services/meta-service";
 import {
   genericPublicMessage,
   NEXTLY_ERROR_STATUS,
@@ -52,6 +54,7 @@ import {
   apiKeyScopeFrom,
   type GrantedPermission,
 } from "../authenticated-scope";
+import { requestAuthenticatedAs } from "../caller-scope";
 import { readAccessTokenCookie } from "../cookies/access-token-cookie";
 import { getSession } from "../session";
 import { startServicesForAuthentication } from "../session/session-standing";
@@ -224,6 +227,12 @@ export interface AuthContext {
    */
   apiKeyId?: string;
   /**
+   * Whether the authenticating API key is one an admin marked as an agent's,
+   * present only for `api-key` requests: the request is then an agent's,
+   * acting for the key, and is recorded so.
+   */
+  apiKeyForAgent?: boolean;
+  /**
    * Verified non-canonical claims from the caller's token.
    *
    * A stored `custom` access rule may decide on a claim this framework knows
@@ -289,6 +298,8 @@ export async function requireApiKeyAuth(req: Request): Promise<
       keyHoldsSuperAdminUntil?: number;
       keyStandingAskedAt?: number;
       apiKeyId: string;
+      /** Whether an admin marked the key as an agent's. */
+      forAgent: boolean;
     }
   | ErrorResponse
   | null
@@ -329,6 +340,28 @@ export async function requireApiKeyAuth(req: Request): Promise<
     };
   }
 
+  // A key an admin marked as an agent's is refused while AI access is Off,
+  // set so or held there by the AI lock, before its grants are resolved: an
+  // agent is shut out at Off whatever credential it holds. Read only for a
+  // marked key, so an ordinary key costs nothing more.
+  if (keyAuth.forAgent) {
+    const refusal = await agentKeyRefusalNow(
+      container.get<MetaService>("metaService")
+    );
+    if (refusal !== null) {
+      return {
+        ...createErrorResponse(
+          refusal.statusCode,
+          refusal.publicMessage,
+          refusal.publicMessage,
+          undefined,
+          String(refusal.code)
+        ),
+        reason: "the API key is an agent's and AI access is Off",
+      };
+    }
+  }
+
   // 4. Rate limit check — enforced after auth, before permission resolution.
   //    Limits come from defineConfig().apiKeys.rateLimit when available;
   //    module-level constants are the fallback for unconfigured deployments.
@@ -349,7 +382,7 @@ export async function requireApiKeyAuth(req: Request): Promise<
 
   // The key's own id travels with the result so a write can be attributed to
   // the specific key, not just to the user that owns it.
-  return {
+  const caller = {
     userId: keyAuth.userId,
     permissions: grants.map(grant => grant.slug),
     grants,
@@ -360,7 +393,14 @@ export async function requireApiKeyAuth(req: Request): Promise<
       : { keyHoldsSuperAdminUntil }),
     ...(keyStandingAskedAt === undefined ? {} : { keyStandingAskedAt }),
     apiKeyId: keyAuth.id,
+    // Whether the key is an agent's travels with it too, so every door
+    // that takes the key classifies it the same way.
+    forAgent: keyAuth.forAgent,
   };
+  // What the request goes on to run is run by this key, whichever door it
+  // came in through.
+  requestAuthenticatedAs(req, apiKeyScopeFrom(caller));
+  return caller;
 }
 
 /**
@@ -423,6 +463,7 @@ export async function requireAuthentication(
   const sessionResult = await getSession(req, env.NEXTLY_SECRET || "");
   if (sessionResult.authenticated) {
     const { user } = sessionResult;
+    requestAuthenticatedAs(req, null);
     return {
       userId: user.id,
       userName: user.name ?? undefined,
@@ -485,6 +526,7 @@ export async function requireAuthentication(
       ? {}
       : { keyStandingAskedAt: apiKeyResult.keyStandingAskedAt }),
     apiKeyId: apiKeyResult.apiKeyId,
+    ...(apiKeyResult.forAgent ? { apiKeyForAgent: true } : {}),
   };
 }
 
@@ -703,8 +745,8 @@ function entryAnsweredAsMissing(
 
 /**
  * Permission-based authorization middleware (any of multiple permissions).
- * Checks the authenticated caller holds at least one of them, a key by its
- * stored slugs and a session by its permissions. No code rule is read, which
+ * Checks the authenticated caller holds at least one of them, a key and a
+ * session each by their own permissions. No code rule is read, which
  * is where it still differs from the one decision.
  */
 export async function requireAnyPermission(
@@ -835,12 +877,13 @@ type OperationLanguage =
  *   document gate behind it asks the rule in each language the history holds
  *   and returns those alone, and told every language at once, a rule
  *   admitting one language would refuse the history it may read.
- * - `translation-read`: a read of one translation beside its source, judged
- *   in the translation's language, which `?locale=` names, and in no other:
- *   nothing is filled from another language, and the service behind it asks
- *   of the source's.
- * - `translation-write`: a change to one translation that writes no content,
- *   whose language is in the body, which the gate does not see. It is admitted
+ * - `translation-read`: a read of one language's translations beside their
+ *   sources, judged in the translations' language, which `?locale=` names, and
+ *   in no other: nothing is filled from another language, and the service
+ *   behind it asks of the sources'.
+ * - `translation-write`: a change to one translation whose language is in the
+ *   body, which the gate does not see: keeping it as it is, or accepting or
+ *   dismissing a suggestion for it. It is admitted
  *   where the rule admits a write in any one language, each asked alone
  *   ({@link admittingLanguages}): the service behind it asks the rule in the
  *   language the body names, and told every language at once, a rule
@@ -858,6 +901,8 @@ const OPERATION_LANGUAGES: ReadonlyMap<string, OperationLanguage> = new Map([
   ["discardWorkingDraft", "as-named"],
   ["takeLiveSharedValues", "as-named"],
   ["takeLiveSingleSharedValues", "as-named"],
+  ["discardSharedChanges", "as-named"],
+  ["discardSingleSharedChanges", "as-named"],
   ["autosaveEntry", "as-named"],
   ["updateSingleDocument", "write"],
   ["autosaveSingle", "as-named"],
@@ -873,6 +918,12 @@ const OPERATION_LANGUAGES: ReadonlyMap<string, OperationLanguage> = new Map([
   ["getSingleSourceChange", "translation-read"],
   ["keepEntryTranslation", "translation-write"],
   ["keepSingleTranslation", "translation-write"],
+  ["getEntryTranslationUnits", "translation-read"],
+  ["getSingleTranslationUnits", "translation-read"],
+  ["acceptEntrySuggestion", "translation-write"],
+  ["acceptSingleSuggestion", "translation-write"],
+  ["dismissEntrySuggestion", "translation-write"],
+  ["dismissSingleSuggestion", "translation-write"],
 ]);
 
 /** What a request names about its languages, as it is dispatched. */
@@ -925,7 +976,7 @@ function historyLanguage(asked: RequestedLanguage): RuleLanguage {
  * document's history read naming no language, as a read in it is told, and
  * for a change to a translation its body names, as a write in it is told.
  */
-function admittingLanguages(
+export function admittingLanguages(
   operation: RouteOperation | undefined
 ): readonly [RuleLanguage, ...RuleLanguage[]] {
   const asked = requestLanguage(operation);

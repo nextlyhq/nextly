@@ -25,6 +25,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
 import { createDynamicHandlers } from "../../../routeHandler";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 
@@ -273,6 +274,51 @@ describe.each(getConfiguredTestDialects())(
       expect(idsOf(outOfDate.items)).toEqual([f.stale]);
       expect(outOfDate.items?.[0]?._translations?.es?.stale).toBe(true);
       expect(JSON.stringify(outOfDate.body)).not.toContain(f.hiddenStale);
+    });
+
+    it("keeps a translation whose record names no source fingerprint in the stamp fallback", async () => {
+      const f = await boot(dialect);
+      // The stale post's Spanish record cannot tell which version of the
+      // English it was made from: its fingerprint is gone, as one recorded
+      // before fingerprints were kept is. No record comparison can answer it,
+      // so the language's stamp alone must — a NULL fingerprint is not a
+      // moved one, and the row must not drop out of the fallback for it.
+      const t = current as TestNextly;
+      const sql = t.adapter as unknown as {
+        executeQuery(
+          statement: string
+        ): Promise<{ source_fingerprint: unknown }[]>;
+      };
+      const spanishTitle = `scope_slug = 'posts' AND entry_id = '${f.stale}' AND locale = 'es' AND field_path = 'title'`;
+      // The Spanish title's record, read as it stands. The update below is
+      // only a clearing when it lands on the row the Spanish write made, so
+      // the read names it: one row, and a fingerprint in it first, none left
+      // in it after.
+      const fingerprintOf = async (): Promise<unknown> => {
+        const rows = await sql.executeQuery(
+          `SELECT source_fingerprint FROM ${TRANSLATION_PROVENANCE_TABLE} WHERE ${spanishTitle}`
+        );
+        expect(
+          rows,
+          "the Spanish title's provenance row, as the write made it"
+        ).toHaveLength(1);
+        return rows[0]?.source_fingerprint;
+      };
+      expect(
+        await fingerprintOf(),
+        "the Spanish title's record names the English it was made from"
+      ).not.toBeNull();
+      await sql.executeQuery(
+        `UPDATE ${TRANSLATION_PROVENANCE_TABLE} SET source_fingerprint = NULL WHERE ${spanishTitle}`
+      );
+      expect(await fingerprintOf()).toBeNull();
+
+      const outOfDate = await list(f.key, filtered("es", "stale"));
+      expect(outOfDate.status, JSON.stringify(outOfDate.body)).toBe(200);
+      // The stale post is still out of date, by its stamp; the fresh one,
+      // whose record still matches its source, is the control.
+      expect(idsOf(outOfDate.items)).toEqual([f.stale]);
+      expect(outOfDate.items?.[0]?._translations?.es?.stale).toBe(true);
     });
 
     it("reads titles in a language without filling in the default's, only for rows the rule shows", async () => {

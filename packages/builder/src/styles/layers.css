@@ -71,6 +71,16 @@
   padding: 0.75rem;
 }
 
+/* The panel's name, "Layers", as Add and Components head theirs. */
+.nx-layers-panel__title {
+  flex: none;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--nx-foreground);
+}
+
 .nx-layers-panel__search {
   flex: none;
 }
@@ -216,6 +226,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * A long name cut in the middle: the start shrinks under its own ellipsis and
+ * the end keeps its width, so both ends of the name stay readable.
+ */
+.nx-layer-row__label:has(> .nx-layer-row__label-end) {
+  display: flex;
+  min-width: 0;
+  text-overflow: clip;
+}
+
+.nx-layer-row__label-start {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * The end never shrinks beside the start: a shared shrink would cut both, and
+ * the end is what tells copies apart, so the start gives way first, to
+ * nothing if it must. Only an end wider than the whole name's room is cut,
+ * at its own far side, so it always shows its start. Capped at the label's
+ * full width rather than a share of it: the label is as wide as its content
+ * where there is room, so a share would cut a short name's end beside space
+ * it could use. `pre`, so the space after the start is kept.
+ */
+.nx-layer-row__label-end {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 
 /*

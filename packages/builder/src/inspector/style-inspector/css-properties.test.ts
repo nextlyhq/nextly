@@ -207,23 +207,20 @@ describe("the sections beside CSS properties", () => {
         ?.properties.map(each => each.property),
       extras: arranged.extras.map(each => each.id),
     });
-    // Arrange draws rows and columns apart; a Section's Height presets stand
-    // over its min height.
+    // Arrange draws rows and columns apart.
     const section = keys(
       arrangeCssProperties(sections, { blockType: "core/section" })
     );
     expect(section.layout).toContain("rowGap");
-    expect(section.size).toContain("minHeight");
     expect(section.extras).not.toContain("rowGap");
-    expect(section.extras).not.toContain("minHeight");
-    // Another block, or a shared style, has no Height presets: its min height
-    // is one of its CSS properties.
-    for (const other of ["acme/everything", undefined]) {
+    // Min height is up front in Size on every block, a style edited on its
+    // own included, and a Section's Full screen stands over it there.
+    for (const other of ["core/section", "acme/everything", undefined]) {
       const arranged = keys(
         arrangeCssProperties(sections, { blockType: other })
       );
-      expect(arranged.size).not.toContain("minHeight");
-      expect(arranged.extras).toContain("minHeight");
+      expect(arranged.size).toContain("minHeight");
+      expect(arranged.extras).not.toContain("minHeight");
       expect(arranged.layout).toContain("rowGap");
     }
     // Under Arrange: Custom the raw rows hold the layout, so its space rows
@@ -269,7 +266,7 @@ describe("the sections beside CSS properties", () => {
     const zIndex = extras.find(each => each.id === "position.zIndex");
     expect(zIndex).toMatchObject({
       cssName: "z-index",
-      plainName: "Layer order",
+      plainName: "Overlap order",
       path: ["zIndex"],
       row: { set: true, applies: true },
     });
@@ -323,5 +320,106 @@ describe("what Find a setting offers to add", () => {
     );
     expect(opacity).toMatchObject({ section: "effects" });
     expect(opacity?.addable).toBeUndefined();
+  });
+});
+
+describe("Cursor", () => {
+  /** The keywords CSS's cursor takes that the catalog offers. */
+  const CURSOR_KEYWORDS = [
+    "auto",
+    "default",
+    "context-menu",
+    "help",
+    "pointer",
+    "progress",
+    "wait",
+    "cell",
+    "crosshair",
+    "text",
+    "vertical-text",
+    "alias",
+    "copy",
+    "move",
+    "no-drop",
+    "not-allowed",
+    "grab",
+    "grabbing",
+    "all-scroll",
+    "col-resize",
+    "row-resize",
+    "zoom-in",
+    "zoom-out",
+  ];
+
+  it("is offered in Add CSS property, under Effects, by its CSS and plain names", () => {
+    const offered = addableRows(arranged().extras, new Set());
+    const cursor = offered.find(each => each.id === "cursor");
+    expect(cursor).toMatchObject({
+      cssName: "cursor",
+      plainName: "Cursor",
+      section: { key: "effects", label: "Effects" },
+      path: [],
+    });
+  });
+
+  it("is offered on every block that offers Effects, whatever its layout", () => {
+    // A pointer shape works on any element, in flow, in a flex or a grid,
+    // positioned or not.
+    for (const [inner, outer] of [
+      [at({ display: "block" }), at({ display: "block" })],
+      [at({ display: "grid" }), at({ display: "flex" })],
+      [at({ position: { type: "absolute" } }), at({ display: "block" })],
+    ] as const) {
+      expect(
+        addableRows(arranged(inner, outer).extras, new Set()).map(
+          each => each.id
+        )
+      ).toContain("cursor");
+    }
+  });
+
+  it("is not offered on a block that doesn't offer Effects", () => {
+    registerBlocks(
+      [
+        {
+          name: "acme/plain",
+          version: 1,
+          description: "A block offering spacing alone.",
+          example: { props: {} },
+          supports: { spacing: true },
+          render: () => null,
+        },
+      ] as never,
+      { source: "css-properties-test-plain" }
+    );
+    const document = {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [{ id: "plain", type: "acme/plain", version: 1, props: {} }],
+    } as BlockDocument;
+    const inspection = inspectStyle(document, "plain");
+    const ids = addableRows(
+      arrangeCssProperties(inspection?.sections ?? [], {
+        blockType: "acme/plain",
+      }).extras,
+      new Set()
+    ).map(each => each.id);
+    expect(ids).not.toContain("cursor");
+    // The control: the block was inspected, and draws its Spacing.
+    expect(inspection?.sections.map(section => section.key)).toContain(
+      "spacing"
+    );
+  });
+
+  it("takes CSS's cursor keywords only: no image, no hiding, no compass point", () => {
+    const row = addableRows(arranged().extras, new Set()).find(
+      each => each.id === "cursor"
+    );
+    const leaf = row?.row.controls[0]?.leaf;
+    expect(row?.row.controls).toHaveLength(1);
+    expect(leaf).toMatchObject({ kind: "keyword", cssProperty: "cursor" });
+    expect(leaf?.kind === "keyword" ? leaf.values : []).toEqual(
+      CURSOR_KEYWORDS
+    );
   });
 });

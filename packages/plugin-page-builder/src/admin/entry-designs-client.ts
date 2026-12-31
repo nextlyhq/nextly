@@ -36,9 +36,11 @@ import {
 } from "../templates/entry-designs-contract";
 import {
   TEMPLATE_ACTIONS_ROUTE_PATH,
+  type ArticlePart,
   type TemplateAction,
   type TemplateActionResult,
 } from "../templates/template-actions-contract";
+import { TEMPLATE_ROUTING_WORDS } from "../templates/template-routing-words";
 
 export type { EntryDesignItem, EntryDesignsResponse };
 
@@ -72,6 +74,22 @@ export function useEntryDesign(
     enabled: collection !== "" && entryId !== "",
     staleTime: 0,
   });
+}
+
+/**
+ * The entry's own page as the site answers it now: what "View page" opens
+ * when pressed, so a slug saved since the card was read is followed. Null
+ * where the entry has no page now.
+ */
+export async function currentEntryPage(
+  collection: string,
+  entryId: string
+): Promise<string | null> {
+  const read = await readPluginRoute<EntryDesignsResponse>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: entryDesignPath(collection, entryId),
+  });
+  return read?.meta.entryPage ?? null;
 }
 
 /**
@@ -210,6 +228,162 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/**
+ * What a collection template is, said where people first meet one: the
+ * Design card of an entry whose collection has none, and the Pages panel's
+ * empty Collection templates group. "post" stands for the collection's own
+ * singular name, and "entry" for any collection where none is named.
+ */
+export const TEMPLATE_INTRO_WORDS = {
+  /** The name used where the line names no one collection. */
+  anyEntry: "Entry",
+  line: (singular: string): string =>
+    `Each ${inSentence(singular)} can have its own page on your site, all with one shared design. Design it once, and every ${inSentence(singular)} follows.`,
+  /** The picture's three steps: the entry's form, the design, its page. */
+  form: (singular: string): string => `${singular} form`,
+  sharedDesign: "Shared design",
+  itsPage: "Its page",
+  /**
+   * An example entry's page: at the collection's address where it is known
+   * ("/blog/hello"), else with the address left out.
+   */
+  examplePage: (address: string | null): string =>
+    `${address === null ? "/…" : address.replace(/\/+$/, "")}/hello`,
+  /** The picture, read aloud as one image. */
+  pictureLabel: (singular: string, page: string): string =>
+    `${singular} form, then one shared design, then the ${inSentence(singular)}'s page at ${page}`,
+} as const;
+
+/** What the Article line calls each part it names. */
+const ARTICLE_PART_WORDS: Readonly<Record<ArticlePart, string>> = {
+  title: "title",
+  image: "image",
+  date: "date",
+  body: "body",
+};
+
+/** Every part, named while the site has not yet said which it connects. */
+const EVERY_ARTICLE_PART: readonly ArticlePart[] = [
+  "title",
+  "image",
+  "date",
+  "body",
+];
+
+/** `words` as one list: "a", "a and b", "a, b and c". */
+function listed(words: readonly string[]): string {
+  const last = words.at(-1) ?? "";
+  return words.length < 2
+    ? last
+    : `${words.slice(0, -1).join(", ")} and ${last}`;
+}
+
+/**
+ * What the "Design how each post looks" dialog says: the collection's first
+ * template, its address and what it starts from. "post" stands for the
+ * collection's own singular name, and "posts" for its plural.
+ */
+export const TEMPLATE_CREATE_WORDS = {
+  title: (singular: string): string =>
+    `Design how each ${inSentence(singular)} looks`,
+  says: (singular: string): string =>
+    `One design for every ${inSentence(singular)}. It starts as a draft, so nothing changes on your site until you publish.`,
+  /** The same dialog making a collection's further template. */
+  alternateTitle: (plural: string): string =>
+    `Another template for ${inSentence(plural)}`,
+  alternateSays: (plural: string, fallback: string): string =>
+    `${capitalized(inSentence(plural))} pick it in their Design section. ${fallback} stays the default for the rest. It starts as a draft.`,
+  name: "Name",
+  namePlaceholder: (plural: string): string => `${plural} · Featured`,
+  nameSays: (plural: string): string =>
+    `What ${inSentence(plural)} pick it by. Each template of ${inSentence(plural)} has its own name.`,
+  address: "Address",
+  /** Where each entry gets its page, with its own part of the address. */
+  pageAt: (singular: string, address: string): string =>
+    `Each ${inSentence(singular)} gets a page at ${address.replace(/\/+$/, "")}/<${inSentence(singular)} address>.`,
+  /** The part of an entry's address its own value fills. */
+  entryPart: (singular: string): string => `/<${inSentence(singular)} address>`,
+  setInCode: "Set in code by your developer.",
+  // Who may change it, by the permission's name, as every place says it.
+  get onlyRouting(): string {
+    return TEMPLATE_ROUTING_WORDS.onlyTheyCanChange;
+  },
+  savedAs: (address: string): string => `Will be saved as ${address}.`,
+  leaveEmpty: (plural: string): string =>
+    `Leave it empty to set it later. ${capitalized(inSentence(plural))} won't get pages until it's set.`,
+  unusable: "Use letters, numbers and hyphens, like /blog.",
+  askAdmin: "Ask an admin to set the address",
+  askAdminSays: (plural: string): string =>
+    `${capitalized(inSentence(plural))} won't get pages until it's set. You can design them now.`,
+  checking: "Checking the address…",
+  checkFailed: "The address couldn't be checked.",
+  retry: "Retry",
+  startFrom: "Start from",
+  article: "Article",
+  /**
+   * Article's line: the parts the start connects, as the site's dry run
+   * answers them, or every part until it has (`null`). Where it would
+   * connect nothing it starts empty, and says so in Blank's words.
+   */
+  articleSays: (connects: readonly ArticlePart[] | null): string => {
+    const parts = connects ?? EVERY_ARTICLE_PART;
+    if (parts.length === 0) return TEMPLATE_CREATE_WORDS.blankSays;
+    const names = parts.map(part => ARTICLE_PART_WORDS[part]);
+    return `${capitalized(listed(names))}, already connected`;
+  },
+  blank: "Blank",
+  blankSays: "An empty canvas. Connect fields as you go.",
+  savedDraft: "Saved as a draft.",
+  cancel: "Cancel",
+  create: "Create and open builder",
+  creating: "Creating…",
+  /** Offered where the template was made but the builder did not open. */
+  open: (template: string): string => `Open ${theTemplate(template)}`,
+  failed: "The collection template couldn't be created.",
+} as const;
+
+/** One of a collection's templates as the Design card names it. */
+export interface PickableTemplate {
+  readonly id: string;
+  readonly title: string;
+  readonly status: "draft" | "published";
+  /** Whether it is the collection's default. */
+  readonly isDefault: boolean;
+}
+
+/**
+ * The templates an entry may pick, as the Design card's picker lists them:
+ * the default first, then the alternates by name, as the read orders them.
+ * None where the collection has no default, which every pick falls back to.
+ */
+export function pickableTemplates(
+  answer: EntryDesignsResponse
+): readonly PickableTemplate[] {
+  const { template, alternates } = answer.meta;
+  if (template === null) return [];
+  return [
+    { ...template, isDefault: true },
+    ...alternates.map(alternate => ({ ...alternate, isDefault: false })),
+  ];
+}
+
+/**
+ * The template the entry picked, else the default: the one the card names,
+ * edits and selects in its picker. Null where the collection has no default.
+ */
+export function pickedTemplateOf(
+  answer: EntryDesignsResponse,
+  entryId: string
+): PickableTemplate | null {
+  const listed = pickableTemplates(answer);
+  const picked = answer.meta.picks[entryId];
+  return (
+    listed.find(template => !template.isDefault && template.id === picked) ??
+    listed[0] ??
+    null
+  );
+}
+
 /** The words every surface of an own design says, in one place. */
 export const OWN_DESIGN_WORDS = {
   pill: "Own design",
@@ -219,18 +393,73 @@ export const OWN_DESIGN_WORDS = {
     template === null
       ? "Not published yet: visitors don't see it"
       : `Not published yet: visitors see ${theTemplate(template)}`,
-  give: (singular: string): string =>
-    `Give this ${inSentence(singular)} its own design`,
-  giving: "Creating its own design…",
-  givenToast: (template: string): string =>
-    `Own design created as a copy of ${template}`,
-  givenNote:
-    "It starts as a copy of the published template. Later changes to the template won't reach it.",
-  /** The Design card's heading, naming the collection template that draws the entry. */
-  heading: (template: string): string => `Design: ${template}`,
-  everyUses: (singular: string, plural: string): string =>
-    `Every ${inSentence(singular)} uses it. Edit the template to change all ${inSentence(plural)}.`,
+  /**
+   * The picker's name for a reader: which of the collection's templates
+   * draws the entry, named as the plugin names a collection's template.
+   */
+  pickLabel: "Collection template",
+  /** The default's option in the picker, first: "Jobs (default)". */
+  defaultOption: (template: string): string => `${template} (default)`,
+  pickedToast: (template: string): string => `Now shown with ${template}`,
+  pickFailed: "The template couldn't be changed.",
+  /**
+   * Said under the line while the picked template is not published: the
+   * site draws the entry with the default until it is.
+   */
+  pickedUnpublished: (picked: string, fallback: string): string =>
+    `${picked} isn't published yet. Visitors see ${theTemplate(fallback)} until it is.`,
+  /** The Pages panel's offer of a further template for a collection. */
+  anotherTemplate: (plural: string): string =>
+    `Another template for ${inSentence(plural)}…`,
+  /** The offer on an own design's card to turn it into a named template. */
+  makeTemplate: "Make it a template",
+  makeTemplateSays: (singular: string, plural: string): string =>
+    `Turn this design into a template other ${inSentence(plural)} can pick. This ${inSentence(singular)} keeps using it.`,
+  makeTitle: "Make this design a template?",
+  makeSays: (singular: string, plural: string): string =>
+    `It becomes one of the templates ${inSentence(plural)} can pick, under the name below. This ${inSentence(singular)} uses it and looks the same on the site. Changes to it then reach every ${inSentence(singular)} that picks it.`,
+  makeName: "Name",
+  makeConfirm: "Make it a template",
+  making: "Making it a template…",
+  makeJudging: "Checking whether it can be made a template…",
+  makeJudgeFailed: "Whether it can be made a template couldn't be checked.",
+  makeRefused: "This can't be made a template.",
+  makeFailed: "The design couldn't be made a template.",
+  madeToast: (template: string): string => `${template} is now a template`,
+  cancel: "Cancel",
+  /**
+   * What the Design card's line starts with, before the name of the
+   * collection's template: "Shown with: Blog post".
+   */
+  shownWith: "Shown with:",
+  /** The card's way to the collection's template, in the builder. */
+  editTemplate: "Edit template",
+  /**
+   * Said under the card's line, and in place of what visitors see of an own
+   * design, while the collection has no address: no entry is a page yet,
+   * whatever its design.
+   */
+  noAddress: (plural: string): string =>
+    `The design is ready, but no ${inSentence(plural)} are shown as pages yet: they have no address.`,
+  setAddress: "Set the address",
+  /** Said instead of "Set the address" to someone who may not set it. */
+  get whoSetsAddress(): string {
+    return TEMPLATE_ROUTING_WORDS.theyCanSetTheAddress;
+  },
   preview: "Preview",
+  /** The entry's own page on the site, opened from the card's line. */
+  viewPage: "View page",
+  /** Said where "View page" is pressed and the entry has no page now. */
+  pageGone: (singular: string): string =>
+    `This ${inSentence(singular)} has no page on the site now.`,
+  /**
+   * Said where "View page" is pressed and the site could not be asked: the
+   * page may well be there, so nothing is said about whether it is.
+   */
+  pageUnchecked: (singular: string): string =>
+    `The address of this ${inSentence(singular)}'s page couldn't be checked. Try again.`,
+  /** The Design card's ⋯ menu, holding the offer of an own design, named for a screen reader. */
+  moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
   edit: "Edit design",
   remove: "Remove own design…",
@@ -246,17 +475,22 @@ export const OWN_DESIGN_WORDS = {
     `Deleting this ${inSentence(singular)} deletes its own design too.`,
   /** The Design card's heading while no published template draws the entry. */
   noDesignHeading: "Design: none yet",
-  noPublishedTemplate: (
-    singular: string,
-    plural: string,
-    template: string | null
-  ): string =>
-    template === null
-      ? `${plural} have no collection template yet, so this ${inSentence(singular)} isn't shown as a page on the site.`
-      : `${capitalized(theTemplate(template))} isn't published yet, so this ${inSentence(singular)} isn't shown as a page on the site.`,
-  createTemplate: (plural: string): string =>
-    `Create a collection template for ${inSentence(plural)}`,
-  creatingTemplate: "Creating the template…",
+  /** The Design card's pill beside a collection template not published yet. */
+  draft: "Draft",
+  /** What a collection template not published yet means for its entries. */
+  followOncePublished: (plural: string): string =>
+    `${capitalized(inSentence(plural))} follow it once it's published.`,
+  /** The Design card's heading while the site's own page shows the entry. */
+  servedBySiteHeading: "Design: your site's own page",
+  servedBySite: (plural: string): string =>
+    `${plural} are shown on the site by its own page, not by a template.`,
+  servedAt: (singular: string): string => `This ${inSentence(singular)} is at`,
+  /**
+   * The offer of a collection's first template, on the Design card and in
+   * the Pages panel: what it is for, said as the thing an author wants.
+   */
+  designEach: (singular: string): string =>
+    `Design how each ${inSentence(singular)} looks`,
   removeTitle: (singular: string): string =>
     `Remove this ${inSentence(singular)}'s own design?`,
   removeSays: (

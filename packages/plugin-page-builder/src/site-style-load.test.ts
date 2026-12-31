@@ -54,6 +54,34 @@ afterEach(() => {
   blocks.clear();
 });
 
+describe("a published page's site style, where the site's code locks a setting", () => {
+  it("uses the code's value over a stored one", async () => {
+    const stored: SiteStyleReader = {
+      findSingle: async () => ({
+        tokens: { tokens: [], prefix: "--acme-" },
+        breakpoints: {
+          viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1000 }],
+          container: [],
+        },
+      }),
+    };
+    const code = {
+      viewport: [{ id: "tablet", label: "Tablet", maxWidth: 1024 }],
+      container: [],
+    };
+    const style = await loadSiteStyle({
+      nextly: stored,
+      blocks,
+      defaults: {
+        breakpoints: { value: code, locked: true },
+        tokens: { tokens: [], prefix: { value: "--brand-", locked: true } },
+      },
+    });
+    expect(style.breakpoints).toEqual(code);
+    expect(style.tokens?.prefix).toBe("--brand-");
+  });
+});
+
 describe("the site style a published page loads", () => {
   it("holds every look the core blocks supply, with no defaults stated", async () => {
     const style = await loadSiteStyle({ nextly: nothingStored, blocks });
@@ -133,5 +161,64 @@ describe("the site style a published page loads", () => {
     );
     expect(hero).toHaveLength(1);
     expect(hero?.[0]?.styles).toEqual(stored.classes[0]?.styles);
+  });
+});
+
+describe("a published page's site style while a design change waits", () => {
+  /** A site whose brand color was changed in Design and not published. */
+  const waiting: SiteStyleReader = {
+    findSingle: async () => ({
+      tokens: {
+        tokens: [
+          {
+            id: "brand",
+            name: "color.brand",
+            kind: "color",
+            values: { light: "#1D4ED8" },
+          },
+        ],
+      },
+      designChanges: {
+        pending: {
+          "token:brand": {
+            had: true,
+            before: {
+              id: "brand",
+              name: "color.brand",
+              kind: "color",
+              values: { light: "#2563EB" },
+            },
+            at: "2026-12-15T05:00:00.000Z",
+          },
+        },
+        published: {},
+      },
+    }),
+  };
+  const brandOf = (style: SiteStyleData) =>
+    style.tokens?.tokens.find(token => token.id === "brand")?.values.light;
+
+  it("draws the published value for a visitor", async () => {
+    expect(brandOf(await loadSiteStyle({ nextly: waiting, blocks }))).toBe(
+      "#2563EB"
+    );
+  });
+
+  it("draws the waiting value for a render that may draw drafts, as Preview", async () => {
+    expect(
+      brandOf(await loadSiteStyle({ nextly: waiting, blocks, draft: true }))
+    ).toBe("#1D4ED8");
+  });
+
+  it("keeps a setting the code locks over either", async () => {
+    const style = await loadSiteStyle({
+      nextly: waiting,
+      blocks,
+      draft: true,
+      defaults: {
+        tokens: { tokens: [], prefix: { value: "--brand-", locked: true } },
+      },
+    });
+    expect(style.tokens?.prefix).toBe("--brand-");
   });
 });

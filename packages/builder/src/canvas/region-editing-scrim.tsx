@@ -40,6 +40,7 @@ import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { REGION_ATTRIBUTE } from "./canvas-regions";
 import { canvasContentRect, overlaySpaceOf } from "./geometry-dom";
+import { pageSchemeOf } from "./site-ground";
 
 export interface RegionEditingScrimProps {
   /** The region edited in place, or `undefined` while the page is edited. */
@@ -54,22 +55,35 @@ export function RegionEditingScrim({
 }: RegionEditingScrimProps): JSX.Element | null {
   const layer = useRef<HTMLDivElement | null>(null);
   const [boxes, setBoxes] = useState<readonly Rect[]>([]);
+  // The edited region's own box, ringed in the warning amber while it is
+  // edited: its selection ring is the component purple's, and gone meanwhile.
+  const [ring, setRing] = useState<Rect | null>(null);
+  // The page's ground under it, which picks the ring's amber: judged as the
+  // region marks judge theirs, so the two agree on what the ground is.
+  const [ground, setGround] = useState<"dark" | "light">("light");
   const measure = useCallback(() => {
     const element = layer.current;
     const space =
       element === null ? null : overlaySpaceOf(element, CANVAS_ROOT_CLASS);
     if (space === null || area === undefined) {
       setBoxes(current => (current.length === 0 ? current : []));
+      setRing(null);
       return;
     }
     const { root } = space;
     const region = root.querySelector(`[${REGION_ATTRIBUTE}="${area}"]`);
     const whole = canvasContentRect(root, root);
-    const next = dimmedAround(
-      whole,
-      region === null ? undefined : canvasContentRect(region, root)
-    ).map(space.place);
+    const regionBox =
+      region === null ? undefined : canvasContentRect(region, root);
+    const next = dimmedAround(whole, regionBox).map(space.place);
     setBoxes(current => (sameBoxes(current, next) ? current : next));
+    const placed = regionBox === undefined ? null : space.place(regionBox);
+    if (placed !== null) setGround(pageSchemeOf(root));
+    setRing(current =>
+      current !== null && placed !== null && sameBoxes([current], [placed])
+        ? current
+        : placed
+    );
   }, [area]);
 
   useLayoutEffect(measure, [measure]);
@@ -111,6 +125,19 @@ export function RegionEditingScrim({
           }}
         />
       ))}
+      {ring === null ? null : (
+        <div
+          className="nx-region-scrim__ring"
+          data-nx-region-ring={area}
+          data-nx-page-scheme={ground}
+          style={{
+            left: ring.x,
+            top: ring.y,
+            width: ring.width,
+            height: ring.height,
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -74,7 +74,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      const trusted = new Nextly();
+      const trusted = new Nextly({ overrideAccess: true });
       const seeder = t.getService("permissionSeedService") as unknown as {
         seedSystemPermissions: () => Promise<unknown>;
         seedAllCollectionPermissions: () => Promise<unknown>;

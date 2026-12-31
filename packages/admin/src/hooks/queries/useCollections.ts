@@ -38,11 +38,9 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
-import { toast } from "@admin/components/ui/toaster";
 import { fetcher } from "@admin/lib/api/fetcher";
 import type { MutationResponse } from "@admin/lib/api/response-types";
 import { collectionApi } from "@admin/services/collectionApi";
-import { schemaFileApi } from "@admin/services/schemaFileApi";
 import type {
   Collection,
   CreateCollectionPayload,
@@ -562,19 +560,7 @@ export function useDeleteCollection(): UseMutationResult<
 
   return useMutation<void, Error, string>({
     mutationFn: async (collectionName: string) => {
-      const result = await collectionApi.deleteCollection(collectionName);
-      // D-series: keep ui-schema.json in sync (best-effort, dev-only API).
-      try {
-        await schemaFileApi.deleteCollection(collectionName);
-      } catch (mirrorError) {
-        // The DB delete succeeded; a stale manifest entry silently diverges
-        // the committed schema from the database, so the failure must be
-        // visible even though it is non-fatal.
-        toast.warning(
-          `Collection deleted from the database, but ui-schema.json could not be updated: ${mirrorError instanceof Error ? mirrorError.message : String(mirrorError)}`
-        );
-      }
-      return result;
+      return collectionApi.deleteCollection(collectionName);
     },
     onSuccess: () => {
       // Invalidate all collections queries using query key factory
@@ -602,24 +588,6 @@ async function deleteCollectionsTogether(
 }
 
 /**
- * Remove deleted collections from `ui-schema.json`, as the single delete does
- * (best-effort, dev-only API). The database delete has committed by now, so a
- * failure changes no result; it is named, because a stale entry silently
- * diverges the committed schema from the database.
- */
-async function mirrorDeletes(ids: readonly string[]): Promise<void> {
-  for (const id of ids) {
-    try {
-      await schemaFileApi.deleteCollection(id);
-    } catch (mirrorError) {
-      toast.warning(
-        `Collections deleted from the database, but ui-schema.json could not be updated for ${id}: ${mirrorError instanceof Error ? mirrorError.message : String(mirrorError)}`
-      );
-    }
-  }
-}
-
-/**
  * Delete `ids` together, as one result for every collection: the server
  * deleted all of them, or none of them is reported deleted (on MySQL a
  * failure part-way can have removed some of what they stored; the server's
@@ -634,7 +602,6 @@ async function deleteAllOrNone(
   } catch (error) {
     failure = error instanceof Error ? error : new Error(String(error));
   }
-  if (failure === undefined) await mirrorDeletes(ids);
   const results: BulkMutationItemResult<void, Error>[] = ids.map(id =>
     failure === undefined
       ? { id, status: "fulfilled" as const, data: undefined }
@@ -675,8 +642,7 @@ function reportBulkResult(
  * PostgreSQL and SQLite, where the server deletes the set in one
  * transaction; on MySQL, which keeps each table drop as it runs, the
  * server's message says what may already be gone and every collection not
- * yet deleted is still listed, so deleting again finishes. Once deleted,
- * each is removed from `ui-schema.json` too, as the single delete removes it.
+ * yet deleted is still listed, so deleting again finishes.
  *
  * Returns the same shape as the other bulk hooks, so callers read
  * `succeeded`, `failed` and the per-collection results as before.

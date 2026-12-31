@@ -5,7 +5,8 @@
  * The server picks the recipient, so the dialog has no field for one: it only
  * says where the test will arrive and who will deliver it, and sends the
  * template's id, its sample data and what is on screen, unsaved edits
- * included. When the provider is the log, which delivers nothing, it says so.
+ * included. When the provider is the log, which delivers nothing, it says so,
+ * and when the site is held, that the test was kept, unsent.
  * These assert what a person sees and what the send is handed.
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -37,6 +38,16 @@ vi.mock("@admin/hooks/queries/useEmailTemplates", () => ({
     return target.current;
   },
 }));
+const toast = vi.hoisted(() => ({
+  success: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+}));
+vi.mock("@admin/components/ui", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/components/ui")>()),
+  toast,
+}));
 vi.mock("@admin/hooks/useDashboardUser", () => ({
   useDashboardUser: () => userRead.current,
 }));
@@ -66,6 +77,7 @@ function renderDialog(templateId = "t1") {
 
 beforeEach(() => {
   mutate.mockReset();
+  for (const show of Object.values(toast)) show.mockReset();
   draftOf.mockReset();
   draftOf.mockReturnValue(DRAFT);
   target.current = {
@@ -83,6 +95,22 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the send-test dialog", () => {
+  it("says a test a held site kept is unsent, never that it was sent", () => {
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: /send test/i }));
+    const { onSuccess } = mutate.mock.calls[0]?.[1] as {
+      onSuccess: (result: { success: boolean; held?: true }) => void;
+    };
+    onSuccess({ success: true, held: true });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalledWith(
+      "Test kept, unsent",
+      expect.objectContaining({
+        description: expect.stringContaining("This site is held"),
+      })
+    );
+  });
+
   it("says the test goes to the signed-in user's own address", () => {
     renderDialog();
 

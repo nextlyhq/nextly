@@ -35,7 +35,7 @@ const loaded = vi.hoisted(() => ({
 // `../program` imports every command, `migrate` with its whole graph among
 // them; the commands under test need only its context factory, and are handed
 // their context here anyway.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({
     logger: {
       debug: () => {},
@@ -220,7 +220,7 @@ describe("a Builder definition whose relationship target is missing", () => {
     const checked = await check(EMPTY);
     const created = await create(EMPTY);
 
-    expect(checked.code).toBe(1);
+    expect(checked.code).toBe(2);
     expect(created.code).toBe(1);
     const refusal = checked.printed.join("\n");
     expect(refusal).toContain("BUILDER_RELATION_TARGET_UNKNOWN");
@@ -254,7 +254,7 @@ describe("a Builder definition whose relationship target is missing", () => {
     const checked = await check(EMPTY);
     const created = await create(EMPTY);
 
-    expect(checked.code).toBe(1);
+    expect(checked.code).toBe(2);
     expect(created.code).toBe(1);
     const refusal = checked.printed.join("\n");
     expect(refusal).toContain("BUILDER_RELATION_TARGET_UNKNOWN");
@@ -377,14 +377,67 @@ describe("a Builder entry removed by hand that another still relates to", () => 
     const checked = await check(EMPTY);
     const created = await create(EMPTY, "after_removal");
 
+    // A finding of the check (exit 2); a refusal of the command that writes (exit 1).
+    expect(checked.code).toBe(2);
+    expect(created.code).toBe(1);
     for (const ran of [checked, created]) {
-      expect(ran.code).toBe(1);
       const refusal = ran.printed.join("\n");
       expect(refusal).toContain("BUILDER_DEFINITION_MISSING");
       expect(refusal).toContain("collection 'authors'");
       expect(refusal).not.toContain("BUILDER_RELATION_TARGET_UNKNOWN");
     }
     expect(created.printed.join("\n")).toBe(checked.printed.join("\n"));
+    expect(sqlFiles()).toEqual(written);
+  });
+});
+
+describe("a Builder relationship to a collection a plugin taken out of the config keeps", () => {
+  // The plugin's collection stays, so a relationship to it still has its table.
+  it("is refused by neither command once the plugin is gone", async () => {
+    useDialect("sqlite");
+    await writeDefinitions({
+      collections: [
+        {
+          slug: "posts",
+          fields: [
+            { name: "author", type: "relationship", relationTo: "authors" },
+          ],
+        },
+      ],
+      singles: [],
+      components: [],
+    });
+    const authors = defineCollection({
+      slug: "authors",
+      fields: [{ name: "name", type: "text" }],
+    } as never);
+    const withPlugin = defineConfig({
+      collections: [authors],
+      plugins: [
+        {
+          name: "@test/authors",
+          version: "1.0.0",
+          nextly: ">=0.0.0",
+          contributes: { collections: [{ slug: "authors" }] },
+        },
+      ] as never,
+      db: { migrationsDir: "./migrations" },
+    });
+    expect((await create(withPlugin)).code).toBeUndefined();
+    const written = sqlFiles();
+    expect(written.length).toBe(1);
+
+    const checked = await check(EMPTY);
+    const created = await create(EMPTY, "after_the_plugin");
+
+    for (const ran of [checked, created]) {
+      expect(ran.printed.join("\n")).not.toContain(
+        "BUILDER_RELATION_TARGET_UNKNOWN"
+      );
+    }
+    // The check finds nothing; migrate:create finds nothing to write and exits 0.
+    expect(checked.code, checked.printed.join("\n")).toBeUndefined();
+    expect(created.code, created.printed.join("\n")).toBe(0);
     expect(sqlFiles()).toEqual(written);
   });
 });
@@ -489,8 +542,10 @@ describe.each(["sqlite", "postgresql", "mysql"] as const)(
         const checked = await check(EMPTY);
         const created = await create(EMPTY, "after_loss");
 
+        // A finding of the check (exit 2); a refusal of the command that writes (exit 1).
+        expect(checked.code).toBe(2);
+        expect(created.code).toBe(1);
         for (const ran of [checked, created]) {
-          expect(ran.code).toBe(1);
           const refusal = ran.printed.join("\n");
           expect(refusal).toContain("BUILDER_DEFINITION_MISSING");
           expect(refusal).toContain(`${kind} '${slug}'`);

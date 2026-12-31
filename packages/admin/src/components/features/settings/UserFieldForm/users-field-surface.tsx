@@ -183,6 +183,17 @@ export function usersFieldSurface(saved: boolean): FieldSettingsSurface {
     ],
     extraSettings: { general: TextDefault },
     conditions: "none",
+    // A user field takes no conditions and has no advanced settings, so those
+    // two tabs would open onto nothing but a line saying so.
+    tabs: ["general", "validation", "display"],
+    // Admins fill user fields in, on the user form, and each user's profile
+    // keeps the values.
+    words: {
+      labelHelp:
+        "What admins see on the user form. Left blank, the name is shown.",
+      requiredHelp: "A user can't be saved without it",
+      defaultValueHelp: "Filled in when a new user is created without a value.",
+    },
     // The bounds a user field stores for its type, and no other rule: a rule
     // it does not keep would be set and never applied.
     validationRules: (type, allowed) => {

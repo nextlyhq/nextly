@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@admin/__tests__/utils";
 import { registerComponent } from "@admin/lib/plugins/component-registry";
 
-import { declaredColumns } from "../declared-columns";
+import { declaredColumns, declaredTitleMarks } from "../declared-columns";
 import { EntryTable, type EntryTableProps } from "../EntryTable";
 import type { CollectionForColumns } from "../EntryTableColumns";
 
@@ -135,6 +135,31 @@ describe("the entry table's declared columns", () => {
     expect(at("Fixture: excerpt")).toBe(at("Fixture: cell") + 1);
     // The field column draws the field's value through the field's own cell.
     expect(table().getAllByText("Two").length).toBeGreaterThan(0);
+  });
+
+  it("a column declared beside the title is drawn in the title's cell, not as a column", () => {
+    const MARK = "@acme/a/admin#Mark";
+    registerComponent(MARK, ((props: { row: { id: string } }) =>
+      props.row.id === "p2" ? <span>Featured</span> : null) as never);
+    const delivered = [
+      column("acme-a.mark", "Fixture: mark", {
+        component: MARK,
+        beside: "title",
+      }),
+    ];
+    const marks = declaredTitleMarks(delivered, CONTEXT);
+    renderTable({
+      declaredColumns: declaredColumns(delivered, posts, CONTEXT),
+      ...(marks === undefined ? {} : { titleMarks: marks }),
+    });
+    const headers = table()
+      .getAllByRole("columnheader")
+      .map(header => header.textContent?.trim() ?? "");
+    expect(headers).not.toContain("Fixture: mark");
+    const second = table().getByText("Second").closest("td");
+    expect(second?.textContent).toContain("Featured");
+    const first = table().getByText("First").closest("td");
+    expect(first?.textContent).not.toContain("Featured");
   });
 
   it("a throwing cell draws its fallback in that cell only", () => {
@@ -279,6 +304,27 @@ describe("the entry table's declared bulk actions", () => {
       ],
     });
     expect(table().getAllByRole("checkbox").length).toBeGreaterThan(0);
+  });
+
+  it("offers a declared row action before Delete, which comes last, set apart", async () => {
+    const user = userEvent.setup();
+    renderTable({
+      declaredRowActions: [
+        {
+          id: "declared:acme-a.flag",
+          label: "Fixture: flag",
+          onSelect: vi.fn(),
+        },
+      ],
+    });
+    await user.click(
+      table().getAllByRole("button", { name: /^Actions for / })[0]!
+    );
+    const menu = await screen.findByRole("menu");
+    const parts = [...menu.children].map(part =>
+      part.getAttribute("role") === "separator" ? "|" : (part.textContent ?? "")
+    );
+    expect(parts.slice(-3)).toEqual(["Fixture: flag", "|", "Delete"]);
   });
 
   it("says why a declared action is held back", async () => {

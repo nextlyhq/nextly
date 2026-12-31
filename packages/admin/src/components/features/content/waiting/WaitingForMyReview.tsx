@@ -1,18 +1,25 @@
 /**
- * The "Waiting for my review" view (R-11, D10): every part whose next step the reader may take and
+ * The "Waiting for my review" view: every part whose next step the reader may take and
  * that waits for them, across collections and Singles. Each row names its document (a link to it),
- * where it lives, its stage, whom it waits for and when it was submitted. The count is a floor
- * ("1000+") where the list read only so far.
+ * where it lives, its stage, whom it waits for and when it was submitted. The stage is drawn as the
+ * entry list's Review column draws it: its words after the shape of its kind, read by the one
+ * answer both use (`stageShapeOf`). The count is a floor ("1000+") where the list read only so far.
  *
  * @module components/features/content/waiting/WaitingForMyReview
- * @experimental
  */
 
 import { Button, PageHeader } from "@nextlyhq/ui";
 import { useState, type JSX } from "react";
 
+import {
+  StageShape,
+  stageShapeOf,
+} from "@admin/components/features/entries/review/StageShape";
 import { Link } from "@admin/components/ui/link";
-import { useWaitingForMe } from "@admin/hooks/queries/useWaitingForMe";
+import {
+  useWaitingForMe,
+  type WaitingRow,
+} from "@admin/hooks/queries/useWaitingForMe";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 
 /** Rows on one page of the view. */
@@ -28,6 +35,23 @@ function submittedOn(iso: string): string {
         month: "short",
         year: "numeric",
       });
+}
+
+/**
+ * A row's stage: its words after the shape of its kind, in the stage's colour. A stage with no
+ * kind to draw (none, which a waiting part never stands in) keeps its words alone.
+ */
+function WaitingStage({ row }: { row: WaitingRow }): JSX.Element {
+  const shape = stageShapeOf(row.staged);
+  if (shape === null) return <>{row.stage}</>;
+  return (
+    <StageShape
+      shape={shape}
+      label={row.stage}
+      colour={row.stageColour}
+      className="whitespace-nowrap"
+    />
+  );
 }
 
 export function WaitingForMyReview(): JSX.Element {
@@ -98,7 +122,9 @@ export function WaitingForMyReview(): JSX.Element {
                     <td className="px-3 py-2 text-muted-foreground">
                       {row.where}
                     </td>
-                    <td className="px-3 py-2">{row.stage}</td>
+                    <td className="px-3 py-2">
+                      <WaitingStage row={row} />
+                    </td>
                     <td className="px-3 py-2">{row.waitingFor}</td>
                     <td className="px-3 py-2 text-muted-foreground">
                       {submittedOn(row.submitted)}

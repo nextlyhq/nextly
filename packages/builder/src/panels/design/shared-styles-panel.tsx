@@ -50,28 +50,34 @@ import { Input } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
+import { PANEL_HELP_WORDS } from "../../glossary/panel-help-words";
+import { StyleGuideLooks } from "../../style-guide/style-guide-state";
 import {
-  BLOCK_STYLE_WORDS,
   blockStyleActionsOf,
   type BlockStyleActions,
 } from "../../styles/block-style-actions";
 import {
-  inSharedStyleFilter,
   sharedStyleUse,
   sharedStyleSearchText,
   SHARED_STYLES_WORD,
   type BlocksOnThisPage,
-  type SharedStyleFilter,
   type SharedStyleReach,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
+import type { FirstStepHost } from "../panel-help";
 
-import { lookKeyOf, type BlockLookGroup } from "./block-look-rows";
+import {
+  lookKeyOf,
+  sameLook,
+  SHARED_LOOK_TYPE,
+  type BlockLookGroup,
+} from "./block-look-rows";
 import { BlockLooksGroup } from "./block-looks-group";
 import { ShowMore, withOpenRow } from "./panel-actions";
 import {
   ReachChip,
   StyleRow,
+  type RowEditing,
   type TilePaint,
   usePaint,
 } from "./shared-style-row";
@@ -108,6 +114,11 @@ import {
   stylesTabSource,
 } from "./styles-tab-matches";
 import type { GroupFolds } from "./tokens-panel";
+import {
+  EVERY_SHARED_STYLE,
+  inSharedStyleFilter,
+  type SharedStyleStanding,
+} from "./usage-filter-rule";
 import { idsKey, idsOf } from "./usage-reads";
 
 // The tab's shapes, its usage reads and rename, its row, its list and the
@@ -349,6 +360,18 @@ function wornLookIds(groups: readonly BlockLookGroup[]): string[] {
   );
 }
 
+/**
+ * How the empty list teaches its first use: only to someone who may make a
+ * shared style, with the host's verbs and Layers giving its button.
+ */
+function teachOf(
+  readOnly: boolean,
+  firstStep: SharedStylesPanelProps["firstStep"]
+): FirstStepHost | undefined {
+  if (readOnly) return undefined;
+  return firstStep ?? {};
+}
+
 export function SharedStylesPanel({
   library,
   absence = "pending",
@@ -367,7 +390,7 @@ export function SharedStylesPanel({
   ...section
 }: SharedStylesPanelProps): React.JSX.Element {
   const { query, setQuery, box: search } = usePanelSearch();
-  const [filter, setFilter] = React.useState<SharedStyleFilter>("all");
+  const [filter, setFilter] = React.useState(EVERY_SHARED_STYLE);
   const [pages, setPages] = React.useState(1);
   const [issue, setIssue] = React.useState<Issue | null>(null);
   const [openId, setOpenId] = React.useState<string | null>(
@@ -383,15 +406,22 @@ export function SharedStylesPanel({
   // Every style's usage is read, so each filter can be counted: the rows the
   // search puts first, then the rest, fifty to a read.
   const usage = useUsage(access, usageOrder(rows, found, pages, lookIds));
-  const { counter } = usage;
   const exact = countsExact(usage, pageBlocks, rows);
 
-  const usageOf = (row: SharedStyleRow) =>
-    sharedStyleUse(pageBlocksOf(pageBlocks, row.id), usage.styles.get(row.id));
+  const standingOf = (row: SharedStyleRow): SharedStyleStanding => {
+    const blocks = pageBlocksOf(pageBlocks, row.id);
+    return {
+      use: sharedStyleUse(blocks, usage.styles.get(row.id)),
+      onPage: blocks.count > 0,
+    };
+  };
   const reason = floorReason(usage.whole, usage.counting);
-  const notes = countingNotes(unusedWithheld(filter, found, usageOf), reason);
+  const notes = countingNotes(
+    unusedWithheld(filter, found, standingOf),
+    reason
+  );
   const filtered = found.filter(row =>
-    inSharedStyleFilter(row, filter, usageOf(row))
+    inSharedStyleFilter(row, filter, standingOf(row))
   );
   const shown = shownWithOpen(filtered, pages, openId);
   const rename = useRename({
@@ -415,6 +445,9 @@ export function SharedStylesPanel({
 
   return (
     <div className="nx-vars nx-shared-styles" {...readOnlyMark(readOnly)}>
+      {/* The style guide's click on a block style or a shared style opens
+          it in the style editor, as its card's or its row's Edit does. */}
+      <StyleGuideLooks looks={looks} />
       <SearchBox
         ref={search}
         query={query}
@@ -430,8 +463,9 @@ export function SharedStylesPanel({
           setFilter(next);
           setPages(1);
         }}
-        usageOf={usageOf}
+        standingOf={standingOf}
         exact={exact}
+        pageRead={pageBlocks.complete}
       />
       <div className="nx-vars__body">
         <PanelNotes
@@ -468,14 +502,9 @@ export function SharedStylesPanel({
             onRemoved={() => search.current?.focus()}
           />
           <p className="nx-shared-styles__line" id="nx-shared-styles-line">
-            {BLOCK_STYLE_WORDS.sharedLine}
+            {PANEL_HELP_WORDS.sharedStyles.line}
           </p>
-          <TopNote
-            note={notes.top}
-            says={notes.one}
-            jobs={notes.jobs}
-            counter={counter}
-          />
+          <TopNote note={notes.top} says={notes.one} jobs={notes.jobs} />
           <StyleList
             rows={rows}
             found={filtered}
@@ -483,6 +512,7 @@ export function SharedStylesPanel({
             query={query.trim()}
             withheld={notes.withheld}
             covered={notes.top !== undefined}
+            teach={teachOf(readOnly, section.firstStep)}
           >
             {shown.map(row => (
               <StyleRow
@@ -511,6 +541,7 @@ export function SharedStylesPanel({
                 paint={paint}
                 open={openId === row.id}
                 onOpenChange={openedOrClosed(setOpenId, row.id)}
+                editing={rowEditing(looks, row.id, blockStyles, setIssue)}
               />
             ))}
           </StyleList>
@@ -523,6 +554,37 @@ export function SharedStylesPanel({
       </div>
     </div>
   );
+}
+
+/** Why a shared style can't be copied: the tab offers no class write. */
+const SHARED_STYLE_COPY_HELD = "Shared styles can't be copied here.";
+
+/**
+ * How a shared style row opens its style in the style editor, and makes a
+ * copy of it through the one copy every style's menu makes; nothing while
+ * the host offers no style editor, so the row opens its details as before.
+ */
+function rowEditing(
+  looks: PanelLookEditing | undefined,
+  id: string,
+  actions: BlockStyleActions | undefined,
+  setIssue: (issue: Issue | null) => void
+): RowEditing | undefined {
+  if (looks === undefined) return undefined;
+  const key = { id, blockType: SHARED_LOOK_TYPE };
+  return {
+    onEdit: () => looks.onEdit(key),
+    editing: sameLook(key, looks.editing),
+    ...(actions === undefined
+      ? { held: SHARED_STYLE_COPY_HELD }
+      : {
+          onDuplicate: () => {
+            void actions.duplicate(id).then(made => {
+              if (!made.ok) setIssue({ id, reason: made.reason });
+            });
+          },
+        }),
+  };
 }
 
 /** A row's name: the one it is being renamed to while that is stored. */
@@ -600,7 +662,7 @@ function SearchBox({
 }
 
 /**
- * Whether Used and Unused can be counted: every page counted, the open page
+ * Whether Unused can be counted: every page counted, the open page
  * read in full, and every style's reach complete.
  */
 function countsExact(

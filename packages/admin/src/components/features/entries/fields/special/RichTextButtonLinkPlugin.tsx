@@ -395,7 +395,7 @@ export function RichTextButtonLinkPlugin({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <MousePointerClick className="h-5 w-5" />
-            {editingNodeKey ? "Edit Button Link" : "Insert Button Link"}
+            {editingNodeKey ? "Edit button link" : "Add button link"}
           </DialogTitle>
           <DialogDescription>
             {editingNodeKey
@@ -517,7 +517,7 @@ export function RichTextButtonLinkPlugin({
           error={error}
           onCancel={() => handleOpenChange(false)}
           onConfirm={insertButtonLink}
-          confirmLabel={editingNodeKey ? "Update Button" : "Insert Button"}
+          confirmLabel={editingNodeKey ? "Update button" : "Add button"}
           confirmDisabled={!text.trim() || !url.trim()}
         />
       </DialogContent>

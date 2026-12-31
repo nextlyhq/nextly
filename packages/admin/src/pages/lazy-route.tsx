@@ -109,12 +109,24 @@ function RouteLoadError({
 
 /** A lazily fetched route, and the way to fetch it ahead of a visit. */
 export type LazyRouteComponent = ComponentType<PageProps> & {
-  /** Starts fetching the page's code if nothing has yet; never throws. */
+  /**
+   * Starts fetching the page's code if nothing has yet, and the page's first
+   * read where it has one; never throws.
+   */
   preload: () => void;
 };
 
+/**
+ * A route whose page loads with its code. `firstRead`, where given, starts
+ * the read the page makes first (its list's first page, say) whenever the
+ * route is preloaded, as a click or a tab opening on its address does, so it
+ * goes out in the same round as the page's code rather than once the code has
+ * arrived. The page takes that read's answer through its own data layer;
+ * `firstRead` decides whether the read is needed at all.
+ */
 export function lazyRoute(
-  load: () => Promise<RouteModule>
+  load: () => Promise<RouteModule>,
+  firstRead?: () => void
 ): LazyRouteComponent {
   // One fetch shared by a preload and a visit, the page it delivered kept for
   // a later visit, and a failure forgotten so a retry fetches afresh: the
@@ -139,5 +151,15 @@ export function lazyRoute(
 
   // The route table's entries are ComponentType<PageProps>; the wrapper takes
   // the same props and renders nothing but the page once loaded.
-  return Object.assign(LazyRoute, { preload: page.preload });
+  const preload = (): void => {
+    page.preload();
+    if (!firstRead) return;
+    try {
+      firstRead();
+    } catch {
+      // The page then makes its read itself once it has loaded, as it would
+      // without one: a first read that cannot start costs only its head start.
+    }
+  };
+  return Object.assign(LazyRoute, { preload });
 }

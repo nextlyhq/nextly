@@ -22,6 +22,9 @@ import {
 import { Copy, Inbox, MoreHorizontal, Trash2, Undo2 } from "lucide-react";
 import type { JSX } from "react";
 
+import type { FormPlacements } from "../placements/form-placements";
+import { FormPagesLink } from "../placements/FormPagesLink";
+
 import { followWithinAdmin } from "./form-editor-address";
 import { FormStatusMenu, type FormStatus } from "./FormStatusMenu";
 
@@ -45,6 +48,11 @@ export interface FormEditorBarProps {
    * `undefined` is one on its way, whose place the link holds.
    */
   submissions?: { count: number | undefined; href: string };
+  /**
+   * The pages the form is on, for "Used on N pages"; absent, or with none,
+   * where it is on no page or the site cannot say.
+   */
+  placements?: FormPlacements | undefined;
   /** The form's ID (its slug), for Copy form ID. */
   formId: string;
   onCopyFormId: () => void;
@@ -163,7 +171,7 @@ function MoreMenu({
             <DropdownMenuItem
               onSelect={onDelete}
               disabled={deleteDisabled}
-              className="text-destructive focus:text-destructive"
+              variant="destructive"
             >
               <Trash2 aria-hidden="true" className="size-4" />
               Delete form…
@@ -182,6 +190,7 @@ export function FormEditorBar({
   saving,
   onUndo,
   submissions,
+  placements,
   formId,
   onCopyFormId,
   onDelete,
@@ -214,6 +223,7 @@ export function FormEditorBar({
         {submissions === undefined ? null : (
           <SubmissionsLink count={submissions.count} href={submissions.href} />
         )}
+        <FormPagesLink placements={placements} />
         <MoreMenu
           formId={formId}
           onCopyFormId={onCopyFormId}

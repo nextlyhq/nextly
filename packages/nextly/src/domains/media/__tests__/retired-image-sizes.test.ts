@@ -742,7 +742,7 @@ describe("a size whose key differs from another item's original only in spelling
 describe("a delete that fails while the file may still be there", () => {
   /**
    * A storage whose delete of one path fails with `error`, and whose `exists`
-   * answers `false` for it, as Vercel Blob's and UploadThing's do for any
+   * answers `false` for it, as Vercel Blob's does for any
    * failure to ask: a token refused or the service down.
    */
   function failingWith(

@@ -23,13 +23,24 @@
  * failure preset widths exist to avoid. The function is evaluated per mint, on
  * the server, where the current value is readable.
  *
+ * ## Why a device is offered at a typical width, not at its bound
+ *
+ * As the editor's canvas previews it: a sample, not a limit. Tablet is offered
+ * at 820 and Mobile at 390 with the built-in sizes, never at 1024 and 640, the
+ * widest screens of each range, where a phone preview hides what a real phone
+ * shows. The width is always inside the device's own range, so the frame
+ * shows the layout the label names.
+ *
  * @module preview-viewports
  */
 import type { BreakpointContext, BreakpointSet } from "@nextlyhq/blocks-engine";
-import { breakpointContexts } from "@nextlyhq/blocks-engine";
+import {
+  breakpointContexts,
+  typicalPreviewWidth,
+} from "@nextlyhq/blocks-engine";
 import type { PreviewViewport } from "nextly/config";
 
-import type { SiteStyleData } from "./site-style";
+import { siteBreakpoints, type SiteStyleOptions } from "./site-style";
 import { loadSiteStyle, type SiteStyleReader } from "./site-style-storage";
 
 /**
@@ -81,8 +92,14 @@ export function siteStyleViewports(
     if (!labels.has(key)) labels.set(key, def.label);
   }
 
-  return breakpointContexts(breakpoints)
-    .map(context => offerableViewport(context, labels))
+  const contexts = breakpointContexts(breakpoints);
+  const bounds = contexts.flatMap(context =>
+    context.axis === "viewport" && typeof context.maxWidth === "number"
+      ? [context.maxWidth]
+      : []
+  );
+  return contexts
+    .map(context => offerableViewport(context, labels, bounds))
     .filter((viewport): viewport is PreviewViewport => viewport !== null);
 }
 
@@ -105,7 +122,8 @@ function labelKey(id: string, maxWidth: number | undefined): string {
  */
 function offerableViewport(
   context: BreakpointContext,
-  labels: ReadonlyMap<string, string>
+  labels: ReadonlyMap<string, string>,
+  bounds: readonly number[]
 ): PreviewViewport | null {
   if (context.axis !== "viewport") return null;
 
@@ -119,7 +137,9 @@ function offerableViewport(
   const label = labels.get(labelKey(context.id, context.maxWidth));
   if (label === undefined || label.trim() === "") return null;
 
-  return { label, width: context.maxWidth };
+  // The engine's rule, which the editor's canvas reads too, so the preview and
+  // the canvas never show one device at two widths.
+  return { label, width: typicalPreviewWidth(context.maxWidth, bounds) };
 }
 
 /**
@@ -155,7 +175,8 @@ export function previewViewportsFromSiteStyle(args: {
    * the server, long after any reader exists.
    */
   reader: () => SiteStyleReader | Promise<SiteStyleReader>;
-  defaults?: SiteStyleData;
+  /** The site style the site's code states, locks included. */
+  defaults?: SiteStyleOptions;
 }): () => Promise<PreviewViewport[]> {
   return async () => {
     const nextly = await args.reader();
@@ -163,6 +184,8 @@ export function previewViewportsFromSiteStyle(args: {
       nextly,
       ...(args.defaults === undefined ? {} : { defaults: args.defaults }),
     });
-    return siteStyleViewports(style.breakpoints);
+    // The site's sizes as the canvas and the published page read them, the
+    // built-in ones for a site stating none.
+    return siteStyleViewports(siteBreakpoints(style));
   };
 }

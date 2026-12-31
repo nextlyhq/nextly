@@ -299,6 +299,43 @@ describe("statementsShownBySnapshot: what fails the first condition", () => {
     expect(shown("SET GLOBAL foreign_key_checks = 0", "mysql")).toBe(false);
   });
 
+  // Recorded as applied, the second assignment of a list would never run.
+  it.each([
+    ["SET LOCK_WAIT_TIMEOUT = 5, GLOBAL max_connections = 10", "mysql"],
+    [
+      "SET SESSION lock_wait_timeout = 5, @@GLOBAL.max_connections = 10",
+      "mysql",
+    ],
+    ["SET foreign_key_checks = 0, unique_checks = 0", "mysql"],
+    ["SET LOCAL lock_timeout = '5s', search_path = other", "postgresql"],
+  ] as const)(
+    "a SET list with a second assignment: %s",
+    (statement, dialect) => {
+      expect(shown(statement, dialect)).toBe(false);
+    }
+  );
+
+  it.each([
+    ["SET foreign_key_checks = (SELECT f())", "mysql"],
+    ["SET lock_wait_timeout = @wait", "mysql"],
+    ["SET lock_timeout = 5 + 5", "postgresql"],
+    ["SET lock_timeout", "postgresql"],
+  ] as const)(
+    "a SET whose value is not one literal: %s",
+    (statement, dialect) => {
+      expect(shown(statement, dialect)).toBe(false);
+    }
+  );
+
+  it.each([
+    ['SAVEPOINT "a" DROP TABLE "dc_posts"'],
+    ['RELEASE SAVEPOINT "a" DROP TABLE "dc_posts"'],
+    ['ROLLBACK TO SAVEPOINT "a" DROP TABLE "dc_posts"'],
+    ["SAVEPOINT"],
+  ])("a savepoint statement carrying more: %s", statement => {
+    expect(shown(statement)).toBe(false);
+  });
+
   describe("a table neither side of the snapshot holds", () => {
     it.each([
       ['CREATE TABLE "audit" ("id" text)'],
@@ -337,6 +374,34 @@ describe("statementsShownBySnapshot: what passes the first condition", () => {
     ['ALTER TABLE "dc_posts" VALIDATE CONSTRAINT "dc_posts_slug_check"'],
     ["SET LOCAL lock_timeout = '5s'"],
   ])("%s", statement => {
+    expect(shown(statement)).toBe(true);
+  });
+
+  it.each([
+    ["SET LOCAL lock_timeout = '5s'", "postgresql"],
+    ["SET lock_timeout TO '5s'", "postgresql"],
+    ["SET statement_timeout = 0", "postgresql"],
+    ["SET LOCAL statement_timeout = 30000", "postgresql"],
+    ["SET idle_in_transaction_session_timeout TO DEFAULT", "postgresql"],
+    ["SET lock_timeout = '1s, 2s'", "postgresql"],
+    ["SET FOREIGN_KEY_CHECKS=0", "mysql"],
+    ["SET unique_checks = 1", "mysql"],
+    ["SET SESSION lock_wait_timeout = 50", "mysql"],
+    ["SET SESSION innodb_lock_wait_timeout = DEFAULT", "mysql"],
+    ["/*!40014 SET FOREIGN_KEY_CHECKS=0 */", "mysql"],
+    ["SET innodb_lock_wait_timeout = -1", "mysql"],
+    ["SET lock_wait_timeout = 'a, GLOBAL max_connections = 10'", "mysql"],
+  ] as const)("a single session setting: %s", (statement, dialect) => {
+    expect(shown(statement, dialect)).toBe(true);
+  });
+
+  it.each([
+    ['SAVEPOINT "nextly_step"'],
+    ['RELEASE SAVEPOINT "nextly_step"'],
+    ["RELEASE nextly_step"],
+    ['ROLLBACK TO SAVEPOINT "nextly_step"'],
+    ["ROLLBACK TO nextly_step"],
+  ])("a savepoint statement alone: %s", statement => {
     expect(shown(statement)).toBe(true);
   });
 
@@ -882,6 +947,76 @@ describe("a MySQL column restated by MODIFY or CHANGE", () => {
     ]) {
       const statement = `ALTER TABLE \`dc_posts\` MODIFY COLUMN \`slug\` ${tail}`;
       expect(shown(statement, "mysql"), statement).toBe(true);
+    }
+  });
+
+  it("is shown and proven where it names the collation the file's end records for the column, and kept from no other", async () => {
+    // A slug moved to the exact collation, which the snapshot records, by a database a
+    // development start already brought to the file's end.
+    const exact = {
+      before: { tables: [posts("title", "slug")] },
+      target: {
+        tables: [
+          {
+            ...posts("title"),
+            columns: [
+              ...posts("title").columns,
+              {
+                name: "slug",
+                type: "varchar(255)",
+                nullable: true,
+                collation: "utf8mb4_0900_bin",
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const moved =
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin";
+    expect(statementsShownBySnapshot([moved], "mysql", exact)[0].status).toBe(
+      "shown"
+    );
+    // The column holds that collation: the statement puts back nothing it does not state.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_0900_bin"] }),
+        exact
+      )
+    ).toEqual(["shown"]);
+    // It holds another collation than the one the statement names: that one is reset.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_nopad_bin"] }),
+        exact
+      )
+    ).toEqual(["keeps"]);
+    // It holds that collation and a comment the statement would take off: not proven.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_0900_bin", "COMMENT"] }),
+        exact
+      )
+    ).toEqual(["keeps"]);
+    // A collation the file's end does not record for the column is not shown, nor one on a
+    // column it records none for.
+    for (const statement of [
+      // The recorded collation beside a character set the snapshot does not record.
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin CHARACTER SET utf8mb4",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_bin",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `title` text COLLATE utf8mb4_0900_bin",
+    ]) {
+      expect(
+        statementsShownBySnapshot([statement], "mysql", exact)[0].status,
+        statement
+      ).toBe("unshown");
     }
   });
 

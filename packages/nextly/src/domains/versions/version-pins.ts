@@ -43,7 +43,9 @@ import type { VersionsDbApi } from "./db-api";
 import { lockDocument } from "./history-locks";
 import type { VersionRef } from "./versions-repository";
 
-const PINS_TABLE = "nextly_version_pins";
+/** The table version pins are kept in. */
+export const VERSION_PINS_TABLE = "nextly_version_pins";
+const PINS_TABLE = VERSION_PINS_TABLE;
 const VERSIONS_TABLE = "nextly_versions";
 
 /** A feature that may hold versions. */

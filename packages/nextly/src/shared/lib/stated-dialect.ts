@@ -1,12 +1,15 @@
 /**
  * The database dialect the environment states, read without loading the
  * environment's schema: the dialects, the one a connection URL implies, and
- * the default. A module that imports nothing, so code that runs while Next.js
- * loads `next.config` (`withNextly`, which reads the migrations folder as
- * that dialect runs it) answers by the rules `shared/lib/env` parses with.
+ * the default. A module that imports only `database-url`, which imports
+ * nothing, so code that runs while Next.js loads `next.config` (`withNextly`,
+ * which reads the migrations folder as that dialect runs it) answers by the
+ * rules `shared/lib/env` parses with.
  *
  * @module shared/lib/stated-dialect
  */
+
+import { appDatabaseUrl } from "./database-url";
 
 /** The dialects this package supports. One list; the enum and the type both come from it. */
 export const DIALECTS = ["postgresql", "mysql", "sqlite"] as const;
@@ -41,8 +44,8 @@ export const DEFAULT_DIALECT: Dialect = "postgresql";
 
 /**
  * The dialect `env` states, as `shared/lib/env` resolves it: `DB_DIALECT`
- * when it names one, else the dialect `DATABASE_URL` implies, else the
- * default.
+ * when it names one, else the dialect the app's database URL implies
+ * (`appDatabaseUrl`: `DATABASE_URL`, else `POSTGRES_URL`), else the default.
  */
 export function statedDialect(
   env: Readonly<Record<string, string | undefined>>
@@ -51,5 +54,5 @@ export function statedDialect(
   if ((DIALECTS as readonly string[]).includes(stated ?? "")) {
     return stated as Dialect;
   }
-  return dialectFromUrl(env.DATABASE_URL) ?? DEFAULT_DIALECT;
+  return dialectFromUrl(appDatabaseUrl(env)?.url) ?? DEFAULT_DIALECT;
 }

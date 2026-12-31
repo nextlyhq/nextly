@@ -134,7 +134,7 @@ something newer.
 
 | Field                         | Use                                                                                                                                                                                                                                                                                        |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ctx.services`                | Managed data access — **secure by default** (acts as the ambient user, RBAC on). Pass `{ as: "system" }` to elevate. Validation/hooks/events always run.                                                                                                                                   |
+| `ctx.services`                | Managed data access — **checked by default**: as the `user` a call names, or as a signed-out visitor when it names nobody. Pass `{ as: "system" }` to elevate. Validation/hooks/events always run.                                                                                         |
 | `ctx.db`                      | Typed, owner-checked access to your declared tables — **unmanaged** (no validation, hooks or events). `ctx.db.raw` is the Drizzle builder escape hatch; `execute`/`run` need `capabilities.db.rawSql` and the app's `db.rawSqlPlugins` listing.                                            |
 | `ctx.dialect`                 | The database this installation runs on (`@experimental`).                                                                                                                                                                                                                                  |
 | `ctx.hooks`                   | Hooks — can **modify or abort** an operation before it writes, or write **inside its transaction** (`onInTransaction`).                                                                                                                                                                    |
@@ -158,6 +158,15 @@ A write offers five timings, in this order:
 | At the commit      | the collection events: `collection.<slug>.created`, `.updated` and `.deleted`       | once                                         |
 | After the commit   | `afterCreate` / `afterUpdate` / `afterDelete`                                       | once                                         |
 | After              | field `afterChange` hooks                                                           | once                                         |
+
+A before-hook runs once for a write, also when the write is made again. A write
+that waits for a save of its collection's definition is made again, up to three
+times in all, from what its hooks left the first time: your hook is not called
+again, and an access rule is not asked again. A field's `validate` function is,
+since it judges the data by the definition the save left. A field your hook sets
+that the save removed or stores differently refuses the write naming it, as one
+the caller sent would. What your hook worked out from the earlier definition is
+stored as it left it.
 
 A collection event announces the commit, so it comes before the after-hooks.
 Before this release it came after them: a listener that relied on the
@@ -211,7 +220,7 @@ init(ctx) {
       );
       for (const row of data) {
         await ctx.services.collections.deleteEntryInTransaction(
-          transaction, designs, String(row.id), {}
+          transaction, designs, String(row.id), { as: "system" }
         );
       }
     },
@@ -293,7 +302,7 @@ const t = await createTestNextly({
 await t.destroy();
 ```
 
-`createTestNextly` boots a real Nextly on in-memory SQLite and runs your full lifecycle.
+`createTestNextly` boots a real Nextly on in-memory SQLite and runs your full lifecycle. `t.nextly` is your test's own trusted handle, while your plugin's code is checked as on a real site, so a call that relied on trust it never asked for fails in your tests too; for the checked view, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
 
 To check your plugin against a real database, pass `dialect`. Each boot gets its own database, created and dropped by `destroy()`, so runs never contaminate each other:
 

@@ -25,6 +25,7 @@ import type { RequestActorType } from "../../auth/request-actor";
 import { container } from "../../di/container";
 import { requireNextly } from "../../direct-api/nextly";
 import type { CountArgs, FindArgs } from "../../direct-api/types";
+import { withContentMenuGroups } from "../../dispatcher/helpers/content-menu-groups";
 import { COMMON_TITLE_FIELDS } from "../../domains/collections/entry-title";
 import {
   keptOffDashboard,
@@ -578,7 +579,7 @@ function inTableOrder<T extends DatedSubject>(
 /**
  * The overall draft/published breakdown, DERIVED from the per-collection rows
  * rather than read beside them, so the summary always equals the sum of what the
- * Content card shows.
+ * per-collection rows show.
  */
 function contentStatusOf(content: readonly CollectionContent[]): ContentStatus {
   return content.reduce(
@@ -924,7 +925,10 @@ export class DashboardService extends BaseService {
         await registryService.getAllCollectionsForRead()
       ).filter(c => !leftOut("collection", c, keptOff?.slugs));
       if (keptOff) keptOff.complete = true;
-      const mapped = collections.map(c => ({
+      // Each collection's Content menu group as the lists answer it: `group`,
+      // else its `sidebarGroup` alias named through the site's custom groups.
+      const grouped = await withContentMenuGroups(collections);
+      const mapped = grouped.map(c => ({
         slug: c.slug,
         tableName: c.tableName,
         label: c.labels?.plural ?? c.labels?.singular ?? c.slug,

@@ -42,7 +42,131 @@ export const WEBHOOK_EVENT_TYPES = [
   "form.submission.created",
   // Workflows: a part's review stage or approval changed, about its entry or Single.
   "workflow.stage_changed",
+  // Releases: a release was scheduled (or rescheduled), published, stopped or
+  // cancelled. Experimental, as their payload (`ReleaseWebhookEventData`) is.
+  "release.scheduled",
+  "release.published",
+  "release.stopped",
+  "release.cancelled",
+  // Data runs: an import, restore, pull or push that wrote entries ended. One
+  // event per run in place of the per-entry events its writes did not send.
+  // Experimental, as its payload (`DataImportedWebhookEventData`) is.
+  "data.imported",
 ] as const;
+
+/**
+ * A release event type: one per change of a release an outside tool acts on,
+ * scheduled (again, for a reschedule), published, stopped or cancelled. Each
+ * carries {@link ReleaseWebhookEventData}. Read off the one list above, so a
+ * type cannot be a release event without being in it.
+ *
+ * @experimental
+ */
+export type ReleaseWebhookEventType = Extract<
+  WebhookEventType,
+  `release.${string}`
+>;
+
+/**
+ * One document a release holds, as a release event names it: where it lives,
+ * its id, and what the release does to it. Identifiers only, never the
+ * document's content.
+ *
+ * @experimental
+ */
+export interface ReleaseWebhookDocument {
+  /** `collection` for an entry of a collection, `single` for a Single. */
+  kind: "collection" | "single";
+  /** The collection's or Single's slug. */
+  slug: string;
+  id: string;
+  /** The language the release changes, or null for the whole document. */
+  locale: string | null;
+  action: "publish" | "unpublish";
+}
+
+/**
+ * Who a release event names: the person or API key who scheduled or cancelled
+ * the release, or asked for Publish now; the release itself for a run at its
+ * scheduled time; or the system, which stops a release.
+ *
+ * @experimental
+ */
+export type ReleaseWebhookActor =
+  | { kind: "person"; id: string }
+  | { kind: "apiKey"; id: string }
+  | { kind: "release"; id: string }
+  | { kind: "system" };
+
+/**
+ * Why a release stopped: a stable code to route on, and the same in plain
+ * words.
+ *
+ * @experimental
+ */
+export interface ReleaseWebhookStopReason {
+  code: "document-problem" | "not-approved" | "shares-documents";
+  message: string;
+}
+
+/**
+ * The `data` of a release event. Identifiers and the release's own fields
+ * only: never a document's content.
+ *
+ * @experimental
+ */
+export interface ReleaseWebhookEventData {
+  id: string;
+  /** The release's name when the change happened. */
+  name: string;
+  /** `single` for a document scheduled on its own, else `release`. */
+  kind: "release" | "single";
+  /** The release's state after the change (a stopped release is `blocked`). */
+  state: string;
+  /** When the release is scheduled for, ISO-8601, or null when it never was. */
+  scheduledAt: string | null;
+  /** When the change happened, ISO-8601. */
+  occurredAt: string;
+  documents: ReleaseWebhookDocument[];
+  actor: ReleaseWebhookActor;
+  /** `release.stopped` only. */
+  reason?: ReleaseWebhookStopReason;
+  /** `release.scheduled` for a reschedule only: the time it had before. */
+  previousScheduledAt?: string;
+}
+
+/**
+ * How many documents a data run created and wrote over in one collection or
+ * Single.
+ *
+ * @experimental
+ */
+export type DataImportedCount = {
+  created: number;
+  updated: number;
+};
+
+/**
+ * The `data` of a `data.imported` event: the run, how it ended, and how many
+ * documents it wrote in each collection and Single, by slug. Counts only,
+ * never a document's content or id; a collection or Single that opts out of
+ * webhooks is left out.
+ *
+ * @experimental
+ */
+export type DataImportedWebhookEventData = {
+  /** The data run's id. */
+  runId: string;
+  /** What kind of run it was (`import`, `restore`, `pull`, ...). */
+  kind: string;
+  /**
+   * `finished` when the run did all its work; `cancelled` when it was
+   * stopped part-way, and the counts are what it wrote before it stopped.
+   */
+  outcome: "finished" | "cancelled";
+  collections: Record<string, DataImportedCount>;
+  singles: Record<string, DataImportedCount>;
+};
 
 /**
  * What a stored static header's value is replaced with when an endpoint is
@@ -137,6 +261,42 @@ export type WebhookResource =
     }
   | {
       /**
+       * A release's own event (`release.*`), by the release's id. Kept out
+       * of `WEBHOOK_RESOURCE_KINDS`, as a plugin's kind is, so a collection's
+       * curated `emit` can never claim it. Never a
+       * `collection` or `slug`: the documents it holds are in the event's
+       * data, and a collection-scoped endpoint is matched against those
+       * (`matchesFilter`). A release names each document's language in its
+       * data and sets no `locale`; it stays optional, as on every other kind,
+       * so code that adds a language to any resource still types.
+       *
+       * @experimental
+       */
+      kind: "release";
+      id: string;
+      collection?: never;
+      slug?: never;
+      locale?: string;
+    }
+  | {
+      /**
+       * A data run's own event (`data.imported`), by the run's id. Kept out
+       * of `WEBHOOK_RESOURCE_KINDS`, as a release's kind is, so a
+       * collection's curated `emit` can never claim it. Never a `collection`
+       * or `slug`: the collections it wrote are in the event's data, and a
+       * collection-scoped endpoint is matched against those
+       * (`matchesFilter`).
+       *
+       * @experimental
+       */
+      kind: "run";
+      id: string;
+      collection?: never;
+      slug?: never;
+      locale?: string;
+    }
+  | {
+      /**
        * An event a plugin recorded, of a type it declares. `plugin` is its
        * admin slug. Never a `collection`, so a collection-scoped endpoint
        * never receives one, even from a plugin slugged as a collection is.
@@ -207,6 +367,15 @@ export interface WebhookEvent {
    */
   statusChange?: { from: string | null; to: string };
   /**
+   * Where a created entry came back from: `"trash"` on the `entry.created`
+   * event of an entry restored from the trash, with its id, languages and
+   * history as they were. Absent on every other event, a plain create's
+   * included, so existing subscribers see nothing new.
+   *
+   * @experimental
+   */
+  restoredFrom?: "trash";
+  /**
    * Whether the action this event describes succeeded.
    *
    * Absent means `success`, which is what every event recorded today is: the
@@ -235,7 +404,14 @@ export type DeliveryStatus =
   | "processing"
   | "delivered"
   | "retrying"
-  | "failed";
+  // Kept unsent while the site is held; no attempt follows until a person
+  // chooses what happens to it.
+  | "held"
+  | "failed"
+  // Kept from being sent by the site's environment (a local site, or a
+  // staging site whose switch for the endpoint is off); final, the reason
+  // kept as its last error.
+  | "not-sent";
 
 /**
  * Structured, extensible per-webhook filter. v1 is a plain conjunction of
@@ -271,6 +447,10 @@ export type FilterSpec = FilterSpecV1 | FilterSpecExpression;
 export interface WebhookEndpoint {
   id: string;
   name: string;
+  /**
+   * The target address as stored: sealed with the site's main secret, since it
+   * often carries the receiver's key. Delivery opens it to send.
+   */
   url: string;
   enabled: boolean;
   /** Subscribed event types, or the wildcard for all-and-future. */

@@ -1,4 +1,5 @@
 import { BASE_URL } from "../api/fetcher";
+import { parseApiError } from "../api/parseApiError";
 import { authFetch } from "../api/refreshInterceptor";
 import { takeStartupResponse } from "../api/startup-request";
 
@@ -38,12 +39,19 @@ interface Session {
  * and said how long to wait. That wait travels with the error
  * (`retryAfterSeconds`), so the admin can say the server is busy and ask
  * again when told, rather than call it unreachable.
+ *
+ * A server that is up but could not start Nextly says so outside production:
+ * its error names the start failure (`data.startFailure`) and its message says
+ * what to do. That message travels with the error (`startFailure`), so the
+ * admin can show it rather than call the server unreachable.
  */
 export class SessionUnavailableError extends Error {
   constructor(
     readonly status: number | null,
     /** For a 429, the seconds to wait before asking again; otherwise null. */
-    readonly retryAfterSeconds: number | null = null
+    readonly retryAfterSeconds: number | null = null,
+    /** Why Nextly could not start, as the server said it; otherwise null. */
+    readonly startFailure: string | null = null
   ) {
     super(
       status === null
@@ -101,6 +109,23 @@ async function rateLimitWaitSeconds(response: Response): Promise<number> {
   return Math.min(MAX_WAIT_SECONDS, Math.max(1, Math.ceil(seconds)));
 }
 
+/**
+ * The message of a start failure the server's error envelope names, or null.
+ * Only a server outside production names one (`StartFailurePublicData` in
+ * core), so a production answer is read as before.
+ */
+async function startFailureMessage(response: Response): Promise<string | null> {
+  // An answer from a proxy in front of the server need not be JSON: it reads
+  // as no body, which names no start failure.
+  const error = parseApiError(
+    await response.json().catch(() => null),
+    response.status
+  );
+  return typeof error.data?.startFailure === "string"
+    ? error.message || null
+    : null;
+}
+
 /** Only these answers mean the request reached the server and holds no session. */
 function isSignedOutStatus(status: number): boolean {
   return status === 401 || status === 403;
@@ -113,6 +138,24 @@ function isSignedOutStatus(status: number): boolean {
 function isExpiredToken(body: unknown): boolean {
   const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
   return code === "TOKEN_EXPIRED";
+}
+
+/**
+ * The session an `/auth/session` answer's body holds, in either shape the
+ * route gives it: `{ data: { user: { ... } } }`, or the session itself.
+ */
+export function sessionOfBody(json: object): Session {
+  const body = json as { data?: Session } & Session;
+  return body.data || body;
+}
+
+/**
+ * The email of the user a session is signed in as, or null where it names no
+ * signed-in user (one without an id is no session).
+ */
+export function signedInEmail(session: Session | null): string | null {
+  const user = session?.user;
+  return user?.id ? (user.email ?? null) : null;
 }
 
 let cachedSession: Session | null = null;
@@ -170,7 +213,11 @@ export async function getSession(): Promise<Session | null> {
     }
     if (!isSignedOutStatus(response.status)) {
       // Not cached: the next ask goes back to the server, which may be up by then.
-      throw new SessionUnavailableError(response.status);
+      throw new SessionUnavailableError(
+        response.status,
+        null,
+        await startFailureMessage(response)
+      );
     }
     cachedSession = null;
     cacheTimestamp = Date.now();
@@ -185,8 +232,7 @@ export async function getSession(): Promise<Session | null> {
     // front of the server, not the server's answer.
     throw new SessionUnavailableError(response.status);
   }
-  // New custom auth returns { data: { user: { ... } } }
-  const session: Session = json.data || json;
+  const session = sessionOfBody(json);
   cachedSession = session;
   cacheTimestamp = Date.now();
   return session;
@@ -219,7 +265,8 @@ export interface SessionStanding {
 
 /** The session's standing, from one read of it. */
 export async function sessionStanding(): Promise<SessionStanding> {
-  const user = (await getSession())?.user;
+  const session = await getSession();
+  const user = session?.user;
   const isAuthenticated = Boolean(user?.id);
   return {
     isAuthenticated,
@@ -227,7 +274,7 @@ export async function sessionStanding(): Promise<SessionStanding> {
     // that names none at all (the app's own `determineUser`) is not known to
     // lack one, and the server still refuses whatever it may not do.
     hasRole: isAuthenticated && (user?.roleIds?.length ?? 1) > 0,
-    email: isAuthenticated ? (user?.email ?? null) : null,
+    email: signedInEmail(session),
   };
 }
 

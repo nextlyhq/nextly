@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, text, upload } from "../../../config";
 import {
   definePlugin,
@@ -26,6 +27,9 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { MEDIA_USAGE_RECORDED_KEY } from "../usage/media-usage-store";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 let current: TestNextly | undefined;
 let ctx: PluginContext | undefined;
@@ -99,8 +103,8 @@ describe.each(getConfiguredTestDialects())(
         data: { title: "Hello", cover: used },
       });
 
-      expect(await media().isInUse(used)).toBe(true);
-      expect(await media().isInUse(free)).toBe(false);
+      expect(await media().isInUse(used, { as: "system" })).toBe(true);
+      expect(await media().isInUse(free, { as: "system" })).toBe(false);
 
       // The document stops using it: nothing does.
       await t.nextly.update({
@@ -108,22 +112,22 @@ describe.each(getConfiguredTestDialects())(
         id: String(post.item.id),
         data: { cover: null, _overwrite: true },
       });
-      expect(await media().isInUse(used)).toBe(false);
+      expect(await media().isInUse(used, { as: "system" })).toBe(false);
     });
 
     it("reads every item as in use while the usage record is not built", async () => {
       const { t, item } = await boot(dialect);
       const free = await item("free");
-      expect(await media().isInUse(free)).toBe(false);
+      expect(await media().isInUse(free, { as: "system" })).toBe(false);
 
       await t.getService("metaService").delete(MEDIA_USAGE_RECORDED_KEY);
 
-      expect(await media().isInUse(free)).toBe(true);
+      expect(await media().isInUse(free, { as: "system" })).toBe(true);
     });
 
     it("reads an id no item has as in use", async () => {
       await boot(dialect);
-      expect(await media().isInUse(randomUUID())).toBe(true);
+      expect(await media().isInUse(randomUUID(), { as: "system" })).toBe(true);
     });
   }
 );

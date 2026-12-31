@@ -11,7 +11,7 @@ The database settings are read when the CLI starts, from `.env` where it runs, t
 
 ## Fix
 
-The same holds for `nextly media remove-sizes --apply`, which removes the image size files items stored before sizes were removed.
+The same holds for `nextly media remove-sizes --apply`, which removes the image size files items stored before sizes were removed, and for `nextly media make-thumbnails` (without `--dry-run`), which stores library thumbnails beside the originals; its refusal names that command rather than `--apply`.
 
 - Change into the project folder and run `nextly media orphans --apply` there.
 - Without `--apply` the command only lists, and runs from anywhere.

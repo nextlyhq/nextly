@@ -15,7 +15,8 @@ import type {
 import * as React from "react";
 
 import type { InsertDragEntry } from "../../canvas/canvas-drag";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
+import type { FirstStepHost } from "../panel-help";
 
 import type {
   InsertEntry,
@@ -38,6 +39,14 @@ import type {
  * be out of date, which is the sentence a stale tier gets.
  */
 export type LibraryTierState = "ready" | "cut" | "stale" | "unavailable";
+
+/**
+ * The place the Add panel's switch chose, handed on to Components: inside
+ * the selected block, or right after it.
+ */
+export type ComponentsOpenPlace =
+  | { readonly inside: string }
+  | { readonly after: string };
 
 export interface InsertPanelProps {
   /**
@@ -74,14 +83,36 @@ export interface InsertPanelProps {
    */
   patterns?: readonly SavedPattern[];
   /**
-   * The site's component definitions to offer, as one "Your components" group
-   * in the Blocks tab. Defaults to none.
+   * The site's components. Defaults to none.
    *
-   * Supplied rather than fetched, for the reason `patterns` is. Placing one
-   * writes a single instance node pointing at the definition; nothing from the
-   * definition is copied into the page.
+   * Not listed as tiles: the Components panel lists them, and listing them
+   * here too would show each one twice. A search here that matches some says
+   * how many, with `onOpenComponents` beside it. Supplied rather than
+   * fetched, for the reason `patterns` is.
    */
   components?: readonly SavedComponent[];
+  /**
+   * Opens the Components panel on a search: the link on the line a search
+   * here shows when it matches components. Absent, the line says how many
+   * match and offers no link.
+   *
+   * `place` is where the author flipped the Inside / After switch to, around
+   * the selected block, so a component placed from Components lands where
+   * Add would have put it; absent while the switch is as it was.
+   */
+  onOpenComponents?: (query: string, place?: ComponentsOpenPlace) => void;
+  /**
+   * What the empty Sections tab's button needs: the block verbs, so it can
+   * save the selection as a section, and a way to open Layers to choose
+   * blocks while none that may be saved are selected. Without it, no button.
+   */
+  firstStep?: FirstStepHost;
+  /**
+   * Whether this author may save sections, so the empty Sections tab says
+   * how and offers its button. Absent or false, it says only that there are
+   * none: a step the author could not take is not taught.
+   */
+  mayCreatePattern?: boolean;
   /**
    * The lookup the CANVAS resolves instances against, keyed by definition id.
    *
@@ -114,6 +145,11 @@ export interface InsertPanelProps {
     readonly components?: LibraryTierState;
     /** Ask the host to read again. Offered beside a stale or unavailable tier. */
     readonly retry?: () => void;
+    /**
+     * Whether the saved sections are still being read: the Sections tab
+     * shows no count until they have arrived, rather than a 0 that changes.
+     */
+    readonly patternsReading?: boolean;
   };
   /** How nesting is resolved. Defaults to the live registry. */
   nesting?: NestingSource;
@@ -206,8 +242,8 @@ export interface InsertPanelProps {
   /** Told each count the panel has answered, so the host asks no more. */
   onSummoned?: (count: number) => void;
   /**
-   * The tab a press asks for, with its count: "Insert a saved section" on an
-   * empty page opens the Saved sections tab. Absent, the panel keeps the tab
+   * The tab a press asks for, with its count: "Add a section" on an
+   * empty page opens the Sections tab. Absent, the panel keeps the tab
    * it is on.
    */
   summonedTab?: "blocks" | "sections";

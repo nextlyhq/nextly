@@ -30,7 +30,7 @@ const loaded = vi.hoisted(() => ({
 // `../program` imports every command, `migrate` with its whole graph among
 // them; the command under test needs only its context factory, and is handed
 // its context here anyway.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({
     logger: {
       debug: () => {},
@@ -139,7 +139,7 @@ describe("migrate:check and settings", () => {
 
     const { code, said } = await check(project("Articles"));
 
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(said.join("\n")).toContain("(SETTINGS_CHANGE_WITHOUT_MIGRATION)");
     expect(said.join("\n")).toContain("posts: description");
     expect(said.join("\n")).toContain("migrate:create");

@@ -5,6 +5,8 @@
  */
 
 import { DocumentLockService } from "../../domains/document-lock";
+import { DOCUMENT_TAKEOVER_NOTICE } from "../../domains/document-lock/takeover-notice";
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { container } from "../container";
 
 import type { RegistrationContext } from "./types";
@@ -12,6 +14,11 @@ import type { RegistrationContext } from "./types";
 /** Register the document-lock service as a singleton. */
 export function registerDocumentLockServices(ctx: RegistrationContext): void {
   const { adapter } = ctx;
+
+  // The For-you item a takeover gives the person who lost the document,
+  // registered before any claim can be taken over, so the takeover can tell
+  // them.
+  registerNoticeKind(DOCUMENT_TAKEOVER_NOTICE);
 
   container.registerSingleton<DocumentLockService>(
     "documentLockService",

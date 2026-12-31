@@ -62,13 +62,20 @@ import {
   storesPerLanguage,
   translationLayoutChange,
 } from "../../domains/i18n/per-language-storage";
+import type { TranslatedDocument } from "../../domains/i18n/pipeline/document-access";
 import { buildCompanionRuntimeTable } from "../../domains/i18n/runtime/companion-registration";
 import { assertLanguageStatesAgreeWithEntry } from "../../domains/i18n/runtime/language-states-agree";
+import { singlePreviewLinkLanguage } from "../../domains/preview/single-link-language";
 import {
   FirstQuestionWatch,
   landingPush,
   nextSteps,
 } from "../../domains/schema/builder-save/landing-push";
+import {
+  type PushAnswers,
+  refusePerLanguageDeletes,
+  settleKeptPerLanguage,
+} from "../../domains/schema/builder-save/per-language-answers";
 import { pushCarriesValues } from "../../domains/schema/builder-save/push-carries-values";
 import {
   renamedFieldsOf,
@@ -80,6 +87,7 @@ import {
   reviewWithRowFillsSettled,
 } from "../../domains/schema/builder-save/single-row-fills";
 import { singleEntity } from "../../domains/schema/builder-save/stored-entity";
+import { adminAfterUpdate } from "../../domains/schema/builder-save/update-save";
 import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
 import {
   parseFieldRenameAnswers,
@@ -115,14 +123,17 @@ import {
   schemaDraftSplit,
 } from "../../domains/versions/draft-split-eligibility";
 import { resolveBuilderWebhooks } from "../../domains/webhooks/builder-webhooks";
-import { shownWorkflowSummary } from "../../domains/workflows/stage-presentation";
+import { isConfigOwnedSource } from "../../domains/webhooks/recording-provenance";
+import { schemaReadWorkflow } from "../../domains/workflows/stage-presentation";
 import { NextlyError } from "../../errors";
 import { transformRichTextFields } from "../../lib/field-transform";
 import { resolveBuilderRevalidate } from "../../revalidation/builder-revalidate";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
+import type { DynamicSingleRecord } from "../../schemas/dynamic-singles/types";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
 import { assertGlobalResourceSlugAvailable } from "../../services/lib/resource-slug-guard";
 import { assertAddressAllowed } from "../../shared/address-rule";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import { SKIP_TIMEZONE_FORMAT_HEADER } from "../../shared/lib/date-formatting";
 import { consoleLogger } from "../../shared/types";
 import {
@@ -156,6 +167,12 @@ import {
   refuseRefusedLeavingSettings,
   type BuilderCompanionReconcile,
 } from "../helpers/builder-schema-push";
+import {
+  confirmedDeletionsAnswer,
+  readConfirmedDeletions,
+  withCountedDrops,
+} from "../helpers/confirmed-deletions";
+import { withContentMenuGroups } from "../helpers/content-menu-groups";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -204,8 +221,14 @@ import {
   respondSourceChange,
 } from "./source-review-handlers";
 import {
+  respondAcceptSuggestion,
+  respondDismissSuggestion,
+  respondTranslationUnits,
+} from "./translation-units-handlers";
+import {
   assertLabelRequestValid,
   autosaveForDocument,
+  discardSharedChangesForDocument,
   discardWorkingDraftForDocument,
   takeLiveSharedValuesForDocument,
   getAutosaveForDocument,
@@ -278,34 +301,13 @@ const SINGLE_SLUG_FIELD: SingleField = {
  * as the registry columns that hold them.
  */
 function requestedSettings(b: {
-  versions?: boolean;
-  versionsMaxPerDoc?: number | false;
   revalidate?: boolean;
   webhooks?: boolean;
+  workflow?: string | null;
 }): Record<string, unknown> {
   const settings: Record<string, unknown> = {};
-  // Version history toggle. The registry column holds the resolved config
-  // every runtime reader tests, so the boolean is normalized before it is
-  // stored; off writes null. `status` is deliberately not passed to the
-  // resolver: it aliases to a versioned config for back-compat, which would
-  // stop the toggle from turning versioning off on a Draft/Published single.
-  // Retention without the on/off switch is ambiguous — the resolver needs
-  // the enabled state — so a retention-only patch is rejected rather than
-  // silently ignored. Mirrors the schema-detail routes.
-  if (b.versionsMaxPerDoc !== undefined && b.versions === undefined) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: "versionsMaxPerDoc",
-          code: "MISSING_DEPENDENCY",
-          message: "versionsMaxPerDoc requires versions to be set.",
-        },
-      ],
-    });
-  }
-  if (b.versions !== undefined) {
-    settings.versions = resolveBuilderVersions(b.versions, b.versionsMaxPerDoc);
-  }
+  // The version history is settled under the schema lock, from the row the write replaces
+  // (`settleSingleUnderLock`).
   // Cache-revalidation toggle, normalized to the resolved config the write
   // path reads; on writes null (standard tags), off writes the disable config.
   if (b.revalidate !== undefined) {
@@ -315,6 +317,10 @@ function requestedSettings(b: {
   // on writes null (record), off writes the stored opt-out.
   if (b.webhooks !== undefined) {
     settings.webhooks = resolveBuilderWebhooks(b.webhooks);
+  }
+  // The review workflow the Single names, by slug; null removes it.
+  if (b.workflow !== undefined) {
+    settings.workflow = b.workflow;
   }
   return settings;
 }
@@ -381,7 +387,8 @@ function injectSingleDefaultFields<T extends SingleWithFields | null>(
   single: T
 ): T {
   if (!single) return single;
-  const isCodeFirst = single.source === "code" || single.source === "built-in";
+  const isCodeFirst =
+    isConfigOwnedSource(single.source) || single.source === "built-in";
   if (isCodeFirst) return single;
   const baseFields = single.fields ?? [];
   // Filter out any existing title/slug fields to prevent duplicates.
@@ -622,6 +629,25 @@ export const SINGLE_VERSION_METHODS: Record<
       return respondMutation("Working draft discarded.", item);
     },
   },
+  discardSingleSharedChanges: {
+    execute: async (_svc, p) => {
+      const slug = String(p.slug ?? "");
+      // The document id comes from the live row, as for a discard: it is what the authorization
+      // checks are made against.
+      const entryId = await requireLiveSingleId(slug);
+      const item = await discardSharedChangesForDocument({
+        scopeKind: "single",
+        slug,
+        entryId,
+        user: requireAuthenticatedUser(),
+        // `?locale=` names the language whose pending work it is; empty is the default language.
+        locale: typeof p.locale === "string" && p.locale ? p.locale : null,
+        // The version the pending work was read at, from the query: a DELETE carries no body.
+        version: versionInputOfQuery(p),
+      });
+      return respondMutation("Shared changes discarded.", item);
+    },
+  },
   takeLiveSingleSharedValues: {
     execute: async (_svc, p, body) => {
       const slug = String(p.slug ?? "");
@@ -723,6 +749,11 @@ async function settledInReview(
   return onPush ? args.settledOnPush : new Set(args.filled);
 }
 
+/** The Single a translation route names. */
+function singleOf(p: Params): TranslatedDocument {
+  return { kind: "single", slug: requireParam(p, "slug", "Single slug") };
+}
+
 /**
  * Publishing or unpublishing the parts of a Single the body chooses (@experimental): the Single's
  * counterpart of a collection entry's, read from the same body and forwarded the same way, with
@@ -802,7 +833,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       );
       // The site's own Singles or the plugins', as conditions on the same
       // query: the plugins' list only narrows what the reader may read.
-      const slugLists = await slugListsForOwner(owner, "singles", readable);
+      const slugLists = slugListsForOwner(owner, "singles", readable);
 
       const result = await svc.registry.listSingles({
         source: p.source as "code" | "ui" | "built-in" | undefined,
@@ -825,7 +856,11 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       return respondList(
         await withRemovedFromCodeMarks(
           "single",
-          items as unknown as Record<string, unknown>[]
+          // Each Single's `admin.group` answered as the one Content menu
+          // group it is listed under, so the admin never reads `sidebarGroup`.
+          await withContentMenuGroups(
+            items as unknown as Record<string, unknown>[]
+          )
         ),
         offsetPaginationToMeta({
           total: result.total,
@@ -864,6 +899,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             revalidate?: boolean;
             // Webhook recording opt-out; persists to dynamic_singles.webhooks.
             webhooks?: boolean;
+            // The review workflow it names, by slug; persists to dynamic_singles.workflow.
+            workflow?: string;
           }
         | undefined;
 
@@ -942,13 +979,19 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         // Persist version history from the create payload; without it a Single
         // created with the switch on is written unversioned and the switch
         // reads as off the moment the editor loads. Retention rides along.
-        versions: resolveBuilderVersions(b.versions, b.versionsMaxPerDoc),
+        versions: resolveBuilderVersions(
+          b.versions,
+          b.versionsMaxPerDoc,
+          b.workflow
+        ),
         // Cache-revalidation opt-out from the create payload (null = standard
         // tags, { disable: true } = off), so the write path reads it back.
         revalidate: resolveBuilderRevalidate(b.revalidate),
         // Webhook recording opt-out from the create payload (null = record,
         // { record: false } = off), so boot reads it back after a restart.
         webhooks: resolveBuilderWebhooks(b.webhooks),
+        // The review workflow it names; the registry writes the column only where it names one.
+        workflow: b.workflow,
         schemaHash,
       };
       const { record: single, migrationStatus } =
@@ -1161,19 +1204,23 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
 
   getSingleSourceChange: {
     execute: async (_svc, p, _body, request) =>
-      respondSourceChange(
-        { kind: "single", slug: requireParam(p, "slug", "Single slug") },
-        p,
-        request
-      ),
+      respondSourceChange(singleOf(p), p, request),
   },
   keepSingleTranslation: {
     execute: async (_svc, p, body, request) =>
-      respondKeepCurrent(
-        { kind: "single", slug: requireParam(p, "slug", "Single slug") },
-        body,
-        request
-      ),
+      respondKeepCurrent(singleOf(p), body, request),
+  },
+  getSingleTranslationUnits: {
+    execute: async (_svc, p, _body, request) =>
+      respondTranslationUnits(singleOf(p), p, request),
+  },
+  acceptSingleSuggestion: {
+    execute: async (_svc, p, body, request) =>
+      respondAcceptSuggestion(singleOf(p), p, body, request),
+  },
+  dismissSingleSuggestion: {
+    execute: async (_svc, p, body, request) =>
+      respondDismissSuggestion(singleOf(p), p, body, request),
   },
 
   previewPublishAllSingleLocales: {
@@ -1313,14 +1360,23 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             enrichedData as unknown as SingleWithFields
           ),
           ...draftSplitResponseFields(draftSplit),
+          // Which of `title` and `slug` are the author's own fields, so the
+          // editor saves them as stored or typed; the others it pins to the
+          // Single's label and slug.
+          ownIdentityFields: svc.registry.getOwnIdentityFields(slug),
           // The workflow that holds this Single's publishing, so the editor
-          // knows whether a review state is coming before it reads one: one
-          // with none publishes without waiting. `null` where none is
-          // attached; read by signed-in callers only, as the route is.
-          workflow: await shownWorkflowSummary(
+          // knows whether a review state is coming before it reads one (one
+          // with none publishes without waiting), and the one its definition
+          // file names that this start could not use, so the Schema Builder
+          // warns of it: as every schema read says them (`schemaReadWorkflow`).
+          // Read by signed-in callers only, as the route is.
+          ...(await schemaReadWorkflow(
             "single",
             String((single as { slug?: string }).slug ?? "")
-          ),
+          )),
+          // Whether a preview link names a language, as the mint decides it,
+          // so the editor never mints one the route refuses.
+          previewLinkLanguage: await singlePreviewLinkLanguage(slug),
         } as Record<string, unknown>,
       ]);
       // As the Builder's editor reads it: a relationship the earlier Builder stored gets the
@@ -1351,14 +1407,18 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             // the existing value untouched. Persists to dynamic_singles.versions.
             versions?: boolean;
             // Retention: durable versions kept per document (`false` = unlimited,
-            // a number = keep that many, undefined = the default 50).
-            versionsMaxPerDoc?: number | false;
+            // a number = keep that many, null = the default 50, undefined leaves
+            // the existing value untouched).
+            versionsMaxPerDoc?: number | false | null;
             // Cache-revalidation toggle; honoured when defined, undefined leaves
             // the existing value untouched. Persists to dynamic_singles.revalidate.
             revalidate?: boolean;
             // Webhook recording toggle; honoured when defined, undefined leaves
             // the existing value untouched. Persists to dynamic_singles.webhooks.
             webhooks?: boolean;
+            // The review workflow it names, by slug, or null to remove it; undefined leaves it
+            // untouched. Persists to dynamic_singles.workflow.
+            workflow?: string | null;
           }
         | undefined;
 
@@ -1379,7 +1439,6 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       const updateData: Record<string, unknown> = {};
       if (b.label !== undefined) updateData.label = b.label;
       if (b.description !== undefined) updateData.description = b.description;
-      if (b.admin !== undefined) updateData.admin = b.admin;
       if (b.status !== undefined) updateData.status = b.status;
       // i18n: persist the Internationalization toggle. `wasLocalized`/`isLocalized` drive the
       // companion provisioning below. `alterOmitLocalized` keeps translatable columns out of the
@@ -1406,7 +1465,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
 
       let schemaFields: FieldDefinition[] | undefined;
       if (b.fields !== undefined) {
-        // Same rules as the ui-schema.json mirror (see api/fields-payload). A field name the
+        // Same rules as ui-schema.json has (see api/fields-payload). A field name the
         // Single already holds keeps working whatever its case.
         // A new field may not take a name the lifecycle declares, judged as the Single will be
         // once this save lands.
@@ -1436,6 +1495,10 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
               existing,
               updateData,
               fields: schemaFields,
+              // Its history, workflow and admin options, settled from the row re-read under the
+              // schema lock.
+              settle: current =>
+                settleSingleUnderLock(slug, b, schemaFields, current),
               isLocalized,
               wasLocalized,
               // Whether the request SET the toggle, mirroring `statusRequested`. The service re-reads
@@ -1470,6 +1533,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         body,
         builtBy: "collection",
         layout: { perLanguage: storesPerLanguage(single), fileRetypes: false },
+        // Named as its save names it, for the refusals of a container's rules the answer repeats.
+        entity: { kind: "single", slug },
       });
     },
   },
@@ -1482,7 +1547,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
 
       const { fields: sentFields } = body as { fields: unknown[] };
       if (!sentFields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // A field name the Single already holds keeps working whatever its case.
@@ -1667,7 +1732,10 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
 
       if (!confirmed) throw new Error("Schema changes must be confirmed");
       if (!sentFields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // The counts of removed fields' values the review showed and the person confirmed, compared
+      // by the save just before it deletes them; refused here where malformed.
+      const confirmedDeletions = readConfirmedDeletions(body);
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // The lifecycle the Builder's pending settings ask for, read (and a malformed value refused)
@@ -1750,6 +1818,25 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           if (!wasLocalized && isLocalized) {
             assertLocalizationConfigured("single", slug);
           }
+          // The workflow it names, judged with the fields and localization this apply stores, as
+          // every schema save is (`judgeBuilderSave`): under this apply's lock and before its
+          // first write, so a field the workflow's drafts cannot hold is refused, not applied.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).judgeBuilderSave(
+            "single",
+            slug,
+            {
+              status: single.status === true,
+              versions: single.versions,
+              localized: wasLocalized,
+              fields: single.fields ?? [],
+              workflow: single.workflow,
+            },
+            { fields, localized: isLocalized }
+          );
 
           const currentVersion = single.schemaVersion ?? 1;
           // Reject a stale UI save before any DDL runs so two admins editing the
@@ -1769,7 +1856,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             hasStatus: single.status === true,
           });
           // The Single's row given each new field's stated default (`dialogRowAnswers`).
-          const { fileAnswers, legacyBundle } = dialogRowAnswers({
+          const { fileAnswers, legacyBundle: answered } = dialogRowAnswers({
             single,
             fields: fields as unknown as FieldDefinition[],
             renameResolutions,
@@ -1778,6 +1865,13 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             dialect: adapter.dialect,
             translatedAfter: layout.isStored,
           });
+          // A removed field whose count the person confirmed is its drop confirmed, as on a
+          // collection's save, unless the field answers itself.
+          const legacyBundle = withCountedDrops(
+            tableName,
+            answered,
+            confirmedDeletions
+          );
           // A precondition, so before anything changes: turning translation off drops each
           // language's own publish state, which loses nothing only where it is the entry's.
           if (layout.languagesMustAgreeWithEntry) {
@@ -1884,7 +1978,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           const db = adapter.getDrizzle();
           const databaseName =
             dialect === "mysql"
-              ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+              ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
               : undefined;
 
           // A Required or Unique field leaving translation is pushed without its setting first, and
@@ -2054,9 +2148,43 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           };
           // What the companion reconcile would drop of another owner's, refused before either road runs.
           await refuseBuilderCompanionTakingOthersElements("single", companion);
+          // Once the translations table is in step, the Single's fields kept per language are
+          // settled as the save's file settles them (`settleKeptPerLanguage`): each new field's
+          // stated default in the document's default-language row, and the person's answer for a
+          // field made required.
+          // A delete of too many rows among those answers is refused before the push, so nothing of
+          // the save is applied.
+          const answers: PushAnswers = {
+            tableName,
+            localized: isLocalized,
+            oldFields: single.fields,
+            newFields: fields as unknown as FieldDefinition[],
+            eventResolutions,
+            legacy: legacyBundle,
+            fills: undefined,
+            rowFills: fileAnswers.rowFills,
+            renameResolutions,
+          };
+          const pushThenSettle = async () => {
+            await refusePerLanguageDeletes(
+              { db: adapter.getDrizzle(), dialect },
+              answers
+            );
+            const pushed = await pushAndReconcileCompanion(
+              push,
+              desired,
+              "single",
+              companion
+            );
+            await settleKeptPerLanguage(
+              { db: adapter.getDrizzle(), dialect, entity: "single" },
+              answers
+            );
+            return pushed;
+          };
           const { registryWritten } = await writeBuilderSchemaChange(
             builderSave,
-            () => pushAndReconcileCompanion(push, desired, "single", companion),
+            pushThenSettle,
             {
               kind: "single",
               slug,
@@ -2074,6 +2202,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
                 ...(acknowledgedConversions === undefined
                   ? {}
                   : { acknowledgedConversions }),
+                ...confirmedDeletionsAnswer(confirmedDeletions),
               },
               // Its junction tables and relationship keys, which the writer does not derive itself.
               ...(builderSave === undefined
@@ -2162,6 +2291,18 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
           }
 
           refreshRuntime(fields);
+          // The workflow the Single names is judged again with the fields this apply stored, and
+          // the judgement published, as after every schema save (`refreshAfterBuilderSave`): a
+          // field change can make a workflow that fell back attachable again, or the reverse.
+          // Under this apply's lock, so no later save's judgement is published under this one's.
+          await (
+            await import(
+              "../../domains/dynamic-collections/services/builder-workflow-refresh"
+            )
+          ).refreshAfterBuilderSave(
+            {},
+            { kind: "single", slug, workflow: single.workflow }
+          );
 
           return respondAction(`Schema applied for single '${slug}'`, {
             newSchemaVersion: versionPersisted
@@ -2224,4 +2365,53 @@ export function dispatchSingles(
     body,
     request
   );
+}
+
+/**
+ * A Single update's version history, workflow judgement and admin options, settled from `current`,
+ * the row the Single service re-read under the schema lock (`settleBuilderSave`, as every schema
+ * update settles the first two; `adminAfterUpdate`): answers the history and the options to write,
+ * where the update changes them.
+ */
+async function settleSingleUnderLock(
+  slug: string,
+  b: {
+    versions?: boolean;
+    versionsMaxPerDoc?: number | false | null;
+    workflow?: string | null;
+    status?: boolean;
+    localized?: boolean;
+    admin?: Record<string, unknown>;
+  },
+  fields: readonly unknown[] | undefined,
+  current: DynamicSingleRecord
+): Promise<Record<string, unknown>> {
+  const { settleBuilderSave } = await import(
+    "../../domains/dynamic-collections/services/builder-workflow-refresh"
+  );
+  const versions = await settleBuilderSave(
+    "single",
+    slug,
+    {
+      versions: b.versions,
+      versionsMaxPerDoc: b.versionsMaxPerDoc,
+      workflow: b.workflow,
+      status: b.status,
+      localized: b.localized,
+      fields,
+    },
+    {
+      status: current.status === true,
+      versions: current.versions,
+      localized: current.localized === true,
+      fields: current.fields ?? [],
+      workflow: current.workflow,
+    }
+  );
+  return {
+    ...(versions === undefined ? {} : { versions }),
+    ...(b.admin == null
+      ? {}
+      : { admin: adminAfterUpdate(current.admin, b.admin) }),
+  };
 }

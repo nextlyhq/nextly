@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { documentActions, type DocumentActionState } from "../document-actions";
 
 /** The ids of the actions that read and write nothing. */
-const READS = new Set(["view-api"]);
+const READS = new Set(["copy-id", "view-api"]);
 
 function everyState(): DocumentActionState[] {
   const states: DocumentActionState[] = [];

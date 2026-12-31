@@ -777,6 +777,59 @@ describe("planEntityMoves", () => {
     ).not.toThrow();
   });
 
+  it("empties no container on the way back where the group keeps its text on the language table", () => {
+    const num = (name: string) =>
+      ({ name, label: name, type: "number" }) as FieldDefinition;
+    const unnamed = (fields: FieldDefinition[]) =>
+      ({ type: "group", fields }) as unknown as FieldDefinition;
+    /** The way back's statements that empty a container, for a move into `to` of `held`. */
+    const emptied = (
+      held: (...more: FieldDefinition[]) => FieldDefinition,
+      to: string[]
+    ) => {
+      const { down } = planEntityMoves({
+        ...base,
+        localized: true,
+        before: [num("views"), held()],
+        after: [held(num("views"))],
+        moves: [{ from: ["views"], to }],
+      });
+      const all = [...down.stops, ...down.first, ...down.last];
+      // Nothing the way back runs names a table another file, or a later save, may have changed.
+      expect(all.join("\n")).not.toContain("_locales");
+      return all.filter(statement => statement.includes("= '{}'"));
+    };
+    const into = ["meta", "views"];
+    const inside = ["meta", "inner", "views"];
+
+    expect(
+      emptied((...more) => group("meta", [text("note"), ...more]), into)
+    ).toEqual([]);
+    expect(
+      emptied(
+        (...more) => group("meta", [group("inner", [text("hint"), ...more])]),
+        inside
+      )
+    ).toEqual([]);
+    // A group with no text holds all it has itself: each container it was given goes again.
+    expect(
+      emptied((...more) => group("meta", [num("keep"), ...more]), into)
+    ).toHaveLength(1);
+    expect(
+      emptied(
+        (...more) => group("meta", [group("inner", [num("keep"), ...more])]),
+        inside
+      )
+    ).toHaveLength(2);
+    // Inside a group with no name, a group's text is in the group's own structure.
+    expect(
+      emptied(
+        (...more) => unnamed([group("meta", [text("note"), ...more])]),
+        into
+      )
+    ).toHaveLength(1);
+  });
+
   it("writes nothing for a move whose group only changes its spelling, keeping the same column and key", () => {
     // `seoMeta` and `seo_meta` are one column: copying the key onto itself, then clearing the
     // place it left, would delete every value.

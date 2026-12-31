@@ -310,6 +310,32 @@ describe.each(getConfiguredTestDialects())(
       expect(await content.resolveAddress(undefined, "/admin")).toBeNull();
     });
 
+    it("answers many entries' paths in one read as one entry's lookup answers each, and none for a draft, a missing id or a collection it never serves", async () => {
+      const t = await boot();
+      await template(t);
+      const hello = await post(t, "hello");
+      const second = await post(t, "second");
+      const unfinished = await post(t, "unfinished", "draft");
+      const content = pageContent(t);
+      const asked = [hello, second, unfinished, "missing", hello];
+
+      const paths = await content.entryPaths("posts", asked, undefined);
+      expect(Object.fromEntries(paths)).toEqual({
+        [hello]: "/blog/hello",
+        [second]: "/blog/second",
+        [unfinished]: null,
+        missing: null,
+      });
+      for (const id of asked) {
+        expect(await content.entryPath("posts", id, undefined)).toBe(
+          paths.get(id)
+        );
+      }
+      expect(
+        Object.fromEntries(await content.entryPaths("events", [hello], "en"))
+      ).toEqual({ [hello]: null });
+    });
+
     it("holds the address of every entry of a collection without a lifecycle or timestamps, whatever its status field holds", async () => {
       const t = await boot();
       // Saved before the template, so its publish walks the collection.

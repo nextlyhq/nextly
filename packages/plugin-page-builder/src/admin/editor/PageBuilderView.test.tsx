@@ -59,7 +59,13 @@ let lastStored: BlockDocument | undefined;
 /** Resets the host's form, as a save does to what the server stored. */
 let resetForm: ((next: FieldValues) => void) | undefined;
 
+/** Whether the shell was last drawn for a page that may only be looked at. */
+let shellReadOnly: boolean | undefined;
+
 /** Where the page's collection opens, and its list; null as outside one. */
+/** The history the view is handed, or null where it is handed none. */
+let viewHistory: object | null = null;
+
 let opensIn: {
   opensIn: string;
   list: { label: string; address: string };
@@ -93,36 +99,41 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       topBarEnd,
       children,
       canvasStrip,
+      readOnly,
     }: {
       onExit?: () => void;
       exitLabel?: string;
       topBarEnd?: React.ReactNode;
       children?: React.ReactNode;
       canvasStrip?: React.ReactNode;
-    }): React.JSX.Element => (
-      // The providers the real shell gives what it draws: its shortcut
-      // manager and its tooltips.
-      <ShortcutProvider>
-        <TooltipProvider>
-          <div>
-            <header aria-label="Editor actions">
-              {/* Named by the host's words for it where it gives some, as
+      readOnly?: boolean;
+    }): React.JSX.Element => {
+      shellReadOnly = readOnly;
+      return (
+        // The providers the real shell gives what it draws: its shortcut
+        // manager and its tooltips.
+        <ShortcutProvider>
+          <TooltipProvider>
+            <div>
+              <header aria-label="Editor actions">
+                {/* Named by the host's words for it where it gives some, as
                   the real arrow is. */}
-              <button type="button" onClick={onExit}>
-                {exitLabel ?? "Leave editor"}
-              </button>
-              {/* The host's controls at the bar's end: the ⋯ menu. */}
-              {topBarEnd}
-            </header>
-            {/* The real shell's strip slot, above the canvas. */}
-            {canvasStrip === undefined ? null : (
-              <div data-testid="canvas-strip">{canvasStrip}</div>
-            )}
-            {children}
-          </div>
-        </TooltipProvider>
-      </ShortcutProvider>
-    ),
+                <button type="button" onClick={onExit}>
+                  {exitLabel ?? "Leave editor"}
+                </button>
+                {/* The host's controls at the bar's end: the ⋯ menu. */}
+                {topBarEnd}
+              </header>
+              {/* The real shell's strip slot, above the canvas. */}
+              {canvasStrip === undefined ? null : (
+                <div data-testid="canvas-strip">{canvasStrip}</div>
+              )}
+              {children}
+            </div>
+          </TooltipProvider>
+        </ShortcutProvider>
+      );
+    },
     BreakpointManager: nothing,
     BreakpointSwitcher: nothing,
     InspectorPanel: nothing,
@@ -211,6 +222,20 @@ vi.mock("../site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // None handed over unless a case says so: the bar draws no History.
+  useDocumentViewHistory: () => viewHistory,
+  DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: unknown }) => children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // The empty page's starter pages read, offering none: no case here starts
   // a page from one.
   readPluginRoute: async () => ({ items: [] }),
@@ -246,6 +271,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
     slug: "pages",
     documentId: "p1",
   }),
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Where the page's collection opens, as each case sets it.
   useDocumentOpensIn: () => opensIn,
@@ -282,6 +311,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The session a header edited in place opens; none is opened here.
   useDocumentSession: () => closedDocumentSession(),
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,
@@ -416,6 +446,7 @@ function Host({
   field = CONTENT_FIELD,
   fieldPath,
   readOnly = false,
+  readOnlyBecause,
   stored = {
     body: pageSaying(BODY_TEXT),
     content: pageSaying(CONTENT_TEXT),
@@ -424,6 +455,7 @@ function Host({
   field?: DocumentViewProps["field"];
   fieldPath?: string;
   readOnly?: boolean;
+  readOnlyBecause?: DocumentViewProps["readOnlyBecause"];
   stored?: FieldValues;
 }): React.JSX.Element {
   const { control, reset } = useForm<FieldValues>({ defaultValues: stored });
@@ -435,6 +467,7 @@ function Host({
         field={field}
         {...(fieldPath === undefined ? {} : { fieldPath })}
         readOnly={readOnly}
+        {...(readOnlyBecause === undefined ? {} : { readOnlyBecause })}
         exit={exit}
       />
       <Values control={control} />
@@ -453,7 +486,9 @@ beforeEach(() => {
   values = undefined;
   lastStored = undefined;
   resetForm = undefined;
+  shellReadOnly = undefined;
   opensIn = null;
+  viewHistory = null;
   exit.mockClear();
   vi.mocked(navigateTo).mockClear();
 });
@@ -592,6 +627,72 @@ describe("a document that may not be edited", () => {
   });
 });
 
+describe("a page the person may only look at", () => {
+  it("opens the editor itself, view-only, rather than the read-only page", () => {
+    const { container } = render(<Host readOnly readOnlyBecause="access" />);
+
+    // The same editor everyone else gets, seeded from the field, with the
+    // shell told to leave out its sides.
+    expect(editorChrome()).not.toBeNull();
+    expect(seeded).toEqual([pageSaying(CONTENT_TEXT)]);
+    expect(shellReadOnly).toBe(true);
+    expect(
+      container.querySelector('[data-slot="page-miniature-surface"]')
+    ).toBeNull();
+  });
+
+  it("writes nothing into the form on leaving, whatever the editor holds", () => {
+    // The control is "commits an edit into the named field on leaving",
+    // above: the same edit and leave, which writes there.
+    render(<Host readOnly readOnlyBecause="access" />);
+    act(() => edit?.(EDITED));
+    fireEvent.click(screen.getByRole("button", { name: "Leave editor" }));
+
+    expect(values?.content).toEqual(pageSaying(CONTENT_TEXT));
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens view-only from the work the editor held, once it lost the right to edit", () => {
+    // The editor's unsaved edit lands in the form as it unmounts; the
+    // view-only editor that replaces it reads the page after that, not
+    // before it.
+    const { rerender } = render(<Host />);
+    act(() => edit?.(EDITED));
+    rerender(<Host readOnly readOnlyBecause="access" />);
+
+    expect(seeded.at(-1)).toEqual(EDITED);
+    expect(shellReadOnly).toBe(true);
+  });
+
+  it("opens again on a newer page read into the form, as another author saved it", () => {
+    render(<Host readOnly readOnlyBecause="access" />);
+    expect(seeded).toEqual([pageSaying(CONTENT_TEXT)]);
+
+    // The same page read again, as a new object: nothing is drawn again.
+    act(() =>
+      resetForm?.({
+        body: pageSaying(BODY_TEXT),
+        content: pageSaying(CONTENT_TEXT),
+      })
+    );
+    expect(seeded).toHaveLength(1);
+
+    // Someone else's save, read in: the view-only editor opens on it.
+    act(() => resetForm?.({ body: pageSaying(BODY_TEXT), content: EDITED }));
+    expect(seeded.at(-1)).toEqual(EDITED);
+  });
+
+  it("draws the editor with its sides for someone who may edit", () => {
+    // CONTROL: no lasting reason, no View only.
+    render(<Host />);
+
+    // Not told to leave anything out: the prop is absent for an editor.
+    expect(shellReadOnly).toBeUndefined();
+    // The control's editor did draw, so the absence above is measured.
+    expect(editorChrome()).not.toBeNull();
+  });
+});
+
 describe("a field with no name", () => {
   it("draws nothing rather than binding to no field", () => {
     // The declaration type allows a nameless field (an unnamed group's), which
@@ -673,10 +774,25 @@ describe("the Previewing strip", () => {
   });
 });
 
-/** Picks "Open as form" in the top bar's ⋯ menu. */
+/** The history a page is handed while it is turned off: nothing to show. */
+const HISTORY_OFF = {
+  offered: false,
+  open: false,
+  setOpen: () => {},
+  panel: () => {},
+  version: null,
+  compare: undefined,
+  restore: undefined,
+  restoring: false,
+  backToCurrent: () => {},
+};
+
+/** Picks "Open in the content editor" in the top bar's ⋯ menu. */
 async function openAsForm(): Promise<void> {
   await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-  await userEvent.click(screen.getByRole("menuitem", { name: "Open as form" }));
+  await userEvent.click(
+    screen.getByRole("menuitem", { name: "Open in the content editor" })
+  );
 }
 
 describe("leaving a page whose collection opens in the builder", () => {
@@ -699,16 +815,14 @@ describe("leaving a page whose collection opens in the builder", () => {
     expect(screen.queryByRole("button", { name: "Leave editor" })).toBeNull();
   });
 
-  it("opens the form from the ⋯ menu, carrying the unsaved edit into it", async () => {
+  it("offers no way to the form in the ⋯ menu, even with the page's history turned off", () => {
+    // A page is always handed a history, and its form shows no more than its
+    // Details. No other row is offered here, so there is no menu either; the
+    // Single below, handed none, has both.
+    viewHistory = HISTORY_OFF;
     render(<Host />);
-    act(() => edit?.(EDITED));
-    await openAsForm();
-
-    // The same hand-over as the exit to the form: the edit is in the form's
-    // values, unsaved, and the form is opened, so nothing asks.
-    expect(values?.content).toEqual(EDITED);
-    expect(exit).toHaveBeenCalledTimes(1);
-    expect(navigateTo).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Back to Pages" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
   });
 });
 
@@ -731,27 +845,33 @@ describe("leaving a Single that opens in the builder", () => {
     expect(exit).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Exit editor" })).toBeNull();
   });
+
+  it("opens the form from the ⋯ menu, carrying the unsaved edit into it", async () => {
+    render(<Host />);
+    act(() => edit?.(EDITED));
+    await openAsForm();
+
+    // The same hand-over as the exit to the form: the edit is in the form's
+    // values, unsaved, and the form is opened, so nothing asks.
+    expect(values?.content).toEqual(EDITED);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(navigateTo).not.toHaveBeenCalled();
+  });
 });
 
 describe("leaving a page whose collection opens as a form", () => {
-  it("keeps the arrow going to the form, and Open as form in the menu", async () => {
+  it("keeps the arrow going to the form, the one way there with a history handed over", () => {
     // The control for the case above: the same page, with its collection
     // opening elsewhere, names no list and leaves for the form.
     opensIn = {
       opensIn: "form",
       list: { label: "Posts", address: "/admin/collections/posts" },
     };
+    viewHistory = HISTORY_OFF;
     render(<Host />);
     expect(screen.queryByRole("button", { name: "Back to Posts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Leave editor" }));
-    expect(exit).toHaveBeenCalledTimes(1);
-    expect(navigateTo).not.toHaveBeenCalled();
-
-    // The menu's way to the form is offered here too, and goes there.
-    cleanup();
-    exit.mockClear();
-    render(<Host />);
-    await openAsForm();
     expect(exit).toHaveBeenCalledTimes(1);
     expect(navigateTo).not.toHaveBeenCalled();
   });

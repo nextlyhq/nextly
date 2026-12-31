@@ -90,6 +90,10 @@ export default withNextly(
 );
 ```
 
+Feeds follow the same terms: `withNextly()` rewrites `/feed.xml` and `/<folder>/feed.xml` to `<mount>/feed-files/feed.xml` and `<mount>/feed-files/<folder>/feed.xml`, which a plugin answers with root routes at `/feed-files/feed.xml` and `/feed-files/:section/feed.xml`, as the [SEO plugin's feeds](/docs/plugins/seo#rss-feeds) do. A site whose own dynamic route answers such an address (`app/[section]/feed.xml/route.ts`) passes `feedFiles: false`, since Next.js asks a rewrite before a dynamic route.
+
+A folder's own llms files follow them too: `withNextly()` rewrites `/<folder>/llms.txt` and `/<folder>/llms-full.txt` to `<mount>/llms-files/<folder>/llms.txt` and `<mount>/llms-files/<folder>/llms-full.txt`, which a plugin answers with root routes at `/llms-files/:section/llms.txt` and `/llms-files/:section/llms-full.txt`, as the [SEO plugin's folder files](/docs/plugins/seo#shaping-the-files) do. A folder the site rewrites itself keeps reaching its own rule, and a site whose own dynamic route answers such an address passes `folderLlmsFiles: false`.
+
 A root route is matched only after core's own routes decline the path, so a plugin can never take over a core API address this way.
 
 ## The handler context
@@ -102,6 +106,7 @@ plugin `ctx` (services/db/events/logger/self/…) **plus** per-request fields:
 | `ctx.user` | The authenticated `AuthUser`, or `null` for a `public` route reached without a session. |
 | `ctx.authenticatedScope` | The caller's own grants when they arrived on an API key; `undefined` for a session or a `public` route. |
 | `ctx.principal` | `@experimental` The signed-in person of the kind the route asks for in `principal`, or `null`. See [Signed-in people of your own kind](/docs/plugins/signed-in-people). |
+| `ctx.recordToolCall` | `@experimental` For a route that serves tools to AI agents: records one call in the [Activity log](/docs/audit-log/recorded#agents-tool-calls). Core names who called; the route says which tool, the names of the inputs it declares, the document, how the call ended and the request ID it answered with. It never throws, and answers within two seconds. Absent where the request names nobody. |
 
 ### How a permission is spelled
 
@@ -116,6 +121,10 @@ rule's list, so a rule checking it does not allow; check `read-posts`.
 `ctx.authenticatedScope.permissions` is derived from
 `ctx.authenticatedScope.grants`, the permission rows the key resolved to, so
 the two can never name different sets.
+
+A key is judged on those rows, by their action and resource, as a person is on
+theirs. Hand this scope on, or one `narrowScope` made from it: a scope written
+by hand without `grants` holds nothing.
 
 ### Narrowing the scope before a sensitive call
 
@@ -253,6 +262,11 @@ Single.
 Keep the plain string for a permission that cannot move — one your plugin
 declared itself, like `"export-submissions"`.
 
+The string names an action and a resource, split at its first hyphen, for a key
+and a person alike. Where your permission's own action has a hyphen, such as
+`send-test` on `campaigns`, set `checksAccess: true` and check it in the handler
+with `await ctx.caller.can("send-test", "campaigns")`.
+
 Two rules for the function:
 
 - **It must be pure and synchronous.** It runs on every request to the route,
@@ -302,6 +316,21 @@ ambient one:
 ```ts
 { as: "user", user: ctx.user ?? undefined, authenticatedScope: ctx.authenticatedScope }
 ```
+
+The same holds for every Direct API call for that user that isn't trusted, which is the
+default, for the hooks, access rules and event handlers the request sets going, for an
+answer the handler streams, and for work it leaves running after its answer. Give the key
+the permissions your code needs.
+
+A call for somebody other than `ctx.user` says who decides: pass that caller's scope
+(`authenticatedScope`, or `actor` on the Direct API). Trust the call (`as: "system"`, or
+`overrideAccess: true` on the Direct API) only where your own code decides who may do
+this. In a key's request, a call that does neither is refused with `FORBIDDEN`, in a hook
+of a trusted call too. A call that names nobody is a signed-out visitor's.
+
+To ask in the handler what the request's caller may do, use
+`ctx.caller.can("delete", "users")`, which answers for the key where a key made the
+request.
 
 A session caller carries no scope at all, and resolves exactly as it always has —
 super-admin bypass included.

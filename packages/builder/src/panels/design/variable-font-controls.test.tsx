@@ -2,8 +2,8 @@
 
 /**
  * A font variable chosen from what the site can draw, and a weight by name:
- * the site's own weights first, and the others marked as drawn by none of
- * its fonts.
+ * the site's own weights first, and the others under "Not in this font",
+ * each marked as a weight browsers fake.
  *
  * Driven through the Variables view, with the site's fonts handed in as the
  * editor hands them to the block panel.
@@ -181,7 +181,7 @@ describe("a font variable", () => {
 });
 
 describe("a weight variable", () => {
-  it("lists the weights by name, the site's own first and the others marked", async () => {
+  it("lists the weights by name, the site's own first and the others under Not in this font", async () => {
     render(<Hosted tokens={SITE} fonts={{ faces: INTER, fromCode: [] }} />);
     const editor = await openEditor(/^Strong/);
     fireEvent.click(within(editor).getByLabelText("Light"));
@@ -198,7 +198,45 @@ describe("a weight variable", () => {
         "Semi bold 600",
         "Extra bold 800",
         "Black 900",
-      ].map(name => `${name}No font on this site has this weight`)
+      ].map(name => `${name}Browsers fake this weight`)
+    );
+    expect(
+      screen.getByRole("group", { name: "Not in this font", hidden: true })
+    ).toBeTruthy();
+  });
+
+  it("lists 400 first for a site whose one font has Regular only, the rest faked", async () => {
+    const bebas: FontFaceDef = {
+      family: "Bebas Neue",
+      src: [{ url: "/fonts/bebas-neue-400.woff2", format: "woff2" }],
+      weight: "400",
+    };
+    render(<Hosted tokens={SITE} fonts={{ faces: [bebas], fromCode: [] }} />);
+    const editor = await openEditor(/^Strong/);
+    fireEvent.click(within(editor).getByLabelText("Light"));
+    const options = screen
+      .getAllByRole("option", { hidden: true })
+      .map(option => option.textContent);
+    expect(options[0]).toBe("Regular 400");
+    const faked = screen.getByRole("group", {
+      name: "Not in this font",
+      hidden: true,
+    });
+    expect(
+      within(faked)
+        .getAllByRole("option", { hidden: true })
+        .map(option => option.textContent)
+    ).toEqual(
+      [
+        "Thin 100",
+        "Extra light 200",
+        "Light 300",
+        "Medium 500",
+        "Semi bold 600",
+        "Bold 700",
+        "Extra bold 800",
+        "Black 900",
+      ].map(name => `${name}Browsers fake this weight`)
     );
   });
 
@@ -216,7 +254,7 @@ describe("a weight variable", () => {
     expect(
       screen.getByRole("option", { name: /^Medium 500/, hidden: true })
         .textContent
-    ).toBe("Medium 500No font on this site has this weight");
+    ).toBe("Medium 500Browsers fake this weight");
   });
 
   it("stores the weight chosen as its number", async () => {

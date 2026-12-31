@@ -244,10 +244,30 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   };
 });
 
+/** What the editor's publish question was last asked to judge. */
+let offered: { documents: () => readonly unknown[] } | undefined;
+
+/** A second blocks field on the form, which the editor does not draw. */
+const SIDEBAR = { formatVersion: 1, kind: "page", nodes: [] };
+
 // The question before a publish registers a before-action of its own, which
-// this harness would take for the host commit's; it has its own tests.
+// this harness would take for the host commit's; it has its own tests. What
+// it is asked about is kept, and the form's blocks fields are this one and
+// a sidebar, as the admin reads them from the form.
 vi.mock("./publish-offer", () => ({
-  usePublishOffer: () => null,
+  usePublishOffer: (input: { documents: () => readonly unknown[] }) => {
+    offered = input;
+    return null;
+  },
+  useBlocksDocuments:
+    () =>
+    (except?: string): unknown[] =>
+      [
+        { path: "body", value: "the form's stale copy of the body" },
+        { path: "sidebar", value: SIDEBAR },
+      ]
+        .filter(field => field.path !== except)
+        .map(field => field.value),
   useFormPublishOffer: () => null,
   usePublishQuestion: () => ({ offer: () => Promise.resolve(), dialog: null }),
   // Page checks asks which parts aren't published; answered as unknown, so
@@ -273,6 +293,15 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  useDocumentViewUnsaved: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // The empty page's starter pages read, offering none: no case here starts
   // a page from one.
   readPluginRoute: async () => ({ items: [] }),
@@ -365,6 +394,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
     };
   },
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () =>
@@ -822,5 +852,17 @@ describe("a colleague taking the document over", () => {
     // a form that persists nothing, and asks the server for nothing.
     expect(scheduled).toBe(before);
     expect(heldAtExit).toEqual([]);
+  });
+});
+
+describe("the question asked before a publish", () => {
+  it("judges every blocks field the form stores, not only the one the editor draws", () => {
+    openEditor();
+    editDocument();
+    act(() => beforeStore?.());
+
+    // The edited document as stored, then the field the full-screen editor
+    // leaves undrawn: a component only it places is still asked about.
+    expect(offered?.documents()).toEqual([EDITED, SIDEBAR]);
   });
 });

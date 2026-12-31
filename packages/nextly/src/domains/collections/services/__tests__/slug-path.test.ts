@@ -46,7 +46,17 @@ describe("a slug path", () => {
   );
 
   it("refuses a segment with nothing left once normalised", () => {
-    expect(problem("docs/你好")).toContain('"你好" has no letters or numbers');
+    expect(problem("docs/🚀🎉")).toContain('"🚀🎉" has no letters or numbers');
+  });
+
+  it("keeps the letters of every script in each segment, and a Latin-only collection's old reading", () => {
+    expect(problem("Docs/ہمارے بارے میں")).toBe(
+      "stored as docs/ہمارے-بارے-میں"
+    );
+    expect(problem("docs/你好")).toBe("stored as docs/你好");
+    expect(normalizeSlugPath("docs/你好", "latin")).toEqual({
+      problem: expect.stringContaining('"你好" has no letters or numbers'),
+    });
   });
 
   it.each(["admin/pages", "Admin/x", "api/v1", "_next/static", "admin", "API"])(

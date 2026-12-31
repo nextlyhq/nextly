@@ -59,7 +59,7 @@ export function cardAnchor(
 
 /**
  * How many frames the search is held focused after a press, while the tab
- * the press opened draws: a Saved sections tab reads the site's sections
+ * the press opened draws: a Sections tab reads the site's sections
  * first, and draws its search again once they arrive.
  */
 const FOCUS_FRAMES = 90;

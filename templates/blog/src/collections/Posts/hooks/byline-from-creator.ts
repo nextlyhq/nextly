@@ -62,6 +62,7 @@ async function profileOf(
   accountId: string
 ): Promise<string | undefined> {
   const found = await nextly.find({
+    overrideAccess: true,
     collection: authors,
     where: { account: { equals: accountId } },
     limit: 1,
@@ -134,12 +135,14 @@ export function bylineFromCreator(options: { authors: string }): {
         // Read as a plain row: the collection is named at run time, so the
         // generated types can't say this one has a `byline`.
         const post: Record<string, unknown> | null = await nextly.findByID({
+          overrideAccess: true,
           collection: slugOf(collection),
           id: postId,
           depth: 0,
         });
         if (!post || isNamed(post.byline)) return;
         await nextly.update({
+          overrideAccess: true,
           collection: slugOf(collection),
           id: postId,
           data: {

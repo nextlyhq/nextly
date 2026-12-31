@@ -26,7 +26,11 @@
 
 import { authorizationGroups } from "../../auth/entity-read-access";
 import { configuredLocales } from "../../domains/i18n/configured-locales";
-import { rethrowIfAnyRuleCouldNotRun } from "../../errors/rule-could-not-run";
+import { NextlyError } from "../../errors/nextly-error";
+import {
+  rethrowIfAnyRuleCouldNotRun,
+  ruleCouldNotRunIn,
+} from "../../errors/rule-could-not-run";
 import type { ReadCaller } from "../dashboard/readable-resources";
 
 import { documentReadableIn } from "./document-readable-in";
@@ -78,6 +82,19 @@ export async function resolveDocumentVisibilityScope(): Promise<DocumentVisibili
     locales: configuredLocales(),
     degraded: snapshot.degraded,
   };
+}
+
+/**
+ * Whether an error is the read path refusing the caller rather than failing:
+ * a not-signed-in, forbidden or not-found answer, never one carrying a rule
+ * that could not run anywhere in its causes.
+ */
+function isRefusal(error: unknown): boolean {
+  return (
+    NextlyError.is(error) &&
+    ruleCouldNotRunIn(error) === undefined &&
+    [401, 403, 404].includes(error.statusCode)
+  );
 }
 
 /** A ref that survived every check nothing here can decide. */
@@ -162,7 +179,8 @@ function readUnits<T>(
  */
 async function admittedPerUnit<T>(
   units: ReadonlyMap<string, ReadUnit<T>>,
-  decide: (unit: ReadUnit<T>) => Promise<readonly T[]>
+  decide: (unit: ReadUnit<T>) => Promise<readonly T[]>,
+  failed?: DocumentGroupFailure[]
 ): Promise<Set<T>> {
   const visible = new Set<T>();
   for (const group of authorizationGroups([...units.keys()])) {
@@ -170,12 +188,27 @@ async function admittedPerUnit<T>(
       group.map(key => decide(units.get(key) as ReadUnit<T>))
     );
     // A rule that could not run never answered: the request ends with that,
-    // not with its documents left out as though withheld.
-    rethrowIfAnyRuleCouldNotRun(settled);
-    for (const outcome of settled) {
-      if (outcome.status !== "fulfilled") continue;
-      for (const item of outcome.value) visible.add(item);
-    }
+    // not with its documents left out as though withheld. Where the caller
+    // asked to be told instead (`failed`), every group that could not be read
+    // is reported, and the rest of the batch still answers.
+    if (failed === undefined) rethrowIfAnyRuleCouldNotRun(settled);
+    group.forEach((key, index) => {
+      const outcome = settled[index];
+      if (outcome.status === "fulfilled") {
+        for (const item of outcome.value) visible.add(item);
+        return;
+      }
+      // A refusal that arrives as an error (the read path refusing the
+      // caller) is an answer, and leaves the documents out as one; only a
+      // read that failed is reported.
+      if (failed === undefined || isRefusal(outcome.reason)) return;
+      const { subject } = units.get(key) as ReadUnit<T>;
+      failed.push({
+        slug: subject.slug,
+        locale: subject.locale,
+        error: outcome.reason,
+      });
+    });
   }
   return visible;
 }
@@ -198,19 +231,24 @@ async function admittedPerUnit<T>(
  */
 async function visibleCollectionItems<T>(
   units: ReadonlyMap<string, ReadUnit<T>>,
-  caller: ReadCaller
+  caller: ReadCaller,
+  failed?: DocumentGroupFailure[]
 ): Promise<Set<T>> {
-  return admittedPerUnit(units, async unit => {
-    const readable = await readableDocumentIds(
-      unit.subject.slug,
-      unit.entries.map(entry => entry.entryId),
-      caller,
-      unit.subject.locale
-    );
-    return unit.entries
-      .filter(entry => readable.has(entry.entryId))
-      .map(entry => entry.item);
-  });
+  return admittedPerUnit(
+    units,
+    async unit => {
+      const readable = await readableDocumentIds(
+        unit.subject.slug,
+        unit.entries.map(entry => entry.entryId),
+        caller,
+        unit.subject.locale
+      );
+      return unit.entries
+        .filter(entry => readable.has(entry.entryId))
+        .map(entry => entry.item);
+    },
+    failed
+  );
 }
 
 /**
@@ -228,7 +266,8 @@ async function visibleCollectionItems<T>(
  */
 async function visibleSingleItems<T>(
   units: ReadonlyMap<string, ReadUnit<T>>,
-  caller: ReadCaller
+  caller: ReadCaller,
+  failed?: DocumentGroupFailure[]
 ): Promise<Set<T>> {
   if (units.size === 0) return new Set<T>();
 
@@ -252,29 +291,33 @@ async function visibleSingleItems<T>(
     return pending;
   };
 
-  return admittedPerUnit(units, async unit => {
-    // 🔴 The live id is resolved FIRST, and the probe skipped entirely when no
-    // entry names it. A row outlives the document it describes, so a Single
-    // deleted and recreated leaves rows naming its predecessor — and the probe
-    // reads through `SingleEntryService`, which AUTO-CREATES a missing Single,
-    // so asking it first would make loading a dashboard perform a write.
-    const liveId = await liveIdOf(unit.subject.slug);
-    if (liveId === null) return [];
-    const live = unit.entries.filter(entry => entry.entryId === liveId);
-    if (live.length === 0) return [];
+  return admittedPerUnit(
+    units,
+    async unit => {
+      // 🔴 The live id is resolved FIRST, and the probe skipped entirely when no
+      // entry names it. A row outlives the document it describes, so a Single
+      // deleted and recreated leaves rows naming its predecessor — and the probe
+      // reads through `SingleEntryService`, which AUTO-CREATES a missing Single,
+      // so asking it first would make loading a dashboard perform a write.
+      const liveId = await liveIdOf(unit.subject.slug);
+      if (liveId === null) return [];
+      const live = unit.entries.filter(entry => entry.entryId === liveId);
+      if (live.length === 0) return [];
 
-    // The one per-language document check, which a document's history asks
-    // too, so a Single's row and its history answer one question one way. It
-    // attests nothing (`routeAuthorized: false`): the surface asking this
-    // authorized a dashboard read, not a read of this Single, so the coarse
-    // gate has not run for that operation and must not be skipped.
-    const allowed = await documentReadableIn(
-      { kind: "single", slug: unit.subject.slug, entryId: liveId },
-      caller,
-      unit.subject.locale
-    );
-    return allowed ? live.map(entry => entry.item) : [];
-  });
+      // The one per-language document check, which a document's history asks
+      // too, so a Single's row and its history answer one question one way. It
+      // attests nothing (`routeAuthorized: false`): the surface asking this
+      // authorized a dashboard read, not a read of this Single, so the coarse
+      // gate has not run for that operation and must not be skipped.
+      const allowed = await documentReadableIn(
+        { kind: "single", slug: unit.subject.slug, entryId: liveId },
+        caller,
+        unit.subject.locale
+      );
+      return allowed ? live.map(entry => entry.item) : [];
+    },
+    failed
+  );
 }
 
 /**
@@ -294,11 +337,60 @@ async function visibleSingleItems<T>(
  * A caller that collapsed them would ask about a table that does not hold the
  * document and read the refusal as a denial.
  */
-export async function visibleDocuments<T>(
+export function visibleDocuments<T>(
   items: readonly T[],
   ref: (item: T) => DocumentRef | null,
   caller: ReadCaller,
   scope: DocumentVisibilityScope
+): Promise<T[]> {
+  return documentsShown(items, ref, caller, scope);
+}
+
+/** A document group (a collection or Single, in a language) that could not be read. */
+export interface DocumentGroupFailure {
+  slug: string;
+  locale: string | null;
+  /** Why: a rule that could not run, or a failed query. */
+  error: unknown;
+}
+
+/** What {@link settleVisibleDocuments} answers. */
+export interface SettledDocuments<T> {
+  /** `items`, in their order, whose document the caller may be told about. */
+  visible: T[];
+  /** Each group whose read failed; its items are in neither list's favour. */
+  failed: DocumentGroupFailure[];
+}
+
+/**
+ * {@link visibleDocuments}, for a caller that answers a group that could not
+ * be read for that group alone: rather than ending with a rule that could not
+ * run, or leaving a failed query's documents out as though refused, every
+ * group whose read failed is reported, and the rest still answer. The same
+ * reads, groups and bounds as {@link visibleDocuments}.
+ */
+export async function settleVisibleDocuments<T>(
+  items: readonly T[],
+  ref: (item: T) => DocumentRef | null,
+  caller: ReadCaller,
+  scope: DocumentVisibilityScope
+): Promise<SettledDocuments<T>> {
+  const failed: DocumentGroupFailure[] = [];
+  const visible = await documentsShown(items, ref, caller, scope, failed);
+  return { visible, failed };
+}
+
+/**
+ * The one walk both {@link visibleDocuments} and
+ * {@link settleVisibleDocuments} take; `failed`, where given, is told each
+ * group that could not be read.
+ */
+async function documentsShown<T>(
+  items: readonly T[],
+  ref: (item: T) => DocumentRef | null,
+  caller: ReadCaller,
+  scope: DocumentVisibilityScope,
+  failed?: DocumentGroupFailure[]
 ): Promise<T[]> {
   if (items.length === 0) return [];
 
@@ -312,8 +404,12 @@ export async function visibleDocuments<T>(
   if (subjects.size === 0) return [];
 
   const [collections, singles] = await Promise.all([
-    visibleCollectionItems(readUnits(items, subjects, "collection"), caller),
-    visibleSingleItems(readUnits(items, subjects, "single"), caller),
+    visibleCollectionItems(
+      readUnits(items, subjects, "collection"),
+      caller,
+      failed
+    ),
+    visibleSingleItems(readUnits(items, subjects, "single"), caller, failed),
   ]);
 
   return items.filter(item => collections.has(item) || singles.has(item));

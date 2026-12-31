@@ -77,7 +77,7 @@ describe("side-panel toggles", () => {
   it("draws the close icon, a fill and 'Hide the …' while each panel shows", async () => {
     renderBar({ leftShown: true, inspectorShown: true });
     const left = toggle("Left panel");
-    const right = toggle("Inspector");
+    const right = toggle("Right panel");
 
     expect(left.getAttribute("aria-pressed")).toBe("true");
     expect(right.getAttribute("aria-pressed")).toBe("true");
@@ -92,13 +92,13 @@ describe("side-panel toggles", () => {
 
   it("tells the right panel's state in its own tooltip", async () => {
     renderBar({ leftShown: true, inspectorShown: true });
-    expect(await tooltipOf(toggle("Inspector"))).toBe("Hide the right panel");
+    expect(await tooltipOf(toggle("Right panel"))).toBe("Hide the right panel");
   });
 
   it("draws the open icon, no fill and 'Show the …' while each panel is hidden", async () => {
     renderBar({ leftShown: false, inspectorShown: false });
     const left = toggle("Left panel");
-    const right = toggle("Inspector");
+    const right = toggle("Right panel");
 
     expect(left.getAttribute("aria-pressed")).toBe("false");
     expect(right.getAttribute("aria-pressed")).toBe("false");
@@ -112,7 +112,7 @@ describe("side-panel toggles", () => {
 
   it("says 'Show the right panel' while the inspector is hidden", async () => {
     renderBar({ leftShown: true, inspectorShown: false });
-    expect(await tooltipOf(toggle("Inspector"))).toBe("Show the right panel");
+    expect(await tooltipOf(toggle("Right panel"))).toBe("Show the right panel");
   });
 
   it("keeps each toggle's name while its state changes, and presses through", () => {
@@ -123,7 +123,7 @@ describe("side-panel toggles", () => {
     // A toggle's name stays put and its pressed state says which way it is,
     // so a screen reader hears "Left panel, pressed" rather than a new name.
     fireEvent.click(toggle("Left panel"));
-    fireEvent.click(toggle("Inspector"));
+    fireEvent.click(toggle("Right panel"));
     expect(onLeft).toHaveBeenCalledTimes(1);
     expect(onInspector).toHaveBeenCalledTimes(1);
   });

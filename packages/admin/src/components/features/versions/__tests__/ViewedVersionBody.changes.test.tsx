@@ -25,7 +25,28 @@ const { diffMock, unchangedShown } = vi.hoisted(() => ({
 vi.mock("@admin/services/versionApi", async importOriginal => {
   const actual =
     await importOriginal<typeof import("@admin/services/versionApi")>();
-  return { ...actual, versionApi: { ...actual.versionApi, diff: diffMock } };
+  // The "Compared with" choices read the history and ask about each baseline;
+  // none has anything to compare with here, so only the version before it
+  // is offered, as these tests compare.
+  return {
+    ...actual,
+    versionApi: {
+      ...actual.versionApi,
+      diff: diffMock,
+      list: () => Promise.resolve({ items: [], meta: { hasNext: false } }),
+      diffFromBaseline: () =>
+        Promise.reject(
+          Object.assign(new Error("Validation failed."), {
+            status: 400,
+            data: {
+              errors: [
+                { path: "baseline", code: "NO_BASELINE", message: "None." },
+              ],
+            },
+          })
+        ),
+    },
+  };
 });
 
 // Stands in for the editor's read-only renderer, recording which fields it

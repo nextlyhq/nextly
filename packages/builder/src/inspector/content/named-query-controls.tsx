@@ -25,7 +25,6 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -35,7 +34,8 @@ import {
 import { CalendarDays, ListFilter, TriangleAlert } from "lucide-react";
 import * as React from "react";
 
-import { useStoredDraft } from "../../stored-draft";
+import { useStoredDraft } from "../../store/stored-draft";
+import { FieldRow } from "../field-row";
 
 import { SegmentedChoice, type ContentServices } from "./content-controls";
 import { FieldCaution, FieldError, GroupTitle } from "./list-query-parts";
@@ -397,25 +397,28 @@ function InputField({
     );
   }
   return (
-    <div
-      className="nx-inspector__field nx-list-input"
-      data-content-control="namedInput"
-      data-input-type={props.param.type}
-    >
-      <Label id={`${props.id}-label`} htmlFor={props.id}>
-        {props.param.label}
-        {marked ? (
+    <FieldRow
+      label={props.param.label}
+      htmlFor={props.id}
+      labelId={`${props.id}-label`}
+      // A value the list needs is marked after its name.
+      mark={
+        marked ? (
           <span className="nx-list-input__needed" aria-label="needed">
             {" "}
             •
           </span>
-        ) : null}
-      </Label>
+        ) : null
+      }
+      className="nx-list-input"
+      data-content-control="namedInput"
+      data-input-type={props.param.type}
+    >
       <Control {...props} />
       {problem === undefined ? null : (
         <FieldError id={`${props.id}-error`}>{problem}</FieldError>
       )}
-    </div>
+    </FieldRow>
   );
 }
 

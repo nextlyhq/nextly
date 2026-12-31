@@ -55,7 +55,11 @@ export const getNavigation = cache(async (): Promise<Navigation> => {
     return await cachedFind(
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
-        const nav = await nextly.findSingle({ slug: "navigation", depth: 0 });
+        const nav = await nextly.findSingle({
+          overrideAccess: true,
+          slug: "navigation",
+          depth: 0,
+        });
         if (!nav) return DEFAULTS;
         return {
           headerLinks:

@@ -17,6 +17,13 @@
 export const FORM_EDITOR_VIEW =
   "@nextlyhq/plugin-form-builder/admin#FormBuilderView";
 
+/**
+ * The Forms list's "Pages" column cell: how many pages each form is on, from
+ * the page builder where it is installed.
+ */
+export const FORM_PAGES_CELL =
+  "@nextlyhq/plugin-form-builder/admin#FormPagesCell";
+
 /** A page of the form editor. */
 interface FormPage {
   /** What the editor calls it, and the tab's label. */

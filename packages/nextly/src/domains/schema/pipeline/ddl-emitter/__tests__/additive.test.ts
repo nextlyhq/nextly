@@ -341,6 +341,19 @@ describe("emitAdditiveDdl — indexes and contracts", () => {
         fromType: "text",
         toType: "integer",
       },
+      change_column_collation: {
+        type: "change_column_collation",
+        tableName: "dc_a",
+        columnName: "slug",
+        column: {
+          name: "slug",
+          type: "varchar(255)",
+          nullable: false,
+          collation: "utf8mb4_bin",
+        },
+        fromCollation: "utf8mb4_0900_ai_ci",
+        toCollation: "utf8mb4_bin",
+      },
       change_column_nullable: {
         type: "change_column_nullable",
         tableName: "dc_a",

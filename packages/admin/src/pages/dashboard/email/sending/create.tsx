@@ -573,7 +573,15 @@ function TestStep({
       <LazySendTestPanel
         provider={provider}
         providerLabel={label}
-        onResult={result => setup.tested(result.success)}
+        // A test the site's rule wrote to the log never asked this
+        // provider, so it says nothing of whether the provider works.
+        onResult={result =>
+          setup.tested(
+            result.success &&
+              (provider.type === LOG_PROVIDER_TYPE ||
+                result.rule?.route !== "log")
+          )
+        }
       />
       <TurnOnChoices setup={setup} name={provider.name} />
       <div className="flex justify-between gap-2">

@@ -39,6 +39,11 @@ import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { encrypt, decrypt } from "../../../utils/encryption";
 // Pull adapter type into a normal `import type` declaration so the return
 // signature on createAdapterFromProvider satisfies consistent-type-imports.
+import {
+  ruleNamedBy,
+  type EmailRule,
+  type EmailRuleSource,
+} from "../../environments/catch-all/email-rule";
 import { findConfigurationLoss } from "../configuration-loss";
 import {
   isRecognisedMessageId,
@@ -46,6 +51,7 @@ import {
   messageIdWithoutRecipients,
   refusedMailboxes,
   type EmailDeliveryInput,
+  type ProviderSource,
 } from "../delivery-record";
 import { failureOf } from "../failure";
 import {
@@ -66,6 +72,12 @@ import type { EmailProviderAdapter } from "../types";
 
 import type { EmailDeliveryService } from "./email-delivery-service";
 import { getEmailProviderRegistry } from "./email-provider-registry";
+import {
+  createLogProvider,
+  LOG_PROVIDER_TYPE,
+  logProviderConfigFor,
+} from "./providers/log-provider";
+import { toCatchAll, type SendEnvelope } from "./recipients";
 
 const MASKED_VALUE = "••••••••";
 
@@ -103,6 +115,19 @@ export interface ProviderTestResult {
    * inbox the person no longer has; this is the one that received it.
    */
   to?: string;
+  /**
+   * @experimental The email rule of the site's environment the test
+   * followed, where it sends otherwise than as addressed: written to the log
+   * on a local site, sent to the catch-all address on a staging site.
+   */
+  rule?: EmailRule;
+}
+
+/** The provider a test's delivery record names. */
+interface TestRecordProvider {
+  id: string | null;
+  type: string;
+  origin?: ProviderSource;
 }
 
 /**
@@ -298,7 +323,14 @@ export class EmailProviderService extends BaseService {
      * anything go out" should not have to know which button produced it.
      * Optional, so a missing recorder never prevents a send.
      */
-    private readonly deliveries?: EmailDeliveryService
+    private readonly deliveries?: EmailDeliveryService,
+    /**
+     * Where the site's email goes by its environment, asked in front of a
+     * test send as in front of every send. Optional so a test that does not
+     * care builds a service that sends as addressed; the site's own service
+     * always has it.
+     */
+    private readonly emailRule?: EmailRuleSource
   ) {
     // Masked here whatever logger an app supplied: what this service logs,
     // a provider error quoting a recipient included, never carries a full
@@ -1685,6 +1717,15 @@ export class EmailProviderService extends BaseService {
     // the hash of `Jane <jane@example.com>` could never be found again --
     // which is why the normalisation has to be shared rather than repeated.
     const testMailbox = mailboxOf(testEmail || provider.fromEmail);
+    // Where the test went and through what, as the record names them: the
+    // person, through this provider, unless the site's email rule says
+    // otherwise. Shared with the catch for the same reason as `testMailbox`.
+    let sentTo = testMailbox;
+    let sentThrough: TestRecordProvider = {
+      id: provider.id,
+      type: provider.type,
+    };
+    let rule: EmailRule | undefined;
 
     try {
       // Only when the caller explicitly asked to probe. Substituting a probe
@@ -1727,7 +1768,9 @@ export class EmailProviderService extends BaseService {
         };
       }
 
-      const adapter = this.createAdapterFromProvider(provider);
+      // A test is an email like any other, so it follows the site's email
+      // rule (`testUnderRule`).
+      rule = await this.emailRule?.now();
       const from = provider.fromName
         ? `${provider.fromName} <${provider.fromEmail}>`
         : provider.fromEmail;
@@ -1737,13 +1780,25 @@ export class EmailProviderService extends BaseService {
       // display name; `testMailbox` is what is RECORDED and compared.
       const to = testEmail || provider.fromEmail;
 
-      dispatched = true;
       // Named rather than inlined, so the containment below checks the text
       // that was actually dispatched rather than a second copy of it.
       const subject = "Nextly — Test Email";
-      const html = `<p>This is a test email from your <strong>${provider.name}</strong> email provider.</p><p>If you received this, your provider is configured correctly.</p>`;
+      const { adapter, sent, through } = this.testUnderRule(provider, rule, {
+        to: [to],
+        from,
+        subject,
+        html: `<p>This is a test email from your <strong>${provider.name}</strong> email provider.</p><p>If you received this, your provider is configured correctly.</p>`,
+      });
+      sentThrough = through;
+      sentTo = mailboxOf(sent.to[0]);
 
-      const result = await adapter.send({ to, from, subject, html });
+      dispatched = true;
+      const result = await adapter.send({
+        to: sent.to[0],
+        from,
+        subject,
+        html: sent.html,
+      });
 
       // A test has exactly one destination, so a provider that accepted the
       // message and refused THAT address delivered nothing -- the same reading
@@ -1756,7 +1811,7 @@ export class EmailProviderService extends BaseService {
       // strings as written never matches, and the Test button reports success
       // for the one recipient the provider refused.
       const accepted = !refusedMailboxes(result.rejected).has(
-        testMailbox.toLowerCase()
+        sentTo.toLowerCase()
       );
       const delivered = result.success && accepted;
 
@@ -1764,7 +1819,7 @@ export class EmailProviderService extends BaseService {
       // reason is a row that says only "something went wrong", and a
       // successful one without the provider's message id cannot be matched
       // against the provider's own record of it.
-      await this.recordTestDelivery(testMailbox, provider, {
+      await this.recordTestDelivery(sentTo, sentThrough, {
         status: delivered ? "sent" : "failed",
         // The same two questions the ordinary send path asks, in the same
         // order: a shape core recognises, then none of this message's
@@ -1772,8 +1827,9 @@ export class EmailProviderService extends BaseService {
         // it was handed, and the test destination is a recipient like any
         // other -- storing it verbatim would put the address beside the hash
         // that exists to avoid holding it.
+        // The person a redirected test names is among its recipients too.
         messageId: isRecognisedMessageId(result.messageId)
-          ? messageIdWithoutRecipients(result.messageId, [testMailbox])
+          ? messageIdWithoutRecipients(result.messageId, [sentTo, testMailbox])
           : null,
         error: delivered
           ? null
@@ -1782,20 +1838,23 @@ export class EmailProviderService extends BaseService {
             : TEST_RECIPIENT_REFUSED,
       });
 
-      if (delivered) return { success: true, to: testMailbox };
+      const followed = ruleNamedBy(rule);
+      if (delivered) return { success: true, to: sentTo, ...followed };
       return accepted
         ? {
             success: false,
             error: SEND_RETURNED_UNSUCCESSFUL,
             setup: "other",
-            to: testMailbox,
+            to: sentTo,
+            ...followed,
           }
         : {
             success: false,
             error: TEST_RECIPIENT_REFUSED,
             setup: "recipient",
             retryable: false,
-            to: testMailbox,
+            to: sentTo,
+            ...followed,
           };
     } catch (error) {
       // Only a send that actually reached the provider. `mode === "send"` is
@@ -1807,7 +1866,7 @@ export class EmailProviderService extends BaseService {
       // Anything else is a message the throw site happened to interpolate, and
       // a contributed adapter throws with decrypted configuration in scope.
       if (dispatched) {
-        await this.recordTestDelivery(testMailbox, provider, {
+        await this.recordTestDelivery(sentTo, sentThrough, {
           status: "failed",
           messageId: null,
           // The NORMALISED message. `cause` is the provider's own error,
@@ -1850,7 +1909,8 @@ export class EmailProviderService extends BaseService {
         ...(failure ? { retryable: failure.retryable } : {}),
         // Only a message that was dispatched went anywhere; a probe that
         // threw sent nothing, so it names no destination.
-        ...(dispatched ? { to: testMailbox } : {}),
+        ...(dispatched ? { to: sentTo } : {}),
+        ...ruleNamedBy(rule),
       };
     }
   }
@@ -2014,18 +2074,62 @@ export class EmailProviderService extends BaseService {
    */
   private async recordTestDelivery(
     to: string,
-    provider: EmailProviderRecord,
+    provider: TestRecordProvider,
     outcome: Pick<EmailDeliveryInput, "status" | "messageId" | "error">
   ): Promise<void> {
     await this.deliveries?.record({
       to,
       providerId: provider.id,
       providerType: provider.type,
+      // Named where the log took the test in this provider's place, as a
+      // send's own record of the log names it.
+      ...(provider.origin !== undefined
+        ? { providerOrigin: provider.origin }
+        : {}),
       // A test carries no template. Recording one would name a message the
       // operator never chose to send.
       templateSlug: null,
       ...outcome,
     });
+  }
+
+  /**
+   * How a test of `provider` goes out under the site's email rule: written to
+   * the log, without the provider being built, under a rule that writes
+   * there; to the catch-all address alone, naming the person who asked, under
+   * a rule that has one; else through the provider, as addressed. With the
+   * provider the delivery record names.
+   */
+  private testUnderRule(
+    provider: EmailProviderRecord,
+    rule: EmailRule | undefined,
+    asked: SendEnvelope
+  ): {
+    adapter: EmailProviderAdapter;
+    sent: SendEnvelope;
+    through: TestRecordProvider;
+  } {
+    if (rule?.route === "log") {
+      return {
+        adapter: createLogProvider({
+          ...logProviderConfigFor(process.env.NODE_ENV),
+          site: rule.environment,
+        }),
+        sent: asked,
+        through: { id: null, type: LOG_PROVIDER_TYPE, origin: "code" },
+      };
+    }
+    return {
+      adapter: this.createAdapterFromProvider(provider),
+      sent:
+        rule?.route === "catch-all"
+          ? toCatchAll(asked, {
+              address: rule.address,
+              environment: rule.environment,
+            })
+          : asked,
+      through: { id: provider.id, type: provider.type },
+    };
   }
 
   /**

@@ -45,8 +45,11 @@ An app that already passes a store of the earlier `RateLimitStore` contract (`in
 | The REST API, per address, session, API key or person | The selected store | Let through, uncounted |
 | Plugin routes with `rateLimit: "general"` or their own `{ max, windowMs }` | The selected store | Let through, uncounted |
 | Each API key's own limit (`apiKeys.rateLimit`) | The selected store | Let through, uncounted |
+| Plugin routes with `rateLimit: "handler"` | The selected store, through the plugin's `ctx.limits` | The plugin decides; [the MCP endpoint](/docs/plugins/mcp#how-often-an-agent-may-call) refuses calls |
 
-An app's store of the earlier `RateLimitStore` contract, when configured, serves all of these instead.
+An app's store of the earlier `RateLimitStore` contract, when configured, serves the first four of these instead. Plugin routes with `rateLimit: "handler"` count through `ctx.limits`, which such a store can't serve: with it alone, they count in memory, each of your servers on its own. For one shared count, choose `"database"`, or give your store the `LimitStore` contract as well.
+
+Two limits always count in the site's database, whatever `rateLimit.store` selects: [what an agent may change on a live site](/docs/cli/errors/agent-change-limit-reached), and [a plugin's emails to the site's owners](/docs/plugins/contributing#email-the-sites-owners). While the database can't be asked, an agent's change is refused, and no such email is sent.
 
 - **Keys are keyed hashes in the selected store.** Core's keys hold client addresses, account ids and API key ids. In the memory store, the database store, or an app's own `LimitStore`, each is stored only as a keyed hash. An app's store of the earlier `RateLimitStore` contract receives them as core names them, as it always has: treat what it holds as personal data.
 - **Counts roll.** An attempt counts for one window from when it was made, kept in up to 32 buckets per key, so an entry stays small however many attempts it holds. An attempt can be forgotten up to 1/32 of the window early. An entry expires by the end of its newest attempt's window.
@@ -87,7 +90,20 @@ Each limit decides what "unavailable" means for its own request (core's own: [ab
 
 ## When a store does not answer
 
-Every store call, to any store, is answered within **2 seconds**. A call that takes longer, or a store that fails, is answered as unavailable, as when the store cannot be reached. A call past its deadline may still be running in the store, so at most 64 calls run at once: past that, a call is answered as unavailable at once, until the store catches up. With a store of your own, monitor it: while it is down, the limits built on it cannot count, and core's sign-in is refused.
+Every store call, to any store, is answered within **5 seconds** by default. A call that takes longer, or a store that fails, is answered as unavailable, as when the store cannot be reached. A call past its deadline may still be running in the store, so at most 64 calls run at once: past that, a call is answered as unavailable at once, until the store catches up. With a store of your own, monitor it: while it is down, the limits built on it cannot count, and core's sign-in is refused.
+
+The time covers the whole call, not one query. On the database store, one count is a transaction of several statements, and a count that opens its connection (on Vercel, where the pool keeps none open between requests) or is the first in a new process also pays for the connection and a recount of the store's entries: about 20 round trips. Five seconds is enough for a database in another region with round trips up to about 150 ms: measured with 150 ms added to every round trip, such a count took about 3.2 seconds, before TLS adds a round trip or two. Concurrent attempts on one key wait for each other, since each holds its row for its whole transaction. Further away, raise `rateLimit.storeTimeoutMs`; better, [keep your functions in the database's region](/docs/guides/deployment#keep-functions-in-the-databases-region).
+
+`rateLimit.storeTimeoutMs` sets another time, in milliseconds, up to a minute:
+
+```ts title="nextly.config.ts"
+rateLimit: {
+  store: "database",
+  storeTimeoutMs: 8000,
+}
+```
+
+It applies to every limit on the store, an app's store of the earlier contract included. A longer time changes only how long a request waits for a store that is not answering; what each limit does then stays the same: sign-in is refused, never let through uncounted.
 
 ## Your own store
 

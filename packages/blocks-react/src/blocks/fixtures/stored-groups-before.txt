@@ -1,0 +1,78 @@
+.nx-pb-page :where(h1) { font-size: var(--site-font-size-h1); font-weight: 700; line-height: var(--site-line-height-h1); margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(h2) { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(h3) { font-size: var(--site-font-size-h3); font-weight: 700; line-height: var(--site-line-height-h3); margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(h4) { font-size: var(--site-font-size-h4); font-weight: 700; line-height: var(--site-line-height-h4); margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(h5) { font-size: var(--site-font-size-h5); font-weight: 700; line-height: var(--site-line-height-h5); margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(h6) { font-size: var(--site-font-size-h6); font-weight: 700; line-height: var(--site-line-height-h6); margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(p) { margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(blockquote) { margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(figure) { margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0 }
+.nx-pb-page :where(hr) { margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(ol) { margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(ul) { margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(pre) { margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(.nx-bt-core--accordion) { --nx-pb-disclosure-icon: plus; --nx-pb-disclosure-position: after; display: grid; gap: var(--site-space-stack) }
+.nx-pb-page :where(.nx-bt-core--accordion > *) { --nx-sized-item: 0 }
+.nx-pb-page :where(.nx-bt-core--accordion > details > summary) { display: flex; align-items: center; gap: 0.625em; list-style: none }
+.nx-pb-page :where(.nx-bt-core--accordion > details > summary > .nx-pb-disclosure-icon) { display: block; flex: none; inline-size: 1em; block-size: 1em; background-color: currentColor; mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%2016%2016'%20fill%3D'none'%20stroke%3D'black'%20stroke-width%3D'1.75'%20stroke-linecap%3D'round'%20stroke-linejoin%3D'round'%3E%3Cpath%20d%3D'M8%203.5v9M3.5%208h9'%2F%3E%3C%2Fsvg%3E") center / contain no-repeat; order: 1; margin-inline-start: auto }
+.nx-pb-page :where(.nx-bt-core--accordion > details[open] > summary > .nx-pb-disclosure-icon) { mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%2016%2016'%20fill%3D'none'%20stroke%3D'black'%20stroke-width%3D'1.75'%20stroke-linecap%3D'round'%20stroke-linejoin%3D'round'%3E%3Cpath%20d%3D'M3.5%208h9'%2F%3E%3C%2Fsvg%3E") center / contain no-repeat; transform: none }
+.nx-pb-page :where(.nx-bp-core--accordion-item--title) { font-size: inherit; font-weight: inherit; line-height: inherit; margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0 }
+.nx-pb-page :where(.nx-bp-core--accordion-item--toggle) { min-height: 44px }
+.nx-pb-page :where(.nx-bp-core--accordion-item--toggle:where(:focus-visible)) { outline-color: currentColor; outline-offset: 2px; outline-style: solid; outline-width: 2px }
+.nx-pb-page :where(.nx-bt-core--divider) { border-color: var(--site-color-border); border-style: solid; border-block-end-width: 0; border-block-start-width: 1px; border-inline-end-width: 0; border-inline-start-width: 0; margin-block-end: 0; margin-block-start: 0 }
+.nx-pb-page :where(.nx-bt-core--embed) { aspect-ratio: 16 / 9; background-color: var(--site-color-surface); border-style: none; width: 100%; --nx-sized-width: 1 }
+.nx-pb-page :where(.nx-bt-core--form) { display: grid; gap: 1rem }
+.nx-pb-page :where(.nx-bt-core--form > *) { --nx-sized-item: 0 }
+.nx-pb-page :where(.nx-bp-core--form--choice) { align-items: center; display: flex; font-size: 1rem; gap: 0.5rem; min-height: 2.75rem }
+.nx-pb-page :where(.nx-bp-core--form--choice > *) { --nx-sized-item: 1 }
+.nx-pb-page :where(.nx-bp-core--form--choice-card) { align-items: flex-start; background-color: var(--site-color-background); border-color: var(--site-color-border-strong); border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; border-radius: 8px; box-sizing: border-box; color: var(--site-color-text); display: flex; font-size: 1rem; gap: 0.75rem; min-height: 2.75rem; padding-block-end: 0.75rem; padding-block-start: 0.75rem; padding-inline-end: max(0.75rem, var(--nx-contain-inset, 0px)); padding-inline-start: max(0.75rem, var(--nx-contain-inset, 0px)) }
+.nx-pb-page :where(.nx-bp-core--form--choice-card > *) { --nx-sized-item: 1 }
+.nx-pb-page :where(.nx-bp-core--form--choice-description) { color: var(--site-color-muted); font-size: 0.875rem }
+.nx-pb-page :where(.nx-bp-core--form--choice-label) { display: flex; flex-direction: column; gap: 0.125rem }
+.nx-pb-page :where(.nx-bp-core--form--choice-label > *) { --nx-sized-item: 1; --nx-column-flow: 1 }
+.nx-pb-page :where(.nx-bp-core--form--choice-other) { display: grid; gap: 0.375rem }
+.nx-pb-page :where(.nx-bp-core--form--choice-other > *) { --nx-sized-item: 0 }
+.nx-pb-page :where(.nx-bp-core--form--choice-picture) { display: block; font-size: 2rem; line-height: 0; margin-block-end: 0.5rem }
+.nx-pb-page :where(.nx-bp-core--form--choice-picture > *) { --nx-sized-item: 0 }
+.nx-pb-page :where(.nx-bp-core--form--control) { background-color: var(--site-color-background); border-color: var(--site-color-border-strong); border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; border-radius: 6px; box-sizing: border-box; color: var(--site-color-text); font-size: 1rem; min-height: 2.75rem; padding-block-end: 0.5rem; padding-block-start: 0.5rem; padding-inline-end: max(0.75rem, var(--nx-contain-inset, 0px)); padding-inline-start: max(0.75rem, var(--nx-contain-inset, 0px)); width: 100%; --nx-sized-width: 1 }
+.nx-pb-page :where(.nx-bp-core--form--error) { color: var(--site-color-text); font-size: 0.875rem }
+.nx-pb-page :where(.nx-bp-core--form--field) { border-style: none; border-block-end-width: 0; border-block-start-width: 0; border-inline-end-width: 0; border-inline-start-width: 0; display: grid; gap: 0.375rem; margin-block-end: 0; margin-block-start: 0; min-width: 0; padding-block-end: 0; padding-block-start: 0; padding-inline-end: max(0px, var(--nx-contain-inset, 0px)); padding-inline-start: max(0px, var(--nx-contain-inset, 0px)); --nx-fills-row: 0 }
+.nx-pb-page :where(.nx-bp-core--form--field > *) { --nx-sized-item: 0 }
+.nx-pb-page :where(.nx-bp-core--form--help) { color: var(--site-color-muted); font-size: 0.875rem }
+.nx-pb-page :where(.nx-bp-core--form--message) { background-color: var(--site-color-surface); border-color: var(--site-color-border-strong); border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; border-radius: 8px; box-sizing: border-box; color: var(--site-color-text); font-size: 1.125rem; font-weight: 600; padding-block-end: 1rem; padding-block-start: 1rem; padding-inline-end: max(1rem, var(--nx-contain-inset, 0px)); padding-inline-start: max(1rem, var(--nx-contain-inset, 0px)) }
+.nx-pb-page :where(.nx-bp-core--form--note) { color: var(--site-color-muted); font-size: 0.875rem }
+.nx-pb-page :where(.nx-bp-core--form--spoken) { height: 1px; margin-inline-start: -10000px; overflow: hidden; position: absolute; width: 1px; --nx-sized-width: 1; --nx-out-of-flow: 1 }
+.nx-pb-page :where(.nx-bp-core--form--submit) { background-color: var(--site-color-primary); border-style: none; border-block-end-width: 0; border-block-start-width: 0; border-inline-end-width: 0; border-inline-start-width: 0; border-radius: 8px; box-sizing: border-box; color: var(--site-color-background); display: inline-block; font-family: inherit; font-size: inherit; font-style: inherit; font-weight: inherit; letter-spacing: inherit; line-height: inherit; min-height: 2.75rem; padding-block-end: var(--site-button-padding-y); padding-block-start: var(--site-button-padding-y); padding-inline-end: max(var(--site-button-padding-x), var(--nx-contain-inset, 0px)); padding-inline-start: max(var(--site-button-padding-x), var(--nx-contain-inset, 0px)); text-align: center; text-decoration: none; width: fit-content; --nx-sized-width: 1 }
+.nx-pb-page :where(.nx-bp-core--form--submit > *) { --nx-sized-item: 0 }
+.nx-pb-page :where(.nx-bp-core--form--tick) { flex-shrink: 0; height: 1.25rem; margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0; width: 1.25rem; --nx-sized-width: 1 }
+.nx-pb-page :where(.nx-bp-core--form--trap) { height: 1px; margin-inline-start: -10000px; overflow: hidden; position: absolute; width: 1px; --nx-sized-width: 1; --nx-out-of-flow: 1 }
+.nx-pb-page :where(.nx-bt-core--icon) { display: inline-flex; font-size: 1.5rem }
+.nx-pb-page :where(.nx-bt-core--icon > *) { --nx-sized-item: 1 }
+.nx-pb-page :where(.nx-bt-core--list) { list-style-type: revert; padding-inline-start: max(2.5em, var(--nx-contain-inset, 0px)) }
+.nx-pb-page :where(.nx-bt-core--quote) { border-color: var(--site-color-primary); border-style: solid; border-block-end-width: 0; border-block-start-width: 0; border-inline-end-width: 0; border-inline-start-width: 4px; margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0; padding-inline-start: max(1.5em, var(--nx-contain-inset, 0px)) }
+.nx-pb-page :where(.nx-bp-core--quote--attribution) { font-size: 0.875em; margin-block-start: 0.75em }
+.nx-pb-page :where(.nx-bp-core--quote--quotation) { margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0 }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--item) { margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0 }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--link) { align-items: center; display: inline-flex; min-height: 2.75rem; text-decoration: underline 1px }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--link > *) { --nx-sized-item: 1 }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--link:where(:hover)) { text-decoration: underline 2px }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--link:where(:focus-visible)) { border-radius: 2px; box-shadow: 0 0 0 2px currentColor; text-decoration: underline 2px }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--list) { list-style-type: none; margin-block-end: 0; margin-block-start: 0.75em; margin-inline-end: 0; margin-inline-start: 0; padding-inline-start: max(0px, var(--nx-contain-inset, 0px)) }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--note) { font-style: italic; margin-block-end: 0; margin-block-start: 0.75em; margin-inline-end: 0; margin-inline-start: 0; opacity: 0.75 }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--sublist) { list-style-type: none; margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0; padding-inline-start: max(1em, var(--nx-contain-inset, 0px)) }
+.nx-pb-page :where(.nx-bp-core--table-of-contents--title) { font-weight: 600; margin-block-end: 0; margin-block-start: 0; margin-inline-end: 0; margin-inline-start: 0 }
+.nx-pb-page :where(.nx-bt-core--accordion-item.nx-pb-gap > * + *) { margin-block-start: var(--site-space-stack) }
+.nx-pb-page :where(.nx-bt-core--accordion-item) { gap: var(--site-space-stack) }
+.nx-pb-page :where(.nx-bt-core--rich-text.nx-pb-gap > * + *) { margin-block-start: var(--site-space-paragraph) }
+.nx-pb-page :where(.nx-bt-core--rich-text) { gap: var(--site-space-paragraph) }
+.nx-pb-page.nx-pb-page .nx-pb-myrj2hhul4 { padding-block-end: 8px; padding-block-start: 8px }
+.nx-pb-page.nx-pb-page .nx-pb-2a4ezges7s8 { border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; color: #101828 }
+.nx-pb-page.nx-pb-page .nx-pb-2biayx1j9cz { border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; padding-block-start: 4px }
+.nx-pb-page.nx-pb-page .nx-pb-pejwlmpzjy { border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; color: #344054 }
+.nx-pb-page.nx-pb-page .nx-pb-28qizzr3wjn { background-color: #f2f4f7; border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px }
+.nx-pb-page.nx-pb-page .nx-pb-u8ra6m7gms { border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; color: #475467 }
+.nx-pb-page.nx-pb-page .nx-pb-1hdh709w5ut { border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px }
+.nx-pb-page.nx-pb-page .nx-pb-25ma17agocf { border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px }
+.nx-pb-page.nx-pb-page .nx-pb-26np0srlfor { border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; padding-block-start: 8px }
+.nx-pb-page.nx-pb-page .nx-pb-25yr12fra2g { border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; margin-block-start: 24px }
+.nx-pb-page.nx-pb-page .nx-pb-1i5c0wwqf8m { background-color: #f8fafc; border-color: #d0d5dd; border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; padding-block-start: 12px; padding-inline-start: max(16px, var(--nx-contain-inset, 0px)) }

@@ -29,7 +29,9 @@ export default {
     },
   },
   create(context) {
-    const sourceCode = context.sourceCode ?? context.getSourceCode();
+    // Every host this runs in provides `context.sourceCode`: ESLint 9 and 10
+    // (the peer range) and oxlint. ESLint 10 has no `getSourceCode()`.
+    const sourceCode = context.sourceCode;
 
     /** Report every palette utility inside one string value. */
     function check(node, text) {

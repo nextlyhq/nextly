@@ -46,6 +46,7 @@ import {
   ATTENTION_MAX_COLLECTIONS,
 } from "../attention-source";
 import type { ReadCaller } from "../readable-resources";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -72,7 +73,11 @@ const HOME = "atthome";
 function scoped(permissions: string[]): ReadCaller {
   return {
     user: { id: "admin", roles: ["super-admin"] },
-    authenticatedScope: { actorType: "apiKey", permissions },
+    authenticatedScope: {
+      actorType: "apiKey",
+      permissions,
+      grants: grantsNamed(permissions),
+    },
   };
 }
 
@@ -161,7 +166,7 @@ describe.each(getConfiguredTestDialects())(
         });
       }
       // The Single, published and then edited: one pending change.
-      const trusted = new Nextly();
+      const trusted = new Nextly({ overrideAccess: true });
       await trusted.updateSingle({
         slug: HOME,
         data: { heading: "Live", status: "published", _overwrite: true },
@@ -389,6 +394,7 @@ describe.each(getConfiguredTestDialects())(
       authenticatedScope: {
         actorType: "apiKey" as const,
         permissions: [`read-${SLUG}`],
+        grants: grantsNamed([`read-${SLUG}`]),
       },
     };
 

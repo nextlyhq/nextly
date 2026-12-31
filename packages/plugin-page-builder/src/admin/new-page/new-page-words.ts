@@ -6,30 +6,27 @@
  */
 import { inSentence } from "../entry-designs-client";
 
+/**
+ * The dialog asks for a title alone. The page URL is made from it and shown
+ * as a hint, "Page URL: /black-friday · change it any time in Page
+ * settings", named as the page editor names the address and the panel that
+ * changes it; the button names what it makes.
+ */
 export const NEW_PAGE_WORDS = {
-  type: "Type",
   title: "Title",
   titleNeeded: "Give the page a title to create it.",
-  address: "Address",
-  addressNote: "Made from the title. Change it any time.",
-  changeAddress: "Change the address",
-  headerFooter: "Header & footer",
-  startFrom: "Start from",
-  blank: "Blank",
-  /** Under a starter the site can't use, above the server's reason. */
-  notAvailable: "Not available on this site",
-  savedAsDraft: "Saved as a draft.",
+  pageUrl: "Page URL",
+  changeLater: "change it any time in Page settings",
+  /** Said only where a new page is published at once: it has no draft. */
   visibleAtOnce: "Visitors can see it as soon as it is created.",
   cancel: "Cancel",
-  createAndOpen: "Create and open builder",
-  create: "Create",
+  createPage: "Create page",
   creating: "Creating…",
   alsoNeeded: "This page also needs:",
   openForm: "Open the form",
   save: "Save",
   discard: "Discard",
   keepEditing: "Keep editing",
-  loading: "Loading…",
 } as const;
 
 /** The dialog's title: "New page", the collection's name in a sentence. */
@@ -37,7 +34,21 @@ export function newPageTitle(singular: string): string {
   return `New ${inSentence(singular)}`;
 }
 
-/** Said under the address where the one made from the title is in use. */
+/** The hint under Title: the page URL a page made now would get. */
+export function pageUrlHint(path: string): string {
+  return `${NEW_PAGE_WORDS.pageUrl}: ${path} · ${NEW_PAGE_WORDS.changeLater}`;
+}
+
+/**
+ * Said beside the address where the title leaves nothing to make it from,
+ * naming the address the page will get (`/page`, or `/page-2` where that
+ * is taken).
+ */
+export function fallbackWords(path: string): string {
+  return `This page will use ${path}. You can edit the address.`;
+}
+
+/** Said under the hint where the URL made from the title is in use. */
 export function movedOnWords(wanted: string, slug: string): string {
   return `${wanted} is in use, so this page gets ${slug}.`;
 }

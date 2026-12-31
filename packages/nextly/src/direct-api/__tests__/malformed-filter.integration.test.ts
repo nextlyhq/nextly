@@ -122,6 +122,11 @@ const MALFORMED: Array<[string, WhereFilter, string]> = [
     { _translated: { locale: "fr", state: "done" } } as WhereFilter,
     "FILTER_INVALID_OPERAND",
   ],
+  [
+    "the translation queue's condition, which only the queue's read may ask",
+    { _translationQueue: { locale: "fr", work: "missing" } } as WhereFilter,
+    "FILTER_UNKNOWN_FIELD",
+  ],
 ];
 
 // Both storage layouts: where translatable values live must not change what this answers.

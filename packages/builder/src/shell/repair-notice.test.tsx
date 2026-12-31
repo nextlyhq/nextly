@@ -28,7 +28,7 @@ import {
   type ContentModel,
 } from "@nextlyhq/blocks-engine";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { RepairNotice } from "./repair-notice";
 
 const base = {
@@ -192,7 +192,7 @@ describe("RepairNotice", () => {
 
     expect(
       screen.getByText(
-        "Move Headline out of Row's locked area, to just after Row."
+        "Move Headline out of Row's locked part, to just after Row."
       )
     ).toBeTruthy();
     expect(topLevel(editor())).toEqual(["row"]);
@@ -441,7 +441,7 @@ describe("RepairNotice: placement", () => {
         "Move Button out of Panel, where it isn't allowed, to just after Panel."
       )
     ).toBeTruthy();
-    expect(screen.queryByText(/locked area/)).toBeNull();
+    expect(screen.queryByText(/locked part/)).toBeNull();
     expect(topLevel(editor())).toEqual(["panel"]);
     expect(editor().undoDepth).toBe(0);
   });
@@ -478,7 +478,7 @@ describe("RepairNotice: placement", () => {
     } as BlockDocument);
     expect(
       screen.getByText(
-        "Some locked areas on this page hold blocks or settings their lock doesn’t allow, and some blocks sit where they aren’t allowed."
+        "Some locked parts on this page hold blocks or settings their lock doesn’t allow, and some blocks sit where they aren’t allowed."
       )
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review the repair" }));
@@ -486,7 +486,7 @@ describe("RepairNotice: placement", () => {
     expect(
       screen.getAllByRole("listitem").map(item => item.textContent)
     ).toEqual([
-      "Move Headline out of Row's locked area, to just after Row.",
+      "Move Headline out of Row's locked part, to just after Row.",
       "Move Button out of Panel, where it isn't allowed, to just after Panel.",
     ]);
   });
@@ -510,7 +510,7 @@ describe("RepairNotice: placement", () => {
       screen.getByRole("region", { name: "Repair this page" })
     ).toBeTruthy();
     expect(screen.getByText(/Some blocks can’t be repaired here/)).toBeTruthy();
-    expect(screen.queryByText(/locked areas can’t be repaired/)).toBeNull();
+    expect(screen.queryByText(/locked parts can’t be repaired/)).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Review the repair" })
     ).toBeNull();

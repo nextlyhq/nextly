@@ -327,13 +327,50 @@ export async function restoreI18nArchive(
   return { ...(await restoreFromArchive(args)), archiveUpgrade };
 }
 
+/** What a restore reads: these kinds' rows, of `field`'s column where one is named. */
+function restoreScopeOf(
+  args: Pick<RestoreArchiveArgs, "kind" | "claimUnknown" | "field">
+): { kinds: string[]; field?: string } {
+  return {
+    kinds: args.claimUnknown
+      ? [args.kind, ...UNATTRIBUTED_ARCHIVE_KINDS]
+      : [args.kind],
+    // The archive keeps a field's values under its column name. The conversion is the column
+    // descriptor's, and a column name passes through it unchanged.
+    field: args.field !== undefined ? toSnakeCase(args.field) : undefined,
+  };
+}
+
+/**
+ * The languages a restore of `args` would write, sorted, read and not written: the rows its dry
+ * run counts, which are the rows the restore reads once the archive is brought up to date. An
+ * older archive's rows are included where the labelling gives them to this entity, and an archive
+ * without the kind column is read as one, so whoever authorizes a restore judges the very rows it
+ * writes, before anything is written. Empty when the restore would write nothing.
+ *
+ * @experimental
+ */
+export async function languagesARestoreWrites(
+  args: Pick<
+    RestoreArchiveArgs,
+    "adapter" | "collection" | "kind" | "claimUnknown" | "locale" | "field"
+  >
+): Promise<string[]> {
+  if (!(await archiveExists(args.adapter))) return [];
+  const { kinds, field } = restoreScopeOf(args);
+  const { rows } = await rowsAsLabelled(
+    args.adapter,
+    args.adapter.getDrizzle<ArchiveReadWriteDb>(),
+    { collection: args.collection, kinds, locale: args.locale, field }
+  );
+  return localesOf(rows);
+}
+
 async function restoreFromArchive(
   args: RestoreArchiveArgs
 ): Promise<RestoreArchiveResult> {
   const { adapter, collection, kind, companionTableName, locale } = args;
-  // The archive keeps a field's values under its column name. The conversion is the column
-  // descriptor's, and a column name passes through it unchanged.
-  const field = args.field !== undefined ? toSnakeCase(args.field) : undefined;
+  const { kinds, field } = restoreScopeOf(args);
   // An archive from before rows recorded their kind is brought up to date first, and its rows
   // given their owner's kind where the registries can tell; one never written is created empty.
   // A dry run makes neither: an archive never written has nothing to restore.
@@ -353,9 +390,6 @@ async function restoreFromArchive(
       ...(locale !== undefined ? [eq(nextlyI18nArchive.locale, locale)] : []),
       ...(field !== undefined ? [eq(nextlyI18nArchive.field, field)] : [])
     );
-  const kinds = args.claimUnknown
-    ? [kind, ...UNATTRIBUTED_ARCHIVE_KINDS]
-    : [kind];
   const where = scope(kinds);
   const unattributed = async (): Promise<number> => {
     const [row] = (await db
@@ -535,6 +569,11 @@ function byEntryAndLocale(
 }
 
 /** What a restore reports: the rows it read, the companion rows they make, and the claims. */
+/** The distinct languages of `rows`, sorted: what a restore of them writes. */
+function localesOf(rows: readonly ArchiveRow[]): string[] {
+  return [...new Set(rows.map(r => r.locale))].sort();
+}
+
 function restoreCounts(
   rows: readonly ArchiveRow[],
   rowsRestored: number,
@@ -544,7 +583,7 @@ function restoreCounts(
   return {
     rowsRead: rows.length,
     rowsRestored,
-    locales: [...new Set(rows.map(r => r.locale))].sort(),
+    locales: localesOf(rows),
     rowsClaimed,
     rowsUnattributed,
   };

@@ -12,6 +12,8 @@
  * @module auth/request-actor
  */
 
+import { agentKeyAttribution } from "../domains/agent-access/caller/agent-key";
+import type { ActorAttribution } from "../domains/audit/attribution";
 import type { PrincipalRef } from "../plugins/principals/types";
 
 import type { AuthContext } from "./middleware";
@@ -41,6 +43,14 @@ export interface RequestActor {
   id?: string;
   /** The person, for a `principal` actor only. */
   principal?: PrincipalRef;
+  /**
+   * Who stands behind this actor: the agent acting for them, the door, the
+   * credential by id, an approval, a grant, an undo or a deployment. Absent
+   * for a person acting for themselves in the admin. The activity log, the
+   * audit log and the record of content events store it beside the actor,
+   * who stays the person an agent acted for.
+   */
+  attribution?: ActorAttribution;
 }
 
 /** The actor for a write made as a plugin-defined person. */
@@ -55,13 +65,6 @@ export function principalActor(person: PrincipalRef): RequestActor {
  */
 export const SYSTEM_ACTOR: RequestActor = Object.freeze({ type: "system" });
 
-/**
- * Map a resolved authentication context to the acting identity.
- *
- * An API-key request attributes to the key itself when its id was resolved;
- * without one it falls back to the key owner's user id, which is still better
- * attribution than dropping the actor entirely.
- */
 /**
  * The actor to record for a write.
  *
@@ -83,9 +86,21 @@ export function actorForWrite(
   return SYSTEM_ACTOR;
 }
 
+/**
+ * Map a resolved authentication context to the acting identity.
+ *
+ * An API-key request attributes to the key itself when its id was resolved;
+ * without one it falls back to the key owner's user id, which is still better
+ * attribution than dropping the actor entirely. A key an admin marked as an
+ * agent's is an agent acting for the key: the key stays the actor, with the
+ * agent, the REST door and the key's id standing behind it.
+ */
 export function actorFromAuthContext(context: AuthContext): RequestActor {
   if (context.authMethod === "api-key") {
-    return { type: "apiKey", id: context.apiKeyId ?? context.userId };
+    const id = context.apiKeyId ?? context.userId;
+    return context.apiKeyForAgent === true && context.apiKeyId !== undefined
+      ? { type: "apiKey", id, attribution: agentKeyAttribution(id) }
+      : { type: "apiKey", id };
   }
   return { type: "user", id: context.userId };
 }

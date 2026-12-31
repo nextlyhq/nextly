@@ -33,13 +33,6 @@ vi.mock("@admin/services/addressCheckApi", () => ({
   },
 }));
 
-const writeCollection = vi.fn();
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: {
-    writeCollection: (...args: unknown[]) => writeCollection(...args),
-  },
-}));
-
 // Watched, and still made: the leave guard sees the navigation as it would.
 const navigate = vi.fn();
 const replaced = vi.fn();
@@ -99,7 +92,6 @@ beforeEach(() => {
     refusal: null,
   });
   mockCreate.mockResolvedValue({ message: "Collection created" });
-  writeCollection.mockResolvedValue(undefined);
   addUnsavedEntity({
     kind: "collection",
     address: "products",
@@ -149,11 +141,6 @@ describe("the collection editor on a collection not saved yet", () => {
     await waitFor(() =>
       expect(unsavedEntity("collection", "products")).toBeUndefined()
     );
-    expect(writeCollection).toHaveBeenCalledWith(
-      expect.objectContaining({
-        fields: [expect.objectContaining({ name: "headline" })],
-      })
-    );
   });
 
   it("keeps it unsaved, creating nothing, when its address was taken meanwhile", async () => {
@@ -195,7 +182,6 @@ describe("the collection editor on a collection not saved yet", () => {
 
     expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(unsavedEntity("collection", "products")).toBeDefined();
-    expect(writeCollection).not.toHaveBeenCalled();
   });
 
   it("lets it go, and returns to the list, on Discard all", async () => {

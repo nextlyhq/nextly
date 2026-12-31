@@ -680,6 +680,7 @@ describe("SingleRegistryService", () => {
 
       const result = await ctx.service.syncCodeFirstSingles([
         {
+          source: "code",
           slug: "header",
           label: "Header",
           fields: [{ name: "logo", type: "upload" }],
@@ -689,6 +690,46 @@ describe("SingleRegistryService", () => {
       expect(result.created).toEqual(["header"]);
       expect(result.updated).toEqual([]);
       expect(result.unchanged).toEqual([]);
+    });
+
+    it.each([
+      [
+        "another start registered first, in a server's own language",
+        Object.assign(
+          new Error("doppelter Schlüsselwert verletzt Unique-Constraint"),
+          { code: "23505" }
+        ),
+        { unchanged: ["header"], errors: [] },
+      ],
+      [
+        "a failure that only speaks of a duplicate",
+        Object.assign(new Error("duplicate column name already exists"), {
+          code: "42701",
+        }),
+        { unchanged: [], errors: [{ slug: "header" }] },
+      ],
+    ])("%s", async (_case, refusal, expected) => {
+      let registered = false;
+      ctx.adapter.selectOne.mockImplementation(async (table: string) =>
+        registered && table === "dynamic_singles"
+          ? dbRow({ slug: "header" })
+          : null
+      );
+      ctx.adapter.insert.mockImplementation(async () => {
+        registered = true;
+        throw refusal;
+      });
+
+      const result = await ctx.service.syncCodeFirstSingles([
+        {
+          source: "code",
+          slug: "header",
+          label: "Header",
+          fields: [{ name: "logo", type: "upload" }],
+        },
+      ]);
+
+      expect(result).toMatchObject(expected);
     });
 
     it("updates singles with changed schema hash", async () => {
@@ -710,6 +751,7 @@ describe("SingleRegistryService", () => {
 
       const result = await ctx.service.syncCodeFirstSingles([
         {
+          source: "code",
           slug: "site-settings",
           label: "Site Settings",
           fields: [{ name: "siteName", type: "text" }],
@@ -733,7 +775,12 @@ describe("SingleRegistryService", () => {
       });
 
       const result = await ctx.service.syncCodeFirstSingles([
-        { slug: "site-settings", label: "Site Settings", fields },
+        {
+          source: "code",
+          slug: "site-settings",
+          label: "Site Settings",
+          fields,
+        },
       ]);
 
       expect(result.unchanged).toEqual(["site-settings"]);
@@ -745,7 +792,12 @@ describe("SingleRegistryService", () => {
       ctx.adapter.selectOne.mockRejectedValue(new Error("db explode"));
 
       const result = await ctx.service.syncCodeFirstSingles([
-        { slug: "site-settings", label: "Site Settings", fields: [] },
+        {
+          source: "code",
+          slug: "site-settings",
+          label: "Site Settings",
+          fields: [],
+        },
       ]);
 
       expect(result.errors).toHaveLength(1);
@@ -782,6 +834,7 @@ describe("SingleRegistryService", () => {
 
       const result = await ctx.service.syncCodeFirstSingles([
         {
+          source: "code",
           slug: "site-settings",
           label: "Site Settings",
           fields,
@@ -841,6 +894,7 @@ describe("SingleRegistryService", () => {
 
       const result = await ctx.service.syncCodeFirstSingles([
         {
+          source: "code",
           slug: "site-settings",
           label: "Site Settings",
           // Changed, so the SCHEMA branch is the one selected.
@@ -883,6 +937,7 @@ describe("SingleRegistryService", () => {
 
       const result = await ctx.service.syncCodeFirstSingles([
         {
+          source: "code",
           slug: "site-settings",
           label: "Site Settings",
           fields,
@@ -902,6 +957,7 @@ describe("SingleRegistryService", () => {
 
       await ctx.service.syncCodeFirstSingles([
         {
+          source: "code",
           slug: "header-nav",
           label: "Header Nav",
           fields: [{ name: "items", type: "json" }],

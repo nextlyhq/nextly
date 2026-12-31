@@ -16,6 +16,25 @@
 export const ROW_ACTIONS_TRIGGER = { size: "icon", variant: "ghost" } as const;
 
 /**
+ * The words a row's actions button is named by, before the row's own name:
+ * "Actions for Spring launch". Every row draws one, so the row's name is what
+ * tells a screen reader's list of them apart.
+ */
+export const ROW_ACTIONS_NAMED_FOR = "Actions for";
+
+/**
+ * A row's actions button's name, for a page that knows what its row is
+ * called (`rowActionsLabel`): `undefined` when the row has no name to give,
+ * so the button falls back to its row's identifying cell.
+ */
+export function rowActionsName(
+  rowName: string | null | undefined
+): string | undefined {
+  const name = rowName?.trim();
+  return name ? `${ROW_ACTIONS_NAMED_FOR} ${name}` : undefined;
+}
+
+/**
  * The row actions' column, at the row's end: its head and each row's cell.
  * As wide as the trigger (a control's height, as an icon button is) and the
  * cell's padding either side (`px-4`), so a table laid out by its columns'
@@ -29,12 +48,48 @@ export const ROW_ACTIONS_COLUMN =
 export const SELECTION_COLUMN = "w-10";
 
 /**
- * A list's table: the content column's width at the least, and as wide as
- * its columns' content where that is wider (the table then scrolls across).
- * No column is squeezed below its content, so no head wraps onto a second
- * line, and the outline's head, drawn the same way, is as tall as the table's.
+ * A list's table: the content column's width, laid out by its content.
+ * Where the room is short, the columns that can give way do (a capped title
+ * or address, `SHRINKING_COLUMN`, and a date and time breaking between the
+ * two), so a list with its default columns fits rather than scrolling
+ * across; past what they can give, the table scrolls. No head wraps onto a
+ * second line, so the outline's head, drawn the same way, is as tall as the
+ * table's.
  */
-export const LIST_TABLE = "w-full min-w-max";
+export const LIST_TABLE = "w-full [&_th]:whitespace-nowrap";
+
+/**
+ * The head and cells of a column that gives way when the list is short of
+ * room: it takes its share of the room the other columns leave, down to a
+ * floor that still reads, and its text is cut there with "…" (inside the
+ * cap, `CAPPED_TITLE_CELL` or `CAPPED_ADDRESS_CELL`). `max-w-0` keeps the
+ * text from setting the column's width; the share is what sets it.
+ */
+export const SHRINKING_COLUMN = {
+  title: "w-[60%] min-w-[10rem] max-w-0",
+  address: "w-[40%] min-w-[7rem] max-w-0",
+} as const;
+
+/**
+ * A list's title cell, capped: past this width a long title is cut with "…"
+ * and the whole of it is in the cell's tooltip. Without a cap a long title
+ * widens its column and pushes the list's last columns off screen; where
+ * the room is shorter than the cap, its column gives way
+ * (`SHRINKING_COLUMN`) and the title is cut sooner.
+ *
+ * A title marked with its language ("Home (English)") is drawn as a row of
+ * the title and its mark: held to the cap on one line, the title is cut
+ * with "…" and the mark stays whole beside it, rather than the mark
+ * wrapping below or the title being clipped without one.
+ */
+export const CAPPED_TITLE_CELL =
+  "block max-w-[20rem] truncate [&>*]:max-w-full [&>*]:flex-nowrap [&_[data-title-language]]:min-w-0 [&_[data-title-language]]:truncate";
+
+/**
+ * A list's address (slug) cell, capped as the title is, narrower: an address
+ * reads by its start, and the rest is in the tooltip.
+ */
+export const CAPPED_ADDRESS_CELL = "block max-w-[14rem] truncate";
 
 /**
  * A table laid out by its columns' widths alone, never by what its rows hold:

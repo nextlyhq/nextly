@@ -32,7 +32,18 @@ vi.mock("@admin/hooks/queries", () => ({
   useBulkDeleteEntries: () => ({ mutate: vi.fn(), isPending: false }),
   useBulkUpdateEntries: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+// The Content menu's headings, which the list's trail reads for the group it
+// sits under; none here, so the trail starts at Content alone.
+vi.mock("@admin/hooks/queries/useContentMenu", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useContentMenu")
+  >()),
+  useContentMenuGroups: () => ({ data: undefined, isPending: false }),
+}));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
+  // The sidebar's collections read, which the list's trail follows.
+  useCollections: () => ({ data: undefined }),
+  NAV_COLLECTIONS_PARAMS: {},
   // The list opens rows by its own copy of the collection.
   useEveryNavCollection: () => ({ data: undefined }),
   useCollection: () => ({

@@ -1,6 +1,9 @@
 /**
- * The New page dialog, in a browser: from the Pages list to the builder on a
- * saved draft with Add open, which the live site doesn't show; typing a title
+ * The New page dialog, in a browser: it asks only for the title, shows the
+ * page URL made from it as a hint, says a missing title on the Title field,
+ * and "Create page" lands in the page editor on a saved draft, empty, with
+ * "Start typing" on the canvas and Add left closed, which the live site
+ * doesn't show; typing a title
  * and clicking away makes nothing; the whole dialog by keyboard; from the
  * builder with unsaved changes, each of Save, Discard and Keep editing; from
  * the builder's two ways in, the page menu's "+ New page…" and the Pages
@@ -143,7 +146,7 @@ const WAYS_IN = {
 } as const;
 
 test.describe("the New page dialog", () => {
-  test("from the Pages list: a draft, opened in the builder with Add open, that the live site doesn't show", async ({
+  test("from the Pages list: a draft, opened in the builder ready to type, that the live site doesn't show", async ({
     page,
     playwright,
   }) => {
@@ -151,48 +154,71 @@ test.describe("the New page dialog", () => {
     const title = `Fresh ${Date.now()}`;
     await openFromList(page);
     const form = dialog(page);
-    await expect(form.getByRole("textbox", { name: "Title" })).toBeFocused();
-    await form.getByRole("textbox", { name: "Title" }).fill(title);
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    await expect(
-      form.locator("[data-slot=new-page-address-text]")
-    ).toContainText(`/${slug}`);
-    await expect(
-      form.getByText("Made from the title. Change it any time.")
-    ).toBeVisible();
-    await expect(
-      form.getByText("Header & footer", { exact: true })
-    ).toBeVisible();
-    await expect(form.getByText("Saved as a draft.")).toBeVisible();
-    // The playground offers a starter page, and a page starts blank unless
-    // one is picked.
-    await expect(
-      form
-        .getByRole("group", { name: "Start from" })
-        .getByRole("radio", { name: "Blank" })
-    ).toBeChecked();
+    const titleField = form.getByRole("textbox", { name: "Title" });
+    await expect(titleField).toBeFocused();
+    // Only the title is asked: no other field, menu or choice.
+    await expect(form.getByRole("textbox")).toHaveCount(1);
+    await expect(form.getByRole("combobox")).toHaveCount(0);
+    await expect(form.getByRole("radio")).toHaveCount(0);
+    await expect(form.getByText("Header & footer")).toHaveCount(0);
+    await expect(form.getByText("Start from")).toHaveCount(0);
 
-    await form.getByRole("button", { name: "Create and open builder" }).click();
+    // A missing title is said on the field, not under the button.
+    await form.getByRole("button", { name: "Create page" }).click();
+    const missing = form.getByRole("alert");
+    await expect(missing).toHaveText("Give the page a title to create it.");
+    await expect(titleField).toHaveAttribute("aria-invalid", "true");
+    await expect(titleField).toBeFocused();
+    expect(
+      await missing.evaluate(
+        element =>
+          element.closest("[data-slot=new-page-title]") !== null &&
+          element.closest("[data-slot=new-page-footer]") === null
+      )
+    ).toBe(true);
+
+    await titleField.fill(title);
+    await expect(missing).toHaveCount(0);
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    await expect(form.locator("[data-slot=new-page-url]")).toHaveText(
+      `Page URL: /${slug} · change it any time in Page settings`
+    );
+
+    await form.getByRole("button", { name: "Create page" }).click();
     await expect(page).toHaveURL(
       /\/collections\/pages\/[^/]+\/builder\?field=content$/,
       {
         timeout: 60_000,
       }
     );
+    // Ready to type: "Start typing" on the empty page, Add not opened for it.
+    await expect(
+      page.locator(".nx-page-start").getByRole("button", {
+        name: "Start typing",
+      })
+    ).toBeVisible({ timeout: 60_000 });
     await expect(
       page
         .getByRole("navigation", { name: "Editor panels" })
         .getByRole("button", { name: "Add" })
-    ).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
+    ).toHaveAttribute("aria-pressed", "false");
 
+    // The page editor is on the new draft: its title in the page switcher.
+    await expect(
+      page.getByRole("button", { name: `${title}: switch page` })
+    ).toBeVisible({ timeout: 60_000 });
     const [stored] = await storedTitled(page.request, title);
-    expect(stored).toMatchObject({
-      title,
-      slug,
-      status: "draft",
-      noHeaderFooter: false,
-    });
-    expect(stored?.layout ?? null).toBeNull();
+    // Made from the title alone: the URL from it, the site's header and
+    // footer, and an empty page.
+    expect(stored).toMatchObject({ title, slug, status: "draft" });
+    // Each part names nothing and is not switched off: the site's own.
+    expect(stored?.header ?? null).toBeNull();
+    expect(stored?.footer ?? null).toBeNull();
+    expect(stored?.noHeader ?? false).toBe(false);
+    expect(stored?.noFooter ?? false).toBe(false);
+    expect(
+      (stored?.content as { nodes?: unknown[] } | undefined)?.nodes ?? []
+    ).toEqual([]);
     // A visitor: a request context of its own, with no session.
     const site = await playwright.request.newContext({
       baseURL: new URL(page.url()).origin,
@@ -223,31 +249,13 @@ test.describe("the New page dialog", () => {
     await page.keyboard.press("Enter");
     const form = dialog(page);
     await expect(form.getByRole("textbox", { name: "Title" })).toBeFocused();
-    // The Header & footer menu takes focus once its choices have arrived.
-    await expect(
-      form.getByRole("combobox", { name: "Header & footer" })
-    ).toBeEnabled();
     await page.keyboard.type(title);
-    await page.keyboard.press("Tab");
-    await expect(
-      form.getByRole("button", { name: "Change the address" })
-    ).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(
-      form.getByRole("combobox", { name: "Header & footer" })
-    ).toBeFocused();
-    // Start from is one stop, on its chosen answer: Blank.
-    await page.keyboard.press("Tab");
-    await expect(
-      form
-        .getByRole("group", { name: "Start from" })
-        .getByRole("radio", { name: "Blank" })
-    ).toBeFocused();
+    // Title, then Cancel and Create page: nothing else to pass through.
     await page.keyboard.press("Tab");
     await expect(form.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(
-      form.getByRole("button", { name: "Create and open builder" })
+      form.getByRole("button", { name: "Create page" })
     ).toBeFocused();
 
     await page.keyboard.press("Escape");
@@ -286,9 +294,7 @@ test.describe("the New page dialog", () => {
         .click();
       const form = dialog(page);
       await form.getByRole("textbox", { name: "Title" }).fill(`${stamp} new`);
-      await form
-        .getByRole("button", { name: "Create and open builder" })
-        .click();
+      await form.getByRole("button", { name: "Create page" }).click();
       const question = page.getByRole("alertdialog", {
         name: `Save changes to ${here} first?`,
       });
@@ -327,9 +333,7 @@ test.describe("the New page dialog", () => {
       const form = dialog(page);
       await expect(form.getByRole("textbox", { name: "Title" })).toBeFocused();
       await form.getByRole("textbox", { name: "Title" }).fill(`${stamp} new`);
-      await form
-        .getByRole("button", { name: "Create and open builder" })
-        .click();
+      await form.getByRole("button", { name: "Create page" }).click();
       // Nothing to save, so no question before leaving.
       await expect(page).not.toHaveURL(builderOf(id), { timeout: 60_000 });
       await expect(page).toHaveURL(/\/builder\?field=content$/);
@@ -349,9 +353,7 @@ test.describe("the New page dialog", () => {
       await openDialog(page, here);
       const form = dialog(page);
       await form.getByRole("textbox", { name: "Title" }).fill(`${stamp} new`);
-      await form
-        .getByRole("button", { name: "Create and open builder" })
-        .click();
+      await form.getByRole("button", { name: "Create page" }).click();
       const question = page.getByRole("alertdialog", {
         name: `Save changes to ${here} first?`,
       });
@@ -394,9 +396,11 @@ test.describe("the New page dialog", () => {
         "[data-slot=dialog-content]:has([data-slot=new-page-form])"
       );
       await expect(frame).toBeVisible();
-      // Measured once every row is drawn, with a title typed.
-      await expect(frame.getByText("Saved as a draft.")).toBeVisible();
+      // Measured once the page URL hint answers for a title typed.
       await frame.getByRole("textbox", { name: "Title" }).fill("Pricing");
+      await expect(frame.locator("[data-slot=new-page-url]")).toContainText(
+        "/pricing"
+      );
       const fits = await frame.evaluate(
         element =>
           element.scrollHeight <= element.clientHeight &&

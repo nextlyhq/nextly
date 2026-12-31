@@ -8,6 +8,10 @@ import { describe, expect, it } from "vitest";
 
 import type { BusyTableBounds } from "../bounds";
 import { runMigrationStatements } from "../../migrate/migration-transaction";
+import {
+  isSaveHoldLost,
+  withSaveHoldAsked,
+} from "../../pipeline/save-hold-check";
 import { runUnitInTries } from "../run-unit";
 
 const BOUNDS: BusyTableBounds = { tryMs: 100, totalMs: 1_500 };
@@ -23,17 +27,24 @@ function mysqlLockWaitTimeout(): Error {
 /**
  * A MySQL stand-in whose transactions record every statement sent (`sent`, without the try's
  * session settings); `failStatement` and `failRead` throw for a statement or a checkpoint read
- * they want to wait, by how often each was asked before.
+ * they want to wait, by how often each was asked before; `isolation`, the level it reports opening
+ * its transactions at, where it reports one.
  */
 function mysqlAdapter(options: {
   failStatement?: (statement: string, sentBefore: number) => Error | undefined;
   /** For the checkpoint's reads of the catalog's tables. */
   failRead?: (readsBefore: number) => Error | undefined;
+  isolation?: { level: "read committed" | "repeatable read" };
 }) {
   const sent: string[] = [];
   let reads = 0;
   const adapter = {
-    getCapabilities: () => ({ dialect: "mysql" as const }),
+    getCapabilities: () => ({
+      dialect: "mysql" as const,
+      ...(options.isolation === undefined
+        ? {}
+        : { transactionIsolation: options.isolation }),
+    }),
     transactionOpenInFlow: () => false,
     // The grant check finds TRIGGER on the database; the trigger list, the watch's polls and the
     // holder's read find nothing.
@@ -110,6 +121,23 @@ describe("runMigrationStatements on MySQL after a schema statement's implicit co
     // A kill decided while the CREATE waited lands before START TRANSACTION, never on it.
     const after = events.slice(events.indexOf(create) + 1);
     expect(after.slice(0, 3)).toEqual(["at 1", "settled", "START TRANSACTION"]);
+  });
+
+  it("opens the transaction again at the level the adapter reports, not the session's own", async () => {
+    // The adapter opened the unit's transaction at READ COMMITTED; a bare START TRANSACTION after
+    // the CREATE's implicit commit would run the row change at the session's REPEATABLE READ.
+    const create = "CREATE TABLE helper (id int)";
+    const count = "UPDATE counters SET n = n + 1";
+    const { adapter, sent } = mysqlAdapter({
+      isolation: { level: "read committed" },
+    });
+
+    await runMigrationStatements(adapter, [create, count], unit);
+
+    expect(sent.slice(sent.indexOf(create) + 1, sent.indexOf(count))).toEqual([
+      "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+      "START TRANSACTION",
+    ]);
   });
 
   /** The statements a unit sends, with `ledger` where its ledger write starts. */
@@ -257,5 +285,111 @@ describe("runUnitInTries on MySQL in one transaction", () => {
       count,
       busy,
     ]);
+  });
+
+  it("runs `reopened` first in each transaction opened again after a schema statement, never after the last", async () => {
+    // A lock taken before the first statement is let go by the CREATE's implicit commit; the
+    // caller takes it again before the row change, and not once the unit's last statement left
+    // the session in autocommit.
+    const create = "CREATE TABLE helper (id int)";
+    const count = "UPDATE counters SET n = n + 1";
+    const index = "CREATE INDEX helper_id ON helper (id)";
+    const { adapter, sent } = mysqlAdapter({});
+
+    await runUnitInTries(
+      adapter,
+      [create, count, index],
+      unit,
+      async () => {},
+      {
+        ...run,
+        before: () => {
+          sent.push("before");
+          return Promise.resolve();
+        },
+        reopened: () => {
+          sent.push("reopened");
+          return Promise.resolve();
+        },
+      }
+    );
+
+    const ofUnit = sent.filter(s => !s.includes("autocommit"));
+    expect(ofUnit).toEqual([
+      "before",
+      create,
+      "START TRANSACTION",
+      "reopened",
+      count,
+      index,
+    ]);
+  });
+});
+
+describe("runUnitInTries while a deleting save's hold is asked", () => {
+  const drops = ["DROP TABLE two", "DROP TABLE one"];
+
+  /** The unit run where `kept` answers for the save's hold, or with none: what it sent, and how it ended. */
+  async function ranWith(
+    kept?: (sent: readonly string[]) => boolean
+  ): Promise<{ events: string[]; failure: unknown }> {
+    const events: string[] = [];
+    const { adapter, sent } = mysqlAdapter({
+      failStatement: statement => {
+        events.push(statement);
+        return undefined;
+      },
+    });
+    const failure = await withSaveHoldAsked(
+      kept === undefined
+        ? undefined
+        : () => {
+            events.push("asked");
+            return Promise.resolve(kept(sent));
+          },
+      () =>
+        runUnitInTries(
+          adapter,
+          drops,
+          unit,
+          () => {
+            events.push("ledger");
+            return Promise.resolve();
+          },
+          run
+        )
+    ).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    return { events, failure };
+  }
+
+  it("asks before each statement, and not before the ledger write of what ran", async () => {
+    const { events, failure } = await ranWith(() => true);
+    expect(failure).toBeUndefined();
+    const [two, one] = drops.map(drop => events.indexOf(drop));
+    expect(events.slice(0, two)).toContain("asked");
+    expect(events.slice(two, one)).toContain("asked");
+    expect(events.slice(one)).not.toContain("asked");
+    expect(events.slice(one)).toContain("ledger");
+  });
+
+  it("sends no further statement, and records nothing, once the hold is lost", async () => {
+    const { events, failure } = await ranWith(
+      sent => !sent.includes("DROP TABLE two")
+    );
+    expect(isSaveHoldLost(failure)).toBe(true);
+    expect(events).toContain("DROP TABLE two");
+    expect(events).not.toContain("DROP TABLE one");
+    expect(events).not.toContain("ledger");
+  });
+
+  it("sends the same statements as a unit with no hold to ask", async () => {
+    const asked = await ranWith(() => true);
+    const alone = await ranWith();
+    expect(asked.events.filter(event => event !== "asked")).toEqual(
+      alone.events
+    );
   });
 });

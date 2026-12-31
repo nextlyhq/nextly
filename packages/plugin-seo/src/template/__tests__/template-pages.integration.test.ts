@@ -32,11 +32,13 @@ import { createDynamicHandlers } from "nextly/runtime";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { PRODUCTION_ADDRESSES_ENV } from "../../canonical";
 import { seoPlugin } from "../../plugin";
 import { resolveOrder } from "../../resolver/order";
 import { DEFAULT_TITLE_PATTERN } from "../../settings/patterns";
 import type { TemplateContext } from "../contract";
+
+/** The variable a deploy names its production addresses in, which core reads. */
+const PRODUCTION_ADDRESSES_ENV = "NEXTLY_PRODUCTION_ADDRESSES";
 
 /**
  * Where the media library keeps uploads in a test, as it serves them: the

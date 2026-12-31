@@ -104,3 +104,13 @@ export {
   type FieldStoragePrimitive,
   type StorageFieldType,
 } from "./binding-vocabulary";
+
+// Which stored rich-text nodes are links a reader follows. One predicate with
+// no imports, so a reader that may not load the root (a plugin, through the
+// SDK) asks the same rule the renderers do.
+export { isFollowedLink } from "./rich-text-link";
+
+// Which ids a video provider plays, asked before an id is placed in a player
+// address. No imports, so the CMS's HTML and the page renderer's provider table
+// read one rule, and a crafted id carries no path or query to the provider.
+export { isVideoId, isVimeoVideoId, isYouTubeVideoId } from "./rich-text-video";

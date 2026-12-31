@@ -1180,11 +1180,15 @@ export class CollectionService extends BaseService {
   ): Promise<CollectionEntry> {
     this.logger.debug("Updating entry", { collectionName, entryId });
 
+    // The one method that makes a dry run: taken off before the rest is
+    // forwarded, which refuses one anywhere else.
+    const { dryRun, ...forwarded } = context;
     const result = await this.entryService.updateEntry(
       {
         collectionName,
         entryId,
-        ...forwardedFromContext(context),
+        ...forwardedFromContext(forwarded),
+        ...(dryRun === undefined ? {} : { dryRun }),
       },
       data
     );
@@ -1207,7 +1211,9 @@ export class CollectionService extends BaseService {
       });
     }
 
-    this.logger.info("Entry updated", { collectionName, entryId });
+    if (result.dryRun !== true) {
+      this.logger.info("Entry updated", { collectionName, entryId });
+    }
 
     return result.data as CollectionEntry;
   }
@@ -1331,8 +1337,11 @@ export class CollectionService extends BaseService {
    */
   // Reached only through the DI container, which the dead-code gate cannot trace.
   // fallow-ignore-next-line unused-class-member
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
-    return this.entryService.rebuildMediaUsage(collectionName);
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
+    return this.entryService.rebuildMediaUsage(collectionName, heldLanguages);
   }
 
   /**
@@ -1481,6 +1490,11 @@ export class CollectionService extends BaseService {
       logContext: { collectionName, entryId },
     });
     this.collectTxDocument(tx, collectionName, entryId);
+    // And each entry a relation deleted with it: a release holding one is
+    // rechecked after the commit, as one holding the entry itself is.
+    for (const taken of result.takenAlong ?? []) {
+      this.collectTxDocument(tx, taken.collection, taken.entryId);
+    }
 
     this.logger.info("Entry deleted in transaction", {
       collectionName,

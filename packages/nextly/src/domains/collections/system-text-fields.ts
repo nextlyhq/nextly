@@ -36,10 +36,11 @@ const SLUG_FIELD: FieldDefinition = {
   admin: {
     placeholder: "my-entry-slug",
   },
-  validation: {
-    pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-    message: "Slug must be lowercase with hyphens only (e.g., my-entry-slug)",
-  },
+  // No pattern of its own: an address keeps the letters of every script,
+  // which a pattern compiled without the Unicode flag cannot express, and a
+  // saved address may hold capitals. The server's slug rule is the one check:
+  // it stores what is typed as an address and refuses, on `slug`, one it
+  // cannot store.
 };
 
 /** The names of the system `title` and `slug`, in the order they are added. */

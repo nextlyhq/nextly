@@ -49,7 +49,7 @@ function pluginWithPage(path = "/reports"): PluginMetadata {
 /** A plugin whose single page carries the given component/permission pair. */
 function pluginWithPageFields(
   component: string,
-  requiredPermission: string
+  requiredPermission: string | string[]
 ): PluginMetadata {
   return {
     name: "acme",
@@ -83,8 +83,8 @@ describe("usePluginPageRegistration", () => {
         requiredPermission: undefined,
         // Resolved at registration, where the plugin's slug is known. This
         // fixture declares no section and its plugin no placement, so the
-        // page lands under Plugins.
-        section: "plugins",
+        // page lights no rail entry.
+        section: "none",
       },
     ]);
     expect(locationChangeCount(spy)).toBe(1);
@@ -100,6 +100,29 @@ describe("usePluginPageRegistration", () => {
 
     expect(clearPluginPages).toHaveBeenCalled();
     expect(locationChangeCount(spy)).toBe(0);
+    spy.mockRestore();
+  });
+
+  /**
+   * A page's place decides the rail entry lit while it is open, so moving the
+   * page, by its own section or its plugin's placement, must re-resolve the
+   * open route as a new page would. A signature without the place stays the
+   * same and leaves the old entry lit.
+   */
+  it("re-emits when a page's place changes, though its address does not", () => {
+    const spy = vi.spyOn(window, "dispatchEvent");
+    const placed = (placement: string): PluginMetadata => ({
+      ...pluginWithPage(),
+      placement,
+    });
+    const { rerender } = renderWith([placed("settings")]);
+    expect(locationChangeCount(spy)).toBe(1);
+
+    rerender({ plugins: [placed("settings")] });
+    expect(locationChangeCount(spy)).toBe(1);
+
+    rerender({ plugins: [placed("standalone")] });
+    expect(locationChangeCount(spy)).toBe(2);
     spy.mockRestore();
   });
 
@@ -150,6 +173,33 @@ describe("usePluginPageRegistration", () => {
     rerender({ plugins: [pluginWithPageFields("a", "b:c")] });
 
     expect(locationChangeCount(spy)).toBe(2);
+    spy.mockRestore();
+  });
+
+  it("re-emits when a page's list of permissions changes, and not when it stays", () => {
+    const spy = vi.spyOn(window, "dispatchEvent");
+    const { rerender } = renderWith([
+      pluginWithPageFields("@acme/x/admin#Reports", ["read-reports"]),
+    ]);
+    expect(registerPluginPages).toHaveBeenLastCalledWith("acme", [
+      expect.objectContaining({ requiredPermission: ["read-reports"] }),
+    ]);
+    const before = locationChangeCount(spy);
+    rerender({
+      plugins: [
+        pluginWithPageFields("@acme/x/admin#Reports", ["read-reports"]),
+      ],
+    });
+    expect(locationChangeCount(spy)).toBe(before);
+    rerender({
+      plugins: [
+        pluginWithPageFields("@acme/x/admin#Reports", [
+          "read-reports",
+          "manage-reports",
+        ]),
+      ],
+    });
+    expect(locationChangeCount(spy)).toBe(before + 1);
     spy.mockRestore();
   });
 

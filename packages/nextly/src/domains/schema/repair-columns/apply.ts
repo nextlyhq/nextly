@@ -53,6 +53,7 @@ import { firstNoRetry, type TriggerTables } from "../busy-table/judge";
 import { triggerTables } from "../busy-table/run-unit";
 import { boundSessionTry, boundSqliteWait } from "../busy-table/session-try";
 import { NO_CONSENT, type DataLossConsent } from "../migrate/data-loss-consent";
+import { assertMayConsentToDataLoss } from "../migrate/data-loss-consent-check";
 import {
   executeTransaction,
   type MigrationTransaction,
@@ -584,6 +585,9 @@ class ApplyRun {
       };
     }
     if (verdict.covered) {
+      // The consent is honoured here, before this column's values are cleared: whoever may not
+      // consent to deleting data is refused first.
+      assertMayConsentToDataLoss();
       return { given: "flag", confirmed: null, flag: verdict.flag };
     }
     // The answer given before the lock; a column nobody was asked about (it became lossy since)
@@ -646,6 +650,8 @@ class ApplyRun {
     if (read.kind === "ran-out") return;
     const judged = read.value;
     if (findingClass(judged.finding) !== "lossy") return;
+    // A yes would consent to clearing values: whoever may not is refused before being asked.
+    assertMayConsentToDataLoss();
     const yes = await ask({
       table,
       column,

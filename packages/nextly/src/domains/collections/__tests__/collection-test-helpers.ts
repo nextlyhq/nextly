@@ -125,6 +125,11 @@ export function createMockAdapter(db: MockRecord): MockRecord {
       supportsFts: true,
     }),
     dialect: "postgresql",
+    // No transaction is open around a call these tests make.
+    transactionOpenInFlow: vi.fn().mockReturnValue(false),
+    // No optional core table is there, the trash included: a delete here is
+    // permanent, as on a database `nextly migrate` has not reached.
+    tableExistsThrough: vi.fn().mockResolvedValue(false),
     insert: vi.fn().mockResolvedValue({
       id: "new-entry-id",
       title: "Test",
@@ -161,6 +166,9 @@ export function createMockAdapter(db: MockRecord): MockRecord {
           getDrizzle: () => db,
           lockRow: vi.fn().mockResolvedValue(undefined),
           execute: vi.fn().mockResolvedValue([]),
+          // The collection's hold, which an entry write takes first in its transaction: on
+          // PostgreSQL its advisory lock, got at once here, as no save holds it.
+          queryStatement: vi.fn().mockResolvedValue([{ held: true }]),
           selectOne: vi.fn().mockResolvedValue(null),
           // No pending versions row: a delete reads them on the transaction
           // for the languages it removes. A write reads back the entry's
@@ -368,6 +376,8 @@ export function createMockHookRegistry(): MockRecord {
 
 export function createMockComponentDataService(): MockRecord {
   return {
+    // No field-group storage moves under a mocked service, so a failed read is not made again.
+    followedMove: vi.fn().mockResolvedValue(false),
     populateComponentDataMany: vi
       .fn()
       .mockImplementation((params: { entries: unknown[] }) =>
@@ -396,6 +406,10 @@ export function createMockComponentDataService(): MockRecord {
     // handing this the presence map resolved beforehand. Absent from the double,
     // the write threw partway and the failure read as a denied or errored save.
     saveComponentDataInTransaction: vi.fn().mockResolvedValue(undefined),
+    // A save asks which columns are named other than their fields: undefined, as the service
+    // answers where it must read the definitions to know; and no field here is kept per language.
+    getColumnsNamedApart: vi.fn().mockResolvedValue(undefined),
+    getTranslatedFieldNames: vi.fn().mockResolvedValue(undefined),
     // Asked before the caller opens its transaction, and its result is handed
     // to `saveComponentDataInTransaction`. An empty map is what production
     // returns when no localization is configured, which is the shape these

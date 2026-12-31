@@ -30,6 +30,13 @@ import {
 // before each test, so a test that moved the hook never decides the next one's layout.
 startTestFile();
 beforeEach(() => startTest());
+// Each test reads its migration fixtures anew: a fixture removed and another written in its place
+// may take its inode, at the same size and time (`domains/schema/migrate/read-unchanged`).
+// Through the global rather than that module, which a file may load with `node:fs/promises` mocked.
+beforeEach(() => {
+  delete (globalThis as { __nextly_readUnchanged?: unknown })
+    .__nextly_readUnchanged;
+});
 // And after each test, after the file's own hooks: a file whose tests move the hook ends as it
 // began, so the shared-module guard finds the singleton as the file found it, and the next file
 // in a shared worker starts from the setup's layout rather than the last test's.

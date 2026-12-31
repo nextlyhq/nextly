@@ -115,6 +115,28 @@ describe.each(getConfiguredTestDialects())(
       expect(placed).toBe(site.outer);
     });
 
+    it("carries the built-in screen sizes its styles use on a site that stores none", async () => {
+      // The card style is styled at "tablet", which a site stating no sizes
+      // has as the built-in Tablet at 1024px; the image's "phone" hide names
+      // no size this site has, so it stays home.
+      const t = await boot();
+      const site = await sourceSite(t, "none");
+      const { cookie } = await holding(t, READS_EVERYTHING);
+
+      const answer = await post(cookie, [
+        "transfer",
+        "patterns",
+        site.pattern,
+        "export",
+      ]);
+
+      expect(answer.status).toBe(200);
+      const file = answer.body as unknown as TransferFile;
+      expect(file.breakpoints).toEqual([
+        { id: "tablet", label: "Tablet", axis: "viewport", maxWidth: 1024 },
+      ]);
+    });
+
     it("carries a Layout's area components and no default mark", async () => {
       const t = await boot();
       const site = await sourceSite(t);

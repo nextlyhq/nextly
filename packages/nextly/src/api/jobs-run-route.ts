@@ -34,6 +34,7 @@ import {
   runJobsPass,
   type JobsPassDatabase,
 } from "../domains/jobs/jobs-runner";
+import { offerSiteUsage } from "../domains/usage-data/after-response";
 import { getCachedNextly } from "../init";
 
 import { respondMutation } from "./response-shapes";
@@ -113,6 +114,9 @@ export const runJobsRoute = withErrorHandler(
         }),
     });
 
+    // A pass can publish (a scheduled release), whatever the method the
+    // trigger used: the site's usage data is told the site may have changed.
+    offerSiteUsage({ mutating: true });
     return respondMutation("Background job pass completed.", result);
   }
 );

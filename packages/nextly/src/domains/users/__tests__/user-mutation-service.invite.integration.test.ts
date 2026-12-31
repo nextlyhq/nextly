@@ -52,10 +52,13 @@ async function setup(): Promise<{
   return { container, auth, db };
 }
 
-/** Pull the raw token out of an accept-invite link. */
+/**
+ * Pull the raw token out of an accept-invite link. With no site address, as
+ * here, the link is a path alone, so it is read against a placeholder origin.
+ */
 function tokenFromLink(link: string): string {
-  const token = new URL(link).searchParams.get("token");
-  if (!token) throw new Error(`no token in link: ${link}`);
+  const token = new URL(link, "http://site.invalid").searchParams.get("token");
+  if (!token) throw new Error("no token in the invite link");
   return token;
 }
 

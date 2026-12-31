@@ -38,7 +38,7 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "strict": true,
-    // The newest syntax the supported Node floor (22.12) runs. Only for checking:
+    // The newest syntax the supported Node floor (22.22.2) runs. Only for checking:
     // what is emitted, and for which runtime, is tsdown's `target`.
     "target": "ES2024"
   }

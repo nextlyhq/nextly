@@ -1,0 +1,44 @@
+---
+title: nextly api-keys
+description: An agent asks for a new API key on a site, and the person it acts for makes it by approving the request on the approval page.
+---
+
+<Callout type="warn">
+  Experimental. `nextly api-keys request`, its output and the approval page's
+  hand-over of the key may change in a later release.
+</Callout>
+
+An agent that needs an API key asks for one; it never makes one. `nextly api-keys request` sends the request through the site's command door, so it always runs with `--site <name>` (or `NEXTLY_SITE` set), with a command-line sign-in or an agent pass. On this machine it is refused naming `--site`, and an API key's call is refused too: a key never makes keys.
+
+```bash
+nextly api-keys request --name "Deploy bot" --token-type read-only --site live
+```
+
+Agents reach it as the operation `api-keys.request`.
+
+## Always the approval page
+
+The request waits for the person you act for on the site's approval page, on every site: staging and preview sites included, not only the live one. Nothing is made until they approve it there. The run ends with exit code 5 and the page's link, as every run waiting for approval does; with AI access Off, or above what the site's AI access level lets agents run, it is refused instead, and no request is made.
+
+Once approved, the key is made:
+
+- as the person's own key, whoever asked;
+- marked as an agent's key, which is never an input;
+- ending 30 days after it is made, or 7 or 90 days with `--expires-in`; a key from a request never lasts forever;
+- with no more rights than the person has: their reads (`read-only`), everything they may do (`full-access`), or a role's rights (`role-based`, with `--role-id`). The plan on the approval page names those rights in full, and says so when a key has full access.
+
+The key is shown once, to the person, on the approval page, with a button to copy it. They add it where the agent runs. If the page lost it (the site stopped after the key was made), the page says the key may have been made, and the person checks API keys and revokes it.
+
+## What the agent reads
+
+Never the key. Once the request ran, `nextly approvals get <id>` and its `--json` name the key's id, its prefix, its name and who holds it:
+
+```text
+API key 'Deploy bot' (prefix nx_live_ab12cd34) was made. Sara Malik holds it and will add it where the agent runs.
+```
+
+A person following the request in their own terminal reads the same line when it ends.
+
+## A database not migrated yet
+
+A key from a request carries the agent mark that `nextly migrate` adds to the database. On a database without it, the request is refused before anything is made, with `API_KEY_AGENT_MARK_NOT_MIGRATED`: run `nextly migrate`, then ask again.

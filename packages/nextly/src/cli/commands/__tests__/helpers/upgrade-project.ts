@@ -55,6 +55,39 @@ export function startNextlyRegistry(): Promise<LocalRegistry> {
   );
 }
 
+/** The Next.js range the framework registry's `nextly@MIDDLE` declares. */
+export const NEXT_RANGE = "^2.0.0";
+/** The versions of the stand-in `next`: one below the range, two inside it, one above. */
+export const NEXT_BELOW = "1.0.0";
+export const NEXT_NEWEST_INSIDE = "2.1.0";
+
+/**
+ * The registry of {@link startNextlyRegistry}, where `nextly@MIDDLE` declares a Next.js range as a
+ * release declares the one it runs on, and a stand-in `next` is served with versions below,
+ * inside and above it.
+ */
+export function startFrameworkRegistry(): Promise<LocalRegistry> {
+  return startLocalRegistry([
+    ...PACKAGES.map(name => ({
+      name,
+      versions: [STABLE, OLDEST, MIDDLE, UNSERVED, NEWEST, CANDIDATE],
+      tags: { latest: OLDEST, alpha: MIDDLE, beta: NEWEST },
+      ...(name === "nextly"
+        ? {
+            versionManifests: {
+              [MIDDLE]: { peerDependencies: { next: NEXT_RANGE } },
+            },
+          }
+        : {}),
+    })),
+    {
+      name: "next",
+      versions: [NEXT_BELOW, "2.0.0", NEXT_NEWEST_INSIDE, "3.0.0"],
+      tags: { latest: "3.0.0" },
+    },
+  ]);
+}
+
 /**
  * The environment a package manager and the CLI run with: none of the
  * settings the test runner's own package manager exports (its registry, its
@@ -166,6 +199,8 @@ export async function createProject(args: {
   devOnly?: readonly string[];
   /** Extra lines of the project's `.npmrc`. */
   npmrc?: readonly string[];
+  /** Other packages the project depends on, with their declared versions, such as `next`. */
+  others?: Readonly<Record<string, string>>;
 }): Promise<UpgradeProject> {
   const { manager, registry } = args;
   const dir = mkdtempSync(join(tmpdir(), `nextly-upgrade-${manager}-`));
@@ -181,12 +216,15 @@ export async function createProject(args: {
         private: true,
         ...(manager === "yarn" ? { packageManager: "yarn@4.9.2" } : {}),
         ...args.manifest,
-        dependencies: Object.fromEntries(
-          PACKAGES.filter(name => !devOnly.includes(name)).map(name => [
-            name,
-            versionOf(name),
-          ])
-        ),
+        dependencies: {
+          ...Object.fromEntries(
+            PACKAGES.filter(name => !devOnly.includes(name)).map(name => [
+              name,
+              versionOf(name),
+            ])
+          ),
+          ...args.others,
+        },
         ...(devOnly.length > 0
           ? {
               devDependencies: Object.fromEntries(

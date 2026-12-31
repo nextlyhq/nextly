@@ -1435,7 +1435,7 @@ describe("a contribution applied after its dependency moved on (sqlite)", () => 
     });
     const withContribution = built.specs.find(t => t.name === "host__items")!;
     const baseline = (await tablesByDialect("host", "host", [hostV1])).sqlite;
-    return { withContribution, baseline };
+    return { withContribution, baseline, schema: built };
   }
 
   async function modules() {
@@ -1499,6 +1499,79 @@ describe("a contribution applied after its dependency moved on (sqlite)", () => 
       }>
     ).map(c => c.name);
   }
+
+  it("records no owner row for a contribution whose module failed part way, when the run fails", async () => {
+    const { hostFirst, contribFirst } = await modules();
+    const { schema } = await hostItemsAtV1();
+    // The contribution's module adds its column, then fails: its transaction takes the column back.
+    const broken = {
+      ...contribFirst,
+      dialects: {
+        ...contribFirst.dialects,
+        sqlite: {
+          ...contribFirst.dialects.sqlite,
+          up: [
+            ...contribFirst.dialects.sqlite.up,
+            "SELECT * FROM contrib_no_such_table",
+          ],
+        },
+      },
+    };
+    const failing = { ...broken, checksum: migrationChecksum(broken) };
+    const migrationsDir = mkdtempSync(join(tmpdir(), "nx-failed-module-"));
+    const adapter = {
+      ...adapterFor(sqlite),
+      tableExists: async (name: string) =>
+        (await adapterFor(sqlite).listTables()).includes(name),
+    };
+    try {
+      await expect(
+        migrateCore({
+          extensionSchema: schema,
+          dialect: DIALECT,
+          db,
+          adapter,
+          migrationsDir,
+          logger: createLogger({ quiet: true }),
+          lockMode: "fail-fast",
+          // `adapterFor` is a statement-level double the schema lock cannot hold; the lock is
+          // exercised against real databases in its own suites.
+          withLock: async (
+            _adapter: unknown,
+            _dialect: unknown,
+            fn: () => Promise<unknown>
+          ) => ({ ran: true as const, value: await fn() }),
+          pluginMigrationSets: [
+            {
+              pluginName: "host",
+              pluginVersion: "1.0.0",
+              migrations: [hostFirst],
+            },
+            {
+              pluginName: "contrib",
+              pluginVersion: "1.0.0",
+              migrations: [failing],
+            },
+          ],
+          pluginsWithMigrations: new Set(["host", "contrib"]),
+          declaredPlugins: new Set(["host", "contrib"]),
+        } as never)
+      ).rejects.toThrow();
+
+      // The controls: the dependency's table is there, without the column the failed module added.
+      expect(columnsOfItems()).toContain("id");
+      expect(columnsOfItems()).not.toContain("extra");
+      // And no row claims the column the module never made.
+      const rows = sqlite
+        .prepare(
+          "SELECT owner_id FROM nextly_schema_owners WHERE table_name = 'host__items' AND element_name = 'extra'"
+        )
+        .all();
+      expect(rows).toEqual([]);
+    } finally {
+      rmSync(migrationsDir, { recursive: true, force: true });
+    }
+  });
 
   it("applies the contribution on a table the dependency has since changed", async () => {
     const { hostFirst, hostSecond, contribFirst } = await modules();

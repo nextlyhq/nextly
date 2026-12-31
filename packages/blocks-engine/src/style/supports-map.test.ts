@@ -59,3 +59,31 @@ describe("the styles a block's supports keep", () => {
     expect(skipped).toBe(0);
   });
 });
+
+describe("the Disabled state, kept only by a block that may be disabled", () => {
+  const PRESSED_AND_DISABLED = {
+    active: { base: { color: "navy" } },
+    disabled: { base: { color: "gray", opacity: 0.5 } },
+  } as unknown as NodeStyles;
+
+  it("keeps Disabled for a block that declares it may be disabled", () => {
+    const { styles, skipped } = supportedStylesOf(
+      PRESSED_AND_DISABLED,
+      { color: true, effects: true },
+      { mayBeDisabled: true }
+    );
+    expect(styles).toEqual(PRESSED_AND_DISABLED);
+    expect(skipped).toBe(0);
+  });
+
+  it("leaves Disabled out for any other block, counting each value", () => {
+    // A Box given a Button's style would otherwise store rules that can
+    // never match, and saving refuses them.
+    const { styles, skipped } = supportedStylesOf(PRESSED_AND_DISABLED, {
+      color: true,
+      effects: true,
+    });
+    expect(styles).toEqual({ active: { base: { color: "navy" } } });
+    expect(skipped).toBe(2);
+  });
+});

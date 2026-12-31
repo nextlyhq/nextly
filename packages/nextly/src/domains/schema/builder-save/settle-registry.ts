@@ -14,7 +14,10 @@ import type { AddressKind } from "../../../shared/address-rule";
 import { canonicalJson } from "../../../shared/lib/canonical-json";
 import { adapterForReads } from "../../../shared/lib/read-transaction-scope";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
-import { mediaUsageTablePresent } from "../../versions/entity-teardown";
+import {
+  mediaUsageTablePresent,
+  recentItemsPresent,
+} from "../../versions/entity-teardown";
 import { removeRegistryRow } from "../migrate/registry-row-removal";
 import { inRegistryStep, writeRegistryRows } from "../schema-version";
 
@@ -73,6 +76,9 @@ async function removeRow(
         ),
         mediaUsagePresent: await inRegistryStep(adapter, () =>
           mediaUsageTablePresent(adapter, undefined, view)
+        ),
+        recentItemsPresent: await inRegistryStep(adapter, () =>
+          recentItemsPresent(adapter, undefined, view)
         ),
       };
       await removeRegistryRow({ tx, view, tables }, kind, slug);

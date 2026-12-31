@@ -64,7 +64,9 @@ function openPanel(regions?: readonly CanvasRegion[]) {
       {...(regions === undefined ? {} : { regions })}
     />
   );
-  fireEvent.click(screen.getByRole("button", { name: /^Page data/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Content this page loads/ })
+  );
   return select;
 }
 
@@ -102,14 +104,16 @@ describe("a count that could not be made", () => {
       />
     );
     const meter = screen.getByRole("button", {
-      name: "Page data: couldn't count. Retry",
+      name: "Content this page loads: couldn’t count. Retry",
     });
     expect(meter.getAttribute("title")).toBe(
-      "Page data: couldn't count. Retry"
+      "Content this page loads: couldn’t count. Retry"
     );
     // Never "Counting": the count is not on its way.
     expect(meter.getAttribute("aria-busy")).toBeNull();
-    expect(meter.textContent).toBe("Page data: couldn't count · Retry");
+    expect(meter.textContent).toBe(
+      "Content this page loads: couldn’t count · Retry"
+    );
     // No circling arrow or spinner, which would read as a count still on
     // its way.
     expect(meter.querySelector("svg")).toBeNull();
@@ -124,8 +128,12 @@ describe("a count that could not be made", () => {
     const { rerender } = render(
       <ReadBudgetMeter report={over} editor={editor} />
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Page data/ }));
-    expect(screen.getByRole("dialog", { name: "Page data" })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Content this page loads/ })
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Content this page loads" })
+    ).toBeTruthy();
     rerender(
       <ReadBudgetMeter
         report={undefined}

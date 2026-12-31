@@ -30,6 +30,7 @@ import {
   perRequestNotFound,
 } from "./next-blocks-route";
 import { buildContentRoute, contentMissHandler } from "./next-content-route";
+import { defaultOnlyProvider } from "./next-layouts";
 import type {
   BlocksPageConfig,
   BlocksSinglePageConfig,
@@ -103,16 +104,23 @@ function blocksSingleConfig(
     revalidate: _revalidate,
     draft: _draft,
     trustedCollections: _trustedCollections,
-    // Withheld even from a JavaScript caller who passes it anyway, which the
-    // type above refuses: a Single route draws no regions.
-    layouts: _layouts,
+    // Replaced below by a copy that follows the site's default, so the page
+    // route's own provider never reaches a Single.
+    layouts,
     ...blocksOptions
-  } = config as BlocksSinglePageConfig & { layouts?: unknown };
+  } = config;
+  // Checked here, when the route is built, as the page route checks its own:
+  // a provider of the wrong shape fails at boot rather than as stale regions.
+  const singleLayouts = defaultOnlyProvider(layouts);
 
   const routeConfig = blocksRouteConfig(
     {
       ...blocksOptions,
       collections: [slug],
+      // The site's default header and footer, through the page route's one
+      // path to them: the same reads, tags, posture and query budget as a
+      // page that follows the default. A Single has no picker of its own.
+      ...(singleLayouts === undefined ? {} : { layouts: singleLayouts }),
       // The LITERAL intent, carried; the hook, still not. `draft: true` is a
       // statement about what this route serves, and the reads it governs here —
       // the components a page embeds and the media they reference — are the

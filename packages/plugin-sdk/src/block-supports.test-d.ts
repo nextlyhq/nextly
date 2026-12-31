@@ -29,5 +29,7 @@ export const AUTHORING_SUPPORTS: {
   container: [],
   list: [],
   disclosure: [],
+  icon: [],
+  menu: [],
   customCss: [],
 };

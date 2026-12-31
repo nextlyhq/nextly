@@ -38,7 +38,7 @@ const loaded = vi.hoisted(() => ({
 // `../program` imports every command, `migrate` with its whole graph among
 // them; the command under test needs only its context factory, and is handed
 // its context here anyway.
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({
     logger: {
       debug: () => {},

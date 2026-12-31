@@ -53,6 +53,21 @@ describe("TextMarkdown", () => {
     expect(link?.getAttribute("target")).toBeNull();
   });
 
+  it("keeps a fenced code block's lines and tab indentation", async () => {
+    // Lexical's Markdown import writes a code block as a line break per line
+    // and a tab node per tab from 0.54, where it kept one text holding `\n`
+    // and `\t`. Read back with each `<br>` as the line end it draws, so the
+    // assertion is about what the card shows, whichever shape draws it: a
+    // line or a tab that went missing on the way fails here.
+    const root = await drawn("## Snippet\n\n```js\nif (x) {\n\ty();\n}\n```");
+    const shown = root.querySelector("code")?.cloneNode(true);
+    if (!(shown instanceof HTMLElement)) throw new Error("no code block drawn");
+    for (const lineEnd of shown.querySelectorAll("br")) {
+      lineEnd.replaceWith("\n");
+    }
+    expect(shown.textContent).toBe("if (x) {\n\ty();\n}");
+  });
+
   it("shows raw HTML as the text it is", async () => {
     // 🔴 No transformer parses HTML, so a tag in the markdown is a text node
     // whose text is the tag. Asserted on BOTH halves: the text is present and
@@ -128,9 +143,9 @@ describe("TextMarkdown", () => {
   });
 
   it("shows a numeric reference no code point can hold as the replacement character, wherever it is written", async () => {
-    // 🔴 The library decodes `&#1114112;` by throwing, inside the conversion
-    // of the whole card, and an editor whose initial state threw commits
-    // nothing: one such reference blanked every other line. It unescapes
+    // 🔴 Lexical before 0.53 decoded `&#1114112;` by throwing, inside the
+    // conversion of the whole card, and an editor whose initial state threw
+    // commits nothing: one such reference blanked every other line. It unescapes
     // every text node, a link's title and a link's destination alike, so a
     // guard on destinations alone left the prose and the title able to blank
     // the card. Decoded once, before the library is asked, to what a browser
@@ -149,9 +164,10 @@ describe("TextMarkdown", () => {
   });
 
   it("draws an ESCAPED reference no code point can hold as the replacement character, and the rest with it", async () => {
-    // 🔴 The library drops the backslash before `#` or `;` and THEN decodes,
-    // so these reached its decoder as `&#1114112;` and threw -- past a decode
-    // that matched only the unescaped spelling -- and the card was blank.
+    // 🔴 Lexical before 0.53 dropped the backslash before `#` or `;` and THEN
+    // decoded, so these reached its decoder as `&#1114112;` and threw -- past
+    // a decode that matched only the unescaped spelling -- and the card was
+    // blank. The card still reads them as the reference they spell.
     const root = await drawn(
       "## Still here\n\nPrice &#1114112\\; each, and &\\#1114112; too."
     );

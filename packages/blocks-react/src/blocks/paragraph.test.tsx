@@ -134,14 +134,21 @@ describe("core/text: what it draws", () => {
     );
   });
 
-  it("drops an inline style and any mark but bold and italic", () => {
+  it("drops an inline style but the words' colours, and any mark but bold and italic", () => {
     const out = draw(
       value(
-        { type: "text", text: "red", format: 0, style: "color: red" },
+        {
+          type: "text",
+          text: "red",
+          format: 0,
+          style: "font-size: 40px; color: red",
+        },
         words(" under", TEXT_FORMAT.UNDERLINE)
       )
     );
-    expect(out).toBe('<p class="nx-n1">red under</p>');
+    expect(out).toBe(
+      '<p class="nx-n1"><span style="color:red">red</span> under</p>'
+    );
   });
 
   it("keeps a bound date's machine-readable value", () => {

@@ -110,11 +110,13 @@ describe.each(getConfiguredTestDialects())(
           },
           overrideAccess: true,
         });
+        // Not "main": the start's own seed of the site's default Layout,
+        // settled before the case acts, holds that address already.
         const set = await t.nextly.create({
           collection: LAYOUTS_SLUG,
           data: {
-            title: "Main",
-            slug: "main",
+            title: "Landing",
+            slug: "landing",
             status: "published",
             areas: [{ area: "header", component: String(header.item.id) }],
           },

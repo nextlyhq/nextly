@@ -5,7 +5,7 @@ import {
   getSidebarSinglesForLanding,
 } from "../sidebar-landing";
 
-import type { AdminBranding } from "@admin/types/branding";
+import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 import { buildCapabilities } from "@admin/hooks/useCurrentUserPermissions";
 import type { AdminCapabilities } from "@admin/types/permissions";
@@ -22,7 +22,26 @@ const superAdmin: AdminCapabilities = buildCapabilities([], true, {
   entities: {},
 });
 
-const noBranding: AdminBranding = {};
+/**
+ * The Content menu's headings listing every one of `collections` and
+ * `singles`, as the server answers them: the tests about order hand the whole
+ * list to the menu, so only the order is judged.
+ */
+function menuListing(
+  collections: readonly ApiCollection[],
+  singles: readonly ApiSingle[] = []
+): ContentMenuGroup[] {
+  return [
+    {
+      kind: "collections",
+      items: collections.map(c => ({ kind: "collection", slug: c.name })),
+    },
+    {
+      kind: "singles",
+      items: singles.map(s => ({ kind: "single", slug: s.slug })),
+    },
+  ];
+}
 
 function makeCollection(
   name: string,
@@ -66,7 +85,7 @@ describe("getSidebarCollectionsForLanding", () => {
   it("returns an empty array when items is empty", () => {
     expect(
       getSidebarCollectionsForLanding([], {
-        branding: noBranding,
+        groups: [],
         capabilities: superAdmin,
         pinnedCollections: new Set(),
       })
@@ -79,7 +98,7 @@ describe("getSidebarCollectionsForLanding", () => {
       makeCollection("posts", { order: 50 }),
     ];
     const result = getSidebarCollectionsForLanding(items, {
-      branding: noBranding,
+      groups: menuListing(items),
       capabilities: superAdmin,
       pinnedCollections: new Set(["posts"]),
     });
@@ -92,7 +111,7 @@ describe("getSidebarCollectionsForLanding", () => {
       makeCollection("alligators", { order: 5 }),
     ];
     const result = getSidebarCollectionsForLanding(items, {
-      branding: noBranding,
+      groups: menuListing(items),
       capabilities: superAdmin,
       pinnedCollections: new Set(),
     });
@@ -105,7 +124,7 @@ describe("getSidebarCollectionsForLanding", () => {
       makeCollection("alligators", { order: 100, pluralLabel: "Alligators" }),
     ];
     const result = getSidebarCollectionsForLanding(items, {
-      branding: noBranding,
+      groups: menuListing(items),
       capabilities: superAdmin,
       pinnedCollections: new Set(),
     });
@@ -118,61 +137,64 @@ describe("getSidebarCollectionsForLanding", () => {
       makeCollection("implicit"), // no order — defaults to 100
     ];
     const result = getSidebarCollectionsForLanding(items, {
-      branding: noBranding,
+      groups: menuListing(items),
       capabilities: superAdmin,
       pinnedCollections: new Set(),
     });
     expect(result.map(c => c.name)).toEqual(["explicit", "implicit"]);
   });
 
-  it("excludes hidden collections", () => {
-    const items = [
-      makeCollection("visible"),
-      makeCollection("hidden", { hidden: true }),
-    ];
-    const result = getSidebarCollectionsForLanding(items, {
-      branding: noBranding,
-      capabilities: superAdmin,
-      pinnedCollections: new Set(),
-    });
-    expect(result.map(c => c.name)).toEqual(["visible"]);
-  });
-
-  it("excludes plugin collections by default but includes them when plugin metadata sets placement to 'collections'", () => {
+  it("lists exactly the collections the Content menu's headings list, a plugin's collection placed outside Collections included", () => {
     const items = [
       makeCollection("posts"),
+      // A plugin's content collection the server lists under Content.
+      makeCollection("pages"),
+      // A plugin collection its plugin's own place lists instead.
       makeCollection("forms", { isPlugin: true }),
+      // Hidden, so no heading lists it.
+      makeCollection("audit", { hidden: true }),
+      // A plugin collection in a plugin group of the menu's own.
+      makeCollection("products", { isPlugin: true }),
     ];
-    // First: with no plugin metadata, the plugin collection is excluded.
-    const withoutMeta = getSidebarCollectionsForLanding(items, {
-      branding: { plugins: [] },
-      capabilities: superAdmin,
-      pinnedCollections: new Set(),
-    });
-    expect(withoutMeta.map(c => c.name)).toEqual(["posts"]);
-
-    // Then: metadata that places the plugin's collection in the
-    // "collections" section pulls it back in.
-    const withMeta = getSidebarCollectionsForLanding(items, {
-      branding: {
-        plugins: [
-          {
-            name: "form-builder",
-            collections: ["forms"],
-            placement: "collections",
-          },
+    const groups: ContentMenuGroup[] = [
+      {
+        kind: "collections",
+        items: [
+          { kind: "collection", slug: "posts" },
+          { kind: "collection", slug: "pages" },
         ],
       },
+      {
+        kind: "plugin",
+        plugin: "shop",
+        items: [{ kind: "collection", slug: "products" }],
+      },
+    ];
+    const result = getSidebarCollectionsForLanding(items, {
+      groups,
       capabilities: superAdmin,
       pinnedCollections: new Set(),
     });
-    expect(withMeta.map(c => c.name).sort()).toEqual(["forms", "posts"]);
+    expect(result.map(c => c.name).sort()).toEqual([
+      "pages",
+      "posts",
+      "products",
+    ]);
+  });
+
+  it("lists no collection while the menu's headings list none", () => {
+    const result = getSidebarCollectionsForLanding([makeCollection("posts")], {
+      groups: [],
+      capabilities: superAdmin,
+      pinnedCollections: new Set(),
+    });
+    expect(result).toEqual([]);
   });
 });
 
-describe("getSidebarCollectionsForLanding with sidebar groups", () => {
-  const deps = (pinned: string[] = []) => ({
-    branding: noBranding,
+describe("getSidebarCollectionsForLanding with Content menu groups", () => {
+  const deps = (items: ApiCollection[], pinned: string[] = []) => ({
+    groups: menuListing(items),
     capabilities: superAdmin,
     pinnedCollections: new Set(pinned),
   });
@@ -180,43 +202,47 @@ describe("getSidebarCollectionsForLanding with sidebar groups", () => {
   it("lists a collection naming a group of its own, before the ungrouped ones", () => {
     const items = [
       makeCollection("posts", { order: 1 }),
-      makeCollection("products", { sidebarGroup: "shop", order: 50 }),
+      makeCollection("products", { group: "Shop", order: 50 }),
     ];
     expect(
-      getSidebarCollectionsForLanding(items, deps()).map(c => c.name)
+      getSidebarCollectionsForLanding(items, deps(items)).map(c => c.name)
     ).toEqual(["products", "posts"]);
   });
 
   it("puts each group where its first collection appears, its collections together", () => {
     const items = [
-      makeCollection("newsletters", { sidebarGroup: "marketing", order: 30 }),
-      makeCollection("products", { sidebarGroup: "shop", order: 20 }),
-      makeCollection("case-studies", { sidebarGroup: "marketing", order: 10 }),
-      makeCollection("orders", { sidebarGroup: "shop", order: 40 }),
+      makeCollection("newsletters", { group: "Marketing", order: 30 }),
+      makeCollection("products", { group: "Shop", order: 20 }),
+      makeCollection("case-studies", { group: "Marketing", order: 10 }),
+      makeCollection("orders", { group: "Shop", order: 40 }),
     ];
     expect(
-      getSidebarCollectionsForLanding(items, deps()).map(c => c.name)
+      getSidebarCollectionsForLanding(items, deps(items)).map(c => c.name)
     ).toEqual(["case-studies", "newsletters", "products", "orders"]);
   });
 
   it("moves a pinned collection up its own group, not its group past others", () => {
     const items = [
-      makeCollection("case-studies", { sidebarGroup: "marketing", order: 10 }),
-      makeCollection("products", { sidebarGroup: "shop", order: 20 }),
-      makeCollection("orders", { sidebarGroup: "shop", order: 40 }),
+      makeCollection("case-studies", { group: "Marketing", order: 10 }),
+      makeCollection("products", { group: "Shop", order: 20 }),
+      makeCollection("orders", { group: "Shop", order: 40 }),
     ];
     expect(
-      getSidebarCollectionsForLanding(items, deps(["orders"])).map(c => c.name)
+      getSidebarCollectionsForLanding(items, deps(items, ["orders"])).map(
+        c => c.name
+      )
     ).toEqual(["case-studies", "orders", "products"]);
   });
 
+  // The server answers no `group` for a `sidebarGroup` naming a built-in
+  // section, so the collection is ungrouped.
   it("reads the built-in section's name as no group", () => {
     const items = [
       makeCollection("pages", { sidebarGroup: "collections", order: 1 }),
-      makeCollection("products", { sidebarGroup: "shop", order: 50 }),
+      makeCollection("products", { group: "Shop", order: 50 }),
     ];
     expect(
-      getSidebarCollectionsForLanding(items, deps()).map(c => c.name)
+      getSidebarCollectionsForLanding(items, deps(items)).map(c => c.name)
     ).toEqual(["products", "pages"]);
   });
 });
@@ -229,6 +255,7 @@ describe("getSidebarSinglesForLanding", () => {
       makeSingle("kittens", { order: 5 }),
     ];
     const result = getSidebarSinglesForLanding(items, {
+      groups: menuListing([], items),
       capabilities: superAdmin,
       pinnedSingles: new Set(["kittens"]),
     });
@@ -245,21 +272,27 @@ describe("getSidebarSinglesForLanding", () => {
       makeSingle("footer", { order: 5 }),
     ];
     const result = getSidebarSinglesForLanding(items, {
+      groups: menuListing([], items),
       capabilities: superAdmin,
       pinnedSingles: new Set(),
     });
     expect(result.map(s => s.slug)).toEqual(["banner", "footer"]);
   });
 
-  it("excludes hidden singles", () => {
+  it("lists exactly the Singles the Content menu's headings list", () => {
     const items = [
-      makeSingle("visible"),
+      makeSingle("homepage"),
+      makeSingle("site-style"),
       makeSingle("hidden", { hidden: true }),
     ];
+    const groups: ContentMenuGroup[] = [
+      { kind: "singles", items: [{ kind: "single", slug: "homepage" }] },
+    ];
     const result = getSidebarSinglesForLanding(items, {
+      groups,
       capabilities: superAdmin,
       pinnedSingles: new Set(),
     });
-    expect(result.map(s => s.slug)).toEqual(["visible"]);
+    expect(result.map(s => s.slug)).toEqual(["homepage"]);
   });
 });

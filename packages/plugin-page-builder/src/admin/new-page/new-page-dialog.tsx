@@ -10,8 +10,7 @@
  *   form for an author who may not change it.
  * - From the builder ({@link useNewPageDialog}): the Pages panel's "New
  *   page", and the page menu's. It makes the page in the collection of the
- *   page on screen, offers "Type" where more than one kind of page opens in
- *   the builder, and first asks about unsaved work on the page on screen.
+ *   page on screen, and first asks about unsaved work on the page on screen.
  *
  * Below 600 px wide it is a full-height sheet from either place.
  *
@@ -27,7 +26,10 @@ import { Dialog, DialogContent, DialogTitle } from "@nextlyhq/ui";
 import { useCallback, useRef, useState, type JSX, type ReactNode } from "react";
 
 import type { CreatedPageItem } from "../../pages-write-contract";
-import { builderAddress, entryCreatePath } from "../editor/builder-address";
+import {
+  builderAddress,
+  entryCreatePath,
+} from "../editor/mount/builder-address";
 
 import { NewPageForm, type UnsavedWorkAsk } from "./new-page-form";
 import { UnsavedWorkQuestion, useUnsavedQuestion } from "./new-page-unsaved";
@@ -36,8 +38,9 @@ import { newPageTitle } from "./new-page-words";
 /**
  * The body of the dialog the admin opens from a list's "+ New".
  *
- * The admin offers it on every collection whose main field is a Page Builder
- * field, and some of those hold no pages (a field that takes only components
+ * The admin offers it on every collection whose entries open in the page
+ * editor, which is every one with a Page Builder field wherever it sits, and
+ * some of those hold no pages (a field that takes only components
  * or patterns). The route is the one judge of which do, by the pages
  * search's reading, so a collection it refuses is handed to its ordinary
  * create form.
@@ -146,7 +149,6 @@ export function useNewPageDialog(onScreen: PageOnScreen): NewPageDialogControl {
           {collection === null ? null : (
             <NewPageForm
               collection={collection}
-              offerType
               {...(unsaved === undefined ? {} : { unsaved })}
               onFacts={onFacts}
               onCancel={close}

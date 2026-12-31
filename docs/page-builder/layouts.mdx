@@ -1,77 +1,60 @@
 ---
 title: Header & footer
-description: Choose which header and footer wrap your pages, set the site's default header & footer set, and switch them off for one page.
+description: Choose a page's header and its footer separately, keep a default header and footer for the site, and draw them around your pages.
 ---
 
-A header & footer set says which components fill the areas around a page, such as its header and
-footer. Header & footer sets live under **Page Builder → Header & footer** in the admin. A header & footer set is
-published like a component: its draft can change without the site seeing it until you
-publish.
+A page is drawn between a header and a footer. Headers and footers are components, marked
+**Use as: Header** (or **Footer**). A page chooses its header and its footer separately, and
+the site keeps one default header and one default footer that every page follows until it
+chooses its own.
+
+Headers and footers are listed with every other component, in the Page Builder's
+**Components** list. Its tabs, **All**, **Headers**, **Footers** and **Other**, each with its
+count, narrow the list by **Use as**: **Other** holds every component used **Anywhere**. The
+site's default header and footer are marked **Site default** there. To make a component a
+header, set its **Use as** to **Header**; set it back to **Anywhere** to use it only inside
+pages. The site's default header and footer are chosen in the Page Builder's **Settings**.
 
 <Callout type="warn">
-  Header & footer sets are experimental: the fields, the default's rules and the
-  route option may still change before they are marked stable. A page route
-  draws header & footer sets once it turns them on; see [Draw pages inside their
-  header and footer](#draw-pages-inside-their-header-and-footer).
+  Headers and footers chosen per page are experimental: the fields, the rule and
+  the route option may still change before they are marked stable. A page route
+  draws them once it turns them on; see [Draw pages inside their header and
+  footer](#draw-pages-inside-their-header-and-footer).
 </Callout>
 
-## Which header & footer set a page gets
+## Which header and footer a page gets
 
-Each page has two settings:
+For each part, its header and its footer, a page stores one of three choices:
 
-- **Header & footer**: the header & footer set the page asks for. Leave it empty to use the site's default
-  header & footer set, which is what most pages do.
-- **No header or footer**: asks for no header & footer set at all. It always wins, even when the
-  page also names a header & footer set, so a landing page you switched off stays switched off.
+- **Site default**: nothing stored for the part. The page draws the site's default header (or
+  footer), so it follows the site when the default changes. Most pages do this.
+- **A component**: the header (or footer) component the page names, in the page's `header` (or
+  `footer`) field.
+- **None**: the page's `noHeader` (or `noFooter`) switch. None wins over a component the same
+  part also names.
 
-The rule for which header & footer set a page gets is: the switch first, then the header & footer set the page
-names while it is published, then the site's default while it is published, and
-otherwise none. So a page naming a header & footer set that is not published (or was deleted) gets
-the site's default, and a page whose default is not usable gets no header or footer.
-`effectiveLayoutFor` from `@nextlyhq/plugin-page-builder` answers this for a stored
-page; it is experimental.
+Each part is resolved on its own, by one rule that the page route, the editor, the "shown on"
+page counts and the binding report all use: None first, then the component the page names while
+it is published, then the site's default for that part while it is published, and otherwise
+none. So a Black Friday page that names the Promo header keeps following the site's footer, and
+when the site's default footer changes, it draws the new one.
 
-### Choose a page's header & footer set
+A page naming a component that is not published yet draws the site's default for that part
+until it is. Publishing such a page tells you so afterwards: "This page's header is not
+published, so the site's default header shows until it is published." (or "…so no header shows…"
+when the site has no default header).
 
-Both settings are one choice, made in one place. The **Header & footer** menu sits in the
-editor's **Settings**, in the page settings beside the canvas, and on the page's Page Builder card
-in the entry form, and reads the same in each. Every item has a small picture of the set, its
-header above its footer, drawn from the published set as a visitor gets it, then its name and a
-short note. It offers, in order:
+`effectivePartsFor` from `@nextlyhq/plugin-page-builder` answers, for a stored page, which
+header and which footer it draws and why; the rule itself is `resolvePageParts` from
+`@nextlyhq/blocks-engine`. Both are experimental.
 
-- **Site default**, with the default set's name, such as **Site default (Main)**, and the note
-  "Follows the site if the default changes". It reads **Site default (none set)** when the site has
-  no published default. The default set is not listed again under its own name.
-- Each other published set, noted "Header and footer", "Header only" or "Footer only". A set that
-  holds no header and no footer is not offered: choose **None** instead.
-- Each set that is not published yet, noted "Not published: the site default shows until it is"
-  (or "…no header or footer shows…" when the site has no usable default).
-- **None**, noted "No header or footer".
-- **Manage headers & footers**: in the editor's Page settings, it closes Settings and
-  opens the **Pages** panel on its **Header & footer** sets. On an entry's own form it
-  opens the list of sets in a new tab.
+### Choose a page's header and footer
 
-A page that already names a set the menu would not offer, such as the default set by its own name
-or an empty set, keeps it shown and selected. With more than ten sets, the menu has a **Search
-headers & footers** field above the list, matched by the database as the site's own search is.
-
-The line under the menu says which header & footer set is in effect and why, for example "Follows
-the site default, Main, because this page doesn't choose its own header & footer set." or "Landing
-(not published, so the site default shows)". A page naming a set the author cannot see, or one that
-was deleted, says so. When the sets can't be loaded the menu says "Couldn't load headers & footers"
-with **Try again**. An author who may not read header & footer sets sees the choice but cannot
-change it.
-
-### The header & footer set's regions in the editor
-
-The editor draws the header and footer of the header & footer set in effect around the page, as a
-visitor gets them: the published header & footer set and the published versions of its components.
-Changing the menu redraws them at once, and the choice is stored with the page's next save.
-
-A click on the header or footer selects it, and the sidebar says where it comes from and how
-many pages show it. Each is one Tab stop on the canvas: Enter selects it. Layers lists them
-above and below the page's blocks. When the header & footer set or one of its components has
-changes that are not published yet, the sidebar says "Draft changes not live" and names which.
+In the editor's Page settings, a page has two rows, **Header** and **Footer**. Each is a menu with
+a picture of every choice: **Site default** (with the default's own name under it), the site's
+other headers (or footers), and **None**. Selecting the header (or footer) on the canvas offers
+the same list as **Use another header on this page** (or footer), beside **Edit header**. A
+choice changes this page only.
 
 ### Edit the header or footer on the page
 
@@ -84,8 +67,6 @@ to the header. A click on the dimmed page changes nothing and highlights **Done*
 
 - **Save header** stores your changes as a draft; visitors still see the published header.
 - **Publish header** asks "Publish the header to 11 pages?" first.
-- If you changed a shared style meanwhile, **Save header** and **Publish header** wait for it
-  to be saved first, and save nothing while it couldn't be, as the page's **Save** does.
 - **Undo** and **Redo** step through the header's changes only, starting from when you came
   in. After **Done** they step through the page's again, which are kept as you left them.
 - **Done**, or Escape with nothing selected in the header, goes back to the page. With
@@ -95,341 +76,126 @@ to the header. A click on the dimmed page changes nothing and highlights **Done*
 
 Your page's own unsaved changes stay unsaved and untouched; save them with the page's **Save**
 after **Done**. If someone else has the header open, it doesn't open, and the editor says who
-has it: "Ana Diaz is editing this header. Try again when they're done." Leaving the editor or
-reloading with unsaved header changes asks first, as it does for the page. If the browser
-closes, or someone else takes over the page while you edit its header, the header's changes are
-kept as its recovery point, offered when it is next opened. The header's variants are edited in
-its own view, not here: the inspector says so, and its **Edit component** button opens that view,
-asking first about unsaved header changes as **Done** does.
+has it.
 
-### Open a header & footer set in the builder
+## The default header & footer
 
-A header & footer set opens in the builder as a screen of its own: from its row in the Pages
-panel's **Header & footer** group, or from **Open in builder** on the admin's Header & footer
-list or in a set's form. **+ New header & footer**, at the end of the group, asks for a name and
-what the set starts from, then opens it the same way, as a draft:
+The site keeps one default header and one default footer, each a component or None, in the
+Page Builder's settings (the `page-builder-settings` Single), beside the homepage. A page that
+follows the site default for a part draws the default for that part.
 
-- **A copy of Main**: the site default's header and footer.
-- **The starter header and footer**: a new plain header and footer of its own, published, to edit.
-- **Empty**: no header or footer yet. The builder draws the set's header and footer around a grey **Page
-  content goes here** box, where any page using the set goes. They are the set's working header
-  and footer, so a change you make here shows at once, before you save.
-
-With nothing selected, the right panel shows the set's settings:
-
-- **Name**, the set's name.
-- **Header** and **Footer**, each a menu with a picture of every published component you can
-  choose. The components marked **Use as: Header** (or **Footer**) come first, then **Other
-  components**, then **None**, which leaves that area empty in this set. A component another set
-  uses too says so, "Also used by Landing". Last comes **+ Create a header** (or **+ Create a
-  footer**). It makes a new header like the plain starter header (or footer), marked **Use as: Header** and
-  published, and chooses it here; the toast's **Edit header** edits it in place. Only your own
-  rights to create and publish components are needed, since the set itself changes only when you
-  save or publish it.
-- Under a header another set also uses: "Also used by Landing", with **Make a separate copy**.
-  It copies the header, as **Duplicate** does on a component, and points only this set at the
-  copy, so you can change it without changing the other set's pages.
-- **Used on 11 pages**: how many pages show this set, including the pages that follow the site
-  default when this set is the default.
-- **Site default** when this set is the default. Otherwise, if you may choose the default,
-  **Make site default** (or **Publish it, then make default** for a set that was never
-  published). See [Make another header & footer set the default](#make-another-header--footer-set-the-default).
-- A **⋯** menu with **Rename**, which puts you in the **Name** field, **Duplicate**, which makes
-  a draft copy, and **Delete**, which works as [Removing a header & footer
-  set](#removing-a-header--footer-set) describes. The site default can't be deleted until another
-  set is the default.
-
-Changes to the name, the header and the footer are the set's own: **Save** stores them as the
-set's draft, and pages using the set keep showing it as published. **Publish** asks "Publish to
-11 pages?" first, then every page using the set shows the new header and footer. A set no page
-uses is published without asking.
-
-A click on the header or footer selects it, and **Edit header** edits it in place, exactly as on
-a page (above). There are no page blocks here: the Add panel is offered only while you edit the
-header or footer. **Back to Home** in the top bar returns to the page you opened the set from,
-asking first if the set has changes you haven't saved; opened from the admin, it goes back to the
-Header & footer list.
-
-Publishing a page that names an unpublished header & footer set asks first: **Publish page only**
-leaves the header & footer set as it is, and the site default shows until it is published;
-**Publish both** publishes the header & footer set too, if you may update and publish header & footer sets. See
-[Publishing a page whose parts aren't published](/docs/page-builder/editor#publishing-a-page-whose-parts-arent-published).
-
-Publishing a header & footer set whose header or footer component isn't published tells you so
-afterwards, the same way a page is told.
-
-## The default header & footer set
-
-Your site always has exactly one default header & footer set. On a new site the plugin creates a
-published header & footer set called **Main** and makes it the default. Main holds a plain
-**Starter header** and **Starter footer**, two published components (one used as the header, one
-as the footer), so the first page anyone opens already looks like a website:
+A new site starts with a plain **Starter header** and **Starter footer**, two published
+components that are its default header and footer, so the first page anyone opens already looks
+like a website:
 
 - the header shows the site's name from site settings (**Your site name** until you set one),
-  linking to the home page, links to up to five of your pages (oldest first), and a **Contact us**
-  button linking to `/contact`;
+  linking to the home page, a **Menu** linking to up to five of your published pages (oldest
+  first), and a **Contact us** button linking to `/contact`. On phones the Menu folds into a
+  **☰ Menu** button that opens its links as a panel;
 - the footer shows the site's name, a **Pages** column with links to up to four pages, and
   `© <current year> <site name>`.
 
 The starter header and footer are built only from core blocks, and their colours and spacing come
-from your design variables, so they follow your site's light and dark colours. Edit them like any
-component, or replace them. In the builder it is tagged **Starter header · edit or replace** and **Starter
-footer** until you publish a change to them. The **Contact us** button goes to your site's 404 page
-until you add a `/contact` page or change its link.
+from your design variables. Edit them like any component, or replace them. The first header (or footer) an author publishes replaces the starter header (or starter footer) as the site's default, once, while that starter header (or footer) is still as it was made; a default you chose yourself, None included, is never replaced.
 
-### When the default has no header or footer
+A site that draws its header and footer in code (`pageBuilder({ siteHeaderFooter: "code" })`)
+gets no starter header and footer, and neither does a site that keeps its components in a
+collection of its own (`componentReadiness.collection`): the plugin writes nothing into a
+collection it doesn't own.
 
-If the default header & footer set has no header, the builder draws a dashed **No header yet** band
-in the header's place on every page that follows the default (the same goes for the footer). The
-band is drawn on the canvas only; the published page shows nothing there. It offers two ways to
-fill the area:
+The default can't be taken from under the pages that follow it: a component the site uses as
+its default header or footer can't be deleted or unpublished until another default is chosen.
 
-- **Create a header** makes a new published header with the starter header's design, called **Header**
-  (or **Header 2**, and so on, when that name is taken), puts it in the default, and opens it for
-  editing in place.
-- **Use a component** lists the published components used as the header and puts the one you
-  choose in the default.
+## Sites that used header & footer sets
 
-Both need the right to update and publish header & footer sets, and creating one also needs the
-right to create and publish components. Anyone else sees who to ask instead. A site that draws its
-header and footer in code never shows the band. The create is a route of its own, which finds the
-default on the server and refuses an area that already shows a component:
+Earlier releases gave a page one **Header & footer** set, which named a header and a footer
+together, and a site one default set. When a site upgrades, the page builder carries every set
+over to the per-part choices above, once, the first time the site starts, so every page draws
+exactly what it drew:
 
-```http
-POST /admin/api/plugins/@nextlyhq/plugin-page-builder/default-layout/areas/:area
+- the site's default header and footer are set from its default set, for each part the site has
+  not chosen itself;
+- a page on another set gets a choice for each part: a part equal to the site default's follows
+  the site default, so the page keeps following the site afterwards; a part that differs names
+  that component; a part the set leaves empty becomes None;
+- a page with **No header or footer** switched on gets None for both parts;
+- a page naming a set that is not published, or no longer exists, already draws the site default
+  for both parts, and keeps following it;
+- a part a set names with a component that was never published can't be drawn today (the page
+  shows that the component could not be loaded); the page names that component, and shows the
+  site's default for the part until it is published;
+- a published page's unsaved edit (its working draft) is carried over the same way, so
+  publishing it later draws what it would have drawn.
+
+Each page's history records the change, naming the Page Builder: "Headers and footers moved into
+components: this page now chooses its header and footer itself, drawing what it drew." Nothing is
+published, and a draft stays a draft. The same rule is what the editor applies when you change
+one row of a page that still uses a set.
+
+The sets' screens and their routes are gone: the builder's set view, Make site default, Remove
+header & footer, and the routes behind them (`/layouts/:id/make-default`, `/layouts/:id/remove`
+and the set view's own) are no longer part of the plugin, and answer "not found". From the
+carry-over's first pass on, every other write to a set through REST or the Direct API is refused
+the same way, so no set is chosen or changed while pages are being carried over. Once every page
+is carried over, the sets are retired:
+
+- the `layouts` collection's entries are removed;
+- its admin screens, its REST entries routes, and a Direct API call made for a person or an API
+  key answer "not found", and every write to it is refused the same way; server code reading it
+  with no user finds no entries;
+- a page's `layout` field and `noHeaderFooter` switch are no longer written, and a read made for
+  a person or an API key leaves them out. A write that still sends them keeps its meaning,
+  for each part neither the write nor the page chose itself: the switch gives None, and a set
+  that still exists gives the part it draws, by the rule above. This holds from the carry-over's
+  first pass, so a page put on a set while pages are being carried over loses nothing. A version
+  of a page restored from before the carry-over keeps its own part choices, and a part it left
+  to a set that is gone follows the site default.
+
+The collection, the two page fields and the settings' `defaultLayout` and `seededLayout` stay
+declared as storage, so no migration drops their table or columns. A site's own migrations can't
+tell whether that site has finished its carry-over, so dropping them in a release would take the
+sets from a site that upgrades straight from a release before the carry-over, before it could
+carry them over. They are dropped only once a release can hold the drop back on each site until
+its carry-over has finished.
+
+The carry-over runs at the start, after the boot, and on every run of the jobs runner until it
+has finished. If it stops part way (a page saved while it ran, or a database error), the sets
+and the site's default set stay in place, every page draws as before, and the start logs a
+warning:
+
+```text
+[page-builder] header & footer sets are not all carried over to each page's own header and footer yet. Every page draws as before, and the sets stay until it finishes; the next start or jobs sweep carries on.
 ```
 
-The starter header and footer are created once, on a new site only. A site that already had a
-default when it upgraded keeps it, and gets no starter header and footer. If the default is lost later and the plugin re-creates it,
-the new set is empty. A site that draws its header and footer in code
-(`pageBuilder({ siteHeaderFooter: "code" })`) gets an empty Main and no starter header and footer.
-So does a site that keeps its components in a collection of its own
-(`componentReadiness.collection`): the plugin writes nothing into a collection it doesn't own.
+The admin says so too, to people who may change the site's settings (the **Manage page builder
+site settings** permission, the one Settings asks): the Page Builder overview shows a warning, and
+the builder shows a notice they can dismiss, naming the reason in plain words:
 
-A site set up on an earlier version keeps the name it was given then, such as **Site layout** or
-**Default (site)**; the plugin never renames it.
-
-If you already have a header & footer set called "Main", or one at the address `main`, the plugin
-never takes it over. It gives its own header & footer set the next free name or address instead,
-such as "Main 2" or `main-2`. The starter header and footer do the same with "Starter header 2" and
-`starter-header-2`.
-
-### Make another header & footer set the default
-
-Call the make-default route on a published header & footer set:
-
-```http
-POST /admin/api/plugins/@nextlyhq/plugin-page-builder/layouts/:id/make-default
+```text
+Header and footer conversion didn't finish: <reason>. Pages keep their current header and footer. It retries at the next start.
 ```
 
-Only a published header & footer set can be the default. The caller needs three permissions:
+The reason is one of three: the database hasn't been updated for this release yet (run
+`nextly migrate`, or `nextly db:sync` in development), some pages or settings were being changed
+while it ran, or an unexpected error stopped it, with the details in the server log. The notice
+goes once a later pass finishes.
 
-- **Manage page builder site settings** (`manage-page-builder-site`),
-- **update** on header & footer sets, and
-- **publish** on header & footer sets.
+It needs no migration and no command. A site restored from a backup, or importing an archive,
+made before the upgrade is carried over the same way on its next start or jobs run. A file
+exported from a set (see [Moving between sites](/docs/page-builder/moving-between-sites))
+imports its header and footer as components.
 
-In the admin, open **Page Builder → Header & footer** and choose **Make site default** from a set's
-row actions. It is offered on each published set except the current default, and only to someone
-with the three permissions above. If the set's header or footer is a component that isn't
-published, you're asked first: **Make default anyway**, or **Publish it, then make default**. A set
-that isn't published offers **Publish it, then make default** instead, which publishes the set and
-the parts of it you may publish, then makes it the default. This list is the one place the default
-is chosen: the editor's **Site settings** names it, with **Change in Pages ▸ Header & footer**,
-and a write to the page builder's settings that doesn't go through the route is refused with "The
-site default is set from the Header & footer list, with Make site default."
+### What replaces the set exports and routes
 
-The default changes every page that names no header & footer set, so it is treated like publishing.
-Send `{ "dryRun": true }` to see what would change without changing it. The answer is
-the usual `{ message, item }` shape, where `item` holds `defaultLayout`,
-`previousDefaultLayout` and `by`, who made the change: `{ kind: "user", userId }`, or
-`{ kind: "api-key", userId, apiKeyId }` for a call made with an API key.
+| Removed                                             | Use instead                                                                                                       |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `effectiveLayoutFor` (and `EffectiveLayoutDeps`)    | `effectivePartsFor`, which answers per part                                                                       |
+| The `layouts` collection's REST and Direct API      | A page's `header`, `noHeader`, `footer` and `noFooter` fields, and the site's defaults in `page-builder-settings` |
+| A page's `layout` field and `noHeaderFooter` switch | The same four page fields                                                                                         |
+| `/layouts/:id/make-default`, `/layouts/:id/remove`  | The site's `defaultHeader` and `defaultFooter` settings                                                           |
 
-### The default is protected
-
-You cannot delete or unpublish the default header & footer set. Make another header & footer set the default
-first. The setting is stored in the `page-builder-settings` Single, and only the
-make-default route can change it: a direct write to that Single is refused, even from
-the API with access checks turned off.
-
-If the default disappears another way, such as an import that skips hooks, the plugin
-repairs it. A background job checks the default every time the jobs runner runs, and
-points the default back at the header & footer set the plugin created (**Main**), creating it
-again, empty, if needed.
-
-### Components a header & footer set uses are protected
-
-You cannot delete or unpublish a component that a header & footer set uses in any of its areas. A
-header & footer set appears on every page assigned to it, so the component would leave a gap on all
-of them. The refusal is `409 CONFLICT` and names each header & footer set that uses the component, so
-remove it from those header & footer sets first. Draft header & footer sets count, and so does an unpublished edit
-of a published header & footer set.
-
-Inside a batch write the check can't run safely, so deleting or unpublishing a component
-there is refused. Delete or unpublish it on its own instead.
-
-### A header & footer set can't name a component that doesn't exist
-
-Saving a header & footer set whose area names a component that doesn't exist is refused with
-`400 VALIDATION_ERROR`, on that area's row, for example "The footer names a component
-that doesn't exist. Choose another component for the footer." Nothing is stored.
-
-A header & footer set save that adds a component while that component is being deleted is refused
-too, and so is one racing the delete: a save and a delete made at the same moment never
-leave a header & footer set naming a component that is gone.
-
-A header & footer set stored before these checks may still name a component that was removed some
-other way. Pages draw that area empty, with no error, and the header & footer set's next save of its
-areas drops the row. The other areas are kept, and a save that fails changes nothing. A
-save inside a batch write keeps the row, because the check can't read safely there; the
-header & footer set's next save on its own drops it.
-
-## Removing a header & footer set
-
-Delete or unpublish a header & footer set with **Remove header & footer set…**, in the bar at the top of the header & footer set's
-edit screen, beside **History**. The header & footer set's own delete and unpublish are refused with
-"Use Remove header & footer set… on the set's screen to take it down safely.", from the admin's
-menu, the Header & footer list and the API alike, and so is a scheduled release that would
-unpublish a header & footer set.
-
-Remove header & footer set first checks what stands in the way:
-
-- **The site's default** can't be removed. Make another header & footer set the default first.
-- **Pages that use the header & footer set**: published pages, unpublished pages, and unpublished edits
-  of published pages. The dialog lists them, each a link that opens the page, tagged
-  **Published**, **Unpublished** or **Published · unsaved edits**. Pages you can't view are
-  counted but not named. Either choose another header & footer set for each one yourself, or move them
-  all to the site default first (below).
-- **A site with many pages**: one removal checks up to 2,000 pages. Past that it says "at
-  least" how many it found and refuses, rather than guessing that the rest are clear, and
-  offers no move.
-
-With nothing in the way, choose **Unpublish** or **Delete header & footer set**.
-
-### Moving the pages to the site default
-
-When pages use the header & footer set, the dialog offers **Move N pages, then delete** (and, for a
-published header & footer set, **Move N pages, then unpublish**). It moves every page to the site's
-default header & footer set, then removes the header & footer set:
-
-- Every page has its choice of header & footer set cleared, so it uses the site default: an
-  unpublished page, a published page's live version, and the unsaved edits of a published
-  page. A published page's live version and its unsaved edits change together, and the
-  edits stay unsaved edits: nothing an author hasn't published goes live. The dialog says
-  before you start how many published pages switch to the site default's header and
-  footer right away.
-- Each page's **History** records the change as made by you through the Page Builder,
-  with the reason, such as "Header & footer set "Landing" is being deleted, so this page was moved to
-  the site default.". No save of the page runs, so its save hooks don't either.
-
-Pages are moved as you, and your own rights decide each one:
-
-- Changing a published page's live version needs permission to publish the page. Where
-  you may edit a page but not publish it, only its unsaved edits (or, for an unpublished
-  page, the page itself) are moved. Its live version keeps naming the header & footer set and draws the
-  site default once the header & footer set is gone. When the header & footer set has been removed, the dialog
-  names those pages, so someone who can publish them knows where to look. A published
-  page's live version that still names a deleted header & footer set stops naming it the next time the
-  page is published.
-- A page you can't edit at all is left on the header & footer set and named, with the reason ("You
-  can't edit this page."), and the header & footer set is not removed while any unpublished page or
-  unsaved edit still uses it. Ask someone who can edit it to choose another header & footer set, then
-  choose **Try again**.
-- A page that someone keeps saving while it is moved is read again and tried a few times.
-  If it still keeps changing, it is left and named ("This page kept changing while it was
-  being moved. Try again when nobody is editing it.").
-
-The dialog moves the pages a batch at a time, with a progress bar, and needs to stay open.
-**Stop**, or closing the dialog, stops the move: the pages already moved stay on the site
-default, the rest stay on the header & footer set, and the header & footer set is kept. Open Remove header & footer set again to
-move the others. While the move runs, no page can be put on the header & footer set and it can't be made
-the default; the header & footer set itself can still be edited.
-
-While a removal runs, which takes moments:
-
-- the header & footer set can't be made the default;
-- the header & footer set can't be edited ("This header & footer set is being removed. Try again in a moment.");
-- no page can be put on it ("This header & footer set is being removed, so pages can't choose it.
-  Choose another header & footer set."). A page that already uses it can still be saved.
-
-A header & footer set unpublished with Remove header & footer set can't be made the default, or chosen for a page,
-until it is published again. A page's header & footer set picker shows such a header & footer set greyed out, with
-the reason beside its name. If a page save lands at the very moment its header & footer set is removed,
-the page's choice is cleared and it uses the site's default header & footer set; a published page's live
-version keeps its choice and draws the default until it is next published, which clears
-a choice of a deleted header & footer set.
-
-The same action is a route, for scripts and other tools. It runs as the caller: the route
-admits anyone who may read header & footer sets, and the delete or unpublish itself is judged by the
-caller's own rights over that header & footer set:
-
-```http
-POST /admin/api/plugins/@nextlyhq/plugin-page-builder/layouts/:id/remove
-Content-Type: application/json
-
-{ "action": "delete", "dryRun": true }
-```
-
-`action` is `delete` or `unpublish`. A dry run changes nothing. Its `item.check` holds
-`isDefault`, `pages` (`{ id, title, state }`, where `state` is `published`,
-`unpublished` or `edited`), `unreadable`, `complete`, `liveRows` (how many of the pages
-have a published version naming the header & footer set) and `siteDefault` (the default header & footer set's
-title, or `null`), and every answer's `item.by` says who asked, as make-default's does.
-A real removal that something stops answers `409 CONFLICT`, with the
-reason in the message.
-
-A move runs as repeated calls with `"move": true`. The first starts it; each answer's
-`item.move` says where it stands, and while `state` is `moving` the next call sends back
-its `token` and `after`, and `refused`, the ids of every page an earlier answer named as not
-moved, so a page whose published version alone names the header & footer set still keeps it from being
-removed:
-
-```http
-POST /admin/api/plugins/@nextlyhq/plugin-page-builder/layouts/:id/remove
-Content-Type: application/json
-
-{ "action": "delete", "move": true, "token": "…", "after": "…", "refused": ["…"] }
-```
-
-Each call moves up to 25 pages and reports how many it `moved` and how many are `left`.
-The last answers `done` once the header & footer set is removed, or `refused` with the `pages` that
-could not be moved and why. A `done` answer carries `liveLeft` (`{ pages, unreadable }`)
-when published pages' live versions still name the header & footer set because the caller may not
-publish them. Send `"stop": true` with the token to stop; a move whose calls
-stop for five minutes is stopped by the background check.
-
-If a header & footer set is made the default at the very moment it is being deleted, the delete loses:
-the header & footer set comes back from a copy taken just before, under a new id, and the default
-points at it. Unpublishing in that race leaves the default to the background repair,
-which points it back at the header & footer set the plugin created.
-
-Publishing or unpublishing every language at once (`POST
-/admin/api/collections/layouts/entries/:id/unpublish-all` or `publish-all`) runs the
-collection's hooks as a status change of one language does, so the checks above refuse
-it too (see [Publishing or unpublishing every
-language](/docs/configuration/collections#publishing-or-unpublishing-every-language)).
-
-A batch write with hooks turned off skips them. None of the checks above reach it, so
-such a write can take a header & footer set down without Remove header & footer set's checks. Two things are
-repaired afterwards: the background repair points the site's default back at a
-published header & footer set if the default was taken down this way, and a header & footer set published again
-this way can be made the default once the next background check has run.
-
-## Existing sites: run a migration
-
-This release adds two columns to pages (`layout` and `noHeaderFooter`) and the
-`page-builder-settings` Single. A site that already has the page builder installed
-gets them only through a migration:
-
-```bash
-npx nextly migrate:create add_page_layouts
-npx nextly migrate
-```
-
-In development you can use `npx nextly db:sync` instead.
-
-Remove header & footer set keeps its records in a table of the plugin's own,
-`page_builder__layout_removals`. The plugin ships the migration that creates it, and
-`npx nextly migrate` applies it with your app's own migrations.
+`pageBuilderLayouts()` and `PAGE_BUILDER_SETTINGS_SLUG` stay: the first is the route's provider
+for the per-part choices, the second names the Single the site's defaults live in.
 
 ## Draw pages inside their header and footer
 
@@ -438,9 +204,8 @@ Remove header & footer set keeps its records in a table of the plugin's own,
   their names and shape may change before they are marked stable.
 </Callout>
 
-Your site's page route draws the header and footer only when you turn header & footer sets on for
-it. Pass the plugin's provider as the `layouts` option of `createBlocksPage` (or
-`createPublicBlocksPage`):
+Your site's page route draws the header and footer only when you turn them on for it. Pass the
+plugin's provider as the `layouts` option of `createBlocksPage` (or `createPublicBlocksPage`):
 
 ```tsx title="app/(frontend)/[...slug]/page.tsx"
 import { createBlocksPage } from "@nextlyhq/blocks-react/next";
@@ -458,31 +223,85 @@ export default ContentPage;
 
 Each page is then served in three parts: the header, the page, then the footer. The
 header is wrapped in a `<header>` element and the footer in a `<footer>` element,
-each with a `data-nextly-region` attribute naming its area, so you can style or test
+each with a `data-nextly-region` attribute naming its part, so you can style or test
 them. Without the option, the route serves the page exactly as before.
 
-- **Which header & footer set:** the one the page names while it is published, otherwise the
-  site's default, or none when the page has **No header or footer** switched on.
+- **Which header and footer:** each part by the rule in [Which header and footer a page
+  gets](#which-header-and-footer-a-page-gets). A page that chose both parts, each as None or as
+  a published component, reads nothing about the default, and is not refreshed when the default
+  changes. A part naming a component that is not published yet falls back to the site's
+  default, so that page reads the default, and is refreshed when it changes.
 - **No JavaScript added:** the header and footer are drawn on the server, like the
   rest of the page.
 - **Titles stay the page's own:** a heading in your header never becomes a page's
   title or description.
-- **Updates reach only the pages they affect:** publishing a header & footer set, or a component
-  one uses, refreshes the pages drawn inside it. Changing the default refreshes the
-  pages that use the default, including pages whose own header & footer set is not published.
-- **No usable default:** pages that use the default are drawn without a header or
-  footer, and the server logs a warning. The plugin's background job repairs the
-  default, and those pages pick it up within a minute.
+- **Updates reach only the pages they affect:** publishing a header or footer refreshes the
+  pages drawn with it, and changing the site's default refreshes the pages that follow it.
+- **No default:** pages that follow a part the site has no default for are drawn without it.
 
-A preview shows the page's own draft choice of header & footer set. A route that serves drafts
-outright (`draft: true`) also shows the header & footer set's and its components' drafts; a
-preview link shows their published versions.
+If your site renamed the `page-builder-settings` Single, pass the new name, or the route reads
+the old one: `pageBuilderLayouts({ settingsSingle: "site-settings" })`. For a route that reads
+through its own Nextly instance, pass that reader as `nextly`. A homepage you serve from your
+pages wears its header and footer like any other page: see
+[Homepage](/docs/page-builder/home-page).
 
-If your site renamed the header & footer sets collection or the `page-builder-settings` Single,
-pass the new names, or the route reads the old ones:
-`pageBuilderLayouts({ layoutsCollection: "frames", settingsSingle: "site-settings" })`.
-For a route that reads through its own Nextly instance, pass that reader as
-`nextly`. The option is not offered on a Single's route.
+### The main landmark and the skip link
+
+Turn on `main` and the route draws the page inside one `<main id="main-content" tabindex="-1">`, with
+a skip link to it as the first thing a keyboard reaches, before the header's links. Screen
+reader users can then jump to the page's content, and keyboard users can skip the menu.
+
+```tsx title="app/(frontend)/[...slug]/page.tsx"
+const { ContentPage, generateMetadata } = createBlocksPage({
+  collections: ["pages"],
+  field: "content",
+  layouts: pageBuilderLayouts(),
+  main: true,
+});
+```
+
+`main` is off by default, because many sites already draw a `<main>` in their own layout. A
+page must have exactly one, so an existing site makes one choice:
+
+- **Your layout draws `<main>`:** keep `main` off. Your layout owns the landmark, and its skip
+  link if it has one.
+- **Your layout draws no `<main>`:** turn `main` on, and the route draws it and the skip link.
+
+Never both: two `<main>` elements tell a screen reader the page has two main parts. A page
+whose own blocks already draw a `main` (a Section or Container set to **main**) gets no second
+one from the route.
+
+The skip link says "Skip to content". Give it your own words, one string or one per language,
+with `skipLinkLabel`:
+
+```ts
+skipLinkLabel: { en: "Skip to content", de: "Zum Inhalt springen" },
+```
+
+These options are experimental.
+
+### Singles
+
+A Single served at its own address, such as a landing page, takes the same option on its
+route:
+
+```tsx title="app/(frontend)/landing/page.tsx"
+import { createSinglePage } from "@nextlyhq/blocks-react/next";
+import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
+
+const { SinglePage, generateMetadata } = createSinglePage({
+  slug: "landing-page",
+  field: "content",
+  layouts: pageBuilderLayouts(),
+});
+
+export { generateMetadata };
+export default SinglePage;
+```
+
+A Single has no header or footer choice of its own: it always draws the site's default header
+and footer, and is drawn exactly as before while the site has none. Changing the default
+refreshes it. `createPublicSinglePage` takes the option too.
 
 ## A site that draws its header and footer in code
 
@@ -504,28 +323,98 @@ export default defineConfig({
 });
 ```
 
-| Value                          | Who draws the header and footer                                                           |
-| ------------------------------ | ----------------------------------------------------------------------------------------- |
-| `"page-builder"` (the default) | The header & footer sets authors build, drawn by a page route given the `layouts` option. |
-| `"code"`                       | Your site's own layout, around its page route.                                            |
+| Value                          | Who draws the header and footer                                               |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| `"page-builder"` (the default) | The headers and footers authors build, drawn by a page route given `layouts`. |
+| `"code"`                       | Your site's own layout, around its page route.                                |
 
 The option says who draws them; your page route decides what visitors get. A route
-draws a header & footer set only when it is given the `layouts` option, so on a site
+draws a header and footer only when it is given the `layouts` option, so on a site
 whose code draws its own, leave that option off the route as well. Otherwise visitors
 get both headers whatever the option says.
 
 The option is read when the server starts, and any other value stops it with an
 error that names the option.
 
-With `"code"`, the editor shows no header & footer tools, since they would change nothing your site
-draws: no **Header & footer** group in the Pages panel (one line there says why), no **Header &
-footer** menu in Page settings, on the entry page or in the New page dialog, and no header or
-footer regions on the canvas. Header & footer sets and each page's choice are kept as they are, so
-switching back to `"page-builder"` shows them unchanged.
+With `"code"`, the editor shows no header or footer tools, since they would change nothing your
+site draws: no **Header** and **Footer** rows in Page settings, and no header or footer regions
+on the canvas. Each page's choices are kept as they are, so switching back to `"page-builder"`
+shows them unchanged.
 
 When the editor's canvas shows your site's own header or footer around the page
 (through the [canvas route](/docs/page-builder#draw-the-canvas-in-your-sites-layout))
-and a header & footer set draws one too, the editor says so once a session, above the
+and the page builder draws one too, the editor says so once a session, above the
 canvas: visitors may see two. Either let your code draw them (set
 `siteHeaderFooter: "code"` and take the `layouts` option off your page route), or
-remove the header from your site's layout and let the sets draw it.
+remove the header from your site's layout and let the page builder draw it.
+
+## Pages written in code: the site frame
+
+<Callout type="info">
+  `createSiteFrame` is **experimental**: its name and options may change before
+  it is marked stable.
+</Callout>
+
+Pages you write in code, such as an account page, a search page or a product page, can wear the
+same header and footer as your builder pages. Build the frame from the same options object as
+your page route, so the two always draw the same header from the same settings:
+
+```ts title="src/site.ts"
+import { createSiteFrame } from "@nextlyhq/blocks-react/next";
+import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
+
+export const pages = {
+  collections: ["pages"],
+  field: "content",
+  layouts: pageBuilderLayouts(),
+};
+
+export const { SiteFrame } = createSiteFrame(pages);
+```
+
+```tsx title="app/(frontend)/account/page.tsx"
+import { SiteFrame } from "@/site";
+
+export default function AccountPage() {
+  return (
+    <SiteFrame path="/account">
+      <h1>Your account</h1>
+      {/* ... */}
+    </SiteFrame>
+  );
+}
+```
+
+The frame draws the site's header and footer, and its variables, fonts and CSS, around your
+page. They are chosen, read, cached and refreshed exactly as for a builder page: publishing the
+header, or changing the site's default, reaches the coded page too.
+
+| Prop              | Values                                         | Default                  | What it does                                                                                                                                                                                                                       |
+| ----------------- | ---------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `header`          | `"default"`, `"none"`, `{ component: "slug" }` | `"default"`              | The site's default header, no header, or a published header component by its slug. A slug that names no published component draws the default, and the server log names it.                                                        |
+| `footer`          | the same                                       | `"default"`              | The same, for the footer.                                                                                                                                                                                                          |
+| `path`            | the page's own address                         | none                     | Marks the menu's link to this page as the current page (`aria-current="page"`). Without it, no link is marked.                                                                                                                     |
+| `locale`          | a language code                                | the route's locale       | The language the header and footer are drawn in.                                                                                                                                                                                   |
+| `main`            | `true` / `false`                               | the route's `main` (off) | Draws your page inside `<main id="main-content">` with the skip link first. Where not given, the page route's own `main` decides, so one setting covers the route and the frame and a layout with its own `<main>` never gets two. |
+| `skipLinkLabel`   | a string, or one per language                  | "Skip to content"        | The skip link's words.                                                                                                                                                                                                             |
+| `whenUnavailable` | `"draw-content"` / `"keep-last-good"`          | `"draw-content"`         | What happens when the header and footer can't be drawn. See below.                                                                                                                                                                 |
+
+A coded page isn't an entry, so a block in the header that shows the page's own fields (its
+title, say) draws as it does when that field is empty: the binding's fallback, or, with none,
+the words stored in the block. Give such a binding a fallback, or keep it out of a header that
+coded pages wear.
+
+### When the header and footer can't be drawn
+
+The frame never takes your page down. When it can't draw the header and footer, because Nextly can't be reached or anything else in the frame fails, it draws your page's own content without them and logs why (at most once a minute).
+
+- **`"draw-content"`** (the default): the page shows its content without the header and footer. A page Next.js keeps (a static page, one revalidated on a schedule, or one built by `next build`) is kept that way for at most a minute, so it gets its header back soon after Nextly is back. A page drawn on every visit keeps nothing.
+- **`"keep-last-good"`**: while the site is serving, a page Next.js keeps fails to render instead, so Next.js goes on serving the page's last good version, header included. If there is no last good version yet, for example a page drawn for the first time since a deploy, the visitor gets an error page for that moment. `next build`, and a page drawn on every visit, draw the content as `"draw-content"` does: a build never fails because Nextly was away.
+
+### Code from Settings > Code
+
+The frame doesn't add the code from **Settings > Code** to the page. That code can read the
+address of every page it runs on, and a coded page may carry something private in its address,
+such as a password reset link's token. Your site's `<SiteCode>` in its root layout still runs on
+coded pages: list such pages in its `skip` to keep the code off them. See
+[Site code](/docs/page-builder/site-code).

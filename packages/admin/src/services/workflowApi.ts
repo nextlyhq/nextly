@@ -8,7 +8,6 @@
  * and in the body for a write.
  *
  * @module services/workflowApi
- * @experimental
  */
 
 import { fetcher } from "../lib/api/fetcher";
@@ -22,7 +21,9 @@ import type {
   StepManyPayload,
   TakeStepPayload,
   WaitingItem,
+  WorkflowCandidate,
   WorkflowDocumentRef,
+  WorkflowFallback,
   WorkflowSettingsChange,
   WorkflowSettingsView,
   WorkflowSummary,
@@ -156,6 +157,31 @@ export const assignManyWorkflowParts = (
 export async function listWorkflows(): Promise<ListResponse<WorkflowSummary>> {
   return fetcher<ListResponse<WorkflowSummary>>(
     "/workflows",
+    { cache: "no-store" },
+    true
+  );
+}
+
+/**
+ * The workflows a Schema Builder collection or Single may name: the site's code workflows and the
+ * built-in "Review", each with its stages as Settings shows them.
+ */
+export async function listWorkflowCandidates(): Promise<
+  ListResponse<WorkflowCandidate>
+> {
+  return fetcher<ListResponse<WorkflowCandidate>>(
+    "/workflows/candidates",
+    { cache: "no-store" },
+    true
+  );
+}
+
+/** The Schema Builder collections and Singles whose workflow could not be used at this start. */
+export async function listWorkflowFallbacks(): Promise<
+  ListResponse<WorkflowFallback>
+> {
+  return fetcher<ListResponse<WorkflowFallback>>(
+    "/workflows/fallbacks",
     { cache: "no-store" },
     true
   );

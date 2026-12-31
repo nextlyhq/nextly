@@ -26,6 +26,7 @@ import { Link } from "@admin/components/ui/link";
 import { useNowTick } from "@admin/hooks/useNowTick";
 import { cn } from "@admin/lib/utils";
 
+import { EnvironmentTag } from "../environments/EnvironmentTag";
 import { useToastAboveFooter } from "../widgets/edit/useToastAboveFooter";
 import {
   CARD_FOOTER_LINK_CLASS,
@@ -37,6 +38,7 @@ import {
   healthSummary,
   pluginDetails,
   runtimeDetails,
+  searchKeptOut,
   systemHealthFacts,
   type HealthAction,
   type HealthDetail,
@@ -47,11 +49,14 @@ import {
   useCopyDiagnostics,
   type CopyDiagnostics,
 } from "./use-copy-diagnostics";
+import { useSearchCheck } from "./use-search-check";
 
 /**
  * System health, for super-admins: one status line, then the Nextly version,
  * the environment, the database, whether its connection is encrypted,
- * migrations, storage, email and background jobs; and "Copy diagnostics" and
+ * migrations, storage, email, off production whether search engines are told
+ * to stay away (asked of the site's home page, `useSearchCheck`), background
+ * jobs and whether scheduled work is running; and "Copy diagnostics" and
  * "Details" at its foot. Details opens a drawer adding the runtime, the plugins
  * and the exact report "Copy diagnostics" copies.
  *
@@ -68,7 +73,11 @@ export const SystemHealthCard: React.FC<DeclaredComponentProps> = ({
   data,
 }) => {
   const now = useNowTick();
-  const facts = useMemo(() => systemHealthFacts(data, now), [data, now]);
+  const search = useSearchCheck(searchKeptOut(data) === true);
+  const facts = useMemo(
+    () => systemHealthFacts(data, now, search),
+    [data, now, search]
+  );
   const summary = useMemo(() => healthSummary(facts), [facts]);
   const [detailsOpen, setDetailsOpen] = useState(false);
   // A refused copy opens Details on the report it just read, so it is not read
@@ -202,15 +211,23 @@ function FactRow({ fact }: { fact: HealthFact }) {
         className="m-0 flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 py-[7px] pl-4 text-right"
         data-testid={`system-health-${fact.id}`}
       >
-        <span
-          data-testid="system-health-value"
-          className={cn(
-            "min-w-0 break-words",
-            fact.unread ? "text-muted-foreground" : "text-foreground"
-          )}
-        >
-          {fact.value}
-        </span>
+        {fact.environment !== undefined ? (
+          // The environment as the mark names it, in its tag; its value is
+          // the tag's words, for the report a copy takes.
+          <span data-testid="system-health-value" className="min-w-0">
+            <EnvironmentTag mark={fact.environment} withLabel />
+          </span>
+        ) : (
+          <span
+            data-testid="system-health-value"
+            className={cn(
+              "min-w-0 break-words",
+              fact.unread ? "text-muted-foreground" : "text-foreground"
+            )}
+          >
+            {fact.value}
+          </span>
+        )}
         {fact.note !== undefined && (
           <span className="text-xs text-muted-foreground">{fact.note}</span>
         )}
@@ -246,11 +263,14 @@ function FactAction({ action }: { action: HealthAction }) {
       asChild
       size="sm"
       variant="outline"
-      className="h-7 shrink-0 rounded-md px-2.5 text-xs"
+      className="h-7 shrink-0 gap-1 rounded-md px-2.5 text-xs"
     >
       {action.external ? (
         <a href={action.href} target="_blank" rel="noopener noreferrer">
           {action.label}
+          {action.icon === "external" && (
+            <Icons.ExternalLink aria-hidden className="size-3" />
+          )}
         </a>
       ) : (
         <Link href={action.href}>{action.label}</Link>

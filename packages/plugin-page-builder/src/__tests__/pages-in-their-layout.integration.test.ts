@@ -212,7 +212,8 @@ describe.each(getConfiguredTestDialects())(
       });
       const mainHeader = await component("main-header", "Main header");
       const landingHeader = await component("landing-header", "Landing header");
-      main = await layout("main", mainHeader, "published");
+      // Not "main": a fresh site's own seed takes that slug at boot.
+      main = await layout("site-main", mainHeader, "published");
       landing = await layout("landing", landingHeader, "published");
       unpublished = await layout("unpublished", landingHeader, "draft");
       await writeLayoutSettings(

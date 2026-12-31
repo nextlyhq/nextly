@@ -80,7 +80,8 @@ function insideOverlayOutput(target: Node): boolean {
  * @param ownLayer - reads the caller's own layer element, and is read rather
  *   than passed because the layer does not exist until after the first render;
  *   it locates the canvas AND says which mutations are the caller's own
- * @param moved - re-measure; called once per change, never per frame
+ * @param moved - re-measure; called for a change, never on a timer, and at most
+ *   once a frame for states, transitions and animations
  * @returns unsubscribes everything this installed, or `undefined` when there
  *   was no canvas root to install anything on
  */
@@ -108,7 +109,8 @@ export function watchCanvasFor(
  * Call `moved` whenever the canvas's laid-out geometry may have changed.
  *
  * @param root - the canvas root every node is measured against
- * @param moved - re-measure; called once per change, never per frame
+ * @param moved - re-measure; called for a change, never on a timer, and at most
+ *   once a frame for states, transitions and animations
  * @returns unsubscribes everything this installed
  */
 function watchCanvasGeometry(root: HTMLElement, moved: () => void): () => void {
@@ -190,19 +192,34 @@ function watchCanvasGeometry(root: HTMLElement, moved: () => void): () => void {
    * chasing every frame — `animationiteration` would re-measure at whatever
    * point of the motion each loop boundary falls, which moves the ring without
    * making it right.
+   *
+   * These four are measured on the NEXT FRAME, never inside the event.
+   * Measuring reads computed style, and a block's own CSS can restart a
+   * transition on that read: a transitioned transform built from container
+   * query units, which a browser resolved one way for a style read and another
+   * way for layout, started a transition on every read and cancelled it on the
+   * next. Measured inside the event, each measurement raised the next event
+   * and the editor never handed the thread back, so the tab froze for good.
+   * Deferred, such a block costs at most one measurement a frame however many
+   * events it raises, and the browser paints and answers input in between.
+   * Any block's CSS reaches this listener, a third party's included, so the
+   * bound is held here rather than trusted to the blocks.
    */
-  const settled = (): void => moved();
-  root.addEventListener("transitionend", settled);
-  root.addEventListener("transitioncancel", settled);
-  root.addEventListener("animationend", settled);
-  root.addEventListener("animationcancel", settled);
+  const scrolled = (): void => moved();
+  const SETTLE_EVENTS = [
+    "transitionend",
+    "transitioncancel",
+    "animationend",
+    "animationcancel",
+  ];
   /*
    * An authored `:hover` or `:focus-visible` rule can move a block — a
    * transform, a margin — with no transition, so the change of state is the
    * only signal there is. Pointer and focus entering or leaving a block
    * bubble, so the root hears every block's. Measured on the next frame,
    * once the state's styles apply, and once per frame however many changes
-   * arrive in it: a pointer crossing the page enters and leaves many blocks.
+   * arrive in it: a pointer crossing the page enters and leaves many blocks,
+   * and a transition can end on several blocks at once.
    */
   let frame: number | undefined;
   const restated = (): void => {
@@ -216,6 +233,7 @@ function watchCanvasGeometry(root: HTMLElement, moved: () => void): () => void {
       moved();
     });
   };
+  for (const type of SETTLE_EVENTS) root.addEventListener(type, restated);
   /*
    * Hover and focus entering or leaving a block, and a press ending. The
    * input modality, which `:focus-visible` can follow with no focus event at
@@ -301,7 +319,7 @@ function watchCanvasGeometry(root: HTMLElement, moved: () => void): () => void {
   root.addEventListener("keydown", keyDown);
   root.addEventListener("keyup", keyUp);
   root.addEventListener("pointerdown", pointerDown);
-  root.addEventListener("scroll", settled, true);
+  root.addEventListener("scroll", scrolled, true);
   /*
    * And the root's DOCUMENT, in the bubble phase, for the viewport itself
    * scrolling. A canvas in a frame of its own is scrolled by that frame's
@@ -311,15 +329,12 @@ function watchCanvasGeometry(root: HTMLElement, moved: () => void): () => void {
    * already covers for the ones inside the canvas.
    */
   const doc = root.ownerDocument;
-  doc.addEventListener("scroll", settled);
+  doc.addEventListener("scroll", scrolled);
 
   return () => {
     sizes?.disconnect();
     arrivals?.disconnect();
-    root.removeEventListener("transitionend", settled);
-    root.removeEventListener("transitioncancel", settled);
-    root.removeEventListener("animationend", settled);
-    root.removeEventListener("animationcancel", settled);
+    for (const type of SETTLE_EVENTS) root.removeEventListener(type, restated);
     for (const type of STATE_EVENTS) root.removeEventListener(type, restated);
     root.removeEventListener("input", valueChanged);
     root.removeEventListener("change", valueChanged);
@@ -327,8 +342,8 @@ function watchCanvasGeometry(root: HTMLElement, moved: () => void): () => void {
     root.removeEventListener("keyup", keyUp);
     root.removeEventListener("pointerdown", pointerDown);
     if (frame !== undefined) view?.cancelAnimationFrame(frame);
-    root.removeEventListener("scroll", settled, true);
-    doc.removeEventListener("scroll", settled);
+    root.removeEventListener("scroll", scrolled, true);
+    doc.removeEventListener("scroll", scrolled);
   };
 }
 

@@ -99,19 +99,48 @@ describe("toOneParagraph: rich text", () => {
     expect(restricted.value).toEqual(stored);
   });
 
+  it("keeps an address the editor linked as a link, and one the author unlinked as its words", () => {
+    const restricted = toOneParagraph(
+      value([
+        paragraph(
+          {
+            type: "autolink",
+            url: "https://example.com/a",
+            children: [text("example.com/a")],
+          },
+          text(" and "),
+          {
+            type: "autolink",
+            url: "https://example.com/b",
+            isUnlinked: true,
+            children: [text("example.com/b")],
+          }
+        ),
+      ])
+    );
+    // Nothing the author wrote was lost: an unlinked address is only words.
+    expect(restricted.dropped).toBe(false);
+    const [line] = restricted.value.root.children;
+    const links = (line?.children ?? []).filter(node => node.type === "link");
+    expect(links.map(node => node.url)).toEqual(["https://example.com/a"]);
+    expect(richTextToPlainText(restricted.value)).toBe(
+      "example.com/a and example.com/b"
+    );
+  });
+
   it("drops marks other than bold and italic, keeping the words and the kept marks", () => {
     const restricted = toOneParagraph(
       value([
         paragraph(
           text("under", TEXT_FORMAT.UNDERLINE | TEXT_FORMAT.BOLD),
           text(" code", TEXT_FORMAT.CODE),
-          { type: "text", text: " red", format: 0, style: "color: red" }
+          { type: "text", text: " big", format: 0, style: "font-size: 40px" }
         ),
       ])
     );
     expect(restricted.dropped).toBe(true);
     expect(restricted.value.root.children).toEqual([
-      paragraph(text("under", TEXT_FORMAT.BOLD), text(" code red")),
+      paragraph(text("under", TEXT_FORMAT.BOLD), text(" code big")),
     ]);
   });
 
@@ -344,5 +373,80 @@ describe("oneParagraphLines", () => {
     expect(oneParagraphLines(stored)).toBe("First\nSecond");
     expect(oneParagraphLines(oneParagraphLines(stored))).toBe("First\nSecond");
     expect(oneParagraphLines("Old\nstring")).toBe("Old\nstring");
+  });
+});
+
+describe("toOneParagraph: words in a colour", () => {
+  const styled = (words: string, style: string, format = 0): RichTextNode => ({
+    ...text(words, format),
+    style,
+  });
+  const BRAND = "color: site-color(color.brand);";
+  const SUN = "background-color: site-color(sun);";
+
+  it("keeps a text colour and a highlight, and drops nothing", () => {
+    const stored = value([
+      paragraph(text("Plain "), styled("brand", BRAND, TEXT_FORMAT.BOLD), {
+        type: "link",
+        url: "/a",
+        children: [styled("lit", `${BRAND}${SUN}`)],
+      }),
+    ]);
+    const restricted = toOneParagraph(stored);
+    expect(restricted.dropped).toBe(false);
+    expect(restricted.value).toEqual(stored);
+    // Restricting what was restricted changes nothing more.
+    expect(toOneParagraph(restricted.value)).toEqual(restricted);
+  });
+
+  it("keeps a colour that is not the site's as it is, and drops nothing", () => {
+    const stored = value([
+      paragraph(
+        styled("red", "color: #ff0000;", TEXT_FORMAT.BOLD),
+        styled("both", `${BRAND}background-color: #ffee00;`)
+      ),
+    ]);
+    const restricted = toOneParagraph(stored);
+    expect(restricted.dropped).toBe(false);
+    expect(restricted.value).toEqual(stored);
+  });
+
+  it("keeps only the colours of a style, and says what went", () => {
+    const restricted = toOneParagraph(
+      value([
+        paragraph(
+          styled("a", `font-size: 40px; ${BRAND}`),
+          styled("b", "color: #ff0000; position: fixed"),
+          styled("c", "background-color: url(https://example.test/x)")
+        ),
+      ])
+    );
+    expect(restricted.dropped).toBe(true);
+    expect(restricted.value.root.children).toEqual([
+      paragraph(styled("a", BRAND), styled("b", "color: #ff0000;"), text("c")),
+    ]);
+  });
+
+  it("joins neighbours only when their colours are the same too", () => {
+    expect(
+      kept(
+        value([
+          paragraph(
+            styled("a", BRAND),
+            // The same colour, written with other spacing.
+            styled("b", "color:site-color(color.brand)"),
+            styled("c", SUN),
+            text("d")
+          ),
+        ])
+      )
+    ).toEqual([paragraph(styled("ab", BRAND), styled("c", SUN), text("d"))]);
+  });
+
+  it("gives words in no colour no style of their own", () => {
+    const [line] = toOneParagraph(value([paragraph(styled("a", ""))])).value
+      .root.children;
+    expect(line?.children).toEqual([text("a")]);
+    expect(line?.children?.[0]).not.toHaveProperty("style");
   });
 });

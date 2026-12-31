@@ -1,4 +1,5 @@
 import * as jestDomMatchers from "@testing-library/jest-dom/matchers";
+import type { TestingLibraryMatchers } from "@testing-library/jest-dom/matchers";
 import { expect } from "vitest";
 
 // jest-dom's matchers, on the `expect` these tests import. Not through
@@ -7,6 +8,17 @@ import { expect } from "vitest";
 // extending it breaks `rejects.toThrow` in the file that imports it
 // (`packages/admin/src/__tests__/setup.ts` has the measurement).
 expect.extend(jestDomMatchers);
+
+// Their types, on the interface Vitest 5 reads custom matchers from, as the
+// admin's test setup declares them: jest-dom's own declarations augment
+// `Assertion<T>`, Vitest 4's shape, which no longer merges with Vitest 5's
+// `Assertion<R, T>`.
+declare module "vitest" {
+  interface Matchers<
+    R extends void | Promise<void> = void | Promise<void>,
+    T = unknown,
+  > extends TestingLibraryMatchers<unknown, R> {}
+}
 
 /**
  * Globals a DOM test environment needs but jsdom does not provide.

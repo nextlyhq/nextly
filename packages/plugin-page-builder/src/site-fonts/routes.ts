@@ -29,6 +29,7 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import { documentVersionOf, withVersionFrom } from "../document-version";
+import { assertDesignSystemRight } from "../fields/role-rights";
 import type { SiteSettingsRouteContext } from "../site-settings";
 import { checkStoredFonts, unreadableStoredFonts } from "../site-style-record";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
@@ -79,7 +80,15 @@ interface SiteFontsRouteContext extends SiteSettingsRouteContext {
   db: FontsFolderDatabase;
   dialect: FontsFolderDialect;
   /** The media library, which deletes a folder an add made but lost. */
-  services: { media: { deleteFolder(folderId: string): Promise<unknown> } };
+  services: {
+    media: {
+      deleteFolder(
+        folderId: string,
+        deleteContents?: boolean,
+        opts?: { as: "system" }
+      ): Promise<unknown>;
+    };
+  };
 }
 
 /** The slice of the Direct API an add stores and registers through. */
@@ -170,12 +179,15 @@ function loopbackAllowed(): boolean {
  */
 async function assertMayChangeFonts(ctx: SiteFontsRouteContext): Promise<void> {
   const slug = ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG;
-  if (ctx.caller !== null && (await ctx.caller.can("update", slug))) return;
-  throw new NextlyError({
-    code: "FORBIDDEN",
-    publicMessage: "You can’t change this site’s fonts.",
-    logContext: { reason: "site-fonts-without-update-site-style" },
-  });
+  if (ctx.caller === null || !(await ctx.caller.can("update", slug))) {
+    throw new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage: "You can’t change this site’s fonts.",
+      logContext: { reason: "site-fonts-without-update-site-style" },
+    });
+  }
+  // And the role's "Edit the design system" switch, which narrows it.
+  await assertDesignSystemRight(ctx.caller);
 }
 
 /** The plugin's outbound fetch, which exists only when it declared hosts. */
@@ -619,8 +631,11 @@ async function fontsFolder(
               throw error;
             }),
         remove: async id => {
-          // Trusted, as the folder was made, and refused unless empty.
-          await ctx.services.media.deleteFolder(id);
+          // Trusted, as the folder was made (the plugin acting as itself),
+          // and refused unless empty.
+          await ctx.services.media.deleteFolder(id, undefined, {
+            as: "system",
+          });
         },
       },
       fontsFolderClaims(ctx.db, ctx.dialect)

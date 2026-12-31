@@ -67,3 +67,48 @@ describe("reading a stored size back", () => {
     expect(backgroundSizeChoiceOf({ $token: "size" })).toBe("custom");
   });
 });
+
+describe("reading a size with the repeat in force beside it", () => {
+  it.each([
+    ["cover", "no-repeat", "Cover"],
+    ["contain", "no-repeat", "Fit"],
+    ["auto", "repeat", "Tile"],
+    // Both axes named alike are the one keyword.
+    ["cover", "no-repeat no-repeat", "Cover"],
+    ["auto", " Repeat  repeat ", "Tile"],
+  ])("reads %j with %j as %s", (size, repeat, label) => {
+    expect(backgroundSizeChoiceOf(size, { value: repeat })).toMatchObject({
+      label,
+    });
+  });
+
+  it.each([
+    // A Repeat changed on its own, after a choice wrote both.
+    ["cover", "repeat"],
+    ["contain", "repeat-x"],
+    ["auto", "no-repeat"],
+    ["cover", "space"],
+    // Each axis its own.
+    ["cover", "no-repeat repeat"],
+    // A variable is not one of the choices' keywords.
+    ["cover", { $token: "repeat" }],
+  ])("reads %j with %j as Custom", (size, repeat) => {
+    expect(backgroundSizeChoiceOf(size, { value: repeat })).toBe("custom");
+  });
+
+  it("reads no repeat in force as CSS's own, which tiles", () => {
+    // CSS repeats a background image unless told not to.
+    expect(backgroundSizeChoiceOf("cover", { value: undefined })).toBe(
+      "custom"
+    );
+    expect(backgroundSizeChoiceOf("auto", { value: undefined })).toMatchObject({
+      label: "Tile",
+    });
+  });
+
+  it("still reads nothing stored as no choice", () => {
+    expect(
+      backgroundSizeChoiceOf(undefined, { value: "no-repeat" })
+    ).toBeUndefined();
+  });
+});

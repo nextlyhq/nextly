@@ -118,7 +118,68 @@ describe("the job table is identical across dialects", () => {
 
 describe("job states", () => {
   it("lists every state exactly once", () => {
-    expect([...JOB_STATES]).toEqual(["pending", "running", "done", "failed"]);
+    expect([...JOB_STATES]).toEqual([
+      "pending",
+      "running",
+      "done",
+      "failed",
+      "cancelled",
+    ]);
+  });
+});
+
+describe("a person's marks on a job", () => {
+  it("carry the cancel mark and the person actions on every dialect", () => {
+    // Named rather than left to the set comparison: the runner reads the cancel
+    // mark when it records an attempt, and three dialects that all dropped it
+    // together would still agree.
+    for (const table of [
+      pg.nextlyJobsPg,
+      my.nextlyJobsMysql,
+      sl.nextlyJobsSqlite,
+    ]) {
+      expect(columnNames(table)).toContain(
+        "cancelRequestedAt:cancel_requested_at"
+      );
+      expect(columnNames(table)).toContain("personActions:person_actions");
+      expect(columnNames(table)).toContain(
+        "releasedDedupeKey:released_dedupe_key"
+      );
+    }
+  });
+});
+
+describe("a stuck recurring job's marks", () => {
+  it("carry the four nullable columns on every dialect", () => {
+    // Named rather than left to the set comparison: the runner keeps a stuck
+    // job's report-once record in exactly these, and three dialects that all
+    // dropped one together would still agree.
+    for (const table of [
+      pg.nextlyJobsPg,
+      my.nextlyJobsMysql,
+      sl.nextlyJobsSqlite,
+    ]) {
+      const names = columnNames(table);
+      expect(names).toContain("errorFingerprint:error_fingerprint");
+      expect(names).toContain("stuckSince:stuck_since");
+      expect(names).toContain("alertedFingerprint:alerted_fingerprint");
+      expect(names).toContain("alertedAt:alerted_at");
+      // Nullable, so an older instance's insert, which names none of them,
+      // still writes a row during a rolling deploy.
+      for (const column of Object.values(table)) {
+        if (!is(column, Column)) continue;
+        if (
+          [
+            "error_fingerprint",
+            "stuck_since",
+            "alerted_fingerprint",
+            "alerted_at",
+          ].includes(column.name)
+        ) {
+          expect(column.notNull, column.name).toBe(false);
+        }
+      }
+    }
   });
 });
 

@@ -49,8 +49,8 @@ export function registerComponentServices(ctx: RegistrationContext): void {
   // FieldGroupMetadataService — schema changes for a field group, holding the table change and the
   // registry write together. Registered rather than built per request so one wrapper here governs
   // every caller: the migration lock has to enclose both halves, and a lock applied at one call
-  // site leaves the others uncovered. That is the same reason the three create transports were
-  // allowed to disagree about whether the table gets made at all.
+  // site leaves the others uncovered. Both create transports
+  // (the Builder and the REST route) reach it here, so neither can skip making the table.
   container.registerSingleton<FieldGroupMetadataService>(
     "fieldGroupMetadataService",
     () => {

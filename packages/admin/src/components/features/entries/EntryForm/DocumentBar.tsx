@@ -347,6 +347,7 @@ export function DocumentBar(props: DocumentBarProps): JSX.Element | null {
         saveState={documentActions.saveState}
         pendingRecovery={pendingRecoveryAt !== null}
         entry={entry}
+        localized={props.localized === true}
       />
 
       {/* Mounted at the bar's root so the panel survives whichever set of
@@ -481,6 +482,7 @@ function DocumentBarActions({
           pending={pending}
           mainMenuItems={mainMenuItemsFor({ viewsToOpenIn, previewProps })}
           narrowItems={narrowItemsFor({ folded, panel })}
+          panelMode={props.panelMode}
         />
       )}
       {panel && !folded ? (
@@ -675,10 +677,14 @@ function HistoryButton({
       title="History"
     >
       <History className="h-4 w-4" aria-hidden="true" />
-      {/* A supporting action, so its word gives way on a narrow bar: with
-          history open beside the editor the bar is narrow, and the version's
-          own actions need the room. */}
-      {iconOnly ? (
+      {/* While history is open the word stays at every desktop width (1024px
+          and more), however narrow the bar the panel leaves: the pressed,
+          labeled button is what says which state the document is in. Below
+          that it keeps its icon and still speaks its name. Closed, it is a
+          supporting action whose word gives way on a narrow bar. */}
+      {open ? (
+        <span className="max-lg:sr-only">History</span>
+      ) : iconOnly ? (
         <span className="sr-only">History</span>
       ) : (
         <ToolbarLabel
@@ -756,11 +762,14 @@ function DocumentVerbs({
   pending,
   mainMenuItems,
   narrowItems,
+  panelMode,
 }: {
   documentActions: HostedActions;
   pending: boolean;
   mainMenuItems: NarrowMenuItem[];
   narrowItems: NarrowMenuItem[];
+  /** Where a held Publish's "Ready to publish?" opens, by the editor's width. */
+  panelMode: DocumentPanelMode | undefined;
 }) {
   return (
     <DocumentActionBar
@@ -769,6 +778,7 @@ function DocumentVerbs({
       pending={pending}
       mainMenuItems={mainMenuItems}
       narrowItems={narrowItems}
+      {...(panelMode === undefined ? {} : { panelMode })}
     />
   );
 }
@@ -819,15 +829,18 @@ function DocumentBarLive({
   saveState,
   pendingRecovery,
   entry,
+  localized,
 }: {
   saveState: HostedActions["saveState"];
   pendingRecovery: boolean;
   entry: EntryData | null | undefined;
+  /** Whether the collection or Single is translated. */
+  localized: boolean;
 }) {
   const { locales } = useLocalization();
-  // Present only when the entry was fetched with `?translation-status=1` on a
-  // localized collection; undefined otherwise, which the region treats as
-  // "nothing to report" rather than as zero progress.
+  // Present when the entry was fetched with `?translation-status=1`; undefined
+  // otherwise, which the region treats as "nothing to report" rather than as
+  // zero progress.
   const entryTranslations = entry?._translations as
     | Record<string, { translated: boolean; status?: string }>
     | undefined;
@@ -835,13 +848,18 @@ function DocumentBarLive({
     entryTranslations,
     locales.map(l => l.code)
   );
+  // A language count only for a translated collection or Single. Translation
+  // metadata on the entry does not settle that on its own, and a count on a
+  // document that is not translated tells a screen-reader user about languages
+  // it does not have.
+  const announceCount = localized && entryTranslations !== undefined;
   return (
     <DocumentStatusLive
       saveState={saveState}
       pendingRecovery={pendingRecovery}
-      {...(entryTranslations === undefined
-        ? {}
-        : { translatedCount: counts.translated, localeCount: counts.total })}
+      {...(announceCount
+        ? { translatedCount: counts.translated, localeCount: counts.total }
+        : {})}
     />
   );
 }

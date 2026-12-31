@@ -14,8 +14,15 @@
  */
 
 import {
+  adminMediaSrc,
+  loadLucideIcons,
+  useMediaItem,
+} from "@nextlyhq/plugin-sdk/admin";
+import {
   Button,
   Checkbox,
+  IconGlyph,
+  type IconSourceIcon,
   Input,
   Label,
   RadioGroup,
@@ -29,17 +36,33 @@ import {
   Textarea,
 } from "@nextlyhq/ui";
 import { Eye, Monitor, Paperclip, RotateCcw, Smartphone } from "lucide-react";
-import { type JSX, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  type JSX,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
-import type { AnyFormField, CustomFormField, FormField } from "../../../types";
+import type {
+  AnyFormField,
+  ChoiceLayout,
+  CustomFormField,
+  FormField,
+} from "../../../types";
 import { isKnownFormField } from "../../../types";
+import { OTHER_VALUE, otherChoiceOf } from "../../../utils/other-choice";
 import { useFormBuilder } from "../../context/FormBuilderContext";
 
 import { hasStoredRedirectPage } from "./FormSettingsTab";
 import {
   previewFields,
   previewIssues,
+  rowColumns,
+  rowsOf,
+  shareOfRow,
   type HiddenBecause,
+  type PreviewField,
 } from "./preview-checks";
 
 // ---------------------------------------------------------------------------
@@ -79,6 +102,17 @@ function PreviewFieldInput({
         />
       );
     case "select": {
+      // Taking several, it is a set of checkboxes on the page.
+      if (field.allowMultiple === true) {
+        return (
+          <PreviewCheckboxes
+            field={field}
+            id={id}
+            value={value}
+            onChange={onChange}
+          />
+        );
+      }
       const options = "options" in field ? (field.options ?? []) : [];
       return (
         <Select
@@ -101,28 +135,10 @@ function PreviewFieldInput({
         </Select>
       );
     }
-    case "radio": {
-      const options = "options" in field ? (field.options ?? []) : [];
+    case "radio":
       return (
-        <RadioGroup
-          value={typeof value === "string" ? value : ""}
-          onValueChange={onChange}
-          className="flex flex-col gap-2"
-        >
-          {options.map(option => (
-            <div key={option.value} className="flex items-center gap-2">
-              <RadioGroupItem
-                value={option.value}
-                id={`${id}-${option.value}`}
-              />
-              <Label htmlFor={`${id}-${option.value}`} className="font-normal">
-                {option.label}
-              </Label>
-            </div>
-          ))}
-        </RadioGroup>
+        <PreviewRadio field={field} id={id} value={value} onChange={onChange} />
       );
-    }
     case "number":
       return (
         <Input
@@ -176,6 +192,273 @@ function PreviewFieldInput({
         />
       );
   }
+}
+
+/** How a radio list's choices sit in the preview, as the page lays them out. */
+const PREVIEW_CHOICE_LAYOUT: Readonly<Record<ChoiceLayout, string>> = {
+  list: "flex flex-col gap-2",
+  "2-columns": "grid grid-cols-1 gap-2 @min-[640px]/form-preview:grid-cols-2",
+  "3-columns": "grid grid-cols-1 gap-2 @min-[640px]/form-preview:grid-cols-3",
+  inline: "flex flex-wrap items-center gap-x-6 gap-y-2",
+};
+
+/**
+ * A radio list as the page draws it: laid out as the form says, each choice
+ * with its image where it has one, and an "Other" choice last with its box.
+ * What is typed in the box is the answer, and typing picks Other, as the page
+ * counts a typed answer; Other picked with nothing typed sends the tick the
+ * submission's own checks refuse.
+ */
+function PreviewRadio({
+  field,
+  id,
+  value,
+  onChange,
+}: {
+  field: Extract<FormField, { type: "radio" }>;
+  id: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}): JSX.Element {
+  const options = field.options ?? [];
+  const other = otherChoiceOf(field);
+  const answer = typeof value === "string" ? value : "";
+  // Other's tick and words are kept apart from the answer they make, so words
+  // that begin with a choice's value are never read back as that choice.
+  const [otherOn, setOtherOn] = useState(
+    () =>
+      other !== undefined &&
+      answer !== "" &&
+      !options.some(option => option.value === answer)
+  );
+  const [typed, setTyped] = useState(() =>
+    otherOn && answer !== OTHER_VALUE ? answer : ""
+  );
+  return (
+    <RadioGroup
+      value={otherOn ? OTHER_VALUE : answer}
+      onValueChange={next => {
+        setOtherOn(next === OTHER_VALUE);
+        onChange(next === OTHER_VALUE ? typed || OTHER_VALUE : next);
+      }}
+      className={PREVIEW_CHOICE_LAYOUT[field.choiceLayout ?? "list"]}
+    >
+      {options.map(option => (
+        <div key={option.value} className="flex items-center gap-2">
+          <RadioGroupItem value={option.value} id={`${id}-${option.value}`} />
+          <PreviewChoicePicture field={field} option={option} />
+          <Label htmlFor={`${id}-${option.value}`} className="font-normal">
+            {option.label}
+          </Label>
+        </div>
+      ))}
+      {other === undefined ? null : (
+        <PreviewOther
+          id={id}
+          other={other}
+          typed={typed}
+          control={<RadioGroupItem value={OTHER_VALUE} id={`${id}-other`} />}
+          onType={text => {
+            // Typing picks Other, as the page counts typed words.
+            setTyped(text);
+            setOtherOn(true);
+            onChange(text || OTHER_VALUE);
+          }}
+        />
+      )}
+    </RadioGroup>
+  );
+}
+
+/**
+ * A set of checkboxes as the page draws it: laid out as the form says, each
+ * choice with its picture, and an "Other" choice last with its box. What is
+ * typed in the box is one of the answers, and typing ticks Other; Other ticked
+ * with nothing typed sends the tick the submission's own checks refuse.
+ */
+function PreviewCheckboxes({
+  field,
+  id,
+  value,
+  onChange,
+}: {
+  field: Extract<FormField, { type: "select" }>;
+  id: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}): JSX.Element {
+  const options = field.options ?? [];
+  const other = otherChoiceOf(field);
+  const answers = Array.isArray(value)
+    ? value.filter((each): each is string => typeof each === "string")
+    : [];
+  const isChoice = (each: string) =>
+    options.some(option => option.value === each);
+  // Other's tick and words are kept apart from the answers they make, last
+  // among them, so words that begin with a choice's value stay Other's.
+  const [otherOn, setOtherOn] = useState(
+    () => other !== undefined && answers.some(each => !isChoice(each))
+  );
+  const [typed, setTyped] = useState(() => {
+    const kept = answers.find(each => !isChoice(each));
+    return kept === undefined || kept === OTHER_VALUE ? "" : kept;
+  });
+  const picks = otherOn ? answers.slice(0, -1) : answers;
+  const otherAnswer = otherOn ? typed || OTHER_VALUE : undefined;
+  const withOther = (next: string[], answer: string | undefined) =>
+    onChange(answer === undefined ? next : [...next, answer]);
+  return (
+    <div
+      role="group"
+      aria-labelledby={`${id}-label`}
+      className={PREVIEW_CHOICE_LAYOUT[field.choiceLayout ?? "list"]}
+    >
+      {options.map(option => (
+        <div key={option.value} className="flex items-center gap-2">
+          <Checkbox
+            id={`${id}-${option.value}`}
+            checked={picks.includes(option.value)}
+            onCheckedChange={checked =>
+              withOther(
+                checked === true
+                  ? [...picks, option.value]
+                  : picks.filter(each => each !== option.value),
+                otherAnswer
+              )
+            }
+          />
+          <PreviewChoicePicture field={field} option={option} />
+          <Label htmlFor={`${id}-${option.value}`} className="font-normal">
+            {option.label}
+          </Label>
+        </div>
+      ))}
+      {other === undefined ? null : (
+        <PreviewOther
+          id={id}
+          other={other}
+          typed={typed}
+          control={
+            <Checkbox
+              id={`${id}-other`}
+              checked={otherOn}
+              onCheckedChange={checked => {
+                setOtherOn(checked === true);
+                withOther(
+                  picks,
+                  checked === true ? typed || OTHER_VALUE : undefined
+                );
+              }}
+            />
+          }
+          onType={text => {
+            // Typing ticks Other, as the page counts typed words.
+            setTyped(text);
+            setOtherOn(true);
+            withOther(picks, text || OTHER_VALUE);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The "Other" choice as the page draws it: its control and words, and the
+ * box beside it, named by the words.
+ */
+function PreviewOther({
+  id,
+  other,
+  typed,
+  control,
+  onType,
+}: {
+  id: string;
+  other: { label: string; placeholder: string };
+  typed: string;
+  control: JSX.Element;
+  onType: (text: string) => void;
+}): JSX.Element {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        {control}
+        <Label
+          id={`${id}-other-label`}
+          htmlFor={`${id}-other`}
+          className="font-normal"
+        >
+          {other.label}
+        </Label>
+      </div>
+      <Input
+        aria-labelledby={`${id}-other-label`}
+        value={typed}
+        placeholder={other.placeholder}
+        onChange={event => onType(event.target.value)}
+      />
+    </div>
+  );
+}
+
+/** A choice's picture in the preview, of the kind its field draws, if any. */
+function PreviewChoicePicture({
+  field,
+  option,
+}: {
+  field: { choicePictures?: "images" | "icons" };
+  option: { image?: string; icon?: string };
+}): JSX.Element | null {
+  if (field.choicePictures === "images" && option.image !== undefined) {
+    return <PreviewChoiceImage mediaId={option.image} />;
+  }
+  if (field.choicePictures === "icons" && option.icon !== undefined) {
+    return <PreviewChoiceIcon iconId={option.icon} />;
+  }
+  return null;
+}
+
+/**
+ * A choice's icon, read from the admin's own icon set (the one its icon
+ * fields load, so no second set ships) and drawn as ui draws one. Nothing
+ * while it loads, or where the set doesn't draw it.
+ */
+function PreviewChoiceIcon({ iconId }: { iconId: string }): JSX.Element | null {
+  const [icon, setIcon] = useState<IconSourceIcon | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadLucideIcons()
+      .then(source => source.resolve(iconId))
+      .then(found => {
+        if (live) setIcon(found);
+      })
+      .catch(() => {
+        if (live) setIcon(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [iconId]);
+  if (icon === null) return null;
+  return <IconGlyph icon={icon} className="h-5 w-5 shrink-0" />;
+}
+
+/** A choice's image, small, beside its words, read as the library reads it. */
+function PreviewChoiceImage({
+  mediaId,
+}: {
+  mediaId: string;
+}): JSX.Element | null {
+  const item = useMediaItem(mediaId);
+  if (item.data === undefined) return null;
+  return (
+    <img
+      src={adminMediaSrc(item.data.url)}
+      alt=""
+      className="h-10 w-10 rounded-sm border border-border object-cover"
+    />
+  );
 }
 
 /**
@@ -270,13 +553,71 @@ function Confirmation({
   );
 }
 
+/** A size the preview draws the visitor's page at. */
+type Device = "desktop" | "phone";
+
 /** The widths the preview draws the form at. */
-const DEVICES = [
+const DEVICES: ReadonlyArray<{
+  value: Device;
+  label: string;
+  icon: typeof Monitor;
+}> = [
   { value: "desktop", label: "Desktop", icon: Monitor },
   { value: "phone", label: "Phone", icon: Smartphone },
-] as const;
+];
 
-type Device = (typeof DEVICES)[number]["value"];
+/**
+ * How wide the form is drawn at each size, in CSS px, inside the page's
+ * padding. Its fields sit at their widths from 640 px of form width and
+ * stack below it, so the desktop form shows them side by side and the
+ * phone's stacks them.
+ */
+export const PREVIEW_FORM_WIDTH_PX: Readonly<Record<Device, number>> = {
+  desktop: 672,
+  phone: 330,
+};
+
+/** The page's padding and border around the form (`p-6`, `border`), in px. */
+export const PREVIEW_PAGE_INSET_PX: number = 2 * 24 + 2 * 1;
+
+/**
+ * One row of the form's fields, each in a column as wide as its share of the
+ * row, from 640 px of form width (the `form-preview` container); narrower,
+ * one under another. A column whose field is not on the page holds its place
+ * while fields sit side by side, as on the site, and takes no room stacked;
+ * a row with no field on the page takes no room, nor a gap, at all.
+ */
+function PreviewRow({
+  row,
+  children,
+}: {
+  row: readonly PreviewField[];
+  children: (each: PreviewField) => JSX.Element | null;
+}): JSX.Element {
+  return (
+    <div
+      data-preview-row=""
+      className="grid grid-cols-1 items-start gap-5 [&:not(:has(>[data-preview-column]:not(:empty)))]:hidden @min-[640px]/form-preview:[grid-template-columns:var(--preview-row-columns)]"
+      style={
+        {
+          "--preview-row-columns": rowColumns(
+            row.map(each => shareOfRow(each.field))
+          ),
+        } as CSSProperties
+      }
+    >
+      {row.map(each => (
+        <div
+          key={each.field.name}
+          data-preview-column={each.field.name}
+          className="min-w-0 empty:hidden @min-[640px]/form-preview:empty:block"
+        >
+          {children(each)}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** Desktop or Phone, as a pair of pressed buttons rather than tabs. */
 function DeviceSwitch({
@@ -330,7 +671,7 @@ function PreviewFieldRow({
 }): JSX.Element {
   if (!isKnownFormField(field)) return <PluginFieldPreview field={field} />;
   const label = (
-    <Label htmlFor={`preview-${field.name}`}>
+    <Label id={`preview-${field.name}-label`} htmlFor={`preview-${field.name}`}>
       {field.label || field.name}
       {field.required && <span className="ml-1 text-destructive">*</span>}
     </Label>
@@ -391,6 +732,9 @@ export function FormPreview({
 }: FormPreviewProps): JSX.Element {
   const { settings } = useFormBuilder();
   const [values, setValues] = useState<Record<string, unknown>>({});
+  // Each Reset draws the fields anew, so what a control keeps of its own
+  // (an Other choice's tick and words) is cleared with the values.
+  const [resets, setResets] = useState(0);
   const [device, setDevice] = useState<Device>("desktop");
   const [showHidden, setShowHidden] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -403,9 +747,22 @@ export function FormPreview({
   const all = useMemo(() => previewFields(fields, values), [fields, values]);
   const onPage = all.filter(each => each.hidden === undefined);
   const drawn = showHidden ? all : onPage;
+  // The rows the fields are laid out in, as on the site: a hidden field is
+  // never on the page, so it takes no place unless shown here on request,
+  // while a field its condition hides keeps its place in the row.
+  const rows = useMemo(
+    () =>
+      rowsOf(
+        showHidden ? all : all.filter(each => each.hidden !== "hidden-field"),
+        each => each.field
+      ),
+    [all, showHidden]
+  );
+  const isDrawn = (each: PreviewField) => drawn.includes(each);
 
   const reset = () => {
     setValues({});
+    setResets(count => count + 1);
     setConfirmed(false);
     setIssues(new Map());
   };
@@ -443,58 +800,75 @@ export function FormPreview({
       {/* The form on a tinted stage, so the sheet inside reads as the
           visitor's page rather than as more of the admin. */}
       <div className="flex justify-center rounded-md border border-border bg-muted/30 p-4 sm:p-6">
+        {/* The visitor's page, and inside its padding the form itself: the
+            container its rows read is the form's own, padding-free box, as
+            on the site, so the preview stacks where the page would. */}
         <div
-          data-preview-device={device}
-          className={`w-full space-y-5 rounded-md border border-border bg-background p-6 ${
-            device === "phone" ? "max-w-95" : "max-w-2xl"
-          }`}
+          className="w-full rounded-md border border-border bg-background p-6"
+          style={{
+            maxWidth: PREVIEW_FORM_WIDTH_PX[device] + PREVIEW_PAGE_INSET_PX,
+          }}
         >
-          <div>
-            <h3 className="text-lg font-semibold text-foreground">
-              {formData?.name || "Untitled form"}
-            </h3>
-            {formData?.description && (
-              <p className="mt-1 text-sm text-muted-foreground">
-                {formData.description}
-              </p>
-            )}
-          </div>
-
-          {confirmed ? (
-            <div className="space-y-4">
-              <Confirmation settings={settings} />
-              <Button type="button" variant="outline" onClick={reset}>
-                Fill again
-              </Button>
-            </div>
-          ) : (
-            <>
-              {onPage.length === 0 && (
-                <p className="text-sm text-muted-foreground">
-                  No fields to show yet. Add them on Builder.
+          <div
+            data-preview-device={device}
+            className="@container/form-preview space-y-5"
+          >
+            <div>
+              <h3 className="text-lg font-semibold text-foreground">
+                {formData?.name || "Untitled form"}
+              </h3>
+              {formData?.description && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {formData.description}
                 </p>
               )}
-              {drawn.map(({ field, hidden }) => (
-                <PreviewFieldRow
-                  key={field.name}
-                  field={field}
-                  hidden={hidden}
-                  value={values[field.name]}
-                  issue={issues.get(field.name)}
-                  onChange={value =>
-                    setValues(prev => ({ ...prev, [field.name]: value }))
-                  }
-                />
-              ))}
-              <Button
-                type="button"
-                onClick={simulateSubmit}
-                disabled={onPage.length === 0}
-              >
-                {settings.submitButtonText || "Submit"}
-              </Button>
-            </>
-          )}
+            </div>
+
+            {confirmed ? (
+              <div className="space-y-4">
+                <Confirmation settings={settings} />
+                <Button type="button" variant="outline" onClick={reset}>
+                  Fill again
+                </Button>
+              </div>
+            ) : (
+              <>
+                {onPage.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No fields to show yet. Add them on Builder.
+                  </p>
+                )}
+                {rows.map(row => (
+                  <PreviewRow key={row[0].field.name} row={row}>
+                    {each =>
+                      isDrawn(each) ? (
+                        <PreviewFieldRow
+                          key={`${each.field.name}-${String(resets)}`}
+                          field={each.field}
+                          hidden={each.hidden}
+                          value={values[each.field.name]}
+                          issue={issues.get(each.field.name)}
+                          onChange={value =>
+                            setValues(prev => ({
+                              ...prev,
+                              [each.field.name]: value,
+                            }))
+                          }
+                        />
+                      ) : null
+                    }
+                  </PreviewRow>
+                ))}
+                <Button
+                  type="button"
+                  onClick={simulateSubmit}
+                  disabled={onPage.length === 0}
+                >
+                  {settings.submitButtonText || "Submit"}
+                </Button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 

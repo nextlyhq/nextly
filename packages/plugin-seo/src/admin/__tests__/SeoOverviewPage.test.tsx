@@ -7,7 +7,8 @@
  * equal the counts that list is counted by; page coverage as the Pages list
  * reads it; recent addresses not found, each with a Redirect that opens a
  * new redirect from it; and the connections, each read on its own so one
- * that fails leaves the rest of the page drawn.
+ * that fails leaves the rest of the page drawn, with why no search pings are
+ * sent on a site that isn't live production.
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -139,6 +140,7 @@ const NOT_FOUND: NotFoundView[] = [
 ];
 
 const CONNECTIONS: ConnectionsBody = {
+  searchPings: "sent",
   searchConsole: { configured: true },
   indexNow: {
     switchedOn: true,
@@ -286,6 +288,7 @@ describe("SeoOverviewPage", () => {
   it("draws each connection's state as connected, not connected or failing", () => {
     serve({
       "/connections": {
+        searchPings: "sent",
         searchConsole: {
           configured: true,
           connected: { email: "sara@acme.example" },
@@ -307,6 +310,31 @@ describe("SeoOverviewPage", () => {
         .getByRole("link", { name: "Failing · not running" })
         .getAttribute("href")
     ).toBe(`${SECTION}/redirects`);
+  });
+
+  it.each([
+    ["staging", "This is a staging site, so no search pings are sent from it."],
+    ["local", "This is a local site, so no search pings are sent from it."],
+    ["held", "This site is held, so its search pings wait until it isn't."],
+  ] as const)(
+    "says on a %s site, under its connections, that no search pings are sent",
+    (pings, sentence) => {
+      serve({ "/connections": { ...CONNECTIONS, searchPings: pings } });
+      render(<SeoOverviewPage />);
+      const connections = card("Connections");
+      expect(within(connections).getByText(sentence)).toBeTruthy();
+      // IndexNow's own line still says how it stands.
+      expect(
+        within(connections).getByRole("link", {
+          name: "Failing · check the key",
+        })
+      ).toBeTruthy();
+    }
+  );
+
+  it("says nothing of search pings on a production site that sends them", () => {
+    render(<SeoOverviewPage />);
+    expect(within(card("Connections")).queryByText(/search pings/)).toBeNull();
   });
 
   it("gives the health verdict, each count equal to the list's and linking to it narrowed", () => {

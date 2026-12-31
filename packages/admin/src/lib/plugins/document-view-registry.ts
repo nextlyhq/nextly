@@ -20,6 +20,7 @@ import type { PluginMetadata } from "@admin/types/branding";
 import {
   addressesIn,
   addressOfFormPath,
+  formPathsIn,
   hasRowStep,
   locationLabel,
   resolveAddress,
@@ -48,11 +49,23 @@ export type RegisteredDocumentView = NonNullable<
 export type DocumentKind = "collection" | "single";
 
 /**
+ * The query key a document view's address names its second view by: the
+ * document's own form body, which the view shows in place of its own surface
+ * while the key reads {@link DOCUMENT_DETAILS_VIEW}. Kept in the address so
+ * Back, a reload and a shared link open the same one.
+ */
+export const DOCUMENT_VIEW_PARAM = "view";
+
+/** The value of {@link DOCUMENT_VIEW_PARAM} that shows the form body. */
+export const DOCUMENT_DETAILS_VIEW = "details";
+
+/**
  * The query keys a document view's address uses to name a part of the
- * document: `field`, which of its fields the view edits, and `section`, the
- * part of that field it opens at. The form does not read them, so moving
- * between the document's edit address and its views with or without them stays
- * on the same document, and leaving a view drops them.
+ * document: `field`, which of its fields the view edits, `section`, the part
+ * of that field it opens at, and `view`, whether the form body shows in its
+ * place. The form does not read them, so moving between the document's edit
+ * address and its views with or without them stays on the same document, and
+ * leaving a view drops them.
  *
  * One list for both of those readers. Kept apart, the leave guard came to
  * accept a key the way back still carried, or the reverse.
@@ -60,6 +73,7 @@ export type DocumentKind = "collection" | "single";
 export const DOCUMENT_VIEW_ADDRESS_PARAMS: readonly string[] = [
   "field",
   "section",
+  DOCUMENT_VIEW_PARAM,
 ];
 
 const registry = new Map<string, RegisteredDocumentView>();
@@ -491,6 +505,41 @@ export function viewFieldCandidates<F extends object>(
         : [];
     });
   });
+}
+
+/**
+ * Where every field of `fieldType` sits in the form now, by form path, with
+ * the field declared there: each
+ * one outside repeaters, and inside a repeater, one for each row as it stands
+ * in `values`, saved or not. Read from the same walk as the fields a view can
+ * edit, for a surface that acts for all of them at once (a publish asking
+ * about every blocks field the document stores), whether drawn or not.
+ */
+export function fieldFormPaths<F extends object>(
+  fieldType: string,
+  fields: readonly F[] | undefined,
+  values: Record<string, unknown> | undefined
+): { path: string; field: F }[] {
+  return viewableFields(fields).flatMap(entry =>
+    ofType(entry, fieldType)
+      ? formPathsIn(entry.steps, values).map(path => ({
+          path,
+          field: entry.field,
+        }))
+      : []
+  );
+}
+
+/**
+ * Whether `fields` declare a field of `fieldType` anywhere the walk above
+ * reaches: at the top level, inside named groups, or in a repeater's rows,
+ * whether any row holds one now or not.
+ */
+export function holdsFieldOfType<F extends object>(
+  fieldType: string,
+  fields: readonly F[] | undefined
+): boolean {
+  return viewableFields(fields).some(entry => ofType(entry, fieldType));
 }
 
 /**

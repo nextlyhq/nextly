@@ -14,6 +14,26 @@ The package manager failed while `nextly upgrade` was moving the packages, and t
 - Fix what the package manager reported.
 - Run `nextly upgrade` again.
 
+### npm says `ERESOLVE`, from 0.0.2-alpha.90 or earlier
+
+Up to 0.0.2-alpha.90, `@nextlyhq/plugin-sdk` asked for one exact version of `@nextlyhq/ui`. npm keeps that version while the installed plugin-sdk holds it, so it cannot move `@nextlyhq/ui` to the new release, and the install stops with `ERESOLVE` and a `Conflicting peer dependency: @nextlyhq/ui@...` line. Running `nextly upgrade` again meets the same conflict, even from a fresh lockfile. From 0.0.2-alpha.91 on, plugin-sdk accepts a range, so this only affects upgrades that start from 0.0.2-alpha.90 or earlier.
+
+Move the packages by hand once:
+
+1. In `package.json`, set `nextly` and every `@nextlyhq/*` package to the release you are moving to. The failed run listed each one with the version it was moving to.
+2. Delete the installed packages and the lockfile, then install:
+
+   ```bash
+   rm -rf node_modules package-lock.json
+   npm install
+   ```
+
+   npm may warn `ERESOLVE overriding peer dependency` here. The install still finishes. `npm ls @nextlyhq/ui nextly` shows every package at the new release.
+
+3. Continue the upgrade from [Write the upgrade's migration](/docs/guides/upgrading#3-write-the-upgrades-migration).
+
+Later upgrades work with `nextly upgrade` again.
+
 ## Example
 
 ```text

@@ -62,6 +62,56 @@ beforeEach(() => {
 });
 
 describe("useRoleForm's roles screen data", () => {
+  it("puts Receive system alerts in the Settings tab's grid, by its name, beside the job queue", async () => {
+    vi.mocked(protectedApi.get).mockImplementation(async path => {
+      const asked = String(path);
+      if (asked.startsWith("/roles/screen")) return { items: [] };
+      if (asked.startsWith("/permissions")) {
+        return {
+          items: [
+            {
+              id: "p-receive",
+              name: "Receive system alerts",
+              action: "receive",
+              resource: "system-alerts",
+              description:
+                "Get alerts and emails when background work fails or stops. Super admins have this by default",
+              owner: null,
+            },
+            {
+              id: "p-manage",
+              name: "Manage Background Jobs",
+              action: "manage",
+              resource: "background-jobs",
+              description: null,
+              owner: null,
+            },
+          ],
+          meta: { hasNext: false },
+        };
+      }
+      return { items: [] };
+    });
+
+    const { result } = render();
+
+    await waitFor(() =>
+      expect(result.current.otherPermissions).toHaveLength(2)
+    );
+    const receive = result.current.otherPermissions.find(
+      each => each.id === "p-receive"
+    );
+    // A built-in resource, so the Settings tab, never a collection nobody made.
+    expect(receive).toMatchObject({
+      name: "Receive system alerts",
+      category: "settings",
+    });
+    expect(
+      result.current.otherPermissions.find(each => each.id === "p-manage")
+        ?.category
+    ).toBe("settings");
+  });
+
   it("stays in its error after a failed list of collections and Singles, rather than asking again", async () => {
     vi.mocked(protectedApi.get).mockImplementation(async path =>
       String(path).startsWith("/roles/screen")
@@ -174,6 +224,21 @@ describe("useRoleForm's name and Cancel", () => {
     expect(result.current.form.getFieldState("name").error?.message).toBe(
       "Role name must be at least 3 characters."
     );
+  });
+
+  it("tells a slug outside its grammar which characters it may hold", async () => {
+    const { result } = render();
+
+    result.current.form.setValue("slug", "Night Editor");
+    await act(() => result.current.form.trigger("slug"));
+    expect(result.current.form.getFieldState("slug").error?.message).toBe(
+      "Slug must contain only lowercase letters, numbers, underscores, and hyphens."
+    );
+
+    // CONTROL: a slug in the grammar is told nothing.
+    result.current.form.setValue("slug", "night-editor");
+    await act(() => result.current.form.trigger("slug"));
+    expect(result.current.form.getFieldState("slug").error).toBeUndefined();
   });
 
   it("goes back to the roles list on Cancel, saving nothing", async () => {

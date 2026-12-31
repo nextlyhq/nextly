@@ -29,15 +29,26 @@ import {
   type ComponentPath,
 } from "@nextlyhq/plugin-sdk/admin";
 
-import { FORM_EDITOR_VIEW } from "../form-pages";
+import { FORM_EDITOR_VIEW, FORM_PAGES_CELL } from "../form-pages";
+import { VISITOR_WORDS_PAGE } from "../visitor-words-contract";
 
+import { FormPagesCell } from "./components/placements/FormPagesCell";
 import { SubmissionsView } from "./components/submissions/SubmissionsView";
+import { VisitorWordsPage } from "./components/visitor-words/VisitorWordsPage";
 import { FormBuilderView } from "./FormBuilderView";
 import { SubmissionPage } from "./SubmissionPage";
 
 export { FormBuilderView, type FormBuilderViewProps } from "./FormBuilderView";
 export { SubmissionsView } from "./components/submissions/SubmissionsView";
 export { SubmissionPage, type SubmissionPageProps } from "./SubmissionPage";
+// The Forms list's Pages column, at the path its column declares. A site's
+// generated component map imports it from here.
+export {
+  FormPagesCell,
+  type FormPagesCellProps,
+} from "./components/placements/FormPagesCell";
+// The Forms section's Visitor words screen, at the path its page declares.
+export { VisitorWordsPage } from "./components/visitor-words/VisitorWordsPage";
 
 // ============================================================================
 // Dashboard Widgets
@@ -112,4 +123,6 @@ registerComponents({
   [FORM_BUILDER_VIEW_PATH]: FormBuilderView,
   [SUBMISSIONS_VIEW_PATH]: SubmissionsView,
   [SUBMISSION_PAGE_PATH]: SubmissionPage,
+  [FORM_PAGES_CELL]: FormPagesCell,
+  [VISITOR_WORDS_PAGE.component]: VisitorWordsPage,
 });

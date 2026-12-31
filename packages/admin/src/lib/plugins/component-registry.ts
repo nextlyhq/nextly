@@ -152,6 +152,13 @@ export interface DocumentCreateDialogProps {
  * read when it mounts, and anything it writes into the form as it unmounts is
  * replaced by the restore.
  */
+/**
+ * @experimental Why a document stays read-only for as long as it is open:
+ * the person's access (they may read it but not change it), or the removal
+ * of its collection or Single from code.
+ */
+export type DocumentReadOnlyReason = "access" | "removed-from-code";
+
 export interface DocumentViewProps {
   /** The collection's slug, when the document is an entry. */
   collectionSlug?: string;
@@ -166,10 +173,20 @@ export interface DocumentViewProps {
    */
   control: Control<FieldValues>;
   /**
-   * True while a colleague holds the document: the view shows it and takes
-   * no edits, matching the banner the admin draws above it.
+   * True while the document may not be changed here: a colleague holds it,
+   * or the person may only read it (see `readOnlyBecause`). The view shows it
+   * and takes no edits, matching the banner the admin draws above it.
    */
   readOnly: boolean;
+  /**
+   * @experimental Why `readOnly` holds for as long as the view is open:
+   * `"access"`, someone who may read the document but not change it (a view
+   * that declares `opensForReaders` is opened for them), or
+   * `"removed-from-code"`, a document whose collection or Single was removed
+   * from code. Absent where `readOnly` is false, or true only for now (a
+   * colleague's claim, a lost connection), which a view may wait out.
+   */
+  readOnlyBecause?: DocumentReadOnlyReason;
   /** Return to the document's own edit screen, keeping unsaved work. */
   exit: () => void;
   /**
@@ -317,32 +334,71 @@ export type SidebarSectionProps =
  * @experimental Props passed to a tab a plugin declares at an edit page's
  * place (`kind: "tab"` at `collection.edit` or `single.edit`): what every
  * contributed tab receives (the place's `context` and `entry`, and
- * `setBadge`), and the document's form and lock, on a saved entry, a new one
- * and a Single alike.
+ * `setBadge`), and the document's form and lock, or a past version's values
+ * and lock, on a saved entry, a new one and a Single alike.
  *
- * The tab is drawn inside the document's editor, under the same bar, so Save
- * and Publish store what it writes through `control` with everything else,
- * and `useDocumentLocale()` and `useDocumentActions()` answer for the same
- * document. It stays mounted while another tab is open, so what it holds is
- * kept across tabs and its count stays current.
+ * The tab is drawn inside the document's editor, under the same bar, so on
+ * the live document Save and Publish store what it writes through `control`
+ * with everything else, and `useDocumentLocale()` and `useDocumentActions()`
+ * answer for the same document. It stays mounted while another tab is open,
+ * so what it holds is kept across tabs and its count stays current.
+ *
+ * A tab tells the two arms apart by `"pastVersion" in props`. On the live
+ * document it holds the live arm, the form's `control` and the lock: read
+ * what the author typed and has not saved, and write what Save and Publish
+ * store. While a past version is on screen it holds the past-version arm: a
+ * read-only view of that version's values under `pastVersion.values`, with
+ * the lock held, `readOnly` and `actionsDisabled` both `true`, and no
+ * `control`, so the tab reads the version and neither reads nor offers
+ * actions on the live form; `pastVersion.loading` says while that version
+ * is still being read. The document hooks a tab may call
+ * (`useDocumentValues`, `useDocumentField`) read the version there too,
+ * and write nothing.
  */
 export type DocumentTabProps = (
   | PlaceTabProps<"collection.edit">
   | PlaceTabProps<"single.edit">
-) & {
-  /**
-   * The document form's control, the one its fields write through and a
-   * document view is handed: read values the author typed and has not saved,
-   * and write values the bar's Save and Publish then store.
-   */
-  control: Control<FieldValues>;
-  /**
-   * What holds the document right now, the answer a side panel section is
-   * given: `readOnly` as the fields are held, when the tab takes no edits,
-   * and `actionsDisabled` as a plugin's own writes are held.
-   */
-  documentLock: DocumentLockGates;
-};
+) &
+  (
+    | {
+        /**
+         * The document form's control, the one its fields write through and a
+         * document view is handed: read values the author typed and has not
+         * saved, and write values the bar's Save and Publish then store.
+         */
+        control: Control<FieldValues>;
+        /**
+         * What holds the document right now, the answer a side panel section
+         * is given: `readOnly` as the fields are held, when the tab takes no
+         * edits, and `actionsDisabled` as a plugin's own writes are held.
+         */
+        documentLock: DocumentLockGates;
+      }
+    | {
+        /**
+         * The past version on screen, read only: what the document held in it
+         * (`values`), whether its read is still on its way (`loading`), and
+         * whether that read failed (`failed`). While it loads, or once it has
+         * failed, `values` is empty and says nothing about what the version
+         * held, so a tab says so rather than reading the empty values as a
+         * version that stored none.
+         */
+        pastVersion: {
+          values: Readonly<Record<string, unknown>>;
+          loading: boolean;
+          failed: boolean;
+        };
+        /**
+         * The lock held for as long as the past version is on screen, both
+         * gates on: `readOnly` as the fields are held, and `actionsDisabled`
+         * as the tab's own writes are held too.
+         */
+        documentLock: DocumentLockGates & {
+          readOnly: true;
+          actionsDisabled: true;
+        };
+      }
+  );
 
 /**
  * Props passed to injection point components (BeforeListTable, etc.).

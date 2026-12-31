@@ -17,7 +17,10 @@
  * identity, and a `var()` of its custom property in any CSS text (a style
  * value, a shared style's, a page's or a block's custom CSS), which the source
  * site wrote under its own prefix. One remap per import, the engine's, points
- * both at the identity the variable takes here, under this site's prefix.
+ * both at the identity the variable takes here, under this site's prefix. Words
+ * in a site colour name it by its identity too, in a block's props, a
+ * placement's values, a variant's and a binding's fallback, and are pointed
+ * with them.
  *
  * Nothing else changes: node ids, exposure ids and variant keys are the
  * document's own, so a variant keeps its stable id and a placement's values
@@ -29,9 +32,13 @@ import {
   CONTENT_WIDTH_PROP,
   contentWidthTokenOf,
   BASE_BREAKPOINT,
+  blockStyleIndex,
+  findNode,
   isComponentInstance,
   mapForest,
   remapTokenReferences,
+  remapWordColours,
+  styleIconIssue,
   type BlockDocument,
   type BlockNode,
   type ComponentDocument,
@@ -46,6 +53,8 @@ import {
   fallbackMediaIdOf,
   imageExposureIds,
   mediaIdOf,
+  styleExposureIds,
+  styleIdOf,
 } from "./transfer-references";
 
 /** The destination's id for each source reference, one map per kind. */
@@ -68,6 +77,43 @@ export interface RewriteLookups {
   readonly mediaProps: (type: string) => readonly string[];
   /** The image exposures of a component by its SOURCE id. */
   readonly imageExposures: (sourceComponentId: string) => ReadonlySet<string>;
+  /** The block style exposures of a component by its SOURCE id. */
+  readonly styleExposures?: (sourceComponentId: string) => ReadonlySet<string>;
+  /**
+   * The block style a component gives the block one of its style exposures
+   * drives, by the component's SOURCE id and the exposure's id: a style's
+   * SOURCE id, or `""` for the block's own look. What a copy holding a style
+   * the file does not carry is given instead.
+   */
+  readonly ownStyle?: (sourceComponentId: string, exposureId: string) => string;
+}
+
+/**
+ * The block style each component in a file gives the block each of its
+ * style exposures drives ({@link RewriteLookups.ownStyle}), read by the
+ * engine's own rule over the styles the file carries (`blockStyleIndex`), as
+ * the source's inspector and page read it: a style's id, or `""` for the
+ * block's own look.
+ */
+export function ownStylesIn(
+  components: readonly {
+    readonly id: string;
+    readonly content: ComponentDocument;
+  }[],
+  classes: readonly NamedClass[]
+): (sourceComponentId: string, exposureId: string) => string {
+  const styles = blockStyleIndex(classes);
+  const byComponent = new Map(components.map(item => [item.id, item.content]));
+  return (componentId, exposureId) => {
+    const definition = byComponent.get(componentId);
+    const exposure = definition?.exposed?.find(
+      entry => entry.id === exposureId
+    );
+    if (definition === undefined || exposure === undefined) return "";
+    const node = findNode(definition.nodes, exposure.nodeId);
+    if (node === undefined) return "";
+    return styles.worn(node.classes, node.type) ?? "";
+  };
 }
 
 /** A document with every reference mapped, as the docblock describes. */
@@ -98,14 +144,23 @@ export function rewriteDocument<T extends BlockDocument>(
   }
   if (document.kind === "component") {
     const definition = rewritten as ComponentDocument;
-    const images = imageExposureIds(document as ComponentDocument);
-    if (definition.variants !== undefined && images.size > 0) {
+    if (definition.variants !== undefined) {
+      definition.variants = remapWordColours(definition.variants, maps.tokens);
+    }
+    const own = {
+      images: imageExposureIds(document as ComponentDocument),
+      styles: styleExposureIds(document as ComponentDocument),
+    };
+    if (
+      definition.variants !== undefined &&
+      own.images.size + own.styles.size > 0
+    ) {
       definition.variants = Object.fromEntries(
         Object.entries(definition.variants).map(([key, variant]) => [
           key,
           {
             ...variant,
-            overrides: rewriteImages(variant.overrides, images, maps),
+            overrides: rewriteValues(variant.overrides, own, maps),
           },
         ])
       );
@@ -147,14 +202,25 @@ export function rewriteClass(
     // cascade and stays a look where looks are kept apart.
     ...(entry.blockType === undefined ? {} : { blockType: entry.blockType }),
     styles: rewriteStyles(entry.styles, maps) ?? {},
+    // A block style's icon and its place, as the file carries them, where
+    // the site can store them; a file from another site may carry anything.
+    ...(styleIconIssue(entry) === undefined
+      ? {
+          ...(entry.icon === undefined ? {} : { icon: entry.icon }),
+          ...(entry.iconPlace === undefined
+            ? {}
+            : { iconPlace: entry.iconPlace }),
+        }
+      : {}),
   };
 }
 
 function rewriteNode(
-  node: BlockNode,
+  stored: BlockNode,
   maps: ReferenceMaps,
   lookups: RewriteLookups
 ): BlockNode {
+  const node = rewriteWords(stored, maps);
   const next = rewriteLook(node, maps);
   if (isComponentInstance(node)) {
     next.props = rewritePlacement(node.props, maps, lookups);
@@ -178,6 +244,18 @@ function rewriteNode(
   const bindings = rewriteFallbacks(node, mediaProps, maps);
   if (bindings !== undefined) next.bindings = bindings;
   return next;
+}
+
+/** A node with the site colours its words take mapped, wherever it holds them. */
+function rewriteWords(node: BlockNode, maps: ReferenceMaps): BlockNode {
+  const props = remapWordColours(node.props, maps.tokens);
+  return node.bindings === undefined
+    ? { ...node, props }
+    : {
+        ...node,
+        props,
+        bindings: remapWordColours(node.bindings, maps.tokens),
+      };
 }
 
 /**
@@ -254,24 +332,54 @@ function rewritePlacement(
   const source = typeof props.componentId === "string" ? props.componentId : "";
   if (source !== "") next.componentId = mapped(maps.components, source);
   if (isRecord(props.overrides)) {
-    next.overrides = rewriteImages(
+    next.overrides = rewriteValues(
       props.overrides,
-      lookups.imageExposures(source),
+      {
+        images: lookups.imageExposures(source),
+        styles: lookups.styleExposures?.(source) ?? NO_EXPOSURES,
+        ownStyle: id => lookups.ownStyle?.(source, id) ?? "",
+      },
       maps
     );
   }
   return next;
 }
 
-/** Image values keyed by exposure, mapped; every other value as it was. */
-function rewriteImages(
+const NO_EXPOSURES: ReadonlySet<string> = new Set();
+
+/**
+ * Values keyed by exposure, with the media an image value names and the
+ * block style a style value chooses mapped; every other value as it was.
+ *
+ * A block style the file does not carry was no style on the source either
+ * (a deleted one): there a copy holding it drew its component's own style,
+ * its value still taking the place of a variant's. A copy is given that
+ * style instead ({@link RewriteLookups.ownStyle}, mapped as any style is), so
+ * it draws the same here, ahead of its variant, and never binds to whatever
+ * this site holds under the same id. A variant, below which only the
+ * component's own style comes, drops the value. The import is never refused
+ * for one.
+ */
+function rewriteValues(
   overrides: Record<string, unknown>,
-  images: ReadonlySet<string>,
+  exposures: {
+    readonly images: ReadonlySet<string>;
+    readonly styles: ReadonlySet<string>;
+    /** A copy's: the component's own style for one of its style exposures. */
+    readonly ownStyle?: (exposureId: string) => string;
+  },
   maps: ReferenceMaps
 ): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [exposure, value] of Object.entries(overrides)) {
-    const media = images.has(exposure) ? mediaIdOf(value) : undefined;
+    const style = exposures.styles.has(exposure) ? styleIdOf(value) : undefined;
+    if (style !== undefined) {
+      const to =
+        maps.classes.get(style) ?? ownStyleTo(exposures, exposure, maps);
+      if (to !== undefined) next[exposure] = to;
+      continue;
+    }
+    const media = exposures.images.has(exposure) ? mediaIdOf(value) : undefined;
     next[exposure] = media === undefined ? value : mapped(maps.media, media);
   }
   return next;
@@ -320,4 +428,19 @@ function mapped(map: ReadonlyMap<string, string>, id: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * What a copy's uncarried style becomes: the component's own style, as this
+ * site will hold it, or the block's own look (`""`) where the file carries
+ * none. Nothing for a variant, which drops the value.
+ */
+function ownStyleTo(
+  exposures: { readonly ownStyle?: (exposureId: string) => string },
+  exposure: string,
+  maps: ReferenceMaps
+): string | undefined {
+  if (exposures.ownStyle === undefined) return undefined;
+  const own = styleIdOf(exposures.ownStyle(exposure));
+  return own === undefined ? "" : (maps.classes.get(own) ?? "");
 }

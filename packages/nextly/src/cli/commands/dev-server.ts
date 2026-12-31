@@ -28,6 +28,12 @@ import {
   withoutRemovedFromCode,
 } from "../../domains/dynamic-collections/services/removed-from-code";
 import { withMigrationExcluded } from "../../domains/field-groups/migration/sync-guard";
+import { recordNewSiteOrWarn } from "../../domains/field-groups/services/field-group-new-site";
+import {
+  type FieldGroupNaming,
+  storageNamesFor,
+} from "../../domains/field-groups/services/field-group-storage-names";
+import { readStoredFieldGroupTables } from "../../domains/field-groups/services/field-group-stored-tables";
 import { getFieldGroupRegistryAliases } from "../../domains/field-groups/storage/registry-schemas";
 import {
   forgetFieldGroupStorageNames,
@@ -44,6 +50,7 @@ import {
 } from "../../domains/i18n/per-language-storage";
 import { busyTableBounds } from "../../domains/schema/busy-table/bounds";
 import { runStatementsInTries } from "../../domains/schema/busy-table/run-on-session";
+import { updateCoreTables } from "../../domains/schema/migrate/core-in-development";
 import { pluginCollectionSources } from "../../domains/schema/migrate/plugin/plugin-collection-sources";
 import { createApplyDesiredSchema } from "../../domains/schema/pipeline/apply";
 import { RealClassifier } from "../../domains/schema/pipeline/classifier/classifier";
@@ -87,9 +94,10 @@ import {
 import { resolveSingleTableName } from "../../domains/singles/services/resolve-single-table-name";
 import { describeError, immediateMessage } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
+import { coreElementNames, missingBeside } from "../../init/core-schema-drift";
+import { strandedDropReason } from "../../init/underscored-single-columns";
 import { getProductionNotifier } from "../../runtime/notifications/index";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
-import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { CollectionSyncResultWithValidation } from "../../services/collections/collection-sync-service";
 import {
   FieldGroupRegistryService,
@@ -100,20 +108,23 @@ import {
   SingleRegistryService,
   type SyncSingleResult,
 } from "../../services/singles/single-registry-service";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
+import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
 import {
   coreTablesNotCreated,
+  coreTablesLeftAlone,
   coreTablesNotReconciled,
   databaseCatalogUnreadable,
   schemaSyncInProduction,
 } from "../errors/areas/commands";
 import type { CliError } from "../errors/cli-error";
-import type { CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 import { formatDuration } from "../utils/logger";
 
 import type { ResolvedDevOptions } from "./db-sync";
+import { noteEntityNotSynced, noteEntitySynced } from "./entities-not-synced";
 
 // ============================================================================
 // Core Table Creation
@@ -161,6 +172,34 @@ async function resolveRegistryTable(
 }
 
 /**
+ * The field-group registry the bootstrap declares, with a new site's names: a database holding
+ * neither registry starts on those its project gives an empty one (`new-database-naming`), as a
+ * first start sets one up. Decided by one reading. Null where the catalog cannot be read.
+ */
+async function bootstrapRegistry(
+  adapter: DrizzleAdapter,
+  logger: CommandContext["logger"],
+  newDatabaseNaming: () => Promise<FieldGroupNaming>
+): Promise<{ registryTable: string; newSite?: FieldGroupNaming } | null> {
+  const registryTable = await resolveRegistryTable(adapter, logger);
+  if (registryTable === null) return null;
+  const { absent } = await readStoredFieldGroupTables(adapter);
+  if (absent !== true) return { registryTable };
+  const newSite = await newDatabaseNaming();
+  return { registryTable: storageNamesFor(newSite).registryTable, newSite };
+}
+
+/** The CLI's logger as a service takes one: an information line is the command's detail. */
+function serviceLoggerFor(logger: CommandContext["logger"]): ServiceLogger {
+  return {
+    info: (m: string) => logger.debug(m),
+    warn: (m: string) => logger.warn(m),
+    error: (m: string) => logger.error(m),
+    debug: (m: string) => logger.debug(m),
+  };
+}
+
+/**
  * Create the system tables this bootstrap does not, under the right spelling.
  *
  * `SystemTableService` resolves the registry before creating it, so a database
@@ -171,25 +210,23 @@ async function resolveRegistryTable(
  */
 async function ensureSystemTables(
   drizzleAdapter: DrizzleAdapter,
-  logger: CommandContext["logger"]
+  logger: CommandContext["logger"],
+  /** A new site's names, where this sets one up; otherwise the service reads the site's own. */
+  fieldGroupNaming?: FieldGroupNaming
 ): Promise<boolean> {
   try {
     const { SystemTableService } = await import(
       "../../services/system/system-table-service"
     );
-    const serviceLogger: ServiceLogger = {
-      info: (m: string) => logger.debug(m),
-      warn: (m: string) => logger.warn(m),
-      error: (m: string) => logger.error(m),
-      debug: (m: string) => logger.debug(m),
-    };
     // The result is READ. `ensureSystemTables` catches its own failures and
     // reports `{ success: false }` rather than throwing, so discarding it lets
     // a repair that did nothing be reported as one that worked.
     const result = await new SystemTableService(
       drizzleAdapter,
-      serviceLogger
-    ).ensureSystemTables();
+      serviceLoggerFor(logger)
+    ).ensureSystemTables(
+      fieldGroupNaming === undefined ? {} : { fieldGroupNaming }
+    );
     if (!result.success) {
       logger.debug(`System table creation: ${result.error ?? "unknown error"}`);
     }
@@ -203,8 +240,7 @@ async function ensureSystemTables(
 /**
  * Run the SQLite core bootstrap statements against this database.
  *
- * Every statement is IF NOT EXISTS, so this both creates a fresh database and
- * tops up an existing one, and the two callers below want exactly that.
+ * Every statement is IF NOT EXISTS, so a table that is there is left as it is.
  *
  * A statement that fails because the object is already there is the benign
  * case and stays silent. Branch on the IMMEDIATE message only: a wrapped
@@ -251,7 +287,12 @@ export async function applyCoreStatements(
 export async function ensureCoreTables(
   adapter: CLIDatabaseAdapter,
   options: ResolvedDevOptions,
-  context: CommandContext
+  context: CommandContext,
+  /** The names an empty database starts its field groups on. Absent, the current names. */
+  newDatabaseNaming: () => Promise<FieldGroupNaming> = () =>
+    Promise.resolve("current"),
+  /** Publishes what the configuration adds to the core tables, which is kept. Absent, nothing. */
+  publishSchema: () => Promise<void> = () => Promise.resolve()
 ): Promise<void> {
   const { logger } = context;
   const drizzleAdapter = adapter as unknown as DrizzleAdapter;
@@ -259,27 +300,16 @@ export async function ensureCoreTables(
 
   // Quick check: if the "users" table already exists, core tables are present.
   //
-  // "Present" is not "current". Every statement in the SQLite bootstrap is
-  // IF NOT EXISTS, and the set grows as the schema declares new tables and
-  // indexes — so a database created by an earlier version has the tables this
-  // check looks for and lacks whatever was added since. Returning here left
-  // `nextly db:sync`, the documented recovery command, unable to supply them:
-  // the only path that runs these statements was the one taken by a database
-  // that did not exist yet.
-  //
-  // So an existing SQLite database is reconciled rather than skipped. The
-  // statements are idempotent and re-running them adds only what is absent.
-  // It does NOT repair a table whose COLUMNS drifted: SQLite skips a CREATE
-  // TABLE wholesale once the table exists, which needs a migration rather than
-  // this pass.
+  // "Present" is not "current": a database created by an earlier version has
+  // the tables this check looks for and lacks whatever was added since. So an
+  // existing database is brought up to date rather than skipped.
   // Resolved ONCE, before either path is chosen. `users` being absent does not
   // mean the database is empty — one holding a MIGRATED registry and no `users`
   // takes the fresh path below — so the push bundle needs this answer just as
-  // much as the replay does.
+  // much.
   const registryTable = await resolveRegistryTable(drizzleAdapter, logger);
 
-  // Only the probe is guarded. Everything the branch below does — the replay,
-  // and the exclusion around the registry step — must be able to fail the
+  // Only the probe is guarded. Everything the branch below does must be able to fail the
   // command: a `withMigrationExcluded` refusal means a migration owns the lock,
   // and swallowing it here would fall through and push schema at a database
   // whose registry is being renamed, which is the one thing the exclusion
@@ -294,51 +324,39 @@ export async function ensureCoreTables(
 
   if (usersExists) {
     // `--no-auto-sync` promises to leave schema changes to migrations, and the
-    // reconcile below is schema change: it replays every core CREATE and then
-    // repairs system tables. Gating only the lock helper's DDL was not enough —
+    // reconcile below is schema change. Gating only the lock helper's DDL was not enough —
     // the reconcile itself is the thing the option forbids. A database run this
     // way is left exactly as the option says it will be.
     const mayChangeSchema = options.autoSync !== false;
 
-    if (dialect === "sqlite" && mayChangeSchema) {
-      // The lock first, then the replay, so a run refused on a held lock, or on a storage
-      // migration in flight, has added nothing: the replay creates whatever core table or index
-      // this database lacks, which is a write. The lock keeps its own table, creating it where
-      // it is missing, so it does not wait on the replay for one.
-      //
-      // The registry step runs under the same hold: the service resolves the registry name and
-      // then creates it, with awaits in between, so a migration renaming the table between
-      // those two steps would put the empty legacy one back.
-      const repaired = await withMigrationExcluded(
-        {
-          adapter: drizzleAdapter,
-          logger,
-          label: "core table reconcile",
-          // A command-line run: a held schema lock is waited for, about a minute, and then
-          // the run stops naming its holder.
-          whenHeld: "wait",
-          mayCreateLock: mayChangeSchema,
-          // Idempotent table creation, and the documented way to stop a sync
-          // is Ctrl+C — a claim stuck behind a dead process is the worse
-          // outcome, which is the trade a sync already makes.
-          releaseOnInterrupt: true,
-        },
-        async () => {
-          await applyCoreStatements(
-            drizzleAdapter,
+    if (mayChangeSchema) {
+      // The lock first, so a run refused on a held lock, or on a storage migration in flight, has
+      // changed nothing.
+      const { added, missing, failure, leftAlone } =
+        await withMigrationExcluded(
+          {
+            adapter: drizzleAdapter,
             logger,
-            sqliteCoreStatementsFor({
-              registryTable: registryTable ?? STORAGE_FORMAT.registryTable,
-              // Not this replay's to create: its CREATE TABLE is a fixed string,
-              // and a rename landing beside it would restore the empty legacy
-              // table. A registry that is genuinely absent is created just below,
-              // through the service that resolves the spelling first.
-              mayCreateRegistryTable: false,
-            })
-          );
-          return ensureSystemTables(drizzleAdapter, logger);
-        }
-      );
+            label: "core table reconcile",
+            // A command-line run: a held schema lock is waited for, about a minute, and then
+            // the run stops naming its holder.
+            whenHeld: "wait",
+            mayCreateLock: mayChangeSchema,
+            // Idempotent table creation, and the documented way to stop a sync
+            // is Ctrl+C — a claim stuck behind a dead process is the worse
+            // outcome, which is the trade a sync already makes.
+            releaseOnInterrupt: true,
+          },
+          async () => {
+            await publishSchema();
+            return updateCoreTables({
+              adapter: drizzleAdapter,
+              logger,
+              bounds: busyTableBounds({ env: process.env }),
+              changeStamped: options.productionDatabase === true,
+            });
+          }
+        );
 
       // Dropped as soon as the claim is: the resolver memoises per adapter for
       // the process's life, and this scope releases its lock before `db:sync`
@@ -347,8 +365,20 @@ export async function ensureCoreTables(
       // since been renamed. Re-resolving costs one catalog query.
       forgetFieldGroupStorageNames(drizzleAdapter);
 
-      if (!repaired) {
-        exitWithError(logger, coreTablesNotReconciled());
+      const names = coreElementNames(added);
+      if (names.length > 0) {
+        logger.success(
+          `Brought Nextly's own tables up to date. Added: ${names.join(", ")}`
+        );
+      }
+      if (leftAlone !== undefined) {
+        throw coreTablesLeftAlone(leftAlone, missingBeside(leftAlone, missing));
+      }
+      // Every later step reads the tables this version declares. Thrown, so the caller records
+      // the sync as failed.
+      const left = coreElementNames(missing);
+      if (failure !== undefined || left.length > 0) {
+        throw coreTablesNotReconciled(left, failure);
       }
       logger.debug("Core tables reconciled");
     } else {
@@ -400,11 +430,16 @@ export async function ensureCoreTables(
       // push naming the spelling that was just moved away from — and the push
       // is the one caller that creates rather than retargets. Re-reading here
       // costs one catalog query and is the only value the push may trust.
-      const pushRegistry = await resolveRegistryTable(drizzleAdapter, logger);
-      if (pushRegistry === null) {
+      const registry = await bootstrapRegistry(
+        drizzleAdapter,
+        logger,
+        newDatabaseNaming
+      );
+      if (registry === null) {
         pushFailure = { catalog: true };
         return;
       }
+      const { registryTable: pushRegistry, newSite } = registry;
       // F8 PR 2: use the freshPushSchema helper for the static-tables push.
       // No diff, no prompts, no journal — this is fresh-DB setup, not a user
       // schema change. Behavior matches the legacy DrizzlePushService.apply
@@ -448,7 +483,7 @@ export async function ensureCoreTables(
           );
 
           // Also create system tables (dynamic_collections, etc.)
-          await ensureSystemTables(drizzleAdapter, logger);
+          await ensureSystemTables(drizzleAdapter, logger, newSite);
 
           logger.success("Core tables created (fallback)");
         } else {
@@ -459,6 +494,10 @@ export async function ensureCoreTables(
           // happens after the exclusion has unwound.
           pushFailure = { push: pushError };
         }
+      }
+      // A new site's storage is settled on the names just created, as a first start records it.
+      if (newSite === "current" && pushFailure === undefined) {
+        await recordNewSiteOrWarn(drizzleAdapter, serviceLoggerFor(logger));
       }
     }
   );
@@ -673,6 +712,7 @@ export async function desiredSchemaForSync(
       desiredCollections,
       async () =>
         withoutRemovedFromCode(
+          "collection",
           await registeredCollections,
           declaredCollections
         ),
@@ -683,6 +723,7 @@ export async function desiredSchemaForSync(
       async () =>
         registriesPresent
           ? withoutRemovedFromCode(
+              "single",
               await singleRegistry.getAllSingles(),
               declaredSingles
             )
@@ -777,7 +818,7 @@ export async function performAutoSync(
   const db = drizzleAdapter.getDrizzle();
   const databaseName =
     dialect === "mysql"
-      ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+      ? extractDatabaseNameFromUrl(schemaDatabaseUrl(process.env)?.url)
       : undefined;
 
   // F8 PR 5: construct the journal inline — db-sync runs in CLI
@@ -804,7 +845,11 @@ export async function performAutoSync(
         executor: new DrizzleStatementExecutor(dialect, db),
         renameDetector: new RegexRenameDetector(),
         classifier: new RealClassifier(),
-        promptDispatcher: new ClackTerminalPromptDispatcher(),
+        // A drop of a Single's column an earlier release made under the wrong name is named as
+        // such in the listing and the refusal, as the development push names it.
+        promptDispatcher: new ClackTerminalPromptDispatcher(undefined, {
+          dropReason: strandedDropReason(config.singles, dialect),
+        }),
         preRenameExecutor: noopPreRenameExecutor,
         preCleanupExecutor: new RealPreCleanupExecutor(),
         migrationJournal: cliMigrationJournal,
@@ -986,6 +1031,27 @@ export function registerSingleTableInResolver(
 }
 
 /**
+ * `changed`, with every slug the configuration still declares whose registry row an earlier run
+ * recorded `failed` (`recordedFailed`, read filtered on that status), each once. A failed entity whose
+ * configuration did not change since is otherwise never visited again, so its missing column would
+ * never be added and its status never cleared. One this run's registry sync refused is left out:
+ * its row was not written, so nothing is built against it.
+ */
+function withRecordedFailed(
+  changed: readonly string[],
+  recordedFailed: ReadonlyArray<{ slug: string }>,
+  declared: ReadonlyArray<{ slug: string }>,
+  refused: ReadonlyArray<{ slug: string }>
+): string[] {
+  const declaredSlugs = new Set(declared.map(entity => entity.slug));
+  const refusedSlugs = new Set(refused.map(entity => entity.slug));
+  const failed = recordedFailed
+    .map(row => row.slug)
+    .filter(slug => declaredSlugs.has(slug) && !refusedSlugs.has(slug));
+  return [...new Set([...changed, ...failed])];
+}
+
+/**
  * Perform auto-sync for Singles: create data tables and update migration status
  */
 export async function performSinglesAutoSync(
@@ -998,8 +1064,14 @@ export async function performSinglesAutoSync(
 ): Promise<void> {
   const { logger } = context;
 
-  // Get Singles that need table creation (created or updated)
-  const singlesToSync = [...syncResult.created, ...syncResult.updated];
+  // Singles that need their table brought up to date: created or updated, and any the configuration
+  // still declares that an earlier run recorded failed, so a refused column is tried again.
+  const singlesToSync = withRecordedFailed(
+    [...syncResult.created, ...syncResult.updated],
+    await singleRegistry.getAllSingles({ migrationStatus: "failed" }),
+    config.singles,
+    syncResult.errors
+  );
 
   if (singlesToSync.length === 0) {
     return;
@@ -1037,6 +1109,7 @@ export async function performSinglesAutoSync(
     const singleConfig = config.singles.find(s => s.slug === slug);
     if (!singleConfig) {
       errors.push({ slug, error: "Single config not found" });
+      noteEntityNotSynced("single", slug, "its configuration was not found");
       continue;
     }
 
@@ -1094,6 +1167,7 @@ export async function performSinglesAutoSync(
 
         await singleRegistry.updateMigrationStatus(slug, "applied");
         synced.push(slug);
+        noteEntitySynced("single", slug);
       } else {
         // Table doesn't exist — create it
         const migrationSQL = schemaService.generateMigrationSQL(
@@ -1119,13 +1193,13 @@ export async function performSinglesAutoSync(
           );
           await singleRegistry.updateMigrationStatus(slug, "applied");
           synced.push(slug);
+          noteEntitySynced("single", slug);
           logger.debug(`Created table and set status to 'applied' for ${slug}`);
         } else {
           await singleRegistry.updateMigrationStatus(slug, "failed");
-          errors.push({
-            slug,
-            error: `Table creation SQL executed but table '${tableName}' does not exist`,
-          });
+          const missing = `Table creation SQL executed but table '${tableName}' does not exist`;
+          errors.push({ slug, error: missing });
+          noteEntityNotSynced("single", slug, missing);
         }
       }
     } catch (error) {
@@ -1136,6 +1210,8 @@ export async function performSinglesAutoSync(
         // Ignore status update error
       }
       errors.push({ slug, error: errorMsg });
+      // For the run's closing error, which ends it with exit code 1 once everything else has run.
+      noteEntityNotSynced("single", slug, error);
     }
   }
 
@@ -1284,8 +1360,14 @@ export async function performComponentsAutoSync(
 ): Promise<void> {
   const { logger } = context;
 
-  // Get Components that need table creation (created or updated)
-  const componentsToSync = [...syncResult.created, ...syncResult.updated];
+  // Field groups that need their table brought up to date: created or updated, and any the
+  // configuration still declares that an earlier run recorded failed.
+  const componentsToSync = withRecordedFailed(
+    [...syncResult.created, ...syncResult.updated],
+    await componentRegistry.getAllComponents({ migrationStatus: "failed" }),
+    config.fieldGroups,
+    syncResult.errors
+  );
 
   if (componentsToSync.length === 0) {
     return;
@@ -1320,6 +1402,11 @@ export async function performComponentsAutoSync(
     const componentConfig = config.fieldGroups.find(c => c.slug === slug);
     if (!componentConfig) {
       errors.push({ slug, error: "Component config not found" });
+      noteEntityNotSynced(
+        "field group",
+        slug,
+        "its configuration was not found"
+      );
       continue;
     }
 
@@ -1332,6 +1419,11 @@ export async function performComponentsAutoSync(
         slug,
         error: "Component table name not recorded by the sync",
       });
+      noteEntityNotSynced(
+        "field group",
+        slug,
+        "its table name was not recorded by the sync"
+      );
       continue;
     }
 
@@ -1357,6 +1449,7 @@ export async function performComponentsAutoSync(
 
         await componentRegistry.updateMigrationStatus(slug, "applied");
         synced.push(slug);
+        noteEntitySynced("field group", slug);
       } else {
         // Table doesn't exist — create it
         const migrationSQL = schemaService.generateMigrationSQL(
@@ -1373,13 +1466,13 @@ export async function performComponentsAutoSync(
         if (tableActuallyExists) {
           await componentRegistry.updateMigrationStatus(slug, "applied");
           synced.push(slug);
+          noteEntitySynced("field group", slug);
           logger.debug(`Created table and set status to 'applied' for ${slug}`);
         } else {
           await componentRegistry.updateMigrationStatus(slug, "failed");
-          errors.push({
-            slug,
-            error: `Table creation SQL executed but table '${tableName}' does not exist`,
-          });
+          const missing = `Table creation SQL executed but table '${tableName}' does not exist`;
+          errors.push({ slug, error: missing });
+          noteEntityNotSynced("field group", slug, missing);
         }
       }
     } catch (error) {
@@ -1390,6 +1483,8 @@ export async function performComponentsAutoSync(
         // Ignore status update error
       }
       errors.push({ slug, error: errorMsg });
+      // For the run's closing error, which ends it with exit code 1 once everything else has run.
+      noteEntityNotSynced("field group", slug, error);
     }
   }
 

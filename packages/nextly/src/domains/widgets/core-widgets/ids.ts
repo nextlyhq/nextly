@@ -17,7 +17,6 @@ import type { DefaultLayoutCard } from "../declaration/dashboard";
 /** Each core widget's id, by name. */
 export const CORE_WIDGET_ID = {
   setup: "core/setup",
-  contentTable: "core/content-table",
   team: "core/team",
   needsAttention: "core/needs-attention",
   continue: "core/continue",
@@ -41,7 +40,6 @@ export type CoreWidgetId = (typeof CORE_WIDGET_ID)[keyof typeof CORE_WIDGET_ID];
  */
 export const CORE_WIDGET_IDS = [
   CORE_WIDGET_ID.setup,
-  CORE_WIDGET_ID.contentTable,
   CORE_WIDGET_ID.team,
   CORE_WIDGET_ID.needsAttention,
   CORE_WIDGET_ID.continue,
@@ -105,8 +103,7 @@ const FORM_SUBMISSIONS_WIDGET_ID = "form-builder/new-submissions";
  *
  * 1. Set up your project (6) beside Needs attention (6);
  * 2. Upcoming releases (6) beside Continue where you left off (6);
- * 3. Content (6) beside New form submissions (6);
- * 4. Team activity (6).
+ * 3. New form submissions (6) beside Team activity (6).
  *
  * Every card is half the row, so the cards a reader does not see leave no
  * gap: the grid lays cards out in order, two to a row, and a card left out
@@ -120,7 +117,10 @@ const FORM_SUBMISSIONS_WIDGET_ID = "form-builder/new-submissions";
  *
  * Team is not on it: it is for the people who manage the team, who add it
  * from the add panel. Nor is a Create card: an entry is created from its
- * collection. A site's own `defaultLayout` takes this one's place whole.
+ * collection's list or from the command palette. Nor is a card listing the
+ * collections and Singles: the Content menu lists them, so the dashboard keeps
+ * Continue where you left off, the person's own work, in that place. A site's
+ * own `defaultLayout` takes this one's place whole.
  *
  * Here, beside the ids and importing no widget, so the site dashboard's check
  * and the default's builder read it without loading every core card.
@@ -130,7 +130,6 @@ export const CORE_DEFAULT_LAYOUT: readonly DefaultLayoutCard[] = [
   { widget: CORE_WIDGET_ID.needsAttention, w: 6, h: 4 },
   { widget: CORE_WIDGET_ID.upcomingReleases, w: 6, h: 4 },
   { widget: CORE_WIDGET_ID.continue, w: 6, h: 4 },
-  { widget: CORE_WIDGET_ID.contentTable, w: 6, h: 4 },
   { widget: FORM_SUBMISSIONS_WIDGET_ID, w: 6, h: 4, optional: true },
   { widget: CORE_WIDGET_ID.teamActivity, w: 6, h: 4 },
 ];

@@ -15,7 +15,8 @@
  *      canvas paper), `url(...)` data URIs, `placeholder` example values, the page-theme
  *      output defaults in `style-compiler.ts`, and any line marked `design-lint-ok`.
  *
- *   3. No stray `!important` in plugin packages. The admin keeps a small reviewed baseline
+ *   3. No stray `!important` in plugin packages, but a line marked `design-lint-ok`, which
+ *      says what it has to outweigh. The admin keeps a small reviewed baseline
  *      (each one documented in place); the guard fails only if that count grows.
  *
  *   4. No Tailwind palette utilities — `text-green-600`, `bg-amber-50/30`, `dark:border-rose-200`.
@@ -109,9 +110,12 @@ export function isPluginSurface(file) {
 // (packages/admin/src/styles/globals.css) and the builder's canvas-only
 // overrides, among them the entrance-animation replay rule in
 // packages/builder/src/canvas/appear-replay.ts, which must outweigh a block's
-// compiled timeline whatever its selector's weight. The guard fails if this
-// grows; lower it when overrides are removed.
-const ADMIN_IMPORTANT_BASELINE = 36;
+// compiled timeline whatever its selector's weight, and the four on a builder
+// popup while it is being placed (packages/builder/src/styles/popups.css): two
+// outrank the room limits the popover writes inline on the element, and two
+// outrank its opening animation, so the popup is measured unseen at full size.
+// The guard fails if this grows; lower it when overrides are removed.
+const ADMIN_IMPORTANT_BASELINE = 40;
 
 const TOKEN_WRAP_RE = createTokenWrapPattern();
 const COLOR_LITERAL_RE = createColorLiteralPattern();
@@ -292,9 +296,9 @@ export function auditFile(file, source) {
     }
 
     if (line.includes("!important")) {
-      if (isPlugin) {
+      if (isPlugin && !hasExemptionDirective(line)) {
         violations.push(`${at}  !important not allowed in plugins: ${line.trim()}`);
-      } else {
+      } else if (!isPlugin) {
         adminImportant += 1;
       }
     }

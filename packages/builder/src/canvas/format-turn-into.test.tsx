@@ -24,7 +24,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { runTurnInto, turnIntoOffers } from "./turn-into-verb";
 
 import { formatBar } from "./format-bar-state";
@@ -118,11 +118,11 @@ describe("the format bar's Turn into, for a Text", () => {
     const typed = turnInto?.typedPage();
     // The stored words are "Hello"; the page judged holds the words typed.
     expect(typed?.nodes[0]?.props.text).toEqual(BOLD_HI);
-    // So a choice says what it removes from those words.
+    // The choices are judged on those words: both keep the bold.
     const choices = turnIntoOffers(typed as BlockDocument, "t");
     expect(choices.map(choice => [choice.name, choice.note])).toEqual([
       ["Rich text", undefined],
-      ["Heading", "Bold and links are removed"],
+      ["Heading", undefined],
     ]);
   });
 
@@ -163,7 +163,7 @@ describe("the format bar's Turn into, for a Text", () => {
     expect(editor.document.nodes[0]).toMatchObject({
       id: "t",
       type: "core/heading",
-      props: { text: "Hi", level: "h2" },
+      props: { text: BOLD_HI, level: "h2" },
     });
   });
 

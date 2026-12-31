@@ -23,7 +23,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
 beforeAll(() => {
@@ -153,6 +153,13 @@ describe("a Spacer's Height presets", () => {
   it("wears the spacing popover's wrapping chips, in the panel's width", () => {
     mount("core/spacer");
     expect(presets().closest(".nx-spacer-presets")).not.toBeNull();
+  });
+
+  it("is a row labelled above, its chips across the row under its label", () => {
+    mount("core/spacer");
+    expect(
+      presets().closest(".nx-inspector__field")?.getAttribute("data-row")
+    ).toBe("above");
   });
 
   it("is held on a Spacer locked in Layers", () => {

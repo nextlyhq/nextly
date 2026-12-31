@@ -1,8 +1,9 @@
 /**
  * What the starter pages read answers, named where both ends can read it:
  * the starters the site offers now, for the empty page's "or start from a
- * page" row. The New page dialog reads the same list with what a new page
- * would get (`NewPageFacts.starters`).
+ * page" row. The New page read answers with the same list
+ * (`NewPageFacts.starters`), the ids a create through the API may start
+ * from; the New page dialog itself offers none.
  *
  * FREE OF SERVER IMPORTS, so the editor can name the route without the
  * server's registry.

@@ -30,6 +30,10 @@
  * `toBeEmptyDOMElement` is not available and every assertion below reaches for
  * a plain vitest one instead.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import {
   clearBlocks,
   hasBlock,
@@ -195,6 +199,41 @@ describe("the empty-container appender", () => {
     expect(control.getAttribute("aria-label")).toBe(
       "Add a block, or drop one here, in Box"
     );
+  });
+
+  it("keeps its name in a box too narrow for its words, where only the + shows", () => {
+    // The stylesheet hides the words alone below 8rem, by the button's own
+    // width (a container query, which jsdom does not evaluate): read here as
+    // written, and the words hidden by hand as it would hide them.
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../styles/inserters.css"),
+      "utf8"
+    );
+    expect(css).toMatch(
+      /\.nx-empty-container-appenders__button \{\s*container-type: inline-size;\s*\}/
+    );
+    expect(css).toMatch(
+      /@container \(max-width: 8rem\) \{\s*\.nx-empty-container-appenders__words \{\s*display: none;\s*\}\s*\}/
+    );
+    render(
+      <EmptyContainerAppenders
+        document={doc([emptyBox])}
+        slots={slots}
+        blocks={blocks}
+        onAppend={() => undefined}
+      />
+    );
+    const words = document.querySelector<HTMLElement>(
+      ".nx-empty-container-appenders__words"
+    );
+    if (words === null) throw new Error("no words drawn");
+    words.style.display = "none";
+    // The same name, from its label: the "+" alone still says it all.
+    expect(
+      screen.getByRole("button", {
+        name: "Add a block, or drop one here, in Box",
+      })
+    ).toBeTruthy();
   });
 
   it("offers nothing for a container that already has a child", () => {
@@ -1658,8 +1697,20 @@ describe("which containers it actually draws a control on", () => {
       `[${NODE_ID_ATTRIBUTE}="clipper"]`
     );
     if (animated === null) throw new Error("no element for clipper");
+    // The re-measure waits for the next frame, so a block whose transition
+    // restarts on every measurement cannot keep the thread; the frame is
+    // held here and run by hand.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+      frames.push(run);
+      return frames.length;
+    });
     act(() => {
       animated.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    });
+    expect(drawnAt("Clipped box")).toEqual(["40px", "78px", "320px", "44px"]);
+    act(() => {
+      for (const run of frames.splice(0)) run(0);
     });
 
     expect(drawnAt("Clipped box")).toEqual(["40px", "178px", "320px", "44px"]);

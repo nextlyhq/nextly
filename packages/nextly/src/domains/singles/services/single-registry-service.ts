@@ -28,6 +28,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { ownIdentityFieldNames } from "../../../collections/config/declared-config";
 import { toDbError } from "../../../database/errors";
 // PR 4 migration: ServiceError throws replaced with NextlyError per spec
 // §13.8 — public messages stay generic ("Resource already exists.", etc.)
@@ -46,6 +47,7 @@ import {
   type BaseListOptions,
   type BaseListResult,
 } from "../../../shared/base-registry-service";
+import { isDuplicate } from "../../../shared/lib/unique-violation";
 import type { Logger } from "../../../shared/types";
 import type { SingleConfig } from "../../../singles/config/types";
 import {
@@ -55,11 +57,13 @@ import {
 } from "../../collections/services/collection-registry-service";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import {
+  assertRenameOnItsOwn,
   moveWebhookRecording,
   renameEntity,
 } from "../../entity-rename/rename-entity";
 import { flushContentChange } from "../../flush-content-change";
 import { stopReleasesHolding } from "../../releases/early-stop";
+import { declarationTakesRow } from "../../schema/migrate/plugin/declared-owner";
 import {
   calculateSchemaHash,
   schemaHashesMatch,
@@ -113,6 +117,13 @@ export interface DeleteSingleOptions {
 export interface CodeFirstSingleConfig {
   /** Unique slug identifier */
   slug: string;
+
+  /**
+   * The row's origin: the app's own (`code`), or the plugin that contributed
+   * it (`pluginEntitySources`). Required, so no road that syncs a Single
+   * leaves it out and records a plugin's as the app's.
+   */
+  source: SingleSource;
 
   /** Display label */
   label: string;
@@ -175,10 +186,13 @@ export interface CodeFirstSingleSource {
  * where a row came from, which each caller states for itself.
  */
 export function toCodeFirstSingleConfig(
-  single: CodeFirstSingleSource
+  single: CodeFirstSingleSource,
+  /** The Single's origin (`CodeFirstSingleConfig.source`). */
+  source: SingleSource
 ): CodeFirstSingleConfig {
   return {
     slug: single.slug,
+    source,
     // The declared label, else the slug title-cased word by word on `-`.
     label:
       single.label?.singular ??
@@ -473,6 +487,16 @@ export class SingleRegistryService extends BaseRegistryService<
     return this.codeFirstSingles?.find(single => single.slug === slug)?.fields;
   }
 
+  /**
+   * Which of `title` and `slug` the Single's author declared as fields of their own
+   * (`ownIdentityFieldNames`), from its live code-first definition. None for a Schema Builder
+   * Single, whose identity is always Nextly's. The schema reads hand it to the admin, which pins
+   * only the others to the Single's label and slug.
+   */
+  getOwnIdentityFields(slug: string): Array<"title" | "slug"> {
+    return ownIdentityFieldNames(this.getCodeFirstFields(slug));
+  }
+
   protected getSearchColumns(): string[] {
     return ["slug", "label"];
   }
@@ -751,7 +775,7 @@ export class SingleRegistryService extends BaseRegistryService<
    * @throws NextlyError(NOT_FOUND) when no Single matches the slug.
    * @throws NextlyError(CONFLICT) when a rename's new slug still holds the
    *   history of an earlier Single.
-   * @throws NextlyError(FORBIDDEN) when the Single is locked and the source isn't "code".
+   * @throws NextlyError(FORBIDDEN) when the Single is locked and the source is neither "code" nor a plugin's.
    */
   async updateSingle(
     slug: string,
@@ -769,9 +793,9 @@ export class SingleRegistryService extends BaseRegistryService<
         { kind: "single", slug },
         data.fields,
         existing.fields ?? [],
-        // The configuration's sync writes `define*` output, with its added system fields;
+        // The configuration's and plugins' sync writes `define*` output, with its added system fields;
         // every other caller writes fields as it was sent.
-        options?.source === "code" ? { definedInCode: "single" } : {}
+        isConfigOwnedSource(options?.source) ? { definedInCode: "single" } : {}
       );
     }
 
@@ -781,7 +805,7 @@ export class SingleRegistryService extends BaseRegistryService<
       currentResourceId: existing.id,
     });
 
-    if (existing.locked && options?.source !== "code") {
+    if (existing.locked && !isConfigOwnedSource(options?.source)) {
       // Defined in code: the caller is told so, which is a fact about the
       // thing and not about their permissions; slug and source go to the log.
       throw NextlyError.definedInCode({
@@ -910,6 +934,11 @@ export class SingleRegistryService extends BaseRegistryService<
         ? JSON.stringify(data.webhooks)
         : null;
     }
+    // The workflow a Builder Single names: written when sent, its slug or null to remove it.
+    Object.assign(
+      updateData,
+      data.workflow === undefined ? {} : { workflow: data.workflow }
+    );
 
     try {
       // A slug different from the stored one is a rename, written with
@@ -960,11 +989,14 @@ export class SingleRegistryService extends BaseRegistryService<
         data.webhooks !== undefined &&
         !isConfigOwnedSource(options?.source)
       ) {
-        setWebhookRecording(
-          "single",
-          targetSlug,
-          data.webhooks?.record !== false,
-          "db"
+        // Once the row's write commits: joined to a transaction that rolls back, it never happened.
+        await this.afterCommit(() =>
+          setWebhookRecording(
+            "single",
+            targetSlug,
+            data.webhooks?.record !== false,
+            "db"
+          )
         );
       }
 
@@ -1013,6 +1045,8 @@ export class SingleRegistryService extends BaseRegistryService<
     updateData: Record<string, unknown>
   ): Promise<DynamicSingleRecord[]> {
     const from = fetched.slug;
+    const move = { kind: "single" as const, from, to };
+    assertRenameOnItsOwn(this.adapter, move);
     // Asked before the transaction: on PostgreSQL a statement against a
     // missing table aborts the whole transaction. A Single whose table is not
     // created yet holds no document to move.
@@ -1025,7 +1059,7 @@ export class SingleRegistryService extends BaseRegistryService<
     // tries while the rename holds the lock is refused.
     const row = await renameEntity(this.adapter, {
       dialect: this.dialect,
-      move: { kind: "single", from, to },
+      move,
       judgeTarget: () =>
         assertGlobalResourceSlugAvailable(this.adapter, to, {
           currentResourceType: "single",
@@ -1429,17 +1463,19 @@ export class SingleRegistryService extends BaseRegistryService<
         // The decision `writeRecordedSingle` shares; the columns come from the
         // same helpers, with the code origin added on top. The stored record
         // comes from one read of the registry (`storedRecordsBySlug`).
-        const decision = this.codeFirstSyncStep(
-          config,
-          await recordOf(config.slug)
-        );
-        const { schemaHash } = decision;
+        const recorded = await recordOf(config.slug);
+        // Whose the row is, before anything below can be refused and leave the
+        // rest of it as it is.
+        const stored = recorded && (await this.claimedBy(config, recorded));
+        const claimed = stored !== recorded;
+        const decision = this.codeFirstSyncStep(config, stored);
+        const { schemaHash, step } = decision;
 
-        if (decision.step === "create") {
+        if (step === "create") {
           await this.registerSingle(
             {
               ...declaredSingleRegistration(config, schemaHash),
-              source: "code",
+              source: config.source,
               locked: true,
               configPath: config.configPath,
             },
@@ -1448,7 +1484,7 @@ export class SingleRegistryService extends BaseRegistryService<
             { seedPermissions }
           );
           result.created.push(config.slug);
-        } else if (decision.step === "update") {
+        } else if (step === "update") {
           // Either fields changed or the status toggle flipped — both warrant
           // a write so dynamic_singles.status stays in sync with the
           // code-first config.
@@ -1459,11 +1495,11 @@ export class SingleRegistryService extends BaseRegistryService<
               configPath: config.configPath,
               locked: true,
             },
-            { source: "code" }
+            { source: config.source }
           );
           result.updated.push(config.slug);
           if (seedPermissions) await this.seedPermissionsForSingle(config.slug);
-        } else if (decision.step === "metadata") {
+        } else if (step === "metadata") {
           /*
            * Metadata only: no field changed, so nothing physical has to move.
            *
@@ -1486,7 +1522,7 @@ export class SingleRegistryService extends BaseRegistryService<
           await this.updateSingle(
             config.slug,
             { ...declaredSingleMetadata(config), locked: true },
-            { source: "code" }
+            { source: config.source }
           );
           result.updated.push(config.slug);
           if (seedPermissions) await this.seedPermissionsForSingle(config.slug);
@@ -1494,7 +1530,7 @@ export class SingleRegistryService extends BaseRegistryService<
           // No changes — still ensure permissions exist (idempotent), unless a
           // seeding of every entity's follows.
           if (seedPermissions) await this.seedPermissionsForSingle(config.slug);
-          result.unchanged.push(config.slug);
+          (claimed ? result.updated : result.unchanged).push(config.slug);
         }
       } catch (error) {
         const handled = await this.handleSyncError(config, error);
@@ -1516,6 +1552,38 @@ export class SingleRegistryService extends BaseRegistryService<
     });
 
     return result;
+  }
+
+  /**
+   * Gives each row of `declared` to its declaration, where that takes it from
+   * another owner (`declarationTakesRow`). `nextly db:sync` asks it before its
+   * push, so a push that is refused leaves no row recorded as another's.
+   */
+  async claimDeclared(
+    declared: readonly Pick<CodeFirstSingleConfig, "slug" | "source">[]
+  ): Promise<void> {
+    const recorded = new Map(
+      (await this.getAllSingles()).map(row => [row.slug, row])
+    );
+    for (const config of declared) {
+      const row = recorded.get(config.slug);
+      if (row !== undefined) await this.claimedBy(config, row);
+    }
+  }
+
+  /** `recorded`, given to `config`'s declaration where that takes it from another owner. */
+  private async claimedBy(
+    config: Pick<CodeFirstSingleConfig, "slug" | "source">,
+    recorded: DynamicSingleRecord
+  ): Promise<DynamicSingleRecord> {
+    if (!declarationTakesRow(config.source, recorded)) return recorded;
+    await this.claimRow(
+      this.registryTableName,
+      config.slug,
+      recorded.source,
+      config.source
+    );
+    return { ...recorded, source: config.source, locked: true };
   }
 
   // ============================================================
@@ -1593,6 +1661,9 @@ export class SingleRegistryService extends BaseRegistryService<
           : webhooks
         : null,
       localized: Boolean(r.localized),
+      // The workflow a Builder Single names; null when none, or on a row written before the
+      // column existed.
+      workflow: typeof r.workflow === "string" ? r.workflow : null,
       configPath,
       schemaHash,
       schemaVersion,
@@ -1684,7 +1755,7 @@ export class SingleRegistryService extends BaseRegistryService<
       fields: fieldsJson,
       admin: data.admin ? JSON.stringify(data.admin) : null,
       source: data.source,
-      locked: (data.locked ?? data.source === "code") ? 1 : 0,
+      locked: (data.locked ?? isConfigOwnedSource(data.source)) ? 1 : 0,
       // Persist Draft/Published flag so the Singles edit form shows the
       // Save Draft / Publish split when the schema opts in.
       status: data.status === true ? 1 : 0,
@@ -1695,6 +1766,10 @@ export class SingleRegistryService extends BaseRegistryService<
       revalidate: data.revalidate ? JSON.stringify(data.revalidate) : null,
       // Persist the webhook recording policy (JSON-serialized like `revalidate`).
       webhooks: data.webhooks ? JSON.stringify(data.webhooks) : null,
+      // The workflow a Builder Single names, only where it names one: a row
+      // without one leaves the column out, as a database not yet migrated to it
+      // has none.
+      ...(typeof data.workflow === "string" ? { workflow: data.workflow } : {}),
       localized: data.localized === true ? 1 : 0,
       config_path: data.configPath,
       schema_hash: schemaHash,
@@ -1720,12 +1795,8 @@ export class SingleRegistryService extends BaseRegistryService<
     | { status: "error"; error: string }
   > {
     const message = error instanceof Error ? error.message : String(error);
-    const isDuplicate =
-      message.toLowerCase().includes("already exists") ||
-      message.toLowerCase().includes("duplicate") ||
-      message.toLowerCase().includes("unique constraint");
 
-    if (!isDuplicate) {
+    if (!isDuplicate(error)) {
       return { status: "error", error: message };
     }
 

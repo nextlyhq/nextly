@@ -10,20 +10,36 @@ import { designSeoService, type DeriveDesignValues } from "./design-seo";
 const OWN = { formatVersion: 1, kind: "template", nodes: [], own: true };
 const TEMPLATE = { formatVersion: 1, kind: "template", nodes: [] };
 
-/** A Direct API over the templates: posts' template, and p2's own design. */
+const FEATURED = { formatVersion: 1, kind: "template", nodes: [], alt: true };
+
+/**
+ * A Direct API over the templates: posts' template, p2's own design, and an
+ * alternate p3 picked.
+ */
 function nextly() {
   return {
-    find: vi.fn(async ({ where }: { where: unknown }) => {
-      const asked = JSON.stringify(where);
-      const items: Record<string, unknown>[] = [];
-      if (asked.includes("posts")) {
-        items.push({ id: "t1", collection: "posts", content: TEMPLATE });
+    find: vi.fn(
+      async ({ collection, where }: { collection: string; where: unknown }) => {
+        const asked = JSON.stringify(where);
+        const items: Record<string, unknown>[] = [];
+        if (collection === "template-picks") {
+          if (asked.includes("posts/p3")) {
+            items.push({ entry: "posts/p3", template: "a1" });
+          }
+          return { items };
+        }
+        if (asked.includes("posts")) {
+          items.push({ id: "t1", collection: "posts", content: TEMPLATE });
+        }
+        if (asked.includes("posts/p2")) {
+          items.push({ id: "t2", entry: "posts/p2", content: OWN });
+        }
+        if (asked.includes('"a1"')) {
+          items.push({ id: "a1", alternateOf: "posts", content: FEATURED });
+        }
+        return { items };
       }
-      if (asked.includes("posts/p2")) {
-        items.push({ id: "t2", entry: "posts/p2", content: OWN });
-      }
-      return { items };
-    }),
+    ),
   };
 }
 
@@ -42,7 +58,9 @@ function service(derive: DeriveDesignValues) {
 
 describe("the design level of a page", () => {
   it("is a page's own blocks field, derived as the pages route derives it", async () => {
-    const derive = vi.fn<DeriveDesignValues>(async () => ({ description: "About" }));
+    const derive = vi.fn<DeriveDesignValues>(async () => ({
+      description: "About",
+    }));
     const { service: s, api } = service(derive);
 
     await expect(
@@ -56,7 +74,9 @@ describe("the design level of a page", () => {
   });
 
   it("is an entry's own published design where it has one", async () => {
-    const derive = vi.fn<DeriveDesignValues>(async () => ({ description: "Own" }));
+    const derive = vi.fn<DeriveDesignValues>(async () => ({
+      description: "Own",
+    }));
     const { service: s } = service(derive);
 
     await s.valuesFor({
@@ -75,7 +95,9 @@ describe("the design level of a page", () => {
   });
 
   it("is the collection's published template for an entry with no design of its own, and for one never saved", async () => {
-    const derive = vi.fn<DeriveDesignValues>(async () => ({ description: "T" }));
+    const derive = vi.fn<DeriveDesignValues>(async () => ({
+      description: "T",
+    }));
     const { service: s } = service(derive);
 
     await s.valuesFor({ collection: "posts", entry: { id: "p1" } });
@@ -87,8 +109,25 @@ describe("the design level of a page", () => {
     ]);
   });
 
+  it("is the alternate template an entry picked, said to be a template", async () => {
+    const derive = vi.fn<DeriveDesignValues>(async () => ({
+      description: "F",
+    }));
+    const { service: s } = service(derive);
+
+    const design = await s.designFor({
+      collection: "posts",
+      entry: { id: "p3" },
+    });
+
+    expect(derive.mock.calls[0]?.[0].document).toEqual(FEATURED);
+    expect(design?.drawnBy).toBe("template");
+  });
+
   it("is the design handed in, unsaved, whatever is saved", async () => {
-    const derive = vi.fn<DeriveDesignValues>(async () => ({ description: "Draft" }));
+    const derive = vi.fn<DeriveDesignValues>(async () => ({
+      description: "Draft",
+    }));
     const { service: s, api } = service(derive);
     const draft = { formatVersion: 1, kind: "template", nodes: [] };
 
@@ -103,7 +142,9 @@ describe("the design level of a page", () => {
   });
 
   it("says what drew the page: a page's own blocks and an entry's own design are its design, a collection's template its template", async () => {
-    const derive = vi.fn<DeriveDesignValues>(async () => ({ description: "x" }));
+    const derive = vi.fn<DeriveDesignValues>(async () => ({
+      description: "x",
+    }));
     const { service: s } = service(derive);
 
     const page = await s.designFor({ collection: "pages", entry: { id: "a" } });
@@ -151,7 +192,9 @@ describe("the design level of a page", () => {
   });
 
   it("is nothing where no design draws the entry", async () => {
-    const derive = vi.fn<DeriveDesignValues>(async () => ({ description: "x" }));
+    const derive = vi.fn<DeriveDesignValues>(async () => ({
+      description: "x",
+    }));
     const { service: s } = service(derive);
 
     await expect(

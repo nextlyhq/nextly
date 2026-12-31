@@ -1,0 +1,27 @@
+---
+title: SCHEMA_COMPARISON_FAILED
+description: "`migrate:status --schema` could not compare the database's tables with the declared schema: the database could not be read part-way, or the declared schema could not be compiled from the configuration."
+---
+
+## Cause
+
+`migrate:status --schema` could not compare the database's tables with the declared schema: the database could not be read part-way, or the declared schema could not be compiled from the configuration.
+
+`nextly migrate:status --schema` reads every declared table from the database's catalog and compares it with the schema Nextly, the app and its plugins declare. When a read of the catalog fails part-way (the connection drops, or the database user may not read it), or the declared schema cannot be compiled, there is nothing to judge: a comparison that found no difference would not mean there is none. So the command stops, and with `--check` it exits 1 (could not tell) rather than 0 or 2. The Why line gives the reason the database or the compiler reported.
+
+## Fix
+
+- Check that `DATABASE_URL` reaches the database the deploy uses, and that the connection stays up for the length of the command.
+- Check that the database user can read the catalog: `information_schema` on PostgreSQL and MySQL, `sqlite_master` on SQLite.
+- If the Why line names the configuration, run `nextly migrate:check`, which names what in it cannot be compiled.
+
+Then run `nextly migrate:status --schema` again.
+
+## Example
+
+```text
+✗ Could not compare the database's tables with the declared schema.
+  Why:  Connection terminated unexpectedly
+  Next: Check that `DATABASE_URL` reaches the database and that the database user can read its catalog, then run the command again; `--verbose` shows the details.
+  Docs: https://nextlyhq.com/docs/cli/errors/schema-comparison-failed  (SCHEMA_COMPARISON_FAILED)
+```

@@ -26,6 +26,7 @@ import { applyCollectionSchemaChange } from "../../schema/services/collection-sc
 import type { SingleEntryService } from "../../singles/services/single-entry-service";
 import { archiveFieldsLeavingTranslation } from "../migration/archive-preflight";
 import { restoreI18nArchive } from "../migration/restore-archive";
+import { fieldUnit, unitKey, type UnitAddress } from "../pipeline/unit-address";
 import { reconcileCompanionColumns } from "../runtime/companion-io";
 
 const LOCALES = ["en", "es"];
@@ -282,11 +283,11 @@ describeEachDialect("a translated field that is renamed", dialect => {
     );
     const id = "banner-1";
     await query(
-      `INSERT INTO ${quote(dialect, "comp_banner")} (${["id", "_parent_id", "_parent_table", "_parent_field", "views"].map(c => quote(dialect, c)).join(", ")}) ` +
+      `INSERT INTO ${quote(dialect, "fg_banner")} (${["id", "_parent_id", "_parent_table", "_parent_field", "views"].map(c => quote(dialect, c)).join(", ")}) ` +
         `VALUES ('${id}', 'entry-1', 'dc_pages', 'banner', 7)`
     );
     await query(
-      `INSERT INTO ${quote(dialect, "comp_banner_locales")} (${["_parent", "_locale", "heading"].map(c => quote(dialect, c)).join(", ")}) ` +
+      `INSERT INTO ${quote(dialect, "fg_banner_locales")} (${["_parent", "_locale", "heading"].map(c => quote(dialect, c)).join(", ")}) ` +
         `VALUES ('${id}', 'en', 'Hello'), ('${id}', 'es', 'Hola')`
     );
     return id;
@@ -372,7 +373,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
     },
     {
       path: "a field group's schema dialog applies it as a rename",
-      table: "comp_banner",
+      table: "fg_banner",
       seed: seedFieldGroup,
       change: async () => {
         await dispatchComponents(
@@ -382,9 +383,9 @@ describeEachDialect("a translated field that is renamed", dialect => {
             fields: RENAMED,
             confirmed: true,
             localized: true,
-            renameResolutions: renamedOnCompanion("comp_banner"),
+            renameResolutions: renamedOnCompanion("fg_banner"),
             schemaVersion: await schemaVersionOf(
-              "dynamic_components",
+              "dynamic_field_groups",
               "banner"
             ),
           }
@@ -551,7 +552,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
     {
       path: "a field group's schema dialog applies it",
       takesAnswers: false,
-      table: "comp_banner",
+      table: "fg_banner",
       seed: seedFieldGroup,
       save: async (fields: unknown[]) =>
         dispatchComponents(
@@ -563,7 +564,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
             localized: true,
             renameResolutions: [],
             schemaVersion: await schemaVersionOf(
-              "dynamic_components",
+              "dynamic_field_groups",
               "banner"
             ),
           }
@@ -898,7 +899,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
         (error: unknown) => error
       );
 
-      expect(await companionValues("comp_banner", "heading", id)).toEqual({
+      expect(await companionValues("fg_banner", "heading", id)).toEqual({
         en: "Hello",
         es: "Hola",
       });
@@ -917,7 +918,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
       { fields: [{ name: "views", type: "number" }] }
     );
 
-    expect(await columnsOf("comp_banner_locales")).not.toContain("heading");
+    expect(await columnsOf("fg_banner_locales")).not.toContain("heading");
   });
 
   // A field group keeps a many-to-many relationship on its own row, as a column, where a
@@ -938,7 +939,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
       adapter: current.adapter,
       entity: "banner",
       kind: "fieldGroup",
-      tableName: "comp_banner",
+      tableName: "fg_banner",
       builtBy: "fieldGroup",
       defaultLocale: "en",
       oldFields: TRANSLATED,
@@ -951,7 +952,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
     );
 
     expect(reported(refusal)).toMatch(/TRANSLATED_FIELD_REMOVED_BESIDE_ADDED/);
-    expect(await companionValues("comp_banner", "heading", id)).toEqual({
+    expect(await companionValues("fg_banner", "heading", id)).toEqual({
       en: "Hello",
       es: "Hola",
     });
@@ -1029,7 +1030,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
     },
     {
       path: "a field group's schema dialog",
-      table: "comp_banner",
+      table: "fg_banner",
       seed: seedFieldGroup,
       apply: async () =>
         dispatchComponents(
@@ -1039,9 +1040,9 @@ describeEachDialect("a translated field that is renamed", dialect => {
             fields: TWO_ADDED,
             confirmed: true,
             localized: true,
-            renameResolutions: unoffered("comp_banner"),
+            renameResolutions: unoffered("fg_banner"),
             schemaVersion: await schemaVersionOf(
-              "dynamic_components",
+              "dynamic_field_groups",
               "banner"
             ),
           }
@@ -1270,6 +1271,118 @@ describeEachDialect("a translated field that is renamed", dialect => {
     expect(await pathsOf()).toEqual(["en:title2", "es:title2"]);
   });
 
+  it("keeps where each text inside a container came from under the renamed field, and no other's", async () => {
+    // Broken by moving the field's own record alone, and by matching its name as a pattern, where
+    // `_` is any character.
+    await seedShortHeading();
+    for (const fieldPath of [
+      "heading#r1.caption",
+      "heading#r1.points#p1.label",
+      "heading#.lead",
+      "headings#r1.caption",
+    ]) {
+      await current.adapter.insert("nextly_translation_provenance", {
+        id: fieldPath,
+        scopeKind: "collection",
+        scopeSlug: "posts",
+        entryId: "e1",
+        locale: "es",
+        partState: "live",
+        fieldPath,
+        valueFingerprint: "f",
+        origin: "person",
+        writtenAt: new Date(),
+      });
+    }
+
+    const saved = await handler().updateCollection(
+      { collectionName: "posts" },
+      { fields: [shortText("title2", 64)] }
+    );
+
+    expect(saved.success, JSON.stringify(saved)).toBe(true);
+    const rows = await current.adapter.select<{
+      entryId: string;
+      fieldPath: string;
+    }>("nextly_translation_provenance");
+    expect(
+      rows
+        .filter(row => row.entryId === "e1")
+        .map(row => row.fieldPath)
+        .sort()
+    ).toEqual([
+      "headings#r1.caption",
+      "title2#.lead",
+      "title2#r1.caption",
+      "title2#r1.points#p1.label",
+    ]);
+  });
+
+  /** A Spanish suggestion for the text at `address` of one document of `slug`, under `id`. */
+  async function suggest(
+    id: string,
+    address: UnitAddress,
+    slug = "posts"
+  ): Promise<void> {
+    await current.adapter.insert("nextly_translation_suggestions", {
+      id,
+      scopeKind: "collection",
+      scopeSlug: slug,
+      entryId: "e1",
+      targetLocale: "es",
+      sourceLocale: "en",
+      fieldPath: address[0].field,
+      unitKey: unitKey(address),
+      unitAddress: address,
+      value: { value: "Hola" },
+      origin: "machine",
+      sourceFingerprint: "f",
+      createdAt: new Date(),
+    });
+  }
+
+  /** What each suggestion kept is of, by its id. */
+  async function suggestions() {
+    const rows = await current.adapter.select<{
+      id: string;
+      fieldPath: string;
+      unitKey: string;
+      unitAddress: unknown;
+    }>("nextly_translation_suggestions");
+    return Object.fromEntries(
+      rows.map(row => [row.id, [row.fieldPath, row.unitKey, row.unitAddress]])
+    );
+  }
+
+  it("moves the suggestions for the renamed field's texts, and no other field's or entity's", async () => {
+    // A suggestion is found by a key hashed from its text's address, which starts in the field:
+    // moved by its path alone, it would be found under no text of the renamed field.
+    const caption = (field: string): UnitAddress => [
+      { field },
+      { row: "r1" },
+      { field: "caption" },
+    ];
+    await seedShortHeading();
+    await suggest("own", fieldUnit("heading"));
+    await suggest("inside", caption("heading"));
+    await suggest("field", fieldUnit("summary"));
+    await suggest("entity", fieldUnit("heading"), "pages");
+    const before = await suggestions();
+
+    const saved = await handler().updateCollection(
+      { collectionName: "posts" },
+      { fields: [shortText("title2", 64)] }
+    );
+
+    expect(saved.success, JSON.stringify(saved)).toBe(true);
+    expect(await suggestions()).toEqual({
+      own: ["title2", unitKey(fieldUnit("title2")), fieldUnit("title2")],
+      inside: ["title2", unitKey(caption("title2")), caption("title2")],
+      field: before.field,
+      entity: before.entity,
+    });
+  });
+
   it("keeps every language through the rename and then the storage change, saved one after the other", async () => {
     const id = await seedShortHeading();
 
@@ -1460,7 +1573,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
     {
       path: "a field group's schema dialog applies it as a rename",
       sqliteSkipsColumnModification: false,
-      table: "comp_banner",
+      table: "fg_banner",
       seed: seedFieldGroup,
       change: async (fields: unknown[]) => {
         await dispatchComponents(
@@ -1470,9 +1583,9 @@ describeEachDialect("a translated field that is renamed", dialect => {
             fields,
             confirmed: true,
             localized: true,
-            renameResolutions: renamedOnCompanion("comp_banner"),
+            renameResolutions: renamedOnCompanion("fg_banner"),
             schemaVersion: await schemaVersionOf(
-              "dynamic_components",
+              "dynamic_field_groups",
               "banner"
             ),
           }
@@ -1727,7 +1840,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
     },
     {
       path: "a field group's schema dialog applies it",
-      table: "comp_banner",
+      table: "fg_banner",
       seed: seedFieldGroup,
       change: async () => {
         await dispatchComponents(
@@ -1737,9 +1850,9 @@ describeEachDialect("a translated field that is renamed", dialect => {
             fields: renamedShared(),
             confirmed: true,
             localized: true,
-            renameResolutions: renamedOnCompanion("comp_banner"),
+            renameResolutions: renamedOnCompanion("fg_banner"),
             schemaVersion: await schemaVersionOf(
-              "dynamic_components",
+              "dynamic_field_groups",
               "banner"
             ),
           }
@@ -1772,7 +1885,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
   it.each([
     {
       path: "a field group's schema dialog applies it",
-      table: "comp_banner",
+      table: "fg_banner",
       seed: seedFieldGroup,
       change: async () => {
         await dispatchComponents(
@@ -1782,9 +1895,9 @@ describeEachDialect("a translated field that is renamed", dialect => {
             fields: renamedShared(),
             confirmed: true,
             localized: true,
-            renameResolutions: renamedOnCompanion("comp_banner"),
+            renameResolutions: renamedOnCompanion("fg_banner"),
             schemaVersion: await schemaVersionOf(
-              "dynamic_components",
+              "dynamic_field_groups",
               "banner"
             ),
           }
@@ -2016,7 +2129,7 @@ describeEachDialect("a translated field that is renamed", dialect => {
     },
     {
       path: "a field group's schema dialog",
-      table: "comp_banner",
+      table: "fg_banner",
       seed: seedFieldGroup,
       reshape: { maxLength: 32 },
       answers: [
@@ -2034,9 +2147,9 @@ describeEachDialect("a translated field that is renamed", dialect => {
             fields,
             confirmed: true,
             localized: true,
-            renameResolutions: answered("comp_banner", answer as Answer),
+            renameResolutions: answered("fg_banner", answer as Answer),
             schemaVersion: await schemaVersionOf(
-              "dynamic_components",
+              "dynamic_field_groups",
               "banner"
             ),
           }
@@ -2312,6 +2425,8 @@ describeEachDialect("a translated field that is renamed", dialect => {
       );
     expect(entry.success, JSON.stringify(entry)).toBe(true);
     const id = String((entry.data as { id: unknown }).id);
+    await suggest("gone", fieldUnit("heading"));
+    await suggest("kept", fieldUnit("heading"), "pages");
 
     const saved = await handler().updateCollection(
       { collectionName: "posts" },
@@ -2324,5 +2439,8 @@ describeEachDialect("a translated field that is renamed", dialect => {
     expect(saved.success, JSON.stringify(saved)).toBe(true);
     expect(await mainValue("dc_posts", "heading", id)).toBe("Hello");
     expect(await isNotNull("dc_posts", "heading")).toBe(true);
+    // Its translations table is gone, and the suggestions for its translations with it.
+    expect(await columnsOf("dc_posts_locales")).toEqual([]);
+    expect(Object.keys(await suggestions())).toEqual(["kept"]);
   });
 });

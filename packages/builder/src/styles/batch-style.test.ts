@@ -649,7 +649,15 @@ const DEFINITIONS: Record<string, AnyBlockDefinition> = {
   } as unknown as AnyBlockDefinition,
 };
 const definitions = (type: string): AnyBlockDefinition | undefined =>
-  DEFINITIONS[type];
+  DEFINITIONS[type] ??
+  (type === "acme/button"
+    ? ({
+        name: "acme/button",
+        label: "Button",
+        supports: { color: true },
+        mayBeDisabled: true,
+      } as unknown as AnyBlockDefinition)
+    : undefined);
 
 /** A block of one type with its own values, classes and words. */
 function styled(
@@ -824,3 +832,31 @@ function colourOf(document: BlockDocument, id: string): string | undefined {
     | undefined;
   return styles?.base?.base?.color;
 }
+
+describe("pasting a Button's Disabled look", () => {
+  const BUTTON_STYLES = {
+    base: { base: { color: "white" } },
+    disabled: { base: { color: "gray" } },
+  } as unknown as NodeStyles;
+
+  it("keeps Disabled on a Button, and leaves it out, counted, on a block that can't be disabled", () => {
+    const before = doc(
+      styled("btn", "acme/button", undefined),
+      styled("head", "acme/heading", undefined)
+    );
+    const { ops, skipped } = batchStylePasteOps(
+      before.nodes,
+      { styles: BUTTON_STYLES, classes: [] },
+      { library: LIBRARY, definitions }
+    );
+    const after = applyOps(before, ops, DEFAULT_LIMITS).document;
+    expect(after.nodes[0]?.styles).toEqual(BUTTON_STYLES);
+    expect(after.nodes[1]?.styles).toEqual({
+      base: { base: { color: "white" } },
+    });
+    // Said as a setting that didn't apply, as an unsupported property is.
+    expect(skipped).toEqual([
+      { nodeId: "head", type: "acme/heading", count: 1 },
+    ]);
+  });
+});

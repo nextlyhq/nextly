@@ -18,7 +18,7 @@ import {
 import { requireNextApi } from "../next-api";
 
 const IN_RANGE: Record<FrameworkPackage, string> = {
-  next: "16.4.2",
+  next: "16.5.1",
   react: "19.3.1",
   "react-dom": "19.3.1",
 };
@@ -108,11 +108,11 @@ describe("the start-time version check", () => {
 
   it("refuses a prerelease, even of a release in range", () => {
     expect(
-      frameworkVersionProblems("/app", installed({ next: "16.5.0-canary.3" }))
+      frameworkVersionProblems("/app", installed({ next: "16.6.0-canary.3" }))
     ).toEqual([
       {
         name: "next",
-        installed: "16.5.0-canary.3",
+        installed: "16.6.0-canary.3",
         supported: supportedFrameworkRanges().next,
       },
     ]);

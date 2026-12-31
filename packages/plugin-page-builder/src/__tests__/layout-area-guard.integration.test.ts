@@ -127,6 +127,8 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
+    // The cases name their Layout "site-main", not "main": a fresh site's
+    // own seed takes that slug at boot.
     const createLayout = (
       t: TestNextly,
       slug: string,
@@ -205,7 +207,7 @@ describe.each(getConfiguredTestDialects())(
       const goneHeader = await component(t, "old-header", "Old header");
       const footer = await component(t, "site-footer", "Site footer");
       const layout = idOf(
-        await createLayout(t, "main", [
+        await createLayout(t, "site-main", [
           { area: "header", component: goneHeader },
           { area: "footer", component: footer },
         ])
@@ -246,7 +248,9 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot();
       const header = await component(t, "site-header", "Site header");
       const layout = idOf(
-        await createLayout(t, "main", [{ area: "header", component: header }])
+        await createLayout(t, "site-main", [
+          { area: "header", component: header },
+        ])
       );
 
       const refused = await refusalOf(
@@ -270,7 +274,9 @@ describe.each(getConfiguredTestDialects())(
       const header = await component(t, "site-header", "Site header");
       const footer = await component(t, "site-footer", "Site footer");
       const layout = idOf(
-        await createLayout(t, "main", [{ area: "header", component: header }])
+        await createLayout(t, "site-main", [
+          { area: "header", component: header },
+        ])
       );
 
       await saveLayout(t, layout, {

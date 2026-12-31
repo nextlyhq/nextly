@@ -1,9 +1,9 @@
 /**
  * The main menu and the Settings panel after the moves, in a real browser:
- * Email lives under Settings › Site, the panel's groups read Site, People,
- * Developers in that order, user fields open from the Users page with the
- * trail Settings › Users › Fields, and Translations shows only on a site with
- * more than one language.
+ * Email lives under Settings › Site, the panel's groups read Site, People, AI,
+ * Developers in that order, and Translations shows only on a site with more
+ * than one language. User fields live under Builders, with the Schema Builder:
+ * `builders-panel.spec.ts` follows them there from their old addresses.
  *
  * What a unit test cannot see: the rail and panel as the shell actually draws
  * them from the server's answers, and the Translations gate reading the
@@ -31,19 +31,20 @@ async function orderOf(page: Page, labels: string[]): Promise<string[]> {
   return tops.sort((a, b) => a.top - b.top).map(each => each.label);
 }
 
-test("Settings: Site, People, Developers, with Email under Site and no Email in the rail", async ({
+test("Settings: Site, People, AI, Developers, with Email under Site and no Email in the rail", async ({
   page,
 }) => {
   await gotoAdmin(page, "/settings");
   await expect(subSidebar(page)).toBeVisible({ timeout: 30_000 });
-  for (const label of ["Site", "People", "Developers"]) {
+  for (const label of ["Site", "People", "AI", "Developers"]) {
     await expect(
       subSidebar(page).getByText(label, { exact: true })
     ).toBeVisible();
   }
-  expect(await orderOf(page, ["Site", "People", "Developers"])).toEqual([
+  expect(await orderOf(page, ["Site", "People", "AI", "Developers"])).toEqual([
     "Site",
     "People",
+    "AI",
     "Developers",
   ]);
   // Email is a Settings destination, before People; User Fields is not one.
@@ -57,26 +58,10 @@ test("Settings: Site, People, Developers, with Email under Site and no Email in 
   ).toHaveCount(0);
   await expect(rail(page).getByRole("link", { name: "Email" })).toHaveCount(0);
 
-  await subSidebar(page).getByRole("link", { name: "Email" }).click();
+  await subSidebar(page)
+    .getByRole("link", { name: "Email", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/admin\/settings\/email/);
-});
-
-test("user fields open from the Users page, under Settings › Users › Fields", async ({
-  page,
-}) => {
-  await gotoAdmin(page, "/users");
-  const fields = page.getByRole("link", { name: "Fields", exact: true });
-  await expect(fields).toBeVisible({ timeout: 30_000 });
-  await fields.click();
-  await expect(page).toHaveURL(/\/admin\/users\/fields$/);
-  const trail = page.getByRole("navigation", { name: "Breadcrumb" });
-  await expect(trail).toContainText("Settings");
-  await expect(trail).toContainText("Users");
-  await expect(trail).toContainText("Fields");
-  // The panel keeps Users highlighted here: the fields are reached from it.
-  await expect(
-    subSidebar(page).getByRole("link", { name: "Users" })
-  ).toHaveAttribute("data-active", "true");
 });
 
 test("Translations shows on the playground's three-language site", async ({

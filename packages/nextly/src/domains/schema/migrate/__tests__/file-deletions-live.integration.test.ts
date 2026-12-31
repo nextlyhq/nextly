@@ -245,7 +245,12 @@ describe.each(LOCK_DIALECTS)("the deletion facts read on %s", dialect => {
         dropColumn
       );
       expect(fileDeletions(dropColumn, dialect, ddlFacts)).toEqual([
-        { kind: "column", table: triggered, column: `${P}_gone` },
+        {
+          kind: "column",
+          table: triggered,
+          column: `${P}_gone`,
+          dropped: true,
+        },
       ]);
     }
     const rowFacts = await readDeletionFacts(
@@ -306,7 +311,9 @@ describe.each(LOCK_DIALECTS)("the deletion facts read on %s", dialect => {
             dialect,
             await readDeletionFacts(adapter.getDrizzle(), dialect, drop)
           )
-        ).toEqual([{ kind: "column", table: checked, column: "id" }]);
+        ).toEqual([
+          { kind: "column", table: checked, column: "id", dropped: true },
+        ]);
         // An extension's function is the database's own, never a user's.
         const calls = await readDeletionFacts(adapter.getDrizzle(), dialect, [
           "SELECT uuid_generate_v4()",
@@ -581,7 +588,7 @@ describe.each(LOCK_DIALECTS)("the deletion facts read on %s", dialect => {
       missingTriggers,
       ...(dialect === "postgresql" ? [{ kind: "rows", table: keeper }] : []),
       ...(dialect === "sqlite"
-        ? [{ kind: "column", table: posts, column: "body" }]
+        ? [{ kind: "column", table: posts, column: "body", dropped: true }]
         : []),
     ]);
   }, 120_000);
@@ -632,6 +639,62 @@ describe.each(LOCK_DIALECTS)(
       ).get("_parent");
       expect(elsewhere).toHaveLength(1);
       expect(elsewhere).not.toContain(owner);
+    }, 120_000);
+  }
+);
+
+describe.runIf(LOCK_DIALECTS.includes("mysql"))(
+  "a collation move judged against MySQL's catalog",
+  () => {
+    const posts = `cdl_${randomBytes(3).toString("hex")}_posts`;
+    let world: LockWorld;
+    let adapter: DrizzleAdapter;
+
+    beforeAll(async () => {
+      world = await lockWorld("mysql", { fresh: true });
+      adapter = await world.connect();
+      // Each column with the collation a site created before exact slugs has, but `legacy`, a
+      // latin1 column, and `code`, already binary.
+      await adapter.executeQuery(
+        `CREATE TABLE \`${posts}\` (
+          id integer PRIMARY KEY,
+          slug varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+          legacy varchar(255) CHARACTER SET latin1 COLLATE latin1_swedish_ci,
+          code varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+        ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci`
+      );
+    }, 120_000);
+
+    afterAll(async () => {
+      await adapter.disconnect();
+      await world.dispose();
+    }, 60_000);
+
+    const judged = async (statements: string[]) =>
+      fileDeletions(
+        statements,
+        "mysql",
+        await readDeletionFacts(adapter.getDrizzle(), "mysql", statements)
+      );
+
+    it("names nothing for a move to the column's binary collation, read from the catalog", async () => {
+      expect(
+        await judged([
+          `ALTER TABLE \`${posts}\` MODIFY COLUMN \`slug\` varchar(255) COLLATE utf8mb4_bin NOT NULL`,
+        ])
+      ).toEqual([]);
+    }, 120_000);
+
+    it("names a move that changes the character set, or to a collation that is not binary", async () => {
+      expect(
+        await judged([
+          `ALTER TABLE \`${posts}\` MODIFY COLUMN \`legacy\` varchar(255) COLLATE utf8mb4_bin`,
+          `ALTER TABLE \`${posts}\` MODIFY COLUMN \`code\` varchar(255) COLLATE utf8mb4_unicode_ci`,
+        ])
+      ).toEqual([
+        { kind: "column", table: posts, column: "legacy" },
+        { kind: "column", table: posts, column: "code" },
+      ]);
     }, 120_000);
   }
 );

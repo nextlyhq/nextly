@@ -15,7 +15,7 @@
   // builds the playground for production on every pull request and in the
   // merge queue, and the production browser tests run on it after a merge to
   // `main`.
-  "$schema": "https://v2-9-7.turborepo.dev/schema.json",
+  "$schema": "https://v2-11-14.turborepo.dev/schema.json",
   "extends": ["//"],
   "tasks": {
     "check-types": {

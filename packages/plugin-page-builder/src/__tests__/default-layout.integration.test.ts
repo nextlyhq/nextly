@@ -28,13 +28,13 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
-import { ServiceContainer } from "nextly";
 import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
-import { effectiveLayoutFor } from "../default-layout/effective-layout";
+import { effectivePartsFor } from "../default-layout/effective-parts";
 import {
   ensureDefaultLayout,
   queueDefaultLayoutRepair,
@@ -52,10 +52,9 @@ import {
   layoutRemovalStore,
   type LayoutRemovalStore,
 } from "../layout-removal/store";
-import { KEPT_AS_DEFAULT } from "../layout-removal/words";
+import { defaultLayoutRefusal } from "../layout-removal/words";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
-import { settleDefaultLayout } from "./settle-default-layout";
 
 const SLUGS = {
   layouts: LAYOUTS_SLUG,
@@ -136,12 +135,9 @@ describe.each(getConfiguredTestDialects())(
         // `manage-page-builder-site` beside the collections' grants.
         seedPublic: true,
       });
-      // The boot starts its own seed without awaiting it (`onReady` runs
-      // before the Direct API serves). It is waited out and the default then
-      // settled (`settleDefaultLayout`), so every case begins from the
-      // settled seed rather than racing it.
-      const t = current;
-      await settleDefaultLayout(() => ensure(t));
+      // The boot waited for its own seed, so the default is settled here
+      // and every case begins from it rather than racing it.
+      await ensure(current);
       return current;
     }
 
@@ -179,6 +175,14 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /** What the settings say, without the read's version, which every write moves. */
+    /** The site's header & footer defaults where none was ever chosen. */
+    const NO_SITE_PARTS = {
+      defaultHeader: null,
+      noDefaultHeader: false,
+      defaultFooter: null,
+      noDefaultFooter: false,
+    };
+
     async function settingsOf(t: TestNextly) {
       const { rev: _rev, ...settings } = await readLayoutSettings(
         t.nextly,
@@ -247,30 +251,6 @@ describe.each(getConfiguredTestDialects())(
       expect(result.successful, JSON.stringify(result)).toBe(1);
     }
 
-    /**
-     * Unpublish a Layout with no hooks run, so the guard that refuses
-     * unpublishing the default is not asked: the write a race lets through.
-     */
-    async function unpublishSkippingHooks(t: TestNextly, id: string) {
-      const entries = (
-        t.getService("collectionsHandler") as unknown as {
-          getEntryService(): {
-            updateEntries(
-              params: { collectionName: string; overrideAccess?: boolean },
-              entries: { id: string; data: Record<string, unknown> }[],
-              options?: { skipHooks?: boolean }
-            ): Promise<{ successful: number; failed: number }>;
-          };
-        }
-      ).getEntryService();
-      const result = await entries.updateEntries(
-        { collectionName: LAYOUTS_SLUG, overrideAccess: true },
-        [{ id, data: { status: "draft", _overwrite: true } }],
-        { skipHooks: true }
-      );
-      expect(result.successful, JSON.stringify(result)).toBe(1);
-    }
-
     /** What one batch reports, per item. */
     interface BatchAnswer {
       successful: number;
@@ -309,26 +289,6 @@ describe.each(getConfiguredTestDialects())(
       return created.item.id;
     }
 
-    let roles = 0;
-
-    /** Gives `userId` a role holding exactly the permissions named. */
-    async function grant(t: TestNextly, userId: string, slugs: string[]) {
-      const permissions = await t.nextly.permissions.find({ limit: 500 });
-      const ids = slugs.map(slug => {
-        const found = permissions.items.find(item => item.slug === slug);
-        if (found === undefined) throw new Error(`${slug} is not seeded`);
-        return found.id;
-      });
-      roles += 1;
-      const role = await t.nextly.roles.create({
-        data: { name: `Role ${roles}`, slug: `r-${roles}`, permissionIds: ids },
-      });
-      const assigned = await new ServiceContainer(
-        t.adapter
-      ).userRoles.assignRoleToUser(userId, role.item.id);
-      expect(assigned.success).toBe(true);
-    }
-
     async function sessionOf(t: TestNextly, userId: string): Promise<string> {
       const user = await t.nextly.users.findByID({ id: userId });
       if (user === null) throw new Error(`no user ${userId}`);
@@ -344,57 +304,6 @@ describe.each(getConfiguredTestDialects())(
         process.env.NEXTLY_SECRET ?? ""
       );
       return `nextly_session=${token}`;
-    }
-
-    /** POST the make-default route as the session's owner. */
-    function makeDefault(
-      cookie: string,
-      id: string,
-      body: unknown = {}
-    ): Promise<{ status: number; body: Record<string, unknown> }> {
-      return postLayoutRoute(cookie, [id, "make-default"], body);
-    }
-
-    /** POST Remove Layout as the session's owner. */
-    function removeLayout(
-      cookie: string,
-      id: string,
-      action: "delete" | "unpublish"
-    ): Promise<{ status: number; body: Record<string, unknown> }> {
-      return postLayoutRoute(cookie, [id, "remove"], { action });
-    }
-
-    /** POST one of the plugin's `/layouts/:id/...` routes. */
-    async function postLayoutRoute(
-      cookie: string,
-      path: string[],
-      body: unknown
-    ): Promise<{ status: number; body: Record<string, unknown> }> {
-      const handlers = createDynamicHandlers();
-      const sub = ["layouts", ...path];
-      const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}`;
-      const response = await handlers.POST(
-        new Request(url, {
-          method: "POST",
-          headers: {
-            cookie: `${cookie}; nextly_csrf=${CSRF}`,
-            "x-csrf-token": CSRF,
-            origin: ORIGIN,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(body),
-        }),
-        {
-          params: Promise.resolve({
-            params: ["plugins", ...PAGE_BUILDER_PLUGIN_NAME.split("/"), ...sub],
-          }),
-        }
-      );
-      const text = await response.text();
-      return {
-        status: response.status,
-        body: (text === "" ? {} : JSON.parse(text)) as Record<string, unknown>,
-      };
     }
 
     /** GET the settings Single over REST, with or without a session. */
@@ -451,131 +360,6 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    describe("make default", () => {
-      async function withOwner(t: TestNextly) {
-        // The instance's first user is its super admin.
-        const owner = await person(t, "owner");
-        return { owner, cookie: await sessionOf(t, owner) };
-      }
-
-      it("makes a published Layout the default and records who chose it", async () => {
-        const t = await boot();
-        const { owner, cookie } = await withOwner(t);
-        const chosen = await layout(t, "Landing", "landing");
-
-        const answer = await makeDefault(cookie, chosen);
-
-        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-        expect(typeof answer.body.message).toBe("string");
-        expect(answer.body.item).toMatchObject({ defaultLayout: chosen });
-        const settings = await t.nextly.findSingle({
-          slug: PAGE_BUILDER_SETTINGS_SLUG,
-          depth: 0,
-          overrideAccess: true,
-        });
-        expect(settings).toMatchObject({
-          defaultLayout: chosen,
-          defaultLayoutChangedBy: `user:${owner}`,
-        });
-      });
-
-      it("refuses a Layout that is not published, and leaves the default as it was", async () => {
-        const t = await boot();
-        const { cookie } = await withOwner(t);
-        await ensure(t);
-        const before = (await settingsOf(t)).defaultLayout;
-        const draft = await layout(t, "Unfinished", "unfinished", "draft");
-
-        const answer = await makeDefault(cookie, draft);
-
-        expect(answer.status).toBe(409);
-        expect((await settingsOf(t)).defaultLayout).toBe(before);
-      });
-
-      it("answers a dry run without changing the default", async () => {
-        const t = await boot();
-        const { cookie } = await withOwner(t);
-        await ensure(t);
-        const before = (await settingsOf(t)).defaultLayout;
-        const chosen = await layout(t, "Landing", "landing");
-
-        const answer = await makeDefault(cookie, chosen, { dryRun: true });
-
-        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-        expect(answer.body.item).toMatchObject({ defaultLayout: chosen });
-        expect((await settingsOf(t)).defaultLayout).toBe(before);
-      });
-
-      it("refuses a caller without the site permission", async () => {
-        const t = await boot();
-        await withOwner(t);
-        const editor = await person(t, "editor");
-        await grant(t, editor, [
-          "read-layouts",
-          "update-layouts",
-          "publish-layouts",
-        ]);
-        const chosen = await layout(t, "Landing", "landing");
-
-        const answer = await makeDefault(await sessionOf(t, editor), chosen);
-
-        expect(answer.status).toBe(403);
-        expect((await settingsOf(t)).defaultLayout).not.toBe(chosen);
-      });
-
-      it("refuses a caller with the site permission who may not publish Layouts", async () => {
-        const t = await boot();
-        await withOwner(t);
-        const manager = await person(t, "manager");
-        await grant(t, manager, [
-          "manage-page-builder-site",
-          "read-layouts",
-          "update-layouts",
-        ]);
-        const chosen = await layout(t, "Landing", "landing");
-
-        const answer = await makeDefault(await sessionOf(t, manager), chosen);
-
-        expect(answer.status).toBe(403);
-        expect((await settingsOf(t)).defaultLayout).not.toBe(chosen);
-      });
-
-      it("admits a caller holding the site permission and publish on Layouts", async () => {
-        const t = await boot();
-        await withOwner(t);
-        const manager = await person(t, "manager");
-        await grant(t, manager, [
-          "manage-page-builder-site",
-          "read-layouts",
-          "update-layouts",
-          "publish-layouts",
-        ]);
-        const chosen = await layout(t, "Landing", "landing");
-
-        const answer = await makeDefault(await sessionOf(t, manager), chosen);
-
-        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-        expect((await settingsOf(t)).defaultLayout).toBe(chosen);
-      });
-
-      it("ends two concurrent calls with exactly one published default, one of the two", async () => {
-        const t = await boot();
-        const { cookie } = await withOwner(t);
-        const first = await layout(t, "First", "first");
-        const second = await layout(t, "Second", "second");
-
-        const answers = await Promise.all([
-          makeDefault(cookie, first),
-          makeDefault(cookie, second),
-        ]);
-
-        expect(answers.map(answer => answer.status)).toEqual([200, 200]);
-        const chosen = (await settingsOf(t)).defaultLayout;
-        expect([first, second]).toContain(chosen);
-        expect((await rowOf(t, String(chosen))).status).toBe("published");
-      });
-    });
-
     describe("the default cannot be taken away", () => {
       it("refuses deleting the default", async () => {
         const t = await boot();
@@ -590,7 +374,7 @@ describe.each(getConfiguredTestDialects())(
           })
         );
 
-        expect(messageOf(error)).toContain("Choose another default first");
+        expect(messageOf(error)).toContain(defaultLayoutRefusal("delete"));
         expect((await rowOf(t, id)).status).toBe("published");
       });
 
@@ -608,23 +392,8 @@ describe.each(getConfiguredTestDialects())(
           })
         );
 
-        expect(messageOf(error)).toContain("Choose another default first");
+        expect(messageOf(error)).toContain(defaultLayoutRefusal("unpublish"));
         expect((await rowOf(t, id)).status).toBe("published");
-      });
-
-      it("lets a Layout that is not the default be unpublished and deleted, through Remove Layout", async () => {
-        const t = await boot();
-        await ensure(t);
-        const cookie = await sessionOf(t, await person(t, "owner"));
-        const other = await layout(t, "Other", "other");
-
-        const unpublished = await removeLayout(cookie, other, "unpublish");
-        expect(unpublished.status, JSON.stringify(unpublished.body)).toBe(200);
-        expect((await rowOf(t, other)).status).toBe("draft");
-
-        const deleted = await removeLayout(cookie, other, "delete");
-        expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
-        expect((await allLayouts(t)).map(row => row.id)).not.toContain(other);
       });
     });
 
@@ -666,9 +435,12 @@ describe.each(getConfiguredTestDialects())(
         await ensure(t);
         const seed = String((await settingsOf(t)).seededLayout);
         const authored = await layout(t, "Landing", "landing");
-        expect(
-          (await makeDefault(await sessionOf(t, owner), authored)).status
-        ).toBe(200);
+        await writeLayoutSettings(
+          t.nextly,
+          SLUGS,
+          await readLayoutSettings(t.nextly, SLUGS),
+          { defaultLayout: authored }
+        );
 
         await deleteSkippingHooks(t, authored, owner);
         await ensure(t);
@@ -677,6 +449,8 @@ describe.each(getConfiguredTestDialects())(
           seededLayout: seed,
           // The repair's own choice names nobody.
           defaultLayoutChangedBy: null,
+          // And it leaves the site's header & footer defaults as they were.
+          parts: NO_SITE_PARTS,
         });
 
         await deleteSkippingHooks(t, seed, owner);
@@ -785,7 +559,7 @@ describe.each(getConfiguredTestDialects())(
      */
     describe("batch writes inside a transaction", () => {
       const ONE_AT_A_TIME =
-        "delete or unpublish header & footer sets one at a time";
+        "delete or unpublish headers & footers one at a time";
 
       it("refuses a batch delete of the default and changes nothing", async () => {
         const t = await boot();
@@ -856,233 +630,7 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    describe("make default racing an unpublish or a delete", () => {
-      it("restores the previous default when the Layout is unpublished after the route's check but before its write is confirmed", async () => {
-        const t = await boot();
-        const owner = await person(t, "owner");
-        const cookie = await sessionOf(t, owner);
-        const previous = (await settingsOf(t)).defaultLayout;
-        const target = await layout(t, "Landing", "landing");
-
-        // Fires after the route's write to the Single commits and before the
-        // route reads the Layout again: the unpublish lands in that gap.
-        let armed = true;
-        t.hooks.register(
-          "afterUpdate",
-          `single:${PAGE_BUILDER_SETTINGS_SLUG}`,
-          async context => {
-            const data = (context as { data?: Record<string, unknown> }).data;
-            if (!armed || relationId(data?.defaultLayout) !== target) return;
-            armed = false;
-            await unpublishSkippingHooks(t, target);
-          }
-        );
-
-        const answer = await makeDefault(cookie, target);
-
-        expect(armed).toBe(false);
-        expect(answer.status).toBe(409);
-        expect(JSON.stringify(answer.body)).toContain(
-          "stopped being published"
-        );
-        expect((await settingsOf(t)).defaultLayout).toBe(previous);
-        // The previous default was the plugin's own, so it names nobody, and
-        // the refused request is not recorded as having chosen it.
-        expect((await settingsOf(t)).defaultLayoutChangedBy).toBeNull();
-        expect((await rowOf(t, target)).status).toBe("draft");
-        expect(
-          warnings.some(message =>
-            message.includes("unpublished while it was being made the default")
-          )
-        ).toBe(true);
-      });
-
-      it("restores whoever chose the previous default along with it", async () => {
-        const t = await boot();
-        const owner = await person(t, "owner");
-        const chosen = await layout(t, "Chosen", "chosen");
-        expect(
-          (await makeDefault(await sessionOf(t, owner), chosen)).status
-        ).toBe(200);
-        expect((await settingsOf(t)).defaultLayoutChangedBy).toBe(
-          `user:${owner}`
-        );
-
-        const manager = await person(t, "manager");
-        await grant(t, manager, [
-          "manage-page-builder-site",
-          "read-layouts",
-          "update-layouts",
-          "publish-layouts",
-        ]);
-        const target = await layout(t, "Landing", "landing");
-        let armed = true;
-        t.hooks.register(
-          "afterUpdate",
-          `single:${PAGE_BUILDER_SETTINGS_SLUG}`,
-          async context => {
-            const data = (context as { data?: Record<string, unknown> }).data;
-            if (!armed || relationId(data?.defaultLayout) !== target) return;
-            armed = false;
-            await unpublishSkippingHooks(t, target);
-          }
-        );
-
-        const answer = await makeDefault(await sessionOf(t, manager), target);
-
-        expect(answer.status).toBe(409);
-        expect(await settingsOf(t)).toMatchObject({
-          defaultLayout: chosen,
-          defaultLayoutChangedBy: `user:${owner}`,
-        });
-      });
-
-      it("refuses without restoring when a newer make-default replaced the default before the unpublish landed", async () => {
-        const t = await boot();
-        const owner = await person(t, "owner");
-        const cookie = await sessionOf(t, owner);
-        const first = await layout(t, "First", "first");
-        const second = await layout(t, "Second", "second");
-
-        // After the first request's write commits: a second request makes
-        // `second` the default, then `first` is unpublished past the guard.
-        // The first request's re-check then finds `first` unpublished, but the
-        // default is no longer its to restore.
-        let armed = true;
-        let secondAnswer = 0;
-        t.hooks.register(
-          "afterUpdate",
-          `single:${PAGE_BUILDER_SETTINGS_SLUG}`,
-          async context => {
-            const data = (context as { data?: Record<string, unknown> }).data;
-            if (!armed || relationId(data?.defaultLayout) !== first) return;
-            armed = false;
-            secondAnswer = (await makeDefault(cookie, second)).status;
-            await unpublishSkippingHooks(t, first);
-          }
-        );
-
-        const answer = await makeDefault(cookie, first);
-
-        expect(secondAnswer).toBe(200);
-        expect(answer.status).toBe(409);
-        expect(JSON.stringify(answer.body)).toContain(
-          "stopped being published"
-        );
-        expect((await settingsOf(t)).defaultLayout).toBe(second);
-      });
-
-      it("queues the repair when a Layout is made the default after its unpublish removal's last look at the default, and the repair re-points the default at the seed", async () => {
-        const t = await boot();
-        const owner = await person(t, "owner");
-        const cookie = await sessionOf(t, owner);
-        const seed = String((await settingsOf(t)).seededLayout);
-        const target = await layout(t, "Landing", "landing");
-
-        // Fires after the default guard has read the default (not this
-        // Layout) and before the unpublish commits. Through the route, a
-        // make-default arriving now meets the fence and refuses itself, so
-        // the promotion that lands here is one whose checks ran before the
-        // fence went up: its write, made the way the route makes it.
-        let armed = true;
-        t.hooks.register("beforeUpdate", LAYOUTS_SLUG, async context => {
-          const original = (context as { originalData?: unknown }).originalData;
-          if (!armed || relationId(original) !== target) return;
-          armed = false;
-          await writeLayoutSettings(
-            t.nextly,
-            SLUGS,
-            await readLayoutSettings(t.nextly, SLUGS),
-            { defaultLayout: target }
-          );
-        });
-
-        const answer = await removeLayout(cookie, target, "unpublish");
-
-        expect(armed).toBe(false);
-        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-        expect((await settingsOf(t)).defaultLayout).toBe(target);
-        expect((await rowOf(t, target)).status).toBe("draft");
-        // The guard's after-check queued a repair: queueing it again finds
-        // that one waiting under the same dedupe key.
-        expect((await queueDefaultLayoutRepair(t.nextly)).deduped).toBe(true);
-
-        await ensure(t);
-        expect(await settingsOf(t)).toEqual({
-          defaultLayout: seed,
-          seededLayout: seed,
-          // The repair's own choice names nobody.
-          defaultLayoutChangedBy: null,
-        });
-        expect((await rowOf(t, seed)).status).toBe("published");
-      });
-
-      it("restores a Layout made the default after its delete removal's last look at the default, and the repair keeps it", async () => {
-        const t = await boot();
-        const owner = await person(t, "owner");
-        const cookie = await sessionOf(t, owner);
-        const target = await layout(t, "Landing", "landing");
-
-        let armed = true;
-        t.hooks.register("beforeDelete", LAYOUTS_SLUG, async context => {
-          const doomed = (context as { data?: unknown }).data;
-          if (!armed || relationId(doomed) !== target) return;
-          armed = false;
-          await writeLayoutSettings(
-            t.nextly,
-            SLUGS,
-            await readLayoutSettings(t.nextly, SLUGS),
-            { defaultLayout: target }
-          );
-        });
-
-        const answer = await removeLayout(cookie, target, "delete");
-
-        expect(armed).toBe(false);
-        expect(answer.status).toBe(409);
-        expect(JSON.stringify(answer.body)).toContain(KEPT_AS_DEFAULT);
-        expect((await allLayouts(t)).map(row => row.id)).not.toContain(target);
-        const restored = String((await settingsOf(t)).defaultLayout);
-        expect(restored).not.toBe(target);
-        expect(await rowOf(t, restored)).toMatchObject({
-          title: "Landing",
-          slug: "landing",
-          status: "published",
-        });
-        // The default guard's after-check queued a repair when the delete
-        // left the default missing; it finds the restored Layout and keeps it.
-        expect((await queueDefaultLayoutRepair(t.nextly)).deduped).toBe(true);
-        await ensure(t);
-        expect((await settingsOf(t)).defaultLayout).toBe(restored);
-      });
-    });
-
     describe("the Layout a page is drawn inside", () => {
-      it("is the page's own, the site default, or none when switched off", async () => {
-        const t = await boot();
-        await ensure(t);
-        const fallback = String((await settingsOf(t)).defaultLayout);
-        const landing = await layout(t, "Landing", "landing");
-        const deps = { nextly: t.nextly, slugs: SLUGS };
-
-        expect(await effectiveLayoutFor({ layout: landing }, deps)).toEqual({
-          kind: "layout",
-          id: landing,
-          source: "page",
-        });
-        expect(await effectiveLayoutFor({}, deps)).toEqual({
-          kind: "layout",
-          id: fallback,
-          source: "default",
-        });
-        expect(
-          await effectiveLayoutFor(
-            { layout: landing, noHeaderFooter: true },
-            deps
-          )
-        ).toEqual({ kind: "none", reason: "switched-off" });
-      });
-
       it("answers no-default on a site whose settings were never stored, and leaves them unstored", async () => {
         const t = await boot();
         // The settings Single's table, as core names every Single's.
@@ -1097,12 +645,18 @@ describe.each(getConfiguredTestDialects())(
         });
         expect(await stored()).toHaveLength(0);
 
-        const answer = await effectiveLayoutFor(
+        const answer = await effectivePartsFor(
           {},
-          { nextly: t.nextly, slugs: SLUGS }
+          {
+            nextly: t.nextly,
+            slugs: { ...SLUGS, components: COMPONENTS_SLUG },
+          }
         );
 
-        expect(answer).toEqual({ kind: "none", reason: "no-default" });
+        expect(answer).toEqual({
+          header: { kind: "none", reason: "no-default" },
+          footer: { kind: "none", reason: "no-default" },
+        });
         // Drawing a page wrote nothing: the settings are still unstored.
         expect(await stored()).toHaveLength(0);
         expect(

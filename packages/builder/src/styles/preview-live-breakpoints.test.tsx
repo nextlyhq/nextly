@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StyleInspectorPanel } from "../inspector/style-inspector/style-inspector-panel";
 import type { BreakpointSet } from "./breakpoints";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 const BREAKPOINTS = {
   viewport: [

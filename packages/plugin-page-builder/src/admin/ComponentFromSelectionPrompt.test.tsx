@@ -161,8 +161,9 @@ describe("converting from the editor", () => {
     expect(applyAll).toHaveBeenCalledWith(CONVERT_OPS);
     expect(select).toHaveBeenCalledWith("placed", "replace");
     expect(onClose).toHaveBeenCalled();
+    // Named, and it says the component stays linked.
     expect(success).toHaveBeenCalledWith(
-      "Turned into a component. Edit it once and every page updates."
+      "Turned “Hero” into a component. It stays linked: edit it once and every page updates."
     );
   });
 

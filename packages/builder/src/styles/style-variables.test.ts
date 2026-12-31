@@ -15,11 +15,15 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { foldedLeaf, variablesFor } from "./style-colour";
+import { foldedLeaf, variablesFor, type SiteVariable } from "./style-colour";
 import {
   lengthInPx,
+  spacingUseOf,
+  suitsField,
   tokenForTypedName,
+  valuesForField,
   variableValueText,
+  variableValueTitle,
   variableSample,
 } from "./style-variables";
 
@@ -174,18 +178,27 @@ describe("what a field's list offers: its own family", () => {
     expect(names(RADIUS).every(name => name.startsWith("radius."))).toBe(true);
   });
 
-  it("offers any other length every length", () => {
-    expect(names(WIDTH)).toEqual(
-      expect.arrayContaining([
-        "content.width",
-        "space.4",
-        "font-size.display",
-        "line-height.display",
-        "space.sm",
-        "spacing.large",
-        "radius.card",
-      ])
-    );
+  it("offers a width the content widths alone, and a height nothing", () => {
+    expect(names(WIDTH)).toEqual(["content.width"]);
+    expect(names(shapeOf("height") as unknown as StyleLeaf)).toEqual([]);
+  });
+
+  it("offers what says it is a width to widths alone, whatever its name", () => {
+    const tokens: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space.article",
+          kind: "dimension",
+          values: { light: "720px" },
+          purpose: "width",
+        },
+      ],
+    };
+    const offered = (leaf: StyleLeaf): string[] =>
+      variablesFor(leaf, tokens).map(variable => variable.name);
+    expect(offered(WIDTH)).toContain("space.article");
+    expect(offered(PADDING_START)).not.toContain("space.article");
+    expect(offered(GAP)).not.toContain("space.article");
   });
 
   it("offers a field nothing where the site has none of its kinds", () => {
@@ -195,15 +208,17 @@ describe("what a field's list offers: its own family", () => {
 });
 
 describe("a variable's sample", () => {
-  const sample = (name: string) => {
+  const at = (name: string) => {
     const found = [
       ...variablesFor(FONT_SIZE, TOKENS),
+      ...variablesFor(PADDING_START, TOKENS),
       ...variablesFor(WIDTH, TOKENS),
       ...variablesFor(BOX_SHADOW, TOKENS),
     ].find(token => token.name === name);
     if (found === undefined) throw new Error(`not offered: ${name}`);
-    return variableSample(found);
+    return found;
   };
+  const sample = (name: string) => variableSample(at(name));
 
   it("draws a type size as its name at that size, capped to fit a row", () => {
     expect(sample("font-size.display")).toEqual({ kind: "type", px: 28 });
@@ -213,8 +228,33 @@ describe("a variable's sample", () => {
     expect(sample("space.sm")).toEqual({ kind: "bar", px: 8 });
     // 2rem is 32px at the browser's default root size.
     expect(sample("spacing.large")).toEqual({ kind: "bar", px: 32 });
-    // The engine's default content width, 72rem, is far wider than a row.
-    expect(sample("content.width")).toEqual({ kind: "bar", px: 64 });
+    // Far longer than a row has room for.
+    expect(variableSample({ ...at("spacing.large"), value: "120px" })).toEqual({
+      kind: "bar",
+      px: 64,
+    });
+  });
+
+  it("draws a width as its share of the desktop screen, so widths tell apart", () => {
+    const width = (value: string) =>
+      variableSample({ ...at("content.width"), value });
+    // The engine's default, 72rem: 1152 of the desktop preview's 1280px.
+    expect(sample("content.width")).toEqual({ kind: "bar", px: 58 });
+    expect(width("960px")).toEqual({ kind: "bar", px: 48 });
+    expect(width("720px")).toEqual({ kind: "bar", px: 36 });
+    // The whole bar for one as wide as the screen, or wider.
+    expect(width("1280px")).toEqual({ kind: "bar", px: 64 });
+    expect(width("120rem")).toEqual({ kind: "bar", px: 64 });
+    // By what it says it is for, whatever its name.
+    expect(
+      variableSample({
+        ...at("spacing.large"),
+        value: "720px",
+        purpose: "width",
+      })
+    ).toEqual({ kind: "bar", px: 36 });
+    // One that changes with the page has no one size, as any other length.
+    expect(width("clamp(20rem, 50vw, 60rem)")).toEqual({ kind: "fluid" });
   });
 
   it("draws a shadow as itself", () => {
@@ -286,7 +326,7 @@ describe("a fluid variable", () => {
     ],
   };
   const fluid = () => {
-    const found = variablesFor(WIDTH, FLUID).find(
+    const found = variablesFor(PADDING_START, FLUID).find(
       token => token.name === "space.gutter-fluid"
     );
     if (found === undefined) throw new Error("not offered");
@@ -297,9 +337,9 @@ describe("a fluid variable", () => {
     expect(variableSample(fluid())).toEqual({ kind: "fluid" });
   });
 
-  it("reads 'Fluid' in a list, where its whole value would not fit", () => {
-    expect(variableValueText(fluid())).toBe("Fluid");
-    const [one] = variablesFor(WIDTH, TOKENS).filter(
+  it("reads by its two ends in a list, where its whole value would not fit", () => {
+    expect(variableValueText(fluid())).toBe("16 → 48 px");
+    const [one] = variablesFor(PADDING_START, TOKENS).filter(
       token => token.name === "space.sm"
     );
     expect(one === undefined ? "" : variableValueText(one)).toBe("8px");
@@ -370,7 +410,7 @@ describe("a folded field judges each variable by the form it fits", () => {
   });
 });
 
-describe("what reads as Fluid", () => {
+describe("what reads as a fluid range", () => {
   const SET: SiteTokenSet = {
     tokens: [
       {
@@ -397,11 +437,13 @@ describe("what reads as Fluid", () => {
   };
 
   it("is a length that changes with the viewport", () => {
-    expect(variableValueText(find(WIDTH, "space.gutter-fluid"))).toBe("Fluid");
+    expect(variableValueText(find(PADDING_START, "space.gutter-fluid"))).toBe(
+      "16 → 48 px"
+    );
   });
 
   it("is not a fixed length through calc(), which reads as itself", () => {
-    const sum = find(WIDTH, "space.sum");
+    const sum = find(PADDING_START, "space.sum");
     expect(variableValueText(sum)).toBe("calc(1rem + 2px)");
     expect(variableSample(sum)).toEqual({ kind: "none" });
   });
@@ -413,5 +455,368 @@ describe("what reads as Fluid", () => {
       kind: "shadow",
       value: "0 2px 4px rgba(0, 0, 0, 0.2)",
     });
+  });
+});
+
+describe("the order a picker lists variables in", () => {
+  const dim = (name: string, light: string, group?: string) => ({
+    name,
+    kind: "dimension" as const,
+    values: { light },
+    ...(group === undefined ? {} : { group }),
+  });
+  const SET: SiteTokenSet = {
+    tokens: [
+      { name: "color.brand", kind: "color", values: { light: "#123456" } },
+      { name: "color.text", kind: "color", values: { light: "#111111" } },
+      dim("space.tight", "24px"),
+      dim("space.wide", "16px"),
+      dim("space.xs", "8px", "Spacing steps"),
+      dim("space.sm", "12px", "Spacing steps"),
+      dim("radius.small", "4px"),
+      dim("radius.large", "16px"),
+      {
+        name: "shadow.mine-soft",
+        kind: "shadow",
+        values: { light: "0 1px 2px rgb(0 0 0 / 0.1)" },
+      },
+      {
+        name: "shadow.mine-deep",
+        kind: "shadow",
+        values: { light: "0 8px 24px rgb(0 0 0 / 0.2)" },
+      },
+    ],
+  };
+  const site = (set: SiteTokenSet, leaf: StyleLeaf): string[] =>
+    variablesFor(leaf, set)
+      .map(token => token.name)
+      // Only this site's own: the engine's built-in spacing lists too.
+      .filter(name => SET.tokens.some(token => token.name === name));
+
+  it("lists spacing, radius and shadows as Design lists them, in the stored order", () => {
+    const moved: SiteTokenSet = {
+      ...SET,
+      order: [
+        "color.text",
+        "space.wide",
+        "radius.large",
+        "space.sm",
+        "shadow.mine-deep",
+      ],
+    };
+    expect(site(moved, PADDING_START)).toEqual([
+      "space.wide",
+      "space.tight",
+      "space.sm",
+      "space.xs",
+    ]);
+    expect(site(moved, GAP)).toEqual(site(moved, PADDING_START));
+    expect(site(moved, RADIUS)).toEqual(["radius.large", "radius.small"]);
+    expect(site(moved, BOX_SHADOW)).toEqual([
+      "shadow.mine-deep",
+      "shadow.mine-soft",
+    ]);
+    expect(
+      variablesFor(COLOR, moved)
+        .map(token => token.name)
+        .filter(name => name === "color.brand" || name === "color.text")
+    ).toEqual(["color.text", "color.brand"]);
+  });
+
+  it("orders each family in the stored order on the field that offers it", () => {
+    // A field offers one family of lengths, so each is ordered on its own
+    // field: the spacing on a padding, the radii on a corner.
+    const mixed: SiteTokenSet = {
+      tokens: [
+        dim("space.tight", "8px"),
+        dim("radius.small", "4px"),
+        dim("space.wide", "24px"),
+        dim("radius.large", "16px"),
+      ],
+    };
+    const listed = (leaf: StyleLeaf, set: SiteTokenSet) =>
+      variablesFor(leaf, set)
+        .map(token => token.name)
+        .filter(name => mixed.tokens.some(token => token.name === name));
+    // Nothing moved: as stored.
+    expect(listed(PADDING_START, mixed)).toEqual(["space.tight", "space.wide"]);
+    expect(listed(RADIUS, mixed)).toEqual(["radius.small", "radius.large"]);
+    // Moved: each family follows its stored order.
+    const moved = { ...mixed, order: ["space.wide", "radius.large"] };
+    expect(listed(PADDING_START, moved)).toEqual(["space.wide", "space.tight"]);
+    expect(listed(RADIUS, moved)).toEqual(["radius.large", "radius.small"]);
+  });
+
+  it("keeps a colour in the colour order even where its code name reads like a line height", () => {
+    const odd: SiteTokenSet = {
+      tokens: [
+        dim("font-size.probe", "16px"),
+        { name: "color.accent", kind: "color", values: { light: "#123456" } },
+        {
+          name: "line-height.probe",
+          kind: "color",
+          values: { light: "#654321" },
+        },
+      ],
+      order: ["line-height.probe", "color.accent"],
+    };
+    expect(
+      variablesFor(COLOR, odd)
+        .map(token => token.name)
+        .filter(name => name === "line-height.probe" || name === "color.accent")
+    ).toEqual(["line-height.probe", "color.accent"]);
+  });
+
+  it("lists an older site's values as stored when its order holds colours only", () => {
+    const older: SiteTokenSet = { ...SET, order: ["color.text"] };
+    expect(site(older, PADDING_START)).toEqual([
+      "space.tight",
+      "space.wide",
+      "space.xs",
+      "space.sm",
+    ]);
+    expect(site(older, RADIUS)).toEqual(["radius.small", "radius.large"]);
+  });
+});
+
+describe("a corner large enough to round any block", () => {
+  it("reads as a pill, from the radius's own value", () => {
+    expect(
+      variableValueText({
+        name: "radius.round",
+        kind: "dimension",
+        value: "9999px",
+      })
+    ).toBe("pill");
+    expect(
+      variableValueText({
+        name: "radius.capsule",
+        kind: "dimension",
+        value: "10000px",
+      })
+    ).toBe("pill");
+  });
+
+  it("is a radius only: a smaller corner, and a spacing or width as large, read as themselves", () => {
+    expect(
+      variableValueText({
+        name: "radius.large",
+        kind: "dimension",
+        value: "16px",
+      })
+    ).toBe("16px");
+    expect(
+      variableValueText({
+        name: "space.huge",
+        kind: "dimension",
+        value: "9999px",
+      })
+    ).toBe("9999px");
+    expect(variableValueText({ kind: "dimension", value: "9999px" })).toBe(
+      "9999px"
+    );
+    // A width named as a radius is a width, as large as it is.
+    expect(
+      variableValueText({
+        name: "radius.article",
+        kind: "dimension",
+        purpose: "width",
+        value: "10000px",
+      })
+    ).toBe("10000px");
+  });
+});
+
+describe("a width's value in words", () => {
+  const width = (value: string) =>
+    ({ name: "content.width", kind: "dimension", value }) as const;
+
+  it("is its px, as the Design panel says it, whatever unit it is stored in", () => {
+    expect(variableValueText(width("72rem"))).toBe("1152px");
+    expect(variableValueText(width("45.03rem"))).toBe("720px");
+    expect(variableValueText(width("720px"))).toBe("720px");
+    // Told by what it says it is for as well as by its name.
+    expect(
+      variableValueText({
+        ...width("60rem"),
+        name: "size.article",
+        purpose: "width",
+      })
+    ).toBe("960px");
+    // The value as stored stays in the tooltip.
+    expect(variableValueTitle(width("72rem"))).toBe("72rem");
+  });
+
+  it("is as written where no px can be read, and its two ends where it is fluid", () => {
+    expect(variableValueText(width("100%"))).toBe("100%");
+    expect(variableValueText(width("clamp(20rem, 50vw, 60rem)"))).toBe(
+      "320 → 960 px"
+    );
+  });
+
+  it("leaves every other length as written", () => {
+    expect(
+      variableValueText({
+        name: "space.card",
+        kind: "dimension",
+        value: "2rem",
+      })
+    ).toBe("2rem");
+    expect(variableValueText({ ...width("2rem"), purpose: "gap" })).toBe(
+      "2rem"
+    );
+  });
+});
+
+describe("suitsField", () => {
+  const named = (name: string) => ({ identity: name, name });
+
+  it.each([
+    ["space.stack", "gap", true],
+    ["space.columns", "column-gap", true],
+    ["gap.wide", "row-gap", true],
+    ["space.card", "gap", false],
+    ["space.section-y-compact", "padding-block-start", true],
+    ["space.gutter-roomy", "padding-inline-end", true],
+    ["space.card", "padding", true],
+    ["space.stack", "padding-block-start", false],
+    // A name that says no use is for any of them.
+    ["space.md", "gap", true],
+    ["space.md", "padding-block-start", true],
+    ["space.md", "margin-block-start", true],
+    ["space.card", "margin-block-start", false],
+    ["space.stack", "margin-inline-end", false],
+    // A property that is none of the three takes every value.
+    ["space.card", "height", true],
+    ["space.stack", "width", true],
+    ["space.card", "--nx-pb-menu-dropdown-padding", true],
+  ] as const)("%s suits %s: %s", (name, css, suits) => {
+    expect(suitsField(named(name), css)).toBe(suits);
+  });
+
+  it("keeps a renamed variable suiting the field its identity was made for", () => {
+    expect(
+      suitsField({ identity: "space.card", name: "space.box-inner" }, "padding")
+    ).toBe(true);
+  });
+});
+
+describe("what a spacing value is for", () => {
+  const named = (name: string) => ({ identity: name, name });
+
+  it("is what the value says, whatever its name does", () => {
+    expect(spacingUseOf({ ...named("space.card"), purpose: "gap" })).toBe(
+      "gap"
+    );
+    expect(spacingUseOf({ ...named("space.md"), purpose: "margin" })).toBe(
+      "margin"
+    );
+    // "any" is an answer too, not a value that doesn't say.
+    expect(spacingUseOf({ ...named("space.card"), purpose: "any" })).toBe(
+      "any"
+    );
+  });
+
+  it("is read from the name where the value doesn't say, else any", () => {
+    expect(spacingUseOf(named("space.card"))).toBe("padding");
+    expect(spacingUseOf(named("space.columns"))).toBe("gap");
+    expect(spacingUseOf(named("space.md"))).toBe("any");
+  });
+
+  it("follows a new name that says a use over the identity's", () => {
+    expect(spacingUseOf({ identity: "space.card", name: "gap.card" })).toBe(
+      "gap"
+    );
+    expect(spacingUseOf({ identity: "space.card", name: "space.inner" })).toBe(
+      "padding"
+    );
+  });
+
+  it("decides the fields it suits", () => {
+    const card = { ...named("space.card"), purpose: "margin" } as const;
+    expect(suitsField(card, "margin-block-start")).toBe(true);
+    expect(suitsField(card, "padding-block-start")).toBe(false);
+  });
+
+  it("reaches the fields' lists from the site's tokens", () => {
+    const [card] = variablesFor(PADDING_START, {
+      tokens: [
+        {
+          name: "space.card",
+          kind: "dimension",
+          purpose: "gap",
+          values: { light: "24px" },
+        },
+      ],
+    }).filter(variable => variable.name === "space.card");
+    expect(card?.purpose).toBe("gap");
+  });
+});
+
+describe("the values a field's list shows first", () => {
+  const value = (name: string): SiteVariable => ({
+    identity: name,
+    name,
+    label: name,
+    pair: { light: undefined, dark: undefined },
+    kind: "dimension",
+    value: "8px",
+    swatch: undefined,
+  });
+  const OFFERED = [
+    "space.md",
+    "space.card",
+    "space.stack",
+    "space.lg",
+    "space.gutter",
+  ].map(value);
+  const split = (css: string, held?: string) => {
+    const { fitting, rest } = valuesForField(OFFERED, css, held);
+    return [fitting, rest].map(part => part.map(each => each.name));
+  };
+
+  it("are its own kind's, then those for any, and apart from them the rest", () => {
+    expect(split("padding-block-start")).toEqual([
+      ["space.card", "space.gutter", "space.md", "space.lg"],
+      ["space.stack"],
+    ]);
+    expect(split("gap")).toEqual([
+      ["space.stack", "space.md", "space.lg"],
+      ["space.card", "space.gutter"],
+    ]);
+    expect(split("margin-block-start")).toEqual([
+      ["space.md", "space.lg"],
+      ["space.card", "space.stack", "space.gutter"],
+    ]);
+  });
+
+  it("hold the one the field holds now, whatever it is for", () => {
+    expect(split("gap", "space.card")).toEqual([
+      ["space.stack", "space.md", "space.card", "space.lg"],
+      ["space.gutter"],
+    ]);
+  });
+
+  it("are all of them, in their order, for a property that is none of the three", () => {
+    expect(split("height")).toEqual([OFFERED.map(each => each.name), []]);
+  });
+});
+
+describe("a fluid value said in full", () => {
+  it("is the sentence behind its two ends, for its tooltip", () => {
+    expect(
+      variableValueTitle({
+        kind: "dimension",
+        value: "clamp(2rem, 1.2174rem + 3.4783vw, 3rem)",
+      })
+    ).toBe("32 px on small screens, growing to 48 px on large ones");
+  });
+
+  it("is the value as written for anything else", () => {
+    expect(variableValueTitle({ kind: "dimension", value: "8px" })).toBe("8px");
+    // Through a function, but not between two lengths: as written.
+    expect(
+      variableValueTitle({ kind: "dimension", value: "min(4vw, 2rem)" })
+    ).toBe("min(4vw, 2rem)");
   });
 });

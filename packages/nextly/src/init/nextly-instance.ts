@@ -14,8 +14,10 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { ServiceMap } from "../di/register";
+import type { AINamespace } from "../direct-api/namespaces/ai";
 import type { ContentEventsNamespace } from "../direct-api/namespaces/content-events";
 import type { EmailDeliveriesNamespace } from "../direct-api/namespaces/email";
+import type { FieldsNamespace } from "../direct-api/namespaces/fields";
 import type { FilesNamespace } from "../direct-api/namespaces/files";
 import type { FieldGroupsNamespace } from "../direct-api/namespaces/index";
 import type { JobsNamespace } from "../direct-api/namespaces/jobs";
@@ -26,6 +28,8 @@ import type {
 } from "../direct-api/namespaces/rbac";
 import type { ReleasesNamespace } from "../direct-api/namespaces/releases";
 import type { TranslationsNamespace } from "../direct-api/namespaces/translations";
+import type { TrashNamespace } from "../direct-api/namespaces/trash";
+import type { WebhooksNamespace } from "../direct-api/namespaces/webhooks";
 import type { WorkflowsNamespace } from "../direct-api/namespaces/workflows";
 import type {
   AuthResult,
@@ -53,6 +57,8 @@ import type {
   CreateUserArgs,
   CreateUserFieldArgs,
   CreateFromSourceArgs,
+  CollectionReadRow,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   DeleteArgs,
@@ -184,9 +190,12 @@ export interface Nextly {
    * });
    * ```
    */
-  find: <TSlug extends CollectionSlug>(
-    args: FindArgs<TSlug>
-  ) => Promise<ListResult<RowFromCollectionSlug<TSlug>>>;
+  find: <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+  >(
+    args: FindArgs<TSlug> & { status?: TStatus }
+  ) => Promise<ListResult<CollectionReadRow<TSlug, TStatus>>>;
 
   /**
    * Find a single document by ID.
@@ -199,9 +208,13 @@ export interface Nextly {
    * });
    * ```
    */
-  findByID: <TSlug extends CollectionSlug>(
-    args: FindByIDArgs<TSlug>
-  ) => Promise<RowFromCollectionSlug<TSlug> | null>;
+  findByID: <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+    TDraft extends boolean | undefined = undefined,
+  >(
+    args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+  ) => Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null>;
 
   /**
    * Create a new document.
@@ -600,17 +613,19 @@ export interface Nextly {
    * ```typescript
    * const nextly = await getNextly(config);
    *
-   * // Find users
+   * // Find users, as trusted server code
    * const users = await nextly.users.find({
+   *   overrideAccess: true,
    *   where: { role: { equals: 'admin' } },
    *   limit: 10,
    * });
    *
-   * // Get user by ID
-   * const user = await nextly.users.findByID({ id: 'user-123' });
+   * // Get user by ID, as the person asking
+   * const user = await nextly.users.findByID({ id: 'user-123', user: session.user });
    *
    * // Create user
    * const newUser = await nextly.users.create({
+   *   overrideAccess: true,
    *   email: 'user@example.com',
    *   password: 'secure123',
    *   data: { name: 'John Doe' },
@@ -618,12 +633,13 @@ export interface Nextly {
    *
    * // Update user
    * await nextly.users.update({
+   *   overrideAccess: true,
    *   id: 'user-123',
    *   data: { name: 'Jane Doe' },
    * });
    *
    * // Delete user
-   * await nextly.users.delete({ id: 'user-123' });
+   * await nextly.users.delete({ id: 'user-123', overrideAccess: true });
    * ```
    */
   users: {
@@ -686,27 +702,32 @@ export interface Nextly {
    * ```typescript
    * const nextly = await getNextly(config);
    *
-   * // Upload media
+   * // Upload media, as trusted server code
    * const media = await nextly.media.upload({
+   *   overrideAccess: true,
    *   file: { data: buffer, name: 'image.jpg', mimetype: 'image/jpeg', size: buffer.length },
    *   altText: 'My image',
    * });
    *
-   * // List media
-   * const files = await nextly.media.find({ folder: 'uploads', limit: 20 });
+   * // List media, as the person asking
+   * const files = await nextly.media.find({ folder: 'uploads', limit: 20, user: session.user });
    *
-   * // Get by ID
+   * // Get by ID, as a visitor: answered by the Public role's read-media
    * const file = await nextly.media.findByID({ id: 'media-123' });
    *
    * // Update metadata
-   * await nextly.media.update({ id: 'media-123', data: { altText: 'Updated' } });
+   * await nextly.media.update({
+   *   overrideAccess: true,
+   *   id: 'media-123',
+   *   data: { altText: 'Updated' },
+   * });
    *
    * // Delete
-   * await nextly.media.delete({ id: 'media-123' });
+   * await nextly.media.delete({ id: 'media-123', overrideAccess: true });
    *
    * // Folders
-   * const folder = await nextly.media.folders.create({ name: 'Photos' });
-   * const folders = await nextly.media.folders.list();
+   * const folder = await nextly.media.folders.create({ name: 'Photos', overrideAccess: true });
+   * const folders = await nextly.media.folders.list({ overrideAccess: true });
    * ```
    */
   media: {
@@ -1083,17 +1104,22 @@ export interface Nextly {
   /**
    * Content releases — batch documents and put them live at one instant.
    *
-   * Every operation authorizes: pass `overrideAccess: false` with the acting
-   * `userId` for a call made on a person's behalf. Left at its default the call
-   * is trusted, like the rest of the Direct API.
+   * Every operation authorizes: pass the acting `userId` for a call made on a
+   * person's behalf. Like the rest of the Direct API it is checked by default;
+   * trusted server code asks for trust with `overrideAccess: true`.
    *
    * @example
    * ```typescript
-   * // `userId` is REQUIRED for a member even on a trusted call: the drain
-   * // performs each member as its recorded author, and a member with none can
-   * // never be materialised.
-   * const release = await nextly.releases.create({ title: "Spring launch" });
+   * // Trusted server code: each call asks for trust, since a call naming
+   * // nobody is checked as a visitor. `userId` is REQUIRED for a member even
+   * // on a trusted call: the drain performs each member as its recorded
+   * // author, and a member with none can never be materialised.
+   * const release = await nextly.releases.create({
+   *   overrideAccess: true,
+   *   title: "Spring launch",
+   * });
    * await nextly.releases.addMember({
+   *   overrideAccess: true,
    *   releaseId: release.id,
    *   userId: editor.id,
    *   scopeKind: "collection",
@@ -1103,6 +1129,7 @@ export interface Nextly {
    *   action: "publish",
    * });
    * await nextly.releases.schedule({
+   *   overrideAccess: true,
    *   id: release.id,
    *   at: new Date("2026-09-01T09:00:00Z"),
    *   timezone: "Europe/Berlin",
@@ -1112,8 +1139,8 @@ export interface Nextly {
   releases: ReleasesNamespace;
 
   /**
-   * @experimental Review state under a workflow: read it, take steps, assign,
-   * and list what waits, refused exactly where REST would refuse the caller.
+   * Review state under a workflow: read it, take steps, assign, and list what
+   * waits, refused exactly where REST would refuse the caller.
    */
   workflows: WorkflowsNamespace;
 
@@ -1122,6 +1149,13 @@ export interface Nextly {
    * Activity reads them.
    */
   emailDeliveries: EmailDeliveriesNamespace;
+
+  /**
+   * @experimental The webhook endpoints, read only, as REST reads them: each
+   * with its failing mark and the site's switch-off record. Declared as the
+   * namespace's own type, as `jobs` is.
+   */
+  webhooks: WebhooksNamespace;
 
   /**
    * A subject's content events — a document's or a release's — newest first,
@@ -1136,6 +1170,26 @@ export interface Nextly {
    * ```
    */
   contentEvents: ContentEventsNamespace;
+
+  /**
+   * @experimental Deleted entries: a page of those the caller may see, a
+   * restore that answers a unique value taken since rather than failing, and
+   * removing entries for good.
+   *
+   * @example
+   * ```typescript
+   * const { items } = await nextly.trash.list({ collection: "posts" });
+   * const result = await nextly.trash.restore({ id: items[0].itemId });
+   * ```
+   */
+  trash: TrashNamespace;
+
+  /**
+   * @experimental What a collection or a Single is made of, as the caller the
+   * call names may know it, and as the anonymous visitor where it names none.
+   * `overrideAccess` changes nothing here.
+   */
+  fields: FieldsNamespace;
 
   /**
    * @experimental A collection's private files: the checked download, for
@@ -1155,8 +1209,26 @@ export interface Nextly {
   notices: NoticesNamespace;
 
   /**
-   * @experimental A translated field and its source: what changed in the source since the
-   * translation was made, and keeping the translation as it is.
+   * AI: run a task, stream its text, embed text, report what AI can do here
+   * for a person, and hear every run's usage. Checked unless a call passes
+   * `overrideAccess: true`.
+   *
+   * @experimental With the AI contract.
+   *
+   * @example
+   * ```typescript
+   * const status = await nextly.ai.status({ user: { id: userId } });
+   * if (status.configured) {
+   *   // draw AI controls
+   * }
+   * ```
+   */
+  ai: AINamespace;
+
+  /**
+   * @experimental A translated document's texts: what changed in a field's source since its
+   * translation was made, keeping the translation as it is, the units to translate, and accepting
+   * or dismissing a suggestion for one.
    */
   translations: TranslationsNamespace;
 
@@ -1229,9 +1301,9 @@ export interface Nextly {
   /**
    * API keys: list, read, create, rename and revoke.
    *
-   * Trusted by default, like the rest of the Direct API. A call with
-   * `overrideAccess: false` and a `user` is judged as the admin's key routes
-   * judge that user: the matching `api-keys` permission, which reaches every
+   * Checked by default, like the rest of the Direct API; trusted server code
+   * asks with `overrideAccess: true`. A call naming a `user` is judged as the
+   * admin's key routes judge that user: the matching `api-keys` permission, which reaches every
    * key; a key made only for that user; owners shown only to someone who may
    * read users; and no making or changing keys as an API key. Declared as the
    * namespace's own type, so a method added to it cannot be missing here.

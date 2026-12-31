@@ -30,49 +30,32 @@
  *
  * @module cli/commands/plugins-add/registration
  */
-import { z } from "zod";
-
+import type { PluginPackageInstallOption } from "../../../plugins/declaration/format";
+import { readPluginPackageDeclaration } from "../../../plugins/declaration/read";
+import { registrationTargetProblem } from "../../../plugins/declaration/registration-target";
 import {
+  pluginDeclarationFormatNewer,
   pluginDeclarationInvalid,
+  pluginDeclarationMalformed,
   pluginOptionInvalid,
   pluginOptionMissing,
   pluginRegistrationUnknown,
 } from "../../errors/areas/plugins";
+import type { CliError } from "../../errors/cli-error";
+import { shellWord } from "../add/options";
 import { isPluginDefinition } from "../plugin-definition-shape";
 
-/** A JavaScript name an import can bind and an object literal can key. */
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+/** An option the install asks for, as the declaration's format describes it. */
+export type InstallOption = PluginPackageInstallOption;
 
-const OPTION = z
-  .object({
-    description: z.string().trim().min(1),
-    format: z.enum(["text", "url"]).optional(),
-  })
-  .strict();
-
-const DECLARATION = z
-  .object({
-    export: z
-      .string()
-      .regex(IDENTIFIER, "`export` must be a JavaScript name, or `default`"),
-    call: z.boolean().optional(),
-    options: z
-      .record(
-        z.string().regex(IDENTIFIER, "each option must be a JavaScript name"),
-        OPTION
-      )
-      .optional(),
-  })
-  .strict()
-  .refine(
-    declared =>
-      declared.call === true ||
-      Object.keys(declared.options ?? {}).length === 0,
-    "`options` are given to a call, so they need `call: true`"
-  );
-
-/** An option the install asks for. */
-export type InstallOption = z.infer<typeof OPTION>;
+/**
+ * Whether the install needs `option`: every option does unless its
+ * declaration says `required: false`. The one reading of the key, for the
+ * install, its plan and an update alike.
+ */
+export function isRequired(option: InstallOption): boolean {
+  return option.required !== false;
+}
 
 /** What goes into the config for a package: which export, bound to what, and how it is called. */
 export interface Registration {
@@ -115,7 +98,14 @@ function registrationOf(
   };
 }
 
-/** The `nextly.plugin` declaration in a package's manifest: absent, read, or why it cannot be. */
+/**
+ * The registration part of a package's declaration: absent, read, or why it
+ * cannot be. Read through the declaration's own reader, so `plugins add` and
+ * every other reader of the `nextly` key agree on what it says, and a package
+ * with only today's `nextly.plugin` block is read as it always was. A
+ * declaration in a format this Nextly does not read is refused here, before
+ * anything in it is used.
+ */
 export function readDeclaration(manifest: {
   name?: unknown;
   nextly?: unknown;
@@ -123,33 +113,47 @@ export function readDeclaration(manifest: {
   | { kind: "none" }
   | { kind: "declared"; registration: Registration }
   | { kind: "invalid"; problem: string } {
-  const nextly = manifest.nextly;
-  const declared =
-    typeof nextly === "object" && nextly !== null
-      ? (nextly as { plugin?: unknown }).plugin
-      : undefined;
-  if (declared === undefined) return { kind: "none" };
-  const parsed = DECLARATION.safeParse(declared);
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map(
-      issue =>
-        `${issue.path.length > 0 ? `${issue.path.join(".")}: ` : ""}${issue.message}`
-    );
-    return {
-      kind: "invalid",
-      problem: `Its \`nextly.plugin\` does not parse: ${issues.join("; ")}`,
-    };
-  }
   const name = typeof manifest.name === "string" ? manifest.name : "";
-  return {
-    kind: "declared",
-    registration: registrationOf(
-      name,
-      parsed.data.export,
-      parsed.data.call === true,
-      parsed.data.options ?? {}
-    ),
-  };
+  const reading = readPluginPackageDeclaration(manifest);
+  switch (reading.kind) {
+    case "none":
+      return { kind: "none" };
+    case "newer-format":
+      throw pluginDeclarationFormatNewer(name, reading.format, reading.core);
+    case "invalid":
+      // A declaration with a format that does not hold to it has a refusal
+      // of its own; today's block alone is refused in the words, and under
+      // the code, it always was, each problem named within the block.
+      if (reading.of === "declaration") {
+        throw pluginDeclarationMalformed(name, reading.problems);
+      }
+      return {
+        kind: "invalid",
+        problem: `Its \`nextly.plugin\` does not parse: ${reading.problems
+          .map(problem => problem.replace(/^nextly\.plugin(?:\.|: )/, ""))
+          .join("; ")}`,
+      };
+    case "registration":
+    case "declared": {
+      const declared =
+        reading.kind === "registration"
+          ? reading.registration
+          : reading.declaration.plugin;
+      // A declaration may leave its registration out: the package is then
+      // registered by the one plugin its entry exports, as a package that
+      // declares nothing is.
+      if (declared === undefined) return { kind: "none" };
+      return {
+        kind: "declared",
+        registration: registrationOf(
+          name,
+          declared.export,
+          declared.call === true,
+          declared.options ?? {}
+        ),
+      };
+    }
+  }
 }
 
 /** A plugin definition, as far as the command reads one: its name, which the install takes. */
@@ -264,33 +268,76 @@ function unknownOption(
 }
 
 /**
- * The value of each option the declaration asks for: from `--option
- * <name>=<value>`, else asked for through `ask` when someone can answer. An
- * option the plugin does not ask for, one given twice or without a value, or
- * a value of the wrong format is refused, and so is a run that leaves one out
- * with no one to ask.
+ * What a run gave for the options: the value of each `--option
+ * <name>=<value>`, checked against the declaration, and the required options
+ * it left out, in the order the declaration lists them. An option the plugin
+ * does not ask for, one given twice or without a value, or a value of the
+ * wrong format is refused here. An optional one left out is in neither: it
+ * has no value, so nothing is written for it, and it is not missing.
+ */
+export function givenForRun(
+  pkg: string,
+  registration: Registration,
+  given: readonly string[]
+): { values: Record<string, string>; missing: string[] } {
+  const values = givenOptions(pkg, registration.options, given);
+  const missing = Object.entries(registration.options)
+    .filter(([name, option]) => !(name in values) && isRequired(option))
+    .map(([name]) => name);
+  return { values, missing };
+}
+
+/**
+ * The refusal of a run that left out required options with no one to ask:
+ * each named, with the command that gives them and the entry it writes, a
+ * placeholder where a value is still to come, so the refusal shows the exact
+ * flag and the exact config line.
+ */
+export function missingOptionsRefusal(
+  pkg: string,
+  registration: Registration,
+  given: readonly string[],
+  run: { values: Record<string, string>; missing: readonly string[] }
+): CliError {
+  const shown = { ...run.values };
+  for (const name of run.missing) shown[name] = "<value>";
+  return pluginOptionMissing(
+    pkg,
+    run.missing.map(name => ({
+      name,
+      description: registration.options[name]?.description ?? name,
+    })),
+    {
+      command: [
+        `nextly plugins add ${pkg}`,
+        ...given.map(flag => `--option ${shellWord(flag)}`),
+        ...run.missing.map(name => `--option ${name}=<value>`),
+      ].join(" "),
+      entry: entryText(registration, registration.localName, shown),
+    }
+  );
+}
+
+/**
+ * The value of each option the run gives (`givenForRun`), with each required
+ * one left out asked for through `ask` when someone can answer, and refused
+ * when no one can. An optional one left out is neither asked for nor refused.
  */
 export async function settleOptions(
   pkg: string,
-  declared: Record<string, InstallOption>,
+  registration: Registration,
   given: readonly string[],
   ask?: AskOption
 ): Promise<Record<string, string>> {
-  const values = givenOptions(pkg, declared, given);
-  const missing = Object.entries(declared).filter(
-    ([name]) => !(name in values)
-  );
-  if (missing.length === 0) return values;
+  const run = givenForRun(pkg, registration, given);
+  const { values } = run;
+  if (run.missing.length === 0) return values;
   if (ask === undefined) {
-    throw pluginOptionMissing(
-      pkg,
-      missing.map(([name, option]) => ({
-        name,
-        description: option.description,
-      }))
-    );
+    throw missingOptionsRefusal(pkg, registration, given, run);
   }
-  for (const [name, option] of missing) {
+  for (const name of run.missing) {
+    const option = registration.options[name];
+    if (option === undefined) continue;
     const value = (await ask(name, option)).trim();
     const problem = invalidValue(name, option, value);
     if (problem !== undefined) throw pluginOptionInvalid(pkg, problem);
@@ -308,15 +355,35 @@ export function optionProblem(
   return invalidValue(name, option, value.trim());
 }
 
-/** The options as an object literal, in the order the declaration lists them. */
+/**
+ * What the call is given: the options that have a value, in the order the
+ * declaration lists them, or nothing when none has. An optional option left
+ * out has no value, so it is not given. The one answer for the entry written
+ * into the config and the call that makes the plugin, so the plugin checked
+ * is the plugin written.
+ */
+function callOptions(
+  registration: Registration,
+  values: Record<string, string>
+): Record<string, string> | undefined {
+  const given = Object.keys(registration.options).flatMap(name => {
+    const value = values[name];
+    return value === undefined ? [] : [[name, value] as const];
+  });
+  return given.length === 0 ? undefined : Object.fromEntries(given);
+}
+
+/** The options as an object literal, or nothing when the call is given none. */
 function optionsLiteral(
   registration: Registration,
   values: Record<string, string>
 ): string {
-  const entries = Object.keys(registration.options)
-    .filter(name => name in values)
-    .map(name => `${name}: ${JSON.stringify(values[name])}`);
-  return entries.length === 0 ? "" : `{ ${entries.join(", ")} }`;
+  const options = callOptions(registration, values);
+  if (options === undefined) return "";
+  const entries = Object.entries(options).map(
+    ([name, value]) => `${name}: ${JSON.stringify(value)}`
+  );
+  return `{ ${entries.join(", ")} }`;
 }
 
 /** The entry `plugins` gets: the export as it is, or called with its options. */
@@ -342,25 +409,20 @@ export async function pluginFrom(
   registration: Registration,
   values: Record<string, string>
 ): Promise<PluginShape> {
+  // The same question a plugin's own suite asks of its entry, in the same
+  // words: whether the export is there, and a function when it is called.
+  const problem = registrationTargetProblem(
+    { export: registration.exportName, call: registration.call },
+    exports
+  );
+  if (problem !== undefined) throw pluginDeclarationInvalid(pkg, problem);
   const exported = exports[registration.exportName];
-  if (exported === undefined) {
-    throw pluginDeclarationInvalid(
-      pkg,
-      `It names the export ${registration.exportName}, which its entry does not have`
-    );
-  }
   let made: unknown = exported;
   if (registration.call) {
-    if (typeof exported !== "function") {
-      throw pluginDeclarationInvalid(
-        pkg,
-        `It says ${registration.exportName} is called, and it is not a function`
-      );
-    }
-    const options = Object.keys(registration.options).length > 0;
+    const options = callOptions(registration, values);
     try {
       made = await (exported as (options?: unknown) => unknown)(
-        ...(options ? [values] : [])
+        ...(options === undefined ? [] : [options])
       );
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);

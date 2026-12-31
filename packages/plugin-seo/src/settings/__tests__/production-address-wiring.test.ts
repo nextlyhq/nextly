@@ -16,6 +16,7 @@ vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
 }));
 
 import { seoPlugin } from "../../plugin";
+import { siteView } from "../../__tests__/site-view";
 
 /** The plugin's robots.txt route, as `options` declare it. */
 function robotsRoute(options: Parameters<typeof seoPlugin>[0]) {
@@ -42,6 +43,10 @@ afterEach(() => {
 /** A context whose site has saved its settings and decided it is listed. */
 const ctx = {
   self: { singles: {}, collections: {} },
+  // The plugin's background work (the address record move, the Proxy note)
+  // reports its failures through the logger, as every real context has one;
+  // without it those reports throw as unhandled rejections.
+  logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
   user: null,
   services: {
     ownCollections: {
@@ -56,6 +61,8 @@ const ctx = {
       }),
     },
   },
+  // A production site whose deploy names no address: the saved one is read.
+  site: siteView(),
 } as unknown as PluginContext;
 
 describe("the saved production address", () => {

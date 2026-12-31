@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  builderVersionsOnSave,
   coerceBuilderMaxPerDoc,
   resolveBuilderVersions,
 } from "../builder-versions";
@@ -59,6 +60,36 @@ describe("resolveBuilderVersions", () => {
   });
 });
 
+describe("resolveBuilderVersions with a named review workflow", () => {
+  it("keeps drafts within the history the switch turns on, and keeps the cap", () => {
+    const resolved = resolveBuilderVersions(true, 10, "review");
+    expect(resolved?.enabled).toBe(true);
+    expect(resolved?.drafts.enabled).toBe(true);
+    expect(resolved?.maxPerDoc).toBe(10);
+  });
+
+  it("turns nothing on where the switch is off: the workflow then cannot keep drafts", () => {
+    expect(resolveBuilderVersions(false, undefined, "review")).toBeNull();
+    expect(resolveBuilderVersions(undefined, undefined, "review")).toBeNull();
+  });
+
+  it("keeps drafts a workflow turned on after the workflow is removed, until the switch is off", () => {
+    expect(
+      resolveBuilderVersions(true, undefined, null, true)?.drafts.enabled
+    ).toBe(true);
+    expect(resolveBuilderVersions(false, undefined, null, true)).toBeNull();
+  });
+
+  it("keeps history only where the entity names none", () => {
+    expect(resolveBuilderVersions(true, undefined, null)?.drafts.enabled).toBe(
+      false
+    );
+    expect(resolveBuilderVersions(true, undefined, "")?.drafts.enabled).toBe(
+      false
+    );
+  });
+});
+
 describe("coerceBuilderMaxPerDoc", () => {
   it("passes through a non-negative integer", () => {
     expect(coerceBuilderMaxPerDoc(0)).toBe(0);
@@ -77,5 +108,39 @@ describe("coerceBuilderMaxPerDoc", () => {
     expect(coerceBuilderMaxPerDoc(1.5)).toBeUndefined();
     expect(coerceBuilderMaxPerDoc("10")).toBeUndefined();
     expect(coerceBuilderMaxPerDoc(true)).toBeUndefined();
+  });
+});
+
+describe("builderVersionsOnSave", () => {
+  const stored = { versions: resolveBuilderVersions(true, 10) };
+
+  it("takes null as the default asked for, and an absent limit as none said", () => {
+    const after = (sent: Parameters<typeof builderVersionsOnSave>[0]) =>
+      builderVersionsOnSave(sent, stored)?.maxPerDoc;
+    expect(after({ versions: true, versionsMaxPerDoc: null })).toBe(50);
+    expect(after({ versions: true })).toBe(10);
+  });
+
+  it("refuses a limit sent without the switch, the default by name included", () => {
+    for (const versionsMaxPerDoc of [25, false, null]) {
+      let refusal: unknown;
+      try {
+        builderVersionsOnSave({ versionsMaxPerDoc }, stored);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toMatchObject({
+        code: "VALIDATION_ERROR",
+        publicData: {
+          errors: [
+            {
+              path: "versionsMaxPerDoc",
+              code: "MISSING_DEPENDENCY",
+              message: "versionsMaxPerDoc requires versions to be set.",
+            },
+          ],
+        },
+      });
+    }
   });
 });

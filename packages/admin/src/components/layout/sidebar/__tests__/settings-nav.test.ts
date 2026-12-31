@@ -13,9 +13,13 @@ import { ROUTES } from "@admin/constants/routes";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
 
 import {
+  AI_TURNED_OFF_LINE,
   SETTINGS_NAV,
   isSettingsNavItemActive,
   isSettingsNavItemVisible,
+  settingsNavFor,
+  settingsOpenToEveryone,
+  settingsPanelSlugs,
   visibleSettingsNav,
   type SettingsNavAccess,
   type SettingsNavGate,
@@ -26,6 +30,7 @@ const superuser: SettingsNavAccess = {
   hasPermission: () => true,
   canAccessApiKeys: true,
   canAccessWebhooks: true,
+  isSuperAdmin: true,
 };
 
 /** Sees nothing. */
@@ -33,6 +38,7 @@ const nobody: SettingsNavAccess = {
   hasPermission: () => false,
   canAccessApiKeys: false,
   canAccessWebhooks: false,
+  isSuperAdmin: false,
 };
 
 /** Sees exactly one permission, and no capability. */
@@ -40,6 +46,7 @@ const only = (permission: string): SettingsNavAccess => ({
   hasPermission: p => p === permission,
   canAccessApiKeys: false,
   canAccessWebhooks: false,
+  isSuperAdmin: false,
 });
 
 /** Sees exactly these permissions, and no capability. */
@@ -47,6 +54,7 @@ const holding = (...permissions: string[]): SettingsNavAccess => ({
   hasPermission: p => permissions.includes(p),
   canAccessApiKeys: false,
   canAccessWebhooks: false,
+  isSuperAdmin: false,
 });
 
 const allItems = SETTINGS_NAV.flatMap(g => g.items);
@@ -64,18 +72,31 @@ const shape = (access: SettingsNavAccess) =>
   visibleSettingsNav(access).map(g => [g.label, g.items.map(i => i.label)]);
 
 describe("settings nav table", () => {
-  it("orders the groups Site, People, Developers", () => {
+  it("orders the groups Site, People, AI, Developers", () => {
     expect(visibleSettingsNav(superuser).map(g => g.label)).toEqual([
       "Site",
       "People",
+      "AI",
       "Developers",
     ]);
   });
 
   it("files each destination under its group, in order", () => {
     expect(shape(superuser)).toEqual([
-      ["Site", ["General", "Email", "Workflows", "Languages"]],
+      [
+        "Site",
+        [
+          "General",
+          "Email",
+          "Plugin emails",
+          "Environments",
+          "Workflows",
+          "Languages",
+          "Activity log",
+        ],
+      ],
       ["People", ["Users", "Roles"]],
+      ["AI", ["Access"]],
       ["Developers", ["API Keys", "Webhooks", "Background Jobs"]],
     ]);
   });
@@ -111,13 +132,14 @@ describe("settings nav table", () => {
 });
 
 describe("visibility", () => {
-  it("shows nothing to a reader with no permissions, except a plugin slot", () => {
+  it("shows a reader with no permissions AI access alone, beside a plugin slot", () => {
     const groups = visibleSettingsNav(nobody);
 
     // The People group survives with zero of its OWN items because it carries
     // the slot for plugins placed beside users, whose contents this table does
     // not gate. It draws no heading without destinations of its own.
-    expect(groups.map(g => g.id)).toEqual(["people"]);
+    expect(groups.map(g => g.id)).toEqual(["people", "ai"]);
+    expect(groups[1].items.map(i => i.id)).toEqual(["ai-access"]);
     expect(groups[0].items).toHaveLength(0);
     expect(groups[0].pluginPlacement).toBe("users");
   });
@@ -126,19 +148,25 @@ describe("visibility", () => {
     ["read-email-templates", [["Site", ["Email"]]]],
     ["read-email-providers", [["Site", ["Email"]]]],
     // Workflows are read on either settings grant, as their routes are;
-    // Languages on reading settings alone, as the languages route is.
-    ["read-settings", [["Site", ["General", "Workflows", "Languages"]]]],
+    // Environments and Languages on reading settings alone, as their routes
+    // are.
+    [
+      "read-settings",
+      [["Site", ["General", "Environments", "Workflows", "Languages"]]],
+    ],
     ["update-settings", [["Site", ["Workflows"]]]],
     ["read-users", [["People", ["Users"]]]],
     ["read-roles", [["People", ["Roles"]]]],
     ["manage-background-jobs", [["Developers", ["Background Jobs"]]]],
+    ["read-activity-log", [["Site", ["Activity log"]]]],
   ])(
     "shows a reader holding only %s the groups they can open something in",
     (permission, expected) => {
       // The People group's plugin slot is left aside here: it is kept for its
       // plugin contents, and shows no heading or destination of its own.
       const withDestinations = shape(holding(permission)).filter(
-        ([, items]) => items.length > 0
+        // Every reader is offered AI access, whatever they hold.
+        ([label, items]) => items.length > 0 && label !== "AI"
       );
       expect(withDestinations).toEqual(expected);
     }
@@ -159,9 +187,28 @@ describe("visibility", () => {
     expect(ids).not.toContain("email");
   });
 
+  it("offers the Activity log after Languages, only to a holder of View activity log", () => {
+    const item = SETTINGS_NAV.find(g => g.id === "site")?.items.at(-1);
+    expect(item).toMatchObject({
+      id: "activity-log",
+      href: ROUTES.SETTINGS_ACTIVITY_LOG,
+      gate: { kind: "permission", permission: "read-activity-log" },
+    });
+    const without = visibleSettingsNav(holding("read-settings")).flatMap(g =>
+      g.items.map(i => i.id)
+    );
+    expect(without).not.toContain("activity-log");
+  });
+
+  it("lets a holder of View activity log alone into Settings", () => {
+    // The panel's slugs decide whether the rail shows Settings and whether
+    // `/admin/settings` opens, so the page is reachable on this grant alone.
+    expect(settingsPanelSlugs()).toContain("read-activity-log");
+  });
+
   it("drops the Developers group for a reader who can open none of it", () => {
     const groups = visibleSettingsNav(holding("read-settings", "read-users"));
-    expect(groups.map(g => g.id)).toEqual(["site", "people"]);
+    expect(groups.map(g => g.id)).toEqual(["site", "people", "ai"]);
   });
 
   it("never presents a group heading with no destinations under it", () => {
@@ -191,6 +238,7 @@ describe("visibility", () => {
       hasPermission: () => false,
       canAccessApiKeys: true,
       canAccessWebhooks: false,
+      isSuperAdmin: false,
     };
 
     const visible = visibleSettingsNav(apiOnly).flatMap(g =>
@@ -208,15 +256,60 @@ describe("visibility", () => {
       ).toBe(true);
       expect(
         isSettingsNavItemVisible(item, nobody),
-        `${item.id} shown to a reader who may see nothing`
-      ).toBe(false);
+        `${item.id} to a reader who holds nothing`
+      ).toBe(item.id === "ai-access");
     }
+  });
+
+  it("offers Plugin emails after Email to the site's owners alone, whatever another reader holds", () => {
+    const ids = (access: SettingsNavAccess) =>
+      visibleSettingsNav(access).flatMap(group => group.items.map(i => i.id));
+    // An owner: right after Email.
+    const owner = ids(superuser);
+    expect(owner.indexOf("plugin-emails")).toBe(owner.indexOf("email") + 1);
+    // An editor, and an admin who holds every grant but is not an owner.
+    const editor = holding("read-settings", "read-email-templates");
+    const everyGrantNotOwner: SettingsNavAccess = {
+      ...superuser,
+      isSuperAdmin: false,
+    };
+    expect(ids(editor)).not.toContain("plugin-emails");
+    expect(ids(everyGrantNotOwner)).not.toContain("plugin-emails");
+    // The control: that admin still sees everything else.
+    expect(ids(everyGrantNotOwner)).toEqual(
+      owner.filter(id => id !== "plugin-emails")
+    );
   });
 
   it("leaves the source table untouched when filtering", () => {
     const before = SETTINGS_NAV.map(g => g.items.length);
     visibleSettingsNav(nobody);
     expect(SETTINGS_NAV.map(g => g.items.length)).toEqual(before);
+  });
+});
+
+describe("the AI group, by whether AI is on", () => {
+  const ids = (aiTurnedOff: boolean | undefined) =>
+    settingsNavFor(aiTurnedOff).map(group => group.id);
+
+  it("holds Access while AI is on, for a reader who holds nothing too", () => {
+    expect(ids(false)).toEqual(["site", "people", "ai", "developers"]);
+    expect(settingsOpenToEveryone(settingsNavFor(false))).toBe(true);
+    const ai = visibleSettingsNav(nobody, settingsNavFor(false)).at(-1);
+    expect(ai?.items.map(i => i.href)).toEqual(["/admin/settings/ai/access"]);
+  });
+
+  it("is one line after People while AI is turned off, holding no destination", () => {
+    const nav = visibleSettingsNav(superuser, settingsNavFor(true));
+    expect(nav.map(g => g.id)).toEqual(["site", "people", "ai", "developers"]);
+    expect(nav[2]).toMatchObject({ items: [], absent: AI_TURNED_OFF_LINE });
+    // Nothing to open there, so it brings nobody into Settings.
+    expect(settingsOpenToEveryone(settingsNavFor(true))).toBe(false);
+  });
+
+  it("is neither while the server has not said", () => {
+    expect(ids(undefined)).toEqual(["site", "people", "developers"]);
+    expect(settingsOpenToEveryone(settingsNavFor(undefined))).toBe(false);
   });
 });
 
@@ -230,12 +323,12 @@ describe("which destination is highlighted", () => {
   }
 
   /*
-   * The user fields screens have no entry of their own and are reached from
-   * the Users page, so Users is where the reader is, as the trail says.
+   * The user fields screens live under Builders, beside the entities they sit
+   * with, so no Settings destination is highlighted there.
    */
-  it("highlights Users on the user fields screens", () => {
-    expect(activeAt(ROUTES.USERS_FIELDS)).toEqual(["users"]);
-    expect(activeAt(ROUTES.USERS_FIELDS_CREATE)).toEqual(["users"]);
+  it("highlights no Settings destination on the user fields screens", () => {
+    expect(activeAt(ROUTES.USERS_FIELDS)).toEqual([]);
+    expect(activeAt(ROUTES.USERS_FIELDS_CREATE)).toEqual([]);
   });
 
   it("highlights Users on its own list, and nothing else", () => {

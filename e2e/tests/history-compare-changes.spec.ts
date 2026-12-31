@@ -132,25 +132,28 @@ test.describe("comparing two versions", () => {
     await page.keyboard.press("Enter");
     await expect.poll(() => focusedId(page)).toBe("version-change-summary");
 
-    // The unchanged fields unfold on request.
+    // The unchanged fields unfold on request, from the fold above the
+    // changes.
     await expect(
       includingHidden(page).getByText("Title", { exact: true })
     ).toHaveCount(0);
-    await tabTo(page, /^Show \d+ unchanged fields?$/);
+    await tabTo(page, /^Show \d+ unchanged fields?$/, "back");
     await page.keyboard.press("Enter");
     await expect(page.getByText("Title", { exact: true })).toBeVisible();
 
     // Side by side, chosen by keyboard, is kept for the next comparison. It
-    // sits above the fields just unfolded.
-    await tabTo(page, "Side by side", "back");
-    await page.keyboard.press("Space");
+    // sits after the fold, beside the change controls, in a choice of two
+    // that Tab enters at the chosen one, Inline, and the arrow keys move
+    // along.
+    await tabTo(page, "Inline");
+    await page.keyboard.press("ArrowRight");
     await expect(
-      page.getByRole("button", { name: "Side by side" })
-    ).toHaveAttribute("aria-pressed", "true");
+      page.getByRole("radio", { name: "Side by side" })
+    ).toHaveAttribute("aria-checked", "true");
     await page.reload();
     await expect(
-      page.getByRole("button", { name: "Side by side" })
-    ).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
+      page.getByRole("radio", { name: "Side by side" })
+    ).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
   });
 
   test("keeps a screenshot of each state it draws", async ({ page }) => {
@@ -331,8 +334,8 @@ const STATES: [string, object, (page: Page) => Promise<void>][] = [
     "side-by-side",
     MANY_FIELDS,
     async page => {
-      const toggle = page.getByRole("button", { name: "Side by side" });
-      if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+      const toggle = page.getByRole("radio", { name: "Side by side" });
+      if ((await toggle.getAttribute("aria-checked")) !== "true") {
         await toggle.click();
       }
     },
@@ -341,10 +344,8 @@ const STATES: [string, object, (page: Page) => Promise<void>][] = [
     "unchanged-and-system-shown",
     MANY_FIELDS,
     async page => {
-      const toggle = page.getByRole("button", { name: "Side by side" });
-      if ((await toggle.getAttribute("aria-pressed")) === "true") {
-        await toggle.click();
-      }
+      // Back to Inline, the choice's other option.
+      await page.getByRole("radio", { name: "Inline" }).click();
       await page.getByRole("button", { name: /^Show \d+ unchanged/ }).click();
       await page.getByRole("button", { name: "Show system fields" }).click();
     },

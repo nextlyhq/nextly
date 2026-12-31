@@ -59,8 +59,16 @@ export const LOCK = {
    * files into the playground, and readers of the whole collection set.
    */
   schema: "schema",
+  /**
+   * The site's languages, on the playground that keeps them in Settings
+   * (`E2E_LANGUAGES_UNLOCKED_ONLY`): how many there are decides what a save
+   * of a live document does, so every spec of that run takes it.
+   */
+  languages: "languages",
   /** Users, roles and the user schema, and readers of the roles list. */
   usersRoles: "users-roles",
+  /** The site's AI access level, one setting for every agent and AI app. */
+  aiAccess: "ai-access",
   /** Email templates, including core's Welcome email, and counts of them. */
   email: "email",
   /**
@@ -68,6 +76,15 @@ export const LOCK = {
    * release it finds, whichever spec left it there.
    */
   releases: "releases",
+  /**
+   * The playground's `review` workflow: its settings (default reviewers,
+   * stage labels, which roles hold each step) and the roles holding its
+   * steps. "Waiting for …" names every role that may approve, so a spec
+   * signing in a reviewer changes what every other spec's notes wait for,
+   * and the Settings › Workflows screen changes the rest. Every spec working
+   * a workflow takes it, and its writers reset the settings under it.
+   */
+  reviewWorkflow: "review-workflow",
   /** The `related-links` single, written and read back exactly. */
   relatedLinks: "related-links",
   /**

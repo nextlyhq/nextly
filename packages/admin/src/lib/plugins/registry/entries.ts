@@ -71,7 +71,7 @@ export const REGISTRY_ENTRIES: RegistryPlugin[] = [
     author: "Nextly",
     category: "seo",
     tags: ["seo", "meta"],
-    icon: { lucide: "Search" },
+    icon: { lucide: "Globe" },
     // `collections` is required rather than illustrative: the plugin adds the
     // SEO group only to the collections it is given, so a bare call does not
     // type-check.

@@ -10,13 +10,16 @@
  * @module domains/jobs/jobs-runner
  */
 
+import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { nextly } from "../../direct-api/nextly";
 import { NextlyError } from "../../errors";
-import { listRoleSlugsForUserStrict } from "../../services/lib/permissions";
-import type { RunAsDeps, RunAsUser } from "../../shared/lib/resolve-run-as";
+import type { RunAsDeps } from "../../shared/lib/resolve-run-as";
+import { systemRunTargetFor } from "../audit/system-run";
+import { recordJobsPassStarted } from "../health/scheduled-work-times";
 
 import type { JobRegistry } from "./job-registry";
 import { DEFAULT_RETENTION_MS, resolveRetentionMs } from "./job-retention";
+import { databaseRunAs, type UsersReadDb } from "./job-run-as";
 import { JobsRepository, type JobsDatabase } from "./jobs-repository";
 import { SWEEP_KEY_PREFIX } from "./portable-key";
 import {
@@ -25,33 +28,6 @@ import {
   type JobsStore,
   type RunJobsResult,
 } from "./run-jobs";
-
-/**
- * The users read the identity resolver needs.
- *
- * Non-generic on purpose: the adapter's `select<T>` is assignable to this, and
- * a generic port would force every fake to be generic too, which is friction
- * with no benefit — this reads exactly one shape.
- */
-interface UsersReadDb {
-  select(
-    table: string,
-    options?: { where?: unknown; limit?: number }
-  ): Promise<Array<Record<string, unknown>>>;
-}
-
-/**
- * The executor a role lookup should run on, when the handle exposes one.
- *
- * `undefined` lets the lookup fall back to the global executor, which is
- * correct for the single-instance case and is what a plain adapter gives.
- */
-function executorOf(db: UsersReadDb): unknown {
-  const candidate = db as { getDrizzle?: () => unknown };
-  return typeof candidate.getDrizzle === "function"
-    ? candidate.getDrizzle()
-    : undefined;
-}
 
 /**
  * The database surface one pass needs: the jobs table plus the users read the
@@ -88,58 +64,6 @@ export interface RunJobsPassOptions {
 }
 
 /**
- * The identity reads, backed by the database.
- *
- * Uses `listRoleSlugsForUserStrict` rather than `listRoleSlugsForUser`. The
- * non-strict one CATCHES its errors and returns an empty array, which here
- * would be the worst possible failure: a job would run with no roles, every
- * role-gated collection would match nothing, and the job would report itself
- * complete having done nothing. Letting the error propagate turns that into an
- * ordinary retryable failure instead — a job that did not run, rather than one
- * that silently did nothing and claimed success.
- */
-export function databaseRunAs(
-  db: UsersReadDb,
-  // Injected so the propagation guarantee above is TESTABLE. A guarantee whose
-  // only guard is a comment is a guarantee nobody can prove still holds.
-  listRoleSlugs: (id: string) => Promise<string[]> = id =>
-    // Bound to the SAME handle `findUser` reads from. `listRoleSlugsForUserStrict`
-    // otherwise queries through the process-global executor, so with more than
-    // one Nextly instance a context could pair a user from one database with
-    // roles from another — and run the handler with an authority that exists in
-    // neither.
-    listRoleSlugsForUserStrict(id, executorOf(db))
-): RunAsDeps {
-  return {
-    async findUser(id: string): Promise<RunAsUser | null> {
-      const rows = await db.select("users", {
-        where: { and: [{ column: "id", op: "=", value: id }] },
-        limit: 1,
-      });
-      const row = rows[0];
-      if (row === undefined) return null;
-      // The row is read back as an open record, so the id is narrowed rather
-      // than assumed: a users table that answered without one would otherwise
-      // produce a context whose id is `undefined`, and an access rule matching
-      // on it would compare against nothing.
-      if (typeof row.id !== "string") return null;
-      // SQLite stores a boolean as 0/1, so compare by truthiness rather than
-      // identity — `row.isActive === true` is false for an active SQLite user.
-      // Every attribute `RunAsUser` carries, not just the two the lease needs.
-      // `resolveRunAs` puts these on the reconstructed context because access
-      // predicates here inspect `user.email` — but it can only carry what this
-      // lookup returns, so stopping at id/isActive made that handling unable to
-      // do anything.
-      const user: RunAsUser = { id: row.id, isActive: Boolean(row.isActive) };
-      if (typeof row.name === "string") user.name = row.name;
-      if (typeof row.email === "string") user.email = row.email;
-      return user;
-    },
-    listRoleSlugs,
-  };
-}
-
-/**
  * Run one drain pass, assembling the engine from the adapter and the registry.
  *
  * Returns once nothing further is immediately actionable or the wall-clock
@@ -153,6 +77,12 @@ export function databaseRunAs(
  * being a duplicate the moment the row goes terminal: `finalize` clears
  * `dedupe_key` for precisely this reason, so the next trigger queues a fresh
  * sweep instead of finding the key held forever by a job that has been and gone.
+ *
+ * A sweep that runs out of attempts does NOT go terminal: it becomes Stuck,
+ * stays `pending` and keeps the key, so every later pass finds it and queues
+ * nothing, and it is tried on its slow schedule until it works. Before, the
+ * key was released on the last failure and each pass queued a fresh sweep
+ * with a fresh budget, which failed and alerted again every few passes.
  */
 export function sweepDedupeKey(slug: string): string {
   return `${SWEEP_KEY_PREFIX}${slug}`;
@@ -233,6 +163,8 @@ function passDeps(
     // The real Direct API, resolved lazily per call so a job queued before the
     // runtime finished booting still binds to a live one.
     contentApi: nextly,
+    // Each job's activity row, on the database the pass runs on.
+    runTarget: systemRunTargetFor(adapter),
   };
 }
 
@@ -255,15 +187,23 @@ export function runJobNow(
   const repository = new JobsRepository(adapter);
   const store: JobsStore = {
     findDue: input => repository.findDue({ ...input, ids: [jobId] }),
-    claim: (id, runnerId, now, leaseMs) =>
-      repository.claim(id, runnerId, now, leaseMs),
+    claimForRun: (id, runnerId, now, leaseMs, run) =>
+      repository.claimForRun(id, runnerId, now, leaseMs, run),
     markAttempt: (id, runnerId, attemptCount, now) =>
       repository.markAttempt(id, runnerId, attemptCount, now),
-    finalize: input => repository.finalize(input),
+    finalizeOutcome: input => repository.finalizeOutcome(input),
     renewLease: (id, runnerId, now, leaseMs) =>
       repository.renewLease(id, runnerId, now, leaseMs),
+    confirmStart: (id, runnerId, now, leaseMs) =>
+      repository.confirmStart(id, runnerId, now, leaseMs),
+    cancelBeforeStart: input => repository.cancelBeforeStart(input),
+    forgetReport: input => repository.forgetReport(input),
   };
-  return runJobs(passDeps(adapter, registry, store, options));
+  // Nobody's, whoever asked for it: the job runs as whom it names, not under
+  // the key of the request that set it going.
+  return runDetachedFromRequest(() =>
+    runJobs(passDeps(adapter, registry, store, options))
+  );
 }
 
 /**
@@ -273,6 +213,15 @@ export function runJobNow(
  * then runs it through {@link runJobNow}. When another runner is already
  * running it, `claimed` is 0 and nothing ran here; that runner, or the next
  * pass, does the work.
+ *
+ * A row that is not due is not run either: one waiting out a retry's back-off,
+ * and a Stuck one waiting for its next slow try. Callers kick a sweep after
+ * their own writes (page-builder's bindings report does, up to once a second
+ * per process), so running a Stuck sweep on each kick would turn its hourly
+ * try into a retry storm against whatever is broken. So a kick finds the
+ * Stuck row by its key, queues nothing, runs nothing, and leaves its Stuck
+ * mark and its record of what was reported as they were; the next slow try,
+ * or a person's "Retry now", runs it.
  */
 export async function runSweepNow(
   adapter: JobsPassDatabase,
@@ -290,12 +239,27 @@ export async function runSweepNow(
   return runJobNow(adapter, registry, id, options);
 }
 
-export async function runJobsPass(
+export function runJobsPass(
+  adapter: JobsPassDatabase,
+  registry: JobRegistry,
+  options?: RunJobsPassOptions
+): Promise<RunJobsResult> {
+  // Nobody's, as `runJobNow` runs one job.
+  return runDetachedFromRequest(() => passAsNobody(adapter, registry, options));
+}
+
+async function passAsNobody(
   adapter: JobsPassDatabase,
   registry: JobRegistry,
   options?: RunJobsPassOptions
 ): Promise<RunJobsResult> {
   const repository = new JobsRepository(adapter);
+
+  // When this pass started, recorded first, before anything is claimed, so
+  // the health read can tell a running trigger from a stopped one. Only here:
+  // a job run on demand (`runJobNow`) says nothing about the schedule. Never
+  // throws: a failed record is logged and the pass goes on.
+  await recordJobsPassStarted(adapter, options);
 
   // BEFORE the drain, so the pass that queues a sweep is also the pass that
   // runs it. Queueing afterwards would leave every sweep waiting for the NEXT
@@ -369,3 +333,10 @@ export async function runJobsPass(
  * client wanting the number must not pay for that.
  */
 export { DEFAULT_RETENTION_MS, resolveRetentionMs };
+
+/**
+ * Re-exported for the same reason: declared in `./job-run-as`, which imports
+ * no Direct API, so a person's Retry can ask the runner's own identity rule
+ * without importing the runner.
+ */
+export { databaseRunAs };

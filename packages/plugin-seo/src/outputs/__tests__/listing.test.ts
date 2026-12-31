@@ -15,7 +15,7 @@ import {
   type DoubleRow,
 } from "../../address-record/__tests__/record-double";
 import type { SeoAnswer } from "../../resolver/order";
-import { listPages } from "../listing";
+import { joinParts, listPages, type Found } from "../listing";
 
 const answers = new Map<string, SeoAnswer>();
 /**
@@ -26,20 +26,31 @@ const supplied = { onlyInALanguage: false };
 /** The languages served on a domain of their own, by language. */
 const domains: Record<string, string> = {};
 
+/** Each entry's address, as the fake declaration below gives it. */
+function fakeAddressOf(
+  entry: Readonly<Record<string, unknown>> | undefined,
+  locale: string | undefined
+) {
+  if (supplied.onlyInALanguage && locale === undefined) {
+    return { status: "none" };
+  }
+  return entry === undefined
+    ? { status: "unavailable" }
+    : { status: "resolved", path: `/${String(entry.slug)}` };
+}
+
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
   publicAddressOf: async (
     _type: PublicAddressType,
     entry?: Readonly<Record<string, unknown>>,
     locale?: string
-  ) => {
-    if (supplied.onlyInALanguage && locale === undefined) {
-      return { status: "none" };
-    }
-    return entry === undefined
-      ? { status: "unavailable" }
-      : { status: "resolved", path: `/${String(entry.slug)}` };
-  },
+  ) => fakeAddressOf(entry, locale),
+  publicAddressesOf: async (
+    _type: PublicAddressType,
+    entries: readonly Readonly<Record<string, unknown>>[],
+    locale?: string
+  ) => entries.map(entry => fakeAddressOf(entry, locale)),
   // Every language under its code, or on the domain `domains` gives it.
   languageAddressOf: async (path: string, locale: string) =>
     domains[locale] === undefined
@@ -82,22 +93,39 @@ const contentDates = new Map<string, string>();
 const dateReads: string[][] = [];
 
 // The content dates the save hooks keep, as the listing reads them.
-vi.mock("../../content-dates/store", () => ({
-  readContentDates: async (
-    _ctx: unknown,
-    _collection: string,
-    ids: readonly string[],
-    locale: string
-  ) => {
-    dateReads.push([...ids]);
-    const found = new Map<string, string>();
-    for (const id of ids) {
-      const date = contentDates.get(`${id}@${locale}`);
-      if (date !== undefined) found.set(id, date);
-    }
-    return found;
-  },
-}));
+vi.mock("../../content-dates/store", async () => {
+  const { holderKeyOf } = await import("../../languages/versions");
+  return {
+    readContentDates: async (
+      _ctx: unknown,
+      _collection: string,
+      ids: readonly string[],
+      locale: string
+    ) => {
+      dateReads.push([...ids]);
+      const found = new Map<string, string>();
+      for (const id of ids) {
+        const date = contentDates.get(`${id}@${locale}`);
+        if (date !== undefined) found.set(id, date);
+      }
+      return found;
+    },
+    // A batch of pages of one type or several, each by its key.
+    readContentDatesOf: async (
+      _ctx: unknown,
+      holders: readonly { collection: string; id: string }[],
+      locale: string
+    ) => {
+      dateReads.push(holders.map(holder => holder.id));
+      const found = new Map<string, string>();
+      for (const holder of holders) {
+        const date = contentDates.get(`${holder.id}@${locale}`);
+        if (date !== undefined) found.set(holderKeyOf(holder), date);
+      }
+      return found;
+    },
+  };
+});
 
 /** The language each page was resolved in, by id. */
 const resolvedIn = new Map<string, string | undefined>();
@@ -609,6 +637,45 @@ describe("each page's language versions", () => {
     expect(pages.map(page => [page.loc, page.alternates])).toEqual([
       [`${SITE}/en/about`, undefined],
       [`${SITE}/es-419/about`, undefined],
+    ]);
+  });
+});
+
+describe("joining the listing's parts", () => {
+  it("keeps every page of a type too large to pass as one call's arguments, in order", () => {
+    const page = (id: string) => ({
+      loc: `${SITE}/blog/${id}`,
+      path: `/blog/${id}`,
+      language: "en",
+      holder: { collection: "posts", id },
+      images: [],
+    });
+    const large = 200_000;
+    const parts: Found[] = [
+      {
+        pages: [page("first")],
+        problems: [
+          {
+            kind: "not-recorded",
+            holder: { collection: "posts", id: "first" },
+            path: "/blog/first",
+            language: "en",
+          },
+        ],
+      },
+      {
+        pages: Array.from({ length: large }, (_, at) => page(`p${at}`)),
+        problems: [],
+      },
+    ];
+    const found: Found = { pages: [], problems: [] };
+    joinParts(found, parts);
+    expect(found.pages).toHaveLength(large + 1);
+    expect(found.pages[0]?.path).toBe("/blog/first");
+    expect(found.pages[1]?.path).toBe("/blog/p0");
+    expect(found.pages[large]?.path).toBe(`/blog/p${large - 1}`);
+    expect(found.problems.map(problem => problem.path)).toEqual([
+      "/blog/first",
     ]);
   });
 });

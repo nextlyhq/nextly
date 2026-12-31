@@ -38,6 +38,7 @@ import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { NextlyError } from "../../../errors";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
+import { comparableDecimalsIn } from "../../../shared/lib/decimal-text";
 import {
   declaredFieldNames,
   keepDeniedAtStored,
@@ -45,15 +46,17 @@ import {
 } from "../../../shared/lib/denied-change";
 import {
   validateEntryData,
-  type EntryWriteContext,
+  type JudgedEntryWrite,
   type ValidationIssue,
 } from "../../../shared/lib/entry-validation";
 import {
   applyFieldWriteAccess,
   attachFieldValidators,
   type CallerGrants,
+  type VisitorGrantsLoader,
 } from "../../../shared/lib/field-level-registry";
 import { relationshipValidationView } from "../../../shared/lib/field-transform";
+import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import { entryWriteContext } from "../../collections/services/stored-field-read";
 import { applyFieldGroupWriteAccessToDocument } from "../../field-groups/field-group-write-access";
@@ -62,6 +65,7 @@ import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
+import { shapeDefinitionsIn } from "../../versions/draft-save";
 import {
   type ComponentFieldResolver,
   resolveComponentFieldMap,
@@ -122,6 +126,11 @@ export function promoteCallerFor(args: {
     authenticatedScope?: AuthenticatedScope;
   };
   grants?: () => Promise<CallerGrants>;
+  /**
+   * Where a visitor's Public grants are read: the service's own loader, as its
+   * gate reads them (`fieldRuleVisitor`).
+   */
+  visitor?: VisitorGrantsLoader;
   /** See {@link PromoteGateContext.readsEntry}. */
   readsEntry?: boolean;
   /** The service's own localization, for how a read of each language asks. */
@@ -145,15 +154,36 @@ export function promoteCallerFor(args: {
 > {
   return {
     slug: args.slug,
-    write: entryWriteContext({
-      kind: "single",
-      slug: args.slug,
-      connection: {
-        db: args.tx,
-        executor: args.tx.getDrizzle(),
-        defaultLocale: args.defaultLocale,
-      },
-    }),
+    write: {
+      ...entryWriteContext({
+        kind: "single",
+        slug: args.slug,
+        connection: {
+          db: args.tx,
+          executor: args.tx.getDrizzle(),
+          defaultLocale: args.defaultLocale,
+        },
+      }),
+      // Who the publish is made as, as the save's own write is told it, so a
+      // field type whose values only some callers may change judges the
+      // promoted document by the same caller.
+      caller: fieldWriteCaller(
+        {
+          ...(args.options.user === undefined
+            ? {}
+            : { user: args.options.user }),
+          ...(args.options.overrideAccess === undefined
+            ? {}
+            : { overrideAccess: args.options.overrideAccess }),
+          ...(args.options.authenticatedScope === undefined
+            ? {}
+            : { authenticatedScope: args.options.authenticatedScope }),
+          ...(args.grants === undefined ? {} : { grants: args.grants }),
+          ...(args.visitor === undefined ? {} : { visitor: args.visitor }),
+        },
+        args.tx.getDrizzle()
+      ),
+    },
     fields: args.fields,
     componentFields: args.componentFields,
     user: args.options.user,
@@ -248,7 +278,7 @@ export interface PromoteGateContext {
    * `grants` is resolved before it: a pooled read issued while the transaction
    * holds a connection waits for that connection on a small pool.
    */
-  write?: EntryWriteContext;
+  write: JudgedEntryWrite;
   fields: FieldConfig[];
   /**
    * The fields of a component by its slug, so the type tags on components
@@ -324,9 +354,11 @@ export interface PromoteGateContext {
   /**
    * The status the promoted document is written with. A snapshot keeps the
    * status it was saved under, which for a pending draft is a draft's, while
-   * the write publishes it; a rule that depends on the lifecycle reads this one.
+   * the write publishes it; a rule that depends on the lifecycle reads this one. Undefined for a
+   * document with no lifecycle, whose `status` field, where it has one, is its own and is judged
+   * as the document holds it.
    */
-  status: "published";
+  status: "published" | undefined;
   localizedFieldNames: Set<string>;
   /**
    * The fields each language holds a value of its own for, judged per
@@ -336,6 +368,12 @@ export interface PromoteGateContext {
    */
   perLanguageFieldNames?: Set<string>;
   enforceLocalizedRequired: boolean;
+  /**
+   * Whether the field rules alone are asked, and not the schema: a shared change asked in each
+   * language that shows it (`sharedChangeRefusalsWhereShown`), whose values the publishing side
+   * validates once, and whose languages' own values are each one's own publish's to validate.
+   */
+  fieldRulesOnly?: boolean;
 }
 
 /**
@@ -413,6 +451,7 @@ export async function promotionIssues(
       locale,
       ctx
     );
+    if (ctx.fieldRulesOnly === true) continue;
     const issues = await schemaIssues(resolved, ctx, locale);
     if (issues.length > 0) return issues;
   }
@@ -481,15 +520,23 @@ async function promotedDocument(
         await keepDeniedAtStored({
           update: ctx.callerData,
           stored: promoted,
-          applyRules: promotionRules(ctx, live),
+          // Read over the promoted document, as the publish leaves it.
+          applyRules: promotionRules(ctx, live, promoted),
+          // A field's one instance the caller sends without its id is the one held, as the save
+          // stores it, at any depth: never kept beside it, nor refused for its id.
+          definitions: shapeDefinitionsIn(ctx.fields, slug =>
+            ctx.componentFields?.(slug)
+          ),
         })
       ).kept
     );
   }
   // Written with the status it publishes, whatever its snapshot was saved
   // under. Set before the field rules run as well as before validation, so a
-  // rule reading the document's status judges the one that goes live.
-  promoted.status = ctx.status;
+  // rule reading the document's status judges the one that goes live. None
+  // where the document has no lifecycle: a field of its own named `status`
+  // stays as the document holds it.
+  if (ctx.status !== undefined) promoted.status = ctx.status;
   return promoted;
 }
 
@@ -520,9 +567,13 @@ async function resolveForLocale(
   locale: string | null,
   ctx: PromoteGateContext
 ): Promise<Record<string, unknown>> {
+  // Both with their declared decimals in the one form a comparison sees for each number
+  // (`comparableDecimalsIn`), so a decimal held as text on one side and as a number, or spelled
+  // otherwise, on the other is no change.
+  const liveDecimals = comparableDecimalsIn(live, ctx.fields);
   return resolvePromotedDocument({
-    before: promoted,
-    live,
+    before: comparableDecimalsIn(promoted, ctx.fields),
+    live: liveDecimals,
     // No caller-provenance exemption here, deliberately, and it is the one
     // input this path withholds.
     //
@@ -535,12 +586,16 @@ async function resolveForLocale(
     // Refusing is what this path already did, and it is safe: with nothing
     // denied allowed to change, the snapshot's own copy of a denied field
     // already equals live, so writing it changes nothing.
-    applyRules: promotionRules(ctx, live),
+    applyRules: promotionRules(ctx, liveDecimals),
     // What this Single declares, its field groups' schemas included, so a field
     // named like one of the store's own columns is judged as the content it is
     // rather than skipped as metadata.
     authoredFieldNames: declaredFieldNames(ctx.fields, field =>
       referencedFieldGroupFields(field, slug => ctx.componentFields?.(slug))
+    ),
+    // Lined up only where the definitions say the field offers several field groups.
+    definitions: shapeDefinitionsIn(ctx.fields, slug =>
+      ctx.componentFields?.(slug)
     ),
     slug: ctx.slug,
     locale,
@@ -555,7 +610,12 @@ async function resolveForLocale(
  */
 function promotionRules(
   ctx: PromoteGateContext,
-  live: Record<string, unknown>
+  live: Record<string, unknown>,
+  /**
+   * The document the rules read a part of it over, where they judge less than the whole; the live
+   * one otherwise, which a value refused keeps.
+   */
+  entry: Record<string, unknown> = live
 ): (document: Record<string, unknown>) => Promise<void> {
   return async document => {
     await applyFieldWriteAccess({
@@ -568,6 +628,7 @@ function promotionRules(
       overrideAccess: ctx.overrideAccess,
       grants: ctx.grants,
       id: ctx.entryId,
+      entry,
     });
     await applyFieldGroupWriteAccessToDocument({
       document,
@@ -626,11 +687,7 @@ async function schemaIssues(
       // The write as this language is judged in: one promotion can judge
       // several languages, so the language joins here rather than where the
       // write was built.
-      ...(ctx.write === undefined
-        ? {}
-        : {
-            write: locale === null ? ctx.write : { ...ctx.write, locale },
-          }),
+      write: locale === null ? ctx.write : { ...ctx.write, locale },
     }
   );
   // The promoted document holds every stored field, those the publisher may

@@ -10,7 +10,10 @@ import {
   projectPluginAuditEvent,
   type PluginAuditEvent,
 } from "../domains/audit/plugin-audit";
-import { collectPluginAuditKinds } from "../domains/audit/plugin-audit-kinds";
+import {
+  collectPluginAuditKinds,
+  pluginUsesAuditTypes,
+} from "../domains/audit/plugin-audit-kinds";
 import { getNextlyLogger } from "../observability/logger";
 import { getTrustedClientIp } from "../utils/get-trusted-client-ip";
 import { readProxyTrustSettings } from "../utils/proxy-trust";
@@ -30,11 +33,12 @@ export function createPluginAudit(plugin: PluginDefinition): PluginAuditApi {
   // The same call resolution already made, so the two cannot disagree about
   // which kinds are declared. By the time a context is built this cannot
   // throw: `resolvePlugins` made it first and refused the boot.
-  const kinds = collectPluginAuditKinds(
-    slug,
-    plugin.contributes?.audit?.kinds ?? [],
-    plugin.name
-  );
+  const declared = plugin.contributes?.audit?.kinds ?? [];
+  const kinds = collectPluginAuditKinds(slug, declared, plugin.name);
+  // A plugin on the older contract reports each kind's undeclared facts once:
+  // it may pass such a key on every write, as it could before they were
+  // reported at all.
+  const projection = { reportUndeclaredOnce: !pluginUsesAuditTypes(declared) };
 
   return {
     async write(event) {
@@ -42,7 +46,12 @@ export function createPluginAudit(plugin: PluginDefinition): PluginAuditApi {
         // Inside the `try`, as everything else is: the contract is that this
         // never throws, and a plugin passing no event at all — a JavaScript
         // caller has no types — made the projection reject instead.
-        const projected = projectPluginAuditEvent(event, kinds, plugin.name);
+        const projected = projectPluginAuditEvent(
+          event,
+          kinds,
+          plugin.name,
+          projection
+        );
         if (!projected) return;
 
         await writeProjected(projected);

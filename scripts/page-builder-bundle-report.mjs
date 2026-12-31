@@ -45,6 +45,7 @@ import {
 } from "../packages/admin/scripts/bundle-report.mjs";
 import {
   mappedSegments,
+  mapSources,
   readOutput,
 } from "../packages/admin/scripts/check-consumer-bundle.mjs";
 
@@ -143,7 +144,7 @@ export const GROUPS = [
   {
     name: "site-code section",
     matches: source =>
-      /^packages\/plugin-page-builder\/src\/admin\/(editor\/site-code-settings\.tsx|site-code-client\.ts)$/.test(
+      /^packages\/plugin-page-builder\/src\/admin\/(editor\/site-settings\/site-code-settings\.tsx|site-code-client\.ts)$/.test(
         source
       ),
   },
@@ -156,7 +157,7 @@ export const GROUPS = [
     name: "font studio",
     matches: source =>
       source ===
-      "packages/plugin-page-builder/src/admin/editor/site-style-fonts.tsx",
+      "packages/plugin-page-builder/src/admin/editor/design/site-style-fonts.tsx",
   },
   {
     // Measured, not judged: the builder's own fonts panel ships inside
@@ -270,7 +271,7 @@ export function sourceLengths(code, map) {
   const lengths = new Map();
   segments.forEach(({ at, source }, index) => {
     const end = segments[index + 1]?.at ?? code.length;
-    const name = map.sources[source].replace(
+    const name = source.replace(
       /^turbopack:\/\/\/\[project\]\//,
       ""
     );
@@ -442,7 +443,7 @@ export function readStylesheets(nextDir, paths) {
     );
     return {
       path,
-      sources: (map.sources ?? []).map(source =>
+      sources: mapSources(map).map(source =>
         source.replace(/^turbopack:\/\/\/\[project\]\//, "")
       ),
     };

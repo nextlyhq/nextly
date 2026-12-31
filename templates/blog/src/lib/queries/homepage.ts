@@ -54,7 +54,11 @@ export const getHomepage = cache(async (): Promise<Homepage> => {
     return await cachedFind(
       async () => {
         const nextly = await getNextly({ config: nextlyConfig });
-        const hp = await nextly.findSingle({ slug: "homepage", depth: 0 });
+        const hp = await nextly.findSingle({
+          overrideAccess: true,
+          slug: "homepage",
+          depth: 0,
+        });
         if (!hp) return DEFAULTS;
         return {
           heroTitle: (hp.heroTitle as string) || DEFAULTS.heroTitle,

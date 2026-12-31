@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createReleasesNamespace } from "../releases";
 import type { NextlyContext } from "../context";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const service = {
   find: vi.fn(
@@ -70,12 +71,18 @@ describe("releases namespace access defaults", () => {
     );
   });
 
-  it("stays trusted when the instance says nothing", async () => {
-    // The control on the case above: the default is still trusted, so the fix
-    // cannot be "always enforce", which would break every in-process caller.
-    const releases = createReleasesNamespace(instance({}));
-    await releases.find();
-    expect(service.find).toHaveBeenCalledWith(
+  it("is checked when the instance says nothing, and trusted only when it says true", async () => {
+    // Only `true` is trust: a default left out, or forwarded as undefined,
+    // is checked.
+    await createReleasesNamespace(instance({})).find();
+    expect(service.find).toHaveBeenLastCalledWith(
+      {},
+      expect.objectContaining({ userId: null, overrideAccess: false })
+    );
+    // The control on both cases above: an instance that asks for trust is
+    // trusted, so the fix cannot be "always enforce".
+    await createReleasesNamespace(instance({ overrideAccess: true })).find();
+    expect(service.find).toHaveBeenLastCalledWith(
       {},
       expect.objectContaining({ userId: null, overrideAccess: true })
     );
@@ -153,6 +160,7 @@ describe("releases namespace identity", () => {
     const scope = {
       actorType: "apiKey",
       permissions: ["read-content-releases"],
+      grants: grantsNamed(["read-content-releases"]),
     };
     const releases = createReleasesNamespace(
       instance({ overrideAccess: false, user: { id: "u1" }, actor: scope })
@@ -175,7 +183,11 @@ describe("releases namespace credential lifetime", () => {
       instance({
         overrideAccess: false,
         user: { id: "u1", roles: ["editor"] },
-        actor: { actorType: "apiKey", permissions: ["read-content-releases"] },
+        actor: {
+          actorType: "apiKey",
+          permissions: ["read-content-releases"],
+          grants: grantsNamed(["read-content-releases"]),
+        },
       })
     );
     await releases.find({ userId: null });
@@ -195,6 +207,7 @@ describe("releases namespace credential lifetime", () => {
     const scope = {
       actorType: "apiKey",
       permissions: ["read-content-releases"],
+      grants: grantsNamed(["read-content-releases"]),
     };
     const releases = createReleasesNamespace(
       instance({
@@ -220,11 +233,16 @@ describe("releases namespace credential lifetime", () => {
     const requestScope = {
       actorType: "apiKey" as const,
       permissions: ["publish-content-releases"],
+      grants: grantsNamed(["publish-content-releases"]),
     };
     const releases = createReleasesNamespace(
       instance({
         overrideAccess: false,
-        actor: { actorType: "apiKey", permissions: ["read-content-releases"] },
+        actor: {
+          actorType: "apiKey",
+          permissions: ["read-content-releases"],
+          grants: grantsNamed(["read-content-releases"]),
+        },
       })
     );
     await releases.find({ userId: "u2", authenticatedScope: requestScope });
@@ -296,7 +314,9 @@ describe("renaming and deleting through the namespace", () => {
   it("leaves out a field the call did not name, rather than clearing it", async () => {
     // `description: undefined` in the change would be a different request
     // from no description at all; a title-only rename keeps the description.
-    const releases = createReleasesNamespace(instance({}));
+    const releases = createReleasesNamespace(
+      instance({ overrideAccess: true })
+    );
     await releases.update({ id: "r1", title: "Renamed" });
     expect(service.update).toHaveBeenCalledWith(
       "r1",

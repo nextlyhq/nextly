@@ -27,6 +27,10 @@ const seen = vi.hoisted(() => ({
   loadedFrom: undefined as string | undefined,
   storage: [] as unknown[],
   resolver: null as null | { getTable: (name: string) => unknown },
+  /** Whether the project's code and the database describe the content differently. */
+  otherCode: false,
+  /** Whether another rebuild began while this one was reading. */
+  overtaken: false,
 }));
 
 vi.mock("../../utils/config-loader", () => ({
@@ -41,15 +45,10 @@ vi.mock("../../utils/config-loader", () => ({
   },
 }));
 
-vi.mock("../../utils/adapter", () => ({
-  validateDatabaseEnv: () => ({
-    valid: true,
-    errors: [],
-    dialect: "sqlite",
-    databaseUrl: "file:unused.db",
-  }),
-  createCliAdapter: async () => {
-    seen.calls.push("connect");
+vi.mock("../../utils/adapter", () => {
+  /** A connection, recorded as `how` it was opened. */
+  const opened = async (how: string) => {
+    seen.calls.push(how);
     return {
       getCapabilities: () => ({ dialect: "sqlite" }),
       // The media table these tests read holds no rows, so the retired sizes
@@ -70,19 +69,48 @@ vi.mock("../../utils/adapter", () => ({
       },
       disconnect: async () => {},
     };
-  },
-}));
+  };
+  return {
+    validateDatabaseEnv: () => ({
+      valid: true,
+      errors: [],
+      dialect: "sqlite",
+      databaseUrl: "file:unused.db",
+    }),
+    createCliAdapter: () => opened("connect"),
+    // As the real one does: a dry run opens read-only, a real run connects.
+    openCommandAdapter: (options: { dryRun?: boolean }) =>
+      opened(options.dryRun === true ? "open read-only" : "connect"),
+  };
+});
 
 // The rebuild itself is tested in media-usage-record.integration.test.ts;
 // here it only has to say it ran, on the connection the command opened.
 vi.mock("../../../domains/media/usage/reindex-usage", () => ({
+  assertUsageTableExists: async () => {},
   reindexMediaUsage: async () => {
     seen.calls.push("reindex");
+    if (seen.overtaken) {
+      // As the rebuild refuses it.
+      throw NextlyError.conflict({
+        logContext: { reason: "media-usage-rebuild-overtaken" },
+      });
+    }
     return { documents: 0, rows: 0 };
   },
 }));
+// The comparison itself is tested in media-reindex-definitions.integration.test.ts.
+vi.mock("../media-reindex-definitions", () => ({
+  assertCodeDescribesDatabase: async () => {
+    seen.calls.push("compare");
+    if (seen.otherCode) throw new Error("only in the code: `laptop_only`");
+    return [];
+  },
+}));
 vi.mock("../../../di/register", () => ({
-  registerServices: async () => {},
+  registerServices: async () => {
+    seen.calls.push("start");
+  },
   clearServices: () => {},
   destroyRegisteredPlugins: async () => {},
 }));
@@ -94,6 +122,7 @@ vi.mock("../../../init/build-service-config", () => ({
   buildServiceConfig: () => ({}),
 }));
 
+import { NextlyError } from "../../../errors/nextly-error";
 import { loadProgramEnvironment } from "../../environment";
 import { createProgram } from "../../program";
 
@@ -108,6 +137,8 @@ beforeEach(async () => {
   seen.loadedFrom = undefined;
   seen.storage = [];
   seen.resolver = null;
+  seen.otherCode = false;
+  seen.overtaken = false;
   exits = [];
   vi.spyOn(process, "exit").mockImplementation(
     (code?: number | string | null) => {
@@ -632,8 +663,36 @@ describe("nextly media reindex-usage, as the CLI runs it", () => {
     await reindex("--cwd", dir);
 
     expect(exits).toEqual([0]);
-    expect(seen.calls).toEqual(["connect", "setTableResolver", "reindex"]);
+    expect(seen.calls).toEqual([
+      "connect",
+      "setTableResolver",
+      "compare",
+      "start",
+      "reindex",
+    ]);
     expect(seen.loadedIn).toEqual([dir]);
+  });
+
+  it("starts and rebuilds nothing where the code is not the database's", async () => {
+    process.chdir(dir);
+    seen.otherCode = true;
+
+    await reindex("--cwd", dir);
+
+    expect(exits).toEqual([1]);
+    expect(seen.calls).toEqual(["connect", "setTableResolver", "compare"]);
+  });
+
+  it("ends with exit 1 and its own code where another run began meanwhile", async () => {
+    process.chdir(dir);
+    seen.overtaken = true;
+
+    await reindex("--cwd", dir);
+
+    expect(exits).toEqual([1]);
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("(MEDIA_REINDEX_OVERTAKEN)")
+    );
   });
 
   // The database settings were read where the command ran, before --cwd
@@ -706,5 +765,25 @@ describe("nextly media reindex-usage, as the CLI runs it", () => {
 
     expect(exits).toEqual([1]);
     expect(seen.calls).toEqual([]);
+  });
+});
+
+describe("nextly media make-thumbnails --dry-run, as the CLI runs it", () => {
+  it("opens the database read-only, and counts without writing", async () => {
+    process.chdir(dir);
+    await createProgram().parseAsync([
+      "node",
+      "nextly",
+      "--cwd",
+      dir,
+      "media",
+      "make-thumbnails",
+      "--dry-run",
+    ]);
+
+    expect(exits).toEqual([0]);
+    expect(seen.calls).toContain("open read-only");
+    expect(seen.calls).not.toContain("connect");
+    expect(seen.calls).toContain("select media");
   });
 });

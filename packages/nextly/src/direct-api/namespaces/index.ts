@@ -48,6 +48,7 @@ export {
 } from "./rbac";
 export { createJobsNamespace, type JobsNamespace } from "./jobs";
 export { createNoticesNamespace, type NoticesNamespace } from "./notices";
+export { createFieldsNamespace, type FieldsNamespace } from "./fields";
 export { createFilesNamespace, type FilesNamespace } from "./files";
 export {
   createTranslationsNamespace,
@@ -58,6 +59,11 @@ export {
   createContentEventsNamespace,
   type ContentEventsNamespace,
 } from "./content-events";
+export {
+  createTrashNamespace,
+  type TrashNamespace,
+  type TrashRestoreArgs,
+} from "./trash";
 export {
   createWorkflowsNamespace,
   type WorkflowAssignmentInput,
@@ -71,3 +77,5 @@ export {
   type ReleaseCallerArgs,
   type ReleasesNamespace,
 } from "./releases";
+export { createAINamespace, type AINamespace } from "./ai";
+export { createWebhooksNamespace, type WebhooksNamespace } from "./webhooks";

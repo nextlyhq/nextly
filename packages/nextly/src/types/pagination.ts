@@ -68,6 +68,30 @@ export interface PaginatedResponse<T> {
    * from the rows counted. Absent when the total is exact.
    */
   totalCapped?: true;
+
+  /**
+   * The rows the query returned, before the read's hooks had them. Set by the
+   * reads that page from where their last row read stood (the translation
+   * queue's), and absent on every other read.
+   */
+  rowsRead?: RowsRead;
+}
+
+/**
+ * The rows a list read's query returned, before its hooks had them. `docs` is
+ * what the hooks hand back, which a hook that reorders or drops rows changes,
+ * so a read that pages from where its last row read stood is told these
+ * instead: no hook moves where its next page starts.
+ */
+export interface RowsRead {
+  /** How many rows the query returned. */
+  count: number;
+  /**
+   * The last of them in the read's own order, by its id and by the time the
+   * read was sorted on, each as the adapter gave it. Absent where the query
+   * returned no row.
+   */
+  last?: { id: unknown; updatedAt: unknown };
 }
 
 /**
@@ -179,6 +203,25 @@ export function buildPaginatedResponse<T>(
     hasNextPage: currentPage < totalPages,
     prevPage: currentPage > 1 ? currentPage - 1 : null,
     nextPage: currentPage < totalPages ? currentPage + 1 : null,
+  };
+}
+
+/**
+ * The rows a read's query returned, as it returned them ({@link RowsRead}),
+ * read off the rows before any hook has them.
+ *
+ * @param rows - The rows the query returned, in its own order
+ * @returns How many there are, and where the last of them stands
+ */
+export function rowsReadOf(rows: readonly Record<string, unknown>[]): RowsRead {
+  const last = rows[rows.length - 1];
+  return {
+    count: rows.length,
+    ...(last === undefined
+      ? {}
+      : {
+          last: { id: last.id, updatedAt: last.updatedAt ?? last.updated_at },
+        }),
   };
 }
 

@@ -142,6 +142,23 @@ export interface NamedClass {
    * @experimental
    */
   fluidSizes?: Readonly<Record<string, FluidSizes>>;
+  /**
+   * On a block style, an icon its blocks draw beside their text, by id
+   * (`lucide:arrow-right`), as a block's own icon is stored. Not a style
+   * value: nothing compiled reads it. The renderer reads it of the style a
+   * block wears (`styleIconsOf`), and a block's own icon, or its "No icon",
+   * goes over it (`drawnIcon`).
+   *
+   * @experimental
+   */
+  icon?: string;
+  /**
+   * Where the style's icon sits, before or after the text: after when
+   * absent. Stored only with an icon.
+   *
+   * @experimental
+   */
+  iconPlace?: "before" | "after";
 }
 
 /**
@@ -306,6 +323,56 @@ export function starredLooksOf(
     if (!starred.has(type)) starred.set(type, cls);
   }
   return starred;
+}
+
+/** Which blocks one block type's ★ look reaches, as {@link starredLookReach} reads them. */
+export interface StarredLookReach<Block> {
+  /** The block type the look is starred for. */
+  readonly type: string;
+  /** The ★ look. */
+  readonly look: NamedClass;
+  /** The type's looks, by id: a block wearing any of them is left out. */
+  readonly lookIds: ReadonlySet<string>;
+  /** The blocks of the type that wear none of them, in the order given. */
+  readonly reached: readonly Block[];
+}
+
+/**
+ * Which of `blocks` each block type's ★ look reaches, by type in type order: the blocks of its
+ * type that wear none of the type's looks (a block's own look aside), among the classes a
+ * compile writes. A ★ look reaches a block without the block naming it, so a reader asking which
+ * styles a page draws with reads it here.
+ *
+ * The one selection of those blocks, so the compiler writing the ★ rule and a reader of the
+ * styles a page draws with reach the same ones.
+ *
+ * @experimental
+ */
+export function starredLookReach<
+  Block extends { readonly type: string; readonly classes: readonly unknown[] },
+>(
+  written: readonly NamedClass[],
+  blocks: readonly Block[]
+): StarredLookReach<Block>[] {
+  const starred = starredLooksOf(written);
+  const reach: StarredLookReach<Block>[] = [];
+  for (const type of [...starred.keys()].sort()) {
+    const look = starred.get(type) as NamedClass;
+    const lookIds = new Set(
+      written
+        .filter(
+          cls => isLook(cls) && !isDefaultLook(cls) && cls.blockType === type
+        )
+        .map(cls => cls.id)
+    );
+    const reached = blocks.filter(
+      block =>
+        block.type === type &&
+        !block.classes.some(id => typeof id === "string" && lookIds.has(id))
+    );
+    reach.push({ type, look, lookIds, reached });
+  }
+  return reach;
 }
 
 /**

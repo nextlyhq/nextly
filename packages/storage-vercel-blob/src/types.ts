@@ -58,17 +58,25 @@ import type {
  * })
  * ```
  */
-export interface VercelBlobStorageConfig extends StoragePluginConfig {
+export interface VercelBlobStorageConfig
+  extends Omit<StoragePluginConfig, "collections"> {
   /** Enable/disable this storage plugin (default: true). */
   enabled?: boolean;
 
-  /** Collections this plugin handles. */
-  collections: Record<string, boolean | CollectionStorageConfig>;
+  /**
+   * Collections this plugin handles. Optional for a private store, which
+   * takes every private collection no plugin lists while
+   * `defaultForPrivateFiles` is on.
+   *
+   * @default {}
+   */
+  collections?: Record<string, boolean | CollectionStorageConfig>;
 
   /**
    * Vercel Blob read/write token.
    *
-   * If not provided, falls back to `BLOB_READ_WRITE_TOKEN` environment variable.
+   * If not provided, `storeId` is used with Vercel's OIDC token, then the
+   * `BLOB_READ_WRITE_TOKEN` environment variable, then `BLOB_STORE_ID`.
    * Get your token from: Vercel Dashboard > Storage > Blob > Tokens
    *
    * @example
@@ -99,20 +107,38 @@ export interface VercelBlobStorageConfig extends StoragePluginConfig {
   cacheControlMaxAge?: number;
 
   /**
-   * Access level for uploaded blobs.
-   * Vercel Blob only supports 'public' access.
+   * The store's access, as it was created in Vercel (it cannot change).
+   *
+   * - `"public"`: every blob is served by its URL. For media.
+   * - `"private"`: nothing is served without a credential. Holds collections
+   *   of private files (`files: { visibility: "private" }`), reached only
+   *   through Nextly's checked download; refuses public uploads.
+   *
+   * A site with both keeps two `vercelBlobStorage` entries, one per store.
    *
    * @default 'public'
    */
-  access?: "public";
+  access?: "public" | "private";
 
   /**
-   * Store ID for multi-store setups.
-   * Required if you have multiple blob stores in your Vercel project.
+   * The store's id, for authenticating with Vercel's OIDC token instead of a
+   * read-write token. Vercel sets `BLOB_STORE_ID` when a store is connected
+   * to a project; a second store needs its own id here.
    *
-   * Get the store ID from: Vercel Dashboard > Storage > Blob > Settings
+   * Used when `token` is not given. Find it in: Vercel Dashboard > Storage >
+   * your Blob store.
    */
   storeId?: string;
+
+  /**
+   * Make this store the home of every collection of private files that no
+   * storage plugin lists in its `collections`, such as a plugin's own, in
+   * place of the local private folder. Only one storage plugin may say so.
+   *
+   * @default true for a private store, false otherwise
+   * @experimental
+   */
+  defaultForPrivateFiles?: boolean;
 
   /**
    * Whether to allow overwriting existing blobs.
@@ -200,7 +226,7 @@ export interface ResolvedVercelBlobConfig {
   token: string;
   addRandomSuffix: boolean;
   cacheControlMaxAge: number;
-  access: "public";
+  access: "public" | "private";
   storeId?: string;
   allowOverwrite: boolean;
   multipartThreshold: number;

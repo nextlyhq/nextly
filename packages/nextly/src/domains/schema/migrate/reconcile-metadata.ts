@@ -51,6 +51,7 @@ import {
   repairSqliteRegistryTimestamps,
 } from "../../../database/repair-sqlite-registry-timestamps";
 import { rearmRegistryTimestampRepair } from "../../../database/repair-sqlite-timestamps";
+import { NextlyError } from "../../../errors/nextly-error";
 import { adapterForReads } from "../../../shared/lib/read-transaction-scope";
 import type { Logger } from "../../../shared/types";
 import type { SupportedDialect } from "../../../types/database";
@@ -65,6 +66,7 @@ import {
 } from "../../i18n/migration/label-legacy-archive-rows";
 import { removeUntranslatedFieldSources } from "../../i18n/provenance/removed-field-sources";
 import { SingleRegistryService } from "../../singles/services/single-registry-service";
+import { appliedFromOneRead } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import type {
   EntitySettingsRecord,
@@ -81,6 +83,8 @@ import {
 
 import { outstandingEntityChanges } from "./applied-entity-changes";
 import {
+  droppedRegistryRowStands,
+  droppedAndUnregistered,
   everyEntityRegistered,
   removeDroppedEntityLeftovers,
 } from "./dropped-entity-leftovers";
@@ -91,8 +95,23 @@ import {
   readPendingEntities,
   type PendingEntities,
 } from "./pending-entities";
+import {
+  leftoverOrphanScopeOf,
+  type MigrationOrphanScope,
+} from "./permission-orphans";
+import type { PluginEntitySources } from "./plugin/plugin-collection-sources";
+import { anySlugs, droppedEntities } from "./registry-history";
 import { readRegistrySource, type RegistrySource } from "./registry-source";
-import { writeRegistryFromSource } from "./registry-writer";
+import {
+  writeRegistryFromSource,
+  type RowBehindSource,
+} from "./registry-writer";
+import {
+  capturesWait,
+  recordRetiredDocumentEvents,
+  type RetiredDocumentEvents,
+  type RetirementRun,
+} from "./retired-documents";
 import { endsTheRun, reachStopPoint } from "./stop-points";
 
 /**
@@ -130,6 +149,11 @@ export function asServiceLogger(logger: ReconcileLogger): Logger {
 
 export interface ReconcileMetadataDeps {
   adapter: DrizzleAdapter;
+  /**
+   * The handle the run reads through, where it was given one of its own; the adapter's otherwise.
+   * Read by the settling of retired documents' events, which runs before any file.
+   */
+  db?: unknown;
   dialect: SupportedDialect;
   migrationsDir: string;
   /** What the run's declared schema names, which old Builder files are judged against. */
@@ -165,8 +189,8 @@ export interface ReconcileMetadataDeps {
    * consent covered, dropped as their entity's rows go; none otherwise.
    */
   dropLeftoverTranslations?: ReadonlySet<string>;
-  /** Each plugin-contributed collection's origin (`RegistryWriteDeps.collectionSources`). */
-  collectionSources?: ReadonlyMap<string, `plugin:${string}`>;
+  /** Each plugin-contributed entity's origin (`RegistryWriteDeps.entitySources`). */
+  entitySources?: PluginEntitySources;
   /**
    * Seam for tests; defaults to reading the migration headers from disk.
    *
@@ -188,6 +212,12 @@ export interface ReconcileMetadataResult {
   rowsNotWritten: string[];
   /** Rows of entities an applied migration dropped, removed this run, as `<kind> <slug>`. */
   rowsRemoved: string[];
+  /**
+   * Rows written though no migration newer than the stored schema version changed their entity:
+   * something else had changed or deleted them, and this run set them back to the newest applied
+   * migration. Each as it differed before. Absent where the rows weren't written from it.
+   */
+  rowsSetBack?: RowBehindSource[];
   /**
    * What dropped entities left in the tables every entity shares, removed this
    * run once their rows were gone: one line each, naming the entity and what
@@ -384,6 +414,9 @@ async function markApplied(
 export async function reconcileMigrationMetadata(
   deps: ReconcileMetadataDeps
 ): Promise<ReconcileMetadataResult> {
+  // Every file of the run is recorded applied, a file without a paired snapshot included
+  // (`stop-points.ts`).
+  await reachStopPoint("files recorded");
   const { adapter, dialect } = deps;
 
   /*
@@ -421,22 +454,17 @@ export async function reconcileMigrationMetadata(
       const events = new SchemaEventsRepository(tx.getDrizzle(), dialect);
 
       /*
-       * Memoized because both halves of this pass ask the ledger about the
-       * same files: registration, to decide what it may insert, and the
-       * sweep's evidence, to decide what shape the database has reached. One
-       * query per migration file rather than two, and — more usefully — one
-       * ANSWER, so the two halves cannot disagree about whether a file ran.
+       * One read of the ledger for the whole pass (`appliedFromOneRead`),
+       * because both halves of it ask about the same files: registration, to
+       * decide what it may insert, and the sweep's evidence, to decide what
+       * shape the database has reached. One query rather than one per
+       * migration file, and — more usefully — one ANSWER, so the two halves
+       * cannot disagree about whether a file ran. The pass records nothing in
+       * the ledger, so the read stays true for all of it.
        */
-      const appliedCache = new Map<string, Promise<boolean>>();
-      const isApplied = (filename: string): Promise<boolean> => {
-        const cached = appliedCache.get(filename);
-        if (cached) return cached;
-        const pending = inRegistryStep(adapter, () =>
-          events.isFileApplied(filename)
-        );
-        appliedCache.set(filename, pending);
-        return pending;
-      };
+      const isApplied = appliedFromOneRead(() =>
+        inRegistryStep(adapter, () => events.listFileApplies())
+      );
 
       /*
        * The newest app migration the ledger records applied: what the stored
@@ -486,6 +514,7 @@ export async function reconcileMigrationMetadata(
   );
   // The registry write has committed (`stop-points.ts`).
   await reachStopPoint("registry written");
+  await deletionEventsOfRetiredDocuments(deps);
   const leftovers = await leftoversOfDroppedEntities(deps);
   await removeSourcesOfRemovedFields(deps);
   return {
@@ -614,12 +643,192 @@ async function holdersInPlace(deps: ReconcileMetadataDeps): Promise<boolean> {
   const events = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
   const source = await readRegistrySource({
     migrationsDir,
-    isApplied: filename => events.isFileApplied(filename),
+    isApplied: events.appliedFileReader(),
   });
   return (
     source.kind === "snapshot" &&
     (await everyEntityRegistered(adapter, source.entities))
   );
+}
+
+/**
+ * The deletion events the documents of entities an applied migration dropped still owe
+ * (`retired-documents.ts`), recorded once the registry write has committed, every run, so a run
+ * stopped part-way is finished by the next. A failure costs only this step, which the next run
+ * tries again; a lost lock or a test's stop ends the run. Nothing while a registry write is open:
+ * the first run's commit, which writes the registry instead, records them once it lands.
+ */
+export async function deletionEventsOfRetiredDocuments(
+  deps: RetirementDeps
+): Promise<void> {
+  if (registryWriteOpen()) return;
+  try {
+    reportRetiredDocumentEvents(
+      deps.logger,
+      await recordRetiredDocumentEvents(retirementRunOf(deps)),
+      undefined
+    );
+  } catch (error) {
+    if (endsTheRun(error)) throw error;
+    deps.logger.warn(
+      `Could not record the deletion of a retired entity's documents: ${
+        error instanceof Error ? error.message : String(error)
+      }. The next \`nextly migrate\` tries again.`
+    );
+  }
+}
+
+/**
+ * The deletion events captures still owe, recorded before something that would change what they
+ * are judged by: a DOWN rolling back the file an UP's capture waits on (`blocking` "up"), or files
+ * applying again over a DOWN's capture (`blocking` "down"). A capture of that direction that cannot
+ * be recorded refuses the change, so its events are not lost; any other failure is warned of, as
+ * every Phase 3 warns of it.
+ */
+export async function settleRetiredDocumentEvents(
+  deps: RetirementDeps,
+  blocking: "up" | "down"
+): Promise<void> {
+  const blocked = reportRetiredDocumentEvents(
+    deps.logger,
+    await recordRetiredDocumentEvents(retirementRunOf(deps)),
+    blocking
+  );
+  if (blocked.length === 0) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: `The deletion events of ${blocked.join("; ")} could not be recorded, and ${
+      blocking === "up"
+        ? "rolling back the migration that dropped it"
+        : "applying the migration a rollback dropped it in again"
+    } would lose them. Fix the cause, then run the command again.`,
+  });
+}
+
+/** What settling the captures of retired entities needs, and where it says what it did. */
+type RetirementDeps = Pick<
+  ReconcileMetadataDeps,
+  "adapter" | "dialect" | "db" | "logger"
+>;
+
+/** The run whose captures are settled, reading through the handle it was given. */
+function retirementRunOf(deps: RetirementDeps): RetirementRun {
+  return {
+    adapter: deps.adapter,
+    db: deps.db ?? deps.adapter.getDrizzle(),
+    dialect: deps.dialect,
+  };
+}
+
+/** What a run says of a retired entity whose table still stands: `name` as `<kind> <slug>`. */
+export function keptDespiteItsDrop(name: string): string {
+  return `The migration that retires ${name} ran, and its table is still there, so no deletion of its documents was recorded.`;
+}
+
+/** What a run says of a file whose tables it cannot hold while it drops them, and why. */
+export function unheldWhileDropped(source: string, reason: string): string {
+  return `${source}: another instance's save while its tables are dropped can be missing from the history, since ${reason}.`;
+}
+
+/**
+ * Says what a pass over the captures did: each entity whose events went, and each capture that
+ * could not be recorded, warned of unless its direction is `blocking`; answers those that are.
+ */
+function reportRetiredDocumentEvents(
+  logger: ReconcileLogger,
+  events: RetiredDocumentEvents,
+  blocking: "up" | "down" | undefined
+): string[] {
+  for (const name of events.recorded) {
+    logger.info(`Recorded the deletion of every document of ${name}.`);
+  }
+  for (const name of events.kept) logger.warn(keptDespiteItsDrop(name));
+  const blocked: string[] = [];
+  for (const failure of events.failed) {
+    const said = `${failure.name} (${failure.reason})`;
+    if (failure.direction === blocking) {
+      blocked.push(said);
+    } else {
+      logger.warn(
+        `The deletion events of ${said} were not recorded; the next \`nextly migrate\` tries again.`
+      );
+    }
+  }
+  return blocked;
+}
+
+/**
+ * Finishes the retirements the applied migrations still owe, for a run that then refuses: the whole
+ * registry pass (`reconcile`) where a retired entity's registry row stands or its documents' events
+ * wait, what retired entities left in shared tables where only that may remain, and nothing, with no
+ * lock taken (`underLock`), where no applied migration dropped an entity.
+ */
+export async function finishOwedRetirements(
+  deps: ReconcileMetadataDeps,
+  reconcile: typeof reconcileMigrationMetadata,
+  underLock: (work: () => Promise<void>) => Promise<unknown>
+): Promise<void> {
+  const { adapter, dialect, migrationsDir } = deps;
+  const { db } = retirementRunOf(deps);
+  const events = new SchemaEventsRepository(db, dialect);
+  const source = await readRegistrySource({
+    migrationsDir,
+    isApplied: events.appliedFileReader(),
+  });
+  const chain =
+    source.kind === "snapshot" ? (source.chain ?? [source.entities]) : [];
+  const registryOwed =
+    (await capturesWait(db, dialect)) ||
+    (await droppedRegistryRowStands({ adapter, chain }));
+  if (registryOwed) {
+    await underLock(async () => {
+      await reconcile(deps);
+    });
+  } else if (anySlugs(droppedEntities(chain))) {
+    await underLock(async () => {
+      await leftoversOfDroppedEntities(deps);
+    });
+  }
+}
+
+/**
+ * What a run marks orphaned of the permissions earlier removals left unmarked
+ * (`leftoverOrphanScopeOf`), and the newest applied migration, whose snapshot
+ * no longer declares them; undefined where no applied migration dropped an
+ * entity that is gone. One that cannot be read is said, and left to the next run.
+ */
+export async function leftoverPermissionsOf(
+  deps: RetirementDeps & Pick<ReconcileMetadataDeps, "migrationsDir">
+): Promise<{ scope: MigrationOrphanScope; migration: string } | undefined> {
+  try {
+    const events = new SchemaEventsRepository(
+      retirementRunOf(deps).db,
+      deps.dialect
+    );
+    const source = await readRegistrySource({
+      migrationsDir: deps.migrationsDir,
+      isApplied: events.appliedFileReader(),
+    });
+    if (source.kind !== "snapshot") return undefined;
+    const scope = leftoverOrphanScopeOf(
+      source.permissions ?? [],
+      await droppedAndUnregistered({
+        adapter: deps.adapter,
+        chain: source.chain ?? [source.entities],
+      })
+    );
+    return scope === undefined
+      ? undefined
+      : { scope, migration: source.file.replace(/\.snapshot\.json$/, "") };
+  } catch (error) {
+    if (endsTheRun(error)) throw error;
+    deps.logger.warn(
+      `Could not read which permissions deleted entities left: ${
+        error instanceof Error ? error.message : String(error)
+      }. The next \`nextly migrate\` tries again.`
+    );
+    return undefined;
+  }
 }
 
 /**
@@ -641,7 +850,7 @@ async function leftoversOfDroppedEntities(
     const events = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
     const source = await readRegistrySource({
       migrationsDir,
-      isApplied: filename => events.isFileApplied(filename),
+      isApplied: events.appliedFileReader(),
     });
     if (source.kind !== "snapshot") return none;
     return await removeDroppedEntityLeftovers({
@@ -850,15 +1059,19 @@ async function registerRows(
   const writeFrom = async (
     source: Extract<RegistrySource, { kind: "snapshot" }>,
     rewrites?: (kind: SettingsEntityKind, slug: string) => boolean
-  ): Promise<{ rows: RegisteredRows; complete: boolean }> => {
+  ): Promise<{
+    rows: RegisteredRows;
+    complete: boolean;
+    brought: RowBehindSource[];
+  }> => {
     const written = await (deps.writeRegistryFn ?? writeRegistryFromSource)(
       source,
       {
         adapter,
         logger: asServiceLogger(logger),
-        ...(deps.collectionSources === undefined
+        ...(deps.entitySources === undefined
           ? {}
-          : { collectionSources: deps.collectionSources }),
+          : { entitySources: deps.entitySources }),
         ...(rewrites === undefined ? {} : { rewrites }),
       }
     );
@@ -871,6 +1084,7 @@ async function registerRows(
         rowsRemoved: written.removed,
       },
       complete: written.failed.length === 0,
+      brought: written.brought,
     };
   };
   // A first run with no migration carrying the metadata takes its rows from
@@ -951,7 +1165,23 @@ async function registerRows(
     }
     return insertMissing();
   }
-  return writeFrom(source);
+  const { rows, complete, brought } = await writeFrom(source);
+  if (brought.length === 0) return { rows, complete };
+  // The version the registry stores is still the one from before this write, which it is
+  // committed with, so what the migrations since it changed is theirs to write, and anything
+  // else had been changed by something other than a migration.
+  const owed = await outstandingEntityChanges({
+    migrationsDir,
+    isApplied,
+    writtenThrough: await writtenThrough(),
+  });
+  return {
+    rows: {
+      ...rows,
+      rowsSetBack: brought.filter(({ kind, slug }) => !owed[kind].has(slug)),
+    },
+    complete,
+  };
 }
 
 /** What step 1 wrote, as the pass reports it. */
@@ -962,6 +1192,7 @@ type RegisteredRows = Pick<
   | "fieldGroupsRegistered"
   | "rowsNotWritten"
   | "rowsRemoved"
+  | "rowsSetBack"
 >;
 
 /**

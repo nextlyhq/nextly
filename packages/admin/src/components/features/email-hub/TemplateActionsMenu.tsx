@@ -10,7 +10,6 @@ import {
 import type { JSX } from "react";
 
 import { MoreHorizontal } from "@admin/components/icons";
-import { cn } from "@admin/lib/utils";
 
 import type { TemplateAction } from "./useTemplateActions";
 
@@ -35,7 +34,7 @@ export function TemplateActionsMenu({
           <DropdownMenuItem
             key={action.id}
             onSelect={action.onSelect}
-            className={cn(action.destructive && "text-destructive")}
+            variant={action.destructive ? "destructive" : undefined}
           >
             {action.icon}
             {action.label}

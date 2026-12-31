@@ -25,9 +25,9 @@ import {
 import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
-import { repairStepSentence } from "../lock-refusal";
 import { blockLabel } from "../panels/add/inserter";
+import type { EditorState } from "../store/editor-state";
+import { repairStepSentence } from "../store/lock-refusal";
 
 import { repairOps, type RepairRefusal } from "./repair-ops";
 
@@ -149,7 +149,9 @@ function RepairReview({
         <Button type="button" size="sm" onClick={onConfirm}>
           Repair
         </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+        {/* The outline button at Repair's height, as every builder
+            popup's Cancel is. */}
+        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -174,7 +176,7 @@ function UnrepairableNote({
     <>
       {locks ? (
         <p className="nx-inspector__note">
-          Some locked areas can’t be repaired here: a block they hold has
+          Some locked parts can’t be repaired here: a block they hold has
           nowhere else it may go. Those stay as they are.
         </p>
       ) : null}
@@ -213,7 +215,7 @@ function introSentence(plan: RepairPlan): string {
   const placements =
     plan.remainingPlacements.length > 0 || plan.steps.some(isPlacementMove);
   const lockWords =
-    "Some locked areas on this page hold blocks or settings their lock doesn’t allow";
+    "Some locked parts on this page hold blocks or settings their lock doesn’t allow";
   if (locks && placements) {
     return `${lockWords}, and some blocks sit where they aren’t allowed.`;
   }

@@ -19,6 +19,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -54,11 +55,15 @@ for (const dialect of getConfiguredTestDialects()) {
     async function seedLockedDiverged() {
       current = await createTestNextly({ dialect });
       const registry = current.getService("fieldGroupRegistryService");
-      await current.nextly.fieldGroups.create({
-        slug,
-        label: "Code managed",
-        fields: FIELDS,
-      });
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug,
+          label: "Code managed",
+          fields: FIELDS,
+        }
+      );
       // Claimed by code and marked, exactly as a sync whose companion DDL committed and whose row
       // write failed leaves it. `source: "code"` because a UI caller cannot set either.
       await registry.updateComponent(

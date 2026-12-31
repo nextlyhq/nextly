@@ -11,6 +11,13 @@
  * @module overview/contract
  */
 
+/**
+ * What the plugin calls itself in the admin: its menu entry's label, and the
+ * first step of the breadcrumb on its pages, lists and documents, which the
+ * admin takes from that label.
+ */
+export const PAGE_BUILDER_LABEL = "Page Builder";
+
 /** Where the route is mounted under the plugin, and the page's own path. */
 export const OVERVIEW_ROUTE_PATH = "/overview";
 
@@ -23,13 +30,28 @@ const OVERVIEW_ADMIN_PATH: string = `plugins/nextlyhq-plugin-page-builder${OVERV
 /** The overview's address from the admin's root, which the rail item opens. */
 export const OVERVIEW_PAGE_HREF: string = `/admin/${OVERVIEW_ADMIN_PATH}`;
 
-/** The four libraries, in the order the panel and the overview list them. */
-export const LIBRARY_KINDS = [
-  "patterns",
-  "components",
-  "layouts",
-  "templates",
-] as const;
+/** The Settings page's address segment, after the plugin's own. */
+export const SETTINGS_PAGE_PATH = "/settings";
+
+/**
+ * The Settings page's address from the admin's root: its menu item, where
+ * the plugins screen's "Settings" goes, and where a screen sends an author to
+ * change the site's default header or footer.
+ */
+export const SETTINGS_PAGE_HREF: string = `/admin/plugins/nextlyhq-plugin-page-builder${SETTINGS_PAGE_PATH}`;
+
+/** The part of the Settings page's address naming the tab it opens on. */
+export const SETTINGS_TAB_PARAM = "tab";
+
+/** The Settings page's address open on Fonts, where a `/fonts` link goes. */
+export const SETTINGS_FONTS_HREF: string = `${SETTINGS_PAGE_HREF}?${SETTINGS_TAB_PARAM}=fonts`;
+
+/**
+ * The three libraries, in the order the panel and the overview list them.
+ * Headers and footers are components, so they are counted in Components and
+ * have no library of their own.
+ */
+export const LIBRARY_KINDS = ["patterns", "components", "templates"] as const;
 
 /** One of the libraries. */
 export type LibraryKind = (typeof LIBRARY_KINDS)[number];

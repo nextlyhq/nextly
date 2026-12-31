@@ -1,27 +1,37 @@
 /**
- * Keeping every copy of the site but the real one out of search: a preview,
- * a staging copy or a production build served from another host sends
- * `X-Robots-Tag: noindex` with every response, prerendered pages included,
- * from the site's Proxy.
+ * Keeping every copy of the site but the real one out of search: a staging
+ * copy (a preview deployment among them), a local one, or a production build
+ * served from another host sends `X-Robots-Tag: noindex` with every
+ * response, prerendered pages included, from the site's Proxy.
  *
- * The site's production addresses come from `NEXTLY_PRODUCTION_ADDRESSES`
- * (comma-separated origins), which wins, or else from the SEO settings. With
- * none known, the site's standing decides: a new site with no pages yet is
- * kept out of search until it has an address, while a site that already had
- * pages when this started stays listable, because dropping a live site out
- * of search is the worse error, and its missing address is a problem to fix.
+ * A site whose environment isn't `production` is kept out on every host,
+ * whatever addresses are set: its environment is core's answer
+ * (`ctx.site.read()`), decided from the deploy. On production, every host but
+ * the site's production addresses is kept out. Those come from core
+ * (`ctx.site.productionAddresses`, which the deploy names in
+ * `NEXTLY_PRODUCTION_ADDRESSES`), which win, or else from the SEO settings.
+ * With none known, the site's standing decides: a new site with no pages yet
+ * is kept out of search until it has an address, while a site that already
+ * had pages when this started stays listable, because dropping a live site
+ * out of search is the worse error, and its missing address is a problem to
+ * fix.
  *
- * The guard runs on every request the Proxy matches, so it reads only the
- * environment for each: the settings and the standing are read once and
- * kept, as `stagingGuard` says.
+ * The guard runs on every request the Proxy matches, so it reads only what
+ * core already holds for each: the settings and the standing are read once
+ * and kept, as `stagingGuard` says.
  *
  * @module staging/guard
  */
-import type { PluginContext, PluginProxyHandler } from "@nextlyhq/plugin-sdk";
+import type {
+  PluginContext,
+  PluginProxyHandler,
+  SiteEnvironment,
+} from "@nextlyhq/plugin-sdk";
 
 import { addNoteOnce, noteKey, readNotes } from "../address-record/store";
 import { productionAddressesOf } from "../canonical";
 import { keptValue } from "../kept-value";
+import { NOT_NOTED, type ProxySeenNotes } from "../redirects/proxy-seen";
 import type { ReadRules } from "../resolver/provider";
 
 /**
@@ -41,15 +51,18 @@ const STANDING_KEY = noteKey("staging-standing");
 const REREAD_MS = 30_000;
 
 /**
- * Whether a request to `origin` is kept out of search: any origin but the
- * production addresses where some are known, and every origin of a site
- * standing `guarded` where none are.
+ * Whether a request to `origin` is kept out of search: every origin of a
+ * site whose environment isn't `production`, whatever addresses are set; on
+ * production, any origin but the production addresses where some are known,
+ * and every origin of a site standing `guarded` where none are.
  */
 export function keptOutOfSearch(
+  environment: SiteEnvironment,
   origin: string,
   addresses: readonly string[],
   standing: StagingStanding | undefined
 ): boolean {
+  if (environment !== "production") return true;
   if (addresses.length > 0) return !addresses.includes(origin);
   return standing === "guarded";
 }
@@ -105,7 +118,7 @@ export async function decideStanding(
   return standingOf(await addNoteOnce(ctx, STANDING_KEY, standing)) ?? standing;
 }
 
-/** What a request is judged by where the environment names no address. */
+/** What a production request is judged by where core names no address. */
 interface Judged {
   addresses: string[];
   standing: StagingStanding | undefined;
@@ -128,17 +141,26 @@ async function fromDatabase(
   };
 }
 
+/** What the Proxy adds to a response kept out of search. */
+const NOINDEX = { headers: { "X-Robots-Tag": "noindex" } };
+
 /**
- * The Proxy handler sending `X-Robots-Tag: noindex` from every host but the
- * site's production addresses.
+ * The Proxy handler sending `X-Robots-Tag: noindex` from every host of a
+ * site that isn't production, and from every host but the site's production
+ * addresses on one that is.
  *
- * With `NEXTLY_PRODUCTION_ADDRESSES` set, a request is judged by the
- * environment alone and the database is never read. Without it, the
- * settings' addresses and the standing are read once, by the first request,
- * and kept: read again in the background every half minute, so no later
- * request waits on the database.
+ * The environment and core's production addresses are read from the
+ * context, which holds both once the site has started, so a request judged
+ * by them never reads the database: every request off production, and every
+ * one where the deploy names the addresses, which is the setting to use on a
+ * production site. Without them, the settings' addresses and the standing
+ * are read once, by the first request, and kept: read again in the
+ * background every half minute, so no later request waits on the database.
  */
-export function stagingGuard(readRules: ReadRules): PluginProxyHandler {
+export function stagingGuard(
+  readRules: ReadRules,
+  seen: ProxySeenNotes = NOT_NOTED
+): PluginProxyHandler {
   let latest: PluginContext | undefined;
   const judged = keptValue(
     () =>
@@ -150,11 +172,14 @@ export function stagingGuard(readRules: ReadRules): PluginProxyHandler {
   return {
     name: "staging-guard",
     async handle(request, ctx) {
+      // Noted in the background, so the admin can tell the Proxy runs.
+      void seen.note(ctx);
       const origin = new URL(request.url).origin;
-      const fromEnvironment = productionAddressesOf(undefined);
-      if (fromEnvironment.length > 0) {
-        return keptOutOfSearch(origin, fromEnvironment, undefined)
-          ? { headers: { "X-Robots-Tag": "noindex" } }
+      const { environment } = await ctx.site.read();
+      const fromCore = ctx.site.productionAddresses;
+      if (environment !== "production" || fromCore.length > 0) {
+        return keptOutOfSearch(environment, origin, fromCore, undefined)
+          ? NOINDEX
           : undefined;
       }
       latest = ctx;
@@ -164,8 +189,8 @@ export function stagingGuard(readRules: ReadRules): PluginProxyHandler {
       // guarded from the moment its standing is. Only until it is decided,
       // in the first moments after a start.
       if (addresses.length === 0 && standing === undefined) judged.forget();
-      return keptOutOfSearch(origin, addresses, standing)
-        ? { headers: { "X-Robots-Tag": "noindex" } }
+      return keptOutOfSearch(environment, origin, addresses, standing)
+        ? NOINDEX
         : undefined;
     },
   };

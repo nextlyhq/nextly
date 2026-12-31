@@ -52,6 +52,8 @@ import {
 } from "../host-rewrite/service";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /**
  * Run after each stored read the plugin makes, with what was asked and what
  * was read, while a test sets it: the one place between the rewrite's live
@@ -313,6 +315,7 @@ describe.each(getConfiguredTestDialects())(
       "update-notes",
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "publish-pages",
       "read-components",
     ];
@@ -1487,14 +1490,20 @@ describe.each(getConfiguredTestDialects())(
       await open(cookie, cardId);
       // Once the rewrite's live read has found the draft pending, and before
       // its draft read, the author discards the draft.
+      // The one discard is claimed before it is awaited: another read of the
+      // page can reach this seam while the discard is still in flight, and a
+      // claim recorded only once the discard answered let that read discard
+      // a second time.
       const discards: number[] = [];
+      let claimed = false;
       storedReads.after = async (request, read) => {
         const asked = request as { id?: string; form?: string };
         const answer = read as { live?: { workingDraft?: boolean } };
-        if (discards.length > 0 || asked.id !== pageId) return;
+        if (claimed || asked.id !== pageId) return;
         if (asked.form !== "published" || answer.live?.workingDraft !== true) {
           return;
         }
+        claimed = true;
         discards.push(await discardDraft(cookie, pageId));
       };
 

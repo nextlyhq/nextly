@@ -12,6 +12,7 @@
  *
  * @module domains/i18n/read-in-language
  */
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
 
 import type { StatusFilter } from "../../lib/status-filter";
@@ -22,6 +23,7 @@ import {
   buildCompanionExists,
   readCompanionLocaleStatusAllOf,
   SOURCE_LOCALES_KEY,
+  TRANSLATION_OVERVIEW_KEY,
 } from "./companion-join";
 import { EVERY_TRANSLATION } from "./locale-selector";
 import type { CompanionSchema } from "./runtime/companion-io";
@@ -52,6 +54,8 @@ export function publishedInLanguageCondition(args: {
   /** The read's language chain; its first language is the one requested. */
   localeChain: readonly string[] | null | undefined;
   mainIdColumn: unknown;
+  /** The database read, which decides how `_status` is compared exactly. */
+  dialect: SupportedDialect;
 }): SQL | undefined {
   const asked = languagePublicationAsked(args);
   if (asked === undefined) return undefined;
@@ -62,6 +66,7 @@ export function publishedInLanguageCondition(args: {
     valueCondition: sql`1 = 1`,
     // Every state the workflow calls public, as the read's own bound does.
     statusValues: asked.publicStates,
+    dialect: args.dialect,
   });
   if (!args.revealed?.length) return inLanguage;
   return sql`(${inLanguage} OR ${args.mainIdColumn} IN (${sql.join(
@@ -299,19 +304,24 @@ export function valuesBesideRow(
 /**
  * Withhold `languages` from every language's values beside `row`
  * (`_allLocales`): each field's value in each of them is removed, its own
- * fields' and its field groups' alike. How a language a read rule refuses
- * leaves a read of every language; a row with nothing beside it is unchanged.
+ * fields' and its field groups' alike. Their standing beside it
+ * (`_translations`) goes too: whether each is translated or published, holds
+ * a change, or where its values came from is that language's to tell. How a
+ * language a read rule refuses leaves a read of every language; a row with
+ * nothing beside it is unchanged.
  */
 export function withholdLanguages(
   row: Record<string, unknown>,
   languages: ReadonlySet<string> | undefined
 ): void {
-  const every = valuesBesideRow(row);
-  if (!every || !languages) return;
-  for (const values of Object.values(every)) {
+  if (!languages) return;
+  for (const values of Object.values(valuesBesideRow(row) ?? {})) {
     if (!isValues(values)) continue;
     for (const code of languages) delete values[code];
   }
+  const standing = row[TRANSLATION_OVERVIEW_KEY];
+  if (!isValues(standing)) return;
+  for (const code of languages) delete standing[code];
 }
 
 /**

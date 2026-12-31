@@ -4,8 +4,9 @@
  * for each says (a field group's fields are judged where a collection or a
  * Single places it), whether
  * a collection's entries carry timestamps, every registered block's
- * props, the site settings a page may bind, and the format of the index of
- * where documents bind Singles, which the same check fills.
+ * props, the site settings a page may bind, the format of the index of
+ * where documents bind Singles, which the same check fills, and the version
+ * of how a document's bindings are judged.
  *
  * Nothing tells a plugin that one of these changed, so the check of every
  * document compares this with the one the last complete check was made
@@ -22,6 +23,7 @@ import {
   type BindingFieldShape,
 } from "@nextlyhq/blocks-engine";
 
+import { BINDING_REPORT_JUDGEMENT } from "./rows";
 import { BINDING_USES_FORMAT } from "./uses";
 
 /** One registry record, as far as the fingerprint reads it. */
@@ -112,6 +114,9 @@ export async function schemaFingerprint(
     // What the check writes beside the report: a new format of the index of
     // where documents bind Singles fills it on every site's next check.
     `uses:${BINDING_USES_FORMAT}`,
+    // How the check judges a document: a change to it judges every document
+    // again on every site, replacing rows the earlier judgement wrote.
+    `judged:${BINDING_REPORT_JUDGEMENT}`,
   ].sort();
   return hashId(parts.join("\n"));
 }

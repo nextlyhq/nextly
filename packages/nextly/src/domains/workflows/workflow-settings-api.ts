@@ -14,7 +14,6 @@
  * Who may read or write is asked by the door, before anything here runs.
  *
  * @module domains/workflows/workflow-settings-api
- * @experimental
  */
 import { isAbsolute, relative, sep } from "node:path";
 
@@ -56,7 +55,7 @@ import {
 } from "./holders";
 import { BUILT_IN_ACTIONS, WORKFLOW_PERMISSION_GROUP } from "./permissions";
 import {
-  registeredWorkflows,
+  listedWorkflows,
   workflowAttachedTo,
   type RegisteredWorkflow,
 } from "./registry";
@@ -74,8 +73,6 @@ import {
  * The activity-log `collection` a workflow's settings changes are filed under: the settings one a
  * plugin's settings use, which the feed shows to a reader holding `read-settings`. Each entry is
  * the workflow's {@link workflowActivityEntry}.
- *
- * @experimental
  */
 export const WORKFLOW_SETTINGS_ACTIVITY_COLLECTION =
   PLUGIN_SETTINGS_ACTIVITY_COLLECTION;
@@ -83,13 +80,11 @@ export const WORKFLOW_SETTINGS_ACTIVITY_COLLECTION =
 /**
  * The activity-log entry a workflow's settings changes are filed as: prefixed, so a workflow and a
  * plugin of the same name never share one in the settings namespace.
- *
- * @experimental
  */
 export const workflowActivityEntry = (slug: string): string =>
   `workflow:${slug}`;
 
-/** Error codes a settings write refuses with, each a validation problem's own code. @experimental */
+/** Error codes a settings write refuses with, each a validation problem's own code. */
 export const WORKFLOW_SETTINGS_ERROR_CODES = {
   /** A write named a part of the definition, which only the code changes. */
   definitionReadOnly: "WORKFLOW_DEFINITION_READ_ONLY",
@@ -107,8 +102,6 @@ export const WORKFLOW_SETTINGS_ERROR_CODES = {
 /**
  * The keys that name a part of a workflow's definition. A settings write naming one, at its top
  * level or inside a stage's label entry, is refused.
- *
- * @experimental
  */
 export const WORKFLOW_DEFINITION_KEYS: readonly string[] = [
   "stages",
@@ -125,8 +118,6 @@ export const WORKFLOW_DEFINITION_KEYS: readonly string[] = [
 /**
  * A registered workflow, as a reader of its settings is told it: everything a diagram of it
  * draws, and how many documents are recorded in each stage.
- *
- * @experimental
  */
 export interface WorkflowSummary {
   slug: string;
@@ -178,22 +169,29 @@ export interface WorkflowSummary {
   stageCounts: Record<string, number>;
   collections: string[];
   singles: string[];
+  /**
+   * Those of `collections` and `singles` whose workflow is chosen in the Schema Builder, so
+   * Settings can tell them from the ones the code attaches.
+   */
+  setInBuilder: { collections: string[]; singles: string[] };
+  /** Whether it is core's built-in "Review" rather than a workflow the site defines in code. */
+  builtIn: boolean;
 }
 
-/** Whether each notification also sends an email. @experimental */
+/** Whether each notification also sends an email. */
 export interface WorkflowEmailSettings {
   assigned: boolean;
   approved: boolean;
   changesRequested: boolean;
 }
 
-/** A stage's label and colour shown over the code's. @experimental */
+/** A stage's label and colour shown over the code's. */
 export interface WorkflowStageLabel {
   label?: string;
   colour?: string;
 }
 
-/** A workflow's settings, as they read now. @experimental */
+/** A workflow's settings, as they read now. */
 export interface WorkflowSettingsView {
   workflow: string;
   /** What a write says it read; 0 for a workflow whose settings were never changed. */
@@ -229,8 +227,6 @@ export interface WorkflowSettingsView {
 
 /**
  * A grantable step's permission as it stands, beyond the roles holding it everywhere.
- *
- * @experimental
  */
 export interface GrantableStepView {
   /** The action it needs, held as `<permission>-<slug>` on each attachment. */
@@ -248,8 +244,6 @@ export interface GrantableStepView {
  * A change to a workflow's settings, made over the revision the caller read. Each part is merged
  * into what is stored: a stage named with `null` loses its default reviewer or labels, and a
  * step named in `grants` is held by exactly the roles listed.
- *
- * @experimental
  */
 export interface WorkflowSettingsChange {
   revision: number;
@@ -470,33 +464,44 @@ async function stageCountsOf(
 }
 
 /**
- * Every registered workflow: its stages and steps as a diagram draws them, where it is
- * registered, its attachments, and how many documents are recorded in each stage.
- *
- * @experimental
+ * A workflow's stages as every list shows them: as the code defines them, with each one's primary
+ * step, whether it is a review stage, and its label and colour as saved in Settings.
+ */
+async function summaryStages(
+  adapter: DrizzleAdapter,
+  workflow: Workflow
+): Promise<WorkflowSummary["stages"]> {
+  const shown = await readStagePresentation(adapter, workflow);
+  return definedStages(workflow).map(stage => ({
+    ...stage,
+    primaryStep: primaryStep(workflow, stage.name)?.name ?? null,
+    review: isReviewStage(workflow, stage.name),
+    shownLabel: shown(stage.name).label,
+    colour: shown(stage.name).colour,
+  }));
+}
+
+/**
+ * Every workflow a collection or Single may use (`listedWorkflows`): its stages and steps as a
+ * diagram draws them, where it is registered, its attachments, and how many documents are recorded
+ * in each stage. One nothing attaches yet is listed too, with no attachments and nothing counted,
+ * so its stages can be labelled before it is used.
  */
 export async function listWorkflowSummaries(
   adapter: DrizzleAdapter
 ): Promise<WorkflowSummary[]> {
   const summaries: WorkflowSummary[] = [];
-  const workflows = registeredWorkflows();
+  const workflows = listedWorkflows();
   // Every workflow's stages but the first, counted in one read.
   const grouped = await groupedStageCounts(adapter, workflows);
   for (const registered of workflows) {
     const { workflow, collections, singles } = registered;
     const grantable = grantableActions(workflow);
-    const shown = await readStagePresentation(adapter, workflow);
     summaries.push({
       slug: workflow.slug,
       label: workflow.label,
       configPath: projectPath(registered.configPath),
-      stages: definedStages(workflow).map(stage => ({
-        ...stage,
-        primaryStep: primaryStep(workflow, stage.name)?.name ?? null,
-        review: isReviewStage(workflow, stage.name),
-        shownLabel: shown(stage.name).label,
-        colour: shown(stage.name).colour,
-      })),
+      stages: await summaryStages(adapter, workflow),
       steps: workflow.steps.map((step, index) => ({
         ...definedSteps(workflow)[index],
         grantable: grantable.has(step.name),
@@ -511,9 +516,48 @@ export async function listWorkflowSummaries(
       stageCounts: await stageCountsOf(adapter, registered, grouped),
       collections: [...collections],
       singles: [...singles],
+      setInBuilder: {
+        collections: [...(registered.setInBuilder?.collections ?? [])],
+        singles: [...(registered.setInBuilder?.singles ?? [])],
+      },
+      builtIn: registered.builtIn === true,
     });
   }
   return summaries;
+}
+
+/** A workflow a Schema Builder collection or Single may name, as the Builder offers it. */
+export interface WorkflowCandidateSummary {
+  slug: string;
+  label: string;
+  /** Whether it is core's built-in "Review" rather than a workflow the site defines in code. */
+  builtIn: boolean;
+  /** Its stages, each as every surface shows it: the label and colour saved in Settings. */
+  stages: { name: string; shownLabel: string; colour: string | null }[];
+}
+
+/**
+ * Every workflow a Schema Builder collection or Single may name, as the Builder offers it: the
+ * list Settings shows (`listedWorkflows`), each with its stages as every list shows them
+ * (`summaryStages`). Nothing of its attachments, settings or counts, which the Builder does not
+ * show and a schema editor may not be allowed to read.
+ */
+export async function listWorkflowCandidates(
+  adapter: DrizzleAdapter
+): Promise<WorkflowCandidateSummary[]> {
+  const candidates: WorkflowCandidateSummary[] = [];
+  for (const listed of listedWorkflows()) {
+    const { workflow } = listed;
+    candidates.push({
+      slug: workflow.slug,
+      label: workflow.label,
+      builtIn: listed.builtIn === true,
+      stages: (await summaryStages(adapter, workflow)).map(
+        ({ name, shownLabel, colour }) => ({ name, shownLabel, colour })
+      ),
+    });
+  }
+  return candidates;
 }
 
 /**
@@ -521,8 +565,6 @@ export async function listWorkflowSummaries(
  * the code defines them. Not its settings (who holds a step, default reviewers, label overrides,
  * emails) and not the other collections and Singles it is attached to, which a reader of this one
  * may not be allowed to know of.
- *
- * @experimental
  */
 export interface WorkflowDefinition {
   slug: string;
@@ -536,8 +578,6 @@ export interface WorkflowDefinition {
  * is: the stages and steps its summary is built on (`definedStages`, `definedSteps`), so the two
  * tell one definition alike. Whether the caller may read the collection or Single is the caller's
  * door to ask first.
- *
- * @experimental
  */
 export function workflowDefinitionOf(
   kind: "collection" | "single",
@@ -554,9 +594,12 @@ export function workflowDefinitionOf(
   };
 }
 
-/** The registered workflow `slug`, or not found. */
+/**
+ * The workflow `slug` among those listed (`listedWorkflows`), registered or not yet used, or not
+ * found: its settings are read and changed whether or not anything attaches it yet.
+ */
 function registeredWorkflow(slug: string): RegisteredWorkflow {
-  const registered = registeredWorkflows().find(
+  const registered = listedWorkflows().find(
     entry => entry.workflow.slug === slug
   );
   if (!registered) {
@@ -571,8 +614,6 @@ function registeredWorkflow(slug: string): RegisteredWorkflow {
  * Refuses `input` when it names a part of the definition: at its top level, or inside a stage's
  * label entry. Asked of the raw input, before it is parsed, so a definition key is named as one
  * rather than as an unknown key.
- *
- * @experimental
  */
 export function refuseDefinitionKeys(input: unknown): void {
   if (!isObject(input)) return;
@@ -879,7 +920,7 @@ async function viewOf(
   };
 }
 
-/** A workflow's settings, as they read now. @experimental */
+/** A workflow's settings, as they read now. */
 export async function readWorkflowSettingsView(
   adapter: DrizzleAdapter,
   slug: string
@@ -1192,11 +1233,15 @@ async function setGrantsOn(
   const service = new RolePermissionService(adapter, logger());
   const changed = new Set<string>();
   for (const roleId of [...roles].sort()) {
+    // A locking read, as the replacement below reads the role's grants: on MySQL a plain read
+    // answers from the snapshot this transaction's earlier reads fixed, which can predate a grant
+    // committed while it waited for the role, and the set built from it would take that grant away.
     const held = new Set(
       (
         await tx.select<{ permissionId: unknown }>("role_permissions", {
           columns: ["permissionId"],
           where: { and: [{ column: "roleId", op: "=", value: roleId }] },
+          forUpdate: true,
         })
       ).map(row => String(row.permissionId))
     );
@@ -1236,7 +1281,6 @@ const staleSettings = (workflow: string): NextlyError =>
  *
  * @throws NextlyError `VALIDATION_ERROR` naming each problem; `CONFLICT` for a stale revision;
  *   `NOT_FOUND` for a workflow no one registered
- * @experimental
  */
 export async function updateWorkflowSettings(
   adapter: DrizzleAdapter,

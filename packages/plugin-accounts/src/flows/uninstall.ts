@@ -1,6 +1,6 @@
 import { accountIdsAfter } from "../storage/accounts";
 
-import { accountDeleted, reportAccountDeleted } from "./account-deleted";
+import { accountDeleted, accountDeletedInTransaction } from "./account-deleted";
 import type { FlowDeps } from "./deps";
 
 /** How many accounts one transaction reports at most. */
@@ -11,6 +11,11 @@ const BATCH = 500;
  * them: each is reported deleted to core, so core erases it from the audit
  * trail, a page of accounts to a transaction, and other plugins are told of
  * each, as of any account deleted. Answers how many it reported.
+ *
+ * The accounts are announced before the tables are dropped, so an uninstall
+ * that stops in between and runs again announces the same accounts again,
+ * under new event ids; subscribers absorb that by acting idempotently per
+ * account, as the event's documentation asks.
  */
 export async function reportEveryAccountDeleted(
   deps: Pick<FlowDeps, "db" | "events" | "principals">,
@@ -22,7 +27,7 @@ export async function reportEveryAccountDeleted(
     const from = after;
     const ids = await deps.db.transaction(async tx => {
       const page = await accountIdsAfter(tx, from, options.batch ?? BATCH);
-      for (const id of page) await reportAccountDeleted(deps, tx, id);
+      for (const id of page) await accountDeletedInTransaction(deps, tx, id);
       return page;
     });
     for (const id of ids) accountDeleted(deps, id);

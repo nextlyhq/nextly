@@ -27,6 +27,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openMediaIn } from "./media-view-for-tests";
+
 import {
   createTestQueryClient,
   renderWithProviders,
@@ -200,7 +202,7 @@ function pressUndo(call = 0) {
 beforeEach(() => {
   vi.clearAllMocks();
   held.slugs = new Set(EDITOR);
-  window.localStorage.setItem("nextly:admin:media:view-mode", "grid");
+  openMediaIn("grid");
   // Every use, or only the address uses, as the request asks; by default
   // nothing names the item by address.
   library.fetchMediaUsage.mockImplementation(
@@ -822,7 +824,11 @@ describe("Replace", () => {
     await userEvent.upload(screen.getByTestId("media-replace-input"), file);
 
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", file)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        file,
+        undefined
+      )
     );
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await waitFor(() =>
@@ -852,7 +858,11 @@ describe("Replace", () => {
 
     fireEvent.click(within(ask).getByRole("button", { name: "Replace" }));
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", pdf)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        pdf,
+        undefined
+      )
     );
   });
 });
@@ -893,7 +903,11 @@ describe("Replace with pages naming the item by address", () => {
 
     fireEvent.click(within(ask).getByRole("button", { name: "Replace" }));
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", file)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        file,
+        undefined
+      )
     );
   });
 });
@@ -929,7 +943,11 @@ describe("Replace with an avatar or a logo keeping the address", () => {
     expect(library.replaceMediaFile).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole("button", { name: "Replace" }));
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", file)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        file,
+        undefined
+      )
     );
   });
 
@@ -996,7 +1014,11 @@ describe("Replace when the uses by address cannot be read", () => {
     expect(library.replaceMediaFile).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole("button", { name: "Replace" }));
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", file)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        file,
+        undefined
+      )
     );
   });
 });

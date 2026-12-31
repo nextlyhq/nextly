@@ -53,10 +53,13 @@ import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
 import { created, holding, person, post, unique } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** An author who may edit pages and components, and read what they place. */
 const AUTHOR = [
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "read-patterns",
   "create-patterns",
   "publish-patterns",
@@ -487,7 +490,12 @@ describe.each(getConfiguredTestDialects())(
           nodes: [heading("lead", "Lead")],
         },
       });
-      const reads = ["read-patterns", "read-articles", "update-articles"];
+      const reads = [
+        "read-patterns",
+        "read-articles",
+        "update-articles",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ];
       const editor = await holding(t, reads);
       const publisher = await holding(t, [...reads, "publish-articles"]);
       const request: PageActionRequest = {
@@ -590,97 +598,6 @@ describe.each(getConfiguredTestDialects())(
         userId: author.id,
         apiKeyId: made.doc.id,
       });
-    });
-
-    it("says who chose the default Layout and who asked to remove one, a key included", async () => {
-      const t = await boot();
-      const { card } = await site(t);
-      const layout = await created(t, LAYOUTS_SLUG, {
-        title: "Landing",
-        slug: unique("landing"),
-        status: "published",
-        areas: [{ area: "header", component: card }],
-      });
-      const admin = await holding(t, [
-        "read-layouts",
-        "update-layouts",
-        "publish-layouts",
-        MANAGE_SITE_PERMISSION,
-      ]);
-      const made = await t.nextly.apiKeys.create({
-        userId: admin.id,
-        name: "agent",
-        tokenType: "full-access",
-        expiresIn: "unlimited",
-      });
-      const asKey = {
-        kind: "api-key",
-        userId: admin.id,
-        apiKeyId: made.doc.id,
-      };
-
-      const bySession = await post(
-        admin.cookie,
-        ["layouts", layout, "make-default"],
-        {
-          dryRun: true,
-        }
-      );
-      expect(bySession.body.item).toMatchObject({
-        dryRun: true,
-        by: { kind: "user", userId: admin.id },
-      });
-      const byKey = await post(
-        { bearer: made.key },
-        ["layouts", layout, "make-default"],
-        {
-          dryRun: true,
-        }
-      );
-      expect(byKey.body.item).toMatchObject({ dryRun: true, by: asKey });
-      const removal = await post(
-        { bearer: made.key },
-        ["layouts", layout, "remove"],
-        {
-          action: "unpublish",
-          dryRun: true,
-        }
-      );
-      expect(removal.status).toBe(200);
-      expect(removal.body.item).toMatchObject({ dryRun: true, by: asKey });
-
-      // Applied, the settings record who chose the default with its kind:
-      // the key itself, then the person, never the key as its owner.
-      const chosenByKey = await post(
-        { bearer: made.key },
-        ["layouts", layout, "make-default"],
-        {}
-      );
-      expect(chosenByKey.status, JSON.stringify(chosenByKey.body)).toBe(200);
-      expect(
-        (
-          (await t.nextly.findSingle({
-            slug: PAGE_BUILDER_SETTINGS_SLUG,
-            depth: 0,
-            overrideAccess: true,
-          })) as { defaultLayoutChangedBy?: unknown }
-        ).defaultLayoutChangedBy
-      ).toBe(`api-key:${String(made.doc.id)}`);
-      const chosenByPerson = await post(
-        admin.cookie,
-        ["layouts", layout, "make-default"],
-        {}
-      );
-      expect(chosenByPerson.status).toBe(200);
-      expect(
-        (
-          (await t.nextly.findSingle({
-            slug: PAGE_BUILDER_SETTINGS_SLUG,
-            depth: 0,
-            overrideAccess: true,
-          })) as { defaultLayoutChangedBy?: unknown }
-        ).defaultLayoutChangedBy
-      ).toBe(`user:${admin.id}`);
     });
 
     describe("a component's definition", () => {
@@ -804,6 +721,7 @@ describe.each(getConfiguredTestDialects())(
         const { cookie } = await holding(t, [
           "read-site_components",
           "update-site_components",
+          ...PAGE_EDITOR_PERMISSIONS,
         ]);
 
         const added = await edit(cookie, card, {

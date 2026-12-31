@@ -97,9 +97,15 @@ export type {
   FileFormField,
   DateFormField,
   TimeFormField,
+  HiddenFieldPrefill,
   HiddenFormField,
   ConsentFormField,
   ConsentAnswer,
+  ChoiceOption,
+  ChoiceExtras,
+  ChoiceLayout,
+  ChoiceLimits,
+  OtherChoice,
 } from "./types";
 export { isKnownFormField, BUILT_IN_FORM_FIELD_TYPES } from "./types";
 

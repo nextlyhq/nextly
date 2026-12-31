@@ -13,8 +13,14 @@
  * the adapter lists its tables, else one probe per translated entity. Until it finishes, a write
  * inside a transaction refuses as it did before, failing closed; a failure is logged.
  *
+ * Stopped by the teardown of the services that started it (`stopCompanionReadinessWarmUp`), which
+ * waits for a read under way to finish before the connection can close: a command boots the app,
+ * runs its work and closes the connection at once, and a read begun after that failed on the
+ * closed pool, ending a successful command with a warning.
+ *
  * @module init/warm-companion-readiness
  */
+import { safeCode } from "../database/errors";
 import type { CompanionIntrospectAdapter } from "../domains/i18n/runtime/companion-io";
 import { resolveCompanionsReady } from "../domains/i18n/runtime/companion-readiness";
 import {
@@ -26,12 +32,67 @@ import type { Logger } from "../services/shared";
 
 import { awaitStartInFlight } from "./start-in-flight";
 
-/** The warm-up the last boot started; already settled before any boot. */
-let warmed: Promise<void> = Promise.resolve();
+/** One warm-up: whether its teardown stopped it, and the promise that settles once it ends. */
+interface WarmUp {
+  stopped: boolean;
+  stop: () => void;
+  done: Promise<void>;
+}
 
-/** A failure as its code alone: a driver's message can name a table or a credential. */
-const codeOf = (error: unknown): string =>
-  NextlyError.is(error) ? error.code : "UNKNOWN";
+/** The warm-up the last boot started; an ended one before any boot. */
+let current: WarmUp = {
+  stopped: true,
+  stop: () => {},
+  done: Promise.resolve(),
+};
+
+/** What a logged code may hold: a name or a driver code, never a sentence. */
+const CODE_TOKEN = /^[A-Za-z0-9_.$-]{1,64}$/;
+
+/** `value` when it reads as a code, else undefined. */
+const asToken = (value: unknown): string | undefined =>
+  typeof value === "string" && CODE_TOKEN.test(value) ? value : undefined;
+
+/**
+ * The error's class: its constructor's name, or its `name` where the constructor is the plain
+ * `Error`, as an adapter's `createDatabaseError` names one "DatabaseError".
+ */
+function errorClassOf(error: object): string | undefined {
+  const constructorName = asToken(
+    (error as { constructor?: { name?: unknown } }).constructor?.name
+  );
+  const name = asToken((error as { name?: unknown }).name);
+  if (constructorName !== undefined && constructorName !== "Error") {
+    return constructorName;
+  }
+  return name ?? constructorName;
+}
+
+/**
+ * The driver's code: MySQL's SQLSTATE where it gives one beside its own `ER_` code, else the
+ * code the database errors module reads (PostgreSQL's SQLSTATE, SQLite's `SQLITE_` code, a
+ * socket's `ECONNREFUSED`), from the error or the driver error it wraps.
+ */
+function driverCodeOf(error: object): string | undefined {
+  return (
+    asToken((error as { sqlState?: unknown }).sqlState) ??
+    asToken((error as { cause?: { sqlState?: unknown } }).cause?.sqlState) ??
+    asToken(safeCode(error))
+  );
+}
+
+/**
+ * A failure as a code alone: a NextlyError's own, else the error's class and the driver's code
+ * where it has one ("DatabaseError:42P01"). Never the message: a driver's names a table or a
+ * credential.
+ */
+function readinessFailureCode(error: unknown): string {
+  if (NextlyError.is(error)) return error.code;
+  if (error === null || typeof error !== "object") return "UNKNOWN";
+  const errorClass = errorClassOf(error) ?? "UNKNOWN";
+  const driverCode = driverCodeOf(error);
+  return driverCode === undefined ? errorClass : `${errorClass}:${driverCode}`;
+}
 
 /** Start resolving every translated entity's translation table; returns at once. */
 export function startCompanionReadinessWarmUp(deps: {
@@ -39,6 +100,25 @@ export function startCompanionReadinessWarmUp(deps: {
   registries: StoredRegistries;
   logger: Pick<Logger, "warn">;
 }): void {
+  let stop: () => void = () => {};
+  const stopped = new Promise<void>(resolve => {
+    stop = resolve;
+  });
+  const run: WarmUp = {
+    stopped: false,
+    stop: () => {
+      run.stopped = true;
+      stop();
+    },
+    done: Promise.resolve(),
+  };
+  current = run;
+  // A failure is logged only while the warm-up is wanted: once its teardown stopped it, nothing
+  // reads what it would have resolved, and a failure then is the teardown's, not the database's.
+  const warn = (message: string, error: unknown): void => {
+    if (run.stopped) return;
+    deps.logger.warn(message, { code: readinessFailureCode(error) });
+  };
   // Begun once the start in flight, if any, has handed its instance over, and
   // then after that turn, as the post-start tasks are. Registration calls this
   // part way through a start, and a turn alone ends at the start's next wait
@@ -46,33 +126,52 @@ export function startCompanionReadinessWarmUp(deps: {
   // start's own statements and on its time, and whether one was still running
   // when the start resolved was a matter of timing. On SQLite, whose driver
   // blocks, reads begun before the turn would run on the start's time as well.
-  warmed = awaitStartInFlight()
-    .then(() => new Promise<void>(resolve => setImmediate(resolve)))
-    .then(async () => {
-      let entities: Awaited<ReturnType<typeof storedLocalizableEntities>>;
-      try {
-        entities = await storedLocalizableEntities(deps.registries);
-      } catch (error) {
-        deps.logger.warn(
-          "The translated entities could not be listed to resolve their tables at boot",
-          { code: codeOf(error) }
-        );
-        return;
-      }
-      // All at once: one catalogue read where the adapter lists its tables, so the start's
-      // statements do not grow with the number of translated entities.
-      try {
-        await resolveCompanionsReady(
-          deps.adapter,
-          entities.map(entity => entity.companionTable)
-        );
-      } catch (error) {
-        deps.logger.warn(
-          "The translation tables' readiness could not be resolved at boot",
-          { code: codeOf(error) }
-        );
-      }
-    });
+  // A stop ends the wait at once: a start that fails part way releases its
+  // services, and that release waits for this, which would otherwise wait for
+  // the start.
+  run.done = Promise.race([
+    awaitStartInFlight().then(
+      () => new Promise<void>(resolve => setImmediate(resolve))
+    ),
+    stopped,
+  ]).then(async () => {
+    if (run.stopped) return;
+    let entities: Awaited<ReturnType<typeof storedLocalizableEntities>>;
+    try {
+      entities = await storedLocalizableEntities(deps.registries);
+    } catch (error) {
+      warn(
+        "The translated entities could not be listed to resolve their tables at boot",
+        error
+      );
+      return;
+    }
+    if (run.stopped) return;
+    // All at once: one catalogue read where the adapter lists its tables, so the start's
+    // statements do not grow with the number of translated entities.
+    try {
+      await resolveCompanionsReady(
+        deps.adapter,
+        entities.map(entity => entity.companionTable)
+      );
+    } catch (error) {
+      warn(
+        "The translation tables' readiness could not be resolved at boot",
+        error
+      );
+    }
+  });
+}
+
+/**
+ * Stop the warm-up the last boot started, for the teardown of its services, and settle once
+ * none of it runs. One that has not begun reading never does; a read under way finishes, so a
+ * teardown that awaits this before closing the connection leaves no read to land on a closed
+ * one. Never rejects.
+ */
+export function stopCompanionReadinessWarmUp(): Promise<void> {
+  current.stop();
+  return current.done;
 }
 
 /**
@@ -80,5 +179,5 @@ export function startCompanionReadinessWarmUp(deps: {
  * any published entry point.
  */
 export function companionReadinessWarmedForTests(): Promise<void> {
-  return warmed;
+  return current.done;
 }

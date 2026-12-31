@@ -54,6 +54,51 @@ export {
 export { undeclaredPluginRoutes } from "nextly/testing";
 
 /**
+ * Resolves once another session in the test's database waits on a lock: a
+ * concurrency test's barrier for the moment one of two racing writes is known
+ * to be blocked, rather than a delay. PostgreSQL and MySQL; release what the
+ * test holds in a `finally`. @experimental
+ */
+export { untilSomeoneWaitsOnALock } from "nextly/testing";
+
+/**
+ * `archiveTestKit`: a plugin's `contributes.archive` run through the calls
+ * core makes, on a site `createTestNextly` booted with the plugin. It writes
+ * what an export or a backup would hold of the plugin's data (its tables a
+ * page at a time, its collections, Singles and settings rows) through the
+ * same label filter an archive uses, imports table parts back with an ID
+ * map, rewrites an entry's references, and asks for the rebuild.
+ * `findSeededSecrets` scans the parts for secrets the test seeded.
+ *
+ * ```ts
+ * import { archiveTestKit, createTestNextly, findSeededSecrets } from "@nextlyhq/plugin-sdk/testing";
+ *
+ * const t = await createTestNextly({ plugins: [myPlugin] });
+ * const { parts } = await archiveTestKit(t).export({ kind: "export", includePersonal: false });
+ * expect(
+ *   findSeededSecrets(
+ *     parts.map(part => ({ where: part.where, content: JSON.stringify(part.rows) })),
+ *     [{ label: "api key", value: seededKey }]
+ *   )
+ * ).toEqual([]);
+ * ```
+ *
+ * @experimental With the archive hook it tests.
+ */
+export {
+  archiveTestKit,
+  findSeededSecrets,
+  type ArchivePart,
+  type ArchiveTestExport,
+  type ArchiveTestImport,
+  type ArchiveTestKit,
+  type OutgoingProfile,
+  type OutputPart,
+  type SeededSecret,
+  type SecretSighting,
+} from "nextly/testing";
+
+/**
  * The aborted-transaction guard, for a suite booting against a real PostgreSQL server.
  *
  * `createTestNextly` records any transaction it leaves in PostgreSQL's aborted state, which is the

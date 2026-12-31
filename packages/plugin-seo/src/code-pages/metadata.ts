@@ -30,12 +30,15 @@ import {
   type PluginContext,
 } from "@nextlyhq/plugin-sdk";
 import type { contentPageMetadata } from "nextly/runtime";
+import type * as NextlyRuntime from "nextly/runtime";
 
 import { keptSeoContext } from "../not-found/report";
 import { textOf } from "../plain-values";
 import { SEO_PLUGIN_NAME } from "../settings/contract";
 
+import { isNextBuild } from "./building";
 import { CODE_PAGES_CACHE_PART, codePagesSlug } from "./collection";
+import { recordBuiltCodePage } from "./connections";
 import {
   codeAddressOf,
   codePageDocument,
@@ -107,6 +110,83 @@ async function readRow(address: string): Promise<CodePageRead | null> {
   return { collection: codePagesSlug(ctx), row: row ?? null };
 }
 
+/** `nextly/runtime`, as the page loads it. */
+type Runtime = typeof NextlyRuntime;
+
+/**
+ * Record, while `next build` renders the site, the page built in code at
+ * `address` as one this build has (`code-pages/connections`), starting Nextly
+ * first where nothing in the build worker has; nothing while the site is
+ * served.
+ *
+ * Under Cache Components this runs inside a cached read. Next.js waits for
+ * cached reads while it prerenders, never for a query awaited outside one:
+ * once none is pending it ends the prerender, and a cached read started after
+ * that is refused. Awaited outside, the start and the record outlasted the
+ * prerender, so the page's SEO was read after it ended and its route was
+ * built as dynamic. The read is keyed by this build process as well as the
+ * address, so each process records each page it renders once, whatever a
+ * cache kept from an earlier build, and answers the same page's next render
+ * from memory. Without Cache Components nothing ends a prerender early, and
+ * the record is made directly, so no cache keeps an entry for it.
+ */
+async function recordWhileBuilt(
+  runtime: Runtime,
+  address: string
+): Promise<void> {
+  if (!isNextBuild()) return;
+  const record = async (): Promise<null> => {
+    const ctx = await startedSeoContext();
+    if (ctx !== undefined) await recordBuiltCodePage(ctx, address);
+    return null;
+  };
+  if (!runtime.cachedReadRegistered()) {
+    await record();
+    return;
+  }
+  await runtime.cachedFind(record, {
+    // The process's start time is the same through its life and differs
+    // between processes: Next.js lets a prerender read it, as it does not
+    // the clock.
+    keyParts: [
+      "nextly-seo-built-code-page",
+      String(performance.timeOrigin),
+      address,
+    ],
+    tags: [],
+  });
+}
+
+/**
+ * Whether this build process has said why a page could not be recorded: once
+ * explains every page the build's record then misses, where a warning per
+ * page would fill the build's log with one cause.
+ */
+let recordFailureWarned = false;
+
+/**
+ * Say, once for this build process, that the page at `address` could not be
+ * recorded as one this build has, for a reason other than Nextly being
+ * unavailable (which fails the build instead). The page is still built with
+ * its SEO; only the build's record misses it, so the running site lists it
+ * where its build files confirm it.
+ */
+function warnRecordFailed(address: string, error: unknown): void {
+  if (recordFailureWarned) return;
+  recordFailureWarned = true;
+  const message =
+    "A page built in code could not be recorded as one this build has, so the running site lists the pages this build misses only where its build files confirm them";
+  const logger = keptSeoContext()?.logger;
+  if (logger !== undefined) {
+    logger.warn(message, { path: address, error });
+    return;
+  }
+  // Nextly did not start, so the plugin has no logger of its own yet.
+  console.warn(
+    `[nextly-seo] ${message} (${address}): ${error instanceof Error ? error.message : String(error)}`
+  );
+}
+
 /** The arguments `contentPageMetadata` and `contentPageStructuredData` take. */
 type CodePageAsk = Parameters<typeof contentPageMetadata>;
 
@@ -129,6 +209,18 @@ async function codePageAsk(
     });
   }
   const runtime = await import("nextly/runtime");
+  // While the site is built, the page is recorded as one this build has,
+  // here rather than where its head is answered: a build may reuse a head a
+  // cache kept from an earlier one, and the page is this build's all the same.
+  try {
+    await recordWhileBuilt(runtime, address);
+  } catch (error) {
+    // Nextly unavailable fails the build, as below; anything else costs the
+    // record alone, and is said once for the build so a page its record
+    // misses can be explained.
+    failRenderWhenUnavailable(error);
+    warnRecordFailed(address, error);
+  }
   // A worker whose cache already holds the row reads nothing that would
   // start Nextly, and the page's head is asked of the SEO plugin only once
   // it has started: so a start not made yet is awaited here.

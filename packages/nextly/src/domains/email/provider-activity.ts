@@ -23,7 +23,7 @@
  */
 
 import type { RequestActor } from "../../auth/request-actor";
-import type { ActivityLogAction } from "../../services/dashboard/activity-log-service";
+import type { RecordedActivityAction } from "../../services/dashboard/activity-log-service";
 import {
   changedTopLevelFields,
   recordSettingsActivity,
@@ -40,7 +40,7 @@ export const EMAIL_PROVIDER_ACTIVITY_COLLECTION = "email-providers";
 
 /** One recorded provider mutation. */
 export interface EmailProviderActivityInput {
-  action: ActivityLogAction;
+  action: RecordedActivityAction;
   /** The provider row's id. */
   providerId: string;
   /** The provider's name at the time of the action, for the feed heading. */

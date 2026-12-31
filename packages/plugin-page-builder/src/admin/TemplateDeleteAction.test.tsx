@@ -93,7 +93,12 @@ function answer(
       templateReadable: true,
       templateAllowed: true,
       mayCreateTemplate: false,
-      mayGiveDesign: true,
+      alternates: [],
+      picks: {},
+      mayPick: false,
+      mayMakeTemplate: false,
+      servedBySite: null,
+      address: "/blog",
       entry: options.entry ?? null,
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },
@@ -135,6 +140,99 @@ afterEach(() => {
   writes.length = 0;
   writeAnswer = () => Promise.resolve({ message: "", item: {} });
   dryRunAnswer = () => judged([]);
+});
+
+describe("deleting an alternate template", () => {
+  const withAlternate = (): EntryDesignsResponse => {
+    const base = answer({ none: true });
+    return {
+      ...base,
+      meta: {
+        ...base.meta,
+        alternates: [
+          { id: "a1", title: "Blog post · Featured", status: "published" },
+        ],
+      },
+    };
+  };
+  const counted = (uses: number): Promise<unknown> =>
+    Promise.resolve({
+      message: "",
+      item: { dryRun: true, kind: "delete-template", refusals: [], uses },
+    });
+
+  it("says first how many posts use it, and that they are shown with the default after", async () => {
+    designs = withAlternate();
+    dryRunAnswer = () => counted(3);
+    const close = open("a1");
+
+    const dialog = screen.getByRole("alertdialog", {
+      name: 'Delete "Blog post · Featured"?',
+    });
+    // While the dry run is out, it is counting, never a number guessed.
+    expect(
+      within(dialog).getByText("Checking how many posts use it…")
+    ).toBeTruthy();
+    expect(
+      await within(dialog).findByText(
+        "Used by 3 posts. They are shown with Blog post (the default) after the delete."
+      )
+    ).toBeTruthy();
+    fireEvent.click(await confirmButton("Delete template"));
+    await waitFor(() => expect(close).toHaveBeenCalledWith("deleted"));
+    expect(writes).toEqual([
+      dryRunOf("a1"),
+      { action: { kind: "delete-template", id: "a1" } },
+    ]);
+  });
+
+  it("says one post, or none, in so many words", async () => {
+    designs = withAlternate();
+    dryRunAnswer = () => counted(1);
+    open("a1");
+    expect(
+      await screen.findByText(
+        "Used by 1 post. It is shown with Blog post (the default) after the delete."
+      )
+    ).toBeTruthy();
+    cleanup();
+    designs = withAlternate();
+    dryRunAnswer = () => counted(0);
+    open("a1");
+    expect(
+      await screen.findByText("Used by 0 posts. Nothing on the site changes.")
+    ).toBeTruthy();
+  });
+
+  it("claims no count once the dry run refuses the delete", async () => {
+    designs = withAlternate();
+    dryRunAnswer = () => judged(["This can't go."]);
+    open("a1");
+    const dialog = screen.getByRole("alertdialog");
+    expect(await within(dialog).findByText("This can't go.")).toBeTruthy();
+    expect(within(dialog).queryByText(/Checking how many/)).toBeNull();
+    expect(within(dialog).queryByText(/Used by/)).toBeNull();
+  });
+
+  it("says why a default with alternates is not deleted, and offers no delete", async () => {
+    designs = withAlternate();
+    dryRunAnswer = () =>
+      judged([
+        "This is the collection's default template, and the collection has other templates. Delete those first: every entry that picks none is drawn with the default.",
+      ]);
+    open("t1");
+    const dialog = screen.getByRole("alertdialog");
+    expect(
+      await within(dialog).findByText(
+        /This is the collection's default template, and the collection has other templates/
+      )
+    ).toBeTruthy();
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Delete template" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+  });
 });
 
 describe("deleting a template", () => {

@@ -14,6 +14,11 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 
 import { bindingFieldsRoute } from "../binding-fields-route";
+import {
+  alertFollowsPass,
+  bindingsToFixKind,
+  reportBindingsToFix,
+} from "../bindings-report/alert";
 import { schemaFingerprint } from "../bindings-report/fingerprint";
 import { BINDINGS_REPORT_JOB } from "../bindings-report/job";
 import { layoutRegionsOf } from "../bindings-report/layout-regions";
@@ -37,7 +42,10 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import { readLayoutSettings } from "../default-layout/store";
+import {
+  defaultsFingerprint,
+  readLayoutSettings,
+} from "../default-layout/store";
 import {
   documentHosts,
   siteHostReader,
@@ -94,6 +102,10 @@ export function bindingReportParts(def: Definition): BindingReportParts {
     namedQueries: namedQuerySource,
     // The site's blocks, whose definitions the bindings are read by.
     blocks: def.blocks,
+    // Where templates live and what each draws, the same targets a save
+    // judges a template's bindings with, so the report reads a template's
+    // bindings against the collection it draws.
+    templates: () => state.composition?.templates,
     // Documents read as the walk reads them, and the components they place as
     // visitors are served them.
     reading: () => {
@@ -114,6 +126,8 @@ export function bindingReportParts(def: Definition): BindingReportParts {
             : layoutRegionsOf(at, {
                 pages: ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG,
                 slugs: setup.slugs,
+                components:
+                  ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
               });
         },
         components: async (id, draft) => {
@@ -222,7 +236,7 @@ export function bindingReportParts(def: Definition): BindingReportParts {
     const site = state.rewriteInstall?.site;
     if (ctx === null || site === undefined) return "paused" as const;
     const walk = siteWalkSource(site);
-    return runFullCheck(
+    const outcome = await runFullCheck(
       {
         documents: cursor => walk.documents(cursor),
         cursorOf: document => walk.cursorOf(document),
@@ -238,8 +252,8 @@ export function bindingReportParts(def: Definition): BindingReportParts {
                 state.rewriteInstall?.store.collection ?? COMPONENTS_SLUG,
                 state.defaultLayoutSetup?.slugs.layouts ?? LAYOUTS_SLUG,
               ]);
-              // And the site's default Layout, which every page naming none
-              // is drawn in.
+              // And the site's defaults, the Layout and each part's own,
+              // which every page following the site is drawn with.
               const setup = state.defaultLayoutSetup;
               if (setup === null) return saves;
               const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
@@ -247,13 +261,41 @@ export function bindingReportParts(def: Definition): BindingReportParts {
                 await getCachedNextly(),
                 setup.slugs
               );
-              return `${saves}|default:${settings.defaultLayout ?? ""}`;
+              return `${saves}|${defaultsFingerprint(settings)}`;
             },
           }),
       },
       bindingReportDeps,
       deadline
     );
+    // Once counted, the Inbox alert follows the report: recorded while it
+    // holds a broken binding, fixed once it holds none. The kind is the one
+    // this site declared, addressed by its pages collection as installed. A
+    // pass that paused, or ran to its deadline, leaves it to the next pass.
+    if (!alertFollowsPass(outcome, deadline)) return outcome;
+    await followWithAlert(
+      ctx,
+      bindingsToFixKind(
+        bindingsVisibleTo,
+        ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG
+      )
+    );
+    return outcome;
+  };
+  /** Record or fix the alert by the report's rows, where the Inbox is on. */
+  const followWithAlert = async (
+    ctx: InitContext,
+    kind: ReturnType<typeof bindingsToFixKind>
+  ) => {
+    const notices = ctx.notices;
+    const store = bindingReportDeps.store();
+    if (notices === undefined || store === null) return;
+    try {
+      await reportBindingsToFix(notices, kind, await store.list());
+    } catch {
+      // Core has logged the failed call with the plugin and the kind; the
+      // report itself stands, and the next pass records again.
+    }
   };
   return { bindingReportDeps, bindingsVisibleTo, bindingReportPass };
 }
@@ -336,6 +378,7 @@ export function routesForBindings(
     unbindPlan: unbindPlanRoute({
       limits: () => opts.limits ?? DEFAULT_LIMITS,
       blocks: def.blocks,
+      namedQueries: def.namedQuerySource,
     }),
     // The documents whose bindings no longer fit, for those who edit
     // pages, each listed only when the caller may read it.

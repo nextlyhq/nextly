@@ -1,18 +1,20 @@
 ---
 title: Starter pages
-description: Register ready-made page bodies in code that authors start a new page from, copied once and drawn in the site's own colours and fonts.
+description: Register ready-made page bodies in code that authors start an empty page from, copied once and drawn in the site's own colours and fonts.
 ---
 
 A **starter page** is a ready-made page body: a hero, a few sections, a call to action.
-An author picks one when making a page, in the New page dialog's **Start from**, or on an
-empty page's **or start from a page** row in the builder, and gets a finished-looking page
-in the site's own colours and fonts.
+An author picks one on an empty page in the builder, under **Or start from a ready-made
+page (N)**, which opens the starter pages in place, and gets a finished-looking page in the
+site's own colours and fonts. The New page dialog asks only for a title; the page then
+opens empty in the builder, where its starter pages are offered. While a site offers none,
+the empty page says nothing about ready-made pages.
 
 A starter page is copied once. Its blocks become the page's own, each with a new id: a
 later change to the starter page never reaches a page made from it, and a change on the
-page never reaches the starter page. It fills the page body only. The header and footer are the ones the
-author chose in the dialog. In the builder, starting an empty page from one is a single
-step, and one Undo empties the page again.
+page never reaches the starter page. It fills the page body only: the header and footer
+are the page's own. Starting an empty page from one is a single step, and one Undo empties
+the page again.
 
 Starter pages are experimental: the contract may change before the page builder is stable.
 
@@ -87,7 +89,10 @@ ones.
 
 ## The page builder's own starter pages
 
-The page builder ships five starter pages, listed before any you register:
+The page builder ships five starter pages. They are **off by default**: a site offers only
+the starter pages registered in code until it turns the five on (see
+[Turn on the page builder's own starter pages](#turn-on-the-page-builders-own-starter-pages)).
+Turned on, they are listed before any you register:
 
 - **Landing**: what the business does, three reasons to choose it, how it works in three
   steps, a customer's words and a closing call to act.
@@ -105,17 +110,21 @@ text, in light and dark. Their words describe an example business, so the previe
 new page look finished: replace them with your own. Their Images are empty until you
 choose a picture. A Form keeps its answers nowhere until you set its **Send to** address.
 
-## Hide the page builder's own starter pages
+## Turn on the page builder's own starter pages
 
-The page builder lists its own starter pages beside yours. To list only the ones
-registered in code, turn them off:
+`builtInStarterPages` defaults to `false`, so an empty page offers only the starter pages
+your site and its plugins register. To offer the five beside them, turn them on:
 
 ```ts
 pageBuilder({
   starterPages: [welcome],
-  builtInStarterPages: false,
+  builtInStarterPages: true,
 });
 ```
+
+A site that relied on the five before this default changed sets `builtInStarterPages: true`
+to keep offering them. Pages already made from one are not affected: a starter page is
+copied once, so those pages keep their blocks either way.
 
 ## From a plugin
 
@@ -210,7 +219,7 @@ pageBuilder({
 ```
 
 Every one of the page builder's own starter pages fits within **6 levels, 100 blocks and
-64 KB**. A site whose limits are at least these offers all of them. Below that, the ones that
+64 KB**. A site that turns them on, with limits of at least these, offers all of them. Below that, the ones that
 don't fit show as unavailable ("Needs 5 levels of nesting; this site allows 4."), and the server
 log says once at start-up which ones and why:
 

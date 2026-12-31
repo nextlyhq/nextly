@@ -16,6 +16,8 @@
 import { AccordionContent, AccordionItem } from "@nextlyhq/ui";
 import * as React from "react";
 
+// A chrome element's client rectangle, read where every rectangle is.
+import { boxInFrameViewport as clientBox } from "../../canvas/geometry-dom";
 import { SectionHeading } from "../panel-section";
 import {
   SettingSlot,
@@ -33,6 +35,7 @@ import {
 import { SectionHeld } from "./section-held";
 import type { StyleFieldSurroundings } from "./style-field-surroundings";
 import { useFieldTarget } from "./style-field-target";
+import { setCount } from "./style-inspector";
 import { StylePropertyFields } from "./style-property-fields";
 
 /**
@@ -40,14 +43,9 @@ import { StylePropertyFields } from "./style-property-fields";
  * Panel state, like a section's folds: what the author chose to look at, not
  * anything the page stores. A property holding a value is drawn whatever this
  * says, so it hides nothing set; it starts empty for the next block.
- *
- * `used` says the author has added or removed a property on this block, so
- * the section they are working in stays open, as a section holding a value
- * opens, even once its last value is removed.
  */
 export function useAddedProperties(nodeId: string): {
   readonly added: ReadonlySet<string>;
-  readonly used: boolean;
   readonly add: (id: string) => void;
   readonly remove: (id: string) => void;
 } {
@@ -55,6 +53,9 @@ export function useAddedProperties(nodeId: string): {
     readonly nodeId: string;
     readonly ids: ReadonlySet<string>;
   }>(() => ({ nodeId, ids: EMPTY }));
+  // Another block selected starts afresh, so coming back to this one later
+  // finds nothing added rather than what was added before.
+  if (held.nodeId !== nodeId) setHeld({ nodeId, ids: EMPTY });
   const mine = held.nodeId === nodeId;
   const change = (next: (ids: Set<string>) => void) =>
     setHeld(current => {
@@ -64,8 +65,6 @@ export function useAddedProperties(nodeId: string): {
     });
   return {
     added: mine ? held.ids : EMPTY,
-    // A change made here for this block, which only an add or a remove makes.
-    used: mine && held.ids !== EMPTY,
     add: id => change(ids => ids.add(id)),
     remove: id => change(ids => ids.delete(id)),
   };
@@ -101,7 +100,7 @@ export function CssPropertiesSection({
     >
       <SectionHeading
         label={label}
-        holdsValues={extras.some(each => each.row.set)}
+        holds={setCount(extras.map(each => each.row))}
       />
       <AccordionContent>
         <CssPropertiesBody
@@ -373,6 +372,41 @@ function AddCssProperty({
   );
 }
 
+/**
+ * Scroll the panel holding `element` so its bottom edge is in view, its top
+ * kept in view first where it is taller than the panel. Only the panel that
+ * scrolls moves: `scrollIntoView` scrolled every box around it as well, the
+ * builder's own frame among them, pushing the whole editor up the window.
+ */
+function keepInPanel(element: HTMLElement): void {
+  let panel = element.parentElement;
+  while (
+    panel !== null &&
+    !/(auto|scroll)/.test(getComputedStyle(panel).overflowY)
+  ) {
+    panel = panel.parentElement;
+  }
+  if (panel === null) return;
+  const box = clientBox(element);
+  const view = clientBox(panel);
+  const below = box.y + box.height - (view.y + view.height);
+  if (below <= 0) return;
+  panel.scrollTop += Math.min(below, Math.max(0, box.y - view.y));
+}
+
+/**
+ * Scroll `list` so `option` is in its view, nearest edge first. The list
+ * alone: `scrollIntoView` scrolled every box around it as well, the section
+ * clipping the picker among them, which hid the results above it.
+ */
+function scrollWithin(list: HTMLElement, option: HTMLElement): void {
+  const at = clientBox(option);
+  const view = clientBox(list);
+  const below = at.y + at.height - (view.y + view.height);
+  if (at.y < view.y) list.scrollTop -= view.y - at.y;
+  else if (below > 0) list.scrollTop += below;
+}
+
 /** The picker's search field and the list it narrows. */
 function CssPropertyPicker({
   id,
@@ -390,10 +424,21 @@ function CssPropertyPicker({
   const listId = `${id}-list`;
   const search = React.useRef<HTMLInputElement | null>(null);
   // Into the search as the list opens, so the author types at once.
-  React.useEffect(() => search.current?.focus(), []);
+  // Without scrolling: focus scrolled every box around the field into
+  // line, the builder's own frame among them, pushing the editor up the
+  // window. The panel alone is scrolled, below.
+  React.useEffect(() => search.current?.focus({ preventScroll: true }), []);
   const listed = addable.filter(entry => pickerMatches(entry, query));
   const current = listed[Math.min(active, listed.length - 1)];
   const list = React.useRef<HTMLUListElement | null>(null);
+  // The whole picker kept in view as it opens and as its results change:
+  // opened at the panel's end, its list ran past the panel's bottom edge.
+  // First, so the chosen option below is then in view of every box but the
+  // list's own, and only the list scrolls to it.
+  const root = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    if (root.current !== null) keepInPanel(root.current);
+  }, [query]);
   // The chosen option kept in view: focus stays in the search field, so
   // moving the choice from the keyboard doesn't scroll the list by itself.
   const currentId = current?.id;
@@ -402,7 +447,9 @@ function CssPropertyPicker({
     const option = [
       ...(list.current?.querySelectorAll<HTMLElement>("[data-css-id]") ?? []),
     ].find(each => each.dataset.cssId === currentId);
-    option?.scrollIntoView({ block: "nearest" });
+    if (option !== undefined && list.current !== null) {
+      scrollWithin(list.current, option);
+    }
   }, [currentId]);
   const optionId = (entry: CssPropertyRow) => `${id}-${entry.id}`;
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -422,7 +469,7 @@ function CssPropertyPicker({
     }
   };
   return (
-    <div className="nx-css-picker" id={id}>
+    <div ref={root} className="nx-css-picker" id={id}>
       <input
         ref={search}
         type="search"

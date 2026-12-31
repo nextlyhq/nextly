@@ -25,6 +25,7 @@ import { Input } from "@nextlyhq/ui";
 import { Lock } from "lucide-react";
 import { useId, type JSX } from "react";
 import {
+  get,
   useController,
   type Control,
   type FieldValues,
@@ -37,6 +38,8 @@ import {
   TEMPLATE_ROUTING_ROUTE_PATH,
   type TemplateRoutingAccess,
 } from "../templates/template-actions-contract";
+import { TEMPLATE_ALTERNATE_OF_FIELD } from "../templates/template-preview-contract";
+import { TEMPLATE_ROUTING_WORDS } from "../templates/template-routing-words";
 
 export interface TemplateAddressFieldProps<
   TFieldValues extends FieldValues = FieldValues,
@@ -99,7 +102,7 @@ export function addressFieldView(
         ? { editable: true, note: null, locked: false }
         : {
             editable: false,
-            note: "Only someone allowed to manage template routing can set or change this address.",
+            note: TEMPLATE_ROUTING_WORDS.onlyTheyCanSetThis,
             locked: true,
           };
   }
@@ -173,13 +176,26 @@ export function TemplateAddressField<
   readOnly = false,
   disabled = false,
 }: TemplateAddressFieldProps<TFieldValues>): JSX.Element {
-  const { field, fieldState } = useController({ name, control });
+  const { field, fieldState, formState } = useController({ name, control });
   const answer = useRoutingAnswer();
   const view = addressFieldView({ readOnly, disabled }, answer);
   const answerPending = answer.state === "pending";
   const noteId = useId();
   const { label, placeholder } = declaredText(declaration);
   const value = typeof field.value === "string" ? field.value : "";
+  // An alternate has no address of its own: its entries are served at the
+  // one its collection's default stores, which the guard keeps to it.
+  const alternateOf: unknown = get(
+    formState.defaultValues,
+    TEMPLATE_ALTERNATE_OF_FIELD
+  );
+  if (typeof alternateOf === "string" && alternateOf !== "") {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {TEMPLATE_ROUTING_WORDS.alternateHasNoAddress}
+      </p>
+    );
+  }
   return (
     <div className="flex flex-col gap-1.5">
       <Input

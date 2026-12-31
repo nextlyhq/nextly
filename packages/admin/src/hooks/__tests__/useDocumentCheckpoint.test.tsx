@@ -33,6 +33,8 @@ function inDocument(
     locale?: string;
     /** The editor's reading of the autosave setting; omitted, it said nothing. */
     keepsRecoveryPoints?: boolean;
+    /** The version the editor's edits began from, as it hands it down. */
+    recordingVersion?: () => string | undefined;
   } = {}
 ) {
   const {
@@ -41,6 +43,7 @@ function inDocument(
     documentId = "e1",
     locale,
     keepsRecoveryPoints,
+    recordingVersion,
   } = options;
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
@@ -50,6 +53,7 @@ function inDocument(
         entryId={documentId ?? undefined}
         isCreateMode={false}
         keepsRecoveryPoints={keepsRecoveryPoints}
+        recordingVersion={recordingVersion}
       >
         <EntryLocaleProvider
           value={{
@@ -288,5 +292,47 @@ describe("what switches recording off", () => {
     act(() => void vi.advanceTimersByTime(DEBOUNCE));
 
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("records the version the editor's edits began from, as the editor's own recording does", async () => {
+    // Without it, a restore of this point is judged by whatever version is on
+    // screen then, and an older copy saves over newer work unrefused.
+    const { result } = renderHook(
+      () =>
+        useDocumentCheckpoint({
+          snapshot: { title: "Hi" },
+          debounceMs: DEBOUNCE,
+        }),
+      { wrapper: inDocument({ recordingVersion: () => "3" }) }
+    );
+
+    act(() => result.current.schedule());
+    act(() => void vi.advanceTimersByTime(DEBOUNCE));
+
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    expect(saveSpy).toHaveBeenCalledWith(
+      { kind: "collection", slug: "posts", entryId: "e1" },
+      { title: "Hi", _rev: "3" },
+      null
+    );
+  });
+
+  it("records the version as it stands at flush, not when it was scheduled", async () => {
+    let version = "3";
+    const { result } = renderHook(
+      () =>
+        useDocumentCheckpoint({
+          snapshot: { title: "Hi" },
+          debounceMs: DEBOUNCE,
+        }),
+      { wrapper: inDocument({ recordingVersion: () => version }) }
+    );
+
+    act(() => result.current.schedule());
+    version = "4";
+    act(() => void vi.advanceTimersByTime(DEBOUNCE));
+
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    expect(saveSpy.mock.calls[0]?.[1]).toEqual({ title: "Hi", _rev: "4" });
   });
 });

@@ -1,0 +1,1150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nextlyhq.com/schemas/archive/v1/manifest.schema.json",
+  "title": "Nextly archive manifest",
+  "description": "manifest.json, the first entry of a .nextly file: what it holds, and the SHA-256 of every part.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "format": { "type": "string", "const": "nextly-archive" },
+        "formatVersion": { "type": "number", "const": 1 },
+        "profile": { "type": "string", "const": "export" },
+        "encryption": { "type": "null" },
+        "nextlyVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The version of Nextly that made the file."
+        },
+        "madeAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "An instant in ISO 8601, in UTC or with an offset."
+        },
+        "madeBy": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["person", "agent", "system"],
+                  "description": "person: someone signed in. agent: an AI agent or an API key acting for someone. system: Nextly itself, such as a scheduled run."
+                },
+                "id": {
+                  "anyOf": [
+                    { "type": "string", "maxLength": 255 },
+                    { "type": "null" }
+                  ]
+                },
+                "name": {
+                  "anyOf": [
+                    { "type": "string", "maxLength": 255 },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "required": ["kind", "id", "name"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "madeFor": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["person", "agent", "system"],
+                  "description": "person: someone signed in. agent: an AI agent or an API key acting for someone. system: Nextly itself, such as a scheduled run."
+                },
+                "id": {
+                  "anyOf": [
+                    { "type": "string", "maxLength": 255 },
+                    { "type": "null" }
+                  ]
+                },
+                "name": {
+                  "anyOf": [
+                    { "type": "string", "maxLength": 255 },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "required": ["kind", "id", "name"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ],
+          "description": "The person the file was made for, when someone made it for them."
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "database": {
+              "type": "string",
+              "enum": ["postgresql", "mysql", "sqlite"]
+            }
+          },
+          "required": ["database"],
+          "additionalProperties": false
+        },
+        "schemaHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The SHA-256 of the schema part, so a site can tell at once whether its own schema is the same."
+        },
+        "languages": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "default": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 35
+                },
+                "all": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": { "type": "string", "minLength": 1, "maxLength": 35 }
+                }
+              },
+              "required": ["default", "all"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ],
+          "description": "The site's languages; null where the site has none set up."
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+              "version": { "type": "string" }
+            },
+            "required": ["name", "version"],
+            "additionalProperties": false
+          }
+        },
+        "notIncluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "plugin": { "type": "string", "minLength": 1, "maxLength": 255 },
+              "tables": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1, "maxLength": 255 }
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "no-archive-hook",
+                  "plugin-disabled",
+                  "not-in-archive-hook"
+                ]
+              }
+            },
+            "required": ["plugin", "tables", "reason"],
+            "additionalProperties": false
+          },
+          "description": "Plugins whose own tables the file leaves out, and why."
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "boolean",
+              "description": "Whether version history is in the file."
+            },
+            "mediaFiles": {
+              "type": "boolean",
+              "description": "Whether media files are in the file, or only their records."
+            }
+          },
+          "required": ["history", "mediaFiles"],
+          "additionalProperties": false
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "singles": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "versions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "media": {
+              "type": "object",
+              "properties": {
+                "records": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "folders": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "fileBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["records", "folders", "files", "fileBytes"],
+              "additionalProperties": false
+            },
+            "pluginRows": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "additionalProperties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          },
+          "required": ["entries", "singles", "versions", "media", "pluginRows"],
+          "additionalProperties": false
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "schema" },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  }
+                },
+                "required": ["kind", "path", "sha256", "bytes"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "settings" },
+                  "mark": {
+                    "type": "string",
+                    "enum": ["content", "site"],
+                    "description": "content: moves with content to another site. site: describes this site only, and is in a backup alone."
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  }
+                },
+                "required": ["kind", "mark", "path", "sha256", "bytes"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "content" },
+                  "collection": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "collection",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "lines"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "single" },
+                  "single": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  }
+                },
+                "required": ["kind", "single", "path", "sha256", "bytes"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "versions" },
+                  "scope": {
+                    "type": "string",
+                    "enum": ["collection", "single"],
+                    "description": "Whether the history is a collection's or a Single's."
+                  },
+                  "of": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "description": "The collection's or Single's slug."
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "scope",
+                  "of",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "lines"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "media-folders" },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": ["kind", "path", "sha256", "bytes", "lines"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "media-index" },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": ["kind", "path", "sha256", "bytes", "lines"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "plugin" },
+                  "plugin": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "table": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "description": "The table's name in the database."
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "plugin",
+                  "table",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "lines"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "description": "Every part the file holds, each listed once, in its order."
+        }
+      },
+      "required": [
+        "format",
+        "formatVersion",
+        "profile",
+        "encryption",
+        "nextlyVersion",
+        "madeAt",
+        "madeBy",
+        "madeFor",
+        "source",
+        "schemaHash",
+        "languages",
+        "plugins",
+        "notIncluded",
+        "options",
+        "counts",
+        "parts"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "format": { "type": "string", "const": "nextly-archive" },
+        "formatVersion": { "type": "number", "const": 1 },
+        "profile": { "type": "string", "const": "backup" },
+        "encryption": {
+          "type": "object",
+          "properties": {
+            "algorithm": { "type": "string", "const": "aes-256-gcm" },
+            "keyFingerprint": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "The SHA-256 of the key every part is encrypted under; never the key."
+            }
+          },
+          "required": ["algorithm", "keyFingerprint"],
+          "additionalProperties": false
+        },
+        "nextlyVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The version of Nextly that made the file."
+        },
+        "madeAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "An instant in ISO 8601, in UTC or with an offset."
+        },
+        "madeBy": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["person", "agent", "system"],
+                  "description": "person: someone signed in. agent: an AI agent or an API key acting for someone. system: Nextly itself, such as a scheduled run."
+                },
+                "id": {
+                  "anyOf": [
+                    { "type": "string", "maxLength": 255 },
+                    { "type": "null" }
+                  ]
+                },
+                "name": {
+                  "anyOf": [
+                    { "type": "string", "maxLength": 255 },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "required": ["kind", "id", "name"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "madeFor": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["person", "agent", "system"],
+                  "description": "person: someone signed in. agent: an AI agent or an API key acting for someone. system: Nextly itself, such as a scheduled run."
+                },
+                "id": {
+                  "anyOf": [
+                    { "type": "string", "maxLength": 255 },
+                    { "type": "null" }
+                  ]
+                },
+                "name": {
+                  "anyOf": [
+                    { "type": "string", "maxLength": 255 },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "required": ["kind", "id", "name"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ],
+          "description": "The person the file was made for, when someone made it for them."
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "database": {
+              "type": "string",
+              "enum": ["postgresql", "mysql", "sqlite"]
+            }
+          },
+          "required": ["database"],
+          "additionalProperties": false
+        },
+        "schemaHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The SHA-256 of the schema part, so a site can tell at once whether its own schema is the same."
+        },
+        "languages": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "default": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 35
+                },
+                "all": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": { "type": "string", "minLength": 1, "maxLength": 35 }
+                }
+              },
+              "required": ["default", "all"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ],
+          "description": "The site's languages; null where the site has none set up."
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+              "version": { "type": "string" }
+            },
+            "required": ["name", "version"],
+            "additionalProperties": false
+          }
+        },
+        "notIncluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "plugin": { "type": "string", "minLength": 1, "maxLength": 255 },
+              "tables": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1, "maxLength": 255 }
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "no-archive-hook",
+                  "plugin-disabled",
+                  "not-in-archive-hook"
+                ]
+              }
+            },
+            "required": ["plugin", "tables", "reason"],
+            "additionalProperties": false
+          },
+          "description": "Plugins whose own tables the file leaves out, and why."
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "boolean",
+              "description": "Whether version history is in the file."
+            },
+            "mediaFiles": {
+              "type": "boolean",
+              "description": "Whether media files are in the file, or only their records."
+            }
+          },
+          "required": ["history", "mediaFiles"],
+          "additionalProperties": false
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "singles": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "versions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "media": {
+              "type": "object",
+              "properties": {
+                "records": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "folders": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "fileBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["records", "folders", "files", "fileBytes"],
+              "additionalProperties": false
+            },
+            "pluginRows": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "additionalProperties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          },
+          "required": ["entries", "singles", "versions", "media", "pluginRows"],
+          "additionalProperties": false
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "schema" },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  }
+                },
+                "required": ["kind", "path", "sha256", "bytes"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "settings" },
+                  "mark": {
+                    "type": "string",
+                    "enum": ["content", "site"],
+                    "description": "content: moves with content to another site. site: describes this site only, and is in a backup alone."
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  }
+                },
+                "required": ["kind", "mark", "path", "sha256", "bytes"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "content" },
+                  "collection": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "collection",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "lines"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "single" },
+                  "single": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  }
+                },
+                "required": ["kind", "single", "path", "sha256", "bytes"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "versions" },
+                  "scope": {
+                    "type": "string",
+                    "enum": ["collection", "single"],
+                    "description": "Whether the history is a collection's or a Single's."
+                  },
+                  "of": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "description": "The collection's or Single's slug."
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "scope",
+                  "of",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "lines"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "media-folders" },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": ["kind", "path", "sha256", "bytes", "lines"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "media-index" },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": ["kind", "path", "sha256", "bytes", "lines"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "plugin" },
+                  "plugin": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "table": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "description": "The table's name in the database."
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))[A-Za-z0-9._~%@-]+(?:\\/[A-Za-z0-9._~%@-]+)*$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "The SHA-256 of the part's bytes as stored."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The part's length in bytes."
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many lines the part holds."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "plugin",
+                  "table",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "lines"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "description": "Every part the file holds, each listed once, in its order."
+        }
+      },
+      "required": [
+        "format",
+        "formatVersion",
+        "profile",
+        "encryption",
+        "nextlyVersion",
+        "madeAt",
+        "madeBy",
+        "madeFor",
+        "source",
+        "schemaHash",
+        "languages",
+        "plugins",
+        "notIncluded",
+        "options",
+        "counts",
+        "parts"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

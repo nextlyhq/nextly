@@ -84,7 +84,8 @@ and the server refuses code there, as it does on a collection template, a saved 
 
 The server judges it again on every write that changes it, however the write was made:
 it refuses the change from anyone without the **Manage page builder site settings**
-permission and from any API key, refuses what the rules can't store, and keeps code the
+permission or their role's [**Edit code**](/docs/page-builder/roles) permission, and from
+any API key, refuses what the rules can't store, and keeps code the
 site's declared policy would block only where the author acknowledged exactly those
 findings. Each committed change writes an audit row with the page, the field, and the
 code's hashes, sizes and counts, never the code.
@@ -180,6 +181,12 @@ page, so a build would fail some of the time. `<SiteCode>` refuses that read ins
 the build stops with an error naming the file and the line to add. With Cache
 Components off, nothing changes, and the file is not needed. A `read` you pass to
 `<SiteCode>` yourself is used as given.
+
+Saving the site code expires every page that carries it, and the shell your public
+catch-all route sends for an address the build didn't list. Export `instant = false`
+from that route's page file, or Next.js refuses the empty shell when it draws it again,
+and the pages it draws again answer 500: see
+[Let the route wait for its page](/docs/page-builder#let-the-route-wait-for-its-page).
 
 ### It keeps itself out of the admin
 

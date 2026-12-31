@@ -11,7 +11,13 @@
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { fireEvent, render, screen, waitFor } from "@admin/__tests__/utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@admin/__tests__/utils";
 
 import {
   acceptContributions,
@@ -718,5 +724,315 @@ describe("folding in a host's contributions", () => {
     expect(actions).toEqual(built);
     expect(bindings["delete"]?.onSelect).toBe(builtDelete);
     expect(bindings["save"]).toBeDefined();
+  });
+});
+
+describe("a Publish the workflow holds, pressed", () => {
+  const heldPublish = {
+    id: "publish",
+    label: "Publish",
+    placement: "primary" as const,
+    disabledReason: "Needs approval: In review, waiting for Editors",
+    hold: {
+      title: "Not approved yet",
+      stage: {
+        label: "In review",
+        waitingFor: "Editors",
+        enteredAt: null,
+        dueAt: null,
+      },
+      unblock: "Anyone with the Editors role can approve it.",
+    },
+  };
+  const withoutReview = {
+    id: "publish-without-review",
+    label: "Publish without review…",
+    placement: "publish-menu" as const,
+  };
+
+  it("opens Ready to publish?, focus inside it and what blocks publishing said, then Escape hands focus back", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(
+      <DocumentActionBar
+        actions={[heldPublish]}
+        bindings={{ publish: { onSelect } }}
+      />
+    );
+    const press = screen.getByRole("button", { name: /^publish$/i });
+    expect(press).toHaveAttribute("aria-haspopup", "dialog");
+    expect(press).toHaveAttribute("aria-expanded", "false");
+    press.focus();
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", {
+      name: "Ready to publish?",
+    });
+    // Focus is on the panel itself, so its name and what blocks publishing
+    // are what a screen reader says first.
+    await waitFor(() => expect(panel).toHaveFocus());
+    expect(panel).toHaveAccessibleDescription(
+      /One thing blocks publishing\..*Not approved yet.*Blocks publishing.*In review, waiting for Editors\..*Anyone with the Editors role can approve it\./
+    );
+    expect(press).toHaveAttribute("aria-expanded", "true");
+    // Not the one-line reason beside the press: the panel replaces it.
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(press).toHaveFocus();
+  });
+
+  it("hands focus back to Publish from its Close", async () => {
+    const user = userEvent.setup();
+    render(
+      <DocumentActionBar
+        actions={[heldPublish]}
+        bindings={{ publish: { onSelect: vi.fn() } }}
+      />
+    );
+    const press = screen.getByRole("button", { name: /^publish$/i });
+    await user.click(press);
+    const panel = await screen.findByRole("dialog", {
+      name: "Ready to publish?",
+    });
+    await user.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(press).toHaveFocus());
+  });
+
+  it("closes once on a second press of Publish, handing focus back to it", async () => {
+    // The panel is modal: a press on Publish while it is open is a press
+    // outside it, which closes it, and must not open it again.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <DocumentActionBar
+        actions={[heldPublish]}
+        bindings={{ publish: { onSelect: vi.fn() } }}
+      />
+    );
+    const press = screen.getByRole("button", { name: /^publish$/i });
+    await user.click(press);
+    await screen.findByRole("dialog", { name: "Ready to publish?" });
+    await user.click(press);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(press).toHaveFocus());
+  });
+
+  it("keeps Tab and Shift+Tab inside it, as a modal dialog does", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Before</button>
+        <DocumentActionBar
+          actions={[heldPublish, withoutReview]}
+          bindings={{
+            publish: { onSelect: vi.fn() },
+            "publish-without-review": { onSelect: vi.fn() },
+          }}
+        />
+        <button type="button">After</button>
+      </>
+    );
+    screen.getByRole("button", { name: /^publish$/i }).focus();
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", {
+      name: "Ready to publish?",
+    });
+    await waitFor(() => expect(panel).toHaveFocus());
+    const footerClose = within(panel).getByRole("button", { name: "Close" });
+    const headClose = within(panel).getByRole("button", {
+      name: "Close Ready to publish?",
+    });
+    // Shift+Tab from where focus first lands goes round to the last control.
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(footerClose).toHaveFocus();
+    // Tab from the last goes round to the first.
+    await user.tab();
+    expect(headClose).toHaveFocus();
+  });
+
+  it("has one control named Close, the other naming what it closes", async () => {
+    const user = userEvent.setup();
+    render(
+      <DocumentActionBar
+        actions={[heldPublish]}
+        bindings={{ publish: { onSelect: vi.fn() } }}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: /^publish$/i }));
+    const panel = await screen.findByRole("dialog", {
+      name: "Ready to publish?",
+    });
+    expect(
+      within(panel).getAllByRole("button", { name: "Close" })
+    ).toHaveLength(1);
+  });
+
+  it("offers Publish without review… from the panel, where the menu holds it", async () => {
+    const user = userEvent.setup();
+    const skip = vi.fn();
+    render(
+      <DocumentActionBar
+        actions={[heldPublish, withoutReview]}
+        bindings={{
+          publish: { onSelect: vi.fn() },
+          "publish-without-review": { onSelect: skip },
+        }}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: /^publish$/i }));
+    const panel = await screen.findByRole("dialog", {
+      name: "Ready to publish?",
+    });
+    await user.click(
+      within(panel).getByRole("button", { name: "Publish without review…" })
+    );
+    expect(skip).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    ["docked", "below"],
+    ["floating", "hanging"],
+    ["sheet", "sheet"],
+  ] as const)(
+    "opens where the editor's width puts it: %s, %s",
+    async (panelMode, where) => {
+      const user = userEvent.setup();
+      render(
+        <DocumentActionBar
+          actions={[heldPublish]}
+          bindings={{ publish: { onSelect: vi.fn() } }}
+          panelMode={panelMode}
+        />
+      );
+      await user.click(screen.getByRole("button", { name: /^publish$/i }));
+      const panel = await screen.findByRole("dialog", {
+        name: "Ready to publish?",
+      });
+      expect(panel).toHaveAttribute("data-held-publish", where);
+    }
+  );
+});
+
+describe("an action waiting on the review state's re-read", () => {
+  it("stays focusable and the same press, said busy, and runs nothing when pressed", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const free = {
+      id: "publish",
+      label: "Publish",
+      placement: "primary" as const,
+    };
+    const { rerender } = render(
+      <DocumentActionBar
+        actions={[{ ...free, busy: true }]}
+        bindings={{ publish: { onSelect } }}
+      />
+    );
+    const press = screen.getByRole("button", { name: /^publish$/i });
+    expect(press).toBeEnabled();
+    expect(press).toHaveAttribute("aria-busy", "true");
+    expect(press).toHaveAttribute("aria-disabled", "true");
+    // Its words fade, not the control: on a phone the top bar lays its
+    // controls over the trail, which a see-through control would show.
+    expect(press).not.toHaveClass("opacity-50");
+    expect(within(press).getByText("Publish")).toHaveClass("opacity-50");
+    press.focus();
+    await user.keyboard("{Enter}");
+    await user.click(press);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(press).toHaveFocus();
+
+    // The read lands: the same element runs.
+    rerender(
+      <DocumentActionBar
+        actions={[free]}
+        bindings={{ publish: { onSelect } }}
+      />
+    );
+    expect(screen.getByRole("button", { name: /^publish$/i })).toBe(press);
+    expect(press).not.toHaveAttribute("aria-busy");
+    await user.click(press);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a step beside the main action busy too", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(
+      <DocumentActionBar
+        actions={[
+          { id: "save", label: "Save", placement: "primary" },
+          {
+            id: "review-step:requestChanges",
+            label: "Request changes…",
+            placement: "toolbar",
+            busy: true,
+          },
+        ]}
+        bindings={{
+          save: { onSelect: vi.fn() },
+          "review-step:requestChanges": { onSelect },
+        }}
+      />
+    );
+    const step = screen.getByRole("button", { name: "Request changes…" });
+    expect(step).toBeEnabled();
+    expect(step).toHaveAttribute("aria-busy", "true");
+    await user.click(step);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe("a step beside the main action, on a phone", () => {
+  const actions = [
+    {
+      id: "review-step:approve",
+      label: "Approve",
+      placement: "primary" as const,
+    },
+    {
+      id: "review-step:requestChanges",
+      label: "Request changes…",
+      placement: "toolbar" as const,
+    },
+  ];
+  const bindings = {
+    "review-step:approve": { onSelect: vi.fn() },
+    "review-step:requestChanges": { onSelect: vi.fn() },
+  };
+
+  it("is the first row of the main action's menu, so the bar keeps room for the rest", async () => {
+    const user = userEvent.setup();
+    render(
+      <DocumentActionBar
+        actions={actions}
+        bindings={bindings}
+        panelMode="sheet"
+      />
+    );
+    expect(
+      screen.queryByRole("button", { name: "Request changes…" })
+    ).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "More ways to publish" })
+    );
+    const rows = await screen.findAllByRole("menuitem");
+    expect(rows[0]).toHaveTextContent("Request changes…");
+  });
+
+  it("stays a button beside it on a wider screen, which is the control", () => {
+    render(
+      <DocumentActionBar
+        actions={actions}
+        bindings={bindings}
+        panelMode="floating"
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: "Request changes…" })
+    ).toBeInTheDocument();
   });
 });

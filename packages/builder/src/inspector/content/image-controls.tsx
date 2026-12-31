@@ -33,11 +33,13 @@ import {
   type Binding,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
-import { Button, Checkbox, Label, Textarea } from "@nextlyhq/ui";
+import { Button, Checkbox, Textarea } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { useBoundFieldOf } from "../../bindings/binding-controls";
+import { LINK_WORDS } from "../../glossary/words";
 import { useVisitorUnreadable } from "../../shell/visitor-unreadable-context";
+import { FieldRow } from "../field-row";
 import { HeldByLock } from "../held-by-lock";
 import { propLabel, type EditableProp } from "../inspector";
 
@@ -141,7 +143,7 @@ function allWritable(
 }
 
 const SOURCE_MODES: readonly SourceMode[] = ["library", "url"];
-const SOURCE_LABELS: readonly string[] = ["Library", "URL"];
+const SOURCE_LABELS: readonly string[] = ["Library", LINK_WORDS.imageLink];
 
 /** The address field, as the registry's own URL control draws it. */
 function AddressField({
@@ -384,10 +386,11 @@ export function ImageSourceField({
           note stays under it whichever side the kept value is on. */}
       {wrap(
         group.media,
-        <div className="nx-inspector__field" data-content-control="source">
-          <p className="nx-inspector__field-name" id={`${id}-label`}>
-            Source
-          </p>
+        <FieldRow
+          label="Source"
+          labelId={`${id}-label`}
+          data-content-control="source"
+        >
           <SegmentedChoice
             id={id}
             labelledBy={`${id}-label`}
@@ -397,7 +400,7 @@ export function ImageSourceField({
             disabled={!writable(group.media) && !writable(group.address)}
             onChoose={next => setMode(next === "url" ? "url" : "library")}
           />
-        </div>
+        </FieldRow>
       )}
       {imageBound ? null : (
         <SourceSideShown
@@ -607,7 +610,7 @@ function BoundPictureAltNote({
   if (unreadable !== undefined) {
     return (
       <p className="nx-inspector__note" id={id} data-bound-picture="unreadable">
-        Visitors can&apos;t read the bound field, so they see{" "}
+        Visitors can&apos;t read the connected field, so they see{" "}
         {instead(unreadable.fallback !== undefined)}. Type alt text to describe
         the image they see.
       </p>
@@ -619,8 +622,8 @@ function BoundPictureAltNote({
     // an empty one shows what the binding falls back to, so the note says so.
     return (
       <p className="nx-inspector__note" id={id} data-bound-picture="media">
-        The image comes from a bound library file, so its own alt text is used.
-        Where the field is empty, visitors see{" "}
+        The image comes from a connected library file, so its own alt text is
+        used. Where the field is empty, visitors see{" "}
         {instead("fallback" in binding && binding.fallback !== undefined)}. Type
         alt text to describe it here instead.
       </p>
@@ -640,9 +643,9 @@ function BoundPictureAltNote({
   }
   return (
     <p className="nx-inspector__note" id={id}>
-      The image comes from a bound field. A library file it holds is described
-      by its own alt text; an image address has none, so type alt text to
-      describe it.
+      The image comes from a connected field. A library file it holds is
+      described by its own alt text; an image address has none, so type alt text
+      to describe it.
     </p>
   );
 }
@@ -751,10 +754,13 @@ export function ImageAltField({
         group.alt,
         <div className="nx-image-group" data-image-group="alt">
           <HeldByLock reasonId={altHeld ? reasonId : undefined}>
-            <div className="nx-inspector__field" data-content-control="alt">
-              <Label htmlFor={id}>
-                {labelOf(group.alt, props, "Alt text")}
-              </Label>
+            {/* Alt text is words, a wide value: its label above. */}
+            <FieldRow
+              type="above"
+              label={labelOf(group.alt, props, "Alt text")}
+              htmlFor={id}
+              data-content-control="alt"
+            >
               <GrowingText
                 id={id}
                 // The words in use: the page's own where it stores some (an
@@ -787,7 +793,7 @@ export function ImageAltField({
                 held={altHeld}
                 onUse={useFileAlt}
               />
-            </div>
+            </FieldRow>
           </HeldByLock>
           <DecorativeBox
             label={labelOf(group.decorative, props, "Decorative, no alt text")}
@@ -940,15 +946,16 @@ function DecorativeBox({
   const id = React.useId();
   return (
     <HeldByLock reasonId={heldBy}>
-      <div className="nx-image-alt__decorative">
+      {/* A row as every other yes-or-no setting is: its words in the label
+          column, the box in the control column. */}
+      <FieldRow label={label} htmlFor={id} className="nx-image-alt__decorative">
         <Checkbox
           id={id}
           checked={checked}
           disabled={heldBy !== undefined}
           onCheckedChange={next => onChange(next === true)}
         />
-        <Label htmlFor={id}>{label}</Label>
-      </div>
+      </FieldRow>
     </HeldByLock>
   );
 }

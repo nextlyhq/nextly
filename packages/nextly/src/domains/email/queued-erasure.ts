@@ -3,7 +3,7 @@
  * email that names them, or goes to the address and names nobody, is
  * cancelled and cleared, in the erasure's own transaction.
  *
- * - **Cancelled** when it is waiting or has failed: no attempt follows.
+ * - **Cancelled** when it is waiting, held or has failed: no attempt follows.
  * - **Cleared** whatever its state: the message, and the digests of the
  *   addresses it goes to. One whose attempt is already with the provider
  *   keeps its state; that attempt finishes with the message it already has,
@@ -166,7 +166,8 @@ async function cancelAndClear(
   await db
     .update(queue)
     .set({ state: "cancelled", settledAt: now })
-    .where(and(these, inArray(queue.state, ["waiting", "failed"])));
+    // A held email is cancelled as a waiting one is: it was never sent.
+    .where(and(these, inArray(queue.state, ["waiting", "held", "failed"])));
   await db
     .update(queue)
     .set({ ...values, message: null, updatedAt: now })

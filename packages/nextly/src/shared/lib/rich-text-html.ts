@@ -10,9 +10,13 @@
 
 import {
   codeTokenClass,
+  isFollowedLink,
   isRichTextValue,
+  isVideoId,
   formatsDrawnByStyle,
   TEXT_FORMAT,
+  wordStyleClassName,
+  wordStyleOf,
 } from "@nextlyhq/blocks-engine";
 
 import type { RichTextValue } from "../../collections/fields/types/rich-text";
@@ -21,6 +25,8 @@ import {
   sanitizeInlineStyle,
 } from "../../services/security/css-validator";
 import { consoleLogger } from "../types";
+
+import { isUrlSafe } from "./rich-text-address";
 
 // ============================================================
 // Types
@@ -42,6 +48,8 @@ interface LexicalSerializedNode {
   style?: string;
   tag?: string;
   url?: string;
+  /** On an `autolink`: the author took the link off, keeping the words. */
+  isUnlinked?: boolean;
   target?: string;
   rel?: string;
   title?: string;
@@ -161,11 +169,27 @@ export type RichTextStyles = "default" | "none";
 export interface RichTextHtmlOptions {
   /** @default "default" */
   styles?: RichTextStyles;
+  /**
+   * The prefix the site writes its own CSS variables under, for text in a
+   * color the site defines: such text is stored as a reference to the color
+   * and written as `var(<prefix><name>)`, which the page's CSS gives a value.
+   *
+   * Nothing here knows the site's own prefix, so a site that changed it must
+   * pass it: under the default, its CSS would define no such variable, and the
+   * text would be drawn in the color of what is around it.
+   *
+   * @default "--site-"
+   */
+  tokenPrefix?: string;
 }
 
-/** What every serializer is handed: whether Nextly's look is left out. */
+/**
+ * What every serializer is handed: whether Nextly's look is left out, and the
+ * prefix the site's own CSS variables are written under, when one was given.
+ */
 interface RenderContext {
   readonly classOnly: boolean;
+  readonly tokenPrefix?: string | undefined;
 }
 
 /** The class naming an element, in the namespace every class here shares. */
@@ -219,31 +243,6 @@ function escapeUrl(url: string): string {
   }
 }
 
-/**
- * Validates that a URL uses a safe protocol (allowlist approach).
- * Blocks javascript:, vbscript:, data:, and any other non-standard protocol.
- * Normalizes control characters (tab, newline, CR, null byte) before checking
- * to prevent bypass via whitespace insertion.
- */
-function isUrlSafe(url: string): boolean {
-  if (!url || typeof url !== "string") return false;
-  const normalized = url
-    .replace(/[\t\n\r\0]/g, "")
-    .trim()
-    .toLowerCase();
-  if (!normalized) return false;
-  // Allow relative URLs, anchors, query strings
-  if (/^[/#?]/.test(normalized)) return true;
-  // Allow safe protocols
-  if (/^https?:\/\//.test(normalized)) return true;
-  if (normalized.startsWith("mailto:")) return true;
-  if (normalized.startsWith("tel:")) return true;
-  // Block anything with a colon (unknown/dangerous protocol)
-  if (normalized.includes(":")) return false;
-  // Allow bare paths (no protocol — treated as relative by browsers)
-  return true;
-}
-
 // ============================================================
 // Node Serializers
 // ============================================================
@@ -262,7 +261,10 @@ function formatWrapper(
 function applyTextFormat(
   content: string,
   format: number,
-  ctx: RenderContext
+  ctx: RenderContext,
+  // Bold's own look: 700, or `bolder` inside a word style, so bold draws
+  // bolder than the style's weight, as a `<strong>` does on the page.
+  boldLook = "font-weight:700"
 ): string {
   // Takes content that is ALREADY escaped, because the style span now sits
   // inside these wrappers and has to be built before they are applied.
@@ -313,7 +315,7 @@ function applyTextFormat(
     result = formatWrapper(ctx, "em", "italic", "font-style:italic", result);
   }
   if (format & TEXT_FORMAT.BOLD) {
-    result = formatWrapper(ctx, "strong", "bold", "font-weight:700", result);
+    result = formatWrapper(ctx, "strong", "bold", boldLook, result);
   }
   if (format & TEXT_FORMAT.HIGHLIGHT) {
     // Class, not an inline style, for the same reason as the code format
@@ -344,7 +346,9 @@ function serializeTextNode(
   // way; the point of sharing the reader is that they cannot differ.
   let inner = escapeHtml(text);
   if (node.style && typeof node.style === "string" && node.style.trim()) {
-    const safeStyle = sanitizeInlineStyle(node.style, format);
+    const safeStyle = sanitizeInlineStyle(node.style, format, {
+      tokenPrefix: ctx.tokenPrefix,
+    });
     if (safeStyle) {
       inner = `<span style="${escapeHtml(safeStyle)}">${inner}</span>`;
     }
@@ -353,11 +357,21 @@ function serializeTextNode(
   // The same question the React renderer asks, from the same module: a wrapper
   // whose line the style already draws would add a second one, because a text
   // decoration propagates rather than being replaced.
-  return applyTextFormat(
+  // A word style, named by id in the node's own state, is a class OUTSIDE the
+  // format wrappers, as the React renderer draws it, so the site's sheet
+  // styles the words the same on both surfaces. Read through the engine's one
+  // reading, which lets only an id of its grammar through: nothing else the
+  // state holds reaches the HTML.
+  const wordStyle = wordStyleOf(node);
+  const wrapped = applyTextFormat(
     inner,
     format & ~formatsDrawnByStyle(node.style, format),
-    ctx
+    ctx,
+    wordStyle === undefined ? undefined : "font-weight:bolder"
   );
+  return wordStyle === undefined
+    ? wrapped
+    : `<span class="${wordStyleClassName(wordStyle)}">${wrapped}</span>`;
 }
 
 function serializeLineBreakNode(): string {
@@ -524,7 +538,8 @@ function serializeCodeNode(
  * node; emitting it as a class hands the site the same information, so it can
  * colour code with its own tokens instead of receiving colours it cannot
  * change. Text with no type is emitted bare rather than wrapped in an
- * element that would say nothing.
+ * element that would say nothing. A word style on the token is its class
+ * around that, as on any other words and as the React renderer draws it.
  */
 function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   const text = escapeHtml(node.text || "");
@@ -532,9 +547,14 @@ function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   // disagree about which class a token type gets — or about which types are
   // safe to write into a class attribute at all.
   const className = codeTokenClass(node.highlightType);
-  if (className === undefined) return text;
-
-  return `<span class="${className}">${text}</span>`;
+  const token =
+    className === undefined
+      ? text
+      : `<span class="${className}">${text}</span>`;
+  const wordStyle = wordStyleOf(node);
+  return wordStyle === undefined
+    ? token
+    : `<span class="${wordStyleClassName(wordStyle)}">${token}</span>`;
 }
 
 function serializeHorizontalRuleNode(ctx: RenderContext): string {
@@ -583,17 +603,18 @@ function serializeVideoNode(
   node: LexicalSerializedNode,
   ctx: RenderContext
 ): string {
-  const provider = node.provider || "unknown";
-  const videoId = node.videoId || "";
+  const { provider, videoId } = node;
 
-  let embedUrl = "";
-  if (provider === "youtube") {
-    embedUrl = `https://www.youtube-nocookie.com/embed/${escapeHtml(videoId)}`;
-  } else if (provider === "vimeo") {
-    embedUrl = `https://player.vimeo.com/video/${escapeHtml(videoId)}`;
-  }
-
-  if (!embedUrl) return "";
+  // The id must be one its provider plays, by the engine's rule the page
+  // renderer asks too, before it is placed in the player address: escaping it
+  // keeps it inside the attribute but not inside the path, so a crafted id
+  // could otherwise carry a `../`, a query or a redirect to the provider. A
+  // video whose id is not one draws nothing, as it does on the page.
+  if (!isVideoId(provider, videoId)) return "";
+  const embedUrl =
+    provider === "youtube"
+      ? `https://www.youtube-nocookie.com/embed/${escapeHtml(videoId)}`
+      : `https://player.vimeo.com/video/${escapeHtml(videoId)}`;
 
   // Nextly's look holds the frame at 16:9; in class-only output the site's
   // stylesheet sizes `.nextly-rich-text-video` itself.
@@ -914,7 +935,10 @@ function serializeNode(
 
     case "link":
     case "autolink":
-      return serializeLinkNode(node, ctx, serializeChildren);
+      // An address the author unlinked in the editor is its words alone.
+      return isFollowedLink(node)
+        ? serializeLinkNode(node, ctx, serializeChildren)
+        : serializeChildren(node.children || []);
 
     case "code":
       return serializeCodeNode(node, serializeChildren);
@@ -980,7 +1004,8 @@ function serializeNode(
  *
  * @param value - the stored Lexical document
  * @param options - `styles: "none"` for HTML a site styles with its own CSS:
- *   classes only, and no style Nextly adds (`RichTextStyles`)
+ *   classes only, and no style Nextly adds (`RichTextStyles`);
+ *   `tokenPrefix` for a site whose CSS variables have a prefix of their own
  * @returns the HTML, or `null` for a value with no document to read
  */
 export function convertRichTextToHtml(
@@ -992,7 +1017,10 @@ export function convertRichTextToHtml(
   }
 
   try {
-    return serializeNode(value.root, { classOnly: options.styles === "none" });
+    return serializeNode(value.root, {
+      classOnly: options.styles === "none",
+      tokenPrefix: options.tokenPrefix,
+    });
   } catch (error) {
     consoleLogger.error(
       "[RichTextHtmlConverter] Failed to convert rich text to HTML",

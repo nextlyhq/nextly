@@ -179,7 +179,7 @@ function ButtonLinkComponent({
           <button
             type="button"
             onClick={handleEdit}
-            className="absolute top-0 right-0 bg-primary text-primary-foreground rounded-md p-1 shadow-md hover:bg-primary/90 transition-colors z-10 translate-x-1/4 -translate-y-1/4"
+            className="absolute top-0 right-0 bg-primary text-primary-foreground rounded-md p-1 shadow-md hover:bg-primary-hover transition-colors z-10 translate-x-1/4 -translate-y-1/4"
             title="Edit button"
           >
             <Pencil className="h-3 w-3" />
@@ -247,8 +247,10 @@ export class ButtonLinkNode extends DecoratorNode<React.JSX.Element> {
   // Serialization
   exportJSON(): SerializedButtonLinkNode {
     return {
-      type: "button-link",
-      version: 1,
+      // `type` and `version` from the base class rather than written here:
+      // Lexical deprecated `version` (nothing reads it), and the base still
+      // writes it as 1 for older readers, so the stored JSON is unchanged.
+      ...super.exportJSON(),
       url: this.__url,
       text: this.__text,
       target: this.__target,

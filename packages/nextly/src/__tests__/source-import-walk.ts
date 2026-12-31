@@ -101,11 +101,18 @@ export function candidatesFor(
   return candidates;
 }
 
-/** The source file a path names, of the candidates that exist. */
+/**
+ * The source file a path names, of the candidates that exist. A JSON file
+ * named as written is one too, and comes first: the build bundles it as
+ * data, so it is reached, and loads nothing of its own (`edgesOf`). Where
+ * there is none, the path is read as any other, as a source or a folder.
+ */
 export function sourceFile(base: string): string | undefined {
-  return candidatesFor(base).find(
-    file => existsSync(file) && statSync(file).isFile()
-  );
+  const candidates = [
+    ...(base.endsWith(".json") ? [base] : []),
+    ...candidatesFor(base),
+  ];
+  return candidates.find(file => existsSync(file) && statSync(file).isFile());
 }
 
 /** A module a file loads, and whether it loads only when it runs. */
@@ -126,6 +133,8 @@ const edgeCache = new Map<string, Edge[]>();
 function edgesOf(file: string): Edge[] {
   const cached = edgeCache.get(file);
   if (cached) return cached;
+  // Data imports nothing.
+  if (file.endsWith(".json")) return [];
   const edges: Edge[] = [];
   for (const ref of moduleSpecifierRefs(readFileSync(file, "utf8"), file)) {
     if (ref.typeOnly) continue;
@@ -169,25 +178,49 @@ export interface Walk {
   problems: string[];
 }
 
-/** What `entry` loads. With `lazy`, an `import()` is followed too. */
-export function loads(entry: string, lazy = false): Walk {
-  const from = new Map<string, string | null>([[entry, null]]);
-  const problems: string[] = [];
+/**
+ * What `entry` loads. With `lazy`, an `import()` is followed too. A module in `stopAt` is reached
+ * but not walked past: what it loads is left out, as for a registry whose entries load only when
+ * one is chosen. `stopAt` is anything that answers `has`, so a set of modules or a rule over them,
+ * such as every module outside one folder, which keeps a walk inside that folder.
+ */
+export function loads(
+  entry: string,
+  lazy = false,
+  stopAt: Pick<ReadonlySet<string>, "has"> = new Set()
+): Walk {
+  const walk: Walk = { from: new Map([[entry, null]]), problems: [] };
   const queue = [entry];
   while (queue.length > 0) {
     const file = queue.shift() as string;
     for (const edge of edgesOf(file)) {
-      if (edge.dynamic && !lazy) continue;
-      if (edge.kind !== "module") {
-        problems.push(`${edge.kind}: ${edge.detail}`);
-        continue;
-      }
-      if (from.has(edge.target)) continue;
-      from.set(edge.target, file);
-      queue.push(edge.target);
+      const next = followEdge(walk, file, edge, lazy);
+      // Reached either way; walked past only when it is not a registry the caller stops at.
+      if (next !== undefined && !stopAt.has(next)) queue.push(next);
     }
   }
-  return { from, problems: [...new Set(problems)] };
+  return { from: walk.from, problems: [...new Set(walk.problems)] };
+}
+
+/**
+ * One edge of `file`, recorded in `walk`: the module it newly reaches, or undefined for an edge the
+ * walk does not follow (an `import()` when not `lazy`, a module already reached) or cannot (a
+ * problem, kept in `walk.problems`).
+ */
+function followEdge(
+  walk: Walk,
+  file: string,
+  edge: Edge,
+  lazy: boolean
+): string | undefined {
+  if (edge.dynamic && !lazy) return undefined;
+  if (edge.kind !== "module") {
+    walk.problems.push(`${edge.kind}: ${edge.detail}`);
+    return undefined;
+  }
+  if (walk.from.has(edge.target)) return undefined;
+  walk.from.set(edge.target, file);
+  return edge.target;
 }
 
 /** The import chain from the walk's entry to `module`. */

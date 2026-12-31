@@ -5,6 +5,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { HOME_ROOT_HELD_ON_SAVE } from "../home-page/words";
+
 import {
   claimAddress,
   lockHolder,
@@ -22,6 +24,11 @@ vi.mock("./claim-store", () => ({
   lockHolder: vi.fn(async () => undefined),
   reconcileHolder: vi.fn(async () => true),
   releaseClaims: vi.fn(async () => undefined),
+  // No page here is the homepage: none holds the root in any language.
+  rootLocalesHeld: vi.fn(async () => []),
+  rootLocalesOf: vi.fn((rows: { locale: string }[]) =>
+    rows.map(row => row.locale)
+  ),
   sharePending: vi.fn(),
 }));
 
@@ -137,5 +144,59 @@ describe("registerPageAddressClaims while the start-up pass runs", () => {
     expect(lockHolder).not.toHaveBeenCalled();
     expect(walked).not.toHaveBeenCalled();
     expect(reconcileHolder).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("registerPageAddressClaims and the homepage's address record", () => {
+  const home = { slug: "home", title: "Home", status: "published" };
+
+  /** Reconcile handing the desired claims the root `held` in each language. */
+  function holdingRoots(held: string[]) {
+    vi.mocked(reconcileHolder).mockImplementationOnce(
+      async (_claims, _tx, _holder, desired) => {
+        if (typeof desired === "function") {
+          desired(held.map(locale => ({ locale })) as never);
+        }
+        return true;
+      }
+    );
+  }
+
+  it("tells it what the homepage holds once a save gives it a language's root", async () => {
+    const recheck = vi.fn(async () => true);
+    const save = hookWith({
+      backfillDone: () => true,
+      locales: () => ["en", "de"],
+      recheck,
+    });
+    holdingRoots(["en"]);
+    await save({ id: "h", data: home });
+    expect(recheck).toHaveBeenCalledWith(TX, ["h"]);
+  });
+
+  it("tells it nothing where the homepage holds every root, or a page holds none", async () => {
+    const recheck = vi.fn(async () => true);
+    const save = hookWith({
+      backfillDone: () => true,
+      locales: () => ["en", "de"],
+      recheck,
+    });
+    holdingRoots(["en", "de"]);
+    await save({ id: "h", data: home });
+    holdingRoots([]);
+    await save({ id: "p", data: { ...home, slug: "about" } });
+    expect(recheck).not.toHaveBeenCalled();
+  });
+
+  it("refuses the save where the record refuses the root", async () => {
+    const save = hookWith({
+      backfillDone: () => true,
+      locales: () => ["en", "de"],
+      recheck: vi.fn(async () => false),
+    });
+    holdingRoots(["en"]);
+    await expect(save({ id: "h", data: home })).rejects.toThrow(
+      HOME_ROOT_HELD_ON_SAVE
+    );
   });
 });

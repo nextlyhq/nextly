@@ -1,11 +1,11 @@
 /**
  * What a job's row MEANS to a person watching the queue.
  *
- * The stored vocabulary is `pending | running | done | failed`, and it does not
- * answer the question an operator actually asks. A job that failed an attempt
- * and will try again is written back as `pending` with a later
- * `nextAttemptAt` — indistinguishable, by state alone, from one that has never
- * run. Those two need different reactions: the first is the system healing
+ * The stored vocabulary is `pending | running | done | failed | cancelled`,
+ * and it does not answer the question an operator actually asks. A job that
+ * failed an attempt and will try again is written back as `pending` with a
+ * later `nextAttemptAt` — indistinguishable, by state alone, from one that has
+ * never run. Those two need different reactions: the first is the system healing
  * itself and wants no-one, the second is simply waiting.
  *
  * The dangerous pair is the other one. `failed` is TERMINAL — the attempts are
@@ -44,8 +44,15 @@ export const JOB_DISPLAY_STATUSES = [
   "running",
   /** Finished successfully. */
   "succeeded",
+  /**
+   * A recurring job that ran out of attempts: still queued, tried on a slow
+   * schedule until it works, and reported once. A person may want to look.
+   */
+  "stuck",
   /** Attempts are spent. This will not happen without a person. */
   "failed",
+  /** A person cancelled it. It will not run, and needs nobody. */
+  "cancelled",
 ] as const;
 
 /** What a job row is doing, in the terms an operator reasons about. */
@@ -73,6 +80,13 @@ interface JobStatusFacts {
   readonly needsAttention: boolean;
   /** Every stored state that can be displayed as this status. */
   readonly storedStates: readonly JobState[];
+  /**
+   * Whether a row shows as this status only while its Stuck mark is set, so
+   * a query for it narrows by the mark as well as the state: `stuck` is
+   * stored `pending`, as `waiting` and `retrying` are, and a query by state
+   * alone would fetch every pending row to find the few that are stuck.
+   */
+  readonly markedStuck?: true;
 }
 
 const STATUS_FACTS: Record<JobDisplayStatus, JobStatusFacts> = {
@@ -85,7 +99,11 @@ const STATUS_FACTS: Record<JobDisplayStatus, JobStatusFacts> = {
   // this status in SQL cannot use the column to do it and must test the lease.
   running: { needsAttention: false, storedStates: [...JOB_STATES] },
   succeeded: { needsAttention: false, storedStates: ["done"] },
+  stuck: { needsAttention: true, storedStates: ["pending"], markedStuck: true },
   failed: { needsAttention: true, storedStates: ["failed"] },
+  // A person decided it: nothing is left for anyone to do, so it is not a
+  // failure, though it may keep the error it stopped on.
+  cancelled: { needsAttention: false, storedStates: ["cancelled"] },
 };
 
 /** The columns the derivation reads, and nothing more. */
@@ -101,6 +119,12 @@ export interface JobStatusInput {
    * is the only evidence that it is.
    */
   lockedUntil: Date | null;
+  /**
+   * When a job that keeps trying became Stuck, or `null`. Optional, so a
+   * caller that never reads it (and a row from before it existed) is a row
+   * that is not Stuck.
+   */
+  stuckSince?: Date | null;
 }
 
 /**
@@ -143,6 +167,9 @@ export function jobDisplayStatus(
   if (row.state === "running") return "running";
   if (row.state === "done") return "succeeded";
   if (row.state === "failed") return "failed";
+  if (row.state === "cancelled") return "cancelled";
+  // After the lease, so a Stuck job being tried right now reads as running.
+  if (row.stuckSince != null) return "stuck";
   return row.attemptCount > 0 ? "retrying" : "waiting";
 }
 
@@ -199,7 +226,37 @@ export function storedStatesFor(status: JobDisplayStatus): readonly JobState[] {
 export const ATTENTION_STATES: readonly JobState[] = [
   ...new Set(
     JOB_DISPLAY_STATUSES.filter(
-      status => STATUS_FACTS[status].needsAttention
+      status =>
+        STATUS_FACTS[status].needsAttention &&
+        STATUS_FACTS[status].markedStuck !== true
     ).flatMap(status => STATUS_FACTS[status].storedStates)
   ),
 ];
+
+/**
+ * Whether a status shown only by the Stuck mark needs attention, so a caller
+ * finding every job needing attention asks for Stuck jobs too (`stuck:
+ * "also"` on the list read) beside {@link ATTENTION_STATES}. Kept apart from
+ * that list because Stuck is stored `pending`: adding `pending` there would
+ * fetch every waiting job, and a busy queue would crowd the failures out.
+ */
+export const ATTENTION_INCLUDES_STUCK: boolean = JOB_DISPLAY_STATUSES.some(
+  status =>
+    STATUS_FACTS[status].needsAttention &&
+    STATUS_FACTS[status].markedStuck === true
+);
+
+/**
+ * How a query narrows to the rows that can show as `status`: the stored
+ * states, and for a status only the Stuck mark shows, the mark itself
+ * (`stuck: "only"` on the list read).
+ */
+export function storedNarrowingFor(status: JobDisplayStatus): {
+  states: readonly JobState[];
+  stuck?: "only";
+} {
+  const facts = STATUS_FACTS[status];
+  return facts.markedStuck === true
+    ? { states: facts.storedStates, stuck: "only" }
+    : { states: facts.storedStates };
+}

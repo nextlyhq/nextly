@@ -41,6 +41,7 @@ import {
   SEARCH_CONSOLE_CONNECT_PATH,
   SEARCH_CONSOLE_DISCONNECT_PATH,
   SEARCH_CONSOLE_REPORT_PATH,
+  searchPingsOf,
   type ConnectionsBody,
   type SearchConsoleConnectBody,
   type SearchConsoleReportBody,
@@ -524,12 +525,18 @@ export function searchConsoleRoutes(setup: SearchConsoleSetup): PluginRoute[] {
         // Switched on in the settings, as every notice reads it.
         const rules = await setup.readRules(ctx, undefined);
         const body: ConnectionsBody = {
+          // By the site's environment and held state, as every notice is.
+          searchPings: searchPingsOf(await ctx.site.read()),
           searchConsole: searchConsoleState(stored, setup),
           indexNow: {
             switchedOn: rules.indexNow === true,
             ...(stored.indexNowLast === undefined
               ? {}
               : { last: stored.indexNowLast }),
+            // What the key file's last check found; never the key.
+            ...(stored.indexNowKeyCheck === undefined
+              ? {}
+              : { keyCheck: stored.indexNowKeyCheck }),
           },
         };
         return respondDoc(body);

@@ -116,6 +116,16 @@ let handed: DocumentTabProps | undefined;
  */
 function SeoTab(props: DocumentTabProps): JSX.Element {
   handed = props;
+  // These tests show the live document, where the tab holds the form's
+  // control; the past-version arm carries none, and a fixture for it is not
+  // what they are about.
+  return "pastVersion" in props ? <></> : <LiveSeoTab {...props} />;
+}
+
+/** The live arm's tab: the body every test here drives. */
+function LiveSeoTab(
+  props: Extract<DocumentTabProps, { control: unknown }>
+): JSX.Element {
   const { field } = useController({ control: props.control, name: "summary" });
   const [note, setNote] = useState("");
   const value = (field.value as string | undefined) ?? "";
@@ -216,7 +226,8 @@ describe("a plugin's tab on a collection's edit page", () => {
       collection: "posts",
       entryId: null,
     });
-    expect(handed?.control).toBeDefined();
+    const live = handed && "control" in handed ? handed : undefined;
+    expect(live?.control).toBeDefined();
   });
 
   it("keeps what the tab holds across a switch, and Save from the tab stores what it wrote", async () => {
@@ -277,14 +288,14 @@ describe("a plugin's tab on a collection's edit page", () => {
     const user = userEvent.setup();
     renderEditor();
     const seo = () => screen.getByRole("tab", { name: /^SEO/ });
-    expect(seo()).toHaveAccessibleName("SEO (0 words)");
+    expect(seo()).toHaveAccessibleName("SEO 0, 0 words");
 
     // Typed in the field column, with the tab closed.
     await user.type(
       screen.getByRole("textbox", { name: "Summary" }),
       "three short words"
     );
-    expect(seo()).toHaveAccessibleName("SEO (3 words)");
+    expect(seo()).toHaveAccessibleName("SEO 3, 3 words");
     expect(seo().querySelector("[data-tab-badge]")).toHaveTextContent("3");
   });
 

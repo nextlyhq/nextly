@@ -17,6 +17,13 @@ import type * as React from "react";
 import { FormProvider, useForm } from "react-hook-form";
 import { describe, expect, it, vi } from "vitest";
 
+import { useFieldElementId } from "../fields/field-id-scope";
+
+/** The element id a field's control is given where it is drawn. */
+function ElementId({ name }: { name: string }): React.JSX.Element {
+  return <span data-testid="element-id">{useFieldElementId(name)}</span>;
+}
+
 /*
  * The field renderer is replaced, not rendered. What is under test is which
  * fields reach it and how they are grouped; drawing fifteen real input types
@@ -31,6 +38,7 @@ vi.mock("./EntryFormContent", () => ({
     readOnly?: boolean;
   }) => (
     <>
+      <ElementId name={fields[0]?.name ?? ""} />
       <span>{fields.map(f => f.name).join(",")}</span>
       <span data-testid="labels">
         {fields
@@ -464,6 +472,46 @@ describe("a part of the entry's fields, for a surface that frames them", () => {
     expect(fieldsBesidePanel(minimal, "body", { group: "content" })).toBeNull();
   });
 
+  it("draws only the fields named, in the form's order and by its rules", () => {
+    const fields = [
+      ...page,
+      field("secret", "text", { hidden: true }),
+      field("author"),
+    ];
+    render(
+      <div data-testid="host">
+        {fieldsBesidePanel(fields, "body", {
+          presentation: "dialog",
+          group: "content",
+          only: ["author", "secret", "summary"],
+        })}
+      </div>
+    );
+    const text = screen.getByTestId("host").textContent ?? "";
+    expect(text).toContain("summary,author");
+    expect(text).not.toContain("sidebar");
+    expect(text).not.toContain("secret");
+    // None named draws none, rather than every field.
+    expect(
+      fieldsBesidePanel(fields, "body", { group: "content", only: [] })
+    ).toBeNull();
+  });
+
+  it("keeps its fields' element ids apart from another drawing of them, where asked", () => {
+    const ids = () =>
+      screen.getAllByTestId("element-id").map(found => found.textContent);
+    render(
+      <>
+        {fieldsBesidePanel(page, "body", { group: "content" })}
+        {fieldsBesidePanel(page, "body", {
+          group: "content",
+          idScope: "aside",
+        })}
+      </>
+    );
+    expect(ids()).toEqual(["summary", "aside-summary"]);
+  });
+
   it("draws the slug as the entry's full address, labelled Address, beside the title field", () => {
     chipProps.length = 0;
     function Host(): React.JSX.Element {
@@ -494,6 +542,31 @@ describe("a part of the entry's fields, for a surface that frames them", () => {
       locked: false,
       hasPublicAddress: true,
     });
+  });
+
+  it("draws the slug's address under the label the surface names, alone where the title is left out", () => {
+    function Host(): React.JSX.Element {
+      const form = useForm({ defaultValues: { slug: "about-us" } });
+      return (
+        <FormProvider {...form}>
+          {fieldsBesidePanel(page, "body", {
+            presentation: "dialog",
+            group: "page",
+            hasPublicAddress: true,
+            address: ADDRESS,
+            leaveOut: ["title"],
+            addressLabel: "Own address",
+          })}
+        </FormProvider>
+      );
+    }
+    render(<Host />);
+    expect(
+      screen.getByRole("group", { name: "Own address" })
+    ).toHaveTextContent("address chip");
+    expect(screen.queryByRole("group", { name: "Address" })).toBeNull();
+    // The title is left out: the form draws no field of its own here.
+    expect(screen.getByTestId("labels").textContent).toBe("");
   });
 
   it("holds the address where the slug's own gates hold the field, and marks where the slug is", () => {

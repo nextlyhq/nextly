@@ -29,7 +29,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { discardWorkingDraft } from "../discard-working-draft";
-import { untilSomeoneWaitsOnALock } from "./helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../../../plugins/lock-wait";
 
 const SETTINGS = "discard_identity_settings";
 const TABLE = `single_${SETTINGS}`;
@@ -66,7 +66,7 @@ describe.each(getConfiguredTestDialects())(
       // discard reads the Single as its caller, and role names on a user grant
       // nothing.
       await superAdminUser(t, "system-check");
-      const trusted = new Nextly();
+      const trusted = new Nextly({ overrideAccess: true });
       await trusted.updateSingle({
         slug: SETTINGS,
         data: { siteName: "Acme", status: "published", _overwrite: true },
@@ -131,12 +131,14 @@ describe.each(getConfiguredTestDialects())(
           // put another in its place.
           liveId = String(
             (
-              (await new Nextly().findSingle({ slug: SETTINGS })) as {
+              (await new Nextly({ overrideAccess: true }).findSingle({
+                slug: SETTINGS,
+              })) as {
                 id: string;
               }
             ).id
           );
-          await new Nextly().updateSingle({
+          await new Nextly({ overrideAccess: true }).updateSingle({
             slug: SETTINGS,
             data: { siteName: "Acme (pending once more)", _overwrite: true },
           });
@@ -185,7 +187,7 @@ describe.each(getConfiguredTestDialects())(
                   user: { id: "system-check", roles: ["super-admin"] },
                   version: { _overwrite: true },
                 });
-            await untilSomeoneWaitsOnALock(t.adapter, dialect);
+            await untilSomeoneWaitsOnALock(t);
             release();
             await replacing;
 

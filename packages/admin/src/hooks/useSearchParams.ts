@@ -51,3 +51,17 @@ export function useSearchParams(): SearchParams {
 
   return useMemo(() => parseSearchParams(search), [search]);
 }
+
+/** The path is read by the same signals as the query. */
+function getPathnameSnapshot(): string {
+  return window.location.pathname;
+}
+
+/**
+ * Reactive read of the current URL's path, by the same signals as
+ * `useSearchParams`: for a page that must know, after it moved the address
+ * itself, that it is no longer at the address it was opened at.
+ */
+export function useLocationPathname(): string {
+  return useSyncExternalStore(subscribe, getPathnameSnapshot, () => "");
+}

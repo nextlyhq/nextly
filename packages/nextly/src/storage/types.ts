@@ -5,7 +5,7 @@
  * Supports cloud storage adapters via plugins.
  *
  * Storage Backends:
- * - AWS S3 / Cloudflare R2 / MinIO (via @nextlyhq/storage-s3)
+ * - AWS S3 and S3-compatible services (via @nextlyhq/storage-s3)
  * - Vercel Blob (via @nextlyhq/storage-vercel-blob)
  */
 
@@ -26,6 +26,15 @@ export interface UploadOptions {
   collection?: string;
   /** Optional Content-Disposition header value (e.g., 'attachment' for SVG security) */
   contentDisposition?: "inline" | "attachment";
+  /**
+   * The file is never rewritten: a changed version is stored as a new file
+   * (a thumbnail made from an original). An adapter that gives each upload a
+   * key of its own can then store a cache header that lets a browser keep it
+   * for a year without asking again; an adapter whose key can be reused, or
+   * that sets no per-file header, ignores this. Optional, so an adapter
+   * written before it keeps working.
+   */
+  immutable?: boolean;
 }
 
 export interface UploadResult {
@@ -88,12 +97,11 @@ export interface ProcessedImage {
 
 /**
  * Storage type identifier.
- * - "s3": AWS S3 or S3-compatible services (R2, MinIO, DigitalOcean Spaces)
+ * - "s3": AWS S3 or S3-compatible services (R2, DigitalOcean Spaces, self-hosted servers)
  * - "vercel-blob": Vercel Blob Storage
  * - "local": Local disk storage (default for development)
- * - "uploadthing": Uploadthing cloud storage
  */
-export type StorageType = "s3" | "vercel-blob" | "local" | "uploadthing";
+export type StorageType = "s3" | "vercel-blob" | "local";
 
 /**
  * Information about a storage adapter's capabilities.
@@ -140,6 +148,16 @@ export interface StorageAdapterInfo {
    * @experimental
    */
   supportsPrivateFiles?: boolean;
+  /**
+   * What to change so this storage can keep files private, said to the
+   * operator when it is refused a collection of private files because it
+   * cannot (`supportsPrivateFiles` is not true). One sentence in the
+   * adapter's own terms, such as which option to remove; absent, the refusal
+   * says only what is needed.
+   *
+   * @experimental
+   */
+  privateFilesHint?: string;
 }
 
 /**
@@ -292,6 +310,17 @@ export interface StoragePlugin {
    * Called when signedDownloads is enabled for a collection.
    */
   getSignedDownloadUrl?: (path: string, expiresIn?: number) => Promise<string>;
+  /**
+   * Whether this plugin's storage is the home of every collection of private
+   * files that no storage plugin lists in its `collections`, in place of the
+   * local private folder. A collection a plugin lists stays with that
+   * plugin. Only one plugin may say so: a second is refused at start. Lets a
+   * site keep a plugin's private collections, whose slugs it never declared,
+   * in its own private storage.
+   *
+   * @experimental
+   */
+  defaultForPrivateFiles?: boolean;
 }
 
 // ============================================================
@@ -370,8 +399,8 @@ export interface StoredFileEntry {
   lastModified?: Date;
   /**
    * The name it was uploaded under, where the storage keeps that apart from
-   * its path: UploadThing's keys carry no name. Elsewhere the name is the
-   * path's last segment.
+   * its path, as one that chooses every key itself and puts no name in it
+   * does. Elsewhere the name is the path's last segment.
    */
   name?: string;
 }

@@ -60,6 +60,8 @@ describe.each(["production", "development", "test"])(
   nodeEnv => {
     it("prints no key, cookie or token from a request in its fields", () => {
       vi.stubEnv("NODE_ENV", nodeEnv);
+      // Debug lines are written only with the debug switch on.
+      vi.stubEnv("DEBUG", "1");
       const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
 
       consoleLogger.debug("Updating Single document", {
@@ -105,6 +107,8 @@ describe("an app's own service logger", () => {
   });
 
   it("takes a bearer credential out of the message text too", () => {
+    // Debug lines are written only with the debug switch on.
+    vi.stubEnv("DEBUG", "1");
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
 
     consoleLogger.debug(`Rejected Authorization: Bearer ${KEY}`);

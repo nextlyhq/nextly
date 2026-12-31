@@ -35,7 +35,6 @@ import {
 } from "../../../domains/schema/pipeline/__tests__/helpers/schema-lock-world";
 import { withMigrateLock } from "../../../domains/schema/pipeline/locks";
 import { NextlyError } from "../../../errors/nextly-error";
-import { definePlugin } from "../../../plugins/plugin-context";
 import { createTestNextly } from "../../../plugins/test-nextly";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { toCliError } from "../../errors";
@@ -239,23 +238,16 @@ describe.each(LOCK_DIALECTS)(
     }
 
     /**
-     * A database with a collection the config no longer declares: booted with a plugin that
-     * contributes it, as the site was before the plugin was removed.
+     * A database with a collection the config no longer declares: booted with the app's own
+     * collection, as the site was before the app removed it from its code. (A plugin's collection
+     * is kept by prune once the plugin leaves the config, so it is no orphan to drop.)
      */
     async function withOrphan(): Promise<string> {
-      const plugin = definePlugin({
-        name: "@t/fresh-prune-lock",
-        version: "1.0.0",
-        nextly: ">=0.0.0",
-        contributes: {
-          collections: [
-            defineCollection({ slug: ORPHAN, fields: [text({ name: "v" })] }),
-          ],
-        },
-      });
       const booted = await createTestNextly({
         adapter: (await world.connect()) as never,
-        plugins: [plugin],
+        collections: [
+          defineCollection({ slug: ORPHAN, fields: [text({ name: "v" })] }),
+        ],
       });
       await booted.destroy();
       const table = (await adapter.listTables()).find(name =>

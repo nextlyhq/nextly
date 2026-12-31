@@ -176,7 +176,9 @@ test.describe("a block inside its parent", () => {
     // The first Button is 160px wide at Desktop.
     await select(page, FIRST, "inside-parent");
     await width(page).getByRole("radio", { name: "Fixed" }).click();
-    const size = page.getByTestId("inspector").getByLabel("Width set");
+    const size = page
+      .getByTestId("inspector")
+      .locator('[data-control="inside-parent"] [data-property="width"] input');
     await size.fill("160px");
     await size.press("Enter");
     await expect
@@ -189,10 +191,10 @@ test.describe("a block inside its parent", () => {
       .getByRole("radio", { name: /^Mobile/ })
       .click();
     await select(page, FIRST, "inside-parent");
+    // Stacked here, so Size's Height is a plain value, with no choices.
     await expect(
       page
         .getByTestId("inspector")
-        .locator('[data-control="inside-parent"]')
         .getByRole("radiogroup", { name: "Height", exact: true })
     ).toHaveCount(0);
     await width(page).getByRole("radio", { name: "Fill" }).click();

@@ -26,6 +26,7 @@ const PASS_SUMMARY: RunJobsResult = {
   done: 2,
   failed: 0,
   retried: 0,
+  cancelled: 0,
   unrecorded: 0,
 };
 
@@ -79,10 +80,19 @@ vi.mock("../../shared/lib/env", () => ({
   env: { NEXTLY_ALLOWED_ORIGINS_PARSED: [] },
 }));
 
-vi.mock("../../auth/csrf/validate", () => ({ validateOrigin: () => true }));
+// The origin answer alone is given; which methods are writes is the module's own.
+vi.mock("../../auth/csrf/validate", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../auth/csrf/validate")>()),
+  validateOrigin: () => true,
+}));
 
 vi.mock("../../dispatcher/helpers/di", () => ({
   getLoggerFromDI: () => undefined,
+}));
+
+const offerSiteUsage = vi.fn();
+vi.mock("../../domains/usage-data/after-response", () => ({
+  offerSiteUsage: (...args: unknown[]) => offerSiteUsage(...args),
 }));
 
 const { runJobsRoute } = await import("../jobs-run-route");
@@ -96,6 +106,7 @@ function post(permissions?: string): Request {
 
 beforeEach(() => {
   runJobsPass.mockClear();
+  offerSiteUsage.mockClear();
 });
 
 describe("runJobsRoute", () => {
@@ -141,6 +152,18 @@ describe("runJobsRoute", () => {
     await runJobsRoute(post("manage-background-jobs"));
 
     expect(runJobsPass.mock.calls[0]?.[1]).toBe(registry);
+  });
+
+  // A pass can publish a scheduled release, so the site's usage data is told
+  // the site may have changed, whichever method the trigger used.
+  it("tells the site's usage data a pass may have changed the site", async () => {
+    await runJobsRoute(post("manage-background-jobs"));
+    expect(offerSiteUsage).toHaveBeenCalledWith({ mutating: true });
+  });
+
+  it("tells it nothing for a refused trigger", async () => {
+    await runJobsRoute(post());
+    expect(offerSiteUsage).not.toHaveBeenCalled();
   });
 
   it("bounds the pass so a serverless invocation cannot be killed mid-flight", async () => {

@@ -11,7 +11,7 @@ import { renderHook } from "@testing-library/react";
 import * as React from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import type { SharedStyleChange } from "../../styles/shared-style-target";
 import { StyleTargetContext } from "./style-field-surroundings";
 import { useFieldTarget } from "./style-field-target";

@@ -31,7 +31,7 @@ import {
   type LayersPlacement,
   type LayersRow,
 } from "./layers-drop";
-import type { LockRefusalFacts } from "../../lock-refusal";
+import type { LockRefusalFacts } from "../../store/lock-refusal";
 import type { BuilderOp } from "../../ops";
 
 const base = {
@@ -495,7 +495,7 @@ describe("layersDrop: refusals", () => {
     ]);
     if (result.kind !== "refused") return;
     expect(layersRefusalWording(result.refusal).headline).toBe(
-      "This area of Box is locked."
+      "This part of Box is locked."
     );
   });
 });

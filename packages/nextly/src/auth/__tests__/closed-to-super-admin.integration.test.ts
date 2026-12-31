@@ -63,19 +63,27 @@ type Method = "GET" | "PATCH";
 /**
  * Watches every flush of the cache revalidator the request path boots
  * (Next's), so a case sees every tag a change expires, whichever instance the
- * route registered.
+ * route registered. Ended with {@link stop} before the next watch begins: a
+ * watch begun over another would call itself in place of the real flush.
  */
 class FlushWatch {
   readonly flushed: RevalidationIntent[] = [];
+  readonly stop: () => void;
   constructor() {
     const flush = NextCacheRevalidator.prototype.flush;
     const watch = this;
-    vi.spyOn(NextCacheRevalidator.prototype, "flush").mockImplementation(
-      function (this: NextCacheRevalidator, intents: RevalidationIntent[]) {
+    const spy = vi
+      .spyOn(NextCacheRevalidator.prototype, "flush")
+      .mockImplementation(function (
+        this: NextCacheRevalidator,
+        intents: RevalidationIntent[]
+      ) {
         watch.flushed.push(...intents);
         return flush.call(this, intents);
-      }
-    );
+      });
+    this.stop = () => {
+      spy.mockRestore();
+    };
   }
   get tags(): string[] {
     return this.flushed.flatMap(intent => intent.tags);
@@ -169,7 +177,7 @@ describe.each(getConfiguredTestDialects())(
         ],
       });
       await seedPermissionsAndRolePresets();
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       // The install's first account holds super-admin.
       const made = await trusted.users.create({
         email: "owner@closed.test",
@@ -214,6 +222,7 @@ describe.each(getConfiguredTestDialects())(
     }, 120_000);
 
     afterAll(async () => {
+      spy?.stop();
       await t?.destroy();
     });
 
@@ -444,6 +453,8 @@ describe.each(getConfiguredTestDialects())(
         () => t.adapter as unknown as DrizzleAdapter
       );
       expect(spy.tags).toContain(`nextly:${NOTES}`);
+      // Once: a flush that failed is tried again, and would be seen here again.
+      expect(spy.flushed).toHaveLength(1);
 
       // Applied once: the same code again changes nothing and expires nothing.
       spy.flushed.length = 0;

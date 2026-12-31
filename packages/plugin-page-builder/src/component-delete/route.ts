@@ -8,18 +8,20 @@
  * The routes admit a signed-in caller who may read the component store.
  * Before a delete starts, and before each step of it, core's own delete gate
  * is asked whether they may delete THIS component (`mayDeleteEntry`), a rule
- * over the row included, with no hook run; refused, nothing is converted. Whether they may change
- * each document is decided by the writes themselves, made as them through
- * the Direct API with their access enforced. A dry run changes nothing, and
- * says what the gate answered, so the dialog can say so beside what the
- * delete would do.
+ * over the row included, with no hook run; refused, nothing is deleted. A
+ * dry run changes nothing, and says what the gate answered, so the dialog
+ * can say so beside where the component is used.
+ *
+ * Where it is used is read as the system, since a page a person can't read
+ * still draws the component; what they are told is named as them
+ * (`hosts.ts`).
  *
  * @module component-delete/route
  */
+import { PAGE_PARTS, type PagePart } from "@nextlyhq/blocks-engine";
 import {
   getCachedNextly,
   mayDeleteEntry,
-  mayWriteEntry,
   NextlyError,
   respondMutation,
   type PluginRouteContext,
@@ -28,8 +30,14 @@ import {
 import { z } from "nextly/zod";
 
 import { COMPONENTS_SLUG } from "../collections/components";
+import { PAGES_SLUG } from "../collections/pages";
+import {
+  readPageLayoutRows,
+  type PageLayoutRow,
+} from "../component-page-reach";
 import { storeOf } from "../composition-route-kit";
 import { readingAsUser, type ComponentStore } from "../library-route";
+import type { UsageCount } from "../usage-count";
 
 import { COMPONENT_DELETE_ROUTE_PATH } from "./contract";
 import {
@@ -38,6 +46,7 @@ import {
   stepComponentDelete,
   type ComponentDeleteDeps,
 } from "./job";
+import type { PartPages } from "./judge";
 
 /**
  * The request body: a dry run, which may say where its next slice starts, or
@@ -84,6 +93,52 @@ export interface ComponentDeleteRouteSetup {
   readonly store?: ComponentStore;
   /** The job's parts that come from the installed plugin. */
   readonly install: () => Pick<ComponentDeleteDeps, "rewrite" | "runs">;
+  /**
+   * How many pages a component reaches, as the component lists count it;
+   * absent, a dry run answers no page count.
+   */
+  readonly pageReach?: (
+    ctx: PluginRouteContext
+  ) => (componentId: string) => Promise<UsageCount>;
+}
+
+/**
+ * The stored pages that chose the component as their own header or footer,
+ * read as the system: every page's main row, drafts included, one read per
+ * part. A page that switched the part off (`noHeader`, `noFooter`) draws no
+ * component there, whatever its field still names.
+ */
+export async function pagesChoosingPart(
+  nextly: Parameters<typeof readPageLayoutRows>[0],
+  pagesCollection: string,
+  componentId: string
+): Promise<PartPages> {
+  const reads = await Promise.all(
+    PAGE_PARTS.map(async part => ({
+      part,
+      read: await readPageLayoutRows(nextly, pagesCollection, {
+        naming: [componentId],
+        field: part,
+      }),
+    }))
+  );
+  const ids = new Set<string>();
+  for (const { part, read } of reads) {
+    for (const page of read.pages) {
+      if (choosesIt(page, part, componentId)) ids.add(page.id);
+    }
+  }
+  return { ids: [...ids], complete: reads.every(({ read }) => read.complete) };
+}
+
+/** Whether a page draws `componentId` for `part` by its own choice. */
+function choosesIt(
+  page: PageLayoutRow,
+  part: PagePart,
+  componentId: string
+): boolean {
+  const off = part === "header" ? page.noHeader : page.noFooter;
+  return page[part] === componentId && off !== true;
 }
 
 /** The job's dependencies for one request. */
@@ -101,6 +156,8 @@ async function depsFor(
   const componentId = ctx.params.id ?? "";
   const nextly = await getCachedNextly();
   const asPerson = await readingAsUser(ctx);
+  const pagesCollection = ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG;
+  const reach = setup.pageReach?.(ctx);
   return {
     ...setup.install(),
     componentId,
@@ -109,9 +166,9 @@ async function depsFor(
     nextly,
     asPerson,
     mayReadSingle: slug => caller.can("read", slug),
-    // Core's own gates for one write the conversion will make, asked without
-    // writing: update, publish where it puts the row live, and field rules.
-    mayWrite: async check => mayWriteEntry(await caller.identity(), check),
+    pagesCollection,
+    partPages: () => pagesChoosingPart(nextly, pagesCollection, componentId),
+    ...(reach === undefined ? {} : { pageReach: () => reach(componentId) }),
     // Core's own delete gate for this component's row, asked without
     // deleting it or running a hook.
     mayDeleteIt: async () =>

@@ -353,6 +353,68 @@ describe("a standalone plugin's panel", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("leaves out an item hidden at 0 once its badge reads 0, and only that one", async () => {
+    answer([
+      [0, 0],
+      [1, 3],
+      [2, 0],
+    ]);
+    branding = {
+      plugins: [
+        library([
+          {
+            label: "Missing fields",
+            to: "/admin/m",
+            badge: { attention: "acme/missing" },
+            hidesAtZero: true,
+          },
+          {
+            label: "Stale",
+            to: "/admin/s",
+            badge: { attention: "acme/stale" },
+            hidesAtZero: true,
+          },
+          // Absent, an item is shown at 0, as every item was before.
+          { label: "Overdue", to: "/admin/o", badge: { attention: "acme/o" } },
+        ]),
+      ],
+    } as AdminBranding;
+    renderPanel();
+
+    await screen.findByRole("link", { name: "Stale: 3" });
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /^Missing fields/ })).toBeNull()
+    );
+    // The plain badge at 0 stays, with no number drawn.
+    expect(
+      screen.getAllByRole("link").map(link => link.getAttribute("href"))
+    ).toEqual(["/admin/s", "/admin/o"]);
+  });
+
+  it("shows an item hidden at 0 while its number is read, and when it can't be", async () => {
+    const menu: PluginMetadata["menu"] = [
+      {
+        label: "Missing fields",
+        to: "/admin/m",
+        badge: { attention: "acme/missing" },
+        hidesAtZero: true,
+      },
+    ];
+    // Still being read: the answer never comes.
+    vi.mocked(protectedApi.get).mockReturnValue(new Promise(() => {}));
+    branding = { plugins: [library(menu)] } as AdminBranding;
+    renderPanel();
+    await waitFor(() => expect(protectedApi.get).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("link", { name: "Missing fields" })).toBeDefined();
+    cleanup();
+
+    vi.mocked(protectedApi.get).mockReset();
+    vi.mocked(protectedApi.get).mockRejectedValue(new TypeError("offline"));
+    renderPanel();
+    await waitFor(() => expect(protectedApi.get).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("link", { name: "Missing fields" })).toBeDefined();
+  });
+
   it("draws a plugin that declares none of it exactly as before, asking nothing", () => {
     branding = {
       plugins: [

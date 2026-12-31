@@ -21,7 +21,7 @@ import {
   useDocumentLocale,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 
 import {
   componentFactsPath,
@@ -31,15 +31,15 @@ import {
 
 /** Said while the live definition's ids are being read. */
 export const FACTS_PENDING =
-  "Checking which fields this component’s published version uses…";
+  "Checking which properties this component’s published version uses…";
 
 /** Said where the store records no retired ids, so none can be avoided. */
 export const FACTS_UNRECORDED =
-  "Removed fields aren’t recorded for where this component is stored (per language, or outside the Components collection), so a new field can’t be added here. Rename or remove the fields it has.";
+  "Removed properties aren’t recorded for where this component is stored (per language, or outside the Components collection), so a new property can’t be added here. Rename or remove the properties it has.";
 
 /** Said when they could not be read. */
 export const FACTS_FAILED =
-  "This component’s published fields could not be read, so a new field can’t be added yet. Reload to try again.";
+  "This component’s published properties could not be read, so a new property can’t be added yet. Reload to try again.";
 
 /**
  * The inspector's component facts, or `undefined` for a document with no live
@@ -51,6 +51,24 @@ export const FACTS_FAILED =
  * placements still store. Read in the language being edited, since a
  * localized definition can expose different fields in each.
  */
+/**
+ * How many times a page's Save has asked every component's facts again: a
+ * header's reach counts the pages naming its header & footer, which a page's
+ * Save of its choice changes, so an answer read before it is not trusted.
+ */
+const factsAsked = { times: 0, listeners: new Set<() => void>() };
+
+/** Ask every open component's facts again, after a page's Save. */
+export function askComponentFactsAgain(): void {
+  factsAsked.times += 1;
+  for (const listener of factsAsked.listeners) listener();
+}
+
+function subscribeFactsAsked(listener: () => void): () => void {
+  factsAsked.listeners.add(listener);
+  return () => factsAsked.listeners.delete(listener);
+}
+
 export function useComponentFacts(
   componentId: string | undefined
 ): ComponentFieldsHost | undefined {
@@ -60,9 +78,19 @@ export function useComponentFacts(
   // it asks again, and a definition published since could hold an id that
   // answer lacks.
   const [mounted] = useState(mountToken);
+  // And asked again after a page's Save, under a key of its own.
+  const asked = useSyncExternalStore(
+    subscribeFactsAsked,
+    () => factsAsked.times,
+    () => 0
+  );
   const read = usePluginRoute<ComponentFactsResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
-    path: componentFactsPath(componentId ?? "", locale?.code, mounted),
+    path: componentFactsPath(
+      componentId ?? "",
+      locale?.code,
+      `${mounted}-${String(asked)}`
+    ),
     enabled: componentId !== undefined,
     staleTime: 0,
   });

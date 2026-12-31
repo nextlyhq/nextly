@@ -26,12 +26,15 @@ export type QueueDialect = "postgresql" | "mysql" | "sqlite";
 
 /**
  * @experimental Where a queued email stands, as its caller reads it:
- * `retrying` is waiting with a failure recorded, so another attempt follows.
+ * `retrying` is waiting with a failure recorded, so another attempt follows;
+ * `held` is kept unsent while the site is held, with no attempt to follow
+ * until a person chooses what happens to it.
  */
 export type QueuedEmailStanding =
   | "waiting"
   | "retrying"
   | "sending"
+  | "held"
   | "sent"
   | "failed"
   | "cancelled";

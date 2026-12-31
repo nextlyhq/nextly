@@ -27,7 +27,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 afterEach(() => {
@@ -157,8 +157,8 @@ describe("spell-check on the inspector's fields", () => {
     if (typography.getAttribute("aria-expanded") !== "true") {
       fireEvent.click(typography);
     }
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for Colour/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Custom colour" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Color for Color/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const layer = document.querySelector("[data-radix-popper-content-wrapper]");
     if (!(layer instanceof HTMLElement)) throw new Error("no picker layer");
     const hex = within(layer).getByRole("textbox");

@@ -12,11 +12,30 @@ const registeredKinds = vi.fn();
 const existingIds = vi.fn();
 /** The documents a caller may read, by id; none unless a case says otherwise. */
 const readableIds = vi.fn();
+/**
+ * Whether the caller may read a collection, as its read rule answers: the verdict a deleted
+ * document's history is kept by. Readable unless a case says otherwise.
+ */
+const collectionReadable = vi.fn();
 
 vi.mock("../../lib/readable-documents", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/readable-documents")>()),
   readableDocumentIds: (...args: unknown[]) => readableIds(...args) as unknown,
   existingDocumentIds: (...args: unknown[]) => existingIds(...args) as unknown,
+}));
+vi.mock("../../../auth/entity-read-access", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../../../auth/entity-read-access")
+  >()),
+  entityReadVerdicts: (slugs: readonly string[]) =>
+    Promise.resolve(
+      new Map(
+        slugs.map(slug => [
+          slug,
+          { kind: collectionReadable(slug) ? "readable" : "refused" },
+        ])
+      )
+    ),
 }));
 vi.mock("../../lib/document-visibility", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/document-visibility")>()),
@@ -41,6 +60,7 @@ beforeEach(() => {
   registeredKinds.mockReturnValue(new Map());
   existingIds.mockResolvedValue(new Set<string>());
   readableIds.mockResolvedValue(new Set<string>());
+  collectionReadable.mockReturnValue(true);
 });
 
 /**
@@ -291,6 +311,17 @@ describe("history of a document that no longer exists", () => {
     // who could read this title died with the document, so nothing can
     // evaluate it now.
     expect(result.activities[0]?.userName).toBe("Dana");
+  });
+
+  it("keeps nothing of it for a reader its collection's read rule refuses", async () => {
+    // The history is kept for a reader of the collection, as the Activity log keeps it; the
+    // case above is the control.
+    existingIds.mockResolvedValue(new Set<string>());
+    collectionReadable.mockReturnValue(false);
+
+    const result = await feed();
+
+    expect(result.activities).toEqual([]);
   });
 
   it("DROPS the event when the document exists and was refused", async () => {

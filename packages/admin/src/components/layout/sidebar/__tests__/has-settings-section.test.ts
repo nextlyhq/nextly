@@ -59,6 +59,12 @@ describe("hasSettingsSection", () => {
     expect(hasSettingsSection(NONE, settled)).toBe(false);
   });
 
+  it("shows the entry to that reader where the panel lists a page open to everyone", () => {
+    expect(hasSettingsSection(NONE, { ...settled, openToEveryone: true })).toBe(
+      true
+    );
+  });
+
   /**
    * Shown while the grants resolve, matching the rest of the rail: an entry
    * appearing a moment after the page settles reads as the UI changing its
@@ -106,6 +112,20 @@ describe("hasSettingsSection", () => {
         hasPermission: only("create-api-keys"),
       })
     ).toBe(false);
+  });
+
+  /**
+   * A plugin may place an item inside Settings or Users, behind a permission
+   * of its own. A reader who may open it, and nothing else in the panel, still
+   * needs the entry, or the item they may open has no way to it in the menu.
+   */
+  it("shows it for a plugin item placed there that the reader may open", () => {
+    expect(hasSettingsSection(NONE, { ...settled, hasPluginItem: true })).toBe(
+      true
+    );
+    expect(hasSettingsSection(NONE, { ...settled, hasPluginItem: false })).toBe(
+      false
+    );
   });
 });
 

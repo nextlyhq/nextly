@@ -80,7 +80,7 @@ describe("PreviewViewportControl — choosing a viewport", () => {
 
   /** Opens the list and picks the option with this exact visible text. */
   function choose(name: string | RegExp) {
-    fireEvent.click(screen.getByLabelText("Preview viewport"));
+    fireEvent.click(screen.getByLabelText("Preview screen size"));
     fireEvent.click(screen.getByRole("option", { name }));
   }
 
@@ -157,7 +157,7 @@ describe("PreviewViewportControl — choosing a viewport", () => {
     choose(/Tablet/);
 
     expect(screen.queryByLabelText("Preview width in pixels")).toBeNull();
-    expect(screen.getByLabelText("Preview viewport")).toHaveTextContent(
+    expect(screen.getByLabelText("Preview screen size")).toHaveTextContent(
       /Tablet/
     );
   });

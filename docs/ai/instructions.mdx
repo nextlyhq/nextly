@@ -1,0 +1,71 @@
+---
+title: Brand voice, protected terms and instructions
+description: What every AI run on your site is told besides the task itself, a brand voice, the protected terms its content uses, and your instructions for a collection or a field, who may change them, their history and limits, and how they move with your content.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The instructions routes may change between alpha releases. The admin shows them on [Settings › AI › Instructions](/docs/ai/settings#instructions).
+
+`@nextlyhq/plugin-ai` keeps your own instructions for AI, and sends them with every AI task's run:
+
+- **Brand voice**: one text for the whole site, such as "Warm, plain and short. Say we, not the company."
+- **Protected terms**: words and phrases a model must never change, shorten or translate, such as product names.
+- **Instructions for a collection or a field**: what to keep in mind when a task works on that collection or Single, or on one of its fields, such as "Titles stay under 60 characters."
+
+## What a run is sent
+
+Every task's run gets them, in the [instruction part](/docs/ai/runs#what-a-model-is-sent) of its request, after the task's own instructions and before Nextly's own lines on how to read the content and the shape to answer in. They are never put in the data part, and no text from your content is ever put in the instruction part.
+
+- The **brand voice**, whenever there is one.
+- The **protected terms the content sent uses**, as a list. A term is found as a whole word or phrase, in any case: "Harbor Roast" is found in "harbor roast's", not in "Harbor Roasting". A term in a script written without spaces, such as Chinese or Japanese, is found wherever it appears. Terms only in fields the run doesn't send are not sent.
+- The instruction for the **collection or Single** the run is about, then the instruction for **each field the run sends**, in the order the task reads them. A field the task doesn't read, or that the site [never sends](/docs/ai/runs#what-is-never-sent), brings no instruction.
+
+With none of them saved, a run's request is exactly what it is without them. The same instructions and content always make the same request, so a cached answer is reused until one of them changes.
+
+A run whose instructions can't be read is refused before anything is sent, rather than sent without them.
+
+## Who may read and change them
+
+People who hold **Manage AI settings** may read every part and change them. People who hold **Use AI** alone may read the brand voice and the instructions for the collections and Singles they may read. They don't see the protected terms, which can name products not yet released, or a field's instruction, since whether a field may be read is decided by its own read rules, entry by entry. Either way, every run sends what bears on it. This holds for custom roles too: the instructions are kept in a collection, `ai-instructions`, that answers no one through Nextly's own collection API, so the AI permissions alone decide. The collection is hidden from the admin's lists.
+
+## History
+
+Each saved part (the brand voice, the protected terms, and each instruction) keeps its own history: every save is a version, with who saved it and when. A save that changes nothing adds no version. To go back to an earlier text, save it again; it becomes the newest version.
+
+## Limits
+
+- The brand voice, and each instruction: at most **2,000 characters**.
+- All of them together in one run's request: at most **16,000 characters**. A run whose instructions come to more is refused, naming the task, before anything is sent.
+- Each protected term: at most **100 characters**, on one line; the terms together: at most **2,000 characters**. A term can't be listed twice, in any case.
+
+Characters are counted in Unicode code points: an emoji such as 😀 is one, where JavaScript's `length` gives two, and a joined emoji such as 👨‍👩‍👧‍👦 is seven, one for each person and each joiner between them. A save over a limit is refused, and nothing is stored, with a message saying by how much it is over, such as "Brand voice can be at most 2,000 characters. Shorten it by 1." The limits and the count are exported from the package (`AI_INSTRUCTION_MAX_LENGTH`, `AI_PROTECTED_TERM_MAX_LENGTH`, `AI_PROTECTED_TERMS_MAX_LENGTH` and `aiInstructionCharacterCount`) for a screen that counts as you type.
+
+## The instructions routes
+
+Each answers under `/admin/api/plugins/@nextlyhq/plugin-ai`:
+
+| Route                                                    | Asks for                     | Does                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /instructions`                                      | Use AI or Manage AI settings | for Manage AI settings, `{ access: "all", brandVoice, protectedTerms, instructions: [{ collection, field, text }], limits }`, `field` `null` for a whole collection or Single; for Use AI alone, `{ access: "readable", brandVoice, instructions, limits }` with the instructions for collections and Singles the reader may read, and no field's instruction |
+| `GET /instructions/history?part=brand-voice`             | Use AI or Manage AI settings | that part's versions, newest first (the newest 100), each with `version`, `savedBy` and `savedAt`; `part=protected-terms`, or `part=instruction&collection=posts&field=title`. Use AI alone reads the brand voice and the instruction for a collection or Single it may read                                                                                  |
+| `GET /instructions/version?part=brand-voice&version=2`   | Use AI or Manage AI settings | one version with its `text` or `terms`, under the same rule                                                                                                                                                                                                                                                                                                   |
+| `PUT /instructions/brand-voice`                          | Manage AI settings           | saves `{ "text": "…" }`; an empty text is no brand voice                                                                                                                                                                                                                                                                                                      |
+| `PUT /instructions/protected-terms`                      | Manage AI settings           | saves the whole list, `{ "terms": ["Harbor Roast", "Night Shift"] }`, in your order                                                                                                                                                                                                                                                                           |
+| `PUT /instructions/item`                                 | Manage AI settings           | saves `{ "collection": "posts", "field": "title", "text": "…" }`; leave `field` out for the whole collection or Single, which must exist on the site. A field named in another case is kept under its own spelling                                                                                                                                            |
+| `DELETE /instructions/item?collection=posts&field=title` | Manage AI settings           | removes that instruction                                                                                                                                                                                                                                                                                                                                      |
+
+Each change that changes something writes one row to the activity log, naming who changed which part and through which door (the settings or an API key), never the text.
+
+## Exports and copies
+
+The instructions are your site's content: an export, a backup, and a copy to another site carry them. Provider keys never leave the site, and budgets, prices, the model roles and the usage ledger stay with it (a backup of the site keeps them for a restore, an export to another site never does).
+
+## Their table
+
+The collection's table comes with your app's migration, like the tables of your own collections. After adding the package, or upgrading to a version that adds the instructions, run:
+
+```bash
+npx nextly migrate:create --name ai_instructions
+npx nextly migrate
+```
+
+In development, Nextly creates the table when it starts.

@@ -21,6 +21,7 @@ import type {
   BlockRegistryReader,
   DefinitionsById,
   DocumentLimits,
+  NamedClass,
 } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
@@ -184,6 +185,13 @@ export interface RewriteInstall {
   /** Where component definitions are stored. */
   readonly store: { readonly collection: string; readonly field: string };
   readonly limits: () => DocumentLimits;
+  /**
+   * The site's styles, so a copy turned into blocks keeps the block style it
+   * wore. Absent, it takes the component's own.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly siteClasses?: () => Promise<readonly NamedClass[] | undefined>;
   /** The site's block registry, whose nesting rules and slots a copy follows. */
   readonly blocks: BlockRegistryReader;
   /**
@@ -444,6 +452,9 @@ function rewriteAsCaller(
         nesting: installed.blocks.nestingSource(),
         blocks: installed.blocks.blockSource(),
         limits,
+        ...(installed.siteClasses === undefined
+          ? {}
+          : { siteClasses: installed.siteClasses }),
       }),
       ...(args.maxDocuments === undefined
         ? {}

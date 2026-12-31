@@ -1,128 +1,103 @@
 # @nextlyhq/blocks-react
 
-The React renderer for Nextly block documents.
-
-<p align="center">
-  <a href="https://www.npmjs.com/package/@nextlyhq/blocks-react"><img alt="npm" src="https://img.shields.io/npm/v/@nextlyhq%2Fblocks-react?style=flat-square&label=npm&color=cb3837" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-  <a href="https://nextlyhq.com/docs"><img alt="Status" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square" /></a>
-</p>
+The React Server Component renderer for page builder pages, usable with or without the CMS, for [Nextly](https://nextlyhq.com).
 
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-A block document is plain JSON validated by
-[`@nextlyhq/blocks-engine`](../blocks-engine). This package turns one into a
-React tree, as Server Components, with no client JavaScript unless a block opts
-into it.
+It turns a block document into a React tree on the server, and the core blocks add no JavaScript of their own. The editor's canvas draws with the same renderer.
 
-> **Alpha.** The public surface is not yet stable.
+## Install
 
-## Three entries, and why
+Install it in your own app, beside the page builder plugin: your app's route renders the public pages.
 
-| Entry                                | Contains                                              | Exported today                                                                                    |
-| ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `@nextlyhq/blocks-react`             | the renderer and the context contract                 | `PageRenderer`, `BlockBoundary`, the core block library, context types, `createStandaloneContext` |
-| `@nextlyhq/blocks-react/next`        | everything that needs `next/*`                        | `createBlocksPage`                                                                                |
-| `@nextlyhq/blocks-react/environment` | the document and window a block runs in (client only) | `useBlockEnvironment`, `BlockEnvironmentProvider`                                                 |
-
-Render a document anywhere:
-
-```ts
-import { PageRenderer } from "@nextlyhq/blocks-react";
+```bash
+npm install --save-exact @nextlyhq/blocks-react@alpha
 ```
 
-Or turn a collection of documents into pages, in `app/[[...slug]]/page.tsx`:
+Keep it on the same version as your other Nextly packages. `next` and `nextly` are optional peers, needed only for the `@nextlyhq/blocks-react/next` entry.
+
+## Usage
+
+Serve the pages from one catch-all route:
 
 ```tsx
-import { createBlocksPage } from "@nextlyhq/blocks-react/next";
+// src/app/(frontend)/[...slug]/page.tsx
+import { createPublicBlocksPage } from "@nextlyhq/blocks-react/next";
 
-const { ContentPage, generateMetadata } = createBlocksPage({
+const route = createPublicBlocksPage({
   collections: ["pages"],
   field: "content",
 });
 
-export { generateMetadata };
-export default ContentPage;
+export async function generateStaticParams() {
+  const params = await route.generateStaticParams();
+  // Next.js refuses an empty list when Cache Components is on.
+  return params.length > 0 ? params : [{ slug: ["not-found"] }];
+}
+
+export const { generateMetadata } = route;
+export const instant = false;
+export default route.ContentPage;
 ```
 
-Access rules decide who may read, so the page renders per request. If the
-content in those collections is **public**, say so and the route pre-renders
-instead:
+Each published page now renders at its address and is served from the cache. Media ids and links to entries resolve through the CMS.
+
+The root entry imports no `next/*`, no admin code and no CMS runtime, so a plain React app, a test or a script can render a document with nothing else installed:
 
 ```tsx
-import { createPublicBlocksPage } from "@nextlyhq/blocks-react/next";
+import {
+  createBlockResolver,
+  createStandaloneContext,
+  PageRenderer,
+  type BlockDocument,
+} from "@nextlyhq/blocks-react";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-const { ContentPage, generateMetadata, generateStaticParams } =
-  createPublicBlocksPage({ collections: ["pages"], field: "content" });
+declare const doc: BlockDocument;
 
-export { generateMetadata, generateStaticParams };
-export default ContentPage;
-```
-
-The route resolves each path to an entry, renders its document, and wires media
-ids and entry references to the CMS so images and internal links work without
-being wired by hand. `nextly` is an OPTIONAL peer dependency, needed only for
-this entry.
-
-The root entry imports **no `next/*`, no admin code and no CMS runtime**. You
-can render a document from a plain React app, a test, or a script with nothing
-else installed — the CMS is one way to produce documents, not a requirement for
-rendering them.
-
-A block whose own code measures itself or listens to the window asks
-`useBlockEnvironment()` from `/environment` for the document and window it is
-drawn in, rather than reading the globals: in the editor that is the canvas's,
-and on the published site the page's own once the block has mounted. It is a
-client entry because the root is server-only.
-
-Everything Next-coupled lives at `/next`, so importing the renderer never pulls
-Next into your module graph. `src/layering.test.ts` enforces both rules as a
-build failure rather than a convention.
-
-## Data, media and links
-
-Blocks never reach for a database. Anything from the outside world arrives
-through `PageContext`:
-
-This part works today:
-
-```ts
-import { createStandaloneContext } from "@nextlyhq/blocks-react";
-
-const ctx = createStandaloneContext({
-  data: { find: async () => ({ items: myPosts }) },
-  // Async, and a media object rather than a URL: an image block needs alt text
-  // and intrinsic dimensions to render without layout shift.
+const context = createStandaloneContext({
+  // A media object, not a URL: an image needs its alt text and size.
   resolveMedia: async id => ({ url: `/uploads/${id}`, alt: "" }),
   resolveEntryPath: async (collection, id) => `/${collection}/${id}`,
 });
+
+export function Page() {
+  return (
+    <PageRenderer
+      document={doc}
+      context={context}
+      blocks={createBlockResolver(coreBlocks)}
+    />
+  );
+}
 ```
 
-The CMS supplies an implementation backed by its own read path. Tests supply
-fixtures. The editor canvas supplies its own. One seam, four consumers.
+## Before you use it
 
-## Status
+- **`createPublicBlocksPage` reads as trusted.** It skips your collections' access rules and pre-renders every page for every visitor. Where access rules decide who may read, call `createBlocksPage` with the same options: it reads as each visitor, renders on each request and has no `generateStaticParams`. Which one you call is the security choice.
+- **The site's design reaches published pages only through `siteStyles`.** Breakpoints and design saved in the editor show on the canvas, but a route without `siteStyles` does not read them. The full route is in [Render the pages](https://nextlyhq.com/docs/page-builder#render-the-pages).
+- **Custom CSS needs its own option.** Pass `customCss` to the route, or custom CSS is saved but never shown.
+- **The page still loads Next.js.** "No JavaScript of their own" is about the core blocks. The embed block runs what you embed in a sandboxed frame, and a block you write as a client component sends its own JavaScript.
 
-Alpha. `PageRenderer`, the core block library and `createBlocksPage` all ship,
-alongside the package boundary, its layering guarantees and the `PageContext`
-contract. The editor surfaces follow.
+## Documentation
 
-## Install
-
-```bash
-pnpm add @nextlyhq/blocks-react
-```
-
-Install this in your own app rather than relying on it being present underneath the
-page-builder plugin: your app is what renders the public pages.
+- [Render the pages](https://nextlyhq.com/docs/page-builder#render-the-pages)
+- [What reaches the browser](https://nextlyhq.com/docs/page-builder#what-reaches-the-browser)
+- [Route options](https://nextlyhq.com/docs/page-builder/options)
+- [Your own blocks](https://nextlyhq.com/docs/page-builder/contributed-blocks)
+- [Custom CSS](https://nextlyhq.com/docs/page-builder/custom-css)
+- [Block document format](https://nextlyhq.com/docs/api-reference/block-document-format)
 
 ## Related packages
 
-- [`@nextlyhq/blocks-engine`](../blocks-engine) — the document model it renders
-- [`@nextlyhq/plugin-page-builder`](../plugin-page-builder) — stores the documents
-- [`@nextlyhq/builder`](../builder) — the editor
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
+- [`@nextlyhq/plugin-page-builder`](https://www.npmjs.com/package/@nextlyhq/plugin-page-builder): the page builder plugin that stores the documents
+- [`@nextlyhq/blocks-engine`](https://www.npmjs.com/package/@nextlyhq/blocks-engine): the document model it renders
+- [`@nextlyhq/builder`](https://www.npmjs.com/package/@nextlyhq/builder): the editor
 
 ## License
 
-[MIT](../../LICENSE.md)
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

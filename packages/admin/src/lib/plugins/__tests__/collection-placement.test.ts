@@ -6,10 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import {
-  isCollectionPlacedElsewhere,
-  resolveCollectionPlacement,
-} from "../collection-placement";
+import { resolveCollectionPlacement } from "../collection-placement";
 
 import type { PluginMetadata } from "@admin/types/branding";
 
@@ -24,6 +21,11 @@ const META = [
 ] as unknown as PluginMetadata[];
 
 describe("resolveCollectionPlacement", () => {
+  /**
+   * The separating case. `gadgets` carries no `admin.group`, so a lookup keyed
+   * on the display group could not find its plugin; read from its owner, it is
+   * placed all the same.
+   */
   it("reads the placement from the plugin that owns the collection", () => {
     expect(resolveCollectionPlacement("gadgets", META)).toBe("settings");
   });
@@ -42,37 +44,5 @@ describe("resolveCollectionPlacement", () => {
 
   it("is undefined when metadata has not loaded", () => {
     expect(resolveCollectionPlacement("gadgets", undefined)).toBeUndefined();
-  });
-});
-
-describe("isCollectionPlacedElsewhere", () => {
-  /**
-   * The separating case. `gadgets` carries no `admin.group`, so a lookup keyed
-   * on the display group cannot find its plugin and reports no placement —
-   * which reads as "belongs under Plugins" and lists it there as well as under
-   * Settings. Nothing about this answer involves the group.
-   */
-  it("finds a placement for a collection that declares no display group", () => {
-    expect(isCollectionPlacedElsewhere("gadgets", META)).toBe(true);
-  });
-
-  /**
-   * An undeclared placement means Plugins, not "unknown, so hide it". Treating
-   * it as elsewhere would remove the collection from every section.
-   */
-  it("keeps a collection whose plugin declares no placement", () => {
-    expect(isCollectionPlacedElsewhere("widgets", META)).toBe(false);
-  });
-
-  it("keeps one placed in Plugins explicitly", () => {
-    const explicit = [
-      { name: "@acme/here", placement: "plugins", collections: ["here"] },
-    ] as unknown as PluginMetadata[];
-
-    expect(isCollectionPlacedElsewhere("here", explicit)).toBe(false);
-  });
-
-  it("keeps a collection no plugin claims", () => {
-    expect(isCollectionPlacedElsewhere("posts", META)).toBe(false);
   });
 });

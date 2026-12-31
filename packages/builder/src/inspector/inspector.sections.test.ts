@@ -135,13 +135,25 @@ describe("a block's settings by tab and section", () => {
 describe("the Style sections a style setting names", () => {
   it("are the Style tab's own sections", () => {
     // The engine refuses a style setting naming anything else, so every one
-    // it accepts is a section here. The Style tab's other three hold the
-    // block's style tiles, how it sits in its parent, and other CSS
+    // it accepts is a section here. The Style tab's others hold the block's
+    // style tiles, how it sits in its parent, a Menu's parts, and other CSS
     // properties, which no setting of a block's own is drawn in.
     const keys = INSPECTOR_SECTIONS.map(section => section.key);
     for (const key of STYLE_SECTION_KEYS) expect(keys).toContain(key);
     expect(
       keys.filter(key => !STYLE_SECTION_KEYS.some(each => each === key))
-    ).toEqual(["block-style", "inside-parent", "css-properties"]);
+    ).toEqual([
+      "block-style",
+      "inside-parent",
+      // A Menu's parts, which hold only its own style group's rows.
+      "menu",
+      "menu-links",
+      "menu-current",
+      "menu-area",
+      "menu-dropdown",
+      "menu-button",
+      "menu-panel",
+      "css-properties",
+    ]);
   });
 });

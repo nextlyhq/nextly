@@ -37,6 +37,7 @@
 import {
   resolveSiteTokens,
   resolveTokenPrefix,
+  sameJsonValue,
   tokenIdentity,
   usableNamedClasses,
   COMPONENT_INSTANCE_TYPE,
@@ -69,13 +70,24 @@ import {
   type CompositionRouteSetup,
 } from "../composition-route-kit";
 import { documentVersionOf, withVersionFrom } from "../document-version";
+import { ROLE_RIGHTS } from "../fields/role-rights";
 import { JudgedAndRolledBack, verdictOf } from "../judged-writes";
 import { readingAsUser, type ComponentStore } from "../library-route";
-import type { SiteStyleData } from "../site-style";
-import { checkStoredClasses, checkStoredTokens } from "../site-style-record";
+import {
+  hasBreakpoints,
+  siteBreakpoints,
+  type SiteStyleData,
+} from "../site-style";
+import {
+  checkStoredClasses,
+  checkStoredTokens,
+  readSiteStyleRecord,
+} from "../site-style-record";
 import {
   loadSiteStyle,
   loadSiteStyleVersioned,
+  readStoredSiteStyleVersioned,
+  resolvedSiteStyleOf,
   SITE_SETTINGS_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
 } from "../site-style-storage";
@@ -90,10 +102,12 @@ import {
   type ImportSite,
 } from "./import-plan";
 import {
+  ownStylesIn,
   rewriteClass,
   rewriteDocument,
   type ReferenceMaps,
 } from "./import-rewrite";
+import { setsAsComponents } from "./sets-as-components";
 import {
   IMPORT_ROUTE_PATH,
   TRANSFER_JUDGEMENT_CONTEXT,
@@ -108,7 +122,7 @@ import {
   storedBytes,
   type StoredMediaRecord,
 } from "./transfer-media";
-import { imageExposureIds, registryMediaProps } from "./transfer-references";
+import { exposureLookups, registryMediaProps } from "./transfer-references";
 
 /** The context an import runs with: the composition routes', and media. */
 type ImportContext = CompositionRouteContext & {
@@ -161,7 +175,9 @@ async function importFile(
   if ("issues" in read) {
     throw NextlyError.validation({ errors: [...read.issues] });
   }
-  const file = read.file;
+  // A set in a file made before the sets were retired arrives as its
+  // header and footer components.
+  const file = setsAsComponents(read.file);
   const slugs = collectionsOf(ctx, setup);
   // Before the site is read for clashes: only someone who may add the kind
   // of item the file was made from learns what this site holds.
@@ -286,11 +302,10 @@ async function readSite(
     // The whole set, its unbounded base row included: a file breakpoint
     // always has a width, so it never matches the base, and the base counts
     // toward an axis's room as the stored set's own check counts it.
+    // The sizes the site draws with, the built-in ones where it states none,
+    // so a file's size maps to one the site has.
     breakpoints: readsStyle
-      ? {
-          viewport: [...(style.breakpoints?.viewport ?? [])],
-          container: [...(style.breakpoints?.container ?? [])],
-        }
+      ? copiedSet(siteBreakpoints(style))
       : { viewport: [], container: [] },
     media: (await can("read", "media"))
       ? await existingMedia(ctx, file)
@@ -456,13 +471,8 @@ async function grantProblems(
     (await ctx.caller?.can(action, resource)) === true;
   const needs: [boolean, string, string, string][] = [
     [creates(plan, "component"), "create", slugs.component, "add components"],
-    [creates(plan, "pattern"), "create", slugs.pattern, "add saved sections"],
-    [
-      creates(plan, "layout"),
-      "create",
-      slugs.layout,
-      "add header & footer sets",
-    ],
+    [creates(plan, "pattern"), "create", slugs.pattern, "add sections"],
+    [creates(plan, "layout"), "create", slugs.layout, "add headers & footers"],
     // An item the file holds published arrives published, which is a publish.
     [
       publishes(file, plan, "component"),
@@ -474,19 +484,26 @@ async function grantProblems(
       publishes(file, plan, "pattern"),
       "publish",
       slugs.pattern,
-      "publish saved sections",
+      "publish sections",
     ],
     [
       publishes(file, plan, "layout"),
       "publish",
       slugs.layout,
-      "publish header & footer sets",
+      "publish headers & footers",
     ],
     [
       plan.classes.create.length > 0 || plan.tokens.create.length > 0,
       "update",
       slugs.siteStyle,
       "add shared styles and variables to the site style",
+    ],
+    // And the role's design switch, which narrows the site style's update.
+    [
+      plan.classes.create.length > 0 || plan.tokens.create.length > 0,
+      ROLE_RIGHTS.designSystem.action,
+      ROLE_RIGHTS.designSystem.resource,
+      "edit the design system",
     ],
     [
       [...plan.media.values()].some(fate => fate.action === "upload"),
@@ -619,9 +636,10 @@ async function writeDocuments(
   await collections.warmLocalizedReadiness(slugs.component);
   await collections.warmLocalizedReadiness(slugs.pattern);
   await collections.warmLocalizedReadiness(slugs.layout);
-  const images = new Map(
-    file.components.map(item => [item.id, imageExposureIds(item.content)])
-  );
+  // Each component's image and block style exposures, so an image value and
+  // the style a copy chooses are remapped to the destination's.
+  const exposures = exposureLookups(file.components);
+
   return collections.withTransaction(async tx => {
     const written: Written = {
       components: new Map(),
@@ -641,7 +659,9 @@ async function writeDocuments(
     });
     const lookups = {
       mediaProps: (type: string) => registryMediaProps(blocks, type),
-      imageExposures: (id: string) => images.get(id) ?? new Set<string>(),
+      ...exposures,
+      // What a copy holding a style the file does not carry draws instead.
+      ownStyle: ownStylesIn(file.components, file.classes),
     };
     // A judging write tells the hooks it runs, so one with an effect the
     // rollback cannot undo (a message sent, a service called) can wait for
@@ -861,6 +881,12 @@ interface StyleUndo {
   /** The variables added, by identity (`id`, else `name`), as `$token` names them. */
   readonly tokenNames: Set<string>;
   readonly breakpointIds: Set<string>;
+  /**
+   * The set the breakpoint append started from, where the site stored none
+   * and it came from the config or the built-in sizes: written with the
+   * additions, it is taken back to storing none again, not left stored.
+   */
+  unstoredBefore?: BreakpointSet;
   readonly slug: string;
   /** The configured site style, which the stored breakpoints sit over. */
   readonly defaults: SiteStyleData | undefined;
@@ -1011,16 +1037,19 @@ async function appendBreakpoints(
   undo: StyleUndo
 ): Promise<void> {
   // The set the site draws with, the configured one included, so writing it
-  // back with the additions drops none of the configured breakpoints.
-  const { style, rev } = await loadSiteStyleVersioned({
+  // back with the additions drops none of the configured breakpoints. Read as
+  // the server, as the write below is made: the route has already judged
+  // whether this caller may manage the site.
+  const { stored, rev } = await readStoredSiteStyleVersioned({
     nextly: requireNextly(),
     slug: undo.slug,
-    ...(undo.defaults === undefined ? {} : { defaults: undo.defaults }),
+    overrideAccess: true,
   });
-  const set: BreakpointSet = {
-    viewport: [...(style.breakpoints?.viewport ?? [])],
-    container: [...(style.breakpoints?.container ?? [])],
-  };
+  const style = resolvedSiteStyleOf(stored, undo.defaults);
+  // The built-in sizes too where the site states none, so an added size
+  // joins them rather than replacing them.
+  const set = copiedSet(siteBreakpoints(style));
+  const storedNone = !hasBreakpoints(readSiteStyleRecord(stored).breakpoints);
   const held = new Set([...set.viewport, ...set.container].map(def => def.id));
   const added = plan.addBreakpoints.filter(entry => !held.has(entry.id));
   if (added.length === 0) return;
@@ -1031,8 +1060,17 @@ async function appendBreakpoints(
       maxWidth: entry.maxWidth,
     });
   }
+  const before = copiedSet(set);
   await writeBreakpoints(ctx, undo.slug, set, rev);
   for (const entry of added) undo.breakpointIds.add(entry.id);
+  if (storedNone) {
+    undo.unstoredBefore = {
+      viewport: before.viewport.filter(def => !undo.breakpointIds.has(def.id)),
+      container: before.container.filter(
+        def => !undo.breakpointIds.has(def.id)
+      ),
+    };
+  }
 }
 
 /**
@@ -1113,7 +1151,8 @@ async function takeBack(
 ): Promise<void> {
   for (const id of uploaded.values()) {
     try {
-      await ctx.services.media.delete(id);
+      // The plugin removing a file its own import uploaded, as itself.
+      await ctx.services.media.delete(id, { as: "system" });
     } catch (error) {
       ctx.logger?.warn(
         "[page-builder] an import's upload could not be taken back",
@@ -1148,24 +1187,7 @@ async function takeBack(
       });
     }
     if (style.breakpointIds.size > 0) {
-      const { style: now, rev } = await loadSiteStyleVersioned({
-        nextly,
-        slug: style.slug,
-        ...(style.defaults === undefined ? {} : { defaults: style.defaults }),
-      });
-      const without = (axis: "viewport" | "container") =>
-        (now.breakpoints?.[axis] ?? []).filter(
-          def => !style.breakpointIds.has(def.id)
-        );
-      await writeBreakpoints(
-        ctx,
-        style.slug,
-        {
-          viewport: without("viewport"),
-          container: without("container"),
-        },
-        rev
-      );
+      await takeBackBreakpoints(ctx, style);
     }
   } catch (error) {
     ctx.logger?.warn(
@@ -1173,6 +1195,39 @@ async function takeBack(
       { error }
     );
   }
+}
+
+/**
+ * Take back the breakpoints a failed import added, keeping every other size
+ * as it is now; back to storing none where the site stored none before and
+ * nothing has changed the sizes since, as an empty stored set reads as none.
+ */
+async function takeBackBreakpoints(
+  ctx: ImportContext,
+  style: StyleUndo
+): Promise<void> {
+  const { style: now, rev } = await loadSiteStyleVersioned({
+    nextly: requireNextly(),
+    slug: style.slug,
+    ...(style.defaults === undefined ? {} : { defaults: style.defaults }),
+  });
+  const without = (axis: "viewport" | "container") =>
+    (now.breakpoints?.[axis] ?? []).filter(
+      def => !style.breakpointIds.has(def.id)
+    );
+  const kept = {
+    viewport: without("viewport"),
+    container: without("container"),
+  };
+  const untouched =
+    style.unstoredBefore !== undefined &&
+    sameJsonValue(kept, style.unstoredBefore);
+  await writeBreakpoints(
+    ctx,
+    style.slug,
+    untouched ? { viewport: [], container: [] } : kept,
+    rev
+  );
 }
 
 /** A stored variable's identity, as `tokenIdentity` reads it, whatever its shape. */
@@ -1208,4 +1263,12 @@ export function importRoute(setup: ImportRouteSetup): {
     // other right the writes need.
     handler: (req, ctx) => importFile(req, ctx, setup),
   };
+}
+
+/**
+ * A copy of a set an import may add to: the axes copied, since the set read
+ * can be the engine's frozen built-in one, shared by every render.
+ */
+function copiedSet(set: BreakpointSet): BreakpointSet {
+  return { viewport: [...set.viewport], container: [...set.container] };
 }

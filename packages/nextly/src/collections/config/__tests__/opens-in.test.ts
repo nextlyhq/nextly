@@ -256,3 +256,177 @@ describe("assertOpensIn on a Single", () => {
     expect(error.message).toContain('The Single "homepage"');
   });
 });
+
+describe("assertOpensIn and the main field a view opens first on", () => {
+  /** `viewPlugin`, with its `builder` view asking to open first for `blocks`. */
+  function openingPlugin(extra: Record<string, unknown> = {}) {
+    const plugin = viewPlugin(extra) as unknown as {
+      contributes: { admin: { documentViews: Record<string, unknown>[] } };
+    };
+    plugin.contributes.admin.documentViews = [
+      {
+        fieldType: "blocks",
+        path: "builder",
+        component: "@acme/views#Builder",
+        opensFirst: "mainField",
+      },
+    ];
+    return plugin as unknown as PluginDefinition;
+  }
+  const hero = { type: "blocks", name: "hero" };
+  const body = { type: "blocks", name: "body" };
+  const articles = (
+    fields: unknown[],
+    admin: Record<string, unknown> = {}
+  ) => ({
+    slug: "articles",
+    fields,
+    admin,
+  });
+
+  it("accepts one such field wherever it sits, with no name needed", () => {
+    expect(() =>
+      assertOpensIn(
+        [
+          articles([title, excerpt, body]),
+          { slug: "notes", fields: [title, { type: "group", fields: [body] }] },
+        ],
+        [openingPlugin()],
+        []
+      )
+    ).not.toThrow();
+  });
+
+  it("accepts two when the collection names one, inside an unnamed group too", () => {
+    expect(() =>
+      assertOpensIn(
+        [
+          articles([title, hero, excerpt, body], { mainField: "body" }),
+          {
+            slug: "notes",
+            fields: [hero, { type: "group", fields: [body] }],
+            admin: { mainField: "body" },
+          },
+        ],
+        [openingPlugin()],
+        []
+      )
+    ).not.toThrow();
+  });
+
+  it("refuses two when the collection names neither, naming the collection, both fields and the remedy", () => {
+    const error = refusal(() =>
+      assertOpensIn(
+        [articles([title, hero, excerpt, body])],
+        [openingPlugin()],
+        []
+      )
+    );
+    expect(error.message).toContain('The collection "articles"');
+    expect(error.message).toContain('"hero"');
+    expect(error.message).toContain('"body"');
+    expect(error.message).toContain("admin.mainField");
+  });
+
+  it("refuses a name that is not one of those fields, naming it and the fields it may name", () => {
+    const named = (mainField: unknown) =>
+      refusal(() =>
+        assertOpensIn(
+          [articles([title, hero, excerpt, body], { mainField })],
+          [openingPlugin()],
+          []
+        )
+      ).message;
+    // A field of another type, one that does not exist, and one that is not text.
+    expect(named("excerpt")).toContain('"excerpt"');
+    expect(named("excerpt")).toContain('"hero", "body"');
+    expect(named("missing")).toContain('"missing"');
+    expect(named(3)).toContain('The collection "articles"');
+  });
+
+  it("refuses a name even where the collection has one such field, so a typo is never ignored", () => {
+    const error = refusal(() =>
+      assertOpensIn(
+        [articles([title, body], { mainField: "bdoy" })],
+        [openingPlugin()],
+        []
+      )
+    );
+    expect(error.message).toContain('"bdoy"');
+  });
+
+  it("asks for the name though the collection opens in the form, where the page editor will open on it too", () => {
+    const error = refusal(() =>
+      assertOpensIn(
+        [articles([title, hero, body], { opensIn: "form" })],
+        [openingPlugin()],
+        []
+      )
+    );
+    expect(error.message).toContain('The collection "articles" has several');
+  });
+
+  it("reads a group with an empty name as unnamed, as the admin does", () => {
+    const error = refusal(() =>
+      assertOpensIn(
+        [articles([title, hero, { type: "group", name: "", fields: [body] }])],
+        [openingPlugin()],
+        []
+      )
+    );
+    expect(error.message).toContain('"hero", "body"');
+  });
+
+  it("counts no hidden field, which the admin never opens on", () => {
+    expect(() =>
+      assertOpensIn(
+        [articles([title, { ...hero, admin: { hidden: true } }, body])],
+        [openingPlugin()],
+        []
+      )
+    ).not.toThrow();
+  });
+
+  it("asks for no name where no view opens first for the field type", () => {
+    expect(() =>
+      assertOpensIn([articles([title, hero, body])], [viewPlugin()], [])
+    ).not.toThrow();
+  });
+
+  it("judges a disabled plugin's view too, so switching it off never changes the answer", () => {
+    expect(
+      refusal(() =>
+        assertOpensIn(
+          [articles([title, hero, body])],
+          [openingPlugin({ enabled: false })],
+          []
+        )
+      ).message
+    ).toContain('"articles"');
+  });
+
+  it("refuses a Single with two that names neither, naming the Single", () => {
+    const error = refusal(() =>
+      assertOpensIn(
+        [],
+        [openingPlugin()],
+        [{ slug: "homepage", fields: [title, hero, body] }]
+      )
+    );
+    expect(error.message).toContain('The Single "homepage"');
+    expect(error.message).toContain('"hero"');
+  });
+
+  it("names an opensIn problem and a main field problem together", () => {
+    const error = refusal(() =>
+      assertOpensIn(
+        [collection("posts", "nope"), articles([title, hero, body])],
+        [openingPlugin()],
+        []
+      )
+    );
+    expect(error.message).toContain('"nope"');
+    expect(error.message).toContain("admin.opensIn");
+    expect(error.message).toContain("admin.mainField");
+  });
+});

@@ -298,14 +298,30 @@ const DELIVERY_FILTER = z.object({
 
 const QUEUED_FILTER = z.object({
   state: z
-    .enum(["waiting", "retrying", "sending", "sent", "failed", "cancelled"])
+    .enum([
+      "waiting",
+      "retrying",
+      "sending",
+      "held",
+      "sent",
+      "failed",
+      "cancelled",
+    ])
     .optional(),
   ...common,
 });
 
 const ACTIVITY_FILTER = z.object({
   status: z
-    .enum(["waiting", "retrying", "sending", "sent", "failed", "cancelled"])
+    .enum([
+      "waiting",
+      "retrying",
+      "sending",
+      "held",
+      "sent",
+      "failed",
+      "cancelled",
+    ])
     .optional(),
   providerType: z.string().min(1).max(50).optional(),
   providerOrigin: z.enum(FILTERABLE_ORIGINS).optional(),

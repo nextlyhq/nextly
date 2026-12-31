@@ -291,20 +291,22 @@ const EMAIL_PROVIDER_METHODS: Record<
   getSendingSettings: {
     // How email goes out when no provider is chosen: the default sender, the
     // provider set in the site's code (type and label, never configuration),
-    // and whether the server runs in development.
-    // Not async: the settings are in memory, and the dispatcher awaits the
-    // returned promise either way.
-    execute: () => {
+    // and whether the server runs in development. With them, where the
+    // site's environment sends every email (`rule`: the log, its catch-all
+    // address, or as addressed), which the email screens say; null where the
+    // email service isn't running.
+    execute: async () => {
       const emailService = fromContainer<EmailService>("emailService");
-      return Promise.resolve(
-        respondData({
-          settings: emailService?.sendingSettings() ?? {
+      return respondData({
+        settings: {
+          ...(emailService?.sendingSettings() ?? {
             from: null,
             codeProvider: null,
             development: process.env.NODE_ENV === "development",
-          },
-        })
-      );
+          }),
+          rule: (await emailService?.emailRuleInEffect()) ?? null,
+        },
+      });
     },
   },
   checkProvider: {
@@ -644,7 +646,10 @@ const EMAIL_TEMPLATE_METHODS: Record<
         variables ?? {},
         draft
       );
-      return respondAction(sendOutcomeMessage(result.success), { ...result });
+      return respondAction(
+        sendOutcomeMessage(result.success, result.held === true),
+        { ...result }
+      );
     },
   },
   testSendTarget: {

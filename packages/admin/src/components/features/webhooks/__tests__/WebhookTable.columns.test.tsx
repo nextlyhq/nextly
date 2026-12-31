@@ -24,7 +24,7 @@ const TOGGLEABLE = [
 const WEBHOOK: WebhookEndpointSummary = {
   id: "wh_123456",
   name: "Slack Notifications",
-  url: "https://hooks.slack.com/services/xxx",
+  urlPrefix: "https://hooks.slack.com/services/",
   enabled: true,
   eventTypes: ["entry.created"],
   headers: null,
@@ -33,6 +33,8 @@ const WEBHOOK: WebhookEndpointSummary = {
   createdBy: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
+  failing: null,
+  switchedOff: null,
 };
 
 function seedStoredChoice(visible: string[]): void {
@@ -47,29 +49,44 @@ function seedStoredChoice(visible: string[]): void {
 
 beforeEach(() => localStorage.clear());
 
+/** What the Payload URL cell shows for the fixture: its prefix, marked as cut. */
+const URL_CELL = "https://hooks.slack.com/services/…";
+
+/** The table with every action allowed. */
+function renderTable(): void {
+  render(
+    <WebhookTable
+      data={[WEBHOOK]}
+      canUpdate={true}
+      canDelete={true}
+      canViewDeliveries={true}
+      onEdit={vi.fn()}
+      onToggleEnabled={vi.fn()}
+      onTest={vi.fn()}
+      onDelete={vi.fn()}
+      onViewDeliveries={vi.fn()}
+    />
+  );
+}
+
 describe("WebhookTable columns", () => {
+  it("shows the address's prefix in the Payload URL column when it is visible", () => {
+    renderTable();
+    // The control for the absence below: with no stored choice the cell is
+    // there, so the same query finds this text.
+    expect(
+      within(screen.getByRole("table")).getByText(URL_CELL)
+    ).toBeInTheDocument();
+  });
+
   it("omits the header and cells of a column the stored choice hides", () => {
     seedStoredChoice(TOGGLEABLE.filter(name => name !== "url"));
-    render(
-      <WebhookTable
-        data={[WEBHOOK]}
-        canUpdate={true}
-        canDelete={true}
-        canViewDeliveries={true}
-        onEdit={vi.fn()}
-        onToggleEnabled={vi.fn()}
-        onTest={vi.fn()}
-        onDelete={vi.fn()}
-        onViewDeliveries={vi.fn()}
-      />
-    );
+    renderTable();
     const table = screen.getByRole("table");
     // The Status header is the positive control: a header this query CAN find
     // inside the table, so the Payload URL absence below is the hidden column.
     expect(within(table).getAllByText("Status").length).toBeGreaterThan(0);
     expect(within(table).queryByText("Payload URL")).toBeNull();
-    expect(
-      screen.queryByText("https://hooks.slack.com/services/xxx")
-    ).toBeNull();
+    expect(screen.queryByText(URL_CELL)).toBeNull();
   });
 });

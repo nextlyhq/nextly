@@ -11,6 +11,10 @@
  * @module components/features/entries/review/shared-hold
  */
 
+import {
+  isReviewRereading,
+  useReviewState,
+} from "@admin/hooks/queries/useReviewState";
 import { useVersions } from "@admin/hooks/queries/useVersions";
 import type { VersionScope } from "@admin/services/versionApi";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
@@ -37,6 +41,11 @@ export function approves(step: { kind: string }): boolean {
  * Why this person's approval of the shared fields is held, or undefined where
  * it is not: where they may approve the shared part, and the newest version
  * their history shows is not the version under review.
+ *
+ * Not judged while the review state is read again: a save records a version
+ * and has both read again, and a history that lands first would be measured
+ * against the version under review from before the save. Every step waits,
+ * busy, for that read anyway, so nothing is approved meanwhile.
  */
 export function useSharedApprovalHold(
   document: ReleaseDocumentRef | undefined,
@@ -54,7 +63,8 @@ export function useSharedApprovalHold(
     scope: document === undefined ? NO_SCOPE : versionScopeOf(document),
     enabled: judged,
   });
-  if (!judged) return undefined;
+  const rereading = isReviewRereading(useReviewState(document));
+  if (!judged || rereading) return undefined;
   if (versions.isError) return SHARED_APPROVAL_HELD;
   const listed = versions.data?.pages[0]?.items;
   if (listed === undefined) return SHARED_APPROVAL_READING;

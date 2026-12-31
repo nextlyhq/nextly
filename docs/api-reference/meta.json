@@ -1,4 +1,9 @@
 {
   "title": "API Reference",
-  "pages": ["direct-api", "rest-api", "block-document-format"]
+  "pages": [
+    "direct-api",
+    "rest-api",
+    "nextjs-entry-points",
+    "block-document-format"
+  ]
 }

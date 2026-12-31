@@ -158,7 +158,9 @@ describe.each(getConfiguredTestDialects())(
           handler: async () => {
             await t.nextly.create({
               collection: SLUG,
-              data: { title: "from a job" },
+              // Published: a draft changes no public list, so it would leave
+              // the collection's tag alone.
+              data: { title: "from a job", status: "published" },
             });
           },
         })

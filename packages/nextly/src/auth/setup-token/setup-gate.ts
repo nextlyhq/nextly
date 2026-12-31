@@ -15,7 +15,7 @@ import {
   SETUP_TOKEN_ENV,
   SETUP_TOKEN_LOG_PREFIX,
   cachedRecordReader,
-  ensureSetupTokenAtBoot,
+  setupTokenAtStart,
   type SetupTokenMeta,
   type SetupTokenRecord,
 } from "./setup-token";
@@ -144,44 +144,38 @@ interface BootLogger {
 }
 
 /**
- * At a production start: issue the setup token, and say so where an operator
- * reads. Never throws: a start that cannot reach the token's row leaves setup
- * closed, which is safe, and says why.
+ * At a production start: discard a setup token no longer needed, and say where
+ * an operator reads how to get one while setup waits. Never prints a token.
+ * Never throws: a start that cannot reach the token's row changes nothing,
+ * which is safe, and says why.
  */
 export async function issueSetupTokenAtBoot(input: {
   meta: SetupTokenMeta;
   hasAdministrator: () => Promise<boolean>;
-  /** Whether a generated token is stored; see `ensureSetupTokenAtBoot`. */
+  /** Whether a generated token is stored; see `setupTokenAtStart`. */
   tokenStored?: () => Promise<boolean>;
   logger: BootLogger;
   env?: Readonly<Record<string, string | undefined>>;
 }): Promise<void> {
   const { logger } = input;
   // `next build` boots the app to prerender, with NODE_ENV set to production.
-  // A token issued there would be stored, and its only copy printed into the
-  // build's output; the server that later serves setup would find it already
-  // issued and print nothing. Only a server that serves setup issues one.
+  // The build's output is not where an operator looks for how to open setup;
+  // the server that serves setup says it when it starts.
   if (isNextBuildPhase(input.env ?? process.env)) {
     return;
   }
   try {
-    const outcome = await ensureSetupTokenAtBoot(input);
+    const outcome = await setupTokenAtStart(input);
     switch (outcome.kind) {
-      case "printed":
+      case "waiting":
+        // At warn, so it shows in every host's default view of the logs.
         logger.warn?.(outcome.line);
         return;
       case "operator-token-weak":
         logger.warn?.(
           `${SETUP_TOKEN_LOG_PREFIX}: ${SETUP_TOKEN_ENV} is set but too weak, so setup stays closed. ` +
             `It needs at least ${OPERATOR_TOKEN_MIN_LENGTH} characters, ${OPERATOR_TOKEN_MIN_DISTINCT} of them distinct; ` +
-            "run `nextly setup-token --generate` for a suitable value."
-        );
-        return;
-      case "already-issued":
-        logger.info?.(
-          `${SETUP_TOKEN_LOG_PREFIX}: already issued for this install. Find the line that starts with ` +
-            `"${SETUP_TOKEN_LOG_PREFIX} " in this install's earlier output, or run \`nextly setup-token\` ` +
-            "against its database for a new one."
+            "run `nextly setup token --generate --reveal` for a suitable value."
         );
         return;
       case "operator-token":
@@ -190,8 +184,9 @@ export async function issueSetupTokenAtBoot(input: {
     }
   } catch (error) {
     logger.warn?.(
-      `${SETUP_TOKEN_LOG_PREFIX}: could not be issued (${error instanceof Error ? error.message : String(error)}). ` +
-        "Setup stays closed until a start issues one, or run `nextly setup-token` against this database."
+      `${SETUP_TOKEN_LOG_PREFIX}: could not check its state (${error instanceof Error ? error.message : String(error)}). ` +
+        "Setup opens only with a token: run `nextly setup token --reveal` against this database for one, " +
+        `or set ${SETUP_TOKEN_ENV}.`
     );
   }
 }

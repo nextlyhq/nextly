@@ -23,6 +23,7 @@ import { schemaListed } from "../auth/access/route-gate-adapters";
 import { getRBACService } from "../auth/code-access";
 import { COLLECTION_DEFINITION_PERMISSIONS } from "../auth/collection-definition-policy";
 import { getService } from "../di";
+import { withContentMenuGroups } from "../dispatcher/helpers/content-menu-groups";
 import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/field-group-fields-read-only";
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
@@ -32,6 +33,7 @@ import { resolveBuilderWebhooks } from "../domains/webhooks/builder-webhooks";
 import { getFilterRegistry, FilterSeams } from "../filters";
 import { getCachedNextly } from "../init";
 import { resolveBuilderRevalidate } from "../revalidation/builder-revalidate";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { CollectionRegistryService } from "../services/collections/collection-registry-service";
 import { assertGlobalResourceSlugAvailable } from "../services/lib/resource-slug-guard";
 import { addressSchema } from "../shared/address-rule";
@@ -181,7 +183,9 @@ export const GET = withErrorHandler(async (request: Request) => {
   const navItems = await applyAdminNavFilter(filteredCollections, auth.userId);
 
   const { items, meta } = pageOf(navItems, limit, offset);
-  return respondList(items, meta);
+  // Each collection's `admin.group` answered as its one Content menu group,
+  // as the admin's own list answers it.
+  return respondList(await withContentMenuGroups(items), meta);
 });
 
 /**
@@ -226,7 +230,7 @@ function pageOf<T>(all: T[], limit: number, offset: number) {
  * - 409 Conflict: Collection with slug already exists
  * - 500 Internal Server Error: Creation failed
  */
-export const POST = withErrorHandler(async (request: Request) => {
+const handlePost = withErrorHandler(async (request: Request) => {
   // Creating a collection is DDL. Refuse before auth so a disabled builder
   // reads the same to every caller, super-admin or not.
   requireBuilderEnabled("create-collection");
@@ -246,7 +250,7 @@ export const POST = withErrorHandler(async (request: Request) => {
   }
   const validated = parseResult.data;
 
-  // Same rules as the ui-schema.json mirror (see api/fields-payload).
+  // Same rules as ui-schema.json has (see api/fields-payload).
   assertValidFieldsPayload(validated.fields, { kind: "collection" });
   // A new collection holds no pair of sibling fields yet, so every pair it is created with is
   // new. Asked here because this route writes the registry row itself, through the create the
@@ -344,6 +348,9 @@ export const POST = withErrorHandler(async (request: Request) => {
   // alongside the new collection so the admin can confirm success.
   return respondMutation("Collection created.", collection, { status: 201 });
 });
+
+/** `handlePost`, asked the session-write checks first (`claimedWrite`). */
+export const POST = claimedWrite(handlePost);
 
 // NOTE: previewSchemaChanges and applySchemaChanges live in the
 // dispatcher (collection-dispatcher.ts). Wire-routes:

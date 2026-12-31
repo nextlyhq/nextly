@@ -16,6 +16,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getSQLiteDrizzleKit } from "../../../database/drizzle-kit-lazy";
 import { SchemaRegistry } from "../../../database/schema-registry";
 import { users } from "../../../schemas/users/sqlite";
+import type { HeldGate } from "../../environments/held/gate";
+import type { WebhookRuleSource } from "../delivery-policy";
 import {
   nextlyEvents,
   nextlyWebhooks,
@@ -123,8 +125,25 @@ describe("WebhookFastDrainScheduler (real SQLite)", () => {
     };
   }
 
+  // A production site's rule, every delivery sent as addressed, and a site
+  // that is not held: these drains are about the fast path, and this suite
+  // registers no environment to decide either.
+  const PRODUCTION: WebhookRuleSource = {
+    now: async () => ({ environment: "production", route: "normal" }),
+  };
+  const NOT_HELD: HeldGate = {
+    now: async () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+    known: () => ({ held: false, holdsWaiting: false, knownCopy: false }),
+  };
+
   function drainOptions(transport: DeliverTransport): RunWebhookDrainOptions {
-    return { transport, now: () => NOW, decryptSecret: ct => ct };
+    return {
+      transport,
+      now: () => NOW,
+      decryptSecret: ct => ct,
+      held: NOT_HELD,
+      rule: PRODUCTION,
+    };
   }
 
   it("schedules a drain that delivers the event when after() and an endpoint exist", async () => {

@@ -31,6 +31,7 @@ import {
   LEDGER_RETENTION_MS,
   type TagExpiryLedgerAdapter,
 } from "../../runtime/cache/tag-expiry-ledger";
+import { staleMarksFor } from "../../runtime/cache/tag-stale-marks";
 import type { Logger } from "../../shared/types";
 import { pruneAuditDataSafely, type AuditPruneAdapter } from "../audit/prune";
 import {
@@ -49,7 +50,11 @@ import {
 } from "../email/retention-config";
 import type { EmailConfig } from "../email/types";
 import type { NoticesPruneDb } from "../notices/notices-service";
-import { pruneNoticesSafely } from "../notices/prune";
+import {
+  NOTICES_MAX_BATCHES_PER_RUN,
+  NOTICES_PRUNE_INTERVAL_MS,
+  pruneNoticesSafely,
+} from "../notices/prune";
 import {
   PLUGIN_EVENTS_SWEEP_INTERVAL_MS,
   prunePluginEvents,
@@ -103,8 +108,13 @@ export interface RetentionPassInput {
   pluginEvents?: boolean;
   /** Sweep recorded preview links long past their end. */
   previewLinks?: boolean;
-  /** Prune cache tag expiries older than the ledger keeps them. */
+  /**
+   * Prune cache tag expiries older than the ledger keeps them, and the cache
+   * tag stale marks older than that too.
+   */
   cacheTagExpiries?: boolean;
+  /** Prune Inbox items past the Inbox's own fixed windows. */
+  notices?: boolean;
   gate: RetentionGateStore;
   now?: () => Date;
   logger?: Logger;
@@ -165,29 +175,24 @@ export function buildRetentionPasses(
     });
   }
 
-  // Notices are kept as long as the activity log keeps its records, so they
-  // ride the same policy, read per run for the same reason. A window of
-  // `false` keeps them forever, as it keeps the activity log.
-  if (audit) {
+  // On wherever a configuration reached the call site, as the secrets sweep
+  // is: the Inbox keeps its own fixed windows, so the activity log's
+  // `audit.retention` neither lengthens, shortens nor switches them off.
+  if (input.notices)
     passes.push({
       key: NOTICES_RETENTION_GATE_KEY,
-      intervalMs: () =>
-        activeAuditRetention(input.auditPolicy)?.intervalMs ?? audit.intervalMs,
+      intervalMs: () => NOTICES_PRUNE_INTERVAL_MS,
       run: async maxBatches => {
-        const policy = activeAuditRetention(input.auditPolicy);
-        if (!policy || policy.activityMaxAgeMs === false) return;
         await pruneNoticesSafely(
           { db: input.adapter, now: input.now, logger: input.logger },
-          policy.activityMaxAgeMs,
-          maxBatches ?? policy.maxBatchesPerRun
+          maxBatches ?? NOTICES_MAX_BATCHES_PER_RUN
         );
       },
     });
-  }
 
   // A deleted subject's content events are kept for the activity log's window
-  // from its deletion, so they ride the same policy, read per run as notices
-  // are. A window of `false` keeps them forever. A subject that still exists
+  // from its deletion, so they ride the same policy, read per run as the audit
+  // pass's is. A window of `false` keeps them forever. A subject that still exists
   // keeps its events whatever the window.
   if (audit) {
     passes.push({
@@ -336,7 +341,9 @@ export function buildRetentionPasses(
   // On wherever a configuration reached the call site, as the sweeps above
   // are: the cache handlers refuse entries older than the ledger keeps a tag's
   // expiry, so a row past that age decides nothing, and without the pass the
-  // table keeps one row for every tag ever expired.
+  // table keeps one row for every tag ever expired. The stale marks are
+  // pruned on the same turn and at the same age, by a prune of their own,
+  // for the same reason: a mark older than any entry served marks nothing.
   if (input.cacheTagExpiries)
     passes.push({
       key: CACHE_TAG_EXPIRIES_RETENTION_GATE_KEY,
@@ -352,6 +359,20 @@ export function buildRetentionPasses(
           warnQuietly(
             input.logger,
             "Cache tag expiries retention pass failed",
+            {
+              error: error instanceof Error ? error.message : "unknown error",
+            }
+          );
+        }
+        // Apart from the ledger's, so a failure of one leaves the other.
+        try {
+          await staleMarksFor(input.adapter).prune(LEDGER_RETENTION_MS, {
+            maxBatches,
+          });
+        } catch (error) {
+          warnQuietly(
+            input.logger,
+            "Cache tag stale marks retention pass failed",
             {
               error: error instanceof Error ? error.message : "unknown error",
             }
@@ -394,6 +415,7 @@ export function retentionPoliciesFrom(
   | "pluginEvents"
   | "previewLinks"
   | "cacheTagExpiries"
+  | "notices"
 > {
   // `undefined` is "no configuration reached this call site", which is not the
   // same as "a configuration that asked for nothing" and must not gain passes.
@@ -411,6 +433,8 @@ export function retentionPoliciesFrom(
     previewLinks: true,
     // And for the cache tag expiry ledger.
     cacheTagExpiries: true,
+    // And for Inbox items, on the Inbox's own fixed windows.
+    notices: true,
     auditPolicy: config.auditRetention,
     // Flattened `emailRetention` when initialization produced one, and
     // otherwise resolved from the NESTED block by the same call the sanitizer

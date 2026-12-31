@@ -44,9 +44,9 @@ function generatedImport(
 // Existing-project installs scaffold a blank-equivalent setup: generateConfig
 // only emits the blank template, so no plugins are registered yet. The page
 // still loads the component map, empty until then, so a plugin added later
-// registers its components once `next dev` rewrites the map. Templates that
-// register plugins (e.g. blog) supply their own admin page that overlays this
-// one via copyTemplate.
+// registers its components once `next dev` rewrites the map. A template that
+// registers plugins supplies its own admin page, which overlays this one via
+// copyTemplate.
 const adminPageTemplate = (componentMap: string) => `"use client";
 
 import "@nextlyhq/admin/style.css";

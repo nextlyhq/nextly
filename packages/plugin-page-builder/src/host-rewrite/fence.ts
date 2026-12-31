@@ -64,7 +64,7 @@ export type StoredPhase = RunPhase | DeleteStep;
  * own delete. A run at `deleting` or `deleted` is never closed: the second is
  * the tombstone that refuses a save still holding a deleted component.
  */
-export const CLOSABLE_PHASES: readonly StoredPhase[] = [
+const CLOSABLE_PHASES: readonly StoredPhase[] = [
   "preflight",
   "converting",
   "final",
@@ -375,9 +375,10 @@ export function fenceStore(
       // refused. Neither can leave a Layout naming a deleted component.
       //
       // Tried again in a fresh transaction when the lock refuses this one as
-      // reading from a snapshot older than the last holder: under MySQL's
-      // default isolation a transaction that waited for a Layout write still
-      // reads the lock row as it was before that write committed. A fresh
+      // reading from a snapshot older than the last holder: at REPEATABLE
+      // READ, which a MySQL site or server may keep, a transaction that waited
+      // for a Layout write still reads the lock row as it was before that
+      // write committed. A fresh
       // transaction reads what it committed and takes the lock.
       for (let attempt = 1; ; attempt += 1) {
         try {
@@ -603,7 +604,7 @@ const UNCHECKABLE =
 function fencedMessage(componentId: string, unread: boolean): string {
   return unread
     ? `Whether component "${componentId}" is being deleted could not be checked, so it cannot be added here right now. Try again in a moment.`
-    : `Component "${componentId}" is being deleted, so it cannot be added here. Remove it and save again; its existing copies are being turned into plain blocks.`;
+    : `Component "${componentId}" is being deleted, so it cannot be added here. Remove it and save again.`;
 }
 
 /**

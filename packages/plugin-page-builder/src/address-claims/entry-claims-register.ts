@@ -38,7 +38,7 @@ import {
   servingAddress,
   wantedAddresses,
 } from "./entry-claims-serving";
-import { settleTemplateClaims } from "./entry-claims-settle";
+import { settlePickClaims, settleTemplateClaims } from "./entry-claims-settle";
 
 /** Register the entries' and the templates' claims on `hooks`. */
 export function registerEntryAddressClaims(
@@ -56,6 +56,8 @@ export function registerEntryAddressClaims(
   hooks.onInTransaction(deps.templates, write =>
     settleTemplateClaims(write, deps)
   );
+  // An entry's pick moves which design draws it, and so its later pages.
+  hooks.onInTransaction(deps.picks, write => settlePickClaims(write, deps));
 }
 
 /**

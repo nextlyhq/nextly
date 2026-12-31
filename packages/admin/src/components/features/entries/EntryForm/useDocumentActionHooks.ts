@@ -11,9 +11,14 @@
  */
 import { useCallback, useEffect, useRef } from "react";
 
-import type { DocumentAction, EditorDocumentAction } from "./document-actions";
+import {
+  menuGroups,
+  type DocumentAction,
+  type EditorDocumentAction,
+} from "./document-actions";
 import { reasonFor } from "./DocumentActionBar";
 import { useDocumentActionsContext } from "./DocumentActionsContext";
+import { pairRows } from "./pair-arrow";
 import {
   NOTHING_CHANGED_REASON,
   type BeforeDocumentAction,
@@ -70,17 +75,9 @@ export interface DocumentActions {
 export function useDocumentActions(): DocumentActions | null {
   const hosted = useDocumentActionsContext();
   if (hosted === null) return null;
-  const offered = hosted.actions.flatMap(action => {
-    const binding = hosted.bindings[action.id];
-    if (binding === undefined) return [];
-    const reason = reasonFor(action, binding);
-    const published = publishedAction(action);
-    return [
-      reason === undefined
-        ? published
-        : { ...published, disabledReason: reason },
-    ];
-  });
+  // The flattened view of the one list the editor offers, which the menu's
+  // rows are read from too.
+  const offered = offeredActions(hosted).map(publishedAction);
   const save = offered.find(action => action.id === "save");
   return {
     actions: offered,
@@ -108,6 +105,60 @@ export function useDocumentActions(): DocumentActions | null {
 }
 
 /**
+ * Every action the editor offers, in the model's order and true placement,
+ * each with why it cannot run at this instant when it cannot: the one list
+ * `useDocumentActions` flattens and `useDocumentMenuActions` groups, so the
+ * two can never list different actions or give different reasons.
+ */
+function offeredActions(
+  hosted: DocumentActionBindings
+): EditorDocumentAction[] {
+  return hosted.actions.flatMap(action => {
+    const binding = hosted.bindings[action.id];
+    if (binding === undefined) return [];
+    const reason = reasonFor(action, binding);
+    return [
+      reason === undefined ? action : { ...action, disabledReason: reason },
+    ];
+  });
+}
+
+/** The rows of a document's ⋯ menu, by group. */
+export interface DocumentMenuActions {
+  /** Duplicate, Copy ID, View API response, Pin to dashboard, and the like. */
+  document: readonly DocumentAction[];
+  /** The destructive rows, drawn apart and last: Discard…, Delete. */
+  danger: readonly DocumentAction[];
+}
+
+/**
+ * The document's ⋯ menu for a view that draws `<DocumentSaveAndPublish />`
+ * in place of the header (@experimental): every row the header's own ⋯
+ * holds, by group and in its order, with each one's reason, less what the
+ * pair's Publish arrow already holds (Unpublish), so nothing is offered
+ * twice. Read from the model's own placements, which `useDocumentActions`
+ * flattens: there the rows on Publish's arrow and these look alike. Run a
+ * row with `useDocumentActions().run(id)`. Null outside a document editor.
+ */
+export function useDocumentMenuActions(): DocumentMenuActions | null {
+  const hosted = useDocumentActionsContext();
+  if (hosted === null) return null;
+  const { document, danger } = menuGroups(offeredActions(hosted));
+  // What the pair's arrow keeps of the destructive rows, from the one answer
+  // the pair draws by; none where it draws no arrow to keep them on.
+  const pair = pairRows(hosted);
+  const onArrow = new Set(
+    pair.arrow ? pair.danger.map(entry => entry.action.id) : []
+  );
+  return {
+    document: document.map(publishedAction),
+    danger: danger
+      .filter(action => !onArrow.has(action.id))
+      .map(publishedAction),
+  };
+}
+
+/**
  * An action in its published shape. The editor's arrow beside the primary
  * action (`publish-menu`) is not a placement the published contract names, so
  * a plugin's view is handed such an action as a `menu` one in the `document`
@@ -115,7 +166,10 @@ export function useDocumentActions(): DocumentActions | null {
  * on, and where Add to release sat before the arrow, so a view drawing the
  * menu by group still finds it.
  */
-function publishedAction(action: EditorDocumentAction): DocumentAction {
+function publishedAction(given: EditorDocumentAction): DocumentAction {
+  // What only the header draws (a held Publish's list of holds, a busy
+  // press) stays in the admin: a document view reads the reason alone.
+  const { hold: _hold, busy: _busy, ...action } = given;
   return action.placement === "publish-menu"
     ? { ...action, placement: "menu", group: "document" }
     : { ...action, placement: action.placement };

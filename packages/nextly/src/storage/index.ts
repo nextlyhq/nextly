@@ -2,7 +2,7 @@
  * Media Storage Module
  *
  * Unified media storage system with plugin-based architecture:
- * - AWS S3 / Cloudflare R2 / MinIO (via @nextlyhq/storage-s3)
+ * - AWS S3 and S3-compatible services (via @nextlyhq/storage-s3)
  * - Vercel Blob (via @nextlyhq/storage-vercel-blob)
  * - Collection-specific storage routing
  * - Client-side uploads for serverless platforms

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { consoleLogger } from "../types";
 
+import { appDatabaseUrl, MISSING_DATABASE_URL_ADVICE } from "./database-url";
 import { DEFAULT_DIALECT, DIALECTS, dialectFromUrl } from "./stated-dialect";
 
 // Zod v4 schema for environment variables with conditional validation
@@ -28,7 +29,7 @@ export { dialectFromUrl };
  */
 function withResolvedDialect(raw: unknown): unknown {
   if (typeof raw !== "object" || raw === null) return raw;
-  const source = raw as Record<string, unknown>;
+  const source = withAppDatabaseUrl(raw as Record<string, unknown>);
   if (source.DB_DIALECT) return source;
   // An empty DB_DIALECT is unstated, so it must not reach the enum: leaving it
   // in place made `DB_DIALECT=""` with a URL implying nothing fail validation
@@ -37,6 +38,26 @@ function withResolvedDialect(raw: unknown): unknown {
   const { DB_DIALECT: _unstated, ...rest } = source;
   const implied = dialectFromUrl(source.DATABASE_URL);
   return implied ? { ...rest, DB_DIALECT: implied } : rest;
+}
+
+/**
+ * `source` with `DATABASE_URL` holding the app's database URL, by the one rule
+ * (`appDatabaseUrl`): `DATABASE_URL`, else `POSTGRES_URL`. Done before the
+ * dialect is resolved, so a project with only `POSTGRES_URL` is a PostgreSQL
+ * one, and every reader of `env.DATABASE_URL` gets the app's URL whichever
+ * variable named it.
+ */
+function withAppDatabaseUrl(
+  source: Record<string, unknown>
+): Record<string, unknown> {
+  const strings = Object.fromEntries(
+    Object.entries(source).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string"
+    )
+  );
+  const app = appDatabaseUrl(strings);
+  if (app === undefined || app.name === "DATABASE_URL") return source;
+  return { ...source, DATABASE_URL: app.url };
 }
 
 /**
@@ -55,6 +76,10 @@ const _poolSettingsObject = z.object({
   DB_POOL_MAX: z.coerce.number().int().min(1).optional(),
   DB_POOL_MIN: z.coerce.number().int().min(0).optional(),
   DB_POOL_IDLE_TIMEOUT: z.coerce.number().int().min(1000).optional(),
+  // How long a request waits for a free connection, and a new connection gets
+  // to open (`pool.connectionTimeoutMs`). Unset, the adapter picks by where it
+  // runs: a server, a Vercel function, or `next build`.
+  DB_POOL_CONNECTION_TIMEOUT: z.coerce.number().int().min(1000).optional(),
   DB_QUERY_TIMEOUT: z.coerce.number().int().min(1000).optional(),
 });
 
@@ -202,13 +227,10 @@ const _envObject = z
             "In production, NEXTLY_SECRET of at least 32 characters is required.",
         });
       }
-      if (!val.NEXT_PUBLIC_APP_URL) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["NEXT_PUBLIC_APP_URL"],
-          message: "In production, NEXT_PUBLIC_APP_URL is required.",
-        });
-      }
+      // NEXT_PUBLIC_APP_URL is not required: a site works on whatever
+      // address it is served on. A link that has to leave the browser takes
+      // the request's address when the site has said it is its own, and is
+      // refused with this setting named when not (shared/lib/get-base-url).
 
       // In production, only require full SMTP configuration if any SMTP variable is provided
       const anySmtpProvided = Boolean(
@@ -228,15 +250,16 @@ const _envObject = z
       }
     }
 
-    // DATABASE_URL is required for PostgreSQL and MySQL, optional for SQLite
+    // DATABASE_URL is required for PostgreSQL and MySQL, optional for SQLite.
+    // It holds POSTGRES_URL's value here where only that is set
+    // (`withAppDatabaseUrl`), so the refusal names both.
     const dialect = val.DB_DIALECT;
     if (dialect !== "sqlite") {
-      // PostgreSQL and MySQL require DATABASE_URL
       if (!val.DATABASE_URL) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["DATABASE_URL"],
-          message: `DATABASE_URL is required for ${dialect} dialect.`,
+          message: `A database URL is required for the ${dialect} dialect. ${MISSING_DATABASE_URL_ADVICE}`,
         });
       }
     }
@@ -283,22 +306,39 @@ export type Env = BaseEnv & {
   NEXTLY_ALLOWED_ORIGINS_PARSED: string[];
 };
 
+/**
+ * The origins `NEXTLY_ALLOWED_ORIGINS` lists, comma-separated, each as the
+ * origin a browser sends in `Origin`: `https://admin.example.com/` and
+ * `https://Admin.example.com/path` are both `https://admin.example.com`,
+ * so a trailing slash or a path in the setting cannot make it match
+ * nothing. An entry that is not a URL is kept as written.
+ */
+function parseAllowedOrigins(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map(entry => entry.trim())
+    .filter(Boolean)
+    .map(entry => {
+      try {
+        return new URL(entry).origin;
+      } catch {
+        return entry;
+      }
+    });
+}
+
 function validateEnv(): Env {
   const parsed = _envSchema.safeParse(process.env);
   if (!parsed.success) refuseInvalidEnv(parsed.error);
 
   const data = parsed.data;
 
-  // Parse allowed origins from comma-separated string
-  const allowedOrigins = data.NEXTLY_ALLOWED_ORIGINS
-    ? data.NEXTLY_ALLOWED_ORIGINS.split(",")
-        .map(s => s.trim())
-        .filter(Boolean)
-    : [];
-
   const normalized: Env = Object.freeze({
     ...data,
-    NEXTLY_ALLOWED_ORIGINS_PARSED: allowedOrigins,
+    NEXTLY_ALLOWED_ORIGINS_PARSED: parseAllowedOrigins(
+      data.NEXTLY_ALLOWED_ORIGINS
+    ),
   });
 
   return normalized;
@@ -352,6 +392,20 @@ export function _resetEnvCache(): void {
   _cachedEnv = null;
 }
 
+/**
+ * The variables that keep `source` from starting Nextly, by name, as the
+ * start's own validation finds them; none where it can start. Names only,
+ * never values, so a caller may log them. Answered without throwing, for
+ * code that must not fail with the start, such as the site's Proxy.
+ */
+export function environmentProblems(
+  source: Record<string, unknown> = process.env
+): readonly string[] {
+  const parsed = _envSchema.safeParse(source);
+  if (parsed.success) return [];
+  return [...new Set(parsed.error.issues.map(issue => issue.path.join(".")))];
+}
+
 // Exposed helper for testing and tooling scenarios where a specific object of
 // variables should be validated instead of process.env.
 export function validateEnvObject(obj: Record<string, unknown>): Env {
@@ -360,13 +414,10 @@ export function validateEnvObject(obj: Record<string, unknown>): Env {
     throw parsed.error;
   }
   const data = parsed.data;
-  const allowedOrigins = data.NEXTLY_ALLOWED_ORIGINS
-    ? data.NEXTLY_ALLOWED_ORIGINS.split(",")
-        .map(s => s.trim())
-        .filter(Boolean)
-    : [];
   return Object.freeze({
     ...data,
-    NEXTLY_ALLOWED_ORIGINS_PARSED: allowedOrigins,
+    NEXTLY_ALLOWED_ORIGINS_PARSED: parseAllowedOrigins(
+      data.NEXTLY_ALLOWED_ORIGINS
+    ),
   });
 }

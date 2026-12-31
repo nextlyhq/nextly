@@ -50,8 +50,8 @@ import {
  * design constraint, and nothing in this file enforces it.
  */
 
-// `import.meta.dirname` only exists from Node 20.11 and the package floor is
-// Node >=20.0, so derive the directory from the module URL instead.
+// The directory from the module URL, which every Node resolves;
+// `import.meta.dirname` would need Node 20.11 or later.
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 
 /**

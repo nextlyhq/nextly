@@ -15,10 +15,12 @@
  */
 import { describe, expect, it, vi, beforeAll } from "vitest";
 
+import { ownerRowsToRecord } from "../../../domains/schema/ownership/kept-elements";
 import type { PluginLifecycleRecord } from "../../../domains/schema/ownership/plugin-lifecycle-state";
 import {
   previewPluginInstall,
   previewPluginInstallAll,
+  previewPluginUninstall,
   runPluginInstallAllCommand,
   runPluginInstallCommand,
   runPluginUninstallCommand,
@@ -397,13 +399,16 @@ describe("an install of every plugin over pending modules that delete data", () 
     expect(plan.refusals).toEqual([expect.stringContaining(required.name)]);
     // The first plugin's module and its deletion are not listed as planned.
     expect(plan.changes).toEqual([]);
-    expect(plan.notes).toEqual([expect.stringContaining("Skipping @acme/off")]);
+    expect(plan.notes).toEqual([]);
 
     // The control: with the refused plugin away, the first plugin's module is planned.
     const planned = await previewPluginInstallAll(
       everyInstall({ plugins: [disabled, plugin] })
     );
     expect(planned.refusals ?? []).toEqual([]);
+    expect(planned.notes).toContainEqual(
+      expect.stringContaining("@acme/off is switched off")
+    );
     expect(planned.changes).toContainEqual({
       action: "run",
       target: "plugin module plugin:@acme/fx/0002_prune",
@@ -925,6 +930,187 @@ describe("plugins uninstall with nothing applied to undo what it added elsewhere
       deps({ db: db as never, plugins: nothingApplied, forgetPlugin })
     );
     expect(forgetPlugin).toHaveBeenCalled();
+  });
+});
+
+describe("plugins uninstall over what it added to a collection's table, which the app's migrations carry", () => {
+  // What a push records for a plugin's hidden column and index on a collection's table: the
+  // plugin's, carried by the app's migrations, which is why no DOWN of the plugin drops either.
+  const carriedByTheApp = ownerRowsToRecord(
+    [
+      {
+        table: "dc_posts",
+        elementKind: "column",
+        elementName: "fx_score",
+        owner: { kind: "plugin", id: "@acme/fx" },
+      },
+      {
+        table: "dc_posts",
+        elementKind: "index",
+        elementName: "dc_posts_fx_idx",
+        owner: { kind: "plugin", id: "@acme/fx" },
+      },
+    ],
+    new Set(["fx__notes"]),
+    []
+  );
+  const reading = (rows: readonly unknown[]) =>
+    ({
+      select: () => ({
+        from: () => Object.assign([...rows], { where: () => [...rows] }),
+      }),
+      insert: () => ({ values: () => Promise.resolve() }),
+    }) as never;
+  /** Both are there throughout, as no step of the uninstall removes them. */
+  const stillThere = () =>
+    vi.fn(
+      async () =>
+        new Map([
+          [
+            "dc_posts",
+            [
+              { kind: "column" as const, name: "fx_score" },
+              { kind: "index" as const, name: "dc_posts_fx_idx" },
+            ],
+          ],
+        ])
+    );
+
+  it("FIXTURE: the rows name the plugin, and the app's stream", () => {
+    expect(carriedByTheApp.map(row => [row.ownerId, row.migratedBy])).toEqual([
+      ["@acme/fx", "app"],
+      ["@acme/fx", "app"],
+    ]);
+  });
+
+  it("finishes and forgets the plugin, leaving both in place, where no module is applied", async () => {
+    const forgetPlugin = vi.fn(async () => undefined);
+    const states: string[] = [];
+    await runPluginUninstallCommand(
+      "@acme/fx",
+      { keepData: false, yes: false, consent: EVERY_DELETION },
+      deps({
+        db: reading(carriedByTheApp),
+        plugins: deps({}).plugins.map(p => ({ ...p, modules: [] })),
+        forgetPlugin,
+        liveElements: stillThere(),
+        recordLifecycle: vi.fn(async (_plugin, record) => {
+          states.push(record.state);
+        }),
+      })
+    );
+    expect(forgetPlugin).toHaveBeenCalledTimes(1);
+    expect(states).toEqual(["uninstalling", "uninstalled"]);
+  });
+
+  it("finishes and forgets the plugin, leaving both in place, where its DOWNs drop its own tables", async () => {
+    const forgetPlugin = vi.fn(async () => undefined);
+    const runDown = vi.fn(async () => 1);
+    const states: string[] = [];
+    await runPluginUninstallCommand(
+      "@acme/fx",
+      { keepData: false, yes: false, consent: EVERY_DELETION },
+      deps({
+        db: reading([
+          {
+            tableName: "fx__notes",
+            elementKind: "table",
+            elementName: "",
+            ownerKind: "plugin",
+            ownerId: "@acme/fx",
+            migratedBy: "plugin:@acme/fx",
+            ownerVersion: null,
+            schemaVersion: null,
+            state: "active",
+          },
+          ...carriedByTheApp,
+        ]),
+        ...droppedByDowns(runDown),
+        forgetPlugin,
+        liveElements: stillThere(),
+        recordLifecycle: vi.fn(async (_plugin, record) => {
+          states.push(record.state);
+        }),
+      })
+    );
+    expect(runDown).toHaveBeenCalled();
+    expect(forgetPlugin).toHaveBeenCalledTimes(1);
+    expect(states).toEqual(["uninstalling", "uninstalled"]);
+  });
+
+  it("names each part it leaves in place, after it finishes and in its dry run", async () => {
+    const said = () =>
+      [...logger.info.mock.calls, ...logger.warn.mock.calls]
+        .map(call => String(call[0]))
+        .join("\n");
+    const leftLine =
+      /L(?:eft|eaves) in place[^\n]*column "fx_score" on dc_posts[^\n]*index "dc_posts_fx_idx" on dc_posts/;
+    logger.info.mockClear();
+    logger.warn.mockClear();
+    await runPluginUninstallCommand(
+      "@acme/fx",
+      { keepData: false, yes: false, consent: EVERY_DELETION },
+      deps({
+        db: reading(carriedByTheApp),
+        plugins: deps({}).plugins.map(p => ({ ...p, modules: [] })),
+        liveElements: stillThere(),
+      })
+    );
+    expect(said()).toMatch(leftLine);
+
+    const { notes } = await previewPluginUninstall(
+      "@acme/fx",
+      { keepData: false, yes: false, consent: EVERY_DELETION },
+      deps({
+        db: reading(carriedByTheApp),
+        plugins: deps({}).plugins.map(p => ({ ...p, modules: [] })),
+        liveElements: stillThere(),
+      })
+    );
+    expect((notes ?? []).join("\n")).toMatch(leftLine);
+  });
+
+  it("CONTROL: names nothing left where the app's migrations carry nothing of it", async () => {
+    logger.info.mockClear();
+    logger.warn.mockClear();
+    await runPluginUninstallCommand(
+      "@acme/fx",
+      { keepData: false, yes: false, consent: EVERY_DELETION },
+      deps({ plugins: deps({}).plugins.map(p => ({ ...p, modules: [] })) })
+    );
+    expect(
+      [...logger.info.mock.calls, ...logger.warn.mock.calls]
+        .map(call => String(call[0]))
+        .join("\n")
+    ).not.toContain("Left in place");
+  });
+
+  it("asks no consent for the column, which no DOWN drops", async () => {
+    const { changes } = await previewPluginUninstall(
+      "@acme/fx",
+      { keepData: false, yes: false, consent: EVERY_DELETION },
+      deps({
+        db: reading([
+          {
+            tableName: "fx__notes",
+            elementKind: "table",
+            elementName: "",
+            ownerKind: "plugin",
+            ownerId: "@acme/fx",
+            migratedBy: "plugin:@acme/fx",
+            ownerVersion: null,
+            schemaVersion: null,
+            state: "active",
+          },
+          ...carriedByTheApp,
+        ]),
+        liveElements: stillThere(),
+      })
+    );
+    const targets = changes.map(change => change.target).join("\n");
+    // CONTROL: the plan is the uninstall's, its own table's deletion among it.
+    expect(targets).toContain("fx__notes");
+    expect(targets).not.toContain("fx_score");
   });
 });
 
@@ -2759,33 +2945,151 @@ describe("plugins uninstall run again after it stopped part way", () => {
 });
 
 /**
- * A disabled plugin's hooks never run, so an install or an uninstall of it
- * cannot do the work it records. Refused before anything changes: a record
- * of "installed" or "uninstalled" would describe a hook that did not run.
+ * Nothing of a plugin switched off in the config runs, so an install of it
+ * applies its modules and runs no hook and records nothing; an uninstall, whose
+ * record would describe a hook that did not run, is refused before anything
+ * changes.
  */
-describe("a disabled plugin is refused by install and uninstall", () => {
+describe("a plugin switched off in the config", () => {
   const disabled: LifecyclePlugin = { ...plugin, enabled: false };
+  const watched = (over: Partial<PluginLifecycleDeps> = {}) => {
+    const lines: string[] = [];
+    const says = (line: string) => void lines.push(line);
+    return {
+      lines,
+      d: deps({
+        plugins: [disabled],
+        logger: { ...logger, info: says, warn: says, success: says } as never,
+        ...over,
+      }),
+    };
+  };
 
-  it("refuses to install it, applying nothing and recording nothing", async () => {
-    const applyMigrations = vi.fn(async () => {});
-    const runLifecycleHook = vi.fn(async () => {});
-    const recordLifecycle = vi.fn(async () => {});
+  it.each([
+    [
+      "by name",
+      (d: PluginLifecycleDeps) => runPluginInstallCommand("@acme/fx", d),
+    ],
+    [
+      "with every plugin",
+      (d: PluginLifecycleDeps) => runPluginInstallAllCommand(d),
+    ],
+  ])(
+    "has its modules applied by an install %s, with no hook run and nothing recorded",
+    async (_how, install) => {
+      const { lines, d } = watched();
+      await install(d);
+      expect(d.applyMigrations).toHaveBeenCalledExactlyOnceWith(disabled);
+      expect(d.runLifecycleHook).not.toHaveBeenCalled();
+      expect(d.recordLifecycle).not.toHaveBeenCalled();
+      expect(lines).toEqual([
+        '@acme/fx is switched off, so it is not installed. 2 migrations ran, so its tables are there. Once it is on, finish with "nextly plugins install @acme/fx".',
+      ]);
+    }
+  );
 
-    await expect(
-      runPluginInstallCommand(
-        "@acme/fx",
-        deps({
-          plugins: [disabled],
-          applyMigrations,
-          runLifecycleHook,
-          recordLifecycle,
-        })
-      )
-    ).rejects.toMatchObject({ code: "PLUGIN_DISABLED" });
+  it.each([
+    [
+      "uninstalling",
+      { state: "uninstalling", keepData: false },
+      "its uninstall was begun",
+    ],
+    ["uninstalled", { state: "uninstalled" }, "it was uninstalled"],
+    [
+      "uninstalled with its data kept",
+      { state: "orphaned" },
+      "it was uninstalled, its data kept",
+    ],
+    [
+      "taken out of the config before",
+      { state: "removed-from-code" },
+      "it was taken out of the config before",
+    ],
+  ] as const)(
+    "is left as it is where it was %s, and nobody is asked about its deletions",
+    async (_how, record, words) => {
+      const { lines, d } = watched({
+        readLifecycle: vi.fn(async () => new Map([[disabled.name, record]])),
+        installDeletions: vi.fn(async () => [
+          {
+            label: "plugin:@acme/fx/0002_prune",
+            text: "DELETE FROM fx__notes",
+            deletions: [{ kind: "rows" as const, table: "fx__notes" }],
+          },
+        ]),
+        interactive: false,
+      });
+      await runPluginInstallCommand("@acme/fx", d);
+      await runPluginInstallAllCommand(d);
+      expect(d.applyMigrations).not.toHaveBeenCalled();
+      expect(lines[0]).toContain(`${words}: nothing was changed.`);
+    }
+  );
 
-    expect(applyMigrations).not.toHaveBeenCalled();
-    expect(runLifecycleHook).not.toHaveBeenCalled();
-    expect(recordLifecycle).not.toHaveBeenCalled();
+  it("installed before, has its newly declared access written as a repeat install writes it, with no hook and no second record", async () => {
+    const { lines, d } = watched({
+      readLifecycle: vi.fn(
+        async () => new Map([[disabled.name, { state: "installed" as const }]])
+      ),
+    });
+    await runPluginInstallCommand("@acme/fx", d);
+    expect(d.applyMigrations).toHaveBeenCalledExactlyOnceWith(disabled);
+    expect(d.recordLifecycle).toHaveBeenCalledExactlyOnceWith(
+      disabled,
+      { state: "installed" },
+      { recordEvent: false }
+    );
+    expect(d.runLifecycleHook).not.toHaveBeenCalled();
+    expect(lines).toEqual([
+      "@acme/fx is installed, switched off: 2 migrations it was missing ran, and any access it newly declares is recorded. Switching it on needs no other step.",
+    ]);
+  });
+
+  it("is planned by a dry run as the real run prepares it, with the consent its deletion needs", async () => {
+    const d = deps({
+      plugins: [disabled],
+      installDeletions: vi.fn(async () => [
+        {
+          label: "plugin:@acme/fx/0002_prune",
+          text: "DELETE FROM fx__notes",
+          deletions: [{ kind: "rows" as const, table: "fx__notes" }],
+        },
+      ]),
+    });
+    for (const plan of [
+      await previewPluginInstall("@acme/fx", d),
+      await previewPluginInstallAll(d),
+    ]) {
+      expect(plan.refusals ?? []).toEqual([]);
+      expect(plan.changes[0]).toEqual({
+        action: "run",
+        target: "plugin module plugin:@acme/fx/0002_prune",
+      });
+      expect(plan.changes).not.toContainEqual(
+        expect.objectContaining({ action: "record" })
+      );
+      expect(plan.notes).toEqual([
+        expect.stringContaining("--accept-data-loss=fx__notes"),
+        expect.stringContaining(
+          "@acme/fx is switched off, so it is not installed. 2 migrations would run"
+        ),
+      ]);
+    }
+    expect(d.applyMigrations).not.toHaveBeenCalled();
+  });
+
+  it("counts as installed for nobody: a plugin that needs it is still refused", async () => {
+    const needing: LifecyclePlugin = {
+      ...plugin,
+      name: "@acme/gx",
+      requires: [disabled.name],
+    };
+    const { d } = watched({ plugins: [disabled, needing] });
+    await expect(runPluginInstallAllCommand(d)).rejects.toMatchObject({
+      code: "PLUGIN_DEPENDENCY_NOT_INSTALLED",
+    });
+    // Settled before anything runs, the plugin switched off included.
+    expect(d.applyMigrations).not.toHaveBeenCalled();
   });
 
   it("refuses to uninstall it, running no DOWN and recording nothing", async () => {
@@ -2812,8 +3116,8 @@ describe("a disabled plugin is refused by install and uninstall", () => {
 /*
  * `plugins install --all`: every configured plugin, in the order the config
  * loader resolved. The loader's sort is tested where it lives; what these pin
- * is that the run follows the order it is given, skips a disabled plugin by
- * name instead of refusing the whole run, and stops at the first failure.
+ * is that the run follows the order it is given, prepares a plugin switched
+ * off in its place in it, and stops at the first failure.
  */
 describe("plugins install --all", () => {
   const core: LifecyclePlugin = { ...plugin, name: "@acme/core" };
@@ -2856,24 +3160,28 @@ describe("plugins install --all", () => {
     expect(lifecycle.get("@acme/fx")).toEqual({ state: "installed" });
   });
 
-  it("skips a disabled plugin by name and installs the rest", async () => {
+  it("prepares a plugin switched off in its place, and installs the rest", async () => {
     const applied: string[] = [];
-    const warn = vi.fn();
+    const recordLifecycle = vi.fn(async () => {});
     await runPluginInstallAllCommand(
       deps({
         plugins: [
           { ...core, enabled: false },
           { ...fx, dependsOn: [] },
         ],
-        logger: { ...logger, warn } as never,
+        readLifecycle: vi.fn(async () => new Map()),
+        recordLifecycle,
         applyMigrations: vi.fn(async (p: LifecyclePlugin) => {
           applied.push(p.name);
         }),
       })
     );
 
-    expect(applied).toEqual(["@acme/fx"]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("@acme/core"));
+    expect(applied).toEqual(["@acme/core", "@acme/fx"]);
+    expect(recordLifecycle).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: "@acme/fx" }),
+      { state: "installed" }
+    );
   });
 
   it("stops at the first install that fails, before the plugins after it", async () => {

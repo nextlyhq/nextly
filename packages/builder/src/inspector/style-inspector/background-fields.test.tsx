@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   BackgroundPositionField,
+  BackgroundRepeat,
   BackgroundSizeField,
 } from "./background-fields";
 import { FieldPathWrites } from "./field-path-writes";
@@ -204,5 +205,77 @@ describe("a background's size", () => {
     fireEvent.change(input, { target: { value: "50% auto" } });
     fireEvent.blur(input);
     expect(onCommit).toHaveBeenCalledWith("50% auto");
+  });
+});
+
+describe("a background's size beside its repeat", () => {
+  /** The size field, with the repeat in force beside it. */
+  function renderWithRepeat(options: {
+    stored?: string;
+    inherited?: string;
+    repeat: string | undefined;
+  }) {
+    const commitPaths = vi.fn((): CommitOutcome => "applied");
+    render(
+      <BackgroundRepeat.Provider value={{ value: options.repeat }}>
+        <FieldPathWrites.Provider value={commitPaths}>
+          <InheritedValue.Provider value={options.inherited}>
+            <span id="size-label">Size</span>
+            <BackgroundSizeField
+              id="bg-size"
+              labelledBy="size-label"
+              control={{ path: ["size"] }}
+              stored={options.stored}
+              actionName="Background size"
+              describedBy={undefined}
+              onCommit={() => "applied"}
+            />
+          </InheritedValue.Provider>
+        </FieldPathWrites.Provider>
+      </BackgroundRepeat.Provider>
+    );
+    return { commitPaths };
+  }
+
+  function pressed(): string[] {
+    return (
+      screen
+        .getAllByRole("radio")
+        .filter(radio => radio.getAttribute("aria-checked") === "true")
+        // Each choice is an icon, named by its words.
+        .map(radio => radio.getAttribute("aria-label") ?? "")
+    );
+  }
+
+  it("reads Cover while its repeat is the one Cover writes", () => {
+    renderWithRepeat({ stored: "cover", repeat: "no-repeat" });
+    expect(pressed()).toEqual(["Cover"]);
+    expect(screen.getByText("Cover", { selector: "b" })).toBeDefined();
+  });
+
+  it("reads Custom once the Repeat is changed on its own", () => {
+    renderWithRepeat({ stored: "cover", repeat: "repeat-x" });
+    expect(pressed()).toEqual([]);
+    expect(screen.getByText("Custom: cover", { selector: "b" })).toBeDefined();
+  });
+
+  it("makes it Cover again, size and repeat, when Cover is pressed", () => {
+    const { commitPaths } = renderWithRepeat({
+      stored: "cover",
+      repeat: "repeat",
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Cover" }));
+    expect(commitPaths).toHaveBeenCalledWith([
+      { path: ["size"], value: "cover" },
+      { path: ["repeat"], value: "no-repeat" },
+    ]);
+  });
+
+  it("reads an inherited size with a repeat that isn't its choice's as itself", () => {
+    renderWithRepeat({ inherited: "contain", repeat: undefined });
+    expect(screen.queryByRole("radio", { name: "Fit, inherited" })).toBeNull();
+    expect(
+      screen.getByText("Inherited: contain", { selector: "b" })
+    ).toBeDefined();
   });
 });

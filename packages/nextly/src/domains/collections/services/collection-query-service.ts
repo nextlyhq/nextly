@@ -11,6 +11,10 @@
  * - Apply field selection to filter response data
  */
 
+// The service's helpers and the types of its reads live in `./collection-query/`, one module
+// per area; this file keeps the service and re-exports what it always exported, so every
+// import of it keeps working.
+
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
@@ -51,16 +55,14 @@ import {
   asNotMigrated,
   collectionNotMigrated,
 } from "../../../database/with-db-errors";
-import { container } from "../../../di/container";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
-import type { ValidationPublicData } from "../../../errors/public-data";
 import { getFilterRegistry, FilterSeams } from "../../../filters";
 import {
   resolveRequestFacts,
   type ResolvedRequestFacts,
 } from "../../../hooks/request-facts";
-import { toCamelCase, toSnakeCase } from "../../../lib/case-conversion";
+import { toSnakeCase } from "../../../lib/case-conversion";
 import { statusCondition } from "../../../lib/status-condition";
 import {
   expansionStatusScope,
@@ -105,7 +107,6 @@ import {
 } from "../../../services/collections/trust-grant";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
 import type { Logger } from "../../../services/shared";
-import { addressableFields } from "../../../shared/addressable-fields";
 import { BaseService } from "../../../shared/base-service";
 import {
   convertTimestampsToCamelCase,
@@ -134,21 +135,24 @@ import {
 } from "../../../shared/lib/filterable-fields";
 import {
   type FieldGroupReach,
+  type NamedField,
+  fieldsQueriedBy,
   hiddenColumnMatcher,
-  isPasswordFieldName,
   queriesPassword,
   reachesPasswordField,
   stripPasswordFieldValues,
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
 import { lockedForRead } from "../../../shared/lib/read-transaction-scope";
+import { sortedByKeys } from "../../../shared/lib/sorted-by-keys";
 import {
   buildPaginatedResponse,
   clampLimit,
   calculateOffset,
   PAGINATION_DEFAULTS,
+  rowsReadOf,
 } from "../../../types/pagination";
-import type { PaginatedResponse } from "../../../types/pagination";
+import type { PaginatedResponse, RowsRead } from "../../../types/pagination";
 import type { DynamicCollectionService } from "../../dynamic-collections";
 import {
   liveFieldGroupReadPass,
@@ -160,14 +164,19 @@ import { extractFieldGroupReferences } from "../../field-groups/storage/field-gr
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import {
+  buildFieldMissingCondition,
   buildLocalizedOrderExpr,
   buildTranslationStatusCondition,
   fillCompanionFields,
+  placedComponentTranslations,
   populateCompanionFields,
   populateCompanionFieldsAllLocales,
+  populateComponentOnlyTranslationStatus,
   populateTranslationStatus,
+  readComponentLanguages,
   selectEntryWithCompanion,
   structuresIn,
+  type ComponentLanguage,
   TRANSLATION_FILTER_STATES,
   TRANSLATION_OVERVIEW_KEY,
   type TranslationFilterState,
@@ -180,7 +189,10 @@ import {
   localizationNow,
 } from "../../i18n/localization-source";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
-import { provenanceFieldsOf } from "../../i18n/provenance/field-status";
+import {
+  draftOutOfDateSql,
+  provenanceFieldsOf,
+} from "../../i18n/provenance/field-status";
 import { translationProvenancePresent } from "../../i18n/provenance/record-provenance";
 import {
   ALL_LOCALES_KEY,
@@ -200,6 +212,8 @@ import {
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import type { TranslationQueueWorkFilter } from "../../i18n/translation-queue-states";
+import { callerMayReadReleases } from "../../releases/caller-may-read-releases";
 import { inReleaseCondition } from "../../releases/in-release-condition";
 import {
   NO_DECISIONS,
@@ -209,9 +223,7 @@ import {
   NO_RELEASE_VISIBILITY,
   type ReleaseVisibility,
 } from "../../releases/release-visibility";
-import type { ReleasesService } from "../../releases/services/releases-service";
 import {
-  DEFAULT_DECIMAL_SCALE,
   getColumnDescriptor,
   getSystemColumnDescriptors,
   type ColumnDescriptor,
@@ -246,7 +258,10 @@ import {
   type ComponentSchemas,
 } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
-import { rehydrateSnapshotDates } from "../../versions/tag-component-types";
+import {
+  rehydrateSnapshotDates,
+  resolveComponentFieldMap,
+} from "../../versions/tag-component-types";
 import { VersionsRepository } from "../../versions/versions-repository";
 import { workingDraftLocale } from "../../versions/working-draft-locale";
 import { assignedToCondition } from "../../workflows/assigned-to-condition";
@@ -268,20 +283,11 @@ import {
   refuseFilterProblems,
   unknownFieldProblem,
 } from "../query/filter-shape";
-import {
-  declaredAsStored,
-  groupKeyDeclarationProblem,
-} from "../query/group-key-declaration";
 import { orderBySortKeys } from "../query/sort-order";
-import {
-  timeseriesBoundOperand,
-  timeseriesBucketExpression,
-  timeseriesWindowIsStorable,
-} from "../query/timeseries-bucket";
+import { timeseriesBucketExpression } from "../query/timeseries-bucket";
 import {
   bucketStartToDbText,
   intervalWindow,
-  isTimeseriesInterval,
   type TimeseriesInterval,
   windowRowsEnd,
 } from "../query/timeseries-interval";
@@ -299,6 +305,51 @@ import {
 
 import type { CollectionAccessService } from "./collection-access-service";
 import type { CollectionHookService } from "./collection-hook-service";
+import { assertGroupKeyUsable, toBuckets } from "./collection-query/grouping";
+import type { DynamicSchema } from "./collection-query/read-fields";
+import {
+  collectionFieldsFor,
+  fieldTrustOf,
+  namesHiddenColumn,
+  translationConditionColumns,
+  readCallerOf,
+  addressedFieldsFor,
+} from "./collection-query/read-fields";
+import type { FilteredReadParams } from "./collection-query/read-params";
+import { cappedListTotal } from "./collection-query/read-params";
+import type {
+  DraftPromotionRefused,
+  QueryRefusalProblem,
+  WholeChangeEditsShared,
+} from "./collection-query/refusals";
+import { queryRefusalProblems } from "./collection-query/refusals";
+import type {
+  SettledRead,
+  SettledAccessToken,
+} from "./collection-query/settled-access";
+import {
+  idsCondition,
+  keyScopeOf,
+  WAITING_FILTER_CAP,
+  settledAccess,
+  settledReadIn,
+} from "./collection-query/settled-access";
+import type {
+  TimeseriesPoints,
+  GroupedRows,
+} from "./collection-query/timeseries";
+import {
+  assertDateColumn,
+  assertTimelinePreconditions,
+  MAX_GROUP_BUCKETS,
+  boundedIntervalCount,
+  assertUsableRowsEnd,
+  timelineReadPlanRequest,
+  assertBucketableInterval,
+  windowScope,
+  foldedIntoLast,
+  countedByBucket,
+} from "./collection-query/timeseries";
 import { effectiveRelationshipDepth } from "./collection-relationship-service";
 import type { CollectionServiceResult, UserContext } from "./collection-types";
 import {
@@ -309,916 +360,17 @@ import {
 } from "./collection-utils";
 import { entryDetails } from "./entry-details";
 
-/**
- * A collection's declared top-level fields.
- *
- * The stored record carries them under `schemaDefinition.fields` for a
- * Builder collection and `fields` for a code-first one. Read through one
- * function because the draft-overlay decision and the read assembly both need
- * them, and a second copy of this fallback would be a second place for the two
- * to disagree about what the collection declares.
- */
-/**
- * A collection's fields as they are ADDRESSED on this table, with unnamed
- * presentational containers flattened into the level they sit in.
- *
- * Deliberately not `collectionFieldsFor`, which answers a different question:
- * the top-level declarations, which is what the draft overlay and the filter
- * assembly need. A field nested in an unnamed group gets a column at THIS
- * level, so the runtime schema has it and the widget source advertises it,
- * while the top-level array never mentions it. Judging a group key from the
- * top-level array therefore found no declaration for a column that exists --
- * leaving a date field refused as storing no date, and a decimal grouped
- * without the scale its author declared.
- *
- * Uses the shared walk rather than a second traversal, at its default setting,
- * which treats every unnamed container as transparent. That is what core's own
- * callers use and is a superset of the narrower view the source builder takes,
- * so a column that exists always has a declaration here.
- *
- * NOT COVERED BY A TEST IN THIS SUITE, stated rather than left to look
- * covered. An unnamed container is a REGISTRY shape: the code-first config
- * refuses a field without a name (FIELD_NAME_REQUIRED), so `defineCollection`
- * cannot build the case and the harness these tests use builds collections
- * that way. Reverting this call to `collectionFieldsFor` fails nothing here.
- * What IS pinned is the other half of the mismatch --
- * `collection-sources.test.ts` proves the source publishes such a field as a
- * top-level date, so a guard reading the top-level array refuses something the
- * source advertised.
- */
-function addressedFieldsFor(collection: unknown): FieldDefinition[] {
-  return addressableFields(
-    collectionFieldsFor(collection)
-  ) as unknown as FieldDefinition[];
-}
+export { fieldTrustOf } from "./collection-query/read-fields";
 
-function collectionFieldsFor(collection: unknown): FieldDefinition[] {
-  const record = collection as Record<string, unknown>;
-  const schemaDefinition = record.schemaDefinition as
-    | Record<string, unknown>
-    | undefined;
-  return (schemaDefinition?.fields || record.fields || []) as FieldDefinition[];
-}
+export { MAX_GROUP_BUCKETS } from "./collection-query/timeseries";
 
-/**
- * Whether a component path names a hidden contributed column of `tableName`:
- * the whole path, which is the column the component predicate emits, or its
- * first segment, the column a deeper path is read out of.
- */
-function namesHiddenColumn(tableName: string, path: string): boolean {
-  const isHidden = hiddenColumnMatcher(tableName);
-  return isHidden(path) || isHidden(path.split(".")[0]);
-}
+export { queryRefusalProblems } from "./collection-query/refusals";
 
-/**
- * Whether this read is trusted for FIELD contents, which is not the same as
- * being trusted for rows.
- *
- * `overrideAccess` grants both, and a caller may deliberately hand the field
- * half back with `enforceFieldAccess` — a preview link reads a never-published
- * row as trusted while still hiding fields its recipient may not see. The
- * filter, sort and search guards all protect field CONTENTS, so every one of
- * them must follow the field decision rather than the row one. Asked in a
- * single place because three callers agreeing today is not three callers that
- * stay agreed.
- */
-export function fieldTrustOf(params: {
-  overrideAccess?: boolean;
-  enforceFieldAccess?: boolean;
-}): boolean {
-  return params.overrideAccess === true && params.enforceFieldAccess !== true;
-}
-
-/**
- * How many buckets one grouped read may return.
- *
- * A group key with unbounded cardinality -- an id, a title, a timestamp --
- * produces one bucket per row, so an uncapped GROUP BY is a full table read
- * wearing an aggregate's name. The cap bounds the ANSWER, never the scan: the
- * database groups every matching row and this decides how many of the finished
- * buckets travel back.
- */
-export const MAX_GROUP_BUCKETS = 50;
-
-/**
- * How many intervals one timeseries may cover, and how many it covers by default.
- *
- * A timeseries is bounded by its WINDOW rather than by a cap on the answer, so
- * this bounds the read itself: the window's start becomes a lower bound on the
- * date column, which an index can serve. 366 covers a year of days without
- * letting an hourly request walk an unbounded history.
- */
-export const MAX_TIMESERIES_INTERVALS = 366;
-export const DEFAULT_TIMESERIES_INTERVALS = 30;
-
-/**
- * Refuse a window anchor that is not a real instant.
- *
- * `new Date("nonsense")` is a `Date` the type accepts and whose `getTime()` is
- * `NaN`, so it survives to build bucket starts that render as `Invalid Date`.
- * What happens next differs per dialect -- MySQL refuses it while building the
- * bound, PostgreSQL and SQLite carry it into the statement or into
- * `toISOString`, which throws -- so the same bad input answers a named 400 on
- * one database and a generic 500 on the others.
- *
- * Checked inside the plan, so it lands after authorization and BEFORE the read
- * hooks: `beforeOperation` and `beforeRead` are ordinary user code that writes
- * audit rows and spends rate-limit budget, and a request that was never going
- * to be answered must not charge the caller for it.
- */
-function assertUsableWindowAnchor(now: Date | undefined): void {
-  if (now === undefined) return;
-  if (now instanceof Date && Number.isFinite(now.getTime())) return;
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: "now",
-        code: "TIMESERIES_WINDOW_INVALID",
-        message: "The instant a timeseries window ends at must be a real date.",
-      },
-    ],
-  });
-}
-
-/**
- * How many rows the database grouped into each bucket, keyed by its label.
- *
- * A row whose bucket is not text is dropped rather than coerced: every dialect
- * renders the bucket as a fixed-width string, so anything else means the
- * expression did not run as written and a coerced key would silently match no
- * generated interval.
- */
-function countedByBucket(
-  rows: Array<{ bucket: unknown; total: number | string | null }>
-): Map<string, number> {
-  const counted = new Map<string, number>();
-  for (const row of rows) {
-    if (typeof row.bucket === "string") {
-      counted.set(row.bucket, Number(row.total ?? 0));
-    }
-  }
-  return counted;
-}
-
-/**
- * `counted` with the rows grouped into the interval starting at `foldedStart`
- * added to the last interval's (`windowRowsEnd`): rows a database stored
- * rounded across the window's end, which the window's last interval counts.
- * The same counts when nothing is folded.
- */
-function foldedIntoLast(
-  counted: Map<string, number>,
-  lastStart: Date,
-  foldedStart: Date | undefined
-): Map<string, number> {
-  if (foldedStart === undefined) return counted;
-  const folded = counted.get(bucketStartToDbText(foldedStart)) ?? 0;
-  if (folded === 0) return counted;
-  const last = bucketStartToDbText(lastStart);
-  const merged = new Map(counted);
-  merged.set(last, (counted.get(last) ?? 0) + folded);
-  return merged;
-}
-
-/**
- * Refuses a rows end that is not a real instant, as an anchor that is not one
- * is refused (`assertUsableWindowAnchor`).
- */
-function assertUsableRowsEnd(rowsEnd: Date | undefined): void {
-  if (rowsEnd === undefined) return;
-  if (rowsEnd instanceof Date && Number.isFinite(rowsEnd.getTime())) return;
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: "rowsEnd",
-        code: "TIMESERIES_WINDOW_INVALID",
-        message: "The instant a timeseries' rows end at must be a real date.",
-      },
-    ],
-  });
-}
-
-/**
- * The ends of the window the dialect can actually compare against, or
- * `undefined` when the window cannot contain a storable instant at all.
- *
- * Both ends compare the COLUMN rather than the bucketing expression, so an
- * index over the date can serve them; no index covers a computed value. A bound
- * the dialect cannot represent is OMITTED: on MySQL an out-of-range operand
- * renders as NULL, and `column >= NULL` matches nothing, so the predicate meant
- * to bound the scan would empty the answer. Omitting it is sound because the
- * column cannot store an instant outside that range.
- *
- * Whether the read happens at all is decided from the RAW endpoints rather than
- * from how many of them rendered. Dropping both ends means the window either
- * misses the storable range or surrounds it, and the two want opposite answers:
- * the first has nothing to read, while the second must scan unbounded because
- * every stored row falls inside it.
- *
- * Answers the OPERANDS rather than the comparisons, so the comparison is built
- * where the column still carries the type the schema gave it.
- */
-function windowScope(
-  window: Date[],
-  end: Date,
-  dialect: SupportedDialect
-): { from?: Date | SQL; to?: Date | SQL } | undefined {
-  const start = window[0];
-  if (!timeseriesWindowIsStorable(start, end, dialect)) return undefined;
-  const from = timeseriesBoundOperand(start, dialect);
-  const to = timeseriesBoundOperand(end, dialect, "end");
-  return {
-    ...(from === undefined ? {} : { from }),
-    ...(to === undefined ? {} : { to }),
-  };
-}
-
-/**
- * The read this timeline resolves its rows through.
- *
- * The date key travels as `groupBy`, so every refusal a grouped read already
- * makes applies unchanged: a field carrying a read rule, any spelling of it,
- * the owner column, a key naming no column. The two `require` flags move the
- * timeline's own preconditions inside the plan, where they land after
- * collection authorization and before the read hooks.
- *
- * `releaseNow` takes the REQUEST's clock, never the window anchor. Whether a
- * scheduled release has happened is a fact about the world at the moment of the
- * read, where the anchor is a reporting parameter the caller chooses -- so
- * anchoring a window on a future instant would make a draft scheduled for that
- * date count as published, and a timeline could then report rows an ordinary
- * read still hides. They are the same instant whenever the caller states no
- * anchor of its own, which is what keeps a release becoming due mid-read from
- * leaving the labels describing a later window than the row filter admitted.
- */
-function timelineReadPlanRequest(
-  params: FilteredReadParams & { dateField: string; interval: unknown },
-  anchor: Date,
-  requestNow: Date
-): FilteredReadParams {
-  return {
-    ...params,
-    groupBy: params.dateField,
-    requireTimestampGroupKey: true,
-    requireBucketableInterval: true,
-    now: anchor,
-    releaseNow: params.releaseNow ?? requestNow,
-  };
-}
-
-/**
- * The refusals a timeline makes before the read hooks run.
- *
- * Grouped into one step because they share a reason as well as a position:
- * each rejects a request that was never going to be answered, and
- * `beforeOperation` and `beforeRead` are ordinary user code that writes audit
- * rows and spends rate-limit budget. They sit after collection authorization,
- * so an untrusted caller naming a bad interval gets the access refusal rather
- * than a detailed validation response that confirms the collection exists.
- */
-function assertTimelinePreconditions(params: FilteredReadParams): void {
-  assertUsableWindowAnchor(params.now);
-  if (params.requireBucketableInterval === true) {
-    assertBucketableInterval(params.interval);
-  }
-}
-
-/** The interval, refused unless an expression exists for it. */
-function assertBucketableInterval(value: unknown): TimeseriesInterval {
-  if (isTimeseriesInterval(value)) return value;
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: "interval",
-        code: "TIMESERIES_INTERVAL_UNSUPPORTED",
-        message: `"${String(value)}" is not an interval a timeseries can bucket by.`,
-      },
-    ],
-  });
-}
-
-/**
- * How many intervals the window covers, within the documented bound.
- *
- * `Number.isFinite` first, for the reason the bucket cap checks it: `Math.trunc`,
- * `Math.max` and `Math.min` all PRESERVE `NaN`, so a computed count arriving as
- * one would reach the window builder and throw rather than fall back to the
- * documented default.
- */
-function boundedIntervalCount(requested: unknown): number {
-  if (!Number.isFinite(requested)) return DEFAULT_TIMESERIES_INTERVALS;
-  return Math.min(
-    Math.max(1, Math.trunc(requested as number)),
-    MAX_TIMESERIES_INTERVALS
-  );
-}
-
-/**
- * Refuse a timeline over a column that does not store a date.
- *
- * Judged by the column's declared SHAPE rather than by the field's type name,
- * so a plugin field storing a timestamp is bucketable on the same terms as a
- * built-in one.
- */
-function assertDateColumn(
-  descriptor: ColumnDescriptor | undefined,
-  dateField: string
-): void {
-  if (descriptor?.kind === "timestamp") return;
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: `dateField.${dateField}`,
-        code: "FIELD_NOT_A_DATE",
-        message: `"${dateField}" does not store a date, so its rows cannot be placed on a timeline.`,
-      },
-    ],
-  });
-}
-
-/** How many rows fall in each interval of a window, oldest interval first. */
-interface TimeseriesPoints {
-  points: { start: string; count: number }[];
-  interval: TimeseriesInterval;
-}
-
-/** Distinct values of one field with how many rows carry each. */
-interface GroupedRows {
-  buckets: { value: string | null; count: number }[];
-  /**
-   * Whether buckets were left out because the cap was reached.
-   *
-   * Reported for the reason `atLeast` is reported on a bounded count: a chart
-   * that silently omits categories reads as the whole picture, and a reader
-   * acts on the category it shows as largest.
-   */
-  truncated: boolean;
-}
-
-/**
- * A read's access, settled once: allowed, with the filter a read rule
- * answered where it answered one.
- */
-type SettledRead = { readonly denied: null; readonly filter?: RuleFilter };
-
-/**
- * The key a list's settled access is handed to its own count under. Private to
- * this module, so no other caller can make a count skip judging access: an
- * object without it carries nothing a count reads.
- */
-const SETTLED_ACCESS = Symbol("settled read access");
-
-/**
- * How many waiting parts `_waitingForMe` reads at most for one list. More
- * than this and the list keeps the documents of those it read, its total
- * marked a floor (`totalCapped`), as the waiting list's own is.
- */
-const WAITING_FILTER_CAP = 1000;
-
-/**
- * Ids bound per `IN` list: SQLite allows 999 bound values in a statement, the
- * lowest of the supported dialects, so a longer list is split.
- */
-const IDS_PER_IN = 500;
-
-/**
- * The scope of an API key's request, or undefined for anyone else's: a person's session carries a
- * scope too (`actorType: "user"`), and stands for the person, never for a key.
- */
-function keyScopeOf(
-  scope: AuthenticatedScope | undefined
-): AuthenticatedScope | undefined {
-  return scope?.actorType === "apiKey" ? scope : undefined;
-}
-
-/** The condition keeping the rows whose id is one of `ids`; none for no ids. */
-function idsCondition(idColumn: SQLWrapper, ids: readonly string[]): SQL {
-  if (ids.length === 0) return sql`1 = 0`;
-  const chunks: string[][] = [];
-  for (let at = 0; at < ids.length; at += IDS_PER_IN) {
-    chunks.push(ids.slice(at, at + IDS_PER_IN));
-  }
-  return or(...chunks.map(chunk => inArray(idColumn, chunk))) ?? sql`1 = 0`;
-}
-
-/** A list's settled access, as only this module can hand it to a count. */
-interface SettledAccessToken {
-  readonly [SETTLED_ACCESS]: SettledRead;
-}
-
-const settledAccess = (read: SettledRead): SettledAccessToken =>
-  Object.freeze({ [SETTLED_ACCESS]: read });
-
-/** The settled access a token carries, or none for anything else. */
-function settledReadIn(token: unknown): SettledRead | undefined {
-  if (token === null || typeof token !== "object") return undefined;
-  if (!Object.prototype.hasOwnProperty.call(token, SETTLED_ACCESS)) {
-    return undefined;
-  }
-  return (token as SettledAccessToken)[SETTLED_ACCESS];
-}
-
-/**
- * Everything a filtered read needs to settle the row set a caller is allowed
- * to see.
- *
- * Named rather than written inline at each call, because more than one
- * operation asks this same question and differs only in what it computes over
- * the rows the answer settles on. Two copies of the list would be two places
- * for a filter to be added to one read and forgotten on the other, and the
- * reads would then describe different row sets while looking alike.
- */
-interface FilteredReadParams {
-  collectionName: string;
-  user?: UserContext;
-  /**
-   * The identity field rules are judged for, when it is not `user`: the
-   * redaction basis of a trusted read that still enforces field access. The
-   * total beside a page narrows its search by the same fields the page did.
-   */
-  fieldAccessUser?: UserContext;
-  /**
-   * The instant the enclosing read resolved releases against.
-   *
-   * Set only by `listEntries`, which calls this as its own continuation. A
-   * standalone count takes its own clock; a nested one MUST take its
-   * parent's, or a release becoming due between the two makes the page report
-   * pre-release rows beside a post-release `totalDocs`.
-   */
-  releaseNow?: Date;
-  /** Search query to filter entries by searchable fields */
-  search?: string;
-  /** Where clause for advanced filtering */
-  where?: WhereFilter;
-  /** When true, bypass all access control checks */
-  overrideAccess?: boolean;
-  /**
-   * Enforce FIELD-level read rules even on a read that is otherwise trusted.
-   *
-   * Carried on the aggregate surface for the same reason the row scope is: the
-   * search narrowing drops searchable fields the caller may not read, and an
-   * aggregate resolved without this trusts every one of them. The page would
-   * then match on a narrowed set of fields while the total beside it matched on
-   * all of them — and `search=<guess>` against a withheld field becomes a
-   * probe whose answer is the count.
-   */
-  enforceFieldAccess?: boolean;
-  /**
-   * The instant a timeseries window ends at, when the caller named one.
-   *
-   * Carried on the shared params so the plan can refuse an unusable one before
-   * the read hooks run, rather than after.
-   */
-  now?: Date;
-  /**
-   * The interval a timeseries buckets by, when this read is one.
-   *
-   * Carried on the shared params so the plan can refuse an unusable one after
-   * collection authorization and before the read hooks, rather than before
-   * either.
-   */
-  interval?: unknown;
-  /** Whether the plan must refuse an interval it has no expression for. */
-  requireBucketableInterval?: boolean;
-  /**
-   * Refuse the group key unless the column it names stores a date.
-   *
-   * Carried on the params rather than checked by the caller after the fact, so
-   * the refusal happens inside the plan and therefore before the read hooks
-   * run. A timeline is the only read that needs it; a count and a bucket set
-   * group whatever scalar they were given.
-   */
-  requireTimestampGroupKey?: boolean;
-  /**
-   * This `where` was built by the framework from a route it was asked to
-   * render, not received from a request.
-   *
-   * Exempts it from `assertFilterableFields`, whose subject is a caller
-   * CHOOSING probe values against a field it may not read. Per-operation and
-   * never a config field, so a nested call cannot inherit it.
-   */
-  frameworkFilter?: boolean;
-  /**
-   * Which collections a trusted read may reach as relationships are expanded,
-   * asked per RELATED collection. Absent means every populated target inherits
-   * the caller's trust. Evaluated as `overrideAccess && trusted(target)`, so it
-   * can only ever narrow. See {@link RelatedRowReadContext.trusted}.
-   */
-  trusted?: TrustBound;
-  /**
-   * The route middleware already ran the RBAC gate for the authorizing
-   * operation; skip only that redundant re-check. Mirrors listEntries so the
-   * count beside a route-authorized enumeration answers the same question and
-   * does not fall back to 0 for update/delete-only callers.
-   */
-  routeAuthorized?: boolean;
-  /**
-   * The caller's authenticated scope, mirroring listEntries so a scoped key
-   * counts exactly the rows it can list.
-   */
-  authenticatedScope?: AuthenticatedScope;
-  /**
-   * The API key behind `authenticatedScope`, by id: what the waiting list
-   * names a key's caller by. Passed through only to build that caller for
-   * `_waitingForMe`; a scope with no key id keeps nothing there.
-   */
-  apiKeyId?: string;
-  /**
-   * Draft/Published filter override (only effective when collection.status === true).
-   * See listEntries for full semantics.
-   */
-  status?: StatusOption;
-  /**
-   * Requested content locale. Kept in parity with listEntries so a locale-scoped
-   * filter (M4c EXISTS) counts the same rows the page returns. For plain reads it has no
-   * effect on the count (localized display resolution is post-query).
-   */
-  locale?: string;
-  /** Fallback control (`false`/`"none"` disables fallback). */
-  fallbackLocale?: string | false;
-  /** `"all"`: every language's values are read beside the read's own. */
-  translations?: "all";
-  /**
-   * A grant waiving this collection's read hooks, issued to the plugin that
-   * declared it. Effective only for a collection it covers; see
-   * {@link readHooksWaived}.
-   */
-  hookExemptRead?: HookExemptRead;
-  /**
-   * Set by `listEntries`, which has already run the read hooks for this
-   * request and forwards the filter they settled on. A standalone count runs
-   * them itself, so the total answers the same question as a list would.
-   */
-  readHooksAlreadyRan?: boolean;
-  /**
-   * Language filter, already extracted by the caller (listEntries). When present it is
-   * applied directly instead of re-extracting `_translated` from `where` — listEntries strips
-   * `_translated` from the where it forwards, so re-extraction would find nothing and the count
-   * would over-count.
-   */
-  translationFilter?: TranslationStatusFilter;
-  /**
-   * Workflow conditions (`_pendingChange`, `_inRelease`), already extracted by
-   * the caller (listEntries), which strips them from the `where` it forwards
-   * exactly as it strips `_translated`.
-   */
-  workflowFilter?: WorkflowFilter;
-  /**
-   * Component table names and discriminator columns, already resolved by the
-   * caller (listEntries) for this same request.
-   *
-   * The list path resolves both to build its page, then asks for a total over
-   * the same filters, so without this the count repeats a registry lookup per
-   * component slug and a catalog introspection per table: column and index
-   * reads on Postgres and MySQL, a PRAGMA each on SQLite. A standalone count
-   * omits them and resolves its own.
-   */
-  resolvedComponentTables?: Map<string, string>;
-  resolvedComponentTypeColumns?: Map<string, string>;
-  /** Arbitrary data passed to hooks via context */
-  context?: Record<string, unknown>;
-  /** The HTTP request behind this operation, when one produced it. */
-  request?: Request;
-  /**
-   * The field whose distinct values become buckets.
-   *
-   * Judged by `assertQueryReadable` alongside `where` and `sort`, because the
-   * bucket set IS the distinct values of the column: grouping by a field the
-   * caller may not read hands back the whole value set at once, where a
-   * `where` yields it one probe at a time.
-   */
-  groupBy?: string;
-  /** See `listEntries`' `hiddenFields`: the same refusal, for an aggregate. */
-  hiddenFields?: HiddenFieldPaths;
-}
-
-/**
- * Refuse a group key that would disclose by grouping, or that names nothing.
- *
- * The owner column is stripped from responses and excluded from sort, because
- * ordering by it lets a caller target rows by creator; grouping by it is that
- * disclosure in one request -- a bucket per author with how much each wrote.
- * `assertGroupableField` does not reach it: that guard judges fields carrying
- * a read rule, and this is a system column carrying none.
- *
- * An unresolved column is refused rather than skipped, which is the deliberate
- * difference from the sort path. A dropped ORDER BY returns the right rows in
- * the wrong order; a dropped GROUP BY collapses every bucket into one row and
- * answers with a single total that reads exactly like a real one.
- *
- * A column a schema hook contributed as hidden is refused as one that is not
- * there. It is on the physical table, so the runtime schema resolves it, but
- * the entry API strips it from every row it returns — and an aggregate returns
- * no rows for that strip to act on, so its buckets would publish every
- * distinct stored value as a label. Whatever the caller's trust, because the
- * strip applies to trusted reads too.
- */
-function assertGroupKeyUsable(
-  groupBy: string,
-  column: unknown,
-  declaredFields: FieldDefinition[],
-  /** Whether a key names a hidden contributed column of the read's table. */
-  isHiddenColumn: (key: string) => boolean,
-  /** Whether the collection keeps its translatable fields per language. */
-  storedPerLanguage: boolean
-): FieldDefinition | undefined {
-  const snake = toSnakeCase(groupBy);
-  const isOwner =
-    groupBy === "created_by" ||
-    groupBy === "createdBy" ||
-    snake === "created_by";
-  if (isOwner) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: `groupBy.${groupBy}`,
-          code: "FIELD_NOT_GROUPABLE",
-          message:
-            "Rows cannot be grouped by their creator. The buckets would report how many rows each user owns.",
-        },
-      ],
-    });
-  }
-  // Resolved BEFORE the missing-column refusal below, because a declared field
-  // can legitimately have no column on this table and the reason matters more
-  // than the absence.
-  const spelled = new Set([
-    groupBy,
-    toSnakeCase(groupBy),
-    toCamelCase(groupBy),
-  ]);
-  const declared = declaredFields.find(field => spelled.has(field.name));
-
-  const declaredProblem = groupKeyDeclarationProblem(
-    declaredAsStored(declared, storedPerLanguage),
-    groupBy
-  );
-  if (declaredProblem !== undefined) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: `groupBy.${groupBy}`,
-          code: "FIELD_NOT_GROUPABLE",
-          message: declaredProblem,
-        },
-      ],
-    });
-  }
-
-  if (!column || isHiddenColumn(groupBy)) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: `groupBy.${groupBy}`,
-          code: "FIELD_NOT_GROUPABLE",
-          message: `"${groupBy}" is not a column on this collection, so there is nothing to group by.`,
-        },
-      ],
-    });
-  }
-
-  // A password value never leaves the server, and the strip that enforces that
-  // works on ROWS. An aggregate returns none, so a bucket label would carry the
-  // stored hash out through a path with nothing on it to clear the value.
-  // `assertGroupableField` does not reach this: it judges fields carrying an
-  // `access.read` rule, and a password field's guarantee comes from its type.
-  if (isPasswordFieldName(declaredFields, groupBy)) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: `groupBy.${groupBy}`,
-          code: "FIELD_NOT_GROUPABLE",
-          message:
-            "A password field cannot be grouped by. Its stored value never leaves the server, and buckets would carry it as their labels.",
-        },
-      ],
-    });
-  }
-
-  // Handed back rather than looked up again by the caller. The declaration is
-  // what decides how a bucket's value is rendered -- a decimal's scale, a
-  // date's interval -- and a second lookup is a second answer that has to
-  // agree with this one.
-  return declared;
-}
-
-/**
- * Bucket rows as the wire carries them.
- *
- * Annotated rather than inferred because the group column is resolved from a
- * dynamic schema, so the select cannot describe its own row shape. A date
- * travels as ISO rather than through the platform's default rendering, so the
- * same row groups to the same label on every runtime.
- */
-/**
- * One bucket's label, keeping values distinct that the database kept distinct.
- *
- * A JSON-backed column (`json`, `repeater`, `group`, `blocks`, a `hasMany`
- * relationship) comes back from PostgreSQL and MySQL as an object or an array.
- * `String()` renders every object as `[object Object]` and flattens arrays to
- * lossy comma-joined text, so two buckets the database grouped apart would
- * arrive wearing the same label — a chart that silently merges categories and
- * whose numbers no longer add up to the rows behind them.
- *
- * A date travels as ISO rather than through the platform's default rendering,
- * so the same row groups to the same label on every runtime.
- */
-function decimalLabel(value: unknown, scale: number): string | undefined {
-  // PostgreSQL and MySQL hand a decimal back as text precisely because it can
-  // exceed what a double holds, so the text is never parsed to re-render it.
-  // SQLite builds its numeric columns to read back as a JS number, which is the
-  // one adapter whose decimal arrives already parsed; its own rendering is
-  // taken rather than a fixed-point one.
-  const text =
-    typeof value === "string"
-      ? value.trim()
-      : typeof value === "number" && Number.isFinite(value)
-        ? String(value)
-        : undefined;
-  if (text === undefined) return undefined;
-
-  const match = /^(-?\d+)(?:\.(\d*))?$/.exec(text);
-  if (!match) return undefined;
-  const [, whole, fraction = ""] = match;
-
-  // PADS up to the declared scale and never truncates below what the value
-  // carries. Rounding to the scale would merge buckets the database kept
-  // apart: SQLite's NUMERIC affinity is best-effort and does not enforce the
-  // declared scale, so a column declared with scale 2 can hold 1.001 and 1.002
-  // as two distinct groups -- and labelling both "1.00" hands back separate
-  // counts under one label, which is the merge a bucket label exists to avoid.
-  //
-  // Two values that genuinely differ therefore still label differently on
-  // different adapters, because they ARE different: PostgreSQL rounds 1.001 to
-  // 1.00 on write while SQLite stores it whole. Making the labels agree by
-  // discarding digits would report data that is not there.
-  const padded = fraction.padEnd(Math.max(0, scale), "0");
-  return padded === "" ? whole : `${whole}.${padded}`;
-}
-
-/**
- * The label the column's DECLARATION decides, where it decides one.
- *
- * Only a decimal has one today: the same stored value reaches this as the
- * number 1 on SQLite and the string "1.00" on the other two, so a rendering
- * chosen from the value alone would label identical data differently per
- * adapter.
- */
-function declaredLabel(
-  value: unknown,
-  descriptor?: ColumnDescriptor
-): string | undefined {
-  if (descriptor?.kind !== "decimal") return undefined;
-  return decimalLabel(value, descriptor.scale ?? DEFAULT_DECIMAL_SCALE);
-}
-
-/** The label a scalar renders to, or `undefined` when the value is structured. */
-function scalarLabel(value: unknown): string | undefined {
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "string") return value;
-  if (
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  ) {
-    return String(value);
-  }
-  return undefined;
-}
-
-function bucketLabel(
-  value: unknown,
-  descriptor?: ColumnDescriptor
-): string | null {
-  if (value == null) return null;
-  // The declaration is asked first: it is the only source that knows the
-  // author's intent for the value, where the renderings below know only its
-  // runtime shape.
-  const declared = declaredLabel(value, descriptor);
-  if (declared !== undefined) return declared;
-  const scalar = scalarLabel(value);
-  if (scalar !== undefined) return scalar;
-  // Everything else is structured. `JSON.stringify` answers `undefined` for a
-  // value it cannot represent, which becomes the null bucket rather than the
-  // string "undefined" sitting among real labels.
-  return JSON.stringify(value) ?? null;
-}
-
-function toBuckets(
-  rows: Array<{
-    value: unknown;
-    total: number | string | null;
-  }>,
-  descriptor?: ColumnDescriptor
-): Array<{ value: string | null; count: number }> {
-  return rows.map(row => ({
-    value: bucketLabel(row.value, descriptor),
-    count: Number(row.total ?? 0),
-  }));
-}
-
-/**
- * A Drizzle table as this service reads it: columns addressed by name.
- *
- * Narrower than `any` on purpose. The helpers below index this to build
- * conditions, so `any` would drop checking from every one of those lookups and
- * from the values handed to the query builder — which is what the repository
- * prohibits rather than the dynamism itself. The value is genuinely dynamic
- * (the table is built from user schema at runtime) and genuinely a column map,
- * and this says exactly that.
- */
-type DynamicSchema = Record<string, SQLWrapper | undefined>;
-
-/**
- * Whether the field rules refuse a caller the promotion of an entry's working
- * draft: `CollectionMutationService.workingDraftPromotionRefused`, handed in by
- * the service that holds both, so a read asks the write's own judgement.
- */
-export type DraftPromotionRefused = (args: {
-  collectionName: string;
-  entryId: string;
-  snapshot: unknown;
-  draftLocale: string | null;
-  locale: string | undefined;
-  user: UserContext;
-  authenticatedScope?: AuthenticatedScope;
-}) => Promise<boolean>;
-
-/** One reason a list read refuses a query: where, which rule, and why. */
-export type QueryRefusalProblem = ValidationPublicData["errors"][number];
-
-/**
- * The problems a refusal from {@link CollectionQueryService.assertQueryReadable}
- * names, or `undefined` for any other failure.
- *
- * The one place the chain's refusal shape is named. Every check in it refuses
- * through `NextlyError.validation` with the problems it found: the release
- * filter (through `refuseFilterProblems`), password fields, hidden columns
- * (`refuseHiddenColumnFilter`), field read rules, field-group rules, the sort,
- * the group key, and fields the read leaves out. A validation error that names
- * no problem is not one of them, nor is a database or programming failure, so
- * those stay failures rather than reading as an answer.
- */
-export function queryRefusalProblems(
-  error: unknown
-): QueryRefusalProblem[] | undefined {
-  if (!NextlyError.is(error) || error.code !== "VALIDATION_ERROR") {
-    return undefined;
-  }
-  const data = error.publicData;
-  if (data === undefined || !("errors" in data)) return undefined;
-  return Array.isArray(data.errors) && data.errors.length > 0
-    ? data.errors
-    : undefined;
-}
-
-/**
- * A list's total from a count taken no further than `countUpTo`: exact when at
- * most that many entries match, otherwise `capped`, with a total to page by
- * that is one past the rows counted when more exist beyond them, so the page
- * after the last one counted is still offered.
- */
-function cappedListTotal(
-  result: CollectionServiceResult<{ count: number; atLeast: boolean }>,
-  countUpTo: number
-): { total: number; capped: boolean } {
-  // A count that failed reads as none, as an exact count's failure does.
-  if (!result.success || !result.data) return { total: 0, capped: false };
-  const { count, atLeast } = result.data;
-  if (!atLeast && count <= countUpTo) return { total: count, capped: false };
-  return { total: atLeast ? count + 1 : count, capped: true };
-}
-
-/**
- * What a read's caller asked of the response pipeline: who is reading, how far
- * that reader is trusted, and how the result is shaped. A listing and a read by
- * id hand `finalizeReadRows` the same facts, so they are named once here.
- */
-function readCallerOf(params: {
-  user?: UserContext;
-  fieldAccessUser?: UserContext;
-  overrideAccess?: boolean;
-  enforceFieldAccess?: boolean;
-  trusted?: TrustBound;
-  authenticatedScope?: AuthenticatedScope;
-  select?: Record<string, boolean>;
-  richTextFormat?: RichTextOutputFormat;
-  richTextStyles?: RichTextStyles;
-  locale?: string;
-}) {
-  return {
-    user: params.user,
-    fieldAccessUser: params.fieldAccessUser,
-    overrideAccess: params.overrideAccess,
-    enforceFieldAccess: params.enforceFieldAccess,
-    trusted: params.trusted,
-    authenticatedScope: params.authenticatedScope,
-    select: params.select,
-    richTextFormat: params.richTextFormat,
-    richTextStyles: params.richTextStyles,
-    locale: params.locale,
-  };
-}
+export type {
+  DraftPromotionRefused,
+  QueryRefusalProblem,
+  WholeChangeEditsShared,
+} from "./collection-query/refusals";
 
 export class CollectionQueryService extends BaseService {
   /** Each `_waitingForMe` filter's waiting read, so a list and its count read it once. */
@@ -1259,7 +411,14 @@ export class CollectionQueryService extends BaseService {
      * a caller who may publish and not update only where this says no; absent,
      * it shows them none.
      */
-    private readonly draftPromotionRefused?: DraftPromotionRefused
+    private readonly draftPromotionRefused?: DraftPromotionRefused,
+    /**
+     * Whether a language's change kept whole edits shared values, from the
+     * service that refuses a publish of that language alone over them. The
+     * editor read of the language is told the answer; absent, it is told
+     * nothing.
+     */
+    private readonly wholeChangeEditsShared?: WholeChangeEditsShared
   ) {
     super(adapter, logger);
   }
@@ -1449,24 +608,26 @@ export class CollectionQueryService extends BaseService {
     if (!this.localization || rows.length === 0) return;
     const companion =
       preloaded ?? (await this.fileManager.loadCompanionSchema(collectionName));
-    if (!companion) return;
     // A public read is told which languages are published and nothing of the
     // work in progress: no pending change and no staleness, which describe
     // drafts it may not see.
     const publicRead = statusFilter?.isPublicRead === true;
-    // Which languages hold a pending change, for this whole page in one query.
-    // Read here rather than inside the join because the versions repository
-    // takes the adapter this service already has, and because a per-row lookup
-    // would turn a list render into one round trip per document.
-    const pendingChangeLocales = publicRead
-      ? undefined
-      : await new VersionsRepository(this.adapter).findPendingChangeLocales(
-          "collection",
-          collectionName,
-          rows
-            .map(r => r.id)
-            .filter((id): id is string => typeof id === "string")
-        );
+    if (!companion) {
+      // No translation table of its own: a collection whose only translatable text is in its
+      // top-level components still has an overview, read from those components alone.
+      await this.populateComponentOnlyTranslationMeta(
+        collectionName,
+        rows,
+        publicRead,
+        revealed
+      );
+      return;
+    }
+    const pendingChangeLocales = await this.pendingChangeLocalesOf(
+      collectionName,
+      rows,
+      publicRead
+    );
     // 🔴 Resolved ONCE and read twice. `populateTranslationStatus` returns immediately for any
     // verdict but `ready`, so probing the column for a companion that is not there introspects a
     // table that does not exist to answer a question nobody will ask — and since a negative column
@@ -1489,9 +650,17 @@ export class CollectionQueryService extends BaseService {
           ...provenanceFieldsOf(companion.localizedFields),
         }
       : undefined;
+    // A language whose only text is in a top-level component keeps it on that component's own
+    // translation table: read for the whole page at once, so such a language is reported as
+    // translated, and judged stale with the components' stamps beside its own row's.
+    const componentLanguages =
+      readiness === "ready"
+        ? await this.componentLanguagesOf(collectionName, rows, publicRead)
+        : undefined;
     await populateTranslationStatus({
       db: this.db as never,
       companionTable: companion.table,
+      componentLanguages,
       pendingChangeLocales,
       provenance,
       readiness,
@@ -1542,6 +711,98 @@ export class CollectionQueryService extends BaseService {
   }
 
   /**
+   * Which languages of the page's documents hold a pending change, for the whole page in one
+   * query; nothing for a public read. Read here rather than inside the join because the versions
+   * repository takes the adapter this service already has, and because a per-row lookup would
+   * turn a list render into one round trip per document.
+   */
+  private async pendingChangeLocalesOf(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean
+  ): Promise<Map<string, Set<string | null>> | undefined> {
+    if (publicRead) return undefined;
+    return new VersionsRepository(this.adapter).findPendingChangeLocales(
+      "collection",
+      collectionName,
+      rows.map(r => r.id).filter((id): id is string => typeof id === "string")
+    );
+  }
+
+  /**
+   * The overview of a page of a collection with no translation table of its own
+   * (`populateComponentOnlyTranslationStatus`): read from its top-level components alone, with
+   * each language's provenance and pending change as `populateTranslationMeta` reads them.
+   * Nothing for a collection whose values are not kept per language, or with no such component.
+   */
+  private async populateComponentOnlyTranslationMeta(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean,
+    revealed: ReadonlySet<unknown> | undefined
+  ): Promise<void> {
+    if (!this.localization) return;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    if (!storesPerLanguage(collection as { localized?: unknown })) return;
+    const provenance = (await translationProvenancePresent(
+      this.adapter,
+      this.logger
+    ))
+      ? {
+          scopeKind: "collection" as const,
+          scopeSlug: collectionName,
+          dialect: this.adapter.dialect,
+          ...provenanceFieldsOf([]),
+        }
+      : undefined;
+    await populateComponentOnlyTranslationStatus({
+      adapter: this.adapter,
+      parentTable: collectionTableName(collection, collectionName),
+      fields: collectionFieldsFor(collection),
+      rows,
+      locales: this.localization.locales.map(l => l.code),
+      defaultLocale: this.localization.defaultLocale,
+      staleness: !publicRead,
+      provenance,
+      pendingChangeLocales: await this.pendingChangeLocalesOf(
+        collectionName,
+        rows,
+        publicRead
+      ),
+      revealed,
+    });
+  }
+
+  /**
+   * The page's documents' languages' text in the collection's top-level components
+   * (`readComponentLanguages`), batched over the page; empty for a collection with none. The
+   * stamps are read only where staleness is reported, which a public read is not told.
+   */
+  private async componentLanguagesOf(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean
+  ): Promise<Map<string, ComponentLanguage> | undefined> {
+    if (!this.localization) return undefined;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    return readComponentLanguages({
+      adapter: this.adapter,
+      parentTable: collectionTableName(collection, collectionName),
+      fields: collectionFieldsFor(collection),
+      ids: rows
+        .map(r => r.id)
+        .filter(
+          (id): id is string | number =>
+            typeof id === "string" || typeof id === "number"
+        ),
+      locales: this.localization.locales.map(l => l.code),
+      stamps: !publicRead,
+    });
+  }
+
+  /**
    * Pull the reserved `_translated` key (the language filter) out of a where object, returning
    * the validated filter and a cleaned where without it (so the generic where-builder never sees
    * it). Shape: `{ _translated: { locale, state } }`, state ∈ missing|translated|draft|published.
@@ -1555,8 +816,10 @@ export class CollectionQueryService extends BaseService {
    * hides its value works on rows after they are selected. A filter or an
    * ordering on it runs before that: which rows match, and in what order,
    * would disclose the stored hash one probe at a time.
+   *
+   * Asked by a write by query too, before it finds its rows.
    */
-  private async assertNoPasswordQueried(params: {
+  async assertNoPasswordQueried(params: {
     collectionName: string;
     where?: WhereFilter;
     sort?: string | readonly string[];
@@ -1573,12 +836,19 @@ export class CollectionQueryService extends BaseService {
     const fields = collectionFieldsFor(
       await this.collectionService.getCollection(params.collectionName)
     );
+    // The field groups the named fields place, at any depth. None is looked up
+    // for a query naming fields that place none.
+    const fieldGroups = await this.fieldGroupsIn(
+      [...filtered, ...sorted].flatMap(key => fieldsQueriedBy(fields, key))
+    );
+    const asksForPassword = (key: string) =>
+      queriesPassword(fields, key, slug => fieldGroups.get(slug));
     const refused = [
       ...filtered
-        .filter(key => queriesPassword(fields, key))
+        .filter(asksForPassword)
         .map(key => ({ path: `where.${key}`, code: "FIELD_NOT_FILTERABLE" })),
       ...sorted
-        .filter(key => queriesPassword(fields, key))
+        .filter(asksForPassword)
         .map(key => ({ path: `sort.${key}`, code: "FIELD_NOT_SORTABLE" })),
     ];
     if (refused.length === 0) return;
@@ -1586,7 +856,7 @@ export class CollectionQueryService extends BaseService {
       errors: refused.map(error => ({
         ...error,
         message:
-          "A password field cannot be filtered or sorted on. Its stored value never leaves the server, and which rows match would disclose it.",
+          "This field cannot be filtered or sorted on: it is, or holds, a password field, or it holds a field group that isn't registered. A password's stored value never leaves the server, and which rows match would disclose it.",
       })),
     });
   }
@@ -1681,11 +951,7 @@ export class CollectionQueryService extends BaseService {
       params.where,
       opts
     );
-    await this.assertFieldGroupFilterable(
-      params.collectionName,
-      params.where,
-      opts
-    );
+    await this.assertFieldGroupsReadable(params, opts);
     // The keys the ORDER BY sorts by, from the parser it reads them with, so
     // a refused field cannot ride in any position the guard did not judge.
     const sortFields = parseSortKeys(params.sort).map(key => key.field);
@@ -1734,25 +1000,78 @@ export class CollectionQueryService extends BaseService {
   }
 
   /**
-   * Refuse a filter on a field-group field the caller may not read, judged by
-   * the field group's own rules: a dotted key whose head is a field-group
-   * field addresses that field group's table, whose rules the collection's
-   * registration does not carry. Only a dotted key can, so a filter with none
-   * reads nothing.
+   * Refuse a filter or a sort over a field-group field the caller may not
+   * read, judged by the field group's own rules, which the collection's
+   * registration does not carry: named by a dotted key into the field group's
+   * table, or held in the group or repeater a key names. Asked by a write by
+   * query too, as {@link assertNoPasswordQueried} is.
    */
-  private async assertFieldGroupFilterable(
-    collectionName: string,
-    where: WhereFilter | undefined,
+  async assertFieldGroupsReadable(
+    params: {
+      collectionName: string;
+      where?: WhereFilter;
+      sort?: string | readonly string[];
+    },
     opts: NonNullable<Parameters<typeof assertFieldGroupPathsFilterable>[1]>
   ): Promise<void> {
-    if (opts.overrideAccess || opts.frameworkFilter || !where) return;
-    const keys = [...filterKeys(where)].filter(key => key.includes("."));
-    if (keys.length === 0) return;
-    const collection =
-      await this.collectionService.getCollection(collectionName);
+    if (opts.overrideAccess || opts.frameworkFilter) return;
+    const filtered = [...filterKeys(params.where)];
+    const sorted = parseSortKeys(params.sort).map(({ field }) => field);
+    if (filtered.length === 0 && sorted.length === 0) return;
+    const fields = collectionFieldsFor(
+      await this.collectionService.getCollection(params.collectionName)
+    );
+    const reachedBy = async (keys: string[]) =>
+      (
+        await Promise.all(keys.map(key => this.fieldGroupTargets(fields, key)))
+      ).flat();
+    await assertFieldGroupPathsFilterable(await reachedBy(filtered), opts);
     await assertFieldGroupPathsFilterable(
-      componentFilterTargets(keys, collectionFieldsFor(collection)),
-      opts
+      await reachedBy(sorted),
+      opts,
+      "sort"
+    );
+  }
+
+  /**
+   * Each field group a query key reaches: the one a dotted key names a field
+   * of, with that path, and each one held, at any depth, inside the group or
+   * repeater the key ends on or passes over, whose every field its stored JSON
+   * holds.
+   */
+  private async fieldGroupTargets(
+    fields: readonly NamedField[],
+    key: string,
+    /** What is left of the key at this level. */
+    at = key
+  ): Promise<Parameters<typeof assertFieldGroupPathsFilterable>[0][number][]> {
+    const path = at.split(".").slice(1).join(".");
+    const named = fieldsQueriedBy(fields, at);
+    const placed = await this.fieldGroupsIn(named);
+    if (path === "" || named.some(field => field.fields)) {
+      return [{ key, componentSlugs: [...placed.keys()] }];
+    }
+    const componentSlugs = named.flatMap(field => {
+      const { single, many } = extractFieldGroupReferences(field);
+      return single !== undefined ? [single] : (many ?? []);
+    });
+    const inside = await Promise.all(
+      componentSlugs.map(slug =>
+        this.fieldGroupTargets(placed.get(slug) ?? [], key, path)
+      )
+    );
+    return [
+      { key, componentSlugs, componentFieldPath: path },
+      ...inside.flat(),
+    ];
+  }
+
+  /** The fields of each field group `fields` place, at any depth, by its slug. */
+  private fieldGroupsIn(fields: readonly NamedField[]) {
+    return resolveComponentFieldMap(
+      fields as unknown as FieldConfig[],
+      async slug =>
+        (await this.fieldGroupDataService?.getComponentFields(slug)) ?? null
     );
   }
 
@@ -1862,8 +1181,10 @@ export class CollectionQueryService extends BaseService {
 
   /**
    * Build the SQL condition for a `_translated` filter. Loads the companion (reusing a
-   * preloaded one) and delegates to {@link buildTranslationStatusCondition}. Returns `undefined`
-   * for non-localized collections or no-op filters.
+   * preloaded one) and delegates to {@link buildTranslationStatusCondition}; a collection with no
+   * translation table of its own is asked of its top-level components alone
+   * ({@link componentOnlyTranslationFilter}). Returns `undefined` for non-localized collections,
+   * for one with neither a translation table nor such a component, and for no-op filters.
    */
   private async buildTranslationStatusFilterCondition(
     collectionName: string,
@@ -1877,7 +1198,14 @@ export class CollectionQueryService extends BaseService {
     if (!this.localization) return undefined;
     const companion =
       preloaded ?? (await this.fileManager.loadCompanionSchema(collectionName));
-    if (!companion) return undefined;
+    if (!companion) {
+      return this.componentOnlyTranslationFilter(
+        collectionName,
+        filter,
+        mainIdColumn,
+        statusFilter
+      );
+    }
     // A public read sees a language's publication, never its drafts. There
     // `translated` and `published` both ask whether the language is published,
     // by the read's own rule (its status alone, a due release counting as
@@ -1897,6 +1225,7 @@ export class CollectionQueryService extends BaseService {
           revealed,
           localeChain: [filter.locale],
           mainIdColumn,
+          dialect: this.dialect,
         })
       : undefined;
     if (publicRead) {
@@ -1912,9 +1241,44 @@ export class CollectionQueryService extends BaseService {
     });
   }
 
-  /** {@link buildTranslationStatusCondition} for `companion`, as this service reads it. */
+  /**
+   * The `_translated` filter of a collection with no translation table of its own, asked of its
+   * top-level components alone: what its overview reads for the same collection
+   * (`populateComponentOnlyTranslationMeta`). `undefined` where the collection keeps no text per
+   * language, or has no such component.
+   *
+   * A public read is answered as its overview answers it, which is told which languages have text
+   * and nothing of the work in progress: `draft` and `stale` find nothing. A component's
+   * translation rows carry no `_status`, and the overview shows a language no status: `published`
+   * then asks what it does show, whether the language has text, as `translated` does.
+   */
+  private async componentOnlyTranslationFilter(
+    collectionName: string,
+    filter: TranslationStatusFilter,
+    mainIdColumn: unknown,
+    statusFilter?: StatusFilter | null
+  ): Promise<ReturnType<typeof buildTranslationStatusCondition>> {
+    if (statusFilter?.isPublicRead === true) {
+      if (filter.state === "draft" || filter.state === "stale") {
+        return sql`1=0`;
+      }
+      if (filter.state === "published") {
+        filter = { locale: filter.locale, state: "translated" };
+      }
+    }
+    return this.translationStatusCondition(null, mainIdColumn, {
+      collectionName,
+      filter,
+    });
+  }
+
+  /**
+   * {@link buildTranslationStatusCondition} for a collection as this service reads it: from its
+   * translation table (`companion`) with its top-level components beside it, or, where it has
+   * none, from the components alone.
+   */
   private async translationStatusCondition(
-    companion: CompanionSchema,
+    companion: CompanionSchema | null,
     mainIdColumn: unknown,
     args: {
       collectionName: string;
@@ -1923,16 +1287,78 @@ export class CollectionQueryService extends BaseService {
   ): Promise<ReturnType<typeof buildTranslationStatusCondition>> {
     const { filter } = args;
     if (!this.localization) return undefined;
+    // A language whose only text is in a top-level component has content, as the overview
+    // reports it (`readComponentLanguages`, resolved from the same tables), so every state reads
+    // those components too, and `stale` their stamps beside the entity's own. Resolved only where
+    // the answer can turn on them: not for `translated` / `missing` / `stale` in the default
+    // language, which are fixed. The collection is still read where it has no translation table
+    // of its own, fixed or not: the guards below ask it, and one with neither a table nor a
+    // component whose text a language keeps its own of has no filter to add, in the default
+    // language as in any other.
+    const fixed =
+      (filter.state === "translated" ||
+        filter.state === "missing" ||
+        filter.state === "stale") &&
+      filter.locale === this.localization.defaultLocale;
+    const collection =
+      fixed && companion !== null
+        ? undefined
+        : await this.collectionService.getCollection(args.collectionName);
+    // A collection whose values are not kept per language translates none of its components'
+    // text, and has nothing to filter by without a translation table.
+    if (
+      collection !== undefined &&
+      companion === null &&
+      !storesPerLanguage(collection as { localized?: unknown })
+    ) {
+      return undefined;
+    }
+    const placed =
+      collection === undefined
+        ? undefined
+        : await placedComponentTranslations(
+            this.adapter,
+            collectionFieldsFor(collection)
+          );
+    // With neither a translation table nor a component whose text a language keeps its own of,
+    // there is nothing to filter by.
+    if (companion === null && placed !== undefined && placed.length === 0) {
+      return undefined;
+    }
+    // Which of their translation tables PHYSICALLY carry `_updated_at`, as the overview asks
+    // before reading their stamps (`readComponentLanguages`): one that predates the column has
+    // none to weigh, and naming it would fail the query. Asked only for `stale`, as the entity's
+    // own column is below.
+    const components =
+      placed === undefined || filter.state !== "stale"
+        ? placed
+        : await Promise.all(
+            placed.map(async component => ({
+              ...component,
+              stamped: await resolveCompanionColumn(
+                this.adapter,
+                component.companionTable,
+                COMPANION_UPDATED_AT_COLUMN
+              ),
+            }))
+          );
     return buildTranslationStatusCondition({
-      companionTableName: companion.companionTableName,
-      mainIdColumn,
-      localizedColumns: companion.localizedFields.map(f => f.column),
-      // A number, date or JSON column is non-blank when not null: compared
-      // with an empty string, PostgreSQL refuses the filter.
-      nonTextColumns: companion.localizedFields
-        .filter(f => f.nonText)
-        .map(f => f.column),
-      hasStatus: companion.hasStatus,
+      dialect: this.dialect,
+      ...(collection !== undefined && components !== undefined
+        ? {
+            parentTableName: collectionTableName(
+              collection,
+              args.collectionName
+            ),
+            components,
+          }
+        : {}),
+      ...(companion === null
+        ? // No translation table of its own: the document's id column alone, no column of its own,
+          // and no status a language is in.
+          { mainIdColumn, localizedColumns: [] }
+        : translationConditionColumns(companion, mainIdColumn)),
+      hasStatus: companion?.hasStatus ?? false,
       // 🔴 The PHYSICAL answer, not the declared one, and it is the same probe the per-row badge
       // resolves — so the tab and the badge cannot disagree about whether the question is even
       // askable for this collection.
@@ -1950,8 +1376,10 @@ export class CollectionQueryService extends BaseService {
       // is deliberately not cached — so on a companion that predates the column, asking here
       // unconditionally would put a catalogue query on every filtered list, twice per page, for a
       // capability the other four states never consult. The one state that needs it pays for it.
+      // Asked only of a translation table: with none, the arm reads the components' stamps alone,
+      // each asked of its own table (`stamped`).
       hasUpdatedAt:
-        filter.state === "stale"
+        filter.state === "stale" && companion !== null
           ? await resolveCompanionColumn(
               this.adapter,
               companion.companionTableName,
@@ -1969,11 +1397,72 @@ export class CollectionQueryService extends BaseService {
             provenance: {
               scopeKind: "collection" as const,
               scopeSlug: args.collectionName,
-              ...provenanceFieldsOf(companion.localizedFields),
+              ...provenanceFieldsOf(companion?.localizedFields ?? []),
             },
           }
         : {}),
     });
+  }
+
+  /**
+   * Build the SQL condition for the queue's filter, per {@link buildFieldMissingCondition}
+   * for `missing` and the provenance-aware staleness answer for `outOfDate` — the SAME
+   * condition the worklist's review tab and the per-row badge answer "out of date" with, so
+   * the queue and they cannot disagree about one document. `all` is the union: a field the
+   * queue can offer work on is either missing or out of date, and both arms are conditions
+   * on the companion rows, so one `OR` asks them together.
+   *
+   * Where provenance is recorded, `outOfDate` also takes a document whose held draft in the
+   * language is out of date by its own records ({@link draftOutOfDateSql}): the per-field
+   * answer judges a drafted field by its draft, so a stale draft beside a live value that is
+   * current or absent is still out-of-date work.
+   */
+  private async translationQueueCondition(
+    companion: CompanionSchema,
+    mainIdColumn: unknown,
+    args: {
+      collectionName: string;
+      filter: TranslationQueueWorkFilter;
+    }
+  ): Promise<SQLWrapper | undefined> {
+    if (!this.localization) return undefined;
+    const { filter } = args;
+    const missing =
+      filter.work === "missing" || filter.work === "all"
+        ? buildFieldMissingCondition({
+            ...translationConditionColumns(companion, mainIdColumn),
+            defaultLocale: this.localization.defaultLocale,
+            locale: filter.locale,
+          })
+        : undefined;
+    const liveOutOfDate =
+      filter.work === "outOfDate" || filter.work === "all"
+        ? await this.translationStatusCondition(companion, mainIdColumn, {
+            collectionName: args.collectionName,
+            filter: { locale: filter.locale, state: "stale" },
+          })
+        : undefined;
+    const draftOutOfDate =
+      liveOutOfDate !== undefined &&
+      (await translationProvenancePresent(this.adapter, this.logger))
+        ? draftOutOfDateSql({
+            scope: {
+              scopeKind: "collection",
+              scopeSlug: args.collectionName,
+              ...provenanceFieldsOf(companion.localizedFields),
+            },
+            entryId: sql`${mainIdColumn}`,
+            locale: sql`${filter.locale}`,
+          })
+        : undefined;
+    const outOfDate =
+      liveOutOfDate !== undefined && draftOutOfDate !== undefined
+        ? sql`(${liveOutOfDate} OR ${draftOutOfDate})`
+        : liveOutOfDate;
+    if (missing !== undefined && outOfDate !== undefined) {
+      return sql`(${missing} OR ${outOfDate})`;
+    }
+    return missing ?? outOfDate;
   }
 
   /**
@@ -2571,6 +2060,7 @@ export class CollectionQueryService extends BaseService {
         ? {
             getComponentTableName: slug =>
               fieldGroups.getComponentTableName(slug),
+            getComponentFields: slug => fieldGroups.getComponentFields(slug),
           }
         : {}),
     };
@@ -2654,6 +2144,11 @@ export class CollectionQueryService extends BaseService {
      */
     translationFilter?: TranslationStatusFilter;
     /**
+     * The translation queue's condition. Only ever given here: no filter
+     * carries it, so unlike `translationFilter` it is never taken from `where`.
+     */
+    translationQueueFilter?: TranslationQueueWorkFilter;
+    /**
      * The workflow conditions, when the caller already stripped
      * `_pendingChange` and `_inRelease` from the filter it forwarded, as
      * `translationFilter` is. Otherwise they are taken from `where` here.
@@ -2682,6 +2177,11 @@ export class CollectionQueryService extends BaseService {
     componentTables: Map<string, string>;
     componentTypeColumns: Map<string, string>;
     translationFilter: TranslationStatusFilter | null;
+    /**
+     * The translation queue's filter in effect, for a caller that forwards it
+     * to the count, as `translationFilter` is.
+     */
+    translationQueueFilter: TranslationQueueWorkFilter | null;
     /** The workflow conditions in effect, for a caller that forwards them. */
     workflowFilter: WorkflowFilter | null;
   }> {
@@ -2710,6 +2210,7 @@ export class CollectionQueryService extends BaseService {
       statusColumn: schema.status,
       idColumn: schema.id,
       decisions,
+      dialect: this.dialect,
     });
     if (releaseCondition) conditions.push(releaseCondition);
     // In the requested language too, by the same public states and the same
@@ -2728,6 +2229,7 @@ export class CollectionQueryService extends BaseService {
       revealed: decisions.reveal,
       localeChain,
       mainIdColumn: schema.id,
+      dialect: this.dialect,
     });
     if (inLanguage) conditions.push(inLanguage);
 
@@ -2774,6 +2276,27 @@ export class CollectionQueryService extends BaseService {
           decisions.reveal
         );
       if (translationCondition) conditions.push(translationCondition);
+    }
+
+    // The translation queue's condition, a condition on the companion table
+    // like the language filter. It arrives only as its own parameter, never in
+    // `where`: the queue's per-field predicate is not a filter a caller may
+    // write. A localized collection without a companion contributes no
+    // condition — a collection marked localized but holding no translatable
+    // field has no companion to ask — and a filter that narrows nothing would
+    // answer EVERYTHING as queue work, so absent means absent rather than
+    // skipped.
+    const translationQueueFilter = params.translationQueueFilter;
+    if (translationQueueFilter && companion) {
+      const queueCondition = await this.translationQueueCondition(
+        companion,
+        schema.id,
+        {
+          collectionName: params.collectionName,
+          filter: translationQueueFilter,
+        }
+      );
+      if (queueCondition) conditions.push(queueCondition);
     }
 
     // The workflow keys (`_pendingChange`, `_inRelease`) come out next, for the
@@ -2842,6 +2365,7 @@ export class CollectionQueryService extends BaseService {
       componentTables,
       componentTypeColumns,
       translationFilter: translationFilter ?? null,
+      translationQueueFilter: translationQueueFilter ?? null,
       workflowFilter: workflowFilter ?? null,
     };
   }
@@ -3245,28 +2769,18 @@ export class CollectionQueryService extends BaseService {
 
   /**
    * Whether this read's caller may read releases, asked of the releases
-   * service, which owns that decision.
-   *
-   * A trusted read has already decided who is asking. Without the releases
-   * service there is no one to ask, and the answer is no: a filter on release
-   * contents is refused rather than run unjudged.
+   * service, which owns that decision (`callerMayReadReleases`): without it,
+   * a filter on release contents is refused rather than run unjudged.
    */
-  private async mayReadReleases(params: {
+  private mayReadReleases(params: {
     overrideAccess?: boolean;
     accessUser?: UserContext;
     authenticatedScope?: AuthenticatedScope;
   }): Promise<boolean> {
-    if (params.overrideAccess === true) return true;
-    if (!container.has("releasesService")) return false;
-    const user = params.accessUser;
-    return container.get<ReleasesService>("releasesService").mayRead({
-      userId: user?.id ?? null,
-      // Forwarded so a code-defined rule judges the real person, as every
-      // other constructor of a release actor does.
-      ...(user?.roles !== undefined && { userRoles: user.roles }),
-      ...(params.authenticatedScope !== undefined && {
-        authenticatedScope: params.authenticatedScope,
-      }),
+    return callerMayReadReleases({
+      overrideAccess: params.overrideAccess,
+      user: params.accessUser,
+      authenticatedScope: params.authenticatedScope,
     });
   }
 
@@ -3557,6 +3071,9 @@ export class CollectionQueryService extends BaseService {
           "afterRead",
           params.storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // A read writes nothing: no language for a uniqueness check.
+            locale: null,
+            entryId: null,
             collection: collectionName,
             operation: "read",
             data: toPayload(afterCodeHooks),
@@ -4205,6 +3722,14 @@ export class CollectionQueryService extends BaseService {
      * {@link readHooksWaived}.
      */
     hookExemptRead?: HookExemptRead;
+    /**
+     * Keep only the entries with translation work in one language: fields
+     * missing there, out of date there, or both. The translation queue's own
+     * condition, set by the queue's read and by no request: no filter can
+     * carry it, so a caller's `where` cannot ask it.
+     */
+    translationQueueFilter?: TranslationQueueWorkFilter;
+    preHookRows?: boolean;
   }): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     try {
       // An offset that names no row, or one beside a page, is refused before
@@ -4402,7 +3927,13 @@ export class CollectionQueryService extends BaseService {
           : hookedWhere;
 
       // Build base query using Drizzle (via BaseService db compatibility layer)
-      let query = this.db.select().from(schema);
+      // The entries of a sort are found by their keys, so that an entry of any
+      // size is sorted; led by the id, the sort is the order of the key.
+      const plain = this.db.select().from(schema);
+      let query =
+        (sortKeys[0]?.field ?? "id") === "id"
+          ? plain
+          : sortedByKeys(plain, this.db, schema, this.adapter);
 
       // ONE instant for this read. Each release lookup taking its own
       // `new Date()` let a release become due between the row query and a
@@ -4422,6 +3953,7 @@ export class CollectionQueryService extends BaseService {
         componentTables,
         componentTypeColumns,
         translationFilter,
+        translationQueueFilter,
         workflowFilter,
       } = await this.resolveReadConditions({
         collectionName: params.collectionName,
@@ -4442,6 +3974,7 @@ export class CollectionQueryService extends BaseService {
         extractGeo: true,
         // A trusted list asks no read rule; a bulk write's narrows it instead.
         ruleFilter: access.filter ?? params.writeRuleFilter,
+        translationQueueFilter: params.translationQueueFilter,
       });
       const hasGeoFilters = geoFilters.length > 0;
 
@@ -4479,6 +4012,7 @@ export class CollectionQueryService extends BaseService {
                 column: named.column,
                 localeChain,
                 statusValues: localizedCtx?.statusValues, // don't sort by draft translations
+                dialect: this.dialect,
                 nonText: companion.localizedFields.some(
                   field => field.column === named.column && field.nonText
                 ),
@@ -4579,6 +4113,9 @@ export class CollectionQueryService extends BaseService {
           // Without it the count ignores the filter and over-counts
           // totalDocs/totalPages when a language filter is active.
           translationFilter: translationFilter ?? undefined,
+          // The queue's condition, for the same reason: the total has to count
+          // the same documents the page lists.
+          translationQueueFilter: translationQueueFilter ?? undefined,
           // The workflow keys were stripped with it, and for the same reason
           // are passed explicitly: without them the total would count every
           // entry beside a page of the few the filter keeps.
@@ -4917,6 +4454,17 @@ export class CollectionQueryService extends BaseService {
       // Use geo-filtered entries for the rest of the pipeline
       expandedEntries = geoFilteredEntries;
 
+      // The rows the query returned, as it returned them, taken before the
+      // read's hooks: a hook may turn the page around or hand back fewer rows,
+      // and neither may move where a caller pages from. Carried beside the
+      // rows the hooks hand back for the reads that page from where the last
+      // row read stands, which are the translation queue's.
+      const rowsRead: RowsRead | undefined =
+        params.translationQueueFilter === undefined &&
+        params.preHookRows !== true
+          ? undefined
+          : rowsReadOf(expandedEntries);
+
       // The read-response pipeline. `getEntry` runs the same one over its
       // single document.
       const finalData = await this.finalizeReadRows({
@@ -4954,6 +4502,7 @@ export class CollectionQueryService extends BaseService {
         // An offset read reports its paging from where it started.
         ...(params.offset === undefined ? {} : { offset: params.offset }),
       });
+      if (rowsRead !== undefined) paginatedResponse.rowsRead = rowsRead;
       // Paged from the rows counted, but reported as the cap: the list says
       // "more than this many", and its pages beyond the cap stay reachable.
       if (totalCapped && cappedAt !== undefined) {
@@ -4973,6 +4522,8 @@ export class CollectionQueryService extends BaseService {
         data: paginatedResponse,
       };
     } catch (caught: unknown) {
+      const again = await this.afterMove(params, caught);
+      if (again) return this.listEntries(again);
       // A read the database is not migrated for answers as such, not as a 500.
       const error = await asNotMigrated(
         caught,
@@ -5005,6 +4556,32 @@ export class CollectionQueryService extends BaseService {
         ...errorEnvelopeFields(error),
       };
     }
+  }
+
+  /** The requests being made again after a move, so none is made a third time. */
+  private readonly madeAgain = new WeakSet<object>();
+
+  /**
+   * The request to make again, when a read filtered on a field group failed because the storage
+   * migration moved the group's table under this server (`followedMove`); undefined otherwise, and
+   * for a request already made again. What the failed read had resolved about the group's tables is
+   * left out of it.
+   */
+  private async afterMove<P extends object>(
+    params: P,
+    error: unknown
+  ): Promise<P | undefined> {
+    if (this.madeAgain.has(params)) return undefined;
+    if (!(await this.fieldGroupDataService?.followedMove(error))) {
+      return undefined;
+    }
+    const again: P = {
+      ...params,
+      resolvedComponentTables: undefined,
+      resolvedComponentTypeColumns: undefined,
+    };
+    this.madeAgain.add(again);
+    return again;
   }
 
   /**
@@ -5350,7 +4927,8 @@ export class CollectionQueryService extends BaseService {
       // Stripped from the `where` `listEntries` forwards, so it is passed
       // separately or the aggregate would find nothing and over-count.
       translationFilter: params.translationFilter,
-      // Stripped with it, and passed separately for the same reason.
+      // Never in `where`, so only ever passed separately.
+      translationQueueFilter: params.translationQueueFilter,
       workflowFilter: params.workflowFilter,
       // Resolved once for this request by the caller; see the parameters.
       resolvedComponentTables: params.resolvedComponentTables,
@@ -5400,6 +4978,8 @@ export class CollectionQueryService extends BaseService {
         data: { totalDocs },
       };
     } catch (error: unknown) {
+      const again = await this.afterMove(params, error);
+      if (again) return this.countEntries(again, settled);
       return this.countFailed(params.collectionName, error, params);
     }
   }
@@ -5491,6 +5071,8 @@ export class CollectionQueryService extends BaseService {
         },
       };
     } catch (error: unknown) {
+      const again = await this.afterMove(params, error);
+      if (again) return this.countEntriesUpTo(again, settled);
       // Reported as `countEntries` reports it, so a refusal stays a typed 403.
       return this.countFailed(params.collectionName, error, params);
     }
@@ -5583,6 +5165,8 @@ export class CollectionQueryService extends BaseService {
         },
       };
     } catch (caught: unknown) {
+      const again = await this.afterMove(params, caught);
+      if (again) return this.groupEntries(again);
       // A read the database is not migrated for answers as such, not as a 500.
       const error = await asNotMigrated(
         caught,
@@ -5753,6 +5337,8 @@ export class CollectionQueryService extends BaseService {
 
       return this.timeseriesAnswer(window, interval, counted);
     } catch (caught: unknown) {
+      const again = await this.afterMove(params, caught);
+      if (again) return this.timeseriesEntries(again);
       // A read the database is not migrated for answers as such, not as a 500.
       const error = await asNotMigrated(
         caught,
@@ -6078,6 +5664,7 @@ export class CollectionQueryService extends BaseService {
             statusColumn: schema.status,
             idColumn: schema.id,
             decisions,
+            dialect: this.dialect,
           });
       // The read rule's filter, in the language this read resolves through,
       // so an entry it does not match is not found: the same `404` a missing
@@ -6115,6 +5702,7 @@ export class CollectionQueryService extends BaseService {
         revealed: decisions.reveal,
         localeChain,
         mainIdColumn: schema.id,
+        dialect: this.dialect,
       });
       const whereParts = [
         idCondition,
@@ -6415,8 +6003,13 @@ export class CollectionQueryService extends BaseService {
       // one, which an explicit draft filter must not return (see the 404 below).
       let draftOverlaid = false;
       // Under per-language storage: whether the shared part holds a pending
-      // change, told on every language's editor read. Undefined elsewhere.
+      // change, told on every language's editor read. Kept whole: whether the
+      // change this read shows edits shared values. Undefined elsewhere.
       let sharedChangesPending: boolean | undefined;
+      // Set where the shared edits told above wait in the read language's own
+      // change kept whole, not in a shared draft every language saves into:
+      // discarding them resets only this language's held shared values.
+      let sharedChangesKeptWhole = false;
       // The pending change shown in place of the read's language, by top-level field: what that
       // language's field groups hold beside the read.
       let pendingChange:
@@ -6464,6 +6057,10 @@ export class CollectionQueryService extends BaseService {
         }
       }
       if (draftView) {
+        // The live entry's own status, read before a pending change is laid
+        // over it: whether anything of the entry is live for a change's shared
+        // values to differ from.
+        const liveStatus = (expandedEntry as { status?: unknown }).status;
         // The same key the store, the promote and the discard derive, from
         // the same function: an unlocalized document under the `locale IS
         // NULL` slot, a localized one under the language being read. A read
@@ -6488,7 +6085,15 @@ export class CollectionQueryService extends BaseService {
           draftsKeptByPart() && draftLocale !== SHARED_DRAFT_SLOT
             ? await findPartDrafts(draftRepo, draftRef, draftLocale)
             : undefined;
-        if (parts) sharedChangesPending = parts.shared !== undefined;
+        // Told only on a translated entry: an untranslated one has no shared part to publish apart
+        // from a language, so it has no shared changes to wait or to be discarded, though per-language
+        // storage still keeps its pending values in a shared draft.
+        if (
+          parts &&
+          (collection as { localized?: boolean }).localized === true
+        ) {
+          sharedChangesPending = parts.shared !== undefined;
+        }
         // A structured field's held share is laid over the entry as this
         // read assembled it, in the language it reads.
         const workingDraft = parts
@@ -6672,6 +6277,32 @@ export class CollectionQueryService extends BaseService {
             pendingChange = { locale: draftLocale, values: shownDraft };
           }
           draftOverlaid = true;
+          // Kept whole, the language's change holds the whole entry, its
+          // shared values too, and a publish of that language alone is refused
+          // while they differ from the live ones. The editor read of the
+          // language is told so by that refusal's own judgement, asked only
+          // where it can matter: a localized entry with something live, whose
+          // change this read has just shown. A boolean, so no value of the
+          // change reaches the caller beyond what the read already showed.
+          // Told even where the only shared field the change edits is one
+          // the caller may not read: it names no field, and without it a
+          // caller would be refused the language's publish with no word of
+          // why.
+          if (
+            !draftsKeptByPart() &&
+            typeof draftLocale === "string" &&
+            (collection as { localized?: boolean }).localized === true &&
+            liveStatus === "published" &&
+            this.wholeChangeEditsShared !== undefined
+          ) {
+            sharedChangesPending = await this.wholeChangeEditsShared({
+              collectionName: params.collectionName,
+              entryId: resolvedEntryId,
+              locale: draftLocale,
+              snapshot: rawSnapshot,
+            });
+            sharedChangesKeptWhole = sharedChangesPending;
+          }
         }
       }
 
@@ -6757,6 +6388,12 @@ export class CollectionQueryService extends BaseService {
       if (sharedChangesPending !== undefined) {
         finalData._sharedChangesPending = sharedChangesPending;
       }
+      // Beside it, where those shared edits wait in this language's change
+      // kept whole, so the editor words a discard of them for this language
+      // alone rather than for a shared draft.
+      if (sharedChangesKeptWhole) {
+        finalData._sharedChangesKeptWhole = true;
+      }
       // After every gate above: only a read already granted is told where
       // the entry is served and who made and changed it.
       if (params.details) {
@@ -6775,6 +6412,8 @@ export class CollectionQueryService extends BaseService {
         resolvedEntryId,
       };
     } catch (caught: unknown) {
+      const again = await this.afterMove(params, caught);
+      if (again) return this.getEntry(again);
       // A read the database is not migrated for answers as such, not as a 500.
       const error = await asNotMigrated(
         caught,

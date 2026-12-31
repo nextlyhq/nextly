@@ -78,7 +78,12 @@ describe("blog template: requireFeaturedAlt", () => {
   it("reads the image through the media API, by its id, asking for null when it is gone", async () => {
     const findByID = vi.fn(async () => ({ id: "m1", altText: "alt" }));
     await run(findByID);
-    expect(findByID).toHaveBeenCalledWith({ id: "m1", disableErrors: true });
+    // Read as trusted server code: the shared instance is checked unless it asks.
+    expect(findByID).toHaveBeenCalledWith({
+      id: "m1",
+      disableErrors: true,
+      overrideAccess: true,
+    });
   });
 
   it("skips the check, with a warning, where the Direct API is absent", async () => {

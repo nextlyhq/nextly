@@ -42,7 +42,7 @@ import { grantTo } from "../../__tests__/fixtures/permission-holders";
 import { resetSessionStandingForTests } from "../../auth/session/session-standing";
 import type { CollectionConfig } from "../../collections/config/define-collection";
 import { storedValueHash } from "../../domains/collections/services/stored-field-read";
-import { untilSomeoneWaitsOnALock } from "../../domains/versions/__tests__/helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../lock-wait";
 import { NextlyError } from "../../errors";
 import type { PluginStoredValue } from "../contributions";
 import { definePlugin } from "../plugin-context";
@@ -290,9 +290,7 @@ async function competingProgress(
   competing: Promise<unknown>
 ): Promise<"settled" | "waiting"> {
   const waiting = (
-    dialect === "sqlite"
-      ? seam.authorAsked
-      : untilSomeoneWaitsOnALock(t.adapter, dialect)
+    dialect === "sqlite" ? seam.authorAsked : untilSomeoneWaitsOnALock(t)
   ).then(() => "waiting" as const);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
@@ -467,6 +465,39 @@ describe.each(getConfiguredTestDialects())(
             ],
           } as unknown as CollectionConfig,
           {
+            // A field of the plugin's type in a repeater's rows.
+            slug: "rowed",
+            fields: [
+              {
+                name: "sections",
+                type: "repeater",
+                fields: [{ name: "body", type: "doc" }],
+              },
+            ],
+          } as unknown as CollectionConfig,
+          {
+            // The same rows kept per language whole, and rows of one
+            // structure whose text field is translated inside them.
+            slug: "rowedwords",
+            localized: true,
+            fields: [
+              {
+                name: "sections",
+                type: "repeater",
+                localized: true,
+                fields: [{ name: "body", type: "doc" }],
+              },
+              {
+                name: "cards",
+                type: "repeater",
+                fields: [
+                  { name: "body", type: "doc" },
+                  { name: "note", type: "doc", localized: true },
+                ],
+              },
+            ],
+          } as unknown as CollectionConfig,
+          {
             // A field every reader is refused by its own read rule, and a
             // built-in field stored as JSON.
             slug: "guarded",
@@ -633,6 +664,8 @@ describe.each(getConfiguredTestDialects())(
         "germanless",
         "grouped",
         "guarded",
+        "rowed",
+        "rowedwords",
         "locked",
         "hookgated",
         "restored",
@@ -1341,6 +1374,98 @@ describe.each(getConfiguredTestDialects())(
         expect(read).toEqual({
           kind: "found",
           values: { "outer.body": { kind: "value", value: { v: "laid" } } },
+        });
+      });
+
+      it("reads a field in a repeater's rows by each row's index, as the stored row holds it", async () => {
+        const id = await created("rowed", {
+          sections: [{ body: { v: "first" } }, { body: { v: "second" } }],
+        });
+        const entry = { collection: "rowed", id };
+        const read = await readStoredFields(editor, {
+          ...entry,
+          fields: ["sections.1.body", "sections.0.body", "sections.2.body"],
+          form: "draft",
+        });
+        expect(read).toEqual({
+          kind: "found",
+          values: {
+            "sections.1.body": { kind: "value", value: { v: "second" } },
+            "sections.0.body": { kind: "value", value: { v: "first" } },
+            // No such row: nothing stored there.
+            "sections.2.body": { kind: "absent" },
+          },
+        });
+
+        // A row is named by its index, and only a read names one.
+        for (const field of [
+          "sections.body",
+          "sections.x.body",
+          "sections.1",
+        ]) {
+          const refusal = await rejectionOf(
+            readStoredFields(editor, {
+              ...entry,
+              fields: [field],
+              form: "draft",
+            })
+          );
+          expect(NextlyError.isCode(refusal, "INVALID_INPUT")).toBe(true);
+        }
+        const write = await rejectionOf(
+          updateIfUnchanged(editor, {
+            ...entry,
+            data: { sections: [{ body: { v: "moved" } }] },
+            expect: {
+              field: "sections.0.body",
+              form: "published",
+              hash: await storedValueHash({
+                kind: "value",
+                value: { v: "first" },
+              }),
+            },
+          })
+        );
+        expect(NextlyError.isCode(write, "INVALID_INPUT")).toBe(true);
+      });
+
+      it("refuses rows kept per language, and a value translated inside rows, which are filed by row id", async () => {
+        const id = await created("rowedwords", {
+          sections: [{ body: { v: "kept" } }],
+          cards: [{ body: { v: "shared" }, note: { v: "en" } }],
+        });
+        const entry = { collection: "rowedwords", id };
+        const refusal = await rejectionOf(
+          readStoredFields(editor, {
+            ...entry,
+            fields: ["sections.0.body"],
+            form: "published",
+          })
+        );
+        expect(NextlyError.isCode(refusal, "INVALID_INPUT")).toBe(true);
+        expect(String(refusal)).toMatch(/inside a repeater kept per language/);
+
+        const translated = await rejectionOf(
+          readStoredFields(editor, {
+            ...entry,
+            fields: ["cards.0.note"],
+            form: "published",
+          })
+        );
+        expect(String(translated)).toMatch(
+          /is translated inside a repeater's rows/
+        );
+
+        // The structure every language shares is read through its rows.
+        expect(
+          await readStoredFields(editor, {
+            ...entry,
+            fields: ["cards.0.body"],
+            form: "published",
+          })
+        ).toEqual({
+          kind: "found",
+          values: { "cards.0.body": { kind: "value", value: { v: "shared" } } },
         });
       });
 

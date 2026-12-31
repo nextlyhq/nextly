@@ -193,6 +193,7 @@ describe.each(getConfiguredTestDialects())(
           expiresAtText: expect.any(String),
           timeZone: "UTC",
           refs: { link: expect.any(String) },
+          refsExpireAt: { link: issued.expiresAt.toISOString() },
         },
       ]);
 

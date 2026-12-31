@@ -23,7 +23,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import { untilSomeoneWaitsOnALock } from "../../versions/__tests__/helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../../../plugins/lock-wait";
 import type { SingleEntryService } from "../services/single-entry-service";
 
 let current: TestNextly | undefined;
@@ -60,12 +60,18 @@ async function boot(
             name: "internalScore",
             access: { read: () => false, update: () => false },
           }),
-          // Shared, with a nested field only a trusted context may write.
+          // Shared, with a nested field only a trusted context may write. A
+          // group keeps one structure in every language and translates the
+          // text inside, so its fields are marked shared.
           group({
             name: "details",
             fields: [
-              text({ name: "label" }),
-              text({ name: "note", access: { update: () => false } }),
+              text({ name: "label", localized: false }),
+              text({
+                name: "note",
+                localized: false,
+                access: { update: () => false },
+              }),
             ],
           }),
           // Shared, and not writable by a request for Spanish.
@@ -601,7 +607,7 @@ describe.each(getConfiguredTestDialects())(
               overrideAccess: true,
               version: { _overwrite: true },
             });
-            await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+            await untilSomeoneWaitsOnALock(current!);
             release();
             await replacing;
 

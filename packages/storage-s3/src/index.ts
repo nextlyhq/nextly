@@ -2,7 +2,7 @@
  * @nextly/storage-s3
  *
  * AWS S3 storage adapter for Nextly CMS.
- * Also works with S3-compatible services like Cloudflare R2, MinIO, and DigitalOcean Spaces.
+ * Also works with S3-compatible services like Cloudflare R2, DigitalOcean Spaces, and self-hosted servers.
  *
  * @example Basic usage with AWS S3
  * ```typescript
@@ -37,15 +37,17 @@
  * })
  * ```
  *
- * @example With MinIO
+ * @example With a self-hosted S3-compatible server
  * ```typescript
  * s3Storage({
  *   bucket: 'my-bucket',
  *   region: 'us-east-1',
- *   accessKeyId: process.env.MINIO_ACCESS_KEY!,
- *   secretAccessKey: process.env.MINIO_SECRET_KEY!,
+ *   accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+ *   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
  *   endpoint: 'http://localhost:9000',
  *   forcePathStyle: true,
+ *   // Without publicUrl, file URLs point at Amazon S3, not the endpoint.
+ *   publicUrl: 'http://localhost:9000/my-bucket',
  *   collections: { media: true }
  * })
  * ```

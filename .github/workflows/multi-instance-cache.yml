@@ -20,8 +20,11 @@ name: Multi-instance cache
 on:
   push:
     branches: [main, dev]
+  # A draft runs nothing here until it is marked ready (`changes` below), and
+  # marking it ready starts the run that does.
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "packages/nextly/src/runtime/cache/**"
       - "packages/nextly/src/revalidation/**"
@@ -45,13 +48,19 @@ permissions:
 # A pull request's newer push supersedes its last run. Every other run keeps a
 # group of its own commit, so a merge-queue entry or a commit on main is never
 # cancelled by the one after it.
+# A push to `dev` shares one group per workflow, cancellation off: a running
+# `dev` run finishes and only the newest waiting one is kept, for the reason
+# the CI workflow gives. Every other push keeps a group of its own commit.
 concurrency:
-  group: multi-instance-cache-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  group: multi-instance-cache-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'push-dev' || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Decide whether this commit can affect the shared cache
+    # Not on a draft pull request; the suite below needs this job, so it skips
+    # with it.
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -67,7 +76,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -131,10 +140,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 

@@ -53,9 +53,37 @@ describe("withNextly's file tracing includes", () => {
     );
   });
 
-  it("adds @vercel/functions, which the adapters import on Vercel when the app installs it", () => {
+  // The adapters' import of @vercel/functions is traced from the adapters
+  // themselves; package-smoke's adapter-vercel-trace job proves a deployment
+  // resolves it with no include. This holds withNextly to adding none, so every
+  // function is not handed the whole package besides.
+  it("adds no @vercel/functions glob: the adapters' own import is traced", () => {
     const includes = wrap({}).outputFileTracingIncludes as Includes;
-    expect(includes["/**"]).toContain("./node_modules/@vercel/functions/**/*");
+    expect(
+      includes["/**"]?.some(glob => glob.includes("@vercel/functions"))
+    ).toBe(false);
+    // The list the check reads is the populated one, not an empty list that
+    // would satisfy any absence.
+    expect(includes["/**"]).toContain(PG);
+  });
+
+  // A build bundles a first-party plugin, so core knows it is Nextly's own only
+  // from its installed manifest; package-smoke's standalone-first-party-plugin
+  // job proves a deployment needs this. Each manifest alone, not the package.
+  it("adds each installed @nextlyhq/ package's manifest, and nothing else of it", () => {
+    const includes = wrap({}).outputFileTracingIncludes as Includes;
+    expect(includes["/**"]).toContain(
+      "./node_modules/@nextlyhq/*/package.json"
+    );
+    // Only the adapters, which the drivers need whole, are traced past their
+    // manifest: any other @nextlyhq/ glob that reaches further fails here.
+    const wider = (includes["/**"] ?? []).filter(
+      glob =>
+        glob.startsWith("./node_modules/@nextlyhq/") &&
+        !glob.startsWith("./node_modules/@nextlyhq/adapter-") &&
+        !glob.endsWith("/package.json")
+    );
+    expect(wider).toEqual([]);
   });
 
   it("keeps the app's own top-level entries, for every route pattern", () => {

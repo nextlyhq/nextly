@@ -1,4 +1,4 @@
-<!-- Generated from AGENTS.md by `pnpm instructions:sync` (ebe04fcc7fc711e2). Edit that file, never this one. -->
+<!-- Generated from AGENTS.md by `pnpm instructions:sync` (022dcef517b05948). Edit that file, never this one. -->
 
 # packages/nextly: Agent Guide
 
@@ -22,11 +22,11 @@ inside `packages/nextly`.
 
 - Direct API lists return `{ items, meta }`; mutations return a result with
   `.item`. There is no `docs`/`totalDocs` shape anywhere.
-- `overrideAccess` defaults to `true` (trusted server context) and returns
-  before any check. Under `overrideAccess: false` there is ONE decision, the
+- `overrideAccess` defaults to `false`; `true` (trusted) returns before
+  any check. Under `overrideAccess: false` there is ONE decision, the
   RBAC gate (`checkCollectionAccess` → the access decision, `decide()`, through
-  `auth/access/gate-adapters`, or `apiKeyWriteAllowed` for a scoped key):
-  super-admin bypass, then DB
+  `auth/access/gate-adapters`; an API key's by the permission rows its scope
+  carries, by action and resource): super-admin bypass, then DB
   permissions, then the code-defined `access` from
   `defineCollection`/`defineSingle` when it names the operation (only
   `true` allows). There is no stored rule layer; the

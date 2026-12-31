@@ -27,6 +27,28 @@ describe("EntryEmptyState", () => {
     expect(onCreateClick).toHaveBeenCalledTimes(1);
   });
 
+  it("writes its button in sentence case, a name or an acronym kept as written", () => {
+    const { unmount } = render(
+      <EntryEmptyState
+        collectionName="Collection templates"
+        singularName="Collection template"
+        onCreateClick={vi.fn()}
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: "Create collection template" })
+    ).toBeTruthy();
+    unmount();
+    render(
+      <EntryEmptyState
+        collectionName="FAQs"
+        singularName="FAQ"
+        onCreateClick={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Create FAQ" })).toBeTruthy();
+  });
+
   it("offers nothing to create when it cannot be", () => {
     render(<EntryEmptyState collectionName="Posts" singularName="Post" />);
 

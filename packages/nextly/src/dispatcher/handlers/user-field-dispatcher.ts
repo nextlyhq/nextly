@@ -23,7 +23,10 @@ import { withSchemaChangeExcluded } from "../../domains/schema/services/schema-c
 import { NextlyError } from "../../errors";
 import type { UserExtSchemaService } from "../../services/users/user-ext-schema-service";
 import type { UserFieldDefinitionService } from "../../services/users/user-field-definition-service";
+import { isBuilderRoute } from "../../shared/builder-access";
+import { refuseSchemaChangeInProduction } from "../../shared/builder-refusal";
 import { consoleLogger } from "../../shared/types";
+import { readAuthenticatedActor } from "../helpers/authenticated-actor";
 import {
   getAdapterFromDI,
   getConfigFromDI,
@@ -89,12 +92,9 @@ function withUserFieldChangeExcluded<T>(
       // console.
       logger: getLoggerFromDI() ?? consoleLogger,
       label,
-      // May create the lock table only in development, as a collection save may. In production
-      // the application's role can hold data rights and no DDL rights, so the save never creates
-      // the lock table: it takes the lock wherever that table exists, and runs its best-effort
-      // `user_ext` DDL (a statement the role may not run is skipped, as before) under it. On a
-      // database that has not run `nextly migrate` since the lock table was added, the table is
-      // absent and that DDL runs unlocked, the residual `withMigrationExcluded` documents.
+      // May create the lock table only in development, as a collection save may. Elsewhere the
+      // save never creates it: it takes the lock wherever that table exists. Production never
+      // reaches here: `dispatchUserFields` refuses a user field's change there before it starts.
       issuesDdl: process.env.NODE_ENV === "development",
     },
     async () => {
@@ -190,12 +190,21 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
       const field = await withUserFieldChangeExcluded(
         "create user field",
         svc,
+        // Who the request authenticated as, for the field's activity row.
         () =>
           svc.fieldDefinitionService.createField(
-            body as Parameters<typeof svc.fieldDefinitionService.createField>[0]
+            body as Parameters<
+              typeof svc.fieldDefinitionService.createField
+            >[0],
+            readAuthenticatedActor()
           ),
-        // A field whose column could not be made is not created: its definition goes too.
-        created => svc.fieldDefinitionService.deleteField(created.id)
+        // A field whose column could not be made is not created: its definition goes too, and
+        // its removal is recorded as the same person's, beside the row that recorded it made.
+        created =>
+          svc.fieldDefinitionService.deleteField(
+            created.id,
+            readAuthenticatedActor()
+          )
       );
       return respondMutation("User field created.", field, { status: 201 });
     },
@@ -220,7 +229,10 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
         () =>
           svc.fieldDefinitionService.updateField(
             p.fieldId,
-            body as Parameters<typeof svc.fieldDefinitionService.updateField>[1]
+            body as Parameters<
+              typeof svc.fieldDefinitionService.updateField
+            >[1],
+            readAuthenticatedActor()
           )
       );
       return respondMutation("User field updated.", field);
@@ -240,7 +252,11 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
       await withUserFieldChangeExcluded(
         `delete user field "${p.fieldId}"`,
         svc,
-        () => svc.fieldDefinitionService.deleteField(p.fieldId)
+        () =>
+          svc.fieldDefinitionService.deleteField(
+            p.fieldId,
+            readAuthenticatedActor()
+          )
       );
       return respondAction("User field deleted.", { fieldId: p.fieldId });
     },
@@ -256,20 +272,33 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
     execute: async (svc, _p, body) => {
       requireFieldDefinitionService(svc);
       const { fieldIds } = body as { fieldIds: string[] };
-      const fields = await svc.fieldDefinitionService.reorderFields(fieldIds);
+      const fields = await svc.fieldDefinitionService.reorderFields(
+        fieldIds,
+        readAuthenticatedActor()
+      );
       return respondAction("User fields reordered.", { fields });
     },
   },
 };
 
 /**
+ * The methods {@link USER_FIELDS_METHODS} dispatches, by name: read from the
+ * map itself, so a method added to it is in this list. What a check over
+ * every dispatched operation enumerates.
+ */
+export const USER_FIELDS_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(USER_FIELDS_METHODS)
+);
+
+/**
  * Dispatch a user-fields method call. Resolves the config + optional
  * services from DI. The config is required (the listFields fallback
  * path still needs it to look up `users.fields`), but the field
  * definition service may be absent if the app is running without the
- * user-extension feature enabled.
+ * user-extension feature enabled. Async, so every refusal reaches the
+ * caller as a rejected promise, never as a throw.
  */
-export function dispatchUserFields(
+export async function dispatchUserFields(
   method: string,
   params: Params,
   body: unknown
@@ -290,5 +319,12 @@ export function dispatchUserFields(
 
   const handler = USER_FIELDS_METHODS[method];
   if (!handler) throw new Error(`Unknown method: ${method}`);
-  return handler.execute(services, params, body);
+  // A user field's definition is schema, which reaches production only through migrations: a
+  // write is refused there before any row or `user_ext` column changes, as the builder's own
+  // changes are, whoever calls. The REST handler refuses these first, `showBuilder: false`
+  // included; this keeps any other caller of the dispatcher to the production rule.
+  if (isBuilderRoute("userFields", method)) {
+    refuseSchemaChangeInProduction(`userFields.${method}`);
+  }
+  return await handler.execute(services, params, body);
 }

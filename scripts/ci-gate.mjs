@@ -28,6 +28,8 @@
  * Usage (in the workflow):
  *   RESULTS='${{ toJSON(needs) }}' INERT='${{ needs.changes.outputs.inert }}' \
  *   SUPERSEDED='${{ needs.changes.outputs.superseded }}' \
+ *   DRAFT='${{ github.event.pull_request.draft == true }}' \
+ *   DEFERRED_ON_DRAFT='e2e-postgres e2e-mysql' \
  *     node scripts/ci-gate.mjs
  */
 
@@ -37,8 +39,10 @@
  * 🔴 Treating `skipped` as a pass is how a gate stops gating: a job switched
  * off by an `if:` that no longer matches reports nothing, and a check reading
  * that as success is a green light nobody chose to give. It is accepted for
- * exactly ONE reason, which the workflow states rather than this inferring:
- * `changes` decided the commit cannot affect anything it would have verified.
+ * every job for exactly ONE reason, which the workflow states rather than this
+ * inferring: `changes` decided the commit cannot affect anything it would have
+ * verified. The only other skip accepted is narrower, a named job on a draft
+ * pull request, which `deferredUntilReady` decides.
  *
  * A run a newer push to `main` superseded also skips its jobs, and that is
  * NOT a pass: nothing tested this commit, and the newer run may itself be
@@ -48,6 +52,26 @@
  */
 export function skipIsAcceptable(inert) {
   return inert === "true";
+}
+
+/**
+ * Whether a skipped job waits for a draft to be marked ready.
+ *
+ * A draft pull request runs no browser test: the workflow skips those jobs by
+ * their own `if:` and runs them again on `ready_for_review`, and a draft cannot
+ * be merged in between. So on a draft, and only for the jobs the workflow names
+ * in `DEFERRED_ON_DRAFT`, a skip is the expected result. Every other job a
+ * draft runs as before, and is held to the same verdict.
+ */
+export function deferredUntilReady(name, draft, deferredOnDraft) {
+  return draft === "true" && deferredOnDraft.includes(name);
+}
+
+/** The job ids a workflow's `DEFERRED_ON_DRAFT` names, split on whitespace. */
+export function parseDeferred(text) {
+  return String(text ?? "")
+    .split(/\s+/)
+    .filter(Boolean);
 }
 
 /** Why a superseded run's gate does not pass, for the gate's message. */
@@ -67,7 +91,12 @@ export const SUPERSEDED_REASON =
  * mistyped `needs:` produces. And a result this does not recognise is refused
  * rather than assumed benign, because the set of outcomes is GitHub's to change.
  */
-export function gateVerdict(results, inert, superseded = "false") {
+export function gateVerdict(
+  results,
+  inert,
+  superseded = "false",
+  { draft = "false", deferredOnDraft = [] } = {}
+) {
   const entries = Object.entries(results ?? {});
   if (entries.length === 0) {
     return {
@@ -83,28 +112,55 @@ export function gateVerdict(results, inert, superseded = "false") {
   // its reason is the run's, not any one job's.
   if (superseded === "true") return { ok: false, reasons: [SUPERSEDED_REASON] };
 
-  const reasons = [];
-  for (const [name, value] of entries) {
-    const result = value?.result;
-    if (result === "success") continue;
-    if (result === "skipped") {
-      if (skipIsAcceptable(inert)) continue;
-      reasons.push(
-        `${name} was skipped, and this commit is not inert. A job that did ` +
-          "not run has verified nothing."
+  const reasons = [
+    ...driftedNames(results, deferredOnDraft),
+    ...entries.flatMap(([name, value]) => {
+      const reason = jobReason(
+        name,
+        value?.result,
+        inert,
+        draft,
+        deferredOnDraft
       );
-      continue;
-    }
-    if (result === "failure" || result === "cancelled") {
-      reasons.push(`${name} reported ${result}.`);
-      continue;
-    }
-    reasons.push(
-      `${name} reported ${JSON.stringify(result)}, which this does not know ` +
-        "how to read. Refused rather than assumed to be good news."
+      return reason === null ? [] : [reason];
+    }),
+  ];
+  return { ok: reasons.length === 0, reasons };
+}
+
+/**
+ * A name `DEFERRED_ON_DRAFT` lists that this gate does not need is a list that
+ * has drifted from `needs:`. It is refused on every run rather than only on a
+ * draft's, so the drift fails on the first commit that has it.
+ */
+function driftedNames(results, deferredOnDraft) {
+  return deferredOnDraft
+    .filter(name => !Object.hasOwn(results, name))
+    .map(
+      name =>
+        `DEFERRED_ON_DRAFT names ${name}, which this gate does not need. The ` +
+        "list and `needs:` have drifted apart."
+    );
+}
+
+/** Why one job's result fails the gate, or null when it passes. */
+function jobReason(name, result, inert, draft, deferredOnDraft) {
+  if (result === "success") return null;
+  if (result === "skipped") {
+    if (skipIsAcceptable(inert)) return null;
+    if (deferredUntilReady(name, draft, deferredOnDraft)) return null;
+    return (
+      `${name} was skipped, and this commit is not inert. A job that did ` +
+      "not run has verified nothing."
     );
   }
-  return { ok: reasons.length === 0, reasons };
+  if (result === "failure" || result === "cancelled") {
+    return `${name} reported ${result}.`;
+  }
+  return (
+    `${name} reported ${JSON.stringify(result)}, which this does not know ` +
+    "how to read. Refused rather than assumed to be good news."
+  );
 }
 
 const invokedDirectly =
@@ -133,7 +189,12 @@ if (invokedDirectly) {
 
   const inert = process.env.INERT;
   const superseded = process.env.SUPERSEDED ?? "false";
-  const { ok, reasons } = gateVerdict(results, inert, superseded);
+  const draft = process.env.DRAFT ?? "false";
+  const deferredOnDraft = parseDeferred(process.env.DEFERRED_ON_DRAFT);
+  const { ok, reasons } = gateVerdict(results, inert, superseded, {
+    draft,
+    deferredOnDraft,
+  });
 
   // The population before the verdict, on the way past: a reader taking a green
   // gate as proof should be able to see WHAT it stood for.
@@ -143,6 +204,11 @@ if (invokedDirectly) {
     console.log(`  ${SUPERSEDED_REASON}`);
   } else if (inert === "true") {
     console.log("  this commit is inert, so a skipped job is expected.");
+  } else if (draft === "true" && deferredOnDraft.length > 0) {
+    console.log(
+      `  a draft pull request: ${deferredOnDraft.join(", ")} run once it is ` +
+        "marked ready for review."
+    );
   }
 
   if (!ok) {

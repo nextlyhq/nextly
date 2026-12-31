@@ -187,5 +187,30 @@ describe.each(getConfiguredTestDialects())(
         owner: expected,
       });
     });
+
+    it("is the super-admin who sets and reads who a form tells in the Inbox", async () => {
+      // The owner's super-admin role was made by code, with no stored permission rows: the
+      // permissions it holds are every permission there is.
+      const { nextly, owner, staffHolding } = await boot(dialect);
+      const told = await staffHolding("forms-told", ["read-forms"]);
+      const [stored] = await formsReadBy(nextly);
+      await nextly.update({
+        collection: "forms",
+        id: String(stored?.id),
+        overrideAccess: false,
+        user: owner,
+        // The settings group is stored whole, so the note goes with it.
+        data: {
+          settings: { internalNote: NOTE, inboxRecipients: [told.id] },
+          _overwrite: true,
+        },
+      } as never);
+
+      const [form] = await formsReadBy(nextly, owner);
+      const settings = form?.settings as
+        | { inboxRecipients?: unknown }
+        | undefined;
+      expect(settings?.inboxRecipients).toEqual([told.id]);
+    });
   }
 );

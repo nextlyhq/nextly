@@ -47,6 +47,7 @@ import {
 
 import { RotateCcw } from "@admin/components/icons";
 import { UI } from "@admin/constants/ui";
+import { useCurrentUserId } from "@admin/hooks/useCurrentUserId";
 import { useHydration } from "@admin/hooks/useHydration";
 import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { usePersistedState } from "@admin/hooks/usePersistedState";
@@ -592,6 +593,8 @@ export function APIPlayground({
     "bulk-update",
   ].includes(action);
 
+  // The person the request runs as, named in the server call it mirrors.
+  const userId = useCurrentUserId();
   /**
    * The request, as code you can leave with.
    *
@@ -609,6 +612,7 @@ export function APIPlayground({
         isSingle,
         action,
         entryId: entryId.trim() || undefined,
+        userId: userId ?? undefined,
         params: Object.fromEntries(
           Object.entries(effectiveParams).filter(([, v]) => v && v.trim())
         ),
@@ -623,6 +627,7 @@ export function APIPlayground({
       effectiveParams,
       action,
       entryId,
+      userId,
     ]
   );
 

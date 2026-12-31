@@ -1,19 +1,21 @@
 /**
  * Deleting a media item removes every file stored for it, on every adapter.
  *
- * An upload stores the original and a thumbnail. An item uploaded before image
+ * An upload stores the original, a thumbnail and two admin thumbnails (96
+ * and 320 px, WebP), each recorded by its URL alone. An item uploaded before image
  * sizes were removed also holds its sizes, each a file of its own named in the
  * row's `sizes`, and its delete still removes them. Each file is under a key
  * of its own: on local disk and S3 `YYYY/MM/<uuid>-<name>`,
  * on Vercel Blob a URL with a random suffix, which is also the blob's path,
- * and on UploadThing a random file key, served at `.../f/<key>`.
+ * and on a custom storage that chooses every key itself (`own-keys`) a
+ * random key, served at `.../f/<key>`.
  * The record keeps the original's path and URL and each size's path, but
  * only the thumbnail's URL, so a delete that took the thumbnail's name from
  * the end of its URL removed a file that does not exist, and the thumbnail
  * stayed publicly served. Each case uploads through the real service with
  * real image processing, gives the item its stored sizes as such an earlier
  * upload stored them, deletes, and looks in the storage itself: a real
- * folder for local disk, and for S3, Vercel Blob and UploadThing a stand-in
+ * folder for local disk, and for S3, Vercel Blob and `own-keys` a stand-in
  * that stores and names files exactly as those adapters do.
  */
 import { randomUUID } from "node:crypto";
@@ -195,11 +197,18 @@ describe("deleting a media item", () => {
     onLocalDisk();
     const id = await uploadPhoto();
     const stored = await onDisk();
-    // The original, its thumbnail and its two stored sizes, each in a date
-    // folder: without the folders the case would not reach the defect.
-    expect(stored).toHaveLength(4);
+    // The original, its thumbnail, its two admin thumbnails and its two
+    // stored sizes, each in a date folder: without the folders the case
+    // would not reach the defect.
+    expect(stored).toHaveLength(6);
     expect(stored.every(file => /^\d{4}\/\d{2}\//.test(file))).toBe(true);
-    expect(stored.some(file => file.includes("-thumb_"))).toBe(true);
+    expect(stored.some(file => file.includes("-thumb_photo"))).toBe(true);
+    expect(stored.some(file => file.includes("-thumb_96_photo.webp"))).toBe(
+      true
+    );
+    expect(stored.some(file => file.includes("-thumb_320_photo.webp"))).toBe(
+      true
+    );
 
     const result = await service.deleteMedia(id);
 
@@ -207,7 +216,7 @@ describe("deleting a media item", () => {
     expect(await onDisk()).toEqual([]);
   });
 
-  it.each(["s3", "vercel-blob", "uploadthing"] as const)(
+  it.each(["s3", "vercel-blob", "own-keys"] as const)(
     "leaves nothing of it on %s",
     async scheme => {
       const bucket = new Bucket(scheme);
@@ -215,14 +224,15 @@ describe("deleting a media item", () => {
         plugins: [
           {
             name: scheme,
-            type: scheme,
+            type: bucket.pluginType,
             collections: { media: true },
             adapter: bucket,
           },
         ],
       });
       const id = await uploadPhoto();
-      expect(bucket.files.size).toBe(4);
+      // The original, its thumbnail, its two admin thumbnails and two sizes.
+      expect(bucket.files.size).toBe(6);
 
       const result = await service.deleteMedia(id);
 
@@ -236,7 +246,7 @@ describe("deleting a media item", () => {
   it("leaves nothing of the items deleted in bulk", async () => {
     onLocalDisk();
     const ids = [await uploadPhoto(), await uploadPhoto()];
-    expect(await onDisk()).toHaveLength(8);
+    expect(await onDisk()).toHaveLength(12);
 
     await service.deleteMediaBulk(ids);
 
@@ -603,8 +613,9 @@ describe("a file another item also refers to", () => {
         return result;
       }
     );
-    // The search reads exactly the columns `storedFilesOf` needs, and the
-    // type the resized copies an item can have are read from.
+    // The search reads exactly the columns `storedFilesOf` needs (the
+    // admin thumbnails' URLs among them), and the type the resized copies an
+    // item can have are read from.
     vi.spyOn(db.adapter, "getDrizzle").mockImplementation(relations => {
       const drizzle = getDrizzle(relations);
       return new Proxy(drizzle, {
@@ -616,7 +627,10 @@ describe("a file another item also refers to", () => {
             const read = Object.keys(fields ?? {})
               .sort()
               .join(",");
-            if (read === "filename,mimeType,sizes,thumbnailUrl,url") {
+            if (
+              read ===
+              "filename,mimeType,sizes,thumbnail320Url,thumbnail96Url,thumbnailUrl,url"
+            ) {
               lookedAfterCommit.push(committed);
             }
             return target.select(fields as never);

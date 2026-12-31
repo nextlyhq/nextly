@@ -5,6 +5,11 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig, type Rolldown } from "tsdown";
 
+import {
+  NOTICES_FILE,
+  thirdPartyNotices,
+} from "../../scripts/third-party-notices.mjs";
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Inject the package version so `getCoreVersion()` (plugins/core-version.ts)
@@ -35,6 +40,29 @@ const dropUnboundBuiltinImports: Rolldown.Plugin = {
         file.code = file.code.replace(/^import "node:[\w/]+";\n/gm, "");
       }
     }
+  },
+};
+
+/**
+ * The bundled packages' licences, in `dist/THIRD-PARTY-NOTICES`.
+ *
+ * A package of `devDependencies` that the source imports is bundled, so its
+ * code ships and its licence has to: the Markdown parser's are the first
+ * (`src/shared/lib/rich-text-from-markdown-parser.ts`). Written from the
+ * modules the build really bundled, so no list has to be kept.
+ * `scripts/check-bundled-packages.mjs` reads the packed package.
+ */
+const writeThirdPartyNotices: Rolldown.Plugin = {
+  name: "nextly:third-party-notices",
+  generateBundle(_options, bundle) {
+    const moduleIds = Object.values(bundle).flatMap(output =>
+      output.type === "chunk" ? output.moduleIds : []
+    );
+    this.emitFile({
+      type: "asset",
+      fileName: NOTICES_FILE,
+      source: thirdPartyNotices(moduleIds, "nextly"),
+    });
   },
 };
 
@@ -76,6 +104,7 @@ const serverEntries = [
   "src/api/versions-diff.ts",
   "src/api/email-providers.ts",
   "src/api/email-provider-types.ts",
+  "src/api/email-provider-descriptor-types.ts",
   "src/api/email-template-preview-types.ts",
   "src/api/dashboard-summary-types.ts",
   "src/api/jobs-list-types.ts",
@@ -132,6 +161,10 @@ const serverEntries = [
   // Measured on `@nextlyhq/storage-vercel-blob`: 240K over 6 files became 1.3M
   // over 16 the moment the barrel import landed, and every install pays it.
   "src/storage/fetch-stored-bytes.ts",
+  // Markdown as stored rich text, for nextly's own server code. Built as an
+  // entry so that it is in the package, and left out of the `exports` map, so
+  // nothing outside the package can import it.
+  "src/shared/lib/rich-text-from-markdown.ts",
 ];
 
 // Client-safe entry points that should NOT have Node.js shims
@@ -177,6 +210,7 @@ const clientEntries = [
   // uses them from builds SQL — so a client reaching the list through it would
   // reach the ORM, and one writing its own copy would drift from the server.
   "src/domains/i18n/translation-filter-states.ts",
+  "src/domains/i18n/translation-queue-states.ts",
   // The keys a filter may carry only at its top level, as their own entry. The
   // admin keeps exactly these at the top level beside its own filters, and the
   // module the server judges them in imports the shape check's graph -- so a
@@ -229,6 +263,13 @@ const clientEntries = [
   // it, and the module holds types alone, so the admin takes nothing more.
   // Internal: not a public API.
   "src/domains/widgets/core-widgets/data.ts",
+  // The AI contract's names and shapes, as their own entry: the admin types
+  // its AI status and run targets by them and a package that provides AI
+  // implements them, and the module imports nothing. Not re-exported from
+  // `nextly/runtime`: that entry's declarations import Next's types, and a
+  // re-export there moves them into the declaration chunk the client-safe
+  // entries share. Experimental, as the contract is.
+  "src/domains/ai/ai-contract.ts",
   // The query-parameter formats, so a caller writes one with the same code the
   // server reads it with. Imported by the admin's API Playground and by plugin
   // admin components, which is why it is a leaf rather than a root export.
@@ -252,6 +293,11 @@ const clientEntries = [
   // an address before it is made by it, so none of them keeps a copy; it
   // imports nothing.
   "src/slugify.ts",
+  // `nextly/agent-tools`: core's one rule for which operations a door serves
+  // to agents as tools. `nextly mcp`'s server builds a door's tools by it and
+  // `nextly agents setup` writes the coding tools' rules by it, so neither
+  // keeps a copy; it imports nothing.
+  "src/operations/agent-tools.ts",
   // `nextly/zod`: the Zod generated schema files import, so they compile in an
   // app that depends on `nextly` and not on `zod`. Pure, so browser-safe.
   "src/zod.ts",
@@ -291,6 +337,9 @@ export const NEVER_BUNDLE = [
   // Native binaries that can't be bundled
   "sharp",
   "esbuild",
+  // The system keychain's binding, loaded only when the command line keeps
+  // a sign-in, so a platform without its prebuilt binary still starts.
+  "@napi-rs/keyring",
   // Database adapter packages - installed separately based on user's DB choice
   "@nextlyhq/adapter-drizzle",
   "@nextlyhq/adapter-mysql",
@@ -327,7 +376,7 @@ export default defineConfig({
   // delete the declarations the other producer writes into the same folder,
   // on every rebuild under `dev`'s watch.
   clean: false,
-  plugins: [dropUnboundBuiltinImports],
+  plugins: [dropUnboundBuiltinImports, writeThirdPartyNotices],
   // No shims — output is native ESM (.mjs). A `require` shim throws "Dynamic
   // require of X is not supported" for Node builtins (events, net, etc.) when
   // loaded by Turbopack on Vercel. Code that needs __dirname already has ESM

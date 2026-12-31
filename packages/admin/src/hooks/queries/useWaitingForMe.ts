@@ -6,13 +6,13 @@
  * what waits now, as rows the view draws.
  *
  * @module hooks/queries/useWaitingForMe
- * @experimental
  */
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { waitingForWords } from "@admin/components/features/entries/review/review-words";
+import type { StagedPart } from "@admin/components/features/entries/review/StageShape";
 import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
 import { useEverySingle } from "@admin/hooks/queries/useSingles";
 import {
@@ -78,7 +78,12 @@ export interface WaitingRow {
   href: string;
   /** The collection or Single it lives in, with its language for a part in one. */
   where: string;
+  /** Its stage in words, as Settings labels it. */
   stage: string;
+  /** Its stage's colour as Settings saved it, which its shape is drawn in. */
+  stageColour: string | null;
+  /** What its stage's shape is read from (`stageShapeOf`), as a list row's is. */
+  staged: StagedPart;
   waitingFor: string;
   submitted: string;
 }
@@ -108,6 +113,19 @@ function waitingRow(
     ),
     where: item.part === null ? label : `${label} (${item.part})`,
     stage: item.stageLabel,
+    stageColour: item.stageColour,
+    staged: {
+      stage: item.stage,
+      publishable: item.publishable,
+      reviewStage: item.reviewStage,
+      // The server lists no part left in a stage its workflow no longer has: such a part waits as
+      // stranded, in Needs attention, so a waiting part's stage is never a removed one.
+      removedStage: null,
+      lastMove:
+        item.lastMove === null
+          ? null
+          : { kind: item.lastMove.kind, to: item.lastMove.to },
+    },
     waitingFor: waitingForWords(item.waitingFor) ?? "No one",
     submitted: item.enteredAt,
   };

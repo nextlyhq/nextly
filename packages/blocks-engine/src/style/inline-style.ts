@@ -26,7 +26,16 @@
 
 import { hasFormat, TEXT_FORMAT } from "../rich-text";
 
-import { cssColor, hasCssInjection, normalizeCssValue } from "./css-color";
+import { cssColor } from "./css-color";
+import { hasCssInjection } from "./css-injection";
+import {
+  type DeclarationText,
+  readDeclaration,
+  siteColourId,
+  splitDeclarations,
+  takesSiteColour,
+} from "./site-colour";
+import { siteColourVar } from "./site-colour-css";
 
 /**
  * The properties a stored inline style may carry onto a page.
@@ -261,31 +270,6 @@ const COLOR_VALUED: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A declaration with any `!important` taken off it.
- *
- * STRIPPED rather than refused, and it has to be one or the other. React sets a
- * style property through `CSSStyleDeclaration`, which rejects a value carrying
- * an embedded priority and leaves the property UNSET — while server rendering
- * writes the string out and it applies. So the same document renders one way
- * from the server and another once the client mounts, which is exactly the
- * divergence this module exists to remove.
- *
- * Stripping keeps the author's declaration and costs only the priority, which
- * an inline style barely needs: it already outranks every stylesheet rule that
- * is not itself `!important`. Refusing would drop the colour entirely.
- */
-const PRIORITY = /\s*!\s*important\s*$/i;
-
-function withoutPriority(declared: string): string {
-  return declared.replace(PRIORITY, "").trim();
-}
-
-/** Whether a declaration was written `!important`. */
-function isImportant(declared: string): boolean {
-  return PRIORITY.test(declared);
-}
-
-/**
  * Whether a property name is one this format carries.
  *
  * Case- and space-insensitive, because the name arrives from stored text: a
@@ -297,104 +281,6 @@ export function isInlineStyleProperty(name: unknown): boolean {
 }
 
 /**
- * The declarations of a stored inline style that are safe to put on a page.
- *
- * A MAP rather than a string, because that is the shape both other views want:
- * the renderer turns it into a style object and the CMS joins it back into
- * text. Insertion order is the order they were written, so the later of two
- * declarations for one property wins exactly as it would in a stylesheet.
- *
- * Everything that is not understood is DROPPED rather than refused: a stored
- * style is not a request, it is what an old document happens to contain, and
- * one unreadable declaration must not take an author's colour with it.
- */
-/**
- * A declaration list split on the semicolons that actually separate one.
- *
- * `String.prototype.split` is wrong here: a semicolon inside a QUOTED value is
- * ordinary text, so `font-family: "A;B"; color: red` came apart in the middle of
- * the family name and published `font-family:"A`. Parentheses are tracked for
- * the same reason — nothing in CSS today puts a `;` inside one, but the cost of
- * covering it is a counter and the cost of being wrong is a silently truncated
- * value.
- *
- * Escapes need no handling: `hasCssInjection` refuses a value carrying a
- * backslash outright, so a quote can never be escaped by the time this matters.
- */
-/** The quote state after reading one character, `""` when outside a string. */
-function quoteAfter(character: string, quote: string): string {
-  if (quote !== "") return character === quote ? "" : quote;
-  return character === '"' || character === "'" ? character : "";
-}
-
-/** What one character does to the parenthesis depth a `;` cannot break out of. */
-function depthShift(character: string): number {
-  if (character === "(") return 1;
-  return character === ")" ? -1 : 0;
-}
-
-function splitDeclarations(list: string): string[] {
-  const out: string[] = [];
-  let start = 0;
-  let depth = 0;
-  let quote = "";
-  for (let at = 0; at < list.length; at += 1) {
-    const character = list[at] ?? "";
-    const next = quoteAfter(character, quote);
-    // Inside a string EITHER side of this character: the quote that opens one
-    // and the quote that closes it are both part of it.
-    const quoted = quote !== "" || next !== "";
-    quote = next;
-    if (quoted) continue;
-    depth = Math.max(0, depth + depthShift(character));
-    if (character === ";" && depth === 0) {
-      out.push(list.slice(start, at));
-      start = at + 1;
-    }
-  }
-  out.push(list.slice(start));
-  return out;
-}
-
-/**
- * Whitespace flattened everywhere EXCEPT inside a quoted string.
- *
- * A font family may be written `"A  B"`, and those two spaces are part of the
- * name a browser looks up — collapse them and the page asks for a different
- * family and silently falls back. The list used to be normalized whole, before
- * anything knew where its strings were, so the collapse happened first and the
- * quote-aware splitter never saw the original.
- *
- * Outside a string the same flattening is wanted, for the reason it always was:
- * a stored declaration carries whatever wrote it, and `Font-Size :  16px` is
- * the same declaration as `font-size:16px`.
- */
-function normalizeOutsideStrings(value: string): string {
-  let out = "";
-  let run = "";
-  let quote = "";
-  for (const character of value) {
-    const next = quoteAfter(character, quote);
-    const quoted = quote !== "" || next !== "";
-    quote = next;
-    if (quoted) {
-      out += run === "" ? "" : " ";
-      run = "";
-      out += character;
-      continue;
-    }
-    if (/\s/.test(character)) {
-      run += character;
-      continue;
-    }
-    out += run === "" ? "" : " ";
-    run = "";
-    out += character;
-  }
-  return out.trim();
-}
-
-/**
  * One declaration, as the pair it contributes — or nothing, if it contributes.
  *
  * Separated from the walk because the walk is bookkeeping and this is the whole
@@ -403,20 +289,23 @@ function normalizeOutsideStrings(value: string): string {
  */
 function usableDeclaration(
   text: string,
-  format: number | undefined
-): { property: string; value: string; important: boolean } | undefined {
-  // `indexOf` rather than `split`, because a value may contain a colon of its
-  // own — `background-color: rgb(0 0 0 / 50%)` does not, but a `font-family`
-  // naming a source with one would, and splitting would truncate it.
-  const colon = text.indexOf(":");
-  if (colon === -1) return undefined;
-
-  const property = normalizeCssValue(text.slice(0, colon)).toLowerCase();
-  // Normalized OUTSIDE its strings: a quoted family name may carry whitespace
-  // that is part of the name. See {@link normalizeOutsideStrings}.
-  const written = normalizeOutsideStrings(text.slice(colon + 1));
-  const declared = withoutPriority(written);
-  if (declared === "" || !ALLOWED.has(property)) return undefined;
+  format: number | undefined,
+  tokenPrefix: string | undefined
+): DeclarationText | undefined {
+  const declaration = readDeclaration(text);
+  if (declaration === undefined) return undefined;
+  const { property, value: declared, important } = declaration;
+  if (!ALLOWED.has(property)) return undefined;
+  // One of the site's colours, stored by its identity. Its whole value is the
+  // reference (`siteColourId`), so what reaches the page is a `var()` written
+  // here, and never text the document carried. An author's own `var()` stays
+  // refused below, as `cssColor` refuses it everywhere.
+  const identity = takesSiteColour(property)
+    ? siteColourId(declared)
+    : undefined;
+  if (identity !== undefined) {
+    return { property, value: siteColourVar(identity, tokenPrefix), important };
+  }
   // See {@link FORMAT_ASSERTS}: only a value that stops asserting what the bit
   // asserts is dropped, so one that reinforces it survives.
   if (contradictsFormat(property, declared, format)) return undefined;
@@ -451,7 +340,28 @@ function usableDeclaration(
   // reaches a `style` attribute, where a `;` ends the declaration and starts
   // another, and a `url()` fetches.
   if (hasCssInjection(declared)) return undefined;
-  return { property, value: declared, important: isImportant(written) };
+  if (!endsWhereItIsRead(declared)) return undefined;
+  return declaration;
+}
+
+/**
+ * Whether a browser reads this value to the same end this module does.
+ *
+ * {@link splitDeclarations} keeps a quoted string whole, so a `;` inside one
+ * does not end the declaration and the value reaches the guards above as one
+ * piece. A browser does not agree about every string: CSS ends a string at a
+ * raw line break, and what follows it is parsed as declarations of its own,
+ * past the property allowlist. A raw line break can only be INSIDE a string
+ * here, because `readDeclaration` flattens every one outside a string.
+ *
+ * An unclosed quote or parenthesis is the other way to disagree: the browser
+ * reads to the end of the attribute, so the value would take in whatever was
+ * written after it. Asked of the splitter rather than counted again, so there is
+ * one answer to where a quoted string ends.
+ */
+function endsWhereItIsRead(value: string): boolean {
+  if (/[\n\r\f]/.test(value)) return false;
+  return splitDeclarations(`${value};`).length === 2;
 }
 
 /** The style keywords `text-decoration` can carry. */
@@ -499,8 +409,26 @@ function expandDecoration(value: string): Map<string, string> {
   ]);
 }
 
+/** How a stored inline style is drawn. */
+export interface InlineStyleOptions {
+  /**
+   * The custom-property prefix the site writes its variables under, for the
+   * colours the words take from the site. Absent, the engine's own.
+   */
+  readonly tokenPrefix?: string | undefined;
+}
+
 /**
  * The declarations of a stored inline style that are safe to put on a page.
+ *
+ * A MAP rather than a string, because that is the shape both other views want:
+ * the renderer turns it into a style object and the CMS joins it back into
+ * text. Insertion order is the order they were written, so the later of two
+ * declarations for one property wins exactly as it would in a stylesheet.
+ *
+ * Everything that is not understood is DROPPED rather than refused: a stored
+ * style is not a request, it is what an old document happens to contain, and
+ * one unreadable declaration must not take an author's colour with it.
  *
  * Resolved to LONGHANDS, in declaration order, honouring `!important`.
  *
@@ -520,7 +448,8 @@ function expandDecoration(value: string): Map<string, string> {
  */
 export function readInlineStyle(
   value: unknown,
-  format?: number
+  format?: number,
+  { tokenPrefix }: InlineStyleOptions = {}
 ): ReadonlyMap<string, string> {
   const kept = new Map<string, string>();
   if (typeof value !== "string" || value === "") return kept;
@@ -544,7 +473,7 @@ export function readInlineStyle(
   };
 
   for (const declaration of splitDeclarations(value)) {
-    const usable = usableDeclaration(declaration, format);
+    const usable = usableDeclaration(declaration, format, tokenPrefix);
     if (usable === undefined) continue;
     if (usable.property !== "text-decoration") {
       write(usable.property, usable.value, usable.important);
@@ -572,8 +501,12 @@ export function readInlineStyle(
  * one string agree on the day they are written; this one cannot disagree with
  * the map the renderer draws from, because it is that map.
  */
-export function sanitizeInlineStyle(value: unknown, format?: number): string {
-  return [...readInlineStyle(value, format)]
+export function sanitizeInlineStyle(
+  value: unknown,
+  format?: number,
+  options?: InlineStyleOptions
+): string {
+  return [...readInlineStyle(value, format, options)]
     .map(([property, declared]) => `${property}:${declared}`)
     .join(";");
 }

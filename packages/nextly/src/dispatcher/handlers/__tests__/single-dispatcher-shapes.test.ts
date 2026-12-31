@@ -36,6 +36,17 @@ vi.mock(
   })
 );
 
+// Whether a preview link names a language is the mint's own answer, read
+// against a real registry and configuration in
+// `single-preview-link-language.integration.test.ts`. Here, only that the
+// schema read carries what that answer is, as given.
+vi.mock("../../../domains/preview/single-link-language", () => ({
+  singlePreviewLinkLanguage: vi.fn(async () => ({
+    required: true,
+    defaultLocale: "en",
+  })),
+}));
+
 vi.mock("../../../di/container", () => ({
   container: {
     has: vi.fn().mockReturnValue(false),
@@ -83,6 +94,7 @@ import {
 import { readRemovedFromCodeStates } from "../../../domains/dynamic-collections/services/removed-from-code-state";
 import { publishDeclaredEntities } from "../../../domains/dynamic-collections/services/removed-from-code-writes";
 import { dispatchSingles } from "../single-dispatcher";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** Silent: these tests read Response shapes, not the log. */
 const logger: Logger = {
@@ -102,6 +114,7 @@ type Registry = {
   updateSingle: ReturnType<typeof vi.fn>;
   deleteSingle: ReturnType<typeof vi.fn>;
   assertNothingDependsOn: ReturnType<typeof vi.fn>;
+  getOwnIdentityFields: ReturnType<typeof vi.fn>;
 };
 type Entry = {
   get: ReturnType<typeof vi.fn>;
@@ -125,6 +138,8 @@ function makeRegistry(overrides: Partial<Registry> = {}): Registry {
     deleteSingle: vi.fn(),
     // A delete asks what depends on the Single before it removes anything; nothing does here.
     assertNothingDependsOn: vi.fn().mockResolvedValue(undefined),
+    // A schema read names the identity fields the author declared; none here.
+    getOwnIdentityFields: vi.fn().mockReturnValue([]),
     ...overrides,
   };
 }
@@ -204,6 +219,39 @@ describe("dispatchSingles, paginated lists (respondList)", () => {
   });
 });
 
+describe("dispatchSingles, the fields of a Single defined in code", () => {
+  it.each(["code", "plugin:@acme/shop", "built-in"])(
+    "adds none to one whose source is %s, and a title and slug to the Builder's",
+    async source => {
+      const fields = [{ name: "brand", type: "text" }];
+      const registry = makeRegistry({
+        listSingles: vi.fn().mockResolvedValue({
+          data: [
+            { slug: "shop", source, fields },
+            { slug: "made", source: "ui", fields },
+          ],
+          total: 2,
+        }),
+      });
+      wireDi(registry, makeEntry());
+
+      const response = (await dispatchSingles(
+        "listSingles",
+        { limit: "10", offset: "0" },
+        undefined
+      )) as Response;
+
+      const { items } = (await response.json()) as {
+        items: { fields: { name: string }[] }[];
+      };
+      expect(items.map(item => item.fields.map(field => field.name))).toEqual([
+        ["brand"],
+        ["title", "slug", "brand"],
+      ]);
+    }
+  );
+});
+
 describe("dispatchSingles, single-doc reads (respondDoc)", () => {
   it("getSingleSchema returns bare doc body", async () => {
     const fakeSingle = {
@@ -227,18 +275,28 @@ describe("dispatchSingles, single-doc reads (respondDoc)", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     // source: "code" means injectSingleDefaultFields returns the fields
-    // unchanged, so the body is the original doc plus TWO derived fields.
+    // unchanged, so the body is the original doc plus FOUR derived fields.
     // `draftsEnabled` is not decoration: it is how the admin learns whether a
     // status-less save will be stored as a working draft or written live, and
     // draft-split-eligibility.ts is explicit that every call site must derive
     // it from the same predicate -- a divergence shows the editor one
     // behaviour while the server performs the other. `workflow` names the
     // workflow attached to the Single, null where none is, so the editor
-    // knows before a save whether publishing waits for review.
+    // knows before a save whether publishing waits for review, and
+    // `workflowFallback` the one its definition file names that this start
+    // could not use, null where there is none, as every schema read says.
+    // `ownIdentityFields` names the `title`/`slug` the author declared as
+    // their own, which the editor saves as stored rather than pinning to the
+    // Single's label and slug; read from the registry, which answers none.
+    // `previewLinkLanguage` says whether a preview link must name a language,
+    // as the mint decides it, so the editor never mints one it refuses.
     expect(body).toEqual({
       ...fakeSingle,
       draftsEnabled: false,
+      ownIdentityFields: [],
       workflow: null,
+      workflowFallback: null,
+      previewLinkLanguage: { required: true, defaultLocale: "en" },
     });
     expect(body).not.toHaveProperty("data");
     expect(body).not.toHaveProperty("item");
@@ -620,7 +678,11 @@ describe("dispatchSingles getSingleDocument — read access forwarding", () => {
     await asCaller(
       keyCaller("key-1", authedFields),
       () => dispatchSingles("getSingleDocument", { slug: "site" }, undefined),
-      { actorType: "apiKey", permissions: ["singles:read"] }
+      {
+        actorType: "apiKey",
+        permissions: ["singles:read"],
+        grants: grantsNamed(["singles:read"]),
+      }
     );
 
     const options = entry.get.mock.calls[0][1];
@@ -629,6 +691,7 @@ describe("dispatchSingles getSingleDocument — read access forwarding", () => {
     expect(options.authenticatedScope).toEqual({
       actorType: "apiKey",
       permissions: ["singles:read"],
+      grants: grantsNamed(["singles:read"]),
     });
   });
 });

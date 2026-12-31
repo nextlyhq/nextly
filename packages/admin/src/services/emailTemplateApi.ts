@@ -25,6 +25,8 @@ import type {
   MutationResponse,
 } from "../lib/api/response-types";
 
+import type { EmailRule } from "./emailProviderApi";
+
 // ============================================================
 // Types
 // ============================================================
@@ -497,6 +499,11 @@ export interface TestDelivery {
   provider: string;
   type: string;
   delivers: boolean;
+  /**
+   * The email rule of the site's environment the send follows, where it
+   * sends otherwise than as addressed: the log, or the catch-all address.
+   */
+  rule?: EmailRule;
 }
 
 /** Where a test would go, before anything is sent. */
@@ -531,6 +538,8 @@ export interface SendTestEmailResult {
   success: boolean;
   messageId?: string;
   delivery?: TestDelivery;
+  /** The site is held, so the test was kept, unsent. */
+  held?: true;
 }
 
 /**

@@ -26,7 +26,53 @@ import {
   moduleWithKey,
   shortestPath,
   tableFileDialect,
+  unreadableShape,
 } from "./module-budget-reporter";
+
+describe("unreadableShape", () => {
+  const recordsOf = (record: unknown, version = 2) => ({
+    version,
+    projects: {
+      nextly: { modules: ["src/a.ts"], files: { "a.test.ts": record } },
+    },
+  });
+
+  it("reads the records as Vitest writes them: when, and the modules loaded", () => {
+    expect(unreadableShape(recordsOf({ at: 1, deps: [0] }))).toBeUndefined();
+  });
+
+  it("names another shape as that, not as a file without a record", () => {
+    expect(unreadableShape(recordsOf([0]))).toContain(
+      'Vitest\'s record has another shape: the one of a.test.ts lists no modules under "deps"'
+    );
+    expect(unreadableShape(recordsOf({ at: 1, deps: [0] }, 3))).toContain(
+      "Vitest's record has another shape: version 3, and this reads version 2"
+    );
+    expect(unreadableShape(null)).toContain("another shape");
+  });
+
+  it("names missing or empty-valued maps as another shape, not as a crash", () => {
+    expect(unreadableShape({ version: 2 })).toContain(
+      'it lists no projects under "projects"'
+    );
+    expect(
+      unreadableShape({ version: 2, projects: { nextly: null } })
+    ).toContain('the project nextly lists no files under "files"');
+    expect(
+      unreadableShape({ version: 2, projects: { nextly: { modules: [] } } })
+    ).toContain('the project nextly lists no files under "files"');
+  });
+
+  it("reads empty maps, so a missing file is named as one without a record", () => {
+    expect(unreadableShape({ version: 2, projects: {} })).toBeUndefined();
+    expect(
+      unreadableShape({
+        version: 2,
+        projects: { nextly: { modules: [], files: {} } },
+      })
+    ).toBeUndefined();
+  });
+});
 
 describe("measure", () => {
   it("counts a file as heavy only past the line, not at it", () => {
@@ -82,18 +128,23 @@ describe("judge", () => {
     });
   });
 
-  it("asks for nothing while a suite is lighter by no more than the margin", () => {
-    // 3 heavy files and 35 modules are the margins.
+  it("asks for nothing while a suite is lighter by no more than twice the margin", () => {
+    // 3 heavy files and 35 modules are the margins. A pin starts one of them
+    // above its measurement, so an improvement of up to one more fails nothing.
     expect(
-      at(BUDGET.heavyFiles - 3, BUDGET.tailMeanModules - 35).lower
+      at(BUDGET.heavyFiles - 6, BUDGET.tailMeanModules - 70).lower
     ).toEqual([]);
   });
 
-  it("names the exact lower pins once a suite is lighter by more than the margin", () => {
-    const light = at(50, 500);
+  it("names the exact lower pins once a suite is lighter by more than twice the margin", () => {
+    const light = at(BUDGET.heavyFiles - 7, BUDGET.tailMeanModules - 71);
     expect(light.over).toEqual([]);
     expect(light.lower).toEqual(["heavyFiles", "tailMeanModules"]);
-    expect(light.pins).toEqual({ heavyFiles: 53, tailMeanModules: 535 });
+    // Down to the measurement plus one margin, where a new pin starts.
+    expect(light.pins).toEqual({
+      heavyFiles: BUDGET.heavyFiles - 4,
+      tailMeanModules: BUDGET.tailMeanModules - 36,
+    });
   });
 
   it("lowers only the pin the suite moved below, and keeps the other", () => {

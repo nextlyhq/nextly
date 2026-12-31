@@ -14,10 +14,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   installArgs,
   isYarnClassic,
+  manifestArgs,
   runManager,
   viewArgs,
 } from "../package-manager";
-import { parseReleases, registryFor } from "../registry-releases";
+import { parsePeers, parseReleases, registryFor } from "../registry-releases";
 
 describe("the arguments a package manager is run with", () => {
   it("lets each manager change its lockfile, in the words that manager takes", () => {
@@ -40,6 +41,39 @@ describe("the arguments a package manager is run with", () => {
     expect(viewArgs("yarn", "nextly", { classic: true })).toEqual([
       "info",
       "nextly",
+      "--json",
+    ]);
+  });
+
+  it("asks each manager for one release's manifest, in the words that manager takes", () => {
+    // Each was run against the public registry for `nextly@0.0.2-alpha.92`, and each printed
+    // that release's manifest with its peer ranges (Yarn 1 wrapped in `{ type, data }`).
+    const spec = "nextly@0.0.2-alpha.92";
+    expect(manifestArgs("npm", "nextly", "0.0.2-alpha.92")).toEqual([
+      "view",
+      spec,
+      "--json",
+    ]);
+    expect(manifestArgs("pnpm", "nextly", "0.0.2-alpha.92")).toEqual([
+      "view",
+      spec,
+      "--json",
+    ]);
+    expect(manifestArgs("yarn", "nextly", "0.0.2-alpha.92")).toEqual([
+      "npm",
+      "info",
+      spec,
+      "--fields",
+      "version,peerDependencies",
+      "--json",
+    ]);
+    expect(
+      manifestArgs("yarn", "nextly", "0.0.2-alpha.92", { classic: true })
+    ).toEqual(["info", spec, "--json"]);
+    expect(manifestArgs("bun", "nextly", "0.0.2-alpha.92")).toEqual([
+      "pm",
+      "view",
+      spec,
       "--json",
     ]);
   });
@@ -86,6 +120,43 @@ describe("what a registry's answer is read as", () => {
   });
 });
 
+describe("what a release's manifest is read as", () => {
+  const peerDependencies = { next: "^16.5.1", react: "^19.3.0" };
+
+  it("reads the peer ranges of a manager's manifest and of Yarn 1's wrapped one", () => {
+    expect(
+      parsePeers(
+        { name: "nextly", version: "1.0.0", peerDependencies },
+        "1.0.0"
+      )
+    ).toEqual(peerDependencies);
+    expect(
+      parsePeers(
+        { type: "inspect", data: { version: "1.0.0", peerDependencies } },
+        "1.0.0"
+      )
+    ).toEqual(peerDependencies);
+  });
+
+  it("reads a release that declares no peers as declaring none", () => {
+    expect(parsePeers({ name: "nextly", version: "1.0.0" }, "1.0.0")).toEqual(
+      {}
+    );
+  });
+
+  it.each([
+    ["nothing", undefined],
+    ["another release's manifest", { version: "0.9.0", peerDependencies }],
+    ["a manifest naming no version", { peerDependencies }],
+    [
+      "a range that is not text",
+      { version: "1.0.0", peerDependencies: { next: 16 } },
+    ],
+  ])("reads %s as no answer", (_what, answer) => {
+    expect(parsePeers(answer, "1.0.0")).toBeUndefined();
+  });
+});
+
 describe("a package manager's run", () => {
   // On Windows a manager runs through a shell, which reads `<`, `>`, `(` and spaces in an argument
   // as its own syntax, so a script whose output is read is a file, named by a path with none.
@@ -107,11 +178,20 @@ describe("a package manager's run", () => {
       "prints.mjs",
       "for (let i = 0; i < 4000; i++) console.error('x'.repeat(1000) + i);\nconsole.error('the last line');\n"
     );
-    const run = await runManager(
-      "npm",
-      ["exec", "--offline", "--", "node", prints],
-      process.cwd()
+    // A script of a project's own, which npm runs through its shell on every
+    // platform. `npm exec --offline -- node` was refused on Windows with
+    // ENOTCACHED: it looked for a package called `node` rather than the program.
+    const project = join(scripts, "prints-project");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(
+      join(project, "package.json"),
+      JSON.stringify({
+        name: "prints",
+        private: true,
+        scripts: { prints: `node ${prints}` },
+      })
     );
+    const run = await runManager("npm", ["run", "prints"], project);
 
     expect(run.output).toContain("the last line");
     expect(run.output.length).toBeLessThan(300_000);

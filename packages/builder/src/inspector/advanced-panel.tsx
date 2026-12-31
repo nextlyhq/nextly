@@ -29,12 +29,13 @@
 import { checkCssClassNames, findNode } from "@nextlyhq/blocks-engine";
 import { registeredBlocks } from "@nextlyhq/blocks-react";
 import type { BlockResolver } from "@nextlyhq/blocks-react";
-import { Button, Input, Label } from "@nextlyhq/ui";
+import { Button, Input } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
-import { useDraftFieldEdit } from "../field-edit";
+import { MESSAGE_WORDS } from "../glossary/words";
+import type { EditorState } from "../store/editor-state";
+import { useDraftFieldEdit } from "../store/field-edit";
 
 import { BUILT_IN_WRITES } from "./code-hints";
 import { CssHint } from "./css-hint";
@@ -55,8 +56,15 @@ import {
   type Draft,
   type RowProblem,
 } from "./custom-attributes";
+import { FieldRow } from "./field-row";
 import { designReadOnlyReason, lockViewOf } from "./inspector";
 import { SettingSlot } from "./settings-filter";
+
+/** What Anchor (ID) is for, in its tooltip. */
+const ANCHOR_HINT = "Lets a link jump here: #your-id";
+
+/** How CSS classes are written, in its tooltip. */
+const CLASSES_HINT = "Separate names with spaces.";
 
 /**
  * What a refused write says, wherever it is refused.
@@ -447,17 +455,23 @@ export function AdvancedPanel({
         </p>
       )}
       <SettingSlot ids={["anchor"]}>
-        <div className="nx-inspector__field">
-          <Label htmlFor="nx-block-css-id">Anchor (ID)</Label>
-          {/* What it writes: the root element's `id`. */}
-          <CssHint writes={BUILT_IN_WRITES.anchor}>
+        <FieldRow label="Anchor (ID)" htmlFor="nx-block-css-id">
+          {/* What it writes, the root element's `id`, under what it is for:
+              its hint lives in its tooltip, which a tap opens too. */}
+          <CssHint
+            writes={BUILT_IN_WRITES.anchor}
+            summary={ANCHOR_HINT}
+            opensOnTap
+          >
             <Input
               id="nx-block-css-id"
               value={draft.id}
               placeholder="none"
-              aria-describedby={
-                idProblem === undefined ? undefined : "nx-css-id-problem"
-              }
+              // Only while there is a problem to point at: an absent key
+              // leaves the description its open tooltip gives it.
+              {...(idProblem === undefined
+                ? {}
+                : { "aria-describedby": "nx-css-id-problem" })}
               aria-invalid={idProblem === undefined ? undefined : true}
               onChange={event => {
                 typed();
@@ -471,11 +485,7 @@ export function AdvancedPanel({
               }}
             />
           </CssHint>
-          {idProblem === undefined ? (
-            <p className="nx-inspector__hint">
-              Lets a link jump here: #your-id
-            </p>
-          ) : (
+          {idProblem === undefined ? null : (
             <p
               className="nx-attributes__problem"
               id="nx-css-id-problem"
@@ -516,7 +526,7 @@ export function AdvancedPanel({
               </Button>
             </p>
           )}
-        </div>
+        </FieldRow>
       </SettingSlot>
 
       <SettingSlot ids={["cssClasses"]}>
@@ -715,20 +725,25 @@ function CssClassesField({
   );
 
   const refused = checkCssClassNames(finishedText(draft, finished)).refused;
-  const hintId = `${id}-hint`;
   const refusedId = `${id}-refused`;
   return (
-    <div className="nx-inspector__field">
-      <Label htmlFor={id}>CSS classes</Label>
-      {/* What it writes: names on the root element's `class`. */}
-      <CssHint writes={BUILT_IN_WRITES.cssClasses}>
+    <FieldRow label="CSS classes" htmlFor={id}>
+      {/* What it writes, names on the root element's `class`, under how to
+          write them: its hint lives in its tooltip, which a tap opens too. */}
+      <CssHint
+        writes={BUILT_IN_WRITES.cssClasses}
+        summary={CLASSES_HINT}
+        opensOnTap
+      >
         <Input
           id={id}
           value={draft}
           placeholder="none"
           spellCheck={false}
           autoComplete="off"
-          aria-describedby={refused.length === 0 ? hintId : refusedId}
+          // Only while names were refused: an absent key leaves the
+          // description its open tooltip gives it.
+          {...(refused.length === 0 ? {} : { "aria-describedby": refusedId })}
           aria-invalid={refused.length === 0 ? undefined : true}
           onChange={event => {
             edit.begin(() => {
@@ -746,11 +761,7 @@ function CssClassesField({
           }}
         />
       </CssHint>
-      {refused.length === 0 ? (
-        <p className="nx-inspector__hint" id={hintId}>
-          Separate names with spaces.
-        </p>
-      ) : (
+      {refused.length === 0 ? null : (
         <ul
           className="nx-css-classes__refused"
           id={refusedId}
@@ -771,7 +782,7 @@ function CssClassesField({
           {refusal}
         </p>
       )}
-    </div>
+    </FieldRow>
   );
 }
 
@@ -783,9 +794,7 @@ function idProblemOf(
 ): string | undefined {
   const trimmed = id.trim();
   if (trimmed === "" || trimmed === stored) return undefined;
-  return taken.has(trimmed)
-    ? "Another block on this page already uses that id. Two elements with one id give a link, a label and a style rule two possible targets."
-    : undefined;
+  return taken.has(trimmed) ? MESSAGE_WORDS.anchorTaken : undefined;
 }
 
 /**

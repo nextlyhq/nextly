@@ -62,7 +62,11 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       });
-      await nextly.create({ collection: "notes", data: { title: "a note" } });
+      await nextly.create({
+        overrideAccess: true,
+        collection: "notes",
+        data: { title: "a note" },
+      });
     });
 
     afterAll(async () => {
@@ -73,6 +77,7 @@ describe.each(getConfiguredTestDialects())(
     async function newReader(): Promise<Nextly> {
       people += 1;
       const created = await nextly.users.create({
+        overrideAccess: true,
         email: `reader${people}@${dialect}.test`,
         password: "Password123!",
         data: { name: `Reader ${people}`, isActive: true },

@@ -24,8 +24,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import { render } from "@admin/__tests__/utils";
 
-const { headerProps, localization, reader } = vi.hoisted(() => ({
+const { headerProps, contextProps, localization, reader } = vi.hoisted(() => ({
   headerProps: vi.fn(),
+  /** What the form hands the context a document view reads. */
+  contextProps: vi.fn(),
   localization: { current: { defaultLocale: "en" } },
   /** Whether the signed-in user may only read the Single. */
   reader: { current: false },
@@ -42,6 +44,25 @@ vi.mock("@admin/components/features/entries/EntryForm/DocumentBar", () => ({
     return null;
   },
 }));
+
+vi.mock(
+  "@admin/components/features/entries/EntryForm/EntryFormContext",
+  async importOriginal => {
+    const real =
+      await importOriginal<
+        typeof import("@admin/components/features/entries/EntryForm/EntryFormContext")
+      >();
+    return {
+      ...real,
+      EntryFormContextProvider: (
+        props: Parameters<typeof real.EntryFormContextProvider>[0]
+      ) => {
+        contextProps(props);
+        return real.EntryFormContextProvider(props);
+      },
+    };
+  }
+);
 
 vi.mock("@admin/hooks/useLocalization", () => ({
   useLocalization: () => ({
@@ -112,6 +133,23 @@ describe("SingleForm wires the shareable link into its header", () => {
     expect(lastHeaderProps()).toHaveProperty("shareDocument");
   });
 
+  it("hands a document view the same document to share, as its header has", () => {
+    renderForm();
+    const calls = contextProps.mock.calls;
+    const handed = calls[calls.length - 1]?.[0] as { share?: unknown };
+    expect(handed.share).toEqual(lastHeaderProps().shareDocument);
+    expect(handed.share).toEqual({ single: "landing-page", locale: "en" });
+  });
+
+  it("withholds the document from a view for a user who may only read the Single, as from its header", () => {
+    reader.current = true;
+    renderForm();
+    const calls = contextProps.mock.calls;
+    const handed = calls[calls.length - 1]?.[0] as { share?: unknown };
+    expect(handed.share).toBeUndefined();
+    expect(lastHeaderProps()).not.toHaveProperty("shareDocument");
+  });
+
   it("offers the link once the language resolves", () => {
     renderForm();
 
@@ -157,6 +195,104 @@ describe("SingleForm wires the shareable link into its header", () => {
     render(
       <SingleForm
         schema={{ ...(schema as object), localized: false } as never}
+        document={document}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    expect(lastHeaderProps().shareDocument).toEqual({
+      single: "landing-page",
+    });
+  });
+});
+
+/**
+ * Whether a link names a language is the server's answer, carried on the
+ * schema read (`previewLinkLanguage`), not the Single's `localized` flag: every
+ * installation keeps a translatable field's values per language, so an
+ * untranslated Single with a text field holds one value per language too, and
+ * the mint refuses a link to it that names none. Asked of the flag, the form
+ * minted with no language there and every such link was refused.
+ */
+describe("SingleForm names the language the server says a link needs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localization.current = { defaultLocale: "en" };
+    reader.current = false;
+  });
+
+  function renderWith(
+    linkLanguage: { required: boolean; defaultLocale: string | null },
+    props: Record<string, unknown> = {}
+  ) {
+    return render(
+      <SingleForm
+        schema={
+          {
+            ...(schema as object),
+            localized: false,
+            previewLinkLanguage: linkLanguage,
+          } as never
+        }
+        document={document}
+        onSubmit={vi.fn()}
+        {...props}
+      />
+    );
+  }
+
+  it("names the default language for an untranslated Single whose text is kept per language", () => {
+    renderWith({ required: true, defaultLocale: "en" });
+
+    expect(lastHeaderProps().isLinkAvailable).toBe(true);
+    expect(lastHeaderProps().shareDocument).toEqual({
+      single: "landing-page",
+      locale: "en",
+    });
+  });
+
+  it("names the language being edited over the default one", () => {
+    renderWith({ required: true, defaultLocale: "en" }, { locale: "es" });
+
+    expect(lastHeaderProps().shareDocument).toEqual({
+      single: "landing-page",
+      locale: "es",
+    });
+  });
+
+  // A site that declares no languages: the admin knows no default code, and
+  // the server's own default is the one its values are kept under.
+  it("names the server's default where the admin knows none", () => {
+    localization.current = { defaultLocale: "" };
+    renderWith({ required: true, defaultLocale: "en" });
+
+    expect(lastHeaderProps().isLinkAvailable).toBe(true);
+    expect(lastHeaderProps().shareDocument).toEqual({
+      single: "landing-page",
+      locale: "en",
+    });
+  });
+
+  it("withholds the link where a language is needed and none can be named", () => {
+    localization.current = { defaultLocale: "" };
+    renderWith({ required: true, defaultLocale: null });
+
+    expect(lastHeaderProps().isLinkAvailable).toBe(false);
+    expect(lastHeaderProps().shareDocument).toBeUndefined();
+  });
+
+  // The negative control: where the server says the Single is the same in
+  // every language, the link names none, whatever the flag says.
+  it("names no language where the server says none is needed", () => {
+    render(
+      <SingleForm
+        schema={
+          {
+            ...(schema as object),
+            localized: true,
+            previewLinkLanguage: { required: false, defaultLocale: null },
+          } as never
+        }
         document={document}
         onSubmit={vi.fn()}
       />

@@ -81,6 +81,15 @@ function chainTo(
 }
 
 /**
+ * Whether Focus on `id` shows it on its own: the rule `focusView` applies, so
+ * a row offers Focus only where choosing it changes the view.
+ */
+export function mayFocus(nodes: readonly OutlineNode[], id: string): boolean {
+  const chain = chainTo(nodes, id);
+  return chain !== null && focusableChain(chain);
+}
+
+/**
  * The row keyboard focus goes to when none of `ids` is drawn (folded away, say): the nearest row
  * above the first of them that is drawn, or null when none is.
  */

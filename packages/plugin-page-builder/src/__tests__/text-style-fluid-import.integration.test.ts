@@ -39,10 +39,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import { pageBuilder } from "../plugin";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const SINGLE = `singles/${SITE_STYLE_SLUG}`;
-const DESIGN = ["read-site-style", "update-site-style"];
+const DESIGN = [
+  "read-site-style",
+  "update-site-style",
+  ...PAGE_EDITOR_PERMISSIONS,
+];
 
 type Range = { min: number; max: number };
 

@@ -257,6 +257,67 @@ describe("publishedDocumentSurfaces", () => {
           { enabled: false }
         )
       )
-    ).toEqual({ documentActions: [], panelSections: [] });
+    ).toEqual({ documentActions: [], panelSections: [], actionHolds: [] });
+  });
+
+  it("gives the admin a collection's action holds read on the slug the host registered", () => {
+    const published = publishedDocumentSurfaces(
+      plugin(
+        "site",
+        {
+          pages: {
+            actionHolds: { path: "/holds", mount: "plugin", extra: () => 1 },
+          },
+        },
+        { renameMap: { pages: "site-pages" } }
+      )
+    );
+    expect(published.actionHolds).toEqual([
+      { slug: "site-pages", path: "/holds", mount: "plugin" },
+    ]);
+  });
+});
+
+describe("action holds at boot", () => {
+  it("accepts a read naming a route of the plugin's own", () => {
+    expect(() =>
+      assertDocumentSurfaces([
+        plugin("site", { pages: { actionHolds: { path: "/holds" } } }),
+      ])
+    ).not.toThrow();
+  });
+
+  it("refuses a read whose path does not start with /, naming the collection", () => {
+    expect(
+      refusal([plugin("site", { pages: { actionHolds: { path: "holds" } } })])
+        .logMessage
+    ).toContain(
+      'declares actionHolds on "pages" whose path does not start with "/"'
+    );
+  });
+
+  it("refuses a mount that is neither plugin nor root", () => {
+    expect(
+      refusal([
+        plugin("site", {
+          pages: { actionHolds: { path: "/holds", mount: "elsewhere" } },
+        }),
+      ]).logMessage
+    ).toContain('whose mount is neither "plugin" nor "root"');
+  });
+
+  it("refuses a read that is not an object", () => {
+    expect(
+      refusal([plugin("site", { pages: { actionHolds: "/holds" } })]).logMessage
+    ).toContain('declares actionHolds on "pages" that is not an object');
+  });
+
+  it("refuses two plugins reading one collection's holds, naming both", () => {
+    const error = refusal([
+      plugin("one", { pages: { actionHolds: { path: "/a" } } }),
+      plugin("two", { pages: { actionHolds: { path: "/b" } } }),
+    ]);
+    expect(error.logMessage).toContain('"two" declares actionHolds on "pages"');
+    expect(error.logMessage).toContain('which "one" already declares');
   });
 });

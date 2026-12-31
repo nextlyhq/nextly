@@ -17,11 +17,64 @@ const reloadDynamicTables = vi.fn(async () => undefined);
 vi.mock("../reload-dynamic-tables", () => ({
   reloadDynamicTables: (label: string) => reloadDynamicTables(label),
 }));
+
+/** The field groups' stored tables the start reads from its database, by slug. */
+const storedFieldGroups = vi.hoisted(() => ({
+  value: undefined as
+    | {
+        tables: Map<string, string>;
+        typeColumns: Map<string, string>;
+      }
+    | undefined,
+}));
+vi.mock(
+  "../../domains/field-groups/services/field-group-stored-tables",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("../../domains/field-groups/services/field-group-stored-tables")
+    >()),
+    declaredFieldGroupStorage: async () => storedFieldGroups.value,
+  })
+);
+
+/** What the start compiled the extension schema from. */
+const compiledFrom = vi.hoisted(() => ({ inputs: [] as unknown[] }));
+vi.mock("../../domains/schema/extension/publish", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("../../domains/schema/extension/publish")
+    >();
+  return {
+    ...actual,
+    compileExtensionSchema: (
+      input: Parameters<typeof actual.compileExtensionSchema>[0]
+    ) => {
+      compiledFrom.inputs.push(input);
+      return actual.compileExtensionSchema(input);
+    },
+  };
+});
+/** What each upgrade run was ended with, as the start hands it its record. */
+const upgradeEnds = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock("../../domains/audit/system-run", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../domains/audit/system-run")>();
+  return {
+    ...actual,
+    databaseUpgradeRun: () => ({
+      beforeFirstFile: async () => undefined,
+      finish: async (ended: unknown) => {
+        upgradeEnds.calls.push(ended);
+      },
+    }),
+  };
+});
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { appliedFilesOf } from "../../domains/audit/system-run";
 import { runProdMigrationsIfEnabled } from "../prod-migrations";
 
 const ORIG = process.env.NODE_ENV;
@@ -466,6 +519,34 @@ describe("runProdMigrationsIfEnabled", () => {
     expect(a.logger.info).toHaveBeenCalledWith("Applied x.sql");
   });
 
+  // A contribution to a field group is compiled, and its ownership recorded, against the table the
+  // group is stored in: `fg_<slug>` once the site's field-group storage was migrated.
+  it("compiles the extension schema with each field group's stored table and type column", async () => {
+    storedFieldGroups.value = {
+      tables: new Map([["card", "fg_card"]]),
+      typeColumns: new Map([["fg_card", "_field_group_type"]]),
+    };
+    compiledFrom.inputs.length = 0;
+    try {
+      const a = args();
+      (a.config as Record<string, unknown>).fieldGroups = [
+        { slug: "card", fields: [] },
+      ];
+      await runProdMigrationsIfEnabled(a as never);
+
+      const input = compiledFrom.inputs[0] as {
+        fieldGroupTables?: ReadonlyMap<string, string>;
+        fieldGroupTypeColumns?: ReadonlyMap<string, string>;
+      };
+      expect(input.fieldGroupTables?.get("card")).toBe("fg_card");
+      expect(input.fieldGroupTypeColumns?.get("fg_card")).toBe(
+        "_field_group_type"
+      );
+    } finally {
+      storedFieldGroups.value = undefined;
+    }
+  });
+
   it("tells migrateCore about a junction the Schema Builder declares", async () => {
     // Boot runs the same drift verification the CLI does, so it has to know
     // the same derived tables. A custom junction name matches no convention
@@ -669,5 +750,62 @@ describe("after the migrations, what nextly migrate does, before the gate opens"
     // that simply never opens the gate.
     await expect(awaitBootMigrations()).resolves.toBeUndefined();
     expect(openedEarly).toBe(true);
+  });
+});
+
+describe("the upgrade a start's migrations record", () => {
+  beforeEach(() => {
+    _resetBootMigrationsGateForTest();
+    upgradeEnds.calls.length = 0;
+  });
+
+  const ran = (applied: number, pluginModulesApplied?: number) =>
+    vi.fn(async () => ({
+      applied,
+      ...(pluginModulesApplied === undefined ? {} : { pluginModulesApplied }),
+      coreChanged: false,
+      ran: true,
+    }));
+
+  it("counts a plugin's modules as files, alone or beside the app's, as nextly migrate counts them", async () => {
+    await runProdMigrationsIfEnabled(args({ migrateCore: ran(0, 2) }) as never);
+    await runProdMigrationsIfEnabled(args({ migrateCore: ran(1, 2) }) as never);
+    expect(upgradeEnds.calls).toEqual([
+      { files: 2, coreChanged: false },
+      { files: 3, coreChanged: false },
+    ]);
+    // The command counts them through the same rule.
+    expect(appliedFilesOf({ applied: 1, pluginModulesApplied: 2 })).toBe(3);
+  });
+
+  it("records a failure after the migration run returned, and not a refusal before it", async () => {
+    const late = new NextlyError({
+      code: "INTERNAL_ERROR",
+      publicMessage: "user fields could not be provisioned",
+    });
+    await runProdMigrationsIfEnabled(
+      args({
+        migrateCore: ran(0),
+        afterMigrations: vi.fn(async () => {
+          throw late;
+        }),
+      }) as never
+    );
+    _resetBootMigrationsGateForTest();
+    const refused = new CliError(
+      "MIGRATION_MISSING",
+      "an older build's folder lacks a migration"
+    );
+    await runProdMigrationsIfEnabled(
+      args({
+        migrateCore: vi.fn(async () => {
+          throw refused;
+        }),
+      }) as never
+    ).catch(() => undefined);
+    expect(upgradeEnds.calls).toEqual([
+      { files: 0, coreChanged: false, error: late, afterRun: true },
+      { error: refused, afterRun: false },
+    ]);
   });
 });

@@ -55,7 +55,7 @@ class FrameAdapter extends DrizzleAdapter {
         join: {
           adapter: depth =>
             this.flatJoin
-              ? { ...this.steps("", "", ""), dooms: () => true }
+              ? { ...this.steps("", "", ""), dooms: () => true, flat: true }
               : this.steps(
                   `SAVEPOINT ${depth}`,
                   `RELEASE ${depth}`,
@@ -575,5 +575,262 @@ describe("transaction frames", () => {
 
     expect(outcome).toBe(question);
     expect(ran).toEqual(["compensation"]);
+  });
+});
+
+describe("whether a write made where it was asked was undone (madeHereUndone)", () => {
+  /** The open transaction as the calling flow sees it now; fails the test outside one. */
+  function asked(adapter: FrameAdapter) {
+    const inFlow = adapter.transactionInFlow();
+    if (inFlow === undefined) throw new Error("asked outside a transaction");
+    return inFlow;
+  }
+
+  it("is undone when the part it was made in rolls back", async () => {
+    const adapter = new FrameAdapter();
+    let undone: boolean | undefined;
+    await adapter.transaction(async () => {
+      let inFlow: ReturnType<typeof asked> | undefined;
+      await adapter
+        .transaction(async () => {
+          inFlow = asked(adapter);
+          throw new Error("the part refuses");
+        })
+        .catch(() => undefined);
+      undone = inFlow?.madeHereUndone();
+    });
+    expect(undone).toBe(true);
+  });
+
+  it("is undone when a part around the one it was made in rolls back", async () => {
+    const adapter = new FrameAdapter();
+    let undone: boolean | undefined;
+    await adapter.transaction(async () => {
+      let inFlow: ReturnType<typeof asked> | undefined;
+      await adapter
+        .transaction(async () => {
+          // Released into the part around it, which then rolls back.
+          await adapter.transaction(async () => {
+            inFlow = asked(adapter);
+          });
+          throw new Error("the enclosing part refuses");
+        })
+        .catch(() => undefined);
+      undone = inFlow?.madeHereUndone();
+    });
+    expect(undone).toBe(true);
+  });
+
+  it("stands when only a sibling part rolls back, though the transaction counts a rollback", async () => {
+    const adapter = new FrameAdapter();
+    let undone: boolean | undefined;
+    let anyUndone: boolean | undefined;
+    await adapter.transaction(async () => {
+      let inFlow: ReturnType<typeof asked> | undefined;
+      await adapter.transaction(async () => {
+        inFlow = asked(adapter);
+      });
+      await adapter
+        .transaction(async () => {
+          throw new Error("the sibling refuses");
+        })
+        .catch(() => undefined);
+      undone = inFlow?.madeHereUndone();
+      anyUndone = inFlow?.undone();
+    });
+    expect(anyUndone).toBe(true);
+    expect(undone).toBe(false);
+  });
+
+  it.each([
+    ["rolls back", true],
+    ["releases", false],
+  ])(
+    "is undone when made while a part it is not in is open on the connection, whether that part then %s",
+    async (_ending, partThrows) => {
+      const adapter = new FrameAdapter();
+      let undone: boolean | undefined;
+      await adapter.transaction(async () => {
+        let open!: () => void;
+        const opened = new Promise<void>(resolve => {
+          open = resolve;
+        });
+        let end!: () => void;
+        const gate = new Promise<void>(resolve => {
+          end = resolve;
+        });
+        // A part another branch of the work holds open, not awaited here.
+        const beside = adapter
+          .transaction(async () => {
+            open();
+            await gate;
+            if (partThrows) throw new Error("the part refuses");
+          })
+          .catch(() => undefined);
+        await opened;
+        // Made from the transaction's own level, it lands inside that part.
+        const inFlow = asked(adapter);
+        end();
+        await beside;
+        undone = inFlow.madeHereUndone();
+      });
+      expect(undone).toBe(true);
+    }
+  );
+
+  it("stands when a part beside it opens only after it, and rolls back", async () => {
+    const adapter = new FrameAdapter();
+    let undone: boolean | undefined;
+    await adapter.transaction(async () => {
+      const inFlow = asked(adapter);
+      let open!: () => void;
+      const opened = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      const beside = adapter
+        .transaction(async () => {
+          open();
+          throw new Error("the part refuses");
+        })
+        .catch(() => undefined);
+      await opened;
+      await beside;
+      undone = inFlow.madeHereUndone();
+    });
+    expect(undone).toBe(false);
+  });
+
+  it("is undone by the context's rollback to a savepoint set before it", async () => {
+    const adapter = new FrameAdapter();
+    const tx = adapter.savepoints();
+    let undone: boolean | undefined;
+    await adapter.transaction(async () => {
+      await tx.savepoint("before");
+      const inFlow = asked(adapter);
+      await tx.rollbackToSavepoint("before");
+      undone = inFlow.madeHereUndone();
+    });
+    expect(undone).toBe(true);
+  });
+
+  it("stands after the context's rollback to a savepoint set after it, though the transaction counts a rollback", async () => {
+    const adapter = new FrameAdapter();
+    const tx = adapter.savepoints();
+    let undone: boolean | undefined;
+    let anyUndone: boolean | undefined;
+    await adapter.transaction(async () => {
+      const inFlow = asked(adapter);
+      await tx.savepoint("after");
+      await tx.rollbackToSavepoint("after");
+      undone = inFlow.madeHereUndone();
+      anyUndone = inFlow.undone();
+    });
+    expect(anyUndone).toBe(true);
+    expect(undone).toBe(false);
+  });
+
+  it.each([
+    ["releases", false],
+    ["rolls back", true],
+  ])(
+    "is undone by a rollback to a savepoint whose name a part reused, once that part %s",
+    async (_ending, partThrows) => {
+      const adapter = new FrameAdapter();
+      const tx = adapter.savepoints();
+      const ran: string[] = [];
+      let undone: boolean | undefined;
+      await adapter.transaction(async () => {
+        await tx.savepoint("item");
+        const inFlow = asked(adapter);
+        await adapter.hold(() => ran.push("take the place"));
+        await adapter
+          .transaction(async () => {
+            // Set inside the part and never released: the part's own end
+            // ends it, as SQL does.
+            await tx.savepoint("item");
+            if (partThrows) throw new Error("the part refuses");
+          })
+          .catch(() => undefined);
+        // Back to the first "item", the only one SQL still has.
+        await tx.rollbackToSavepoint("item");
+        undone = inFlow.madeHereUndone();
+      });
+      expect(adapter.statements).toEqual([
+        "BEGIN",
+        'SAVEPOINT "item"',
+        "SAVEPOINT 1",
+        'SAVEPOINT "item"',
+        partThrows ? "ROLLBACK TO 1" : "RELEASE 1",
+        'ROLLBACK TO SAVEPOINT "item"',
+        "COMMIT",
+      ]);
+      expect(undone).toBe(true);
+      // The rollback took the write the effect announced.
+      expect(ran).toEqual([]);
+    }
+  );
+
+  it("keeps a savepoint the context set inside a flat part, which ends none", async () => {
+    const adapter = new FrameAdapter();
+    adapter.flatJoin = true;
+    const tx = adapter.savepoints();
+    const ran: string[] = [];
+    let undone: boolean | undefined;
+    await adapter.transaction(async () => {
+      await adapter.transaction(async () => {
+        await tx.savepoint("item");
+      });
+      const inFlow = asked(adapter);
+      await adapter.hold(() => ran.push("take the place"));
+      await tx.rollbackToSavepoint("item");
+      undone = inFlow.madeHereUndone();
+    });
+    expect(undone).toBe(true);
+    // Its record kept, the rollback drops what it undid.
+    expect(ran).toEqual([]);
+  });
+
+  it("is undone by a rollback to a savepoint the transaction has no record of", async () => {
+    const adapter = new FrameAdapter();
+    const tx = adapter.savepoints();
+    let undone: boolean | undefined;
+    await adapter.transaction(async () => {
+      const inFlow = asked(adapter);
+      await tx.rollbackToSavepoint("unrecorded");
+      undone = inFlow.madeHereUndone();
+    });
+    expect(undone).toBe(true);
+  });
+
+  it("is undone when asked from a part that has closed, its write landing where it cannot tell", async () => {
+    const adapter = new FrameAdapter();
+    let undone: boolean | undefined;
+    await adapter.transaction(async () => {
+      let resume!: () => void;
+      const gate = new Promise<void>(resolve => {
+        resume = resolve;
+      });
+      let inFlow: ReturnType<typeof asked> | undefined;
+      let late: Promise<void> | undefined;
+      await adapter.transaction(async () => {
+        // Started in the part and deliberately not awaited: it writes after
+        // the part has released.
+        late = (async () => {
+          await gate;
+          await adapter.transaction(async () => undefined);
+          inFlow = asked(adapter);
+        })();
+      });
+      // A sibling open while that write lands: the write joins it.
+      await adapter
+        .transaction(async () => {
+          resume();
+          await late;
+          throw new Error("the sibling refuses");
+        })
+        .catch(() => undefined);
+      undone = inFlow?.madeHereUndone();
+    });
+    expect(undone).toBe(true);
   });
 });

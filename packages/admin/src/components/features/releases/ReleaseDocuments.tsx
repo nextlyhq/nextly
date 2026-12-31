@@ -12,7 +12,7 @@
  * @module components/features/releases/ReleaseDocuments
  */
 
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX, type Ref } from "react";
 
 import {
   AlertCircle,
@@ -70,7 +70,11 @@ import {
 } from "./release-documents";
 import { releaseErrorMessage } from "./release-error";
 import { describeUnshownNeedFix } from "./release-hidden";
-import { describeMemberActions, documentCount } from "./release-list";
+import {
+  describeMemberActions,
+  documentCount,
+  type ReleaseRowStatus,
+} from "./release-list";
 import { memberControls, type MemberControls } from "./release-member-controls";
 import { readinessHeadline } from "./release-page";
 import {
@@ -89,6 +93,11 @@ export interface ReadinessState {
   isPending: boolean;
   isError: boolean;
   refetch: () => void;
+  /**
+   * Where the release stands, as its page's header reads it, or `null` while
+   * that is not known: an overdue release's panel says it missed its time.
+   */
+  status: ReleaseRowStatus | null;
 }
 
 /** The id the first document needing a fix is reached by, from the panel. */
@@ -168,6 +177,11 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
   const { release, readiness } = props;
   const view = documentsView(props);
   const [adding, setAdding] = useState(false);
+  // The heading's Add documents, which stays on the page once documents
+  // arrive: the empty state's own button goes with the empty state, so it
+  // hands focus here before opening the picker, and the picker gives focus
+  // back here when it closes rather than to the top of the page.
+  const headingAdd = useRef<HTMLButtonElement>(null);
   // Several documents are added here to an ordinary release the server says
   // the reader may add to; a single-document release holds its one document.
   const mayAdd = release.can?.addMember === true && release.kind !== "single";
@@ -176,7 +190,15 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
       aria-labelledby="release-documents"
       className="flex flex-col gap-4"
     >
-      {readiness.ahead && view.total > 0 ? (
+      {/* Drawn while there is something to check, and for an overdue
+          release even with nothing in it: its panel says it missed its time.
+          Only once its documents are read: until then nothing counts as in
+          it, and what to do next would be said of an empty release. */}
+      {readiness.ahead &&
+      (view.total > 0 ||
+        (readiness.status === "overdue" &&
+          !props.membersPending &&
+          !props.membersFailed)) ? (
         <ReadinessPanel
           release={release}
           total={view.total}
@@ -188,6 +210,7 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
         total={view.total}
         actionsLine={view.actionsLine}
         onAdd={mayAdd ? () => setAdding(true) : undefined}
+        addRef={headingAdd}
       />
       {mayAdd ? (
         <LazyAddDocumentsDialog
@@ -199,6 +222,14 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
       ) : null}
       <DocumentsBody
         {...props}
+        onAdd={
+          mayAdd
+            ? () => {
+                headingAdd.current?.focus();
+                setAdding(true);
+              }
+            : undefined
+        }
         groups={view.groups}
         problemsOf={view.problemsOf}
         firstProblemMemberId={view.firstProblem?.id}
@@ -212,11 +243,14 @@ function DocumentsHeading({
   total,
   actionsLine,
   onAdd,
+  addRef,
 }: {
   total: number;
   actionsLine: string;
   /** Opens Add documents, where the reader may add to this release. */
   onAdd?: () => void;
+  /** The Add documents button, which the picker returns focus to. */
+  addRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -236,7 +270,13 @@ function DocumentsHeading({
         <p className="text-sm text-muted-foreground">{actionsLine}</p>
       ) : null}
       {onAdd ? (
-        <Button type="button" variant="outline" size="sm" onClick={onAdd}>
+        <Button
+          ref={addRef}
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onAdd}
+        >
           <Plus aria-hidden className="mr-1 h-4 w-4" />
           Add documents
         </Button>
@@ -255,7 +295,10 @@ function DocumentsBody({
   groups,
   problemsOf,
   firstProblemMemberId,
+  onAdd,
 }: ReleaseDocumentsProps & {
+  /** Opens Add documents, where the reader may add to this release. */
+  onAdd?: () => void;
   groups: ReleaseDocumentGroup[];
   problemsOf: (memberId: string) => MemberProblems;
   firstProblemMemberId: string | undefined;
@@ -276,11 +319,24 @@ function DocumentsBody({
     );
   }
   if (groups.length === 0) {
+    // Content is picked from inside the release, so a reader who may add is
+    // offered Add documents right here, opening the same picker as the
+    // heading's button. A reader who may not is told only that it is empty.
     return (
-      <p className="rounded-lg border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
-        Nothing has been added yet. Open a document and add it to this release
-        from there, where you can see what you are scheduling.
-      </p>
+      <div
+        data-empty-documents
+        className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-10 text-center"
+      >
+        <p className="text-sm text-muted-foreground">
+          Nothing has been added yet.
+        </p>
+        {onAdd ? (
+          <Button type="button" variant="outline" size="sm" onClick={onAdd}>
+            <Plus aria-hidden className="mr-1 h-4 w-4" />
+            Add documents
+          </Button>
+        ) : null}
+      </div>
     );
   }
   const controls = memberControls(release);
@@ -333,7 +389,12 @@ function ReadinessPanel({
     }
     return <Skeleton className="h-[60px] w-full rounded-lg" aria-busy="true" />;
   }
-  const headline = readinessHeadline(release, total, readiness.data);
+  const headline = readinessHeadline(
+    release,
+    total,
+    readiness.data,
+    readiness.status
+  );
   const Icon = headline.tone === "ready" ? CheckCircle2 : AlertCircle;
   return (
     <div
@@ -359,13 +420,17 @@ function ReadinessPanel({
             <span className="text-muted-foreground"> {headline.detail}</span>
           ) : null}
         </p>
-        <Progress
-          value={headline.summary.ready}
-          max={headline.summary.total}
-          variant="success"
-          className="h-1.5 w-full max-w-xs"
-          aria-label={`${headline.summary.ready} of ${headline.summary.total} documents ready`}
-        />
+        {/* Nothing to count in an empty release, so no bar of how many are
+            ready. */}
+        {headline.summary.total > 0 ? (
+          <Progress
+            value={headline.summary.ready}
+            max={headline.summary.total}
+            variant="success"
+            className="h-1.5 w-full max-w-xs"
+            aria-label={`${headline.summary.ready} of ${headline.summary.total} documents ready`}
+          />
+        ) : null}
       </div>
       {firstProblemId ? (
         <Button
@@ -860,7 +925,8 @@ function RemoveMenuItem({
         onSelect={onRemove}
         disabled={reason !== null}
         aria-describedby={reason ? reasonId : undefined}
-        className="flex-col items-start gap-0.5 text-danger-text"
+        variant="destructive"
+        className="flex-col items-start gap-0.5"
       >
         {remove.cancelsRelease
           ? "Remove and cancel release…"

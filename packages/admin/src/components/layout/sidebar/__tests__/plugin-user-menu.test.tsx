@@ -2,9 +2,10 @@
 /**
  * A plugin that chose the person's menu (`header.place: "menu"`) declares an
  * item there, never a component: a label, an icon, and a link or an action.
- * It is drawn under "Help and community", after the built-in links, only
- * while the menu is open, as a real menu item: reachable by the keyboard,
- * closing the menu when chosen, and Escape closes the menu around it.
+ * The menu draws the first two, under one divider after the theme row; the
+ * rest go to the rail's Help menu, under a divider after the help links. Each
+ * is drawn only while its menu is open, as a real menu item: reachable by the
+ * keyboard, closing the menu when chosen, and Escape closes the menu around it.
  */
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -15,17 +16,10 @@ import { registerComponent } from "@admin/lib/plugins/component-registry";
 import { navigateTo } from "@admin/lib/navigation";
 
 import type { PluginUserMenuEntry } from "../../header/header-visibility";
+import { RailHelp } from "../RailHelp";
 import { UserProfileDropdown } from "../UserProfileDropdown";
 
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
-vi.mock("@admin/hooks/useInterfaceLanguage", () => ({
-  useStoredInterfaceLanguage: () => null,
-  useSetInterfaceLanguage: () => () => {},
-}));
-vi.mock("@admin/lib/i18n/I18nProvider", () => ({
-  useT: () => (key: string) => key,
-  useInterfaceLanguages: () => ["en"],
-}));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@admin/components/ui/toaster", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/components/ui/toaster")>()),
@@ -74,90 +68,148 @@ const REPORT: PluginUserMenuEntry = {
   action: { open: "@acme/report/admin#ReportDialog" },
 };
 
+const BACKUP: PluginUserMenuEntry = {
+  plugin: "@acme/backup",
+  id: "acme-backup.user-menu",
+  label: "Back up now",
+  icon: "Archive",
+  action: { run: { method: "POST", path: "/backup" } },
+};
+
 afterEach(() => {
   vi.mocked(navigateTo).mockReset();
   runner.runDeclaredAction.mockClear();
   toast.success.mockReset();
 });
 
-function renderMenu(
-  pluginItems: PluginUserMenuEntry[],
-  hidden: ReadonlySet<
-    "github" | "discord" | "docs" | "notifications"
-  > = new Set()
-) {
+function renderMenu(pluginItems: PluginUserMenuEntry[]) {
   return render(
     <UserProfileDropdown
       user={{ id: "u1", name: "Ada" }}
       onLogout={() => {}}
-      hidden={hidden}
       pluginItems={pluginItems}
     />
   );
 }
 
+function renderHelp(
+  pluginItems: PluginUserMenuEntry[],
+  hidden: ReadonlySet<
+    "github" | "discord" | "docs" | "notifications"
+  > = new Set()
+) {
+  return render(<RailHelp hidden={hidden} pluginItems={pluginItems} />);
+}
+
 const trigger = () => screen.getByRole("button", { name: "User profile menu" });
+const helpTrigger = () => screen.getByRole("button", { name: "Help" });
 
-/** The menu's items in order, by their text. */
+/** The open menu's rows in order, by their accessible names. */
 const itemNames = () =>
-  within(screen.getByRole("menu"))
-    .getAllByRole("menuitem")
-    .map(item => item.textContent);
+  Array.from(
+    screen
+      .getByRole("menu")
+      .querySelectorAll<HTMLElement>('[role^="menuitem"]'),
+    item => item.getAttribute("aria-label") ?? item.textContent
+  );
 
-describe("a plugin's item in the person's menu", () => {
-  it("is drawn only while the menu is open, under Help and community", async () => {
+describe("plugins' items in the person's menu", () => {
+  it("draws one item, only while the menu is open, under a divider after the theme row", async () => {
     const user = userEvent.setup();
     renderMenu([SUPPORT]);
     expect(screen.queryByText("Support desk")).toBeNull();
 
     await user.click(trigger());
-    expect(screen.getByText("Help and community")).toBeTruthy();
-    // After the built-in help links and before My Account.
     expect(itemNames()).toEqual([
-      "Documentation",
-      "GitHub",
-      "Discord",
+      "Account settings",
+      "Light",
+      "Dark",
+      "System",
       "Support desk",
-      "My Account",
       "Sign out",
     ]);
+    // One divider opens the plugins' rows, another stands before Sign out.
+    const menu = screen.getByRole("menu");
+    const [pluginsDivider] = within(menu).getAllByRole("separator");
+    const theme = within(menu).getByRole("group", { name: "Theme" });
+    const item = within(menu).getByRole("menuitem", { name: "Support desk" });
+    expect(within(menu).getAllByRole("separator")).toHaveLength(2);
+    expect(
+      theme.compareDocumentPosition(pluginsDivider) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      pluginsDivider.compareDocumentPosition(item) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.queryByText("Support desk")).toBeNull();
   });
 
-  it("keeps the group for the plugin's item when every built-in link is hidden", async () => {
+  it("draws two items, in the order handed, and none in Help", async () => {
     const user = userEvent.setup();
-    renderMenu([SUPPORT], new Set(["docs", "github", "discord"]));
+    renderMenu([SYNC, SUPPORT]);
     await user.click(trigger());
-    expect(screen.getByText("Help and community")).toBeTruthy();
-    expect(itemNames()).toEqual(["Support desk", "My Account", "Sign out"]);
+    expect(itemNames().slice(4, 6)).toEqual(["Sync now", "Support desk"]);
   });
 
-  it("draws no group, and no empty heading, when every built-in link is hidden and no plugin adds one", async () => {
+  it("draws only the first two of three; the third goes to Help, under a divider after the help links", async () => {
     const user = userEvent.setup();
-    renderMenu([], new Set(["docs", "github", "discord"]));
+    renderMenu([SYNC, SUPPORT, BACKUP]);
     await user.click(trigger());
-    expect(screen.queryByText("Help and community")).toBeNull();
-    expect(itemNames()).toEqual(["My Account", "Sign out"]);
-  });
-
-  it("draws the built-in links left and the plugin's item under one heading", async () => {
-    const user = userEvent.setup();
-    renderMenu([SUPPORT], new Set(["github"]));
-    await user.click(trigger());
-    expect(screen.getAllByText("Help and community")).toHaveLength(1);
     expect(itemNames()).toEqual([
-      "Documentation",
-      "Discord",
+      "Account settings",
+      "Light",
+      "Dark",
+      "System",
+      "Sync now",
       "Support desk",
-      "My Account",
       "Sign out",
     ]);
+    await user.keyboard("{Escape}");
+
+    renderHelp([SYNC, SUPPORT, BACKUP]);
+    await user.click(helpTrigger());
+    expect(itemNames()).toEqual([
+      "Documentation",
+      "GitHub",
+      "Discord",
+      "Back up now",
+    ]);
+    const menu = screen.getByRole("menu");
+    const [divider] = within(menu).getAllByRole("separator");
+    expect(
+      within(menu)
+        .getByRole("menuitem", { name: /Discord/ })
+        .compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      divider.compareDocumentPosition(
+        within(menu).getByRole("menuitem", { name: "Back up now" })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
-  it("reaches the item from the keyboard, and Enter on a link navigates in place and closes the menu", async () => {
+  it("puts no plugin row, and no divider for one, in Help while two or fewer are placed", async () => {
+    const user = userEvent.setup();
+    renderHelp([SYNC, SUPPORT]);
+    await user.click(helpTrigger());
+    expect(itemNames()).toEqual(["Documentation", "GitHub", "Discord"]);
+    expect(
+      within(screen.getByRole("menu")).queryAllByRole("separator")
+    ).toEqual([]);
+  });
+
+  it("keeps Help, with the moved item, when a plugin hides every help link", async () => {
+    const user = userEvent.setup();
+    renderHelp([SYNC, SUPPORT, BACKUP], new Set(["docs", "github", "discord"]));
+    await user.click(helpTrigger());
+    expect(itemNames()).toEqual(["Back up now"]);
+  });
+
+  it("reaches an item from the keyboard, and Enter on a link navigates in place and closes the menu", async () => {
     const user = userEvent.setup();
     renderMenu([SUPPORT]);
     trigger().focus();
@@ -169,14 +221,24 @@ describe("a plugin's item in the person's menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("opens an absolute URL in a new tab, as the help links do", async () => {
+  it("opens an absolute URL in a new tab", async () => {
     const user = userEvent.setup();
     renderMenu([STATUS]);
     await user.click(trigger());
-    const link = screen.getByRole("menuitem", { name: "Status page" });
+    const link = screen.getByRole("menuitem", { name: /Status page/ });
     expect(link.getAttribute("href")).toBe("https://status.example.com");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link).toHaveAccessibleDescription("Opens in a new tab");
+  });
+
+  it("describes no admin path as leaving the admin", async () => {
+    const user = userEvent.setup();
+    renderMenu([SUPPORT]);
+    await user.click(trigger());
+    const link = screen.getByRole("menuitem", { name: "Support desk" });
+    expect(link.getAttribute("target")).toBeNull();
+    expect(link).not.toHaveAccessibleDescription();
   });
 
   it("runs an action through the declared-action runner on no rows, and closes the menu", async () => {
@@ -199,6 +261,22 @@ describe("a plugin's item in the person's menu", () => {
     );
   });
 
+  it("runs a moved action from Help through the same runner", async () => {
+    const user = userEvent.setup();
+    renderHelp([SYNC, SUPPORT, BACKUP]);
+    await user.click(helpTrigger());
+    await user.click(screen.getByRole("menuitem", { name: "Back up now" }));
+    expect(runner.runDeclaredAction).toHaveBeenCalledWith(
+      {
+        plugin: "@acme/backup",
+        id: "acme-backup.user-menu",
+        action: BACKUP.action,
+      },
+      []
+    );
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("draws the component an action opens in a dialog, outside the closed menu", async () => {
     registerComponent("@acme/report/admin#ReportDialog", () => (
       <p>Tell us what went wrong</p>
@@ -217,12 +295,5 @@ describe("a plugin's item in the person's menu", () => {
     expect(within(dialog).getByText("Report a problem")).toBeTruthy();
     expect(within(dialog).getByText("Tell us what went wrong")).toBeTruthy();
     expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  it("draws the plugins' items in the order it is handed", async () => {
-    const user = userEvent.setup();
-    renderMenu([SYNC, SUPPORT], new Set(["docs", "github", "discord"]));
-    await user.click(trigger());
-    expect(itemNames().slice(0, 2)).toEqual(["Sync now", "Support desk"]);
   });
 });

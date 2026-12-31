@@ -118,8 +118,10 @@ for (const state of ["kept", "pending", "half"] as const) {
       await expect(page.getByRole("checkbox")).toHaveCount(0);
       if (state !== "half") {
         // Its entry is still listed: reads are served while the table exists.
+        // Named exactly: the row's actions cell is named for the row too
+        // ("Actions for Removed tag …").
         await expect(
-          page.getByRole("cell", { name: `Removed tag ${RUN}` })
+          page.getByRole("cell", { name: `Removed tag ${RUN}`, exact: true })
         ).toBeVisible();
       }
     });

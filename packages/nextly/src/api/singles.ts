@@ -18,6 +18,7 @@
  */
 
 import { getService } from "../di";
+import { withContentMenuGroups } from "../dispatcher/helpers/content-menu-groups";
 import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
 import { getCachedNextly } from "../init";
 import { withTimezoneFormatting } from "../lib/date-formatting";
@@ -112,7 +113,9 @@ export const GET = withErrorHandler(
     const page = Math.floor(offset / safeLimit) + 1;
     const totalPages = Math.ceil(result.total / safeLimit);
     return withTimezoneFormatting(
-      respondList(result.data, {
+      // Each Single's `admin.group` answered as its one Content menu group, as
+      // the admin's own list answers it.
+      respondList(await withContentMenuGroups(result.data), {
         total: result.total,
         page,
         limit: safeLimit,

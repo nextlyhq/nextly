@@ -46,7 +46,6 @@
  *   step and could read every such field.
  *
  * @module domains/workflows/steps
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type {
@@ -62,7 +61,10 @@ import {
   actorForScope,
   actorForUser,
 } from "../../auth/access/resolve-actor";
-import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import type {
+  AuthenticatedScope,
+  PersonBehind,
+} from "../../auth/authenticated-scope";
 import { isUniqueViolation } from "../../database/errors";
 import { NextlyError } from "../../errors";
 import type { WorkflowRefusalPublicData } from "../../errors/public-data";
@@ -72,7 +74,10 @@ import {
   type CallerGrants,
 } from "../../shared/lib/field-level-registry";
 import type { UserContext } from "../collections/services/collection-types";
-import type { ContentEventActor } from "../content-events/actor";
+import {
+  contentEventActor,
+  type ContentEventActor,
+} from "../content-events/actor";
 import {
   contentEventKind,
   registerContentEventKind,
@@ -122,6 +127,7 @@ import {
   type ReviewStateChange,
 } from "./review-state-repository";
 import { recordStageChanged, webhookActorOfEvent } from "./stage-changed";
+import { allowsPublish, primaryAction, stepAction } from "./step-actions";
 // Shared with the request for changes' notice, which keeps the comment the step accepted.
 import { MAX_STEP_COMMENT_LENGTH } from "./step-comment";
 import type { ResolvedWorkflowStep, Workflow, WorkflowStepKind } from "./types";
@@ -147,19 +153,27 @@ import { readWorkflowSettings } from "./workflow-settings-repository";
  *   recorded as the key's, with its maker (`userId`) as the person accountable for it.
  * - `system`: trusted server code acting as no person. It may take no step of kind approve or
  *   request-changes.
- *
- * @experimental
  */
 export type WorkflowCaller =
   | { kind: "user"; userId: string }
-  | { kind: "key"; keyId: string; userId: string; scope: AuthenticatedScope }
+  | {
+      kind: "key";
+      keyId: string;
+      userId: string;
+      scope: AuthenticatedScope;
+      /**
+       * Set where the scope holds a person to less than they may do, as an AI
+       * app's pass does: who the move is recorded as, and what is asked once
+       * more before it is made. Judged as a key all the same, so a step only a
+       * person takes is refused.
+       */
+      person?: PersonBehind;
+    }
   | { kind: "system" };
 
 /**
  * What the caller was shown of one part: its review-state `revision`, 0 for a part with no review
  * state yet (which reads as the workflow's first stage), and the content version it read.
- *
- * @experimental
  */
 export interface SeenPart {
   /** A language, or null for the shared part. */
@@ -172,7 +186,6 @@ export interface SeenPart {
   version: string;
 }
 
-/** @experimental */
 export interface TakeStepInput {
   document: ReviewDocument;
   /** The step's name in the workflow attached to the document's collection or Single. */
@@ -191,7 +204,7 @@ export interface TakeStepInput {
   caller: WorkflowCaller;
 }
 
-/** A part a step moved. @experimental */
+/** A part a step moved. */
 export interface MovedPart {
   part: string | null;
   from: string;
@@ -200,7 +213,7 @@ export interface MovedPart {
   revision: number;
 }
 
-/** A part a step did not move, and the stage it stays in. @experimental */
+/** A part a step did not move, and the stage it stays in. */
 export interface LeftPart {
   part: string | null;
   stage: string;
@@ -217,7 +230,6 @@ const ASSIGNEE_REFUSAL_CODES = {
   lacksStep: "WORKFLOW_ASSIGNEE_LACKS_STEP",
 } as const;
 
-/** @experimental */
 export type AssigneeRefusalCode =
   (typeof ASSIGNEE_REFUSAL_CODES)[keyof typeof ASSIGNEE_REFUSAL_CODES];
 
@@ -239,7 +251,6 @@ const WORKFLOW_STEP_ERROR_CODES = {
   stepRequired: "WORKFLOW_STEP_REQUIRED",
 } as const;
 
-/** @experimental */
 export interface TakeStepResult {
   step: string;
   moved: MovedPart[];
@@ -256,7 +267,7 @@ export interface TakeStepResult {
   } | null;
 }
 
-/** One part to assign. @experimental */
+/** One part to assign. */
 export interface Assignment {
   document: ReviewDocument;
   part: string | null;
@@ -268,14 +279,12 @@ export interface Assignment {
   dueAt?: Date | null;
 }
 
-/** @experimental */
 export interface AssignInput {
   /** One or many parts, of one or many documents; all are assigned or none is. */
   assignments: readonly Assignment[];
   caller: WorkflowCaller;
 }
 
-/** @experimental */
 export interface AssignResult {
   assigned: Array<{
     document: ReviewDocument;
@@ -355,46 +364,19 @@ function ensureWorkflowContentEventKinds(): void {
  * The content event kind a step of `kind`, or an assignment, is recorded as: `workflow-` and the
  * kind (`workflow-request-changes`, `workflow-assign`). Kind names are kebab-case, so the prefix
  * is joined with a hyphen.
- *
- * @experimental
  */
 export function workflowEventKind(kind: WorkflowStepKind | "assign"): string {
   return WORKFLOW_CONTENT_EVENT_KINDS[kind].name;
 }
 
-/**
- * Whether `stage` allows publishing: the one answer a step into it and a publish from it share.
- *
- * @experimental
- */
-export function allowsPublish(workflow: Workflow, stage: string): boolean {
-  return workflow.stages.some(
-    candidate => candidate.name === stage && candidate.allowsPublish
-  );
-}
-
-/**
- * The action a step needs: the one it names, else `publish` into a stage that allows publishing,
- * else `update`. Kept as the action, since a permission's slug cannot be split back into its
- * action and resource (a resource may itself hold a hyphen). Exported so Settings shows the
- * permission each step needs from this one answer.
- *
- * @experimental
- */
-export function stepAction(
-  workflow: Workflow,
-  step: ResolvedWorkflowStep
-): string {
-  if (step.permission !== null) return step.permission;
-  return allowsPublish(workflow, step.to) ? "publish" : "update";
-}
+// What a step and a stage need is read without the step-taking below, so it
+// lives in `./step-actions`; re-exported for this module's callers.
+export { allowsPublish, primaryAction, stepAction } from "./step-actions";
 
 /**
  * The permission, as stored, a caller needs to take `step` on the collection or Single `slug`:
  * the step's named action (`approve` → `approve-posts`); with none, `publish-<slug>` when the
  * step moves into a stage that allows publishing, and `update-<slug>` otherwise.
- *
- * @experimental
  */
 export function stepPermission(
   workflow: Workflow,
@@ -407,24 +389,9 @@ export function stepPermission(
 /**
  * Whether only a signed-in person may take `step`: a step of kind approve or request-changes,
  * whatever it is named.
- *
- * @experimental
  */
 export function stepNeedsPerson(step: ResolvedWorkflowStep): boolean {
   return step.kind === "approve" || step.kind === "request-changes";
-}
-
-/**
- * The action of `stage`'s primary step, or null for a stage with no step out of it.
- *
- * @experimental
- */
-export function primaryAction(
-  workflow: Workflow,
-  stage: string
-): string | null {
-  const primary = primaryStep(workflow, stage);
-  return primary ? stepAction(workflow, primary) : null;
 }
 
 /** The actions any one of which lets a caller assign in `stage`, each once. */
@@ -436,8 +403,6 @@ function assignerActions(workflow: Workflow, stage: string): string[] {
 /**
  * The permission, as stored, a person or role must hold to be assigned a part in `stage`: that of
  * the stage's primary step. Null for a stage with no step out of it.
- *
- * @experimental
  */
 export function assigneePermission(
   workflow: Workflow,
@@ -451,8 +416,6 @@ export function assigneePermission(
 /**
  * The permissions, as stored, any one of which lets a caller assign a part in `stage`:
  * `update-<slug>`, and the permission of the stage's primary step where it is another.
- *
- * @experimental
  */
 export function assignerPermissions(
   workflow: Workflow,
@@ -477,8 +440,6 @@ interface ResolvedCaller {
 /**
  * The actor a workflow caller is decided as: a person's own grants, a key's own scope, or trusted
  * code's. The one resolution steps and reads of review state share.
- *
- * @experimental
  */
 export async function workflowCallerActor(
   adapter: DrizzleAdapter,
@@ -517,6 +478,7 @@ async function resolveCaller(
       }
       // The key's actor as a gate builds it from the scope, named with the key's id.
       const scoped = actorForScope(caller.scope, { id: caller.userId });
+      const { person } = caller;
       return {
         actor: actorForKey({
           keyId: caller.keyId,
@@ -526,8 +488,14 @@ async function resolveCaller(
           superAdmin: scoped.superAdmin,
         }),
         accountable: caller.userId,
-        event: { kind: "apiKey", id: caller.keyId, name: null },
-        ownerId: caller.userId,
+        event:
+          person === undefined
+            ? { kind: "apiKey", id: caller.keyId, name: null }
+            : contentEventActor(
+                person.actor,
+                (await readPerson(adapter, caller.userId))?.name ?? null
+              ),
+        ownerId: person === undefined ? caller.userId : null,
       };
     }
     case "system":
@@ -605,8 +573,6 @@ async function defaultReviewer(
  * The parts a step names: each once. For `"all"`, every configured language and the shared part
  * of a collection that keeps translations; the shared part alone of one that does not, whose
  * content and versions belong to no language.
- *
- * @experimental
  */
 export function namedParts(
   parts: TakeStepInput["parts"],
@@ -686,8 +652,6 @@ const seenRevision = (
 
 /**
  * The refusal of a move whose parts changed since they were judged: a step's, or a publish's.
- *
- * @experimental
  */
 export function staleRefusal(parts: (string | null)[]): NextlyError {
   const data: WorkflowRefusalPublicData = { reason: "stale", parts };
@@ -747,14 +711,16 @@ async function writeOverSeen(
   current: ReviewState | null,
   seen: number | undefined,
   first: Pick<ReviewState, "stage" | "enteredAt" | "definitionHash">,
-  change: ReviewStateChange
+  change: ReviewStateChange,
+  /** The slug of the workflow the step is taken under, recorded on the state. */
+  workflow: string
 ): Promise<number | null> {
   if (seen === undefined) return null;
   if (seen === 0) {
     // Not attempted over an existing row: on PostgreSQL a refused insert ends the transaction.
     if (current) return null;
     try {
-      await createReviewState(tx, part, { ...first, ...change });
+      await createReviewState(tx, part, { ...first, ...change }, workflow);
     } catch (error) {
       // Someone gave the part its first state since it was read: the same race as a moved one.
       if (isUniqueViolation(dialect, error)) throw staleRefusal([part.part]);
@@ -762,7 +728,9 @@ async function writeOverSeen(
     }
     return 1;
   }
-  return (await updateReviewState(tx, part, seen, change)) ? seen + 1 : null;
+  return (await updateReviewState(tx, part, seen, change, workflow))
+    ? seen + 1
+    : null;
 }
 
 /** What a step reads before its transaction opens, and carries into it. */
@@ -893,8 +861,6 @@ function takenBy(step: ResolvedWorkflowStep, caller: WorkflowCaller): boolean {
  * takes it goes: the kind of caller the step needs (`takenBy`) and the self-approval it refuses of
  * the one who entered the stage (`refusesSelf`). Its permission is asked apart. The one rule the
  * steps a part offers and the work a caller is listed are judged by.
- *
- * @experimental
  */
 export function takesStep(
   step: ResolvedWorkflowStep,
@@ -907,8 +873,6 @@ export function takesStep(
 
 /**
  * The person accountable for what `caller` does: the one a step's self-approval rule asks about.
- *
- * @experimental
  */
 export async function accountableFor(
   adapter: DrizzleAdapter,
@@ -936,8 +900,6 @@ function refusesSelf(
 /**
  * A part as the steps out of its stage are judged for a caller: where it stands, and who brought
  * it there.
- *
- * @experimental
  */
 export interface StepJudgedPart {
   part: string | null;
@@ -953,8 +915,6 @@ export interface StepJudgedPart {
  * request for changes (`takenBy`), and the self-approval a step refuses (`refusesSelf`). What a
  * step checks of the content when taken (the revision and version seen, a comment, fields an
  * approver cannot read) is asked then. Read on the pool.
- *
- * @experimental
  */
 export async function stepsTakeableBy(
   adapter: DrizzleAdapter,
@@ -1102,7 +1062,8 @@ async function readParts(
     c.input.document,
     c.workflow,
     namedParts(c.input.parts, c.table.localized),
-    c.liveOn
+    c.liveOn,
+    c.table.localized
   );
 }
 
@@ -1115,9 +1076,11 @@ async function readPartsOn(
   document: ReviewDocument,
   workflow: Workflow,
   parts: readonly (string | null)[],
-  liveOn: ReadonlyMap<string | null, boolean>
+  liveOn: ReadonlyMap<string | null, boolean>,
+  /** Whether the document keeps translations, as its table says: see `pendingPartsOn`. */
+  localized: boolean
 ): Promise<PartRead[]> {
-  const pending = await pendingPartsOn(tx, document);
+  const pending = await pendingPartsOn(tx, document, localized);
   const read: PartRead[] = [];
   for (const part of parts) {
     const state = await readReviewState(tx, partOf(document, part));
@@ -1373,7 +1336,8 @@ async function movePart(
     entry.state,
     seen.revision,
     { stage: c.step.to, enteredAt: now, definitionHash: c.definitionHash },
-    stepChange(c, entry, shown, now)
+    stepChange(c, entry, shown, now),
+    c.workflow.slug
   );
 }
 
@@ -1806,8 +1770,6 @@ async function hiddenFieldsForbidden(
  * stage that allows publishing loses its approval. An approval pins the version it names
  * (`approved:<part>`), and a step that enters review pins the version the part entered it at
  * (`entered-review:<part>`), so retention keeps both for the comparisons a review shows.
- *
- * @experimental
  */
 export async function takeWorkflowStep(
   adapter: DrizzleAdapter,
@@ -1817,6 +1779,9 @@ export async function takeWorkflowStep(
   const step = findStep(registered.workflow, input.step);
   const context = await prepareStep(adapter, input, registered, step);
   ensureWorkflowContentEventKinds();
+  // Everything read so far took time, in which the credential that acts for a
+  // person may have ended. Once the transaction has begun, the move is made.
+  if (input.caller.kind === "key") await input.caller.person?.mayStillChange();
   const outcome = await adapter.transaction(tx => runStep(tx, context));
   if (!("taken" in outcome)) {
     throw await hiddenFieldsForbidden(adapter, context, outcome.hidden);
@@ -1837,8 +1802,6 @@ export async function takeWorkflowStep(
 /**
  * A submit for review: a step's input whose step, when named, must be of kind `submit`, and when
  * left out is the submit step out of the named parts' stage.
- *
- * @experimental
  */
 export type SubmitInput = Omit<TakeStepInput, "step"> & { step?: string };
 
@@ -1874,7 +1837,7 @@ async function submitStepOut(
   refuseUnknownParts(table, parts, () => "parts");
   const liveOn = await livePartsOf(adapter, input.document, parts);
   const read = await adapter.transaction(tx =>
-    readPartsOn(tx, input.document, workflow, parts, liveOn)
+    readPartsOn(tx, input.document, workflow, parts, liveOn, table.localized)
   );
   const idle = read.filter(entry => !staged(entry));
   if (idle.length > 0) {
@@ -1919,8 +1882,6 @@ async function submitStepOut(
  * takes any step, with every precondition it checks. A step of any other kind is refused with
  * `WORKFLOW_STEP_NOT_SUBMIT` before anything is read, so a caller held to submitting cannot
  * approve, request changes or move a part through it.
- *
- * @experimental
  */
 export async function submitForReview(
   adapter: DrizzleAdapter,
@@ -2060,7 +2021,9 @@ async function readAssignedParts(
       document.scopeSlug,
       document.entryId,
     ]);
-    const pending = pendingOf.get(key) ?? (await pendingPartsOn(tx, document));
+    const pending =
+      pendingOf.get(key) ??
+      (await pendingPartsOn(tx, document, c.tables[index].localized));
     pendingOf.set(key, pending);
     const state = await readReviewState(tx, partOf(document, part));
     const content = { live: c.live[index] === true, pending: pending(part) };
@@ -2189,7 +2152,8 @@ async function writeAssignments(
         enteredAt: now,
         definitionHash: registered.definitionHash,
       },
-      { assignee: assignment.assignee, dueAt: assignment.dueAt ?? null }
+      { assignee: assignment.assignee, dueAt: assignment.dueAt ?? null },
+      registered.workflow.slug
     );
     if (revision === null) stale.push(assignment.part);
     else {
@@ -2304,8 +2268,6 @@ async function runAssignment(
  * or super-admin. Else `VALIDATION_ERROR`, one error per refused assignment
  * (`assignments[<i>].assignee`, an assignee refusal code). Nothing is assigned unless everything
  * is; a stale revision is `CONFLICT`, `{ reason: "stale" }`.
- *
- * @experimental
  */
 export async function assignWorkflowParts(
   adapter: DrizzleAdapter,

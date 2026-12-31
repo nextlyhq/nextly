@@ -273,7 +273,8 @@ describe("engines.node is checked against the repository's own range", () => {
 
   it("rejects a narrower one too, since the question is agreement and not generosity", () => {
     const pkg = entry("nextly").pkg;
-    pkg.engines.node = "^22.12.0";
+    // One clause of the root range: every version it admits, the root admits too.
+    pkg.engines.node = "^22.22.2";
     expect(findMissingPublishFields(pkg)).toHaveLength(1);
   });
 

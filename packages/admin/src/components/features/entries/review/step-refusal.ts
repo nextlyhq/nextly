@@ -67,7 +67,7 @@ export function stepRefusalWords(reason: unknown, label: string): string {
         ? `You need the “${data.permission}” permission for “${label}”.`
         : apiErrorMessage(reason, fallback);
     case "stale":
-      return `It changed since you looked, so nothing was done. Look it over again, then try “${label}” again.`;
+      return "This changed since you looked. Review the changes, then try again.";
     case "not-from-stage":
       return `“${label}” isn't offered from where the document stands now.`;
     default:

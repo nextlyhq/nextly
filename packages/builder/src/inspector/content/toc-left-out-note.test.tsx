@@ -30,7 +30,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 import { TOC_LEFT_OUT_HINT } from "./toc-left-out-note";
 

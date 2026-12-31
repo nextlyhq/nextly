@@ -166,6 +166,29 @@ describe("where a plugin route answers", () => {
     expect(reg.match("GET", "/items/42", "root")?.pluginName).toBe("@acme/two");
   });
 
+  it("registers a root route under /_site/, which withNextly forwards to the handler", () => {
+    // Nothing in core answers `/_site/` first, so a route there is reached:
+    // registered, not refused, and matched in the root pass.
+    const routes = collectPluginRoutes([
+      {
+        name: "@acme/site-files",
+        contributes: {
+          routes: [route({ mount: "root", path: "/_site/:file" })],
+        },
+      },
+    ] as never);
+    expect(routes).toHaveLength(1);
+    const reg = new PluginRouteRegistry();
+    reg.register(
+      "@acme/site-files",
+      route({ mount: "root", path: "/_site/:file" }),
+      ctx
+    );
+    expect(reg.match("GET", "/_site/fonts.abc123.css", "root")?.params).toEqual(
+      { file: "fonts.abc123.css" }
+    );
+  });
+
   it("refuses a root route the request pipeline never reaches", () => {
     // `/auth` is handed to the auth router, which answers its own 404 rather
     // than falling through, and `/plugins` belongs to the namespaced pass. A
@@ -181,6 +204,33 @@ describe("where a plugin route answers", () => {
         ] as never)
       ).toThrow();
     }
+  });
+
+  it("refuses a root route at /admin-search, which the admin's title search answers first", () => {
+    // The admin's search of entries and Singles by title answers a GET on
+    // `/admin-search` before the gate, so a plugin's root route there would
+    // register, be advertised, and never answer that GET. Refused as
+    // unreachable, naming the search as what takes the request.
+    let thrown: unknown;
+    try {
+      collectPluginRoutes([
+        {
+          name: "@acme/one",
+          contributes: {
+            routes: [route({ mount: "root", path: "/admin-search" })],
+          },
+        },
+      ] as never);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      code: "NEXTLY_ROUTE_UNREACHABLE_ROOT",
+      logContext: { path: "/admin-search" },
+    });
+    expect((thrown as { logMessage?: string }).logMessage).toContain(
+      "search of entries and Singles by title"
+    );
   });
 
   it("allows those same paths when the route is NOT rooted", () => {

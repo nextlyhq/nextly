@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { cssColor, hasCssInjection, normalizeCssValue } from "./css-color";
+import { cssColor } from "./css-color";
+import { hasCssInjection, normalizeCssValue } from "./css-injection";
 
 /**
  * A null byte, BUILT rather than written into the source as the byte itself.

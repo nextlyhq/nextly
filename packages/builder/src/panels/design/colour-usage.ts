@@ -1,26 +1,11 @@
 /**
- * Which colours the Colours tab's usage filter lists, by what the site's
- * usage count says of each (`variable-usage`) and what the open page uses.
+ * Which colours the Colors tab's clean-up lists and which built-in ones the
+ * site hides, by what the site's usage count says of each (`variable-usage`)
+ * and what the open page uses.
  *
  * @module colour-usage
  */
 import type { UsageState } from "./variable-usage";
-
-/** Which colours the Colours tab lists: all, the unused, or this page's. */
-export type ColourFilter = "all" | "unused" | "page";
-
-/**
- * Whether a colour is listed under a filter: under Unused only where the
- * site's count has shown it unused, never while it is still counting.
- */
-export function keepsColour(
-  filter: ColourFilter,
-  state: UsageState,
-  onPage: boolean
-): boolean {
-  if (filter === "all") return true;
-  return filter === "unused" ? state === "unused" : onPage;
-}
 
 /**
  * The colours "Clean up unused…" lists, in the order given: each one the
@@ -28,7 +13,10 @@ export function keepsColour(
  * count has shown unused and the open page does not use, since a colour
  * applied on the canvas is a use before any save says so. A built-in colour
  * is never listed: it is never removed. `counting` says one of the site's
- * own colours is still being counted, so the list may grow.
+ * own colours is still being counted, so the list may grow. `uncounted` are
+ * the site's own colours no counted page uses on a site whose count stays a
+ * floor for good (`forGood`): unused only once the pages no count covers are
+ * read for them.
  */
 export function cleanUpCandidates<E extends { readonly identity: string }>(
   colours: readonly E[],
@@ -36,16 +24,26 @@ export function cleanUpCandidates<E extends { readonly identity: string }>(
     readonly stateOf: (identity: string) => UsageState;
     readonly builtIn: (identity: string) => boolean;
     readonly onPage: ReadonlySet<string> | undefined;
+    /** Whether a colour's count is a floor nothing is counting further. */
+    readonly forGood?: (identity: string) => boolean;
   }
-): { listed: E[]; counting: boolean } {
+): { listed: E[]; counting: boolean; uncounted: E[] } {
   const own = colours.filter(entry => !rule.builtIn(entry.identity));
+  const floor = own.filter(
+    entry => rule.stateOf(entry.identity) === "counting"
+  );
+  const forGood = (entry: E): boolean =>
+    rule.forGood?.(entry.identity) === true;
   return {
     listed: own.filter(
       entry =>
         rule.stateOf(entry.identity) === "unused" &&
         rule.onPage?.has(entry.identity) !== true
     ),
-    counting: own.some(entry => rule.stateOf(entry.identity) === "counting"),
+    counting: floor.some(entry => !forGood(entry)),
+    uncounted: floor.filter(
+      entry => forGood(entry) && rule.onPage?.has(entry.identity) !== true
+    ),
   };
 }
 

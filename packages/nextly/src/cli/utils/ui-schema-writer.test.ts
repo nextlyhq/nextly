@@ -55,6 +55,30 @@ describe("serializeUiSchema", () => {
     expect(Object.keys(coll)).toEqual(["slug", "labels", "admin", "fields"]);
   });
 
+  it("writes a collection's workflow right after status, and nothing where it names none", () => {
+    const entity = {
+      slug: "news",
+      labels: { singular: "News", plural: "News" },
+      fields: [{ name: "title", type: "text" as const }],
+      workflow: "review",
+      status: true,
+    };
+    const out = JSON.parse(
+      serializeUiSchema({ ...MANIFEST, collections: [entity] })
+    ) as { collections: Array<Record<string, unknown>> };
+    expect(Object.keys(out.collections[0] ?? {})).toEqual([
+      "slug",
+      "labels",
+      "status",
+      "workflow",
+      "fields",
+    ]);
+    const without = JSON.parse(serializeUiSchema(MANIFEST)) as {
+      collections: Array<Record<string, unknown>>;
+    };
+    expect(without.collections[0]).not.toHaveProperty("workflow");
+  });
+
   it("orders field keys name → type → … with name/type first", () => {
     const out = serializeUiSchema(MANIFEST);
     const f = JSON.parse(out).collections[0].fields[1];

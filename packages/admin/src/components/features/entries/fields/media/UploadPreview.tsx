@@ -28,6 +28,7 @@ import {
   ExternalLink,
   Settings,
 } from "@admin/components/icons";
+import { adminMediaSrc, mediaImageSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 
 // ============================================================
@@ -54,6 +55,13 @@ export interface UploadedFile {
    * URL to thumbnail (for images).
    */
   thumbnailUrl?: string;
+
+  /**
+   * The admin's own 320 px thumbnail (WebP), which a library tile draws: only
+   * on an item the admin's media answers carried, such as one picked or
+   * uploaded here.
+   */
+  thumbnail320Url?: string;
 
   /**
    * MIME type of the file.
@@ -231,14 +239,23 @@ export function UploadPreview({
   className,
 }: UploadPreviewProps): JSX.Element {
   const isImage = file.mimeType?.startsWith("image/");
-  const isSvg = file.mimeType === "image/svg+xml";
-  // SVGs scale natively — Nextly's media pipeline sometimes leaves
-  // thumbnailUrl null for them, so always serve the full URL. For
-  // other images, prefer the generated thumbnail and fall back to
-  // the full URL if it's missing or fails to load (see onError below).
-  const thumbnailSrc = isSvg
-    ? file.url
-    : file.thumbnailUrl || (isImage ? file.url : undefined);
+  // An image is chosen as a library tile chooses it (`mediaImageSrc`), so
+  // the field and the library never draw one item differently: the admin's
+  // 320 px thumbnail, else the stored one, else the full URL. An SVG with no
+  // thumbnail falls to its full URL there too, and the full URL is also the
+  // fallback when the one chosen fails to load (see onError below). Each is
+  // drawn through the admin's own media route, which its session reaches.
+  const thumbnailSrc =
+    isImage && file.url
+      ? mediaImageSrc(
+          {
+            url: file.url,
+            thumbnailUrl: file.thumbnailUrl,
+            thumbnail320Url: file.thumbnail320Url,
+          },
+          { purpose: "tile" }
+        )
+      : adminMediaSrc(file.thumbnailUrl);
   const dimensions = formatDimensions(file.width, file.height);
   const fileSize = formatFileSize(file.filesize);
 
@@ -247,7 +264,7 @@ export function UploadPreview({
    */
   const handlePreviewClick = () => {
     if (file.url) {
-      window.open(file.url, "_blank", "noopener,noreferrer");
+      window.open(adminMediaSrc(file.url), "_blank", "noopener,noreferrer");
     }
   };
 
@@ -279,10 +296,16 @@ export function UploadPreview({
             onError={e => {
               // If the generated thumbnail 404s (e.g., the storage
               // adapter never produced one), fall back to the full
-              // URL. Guard against an infinite loop if the full URL
-              // is also broken.
-              if (file.url && e.currentTarget.src !== file.url) {
-                e.currentTarget.src = file.url;
+              // URL, drawn through the admin's own media route as the
+              // thumbnail was. Compared as written, not as the browser
+              // resolved it, so an original that also fails is not
+              // retried forever.
+              const original = adminMediaSrc(file.url);
+              if (
+                original &&
+                e.currentTarget.getAttribute("src") !== original
+              ) {
+                e.currentTarget.src = original;
               }
             }}
           />

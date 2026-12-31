@@ -63,6 +63,8 @@ const inReview: PartReview = {
   stageLabel: "In review",
   stageColour: null,
   publishable: false,
+  reviewStage: true,
+  removedStage: null,
   enteredAt: null,
   enteredBy: null,
   assignee: null,
@@ -211,14 +213,16 @@ describe("a refused step, said in place", () => {
     );
   });
 
-  it("retries a commented step refused as stale with the part as it now stands", async () => {
-    // A colleague's save moved the part after the dialog opened: the first send is refused as
-    // stale, and the review state, read again, names the part's new revision and version.
-    stepSpy
-      .mockRejectedValueOnce(
-        refused(409, "The document changed since you read it.", {})
-      )
-      .mockResolvedValue({ message: "Step taken.", item: {} });
+  it("keeps a commented step refused as stale to the version that was seen, saying to look again", async () => {
+    // A colleague's save moved the part after the dialog opened: the send is refused as stale.
+    // An approval, or a request, is of the version the reviewer looked at, so a retry from the
+    // dialog is never re-stamped to the newer version the review state now names: the reviewer
+    // looks at the changes again and takes the step afresh.
+    stepSpy.mockRejectedValue(
+      refused(409, "The document changed since you read it.", {
+        reason: "stale",
+      })
+    );
     const section = await panel();
     fetchSpy.mockResolvedValue({
       attached: true,
@@ -242,19 +246,22 @@ describe("a refused step, said in place", () => {
     });
     await userEvent.click(send);
     await waitFor(() => expect(stepSpy).toHaveBeenCalledTimes(1));
-    expect(stepSpy.mock.calls[0]?.[0]).toMatchObject({
-      seen: [{ part: null, revision: 4, version: "v4" }],
-    });
-    // The refusal reads the review state again.
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This changed since you looked. Review the changes, then try again."
+    );
+    // The comment is kept, and the dialog stays open: nothing closes silently.
+    expect(within(dialog).getByLabelText("Comment")).toHaveValue(
+      "Shorten the intro."
+    );
+    // The refusal reads the review state again, which now names v5.
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
 
-    await waitFor(() => expect(send).toBeEnabled());
+    await waitFor(() => expect(send).not.toHaveAttribute("aria-busy"));
     await userEvent.click(send);
     await waitFor(() => expect(stepSpy).toHaveBeenCalledTimes(2));
+    // Sent again with what was seen, never with the newer version.
     expect(stepSpy.mock.calls[1]?.[0]).toMatchObject({
-      step: "send-back",
-      comment: "Shorten the intro.",
-      seen: [{ part: null, revision: 5, version: "v5" }],
+      seen: [{ part: null, revision: 4, version: "v4" }],
     });
   });
 });

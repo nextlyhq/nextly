@@ -15,7 +15,7 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 import type { MinimalUser } from "@nextly/types/auth";
 
@@ -27,14 +27,22 @@ import { NextlyError } from "../../../errors";
 import { BaseService } from "../../../services/base-service";
 import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
+import { rowLockServer } from "../../audit/audit-log-writer";
+import { recordPeopleChange } from "../../auth/services/people-change-row";
+import {
+  lockAccountsInOrder,
+  type SecurityActor,
+} from "../../auth/services/security-actor";
 import { parseInterfaceLanguage } from "../interface-language";
 
+import { isPasswordSet } from "./password-presence";
 import {
   passwordColumns,
   storeRehashedPassword,
   updateUserEndingSessions,
   type PasswordWriteTx,
 } from "./password-write";
+import { accountUnderLock, recordUserUpdate } from "./user-change-rows";
 import { UserQueryService } from "./user-query-service";
 
 /**
@@ -43,6 +51,21 @@ import { UserQueryService } from "./user-query-service";
  * `.success`/`.data`); failures throw NextlyError.
  */
 export type GetUserResponse = MinimalUser;
+
+/**
+ * The signed-in person's own profile: their user, their roles' names, and
+ * whether the account has a password, never the password's hash.
+ */
+export type CurrentUserResponse = GetUserResponse & {
+  roleNames: string[];
+  /**
+   * Whether the account has a password to sign in with. False for an account
+   * with none set (one that signs in through single sign-on, or one created
+   * without a password): the admin then offers no password change it could
+   * not make.
+   */
+  hasPassword: boolean;
+};
 
 /**
  * The width of `users.name` and `users.image` on MySQL, the narrowest of the
@@ -101,12 +124,50 @@ export class UserAccountService extends BaseService {
   // ========================================
 
   /**
-   * Get the current user's profile (delegates to getUserById).
+   * Get the current user's profile: the user as `getUserById` reads them,
+   * plus the names of the roles they hold now, which the admin shows beside
+   * their email, and whether the account has a password, which decides
+   * whether the admin offers a password change. `roles` keeps its ids, so a
+   * reader of it sees no change.
    *
    * @throws NextlyError(NOT_FOUND) when the user does not exist.
    */
-  async getCurrentUser(userId: number | string): Promise<GetUserResponse> {
-    return this.queryService.getUserById(userId);
+  async getCurrentUser(userId: number | string): Promise<CurrentUserResponse> {
+    // One read of the user answers both the profile and whether the account
+    // has a password, so the profile costs no query more than it did.
+    const user = await this.queryService.getOwnUserById(userId);
+    return { ...user, roleNames: await this.roleNamesOf(user.roles ?? []) };
+  }
+
+  /**
+   * The names of the roles with these ids: the ids the profile itself
+   * carries, so its ids and names always describe the same roles, however the
+   * person's assignments change between reads. In alphabetical order, so they
+   * read the same on every request and database, and without an unnamed one.
+   * Empty when they cannot be read: the profile is still answered, only the
+   * role is missing beside the email, and the failure is logged.
+   */
+  private async roleNamesOf(roleIds: readonly string[]): Promise<string[]> {
+    if (roleIds.length === 0) return [];
+    try {
+      const { roles } = this.tables;
+      const rows = (await this.db
+        .select({ name: roles.name })
+        .from(roles)
+        .where(inArray(roles.id, [...roleIds]))) as Array<{
+        name: string | null;
+      }>;
+      return rows
+        .map(row => row.name ?? "")
+        .filter(name => name !== "")
+        .sort();
+    } catch (error) {
+      this.logger.warn("The current user's role names could not be read.", {
+        roleIds: [...roleIds],
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
   }
 
   /**
@@ -119,6 +180,11 @@ export class UserAccountService extends BaseService {
    * @throws NextlyError(DUPLICATE) on unique-violation collisions (e.g.
    *   email already belongs to another user).
    * @throws NextlyError on other DB errors via fromDatabaseError.
+   *
+   * @param by - Who the request authenticated as, named by the edit's
+   *   security row: an API key acting for the person is recorded as the key.
+   *   Absent, as for trusted server code acting for the person, the person
+   *   is named.
    */
   async updateCurrentUser(
     userId: number | string,
@@ -126,7 +192,8 @@ export class UserAccountService extends BaseService {
       name?: string;
       image?: string;
       interfaceLanguage?: string | null;
-    }
+    },
+    by?: SecurityActor
   ): Promise<GetUserResponse> {
     assertProfileTextFits(changes);
     const interfaceLanguage = parseInterfaceLanguage(changes);
@@ -154,8 +221,51 @@ export class UserAccountService extends BaseService {
     }
 
     try {
-      await this.db.update(users).set(updateData).where(eq(users.id, userId));
+      // The edit and its row in one transaction, the person named as who
+      // made it: the row commits with the edit, or neither does.
+      await this.withTransaction(async tx => {
+        // The account's details as they stand, read under its lock, taken
+        // exclusive from the start since the edit writes this same row
+        // next. Read before the lock, an edit committed while this one
+        // waited would be missed: this one changing it back would then
+        // compare equal to the old reading and record nothing.
+        const before = await accountUnderLock(
+          tx,
+          users,
+          rowLockServer(this.adapter, this.dialect),
+          String(userId)
+        );
+        if (before.value === null) {
+          throw NextlyError.notFound({
+            logContext: { entity: "user", userId },
+          });
+        }
+        // The person, as the account the row reads it from, by its stored id.
+        const self = String(before.value.id);
+        await (tx as typeof this.db)
+          .update(users)
+          .set(updateData)
+          .where(eq(users.id, userId));
+        // The person's own details that moved, as an administrator's edit
+        // records them. Their interface language is a preference of their
+        // own, which changes nothing anyone else sees, so it is not among
+        // them.
+        await recordUserUpdate(
+          tx,
+          by ?? { userId: self, actor: { type: "user", id: self } },
+          self,
+          {
+            before,
+            written: {
+              ...(changes.name !== undefined ? { name: changes.name } : {}),
+              ...(changes.image !== undefined ? { image: changes.image } : {}),
+            },
+          }
+        );
+      });
     } catch (error) {
+      // An account gone by the time its lock was taken is answered as gone.
+      if (NextlyError.is(error)) throw error;
       // Pattern B: unique-violation on (email) → DUPLICATE; everything else
       // routes through fromDatabaseError. §13.8: no identifiers in the
       // public message; the user id + a routing reason go to logContext.
@@ -191,7 +301,8 @@ export class UserAccountService extends BaseService {
    */
   async updatePasswordHash(
     userId: number | string,
-    passwordHash: string
+    passwordHash: string,
+    by?: SecurityActor
   ): Promise<void> {
     // Before any read: the one password write whose hash comes from outside,
     // so it must be one. A raw password sent here was stored as given; it is
@@ -234,12 +345,25 @@ export class UserAccountService extends BaseService {
 
     try {
       await this.withTransaction(async tx => {
+        // Who sets it and the account it is set on, in ascending id order
+        // (`lockAccountsInOrder`): the account exclusive, as its row is
+        // written next; who sets it shared, unless it is the same account.
+        await lockAccountsInOrder(
+          tx,
+          rowLockServer(this.adapter, this.dialect),
+          this.tables.users,
+          [{ userId: by?.userId }, { userId: String(user.id), exclusive: true }]
+        );
         await updateUserEndingSessions(
           tx as PasswordWriteTx,
           this.tables,
           this.dialect,
           { userId, set, adapter: this.adapter }
         );
+        // Who set it and for whom, in the same transaction.
+        await recordPeopleChange(tx, "password-changed", by, {
+          targetUserId: String(user.id),
+        });
       });
     } catch (err) {
       // Normalise raw driver errors so the kind is preserved.
@@ -320,8 +444,8 @@ export class UserAccountService extends BaseService {
         passwordHash: true,
       },
     });
-    const hash = user?.passwordHash;
-    return !!(hash && String(hash).length > 0);
+    // The same rule the profile's read answers with (`isPasswordSet`).
+    return isPasswordSet(user?.passwordHash);
   }
 
   /**

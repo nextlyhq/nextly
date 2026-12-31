@@ -10,12 +10,14 @@
  *
  * The checks run over the draft the editor holds, unsaved changes included,
  * each time it changes, so the count, the list and the bar follow the
- * author's fixes as they type. Nothing here touches Save or Publish: a
- * finding is never a reason to hold either back.
+ * author's fixes as they type. Nothing here touches Save or Publish: what
+ * holds publishing back is listed because Publish itself refuses it (a field
+ * its rules refuse), first, and counted apart from the suggestions, which
+ * nothing reads.
  *
  * @module page-checks/page-checks-chip
  */
-import { Popover, PopoverContent, PopoverTrigger } from "@nextlyhq/ui";
+import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import {
   Check,
   ChevronLeft,
@@ -26,8 +28,9 @@ import {
 import * as React from "react";
 
 import { revealNode } from "../canvas/reveal-node";
-import type { EditorState } from "../editor-state";
+import { BuilderPopoverContent } from "../popups/builder-popover";
 import { ShowInspectorContext } from "../shell/show-inspector";
+import type { EditorState } from "../store/editor-state";
 
 import { CORE_PAGE_CHECKS } from "./core-checks";
 import {
@@ -38,13 +41,15 @@ import {
   type FixStep,
 } from "./fix-walk";
 import {
+  pageCheckCounts,
   pageCheckGroups,
   runPageChecks,
   type CheckedPage,
+  type PageCheckCounts,
   type PageCheck,
   type PageFinding,
 } from "./page-checks";
-import { PageChecksList } from "./page-checks-list";
+import { checkCountWords, PageChecksList } from "./page-checks-list";
 
 /** How long "All clear" stays before the bar goes, in ms. */
 const ALL_CLEAR_FOR = 4000;
@@ -70,15 +75,56 @@ export interface PageChecksChipProps {
   readonly onOpenSettingsTab?: (tab: string) => void;
   /** What the editor knows of the page beyond its document (`page-facts`). */
   readonly facts?: CheckedPage["facts"];
+  /**
+   * Shows the document's field at a form path, for a finding on the page's
+   * own fields (one its Publish would refuse): the editor's Details, at the
+   * field. Without it, such a finding selects nothing.
+   */
+  readonly onShowField?: (path: string) => void;
+  /**
+   * Brings the canvas into view, before a finding on a block selects it,
+   * where the editor may be showing something else in its place (Details).
+   */
+  readonly onShowCanvas?: () => void;
 }
 
 /** Whether the list, the bar, or neither is open. */
 type Opened = "closed" | "list" | "bar";
 
-/** The count's words: "2 checks", or "Checks" beside a tick at none. */
-function chipWords(count: number): string {
-  if (count === 0) return "Checks";
+/** What a count of checks is called: "2 checks", "1 check". */
+function countName(count: number): string {
   return `${String(count)} ${count === 1 ? "check" : "checks"}`;
+}
+
+/**
+ * The chip's name, in full whatever the bar draws of its words: how many,
+ * then how many hold publishing back and how many are suggestions, as the
+ * list's head says it.
+ */
+function chipName(counts: PageCheckCounts, holdsKnown: boolean): string {
+  const count = counts.holds + counts.suggestions;
+  return count === 0
+    ? "Checks: nothing needs attention"
+    : `${countName(count)}: ${checkCountWords(counts, holdsKnown).replace(" · ", ", ")}`;
+}
+
+/**
+ * The count's words: "2 checks", or "Checks" beside a tick at none. The
+ * word after a count is one the editor's top bar sets aside once it is
+ * crowded (`data-topbar-word`), so the count and the dot stay. Its space
+ * goes with it, so the bar's measure takes back exactly what it frees.
+ * Inline in one span, so at rest the words are drawn as one run.
+ */
+function chipWords(count: number): React.JSX.Element | string {
+  if (count === 0) return "Checks";
+  const name = countName(count);
+  const at = name.indexOf(" ");
+  return (
+    <span>
+      {name.slice(0, at)}
+      <span data-topbar-word="">{name.slice(at)}</span>
+    </span>
+  );
 }
 
 /**
@@ -231,6 +277,36 @@ function canStep(step: FixStep, direction: -1 | 1): boolean {
   return direction === 1 ? step.next < step.total : step.next > 0;
 }
 
+/**
+ * A fix on one of the page's blocks: the canvas brought into view where the
+ * editor shows something else in its place, then the block selected and
+ * revealed, with the setting that fixes it opened in the inspector.
+ */
+function fixBlock(
+  { nodeId, fix: setting }: PageFinding,
+  {
+    editor,
+    canvas,
+    showInspector,
+    onShowCanvas,
+  }: {
+    editor: PageChecksChipProps["editor"];
+    canvas: HTMLElement | null;
+    showInspector: (() => void) | null | undefined;
+    onShowCanvas: (() => void) | undefined;
+  }
+): void {
+  if (nodeId === undefined) return;
+  // The block is on the canvas, which may not be the view on screen.
+  onShowCanvas?.();
+  if (setting === undefined) editor.select(nodeId);
+  else {
+    showInspector?.();
+    editor.askSetting?.(nodeId, setting);
+  }
+  if (canvas !== null) revealNode(canvas, nodeId);
+}
+
 /** The count beside Publish, the list it opens, and the bar while fixing. */
 export function PageChecksChip({
   editor,
@@ -243,6 +319,8 @@ export function PageChecksChip({
   namedClasses,
   onOpenSettingsTab,
   facts,
+  onShowField,
+  onShowCanvas,
 }: PageChecksChipProps): React.JSX.Element {
   // Checked a moment after each edit rather than inside it. The count only
   // informs, and Save and Publish read nothing of it, while running every
@@ -285,25 +363,28 @@ export function PageChecksChip({
   // list, so Previous and Next leave no stale mark for its next close.
   const fixing = React.useRef(false);
   const fix = (finding: PageFinding): void => {
-    const { nodeId, fix: setting, settingsTab } = finding;
     // A fix in another editor selects nothing here: the bar offers the way
     // there, and no block of the page is left looking like the problem.
     if (finding.opens !== undefined) editor.select(null);
+    // A fix in the page's own fields shows the field, where the editor
+    // draws the fields (Details).
+    else if (finding.field !== undefined) onShowField?.(finding.field);
     // A fix in the document's settings opens them at its tab.
-    else if (settingsTab !== undefined) onOpenSettingsTab?.(settingsTab);
-    else if (nodeId !== undefined) {
-      if (setting === undefined) editor.select(nodeId);
-      else {
-        showInspector?.();
-        editor.askSetting?.(nodeId, setting);
-      }
-      if (canvas !== null) revealNode(canvas, nodeId);
+    else if (finding.settingsTab !== undefined) {
+      onOpenSettingsTab?.(finding.settingsTab);
+    } else {
+      fixBlock(finding, { editor, canvas, showInspector, onShowCanvas });
     }
     goTo(finding);
     if (opened === "list") fixing.current = true;
     setOpened("bar");
   };
   const count = findings.length;
+  const counts = pageCheckCounts(findings);
+  // Whether the editor knows what would hold publishing back, so the control
+  // may say nothing does.
+  const holdsKnown = facts?.publishHolds !== undefined;
+  const name = chipName(counts, holdsKnown);
   return (
     <span className="nx-page-checks-anchor">
       <Popover
@@ -315,9 +396,13 @@ export function PageChecksChip({
             type="button"
             className="nx-page-checks-chip"
             data-count={count}
-            aria-label={
-              count === 0 ? "Checks: nothing needs attention" : undefined
-            }
+            // Its dot in the danger colour while something holds publishing.
+            data-holds={counts.holds > 0 ? "" : undefined}
+            // Named in full: the word may be set aside in a crowded bar. The
+            // name is its tooltip too, so a pointer finds the word it sets
+            // aside.
+            aria-label={name}
+            title={name}
           >
             {count === 0 ? (
               <Check aria-hidden="true" className="nx-page-checks-chip__tick" />
@@ -327,7 +412,7 @@ export function PageChecksChip({
             {chipWords(count)}
           </button>
         </PopoverTrigger>
-        <PopoverContent
+        <BuilderPopoverContent
           align="end"
           aria-label="Page checks"
           // Within the screen whatever its size, the list scrolling between
@@ -342,8 +427,9 @@ export function PageChecksChip({
             groups={pageCheckGroups(findings, checks, report.notes)}
             notRun={report.notRun}
             onFix={fix}
+            holdsKnown={holdsKnown}
           />
-        </PopoverContent>
+        </BuilderPopoverContent>
       </Popover>
       {opened === "bar" && step !== undefined ? (
         <FixBar

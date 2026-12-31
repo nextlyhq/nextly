@@ -33,7 +33,19 @@ const shared = {
   treeshake: true,
   // React and Next are the consumer's; bundling either would produce a second
   // copy of React in the tree, which breaks hooks and RSC alike.
-  deps: { neverBundle: ["react", "react/jsx-runtime", "next"] },
+  // The package's own client and server-function entries are imported by
+  // their published names and never folded in, so each stays a module of
+  // its own whose directive the host's bundler honors.
+  deps: {
+    neverBundle: [
+      "react",
+      "react/jsx-runtime",
+      "next",
+      "@nextlyhq/blocks-react/form-state",
+      "@nextlyhq/blocks-react/form-send",
+      "@nextlyhq/blocks-react/soft-link",
+    ],
+  },
   // Keep the file names the exports map already publishes.
   outExtensions() {
     return { js: ".mjs", dts: ".d.ts" };
@@ -66,6 +78,30 @@ export default defineConfig([
   {
     ...shared,
     entry: ["src/environment.tsx"],
+    clean: false,
+  },
+  /*
+   * `form-state` (a client entry: a form posting to its own page) and
+   * `form-send` (the server function it posts to), each built apart for the
+   * same reason: an entry module keeps its directive.
+   */
+  {
+    ...shared,
+    entry: ["src/form-state.tsx"],
+    clean: false,
+  },
+  {
+    ...shared,
+    entry: ["src/form-send.ts"],
+    clean: false,
+  },
+  /*
+   * `soft-link` (a client entry: a soft link prefetching on a visitor's
+   * intent, reading the router), built apart for the same reason.
+   */
+  {
+    ...shared,
+    entry: ["src/soft-link.tsx"],
     clean: false,
   },
 ]);

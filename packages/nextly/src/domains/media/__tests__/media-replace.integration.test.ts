@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import {
   retiredSizesColumnDdl,
   retiredSizesOn,
@@ -65,6 +66,9 @@ import {
   replaceDocumentUsage,
 } from "../usage/media-usage-store";
 import { reindexMediaUsage } from "../usage/reindex-usage";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 type Doc = Record<string, unknown>;
 
@@ -1095,10 +1099,13 @@ describe.each(getConfiguredTestDialects())(
 
         await reindexMediaUsage({
           adapter: t.adapter,
+          heldLanguages: async () => [],
           collections: {
             slugs: async () => ["replaceposts"],
-            rebuild: slug =>
-              t.getService("collectionService").rebuildMediaUsage(slug),
+            rebuild: (slug, heldLanguages) =>
+              t
+                .getService("collectionService")
+                .rebuildMediaUsage(slug, heldLanguages),
           },
           singles: { slugs: async () => [], rebuild: async () => false },
           meta,
@@ -1134,10 +1141,13 @@ describe.each(getConfiguredTestDialects())(
 
       await reindexMediaUsage({
         adapter: t.adapter,
+        heldLanguages: async () => [],
         collections: {
           slugs: async () => ["replaceposts"],
-          rebuild: slug =>
-            t.getService("collectionService").rebuildMediaUsage(slug),
+          rebuild: (slug, heldLanguages) =>
+            t
+              .getService("collectionService")
+              .rebuildMediaUsage(slug, heldLanguages),
         },
         singles: { slugs: async () => [], rebuild: async () => false },
         meta: t.getService("metaService"),
@@ -1190,7 +1200,7 @@ describe.each(getConfiguredTestDialects())(
           images: {
             isValidImage: async () => "valid",
             getDimensions: async () => null,
-            generateThumbnail: async () => null,
+            uploadDerivatives: async () => null,
           },
           logger: { debug() {}, info() {}, warn() {}, error() {} },
           addressHolders: holders,

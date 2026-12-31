@@ -1,49 +1,23 @@
 # @nextlyhq/admin-css
 
-Build tooling to scope and compile Nextly admin CSS, shared by the admin build and by
-third-party plugins.
-
-<p align="left">
-  <a href="https://www.npmjs.com/package/@nextlyhq/admin-css"><img alt="npm" src="https://img.shields.io/npm/v/@nextlyhq/admin-css?style=flat-square&label=npm&color=cb3837" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-</p>
+Build tooling that scopes and compiles a plugin's admin stylesheet for [Nextly](https://nextlyhq.com).
 
 > [!IMPORTANT]
-> Nextly is in alpha. APIs may change before 1.0 — pin exact versions in production.
-> See the [plugin stability ladder](https://nextlyhq.com/docs/plugins/stability) for
-> which plugin surfaces are stable and which are experimental.
+> Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-## What it is
-
-The Nextly admin mounts inside your application's own document, so every CSS rule it
-ships has to stay under `.nextly-admin`. A rule that escapes that wrapper restyles
-your site's pages.
-
-This package owns that scoping. It is used by two builds — the admin's own, and the
-`nextly-build-admin-css` command that plugins use to compile the stylesheet they ship
-as `admin.styles`. One implementation, so the two can never drift apart.
-
-You do not import it at runtime. It runs at build time.
+The Nextly admin runs inside your app's own page, so every CSS rule it loads must stay under `.nextly-admin`. A rule that escapes restyles your site. This package keeps a plugin's styles inside that wrapper. It runs at build time; nothing imports it at run time.
 
 ## Install
 
 ```bash
-pnpm add -D @nextlyhq/admin-css
+npm install --save-exact --save-dev @nextlyhq/admin-css@alpha
 ```
 
-## Compiling a plugin's admin stylesheet
+Keep it on the same version as your other Nextly packages. It brings its own Tailwind CLI, so you don't need Tailwind on your `PATH`.
 
-The common case is the CLI. Point it at your Tailwind entry file and an output path:
+## Usage
 
-```bash
-nextly-build-admin-css src/admin.css dist/admin.css
-```
-
-It compiles with the Tailwind CLI, scopes every rule under `.nextly-admin`, **refuses
-to emit if any rule escaped the wrapper**, then minifies. The Tailwind CLI is resolved
-from this package's own dependencies, so you do not need Tailwind on your `PATH`.
-
-Wire it into your plugin's build script:
+Point the `nextly-build-admin-css` command at your Tailwind entry file and an output path, in your plugin's `package.json`:
 
 ```json
 {
@@ -53,9 +27,9 @@ Wire it into your plugin's build script:
 }
 ```
 
-## Using the scoping functions directly
+It compiles with Tailwind, scopes every rule under `.nextly-admin`, checks the result, and minifies it. Declare the output as your plugin's `admin.styles`.
 
-If you have your own build pipeline, the same functions are exported:
+With a build pipeline of your own, call the same functions:
 
 ```js
 import { scopeCss, checkAdminStyles } from "@nextlyhq/admin-css";
@@ -69,32 +43,25 @@ for (const issue of issues) {
 }
 ```
 
-| Export                                     | What it does                                                                                                                                                                                                                                               |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scopeCss(css, scope?)`                    | Scopes every rule in a stylesheet under `.nextly-admin`                                                                                                                                                                                                    |
-| `checkAdminStyles({ css })`                | Returns `{ severity, message }[]` for rules that escaped the wrapper, and for hardcoded colors that should be `--nx-*` tokens                                                                                                                              |
-| `findUnscopedRules(css, scope?)`           | Lists the rules that escaped, for reporting                                                                                                                                                                                                                |
-| `scopeSelector(selector, scope?)`          | Scopes one selector                                                                                                                                                                                                                                        |
-| `isScoped(selector, scope?)`               | Whether one selector is already scoped                                                                                                                                                                                                                     |
-| `splitTopLevel(selector)`                  | Splits a selector list on top-level commas                                                                                                                                                                                                                 |
-| `confineVariantClasses(css, scope?)`       | Keeps Tailwind variant classes inside the scope                                                                                                                                                                                                            |
-| `namespaceInternalProperties(css, prefix)` | Namespaces internal custom properties                                                                                                                                                                                                                      |
-| `prefixKeyframes(css, prefix)`             | Prefixes `@keyframes` names so they cannot collide                                                                                                                                                                                                         |
-| `isolateAdminStylesheet(css, { prefix? })` | The admin stylesheet's whole sequence: scopes, prefixes keyframes and registered properties, adds the shield that reverts a host's element rules (`h2 { ... }`) inside the admin but outside the Page Builder's canvas, then throws on a rule that escaped |
-| `hasHostElementShield(css)`                | Whether a stylesheet, source or minified, still carries that shield with its full weight                                                                                                                                                                   |
-| `ADMIN_NAME_PREFIX`                        | The prefix the admin's stylesheet gives those names (`nx-`)                                                                                                                                                                                                |
+`findUnscopedRules(css)` lists the rules that escaped, and `scopeSelector(selector)` and `isScoped(selector)` work on one selector. The other exports are steps of the admin's own build.
 
-## Related packages
+## Before you use it
 
-- [`@nextlyhq/admin`](../admin) — the admin dashboard these styles belong to
-- [`@nextlyhq/plugin-sdk`](../plugin-sdk) — building a plugin that contributes admin UI
-- [`@nextlyhq/eslint-plugin`](../eslint-plugin) — keeps admin UI on the design-token system
+- **The command refuses to write the file** when a rule escapes `.nextly-admin` or a colour property holds a hardcoded colour. Use the `--nx-*` tokens through `var()` or the token utilities, so your styles follow light and dark mode.
 
 ## Documentation
 
-- [Plugin admin UI](https://nextlyhq.com/docs/plugins/admin-ui)
-- [Admin customization](https://nextlyhq.com/docs/admin/customization)
+- [Styling your admin UI](https://nextlyhq.com/docs/plugins/admin-ui#styling-your-admin-ui): the token preset, the safelisted utilities and `admin.styles`
+
+## Related packages
+
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
+- [`@nextlyhq/plugin-sdk`](https://www.npmjs.com/package/@nextlyhq/plugin-sdk): for building a plugin that adds admin UI
+- [`@nextlyhq/ui`](https://www.npmjs.com/package/@nextlyhq/ui): the components and design tokens
+- [`@nextlyhq/eslint-plugin`](https://www.npmjs.com/package/@nextlyhq/eslint-plugin): lint rules that keep admin UI on the tokens
 
 ## License
 
-[MIT](../../LICENSE.md)
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

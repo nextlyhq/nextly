@@ -16,11 +16,13 @@ import type { eq as drizzleEq } from "drizzle-orm";
 import { getDialectTables } from "../../database/index";
 import { resolveRelations } from "../../database/resolve-relations";
 import { container } from "../../di/container";
+import { appPasswordRule } from "../../di/password-digester";
 import type { NextlyServiceConfig } from "../../di/register";
 import {
   buildAuditLogWriter,
   isStrategyName,
 } from "../../domains/audit/audit-log-writer";
+import { mayConnectAIApps } from "../../domains/command-door/ai-app-connectors";
 import type { LimitStore } from "../../domains/limits/limit-store";
 import { NextlyError } from "../../errors";
 import { getHookRegistry } from "../../hooks/hook-registry";
@@ -31,7 +33,7 @@ import {
 } from "../../middleware/rate-limit";
 import {
   bootNameOf,
-  NO_PLUGIN_GRANTS,
+  readPluginGrants,
   type PluginGrants,
 } from "../../plugins/plugin-consent";
 import {
@@ -48,13 +50,20 @@ import {
 } from "../../shared/lib/run-adapter-transaction";
 import type { AuthUser } from "../../types/auth";
 import { readProxyTrustSettings } from "../../utils/proxy-trust";
+import {
+  createCliCredentialService,
+  type CliCredentialService,
+} from "../cli-credentials/service";
+import { cliCredentialStore } from "../cli-credentials/store";
 import { passwordCredentialDeps } from "../credentials/credential-deps";
 import { verifyCredentials } from "../credentials/verify-credentials";
+import { validatePasswordStrength } from "../password";
 import { ChallengeRegistry } from "../pipeline/challenge";
 import { AuthHookRegistry } from "../pipeline/hooks";
 import { createPasswordStrategy } from "../pipeline/password-strategy";
 import { databaseSpentChallenges } from "../pipeline/spent-challenges";
 import type { AuthHooks, ChallengeDefinition } from "../pipeline/types";
+import { readPluginAiAccess, type PluginAiAccess } from "../plugin-ai-access";
 import type { AccountState } from "../session/account-state";
 import { readSessionRoles } from "../session/read-session-roles";
 import type { SessionRoles } from "../session/session-roles";
@@ -73,7 +82,18 @@ import type { SetupHandlerDeps } from "./setup";
 
 /** The router's dependencies as Nextly builds them: always with a setup token store. */
 export type BridgedAuthRouterDeps = AuthRouterDeps &
-  Required<Pick<AuthRouterDeps, "setupToken">>;
+  Required<Pick<AuthRouterDeps, "setupToken">> & {
+    /**
+     * The token service AI-app passes are issued from, for
+     * `ctx.auth.aiAppPasses`: built per call over the container's adapter
+     * and the site's secret, so a rotated secret applies at once.
+     */
+    aiAppCredentials: () => CliCredentialService;
+    /** The site's AI access setting as it is now, for `ctx.auth.aiAccess`. */
+    aiAccess: () => Promise<PluginAiAccess>;
+    /** Whether the site lets this person connect AI apps now. */
+    mayConnectAIApps: (userId: string) => Promise<boolean>;
+  };
 
 /**
  * Build AuthRouterDeps from the DI container services.
@@ -95,6 +115,9 @@ export function buildAuthRouterDeps(
     | "challengeTokenTTL"
     | "maxChallengeAttempts"
     | "authUi"
+    | "aiAppCredentials"
+    | "aiAccess"
+    | "mayConnectAIApps"
   > = {
     // The password sign-in's lookup, attempt counting and limits — shared
     // with the Direct API's `login`, so the two count and refuse alike.
@@ -389,6 +412,20 @@ export function buildAuthRouterDeps(
           return await authService.verificationTokenOwner(token);
         case "invite":
           return await authService.inviteTokenOwner(token);
+        case "first-admin": {
+          // Read without spending it, from core's secrets; loaded only for this route.
+          const { firstAdminLinkOwner } = await import(
+            "../first-admin-link/awaiting-password"
+          );
+          return await firstAdminLinkOwner(
+            getService("adapter"),
+            {
+              NEXTLY_SECRET: env.NEXTLY_SECRET,
+              NEXTLY_SECRET_PREVIOUS: env.NEXTLY_SECRET_PREVIOUS,
+            },
+            token
+          );
+        }
       }
     },
 
@@ -400,6 +437,44 @@ export function buildAuthRouterDeps(
     setInitialPassword: async (userId, newPassword) => {
       const authService = getService("authService");
       return await authService.setInitialPassword(userId, newPassword);
+    },
+
+    // Core's one-purpose secrets over the app's adapter and secrets, as the
+    // command that printed the link minted it with. Loaded when a link is
+    // redeemed, so no other request's module graph grows for it.
+    spendFirstAdminLink: async token => {
+      const { firstAdminLinkSecrets, spendFirstAdminLink } = await import(
+        "../first-admin-link/first-admin-link"
+      );
+      return spendFirstAdminLink(
+        firstAdminLinkSecrets({
+          adapter: () => getService("adapter"),
+          // Read through the validated environment, as a plugin's secrets are.
+          env: {
+            NEXTLY_SECRET: env.NEXTLY_SECRET,
+            NEXTLY_SECRET_PREVIOUS: env.NEXTLY_SECRET_PREVIOUS,
+          },
+        }),
+        token
+      );
+    },
+
+    // The one answer to who a link is for, the command's too.
+    firstAdminAwaitingPassword: async userId => {
+      const { firstAdminAwaitingPassword } = await import(
+        "../first-admin-link/awaiting-password"
+      );
+      return (
+        (await firstAdminAwaitingPassword(getService("adapter"), {
+          id: userId,
+        })) !== null
+      );
+    },
+
+    // The rule every password the app sets is judged by: its hasher's.
+    passwordRuleBreaks: password => {
+      const judged = validatePasswordStrength(password, appPasswordRule());
+      return judged.ok ? [] : judged.errors;
     },
 
     changePassword: async (userId, currentPassword, newPassword) => {
@@ -582,6 +657,17 @@ export function buildAuthRouterDeps(
     challengeTokenTTL: 300,
     maxChallengeAttempts: 5,
     authUi: aggregateAuthUi(config?.plugins ?? []),
+    aiAppCredentials: () =>
+      createCliCredentialService({
+        store: cliCredentialStore(getService("adapter")),
+        secret: env.NEXTLY_SECRET || "",
+      }),
+    aiAccess: () => readPluginAiAccess(getService("metaService")),
+    mayConnectAIApps: userId =>
+      mayConnectAIApps(
+        { adapter: getService("adapter"), meta: getService("metaService") },
+        userId
+      ),
   };
 }
 
@@ -747,21 +833,6 @@ async function deleteRefreshTokens(
   await serializeOnSqlite(adapter, () =>
     adapter.getDrizzle().delete(refreshTokens).where(condition)
   );
-}
-
-/**
- * The grants the boot registered, or none when the container holds no boot:
- * a context built without one is granted nothing.
- */
-function readPluginGrants(getService: (name: string) => unknown): PluginGrants {
-  try {
-    return (
-      (getService("pluginGrants") as PluginGrants | undefined) ??
-      NO_PLUGIN_GRANTS
-    );
-  } catch {
-    return NO_PLUGIN_GRANTS;
-  }
 }
 
 /**

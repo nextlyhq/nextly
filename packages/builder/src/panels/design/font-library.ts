@@ -239,12 +239,6 @@ export function fontTokenRows(
     }));
 }
 
-/** One thing worth saying about one mode of one token. */
-export interface TokenNote {
-  readonly mode: TokenMode;
-  readonly text: string;
-}
-
 /** Whether a single reading is one an author should look at. */
 function needsAttention(reading: StackReading): boolean {
   if (reading.kind === "invalid") return true;
@@ -252,41 +246,6 @@ function needsAttention(reading: StackReading): boolean {
   // the parent's font — so it names no typeface and needs no comment.
   if (reading.kind === "keyword") return false;
   return reading.firstChoice?.source === "not-provided";
-}
-
-/** What to say about one reading, or nothing when it is working as written. */
-function noteFor(reading: StackReading, value: string): string | undefined {
-  if (reading.kind === "invalid") {
-    return `"${value}" is not a font-family value a browser will read, so this variable applies nothing.`;
-  }
-  if (reading.kind === "keyword") return undefined;
-  const first = reading.firstChoice;
-  if (first?.source !== "not-provided") return undefined;
-  // Branching on whether a later family EXISTS. Telling an author of a
-  // single-family stack that readers "see the next family in the list" names an
-  // entry that is not there, and points them at a fallback they never wrote.
-  const consequence = reading.hasFallback
-    ? "Readers without it installed see the next font in the list instead."
-    : "Readers without it installed see the browser\u2019s default font instead.";
-  return `${first.family} is the font this variable asks for first, and this site has no file for it. ${consequence}`;
-}
-
-/**
- * Everything worth saying about one token, one entry per affected mode.
- *
- * A list rather than a string because a token can be sound in light and not in
- * dark, and one sentence for both would have to name a mode it did not check.
- */
-export function tokenNotes(row: FontTokenRow): readonly TokenNote[] {
-  const notes: TokenNote[] = [];
-  const light = noteFor(row.reading, row.token.values.light);
-  if (light !== undefined) notes.push({ mode: "light", text: light });
-  const dark = row.token.values.dark;
-  if (row.darkReading !== undefined && dark !== undefined) {
-    const darkNote = noteFor(row.darkReading, dark);
-    if (darkNote !== undefined) notes.push({ mode: "dark", text: darkNote });
-  }
-  return notes;
 }
 
 /**
@@ -308,6 +267,16 @@ export function rowsNeedingAttention(
 
 /** Where a family on the site came from, in the editor's terms. */
 export type FamilyOrigin = "google" | "upload" | "code";
+
+/**
+ * Where a family came from, in the words the Fonts screen says it: its
+ * table's From and its details read this one map.
+ */
+export const FAMILY_FROM_WORDS: Readonly<Record<FamilyOrigin, string>> = {
+  google: "Google Fonts",
+  upload: "Uploaded",
+  code: "Your site's code",
+};
 
 /** One family the site loads, as the Fonts tab lists it. */
 export interface SiteFamily {
@@ -491,21 +460,6 @@ export function cutName(weight?: string, style?: string): string {
   return `${name} Italic ${String(value)}`;
 }
 
-/** Where a family came from, in words. */
-function originWords(origin: FamilyOrigin): string {
-  if (origin === "google") return "from Google Fonts";
-  if (origin === "upload") return "uploaded";
-  return "set in your site\u2019s code";
-}
-
-/** A family in words, for its row's accessible name. */
-export function familyDescription(family: SiteFamily): string {
-  const cuts = [
-    ...new Set(family.faces.map(face => cutName(face.weight, face.style))),
-  ];
-  return `${family.family}, ${styleCount(family.faces)}: ${cuts.join(", ")}, ${originWords(family.origin)}`;
-}
-
 /** The stored faces without one family's, matched as CSS matches a family. */
 export function withoutFamily(
   faces: readonly FontFaceDef[],
@@ -552,20 +506,6 @@ function roleGeneric(category: string | undefined): string {
  */
 export function roleStack(family: string, category?: string): string {
   return `"${cssString(family)}", ${roleGeneric(category)}`;
-}
-
-/**
- * Whether the faces draw an upright bold: some upright face at weight 600 or
- * heavier, which a browser picks for a bold heading rather than thickening a
- * lighter one. An italic bold leaves upright headings thickened.
- */
-export function drawsBold(faces: readonly FontFaceDef[]): boolean {
-  return emittableFaces(faces).some(face => {
-    if (slanted(face.style)) return false;
-    // A variable face's heavier end, which may fall between named weights.
-    const [low, high = low] = weightNumbers(face.weight);
-    return high !== undefined && high >= 600;
-  });
 }
 
 /** The specimen, one sentence with ascenders, descenders and round forms. */

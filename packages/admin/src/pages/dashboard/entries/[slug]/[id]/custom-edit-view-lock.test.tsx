@@ -81,7 +81,13 @@ vi.mock("@admin/components/features/releases/ScheduleDocumentAction", () => ({
 }));
 
 let collectionSchema: Record<string, unknown> = {};
-vi.mock("@admin/hooks/queries/useCollections", () => ({
+// The module's real exports stay: the entry page reaches the content trail,
+// whose menu query is keyed by `collectionKeys`. Only the schema read is set
+// by each case.
+vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useCollections")
+  >()),
   useCollectionSchema: () => ({
     data: collectionSchema,
     isLoading: false,

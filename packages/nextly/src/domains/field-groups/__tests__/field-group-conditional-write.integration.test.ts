@@ -27,6 +27,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -53,11 +54,15 @@ for (const dialect of getConfiguredTestDialects()) {
     async function seed() {
       current = await createTestNextly({ dialect });
       const registry = current.getService("fieldGroupRegistryService");
-      await current.nextly.fieldGroups.create({
-        slug,
-        label: "Conditional write",
-        fields: FIELDS,
-      });
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug,
+          label: "Conditional write",
+          fields: FIELDS,
+        }
+      );
       const row = await registry.getComponent(slug);
       return { registry, row };
     }

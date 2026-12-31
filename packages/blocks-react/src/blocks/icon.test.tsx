@@ -10,13 +10,16 @@
  *
  * @module icon.test
  */
+import { migrateDocument, type BlockNode } from "@nextlyhq/blocks-engine";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { createStandaloneContext, type PageContext } from "../context";
 import { resolveLucideIcon } from "../icons/lucide";
 
-import { iconSpokenName, renderIcon, type IconProps } from "./icon";
+import { migrationSourceFor, type BlockResolver } from "../resolver";
+
+import { icon, iconSpokenName, renderIcon, type IconProps } from "./icon";
 
 async function draw(
   props: IconProps,
@@ -78,6 +81,52 @@ describe("core/icon", () => {
       await draw({ icon: "lucide:circle-arrow-up", href: "/top" })
     ).querySelector("a");
     expect(unlabelled?.getAttribute("aria-label")).toBe("Circle arrow up");
+  });
+
+  it("hides an icon marked decorative, even one holding a name from before", async () => {
+    const svg = (
+      await draw({
+        icon: "lucide:truck",
+        label: "Free delivery",
+        decorative: true,
+      })
+    ).querySelector("svg");
+    expect(svg?.getAttribute("aria-hidden")).toBe("true");
+    expect(svg?.hasAttribute("role")).toBe(false);
+    expect(svg?.hasAttribute("aria-label")).toBe(false);
+  });
+
+  it("names an icon marked named as an image, by the icon's own name until it has one", async () => {
+    const named = (
+      await draw({
+        icon: "lucide:truck",
+        label: "Free delivery",
+        decorative: false,
+      })
+    ).querySelector("svg");
+    expect(named?.getAttribute("role")).toBe("img");
+    expect(named?.getAttribute("aria-label")).toBe("Free delivery");
+
+    // Marked named, a name not yet given: an image is never left unnamed.
+    const unnamed = (
+      await draw({ icon: "lucide:truck", label: "", decorative: false })
+    ).querySelector("svg");
+    expect(unnamed?.getAttribute("role")).toBe("img");
+    expect(unnamed?.getAttribute("aria-label")).toBe("Truck");
+    expect(unnamed?.hasAttribute("aria-hidden")).toBe(false);
+  });
+
+  it("never hides a linked icon, marked decorative or not", async () => {
+    const link = (
+      await draw({
+        icon: "lucide:truck",
+        label: "Our Instagram",
+        decorative: true,
+        href: "https://instagram.com/example",
+      })
+    ).querySelector("a");
+    expect(link?.getAttribute("aria-label")).toBe("Our Instagram");
+    expect(link?.hasAttribute("aria-hidden")).toBe(false);
   });
 
   it("draws nothing, still as one element, for an icon the host does not draw", async () => {
@@ -152,5 +201,56 @@ describe("core/icon", () => {
     expect(iconSpokenName("circle-arrow-out-up-right")).toBe(
       "Circle arrow out up right"
     );
+  });
+});
+
+describe("an icon stored before decorative was a choice", () => {
+  const resolver = {
+    get: (name: string) => (name === icon.name ? (icon as never) : undefined),
+  } as BlockResolver;
+
+  /** The icon's props once read as every reader of the page reads it. */
+  function upgraded(props: Record<string, unknown>): Record<string, unknown> {
+    const node = { id: "i", type: icon.name, version: 1, props } as BlockNode;
+    const { doc } = migrateDocument(
+      { formatVersion: 1, kind: "page", nodes: [node] },
+      migrationSourceFor(resolver)
+    );
+    expect(doc.nodes[0]?.version).toBe(icon.version);
+    return doc.nodes[0]?.props ?? {};
+  }
+
+  it("is marked named where it had a label, and left to read as before where it had none", () => {
+    expect(
+      upgraded({ icon: "lucide:truck", label: "Free delivery" }).decorative
+    ).toBe(false);
+    // No label stored: one a binding fills is read when the page is drawn,
+    // after the upgrade, so the choice is left to that reading.
+    expect(upgraded({ icon: "lucide:star", label: "" })).toEqual({
+      icon: "lucide:star",
+      label: "",
+    });
+    expect(upgraded({ icon: "lucide:star" })).not.toHaveProperty("decorative");
+  });
+
+  it("keeps an icon named whose label a binding fills, as it was before", async () => {
+    // Upgraded with no label stored, then drawn with the label its binding
+    // gave it, as the page fills bindings after upgrading.
+    const props = upgraded({ icon: "lucide:truck", label: "" });
+    const svg = (
+      await draw({ ...(props as IconProps), label: "Free delivery" })
+    ).querySelector("svg");
+    expect(svg?.getAttribute("role")).toBe("img");
+    expect(svg?.getAttribute("aria-label")).toBe("Free delivery");
+  });
+
+  it("says what it said before, read with or without the upgrade", async () => {
+    for (const props of [
+      { icon: "lucide:star", label: "" },
+      { icon: "lucide:truck", label: "Free delivery" },
+    ]) {
+      const before = (await draw(props)).innerHTML;
+      expect((await draw(upgraded(props) as IconProps)).innerHTML).toBe(before);
+    }
   });
 });

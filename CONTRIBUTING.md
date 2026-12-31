@@ -39,13 +39,13 @@ We don't yet have a formal RFC process; significant proposals are discussed in G
 
 ### Prerequisites
 
-- Node.js `^22.12.0 || >=24.0.0` (Node 24 LTS recommended, and
-  pinned at 24.22.1 in `.nvmrc` — `nvm use` picks it up). The ranges are
+- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (Node 24 LTS recommended, and
+  pinned at 24.24.0 in `.nvmrc` — `nvm use` picks it up). The ranges are
   disjoint on purpose: they mirror what the test environment supports, so the
-  23.x line is excluded rather than merely untested, and Node 20 is not
-  supported. That range is what the PUBLISHED packages support; 24.22.1 is
+  23.x and 25.x lines are excluded rather than merely untested, and Node 20 is
+  not supported. That range is what the PUBLISHED packages support; 24.24.0 is
   what contributors and CI run, and the two move independently.
-- pnpm 12.5.1, pinned as `packageManager` in `package.json`. Do not install a
+- pnpm 12.29.0, pinned as `packageManager` in `package.json`. Do not install a
   pnpm yourself: `corepack enable` once, and every `pnpm` in the repo resolves
   to the pinned version. pnpm 10+ also self-corrects to it. Settings live in
   `pnpm-workspace.yaml`, since pnpm reads only auth and registry settings from
@@ -69,6 +69,8 @@ pnpm dev:app
 ```
 
 That is it. `pnpm dev:app` runs pre-flight checks, syncs the SQLite schema, seeds a small demo dataset (1 super-admin, 5 posts, 2 categories, 3 tags, 2 media), then spawns `next dev`. First request to `/admin` issues a session cookie automatically (devAutoLogin), so no login form, no setup wizard. Wall-clock time on a stock machine: roughly one minute from clone to logged-in dashboard.
+
+Anonymous usage data from any build of this repository, however it is started, goes to Nextly's test project, never to production: only a published release, stamped by its publish step (`scripts/release/stamp-usage-build.mjs`), sends to production. The scripts under `scripts/` that start the playground or a CLI also set `NEXTLY_TELEMETRY_PROJECT=test` (`scripts/usage-data-test-project.mjs`), so working on Nextly never counts as a real install.
 
 The dev super-admin is `dev@nextly.local` / `DevPassword123!` if you ever need to log in by hand.
 
@@ -158,7 +160,6 @@ nextly/
 │   ├── adapter-drizzle/     # Drizzle ORM adapter
 │   ├── storage-s3/          # S3-compatible storage
 │   ├── storage-vercel-blob/ # Vercel Blob storage
-│   ├── storage-uploadthing/ # UploadThing storage
 │   ├── plugin-form-builder/ # Form builder plugin
 │   ├── create-nextly-app/   # CLI scaffold
 │   ├── telemetry/           # Telemetry helper
@@ -168,6 +169,10 @@ nextly/
 ├── scripts/                 # Monorepo scripts
 └── docs/                    # Documentation
 ```
+
+Each published package's `README.md` is its npm page. Write it from
+[`.github/package-readme-template.md`](./.github/package-readme-template.md): one line on what
+the package does, the alpha note, install, one example, then links to the docs.
 
 ---
 
@@ -209,8 +214,18 @@ This starts:
 - PostgreSQL 17 on port 5435 (current latest)
 - PostgreSQL 16 on port 5433 (legacy default; will be removed in v2)
 - MySQL 8.0 on port 3307
+- PgBouncer in transaction mode on port 6435, in front of PostgreSQL 17
 
 SQLite is in-memory and needs no service.
+
+The suites that prove a feature holds behind a transaction-mode pooler (such
+as Neon's pooled URL or Supabase's transaction mode) run only when
+`TEST_PGBOUNCER_URL` is set beside the PostgreSQL 17 URL, and skip otherwise:
+
+```bash
+TEST_PGBOUNCER_URL=postgres://postgres:postgres@localhost:6435/nextly_test \
+  pnpm test:integration:postgres17
+```
 
 **Step 2:** Run integration tests against the dialect of your choice
 

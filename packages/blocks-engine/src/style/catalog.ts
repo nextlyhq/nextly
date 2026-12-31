@@ -24,6 +24,7 @@ import {
   APPEAR_START_PROPERTY,
   APPEAR_STARTS,
 } from "./appear";
+import { MENU_STYLE_PROPERTIES } from "./catalog-menu";
 import type {
   ColorLeaf,
   CssValueLeaf,
@@ -439,7 +440,9 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
   {
     property: "gap",
     group: "layout",
-    appliesWhen: ["flex-or-grid-container"],
+    // In block flow the compiler writes it as the top margin of each block
+    // after the first (`style/flow-gap`), so it applies there too.
+    appliesWhen: ["flex-or-grid-container", "block-container"],
     shape: dimension("gap", {
       keywords: ["normal"],
       maxParts: 2,
@@ -875,6 +878,25 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     summary: "Whether the icon sits before or after each section's title.",
   },
   {
+    property: "iconSize",
+    // Its own group, offered only by a block that draws an icon beside its
+    // text (a Button). Each writes a custom property the block's icon reads,
+    // so a state or a look that sets it reaches the icon, which is not the
+    // element these styles land on.
+    group: "icon",
+    appliesWhen: ["always"],
+    shape: dimension("--nx-pb-button-icon-size"),
+    summary: "How large the icon beside the text is.",
+  },
+  {
+    property: "iconGap",
+    group: "icon",
+    appliesWhen: ["always"],
+    // Named for a gap, so an editor offers the site's spacing values.
+    shape: dimension("--nx-pb-button-icon-gap"),
+    summary: "The space between the icon and the text.",
+  },
+  {
     property: "textDecoration",
     group: "typography",
     appliesWhen: ["always"],
@@ -1108,6 +1130,44 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     summary: "Geometric transforms such as translate, scale, or rotate.",
   },
   {
+    property: "cursor",
+    group: "effects",
+    // The pointer's shape over the element, which any element can set.
+    appliesWhen: ["always"],
+    // CSS's keywords, less three kinds: an image (`url()`); `none`, which
+    // hides the pointer, over the canvas while editing as well, and leaves a
+    // visitor unable to see where they are pointing; and the resize arrows
+    // named by compass point (`n-resize` to `nwse-resize`), since the catalog
+    // says directions as start and end, never as screen directions.
+    // `col-resize` and `row-resize` say the two axes in its own terms.
+    shape: keyword("cursor", [
+      "auto",
+      "default",
+      "context-menu",
+      "help",
+      "pointer",
+      "progress",
+      "wait",
+      "cell",
+      "crosshair",
+      "text",
+      "vertical-text",
+      "alias",
+      "copy",
+      "move",
+      "no-drop",
+      "not-allowed",
+      "grab",
+      "grabbing",
+      "all-scroll",
+      "col-resize",
+      "row-resize",
+      "zoom-in",
+      "zoom-out",
+    ]),
+    summary: "The pointer's shape over the element, such as a hand or a cross.",
+  },
+  {
     property: "transition",
     group: "effects",
     appliesWhen: ["always"],
@@ -1199,6 +1259,9 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     ]),
     summary: "Opt the element in as a query container for its descendants.",
   },
+
+  // --- menu: a Menu's parts, kept in their own module.
+  ...MENU_STYLE_PROPERTIES,
 ];
 
 // --- Lookups ----------------------------------------------------------------

@@ -149,7 +149,11 @@ describe("custom CSS, judged on every write that adds or changes it", () => {
     expect(
       await issuesOf(pageWith([block("a", BLOCK_CSS)], PAGE_CSS), manager)
     ).toEqual([]);
-    expect(manager.asked).toEqual(["manage-page-builder-site"]);
+    // The site settings permission, then the role's "Edit code" switch.
+    expect(manager.asked).toEqual([
+      "manage-page-builder-site",
+      "edit-page-builder-code",
+    ]);
     // Trusted code, which the write's own access lets through.
     expect(
       await issuesOf(pageWith([], PAGE_CSS), caller("system", true))

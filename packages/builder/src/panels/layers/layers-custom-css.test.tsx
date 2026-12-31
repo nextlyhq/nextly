@@ -17,7 +17,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { useEditorState } from "../../editor-state";
+import { useEditorState } from "../../store/editor-state";
 
 import { LayersPanel } from "./layers-panel";
 

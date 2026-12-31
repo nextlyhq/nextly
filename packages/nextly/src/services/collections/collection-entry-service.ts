@@ -47,6 +47,7 @@ import { CollectionBulkService } from "../../domains/collections/services/collec
 import { CollectionHookService } from "../../domains/collections/services/collection-hook-service";
 import {
   CollectionMutationService,
+  type EntryUpdateJudgement,
   type FieldRewriteCall,
 } from "../../domains/collections/services/collection-mutation-service";
 import { CollectionQueryService } from "../../domains/collections/services/collection-query-service";
@@ -67,6 +68,7 @@ import {
   publishValueRefusal,
   type PublishPartsRequest,
 } from "../../domains/collections/services/publish-parts";
+import type { UpdateDryRun } from "../../domains/collections/services/update-dry-run";
 import type { DynamicCollectionService } from "../../domains/dynamic-collections";
 import type { SanitizedLocalizationConfig } from "../../domains/i18n/config/types";
 import { EVERY_LOCALE } from "../../domains/i18n/locale-selector";
@@ -74,12 +76,15 @@ import {
   type LocalizationSource,
   localizationNow,
 } from "../../domains/i18n/localization-source";
+import type { SuggestionAcceptance } from "../../domains/i18n/pipeline/acceptance";
+import { storedForWriteRules } from "../../domains/i18n/pipeline/document-access";
 import {
   readInFirstPublishedLanguage,
   readOfEveryLanguage,
 } from "../../domains/i18n/read-in-language";
 import { resolveLocaleChain } from "../../domains/i18n/resolve-locale";
 import { releaseVisibilityFor } from "../../domains/releases/release-visibility";
+import { ReleasesRepository } from "../../domains/releases/releases-repository";
 import type { RetentionRunner } from "../../domains/retention/runner";
 import type { FieldSources } from "../../domains/versions/restored-from";
 import type { WebhookFastDrainScheduler } from "../../domains/webhooks/after-drain";
@@ -89,6 +94,7 @@ import type {
   CacheRevalidator,
   RevalidationIntent,
 } from "../../revalidation/types";
+import { withRevealedEntries } from "../../revalidation/unpublished-entries";
 import type { ValidationIssue } from "../../shared/lib/entry-validation";
 import { applyFieldWriteAccess } from "../../shared/lib/field-level-registry";
 import type { HiddenFieldPaths } from "../../shared/lib/filterable-fields";
@@ -206,6 +212,8 @@ export class CollectionEntryService extends BaseService {
   private readonly hookService: CollectionHookService;
   private readonly queryService: CollectionQueryService;
   private readonly mutationService: CollectionMutationService;
+  /** What a due release shows, for the expiry of a write that changed no public status. */
+  private readonly dueReleases: ReleasesRepository;
   private readonly bulkService: CollectionBulkService;
 
   /** The site's languages as they are now: the source may be the language registry. */
@@ -276,6 +284,7 @@ export class CollectionEntryService extends BaseService {
     // would reload the earliest scheduled instant on every request and lose the
     // entire point of having one.
     const releaseVisibility = releaseVisibilityFor(adapter);
+    this.dueReleases = new ReleasesRepository(adapter);
 
     this.queryService = new CollectionQueryService(
       adapter,
@@ -291,7 +300,11 @@ export class CollectionEntryService extends BaseService {
       // The write's own judgement, asked when the read shows a pending change
       // to a caller who may publish and not update. Read when a read asks it,
       // after the mutation service below exists.
-      args => this.mutationService.workingDraftPromotionRefused(args)
+      args => this.mutationService.workingDraftPromotionRefused(args),
+      // The judgement a publish of one language alone is refused by when its
+      // change kept whole edits shared values, asked by the editor read of
+      // that language so both give one answer.
+      args => this.mutationService.wholeChangeEditsShared(args)
     );
     this.mutationService = new CollectionMutationService(
       adapter,
@@ -323,6 +336,7 @@ export class CollectionEntryService extends BaseService {
     translationStatus?: boolean;
     where?: unknown;
     translations?: "all";
+    otherLanguagesAskedAlone?: boolean;
   }) {
     return readLanguagesFor(
       this.localization,
@@ -373,7 +387,13 @@ export class CollectionEntryService extends BaseService {
       hookExemptRead?: HookExemptRead;
     } /** The sort, offset and hidden fields, as the query service reads them. */ & Pick<
       Parameters<CollectionQueryService["listEntries"]>[0],
-      "sort" | "offset" | "unknownSort" | "hiddenFields" | "countUpTo"
+      | "sort"
+      | "offset"
+      | "unknownSort"
+      | "hiddenFields"
+      | "countUpTo"
+      | "translationQueueFilter"
+      | "preHookRows"
     >
   ): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     return (
@@ -548,6 +568,14 @@ export class CollectionEntryService extends BaseService {
     translations?: "all";
     /** Attach `_details`; see `CollectionQueryService.getEntry`. */
     details?: boolean;
+    /**
+     * A read of every translation judged in `locale` alone, each other
+     * language asked alone and withheld where refused (`readLanguagesFor`).
+     * The translation page's read only.
+     *
+     * @internal
+     */
+    otherLanguagesAskedAlone?: boolean;
   }) {
     // Rules are judged in the languages the read was asked in, `locale=all`
     // included; the query reads what that request stands for.
@@ -763,7 +791,19 @@ export class CollectionEntryService extends BaseService {
     try {
       // Await so a Promise-returning revalidator finishes here; `revalidateTag`
       // is synchronous, so this adds no latency for the common case.
-      await revalidator.flush(intents);
+      await revalidator.flush(
+        // Asked now, as the expiry is sent, so a release that fell due since
+        // the write is counted; and outside its transaction, as the lookup
+        // takes a connection of its own.
+        await withRevealedEntries(intents, (collection, entryIds) =>
+          this.dueReleases.heldByDueRelease({
+            scopeKind: "collection",
+            scopeSlug: collection,
+            entryIds,
+            now: new Date(),
+          })
+        )
+      );
     } catch (error) {
       this.logger.error("Cache revalidation failed after a write", { error });
     }
@@ -798,6 +838,13 @@ export class CollectionEntryService extends BaseService {
        * publish transition gate (create-as-published) judges the key's OWN grants.
        */
       authenticatedScope?: AuthenticatedScope;
+      /**
+       * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+       * change included, is refused with nothing written (`refuseSaveGoingLive`).
+       *
+       * @internal
+       */
+      staysDraft?: boolean;
     },
     body: Record<string, unknown>,
     depth?: number
@@ -832,6 +879,23 @@ export class CollectionEntryService extends BaseService {
     return this.mutationService.canUpdateEntry(params);
   }
 
+  /** Fills the slug and the title in `data`, in place, as a create of it does. */
+  async fillSlugAndTitle(params: {
+    collectionName: string;
+    data: Record<string, unknown>;
+    locale?: string;
+  }): Promise<void> {
+    return this.mutationService.fillSlugAndTitle(params);
+  }
+
+  /** Whether a save that names no status keeps the entry, or a new one, a draft. */
+  async saveKeepsDraft(params: {
+    collectionName: string;
+    entryId?: string;
+  }): Promise<boolean> {
+    return this.mutationService.saveKeepsDraft(params);
+  }
+
   /**
    * Whether this user may update the entry, and the same of its row once a
    * transaction has locked it. See the mutation service.
@@ -840,8 +904,21 @@ export class CollectionEntryService extends BaseService {
    */
   judgeEntryUpdate(
     params: Parameters<CollectionMutationService["judgeEntryUpdate"]>[0]
-  ) {
+  ): Promise<EntryUpdateJudgement> {
     return this.mutationService.judgeEntryUpdate(params);
+  }
+
+  /**
+   * Whether this user may update each of these entries, and the same of each
+   * row once a transaction has locked it, read together: the one-entry ask's
+   * answers, keyed by id. See the mutation service.
+   *
+   * @experimental
+   */
+  judgeEntriesUpdate(
+    params: Parameters<CollectionMutationService["judgeEntriesUpdate"]>[0]
+  ): Promise<Map<string, EntryUpdateJudgement>> {
+    return this.mutationService.judgeEntriesUpdate(params);
   }
 
   /**
@@ -910,6 +987,24 @@ export class CollectionEntryService extends BaseService {
   ): ReturnType<CollectionMutationService["entriesWithinWriteFilter"]> {
     return withRuleLanguage(everyLanguageOf(this.localization), () =>
       this.mutationService.entriesWithinWriteFilter(params)
+    );
+  }
+
+  /**
+   * Discard the shared changes waiting in a language's pending work, so the language can be
+   * published alone. See the mutation service.
+   *
+   * @experimental
+   */
+  // Reached through the service container (`getService`), which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async discardSharedChanges(
+    params: Parameters<CollectionMutationService["discardSharedChanges"]>[0]
+  ): ReturnType<CollectionMutationService["discardSharedChanges"]> {
+    // A write to one language's pending work: its rules see that language, as a save of it does.
+    return withRuleLanguage(
+      writeLanguagesFor(this.localization, params.locale ?? undefined),
+      () => this.mutationService.discardSharedChanges(params)
     );
   }
 
@@ -1022,15 +1117,33 @@ export class CollectionEntryService extends BaseService {
        */
       restoredFrom?: FieldSources;
       /**
+       * The suggestion this write accepts (see `pipeline/acceptance`).
+       *
+       * @internal
+       */
+      acceptance?: SuggestionAcceptance;
+      /**
        * Set when this write restores a version: held as the working draft, and
        * refused where the document cannot hold one rather than written live.
        */
       requireHeldDraft?: boolean;
       /**
+       * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+       * change included, is refused with nothing written (`refuseSaveGoingLive`).
+       *
+       * @internal
+       */
+      staysDraft?: boolean;
+      /**
        * The caller's authenticated scope. For a scoped API-key REST write the
        * publish/unpublish transition gate judges the key's OWN grants.
        */
       authenticatedScope?: AuthenticatedScope;
+      /**
+       * @experimental Make the update and roll it back, answering what it
+       * would store (see `update-dry-run`).
+       */
+      dryRun?: UpdateDryRun;
     },
     body: Record<string, unknown>,
     depth?: number
@@ -1056,7 +1169,10 @@ export class CollectionEntryService extends BaseService {
       writeLanguagesFor(this.localization, params.locale),
       () => this.mutationService.updateEntry(params, sent, depth)
     );
-    await this.afterWriteIfRecorded(result, params.disableRevalidate);
+    // A dry run committed nothing, so nothing follows it.
+    if (result.dryRun !== true) {
+      await this.afterWriteIfRecorded(result, params.disableRevalidate);
+    }
     return result;
   }
 
@@ -1148,6 +1264,16 @@ export class CollectionEntryService extends BaseService {
     // save and its hooks must still be handed what was submitted.
     const writable = structuredClone({ ...written });
     if (params.overrideAccess !== true) {
+      // Over the entry as stored in that language, as the save reads its values over it, so a
+      // rule reading a field the save leaves out reads its stored value here as it will there.
+      const entry = await storedForWriteRules(
+        {
+          kind: "collection",
+          slug: params.collectionName,
+          id: params.entryId,
+        },
+        writeLocale
+      );
       // Asked in the language the save writes, as the save itself asks them, so a field rule
       // that answers by language answers here as it will there.
       await withRuleLanguage(
@@ -1162,6 +1288,7 @@ export class CollectionEntryService extends BaseService {
             authenticatedScope: params.authenticatedScope,
             overrideAccess: false,
             id: params.entryId,
+            ...(entry === null ? {} : { entry }),
           })
       );
     }
@@ -1315,8 +1442,14 @@ export class CollectionEntryService extends BaseService {
    * Rebuild the record of which media items every entry of a collection uses,
    * for `nextly media reindex-usage`. Returns how many entries it read.
    */
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
-    return this.mutationService.rebuildMediaUsage(collectionName);
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
+    return this.mutationService.rebuildMediaUsage(
+      collectionName,
+      heldLanguages
+    );
   }
 
   /**
@@ -1372,6 +1505,27 @@ export class CollectionEntryService extends BaseService {
       writeLanguagesFor(this.localization, undefined),
       () => this.mutationService.createEntryInTransaction(tx, params, body)
     );
+  }
+
+  /** See {@link CollectionMutationService.eventDocumentReader}. */
+  eventDocumentReader(
+    collectionName: string
+  ): ReturnType<CollectionMutationService["eventDocumentReader"]> {
+    return this.mutationService.eventDocumentReader(collectionName);
+  }
+
+  /**
+   * The restore write's seam, passed through to the mutation service with the
+   * key its caller handed it; see `CollectionMutationService.restoreEntryOnTx`.
+   * Only the restore write holds the key, so the seam refuses any other caller
+   * that reaches it through this facade.
+   */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  restoreEntryOnTx(
+    ...args: Parameters<CollectionMutationService["restoreEntryOnTx"]>
+  ): ReturnType<CollectionMutationService["restoreEntryOnTx"]> {
+    return this.mutationService.restoreEntryOnTx(...args);
   }
 
   async updateEntryInTransaction(

@@ -12,8 +12,11 @@
  *
  * @module components/features/entries/EntryForm/entry-fields-layout
  */
+import { isFieldGroupFieldType } from "nextly/field-group-type";
+
 import {
   computeFieldsBeside,
+  controllerName,
   type LayoutField,
 } from "@admin/lib/builder/takeoverLayout";
 
@@ -33,7 +36,25 @@ export interface EntryContentField {
   type: string;
   /** The field's label as the form shows it, or its name where it has none. */
   label: string;
+  /**
+   * @experimental Whether the field is drawn beside the page as well: its
+   * collection asks for it (`admin.pageSettings`), and its kind can be drawn
+   * twice at once. Absent where it is in the form alone.
+   */
+  pageSettings?: true;
+  /**
+   * @experimental The field whose value decides whether this one shows
+   * (`admin.condition`). Absent where none does. A surface editing this field
+   * is never offered that one: changing it there could take the surface away.
+   */
+  shownBy?: string;
 }
+
+/** A field as the list of content fields reads it. */
+type NamedLayoutField = LayoutField & {
+  label?: unknown;
+  admin?: { pageSettings?: unknown } | null;
+};
 
 /** The entry page's layout of the document's fields. */
 export interface EntryFieldsLayout {
@@ -46,6 +67,12 @@ export interface EntryFieldsLayout {
   tabOf: (path: string) => EntryFieldTab | null;
   /** The top-level named fields the page's own content draws, in order. */
   contentFields: readonly EntryContentField[];
+  /**
+   * @experimental The fields inside its nameless ones (an unnamed group),
+   * which only arrange them: the form draws each there and nowhere else, so
+   * a surface can name one, and never draw it or leave it out by its name.
+   */
+  arrangedFields: readonly EntryContentField[];
 }
 
 /** The fields drawn as the document's identity rather than its content. */
@@ -65,18 +92,68 @@ function holds(field: LayoutField, name: string): boolean {
   return (field.fields ?? []).some(child => holds(child, name));
 }
 
+/**
+ * The kinds whose input keeps something of its own that the form's value does
+ * not hold. The form stays mounted under a surface beside the page, so a
+ * second drawing of one goes wrong: a repeater's or a component's rows are
+ * stale in the other drawing, an upload's preview and a json field's
+ * half-typed text are lost when one of them goes, and a blocks field is the
+ * way into an editor of its own. A component is asked for by the predicate
+ * beside these, as a stored field spells its type one of two ways.
+ */
+const DRAWN_ONCE: ReadonlySet<string> = new Set([
+  "repeater",
+  "upload",
+  "json",
+  "blocks",
+]);
+
+/**
+ * Whether a field's kind can be drawn in the form and beside the page at
+ * once: every other kind reads the form's value alone. A group is judged by
+ * what it holds, at any depth.
+ */
+function canBeDrawnTwice(field: LayoutField): boolean {
+  const type = field.type ?? "";
+  if (DRAWN_ONCE.has(type) || isFieldGroupFieldType(type)) return false;
+  return (field.fields ?? []).every(canBeDrawnTwice);
+}
+
 /** A content field as a surface names it, or none for a nameless one. */
-function contentFieldOf(
-  field: LayoutField & { label?: unknown }
-): EntryContentField[] {
+function contentFieldOf(field: NamedLayoutField): EntryContentField[] {
   if (typeof field.name !== "string") return [];
+  const shownBy = controllerName(field);
   return [
     {
       name: field.name,
       type: field.type ?? "",
       label: typeof field.label === "string" ? field.label : field.name,
+      ...(field.admin?.pageSettings === true && canBeDrawnTwice(field)
+        ? { pageSettings: true }
+        : {}),
+      ...(shownBy === undefined ? {} : { shownBy }),
     },
   ];
+}
+
+/** The named fields inside the nameless ones of `fields`, at any depth. */
+function arrangedIn(
+  fields: readonly NamedLayoutField[],
+  values: Record<string, unknown>
+): EntryContentField[] {
+  return fields
+    .filter(field => typeof field.name !== "string")
+    .flatMap(field => {
+      const inner = computeFieldsBeside(
+        [...(field.fields ?? [])],
+        null,
+        values
+      );
+      return [
+        ...inner.content.flatMap(contentFieldOf),
+        ...arrangedIn(inner.content, values),
+      ];
+    });
 }
 
 /**
@@ -87,13 +164,14 @@ function contentFieldOf(
  * rule (`computeFieldsBeside`): never a hidden one, or one whose condition
  * is false.
  */
-export function entryFieldsLayout<F extends LayoutField & { label?: unknown }>(
+export function entryFieldsLayout<F extends NamedLayoutField>(
   allFields: readonly F[],
   contentFields: F[],
   takenBy: ReadonlyMap<string, string>,
   values: Record<string, unknown> = {}
 ): EntryFieldsLayout {
   const drawn = new Set<LayoutField>(contentFields);
+  const shown = computeFieldsBeside(contentFields, null, values).content;
   return {
     tabOf: path => {
       const first = path.split(".")[0] ?? "";
@@ -104,10 +182,7 @@ export function entryFieldsLayout<F extends LayoutField & { label?: unknown }>(
       if (tab !== undefined) return { kind: "tab", id: tab };
       return drawn.has(holder) ? { kind: "content" } : null;
     },
-    contentFields: computeFieldsBeside(
-      contentFields,
-      "",
-      values
-    ).content.flatMap(contentFieldOf),
+    contentFields: shown.flatMap(contentFieldOf),
+    arrangedFields: arrangedIn(shown, values),
   };
 }

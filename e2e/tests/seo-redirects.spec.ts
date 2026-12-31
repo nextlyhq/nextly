@@ -109,7 +109,11 @@ test("an address not found shows where its visitor came from, and Ignore sets it
   page,
   baseURL,
 }) => {
-  const missing = `/seo-redirects-missing-${run}`;
+  // Under `/preview/blocks`, whose content route answers each request itself
+  // and so logs its misses with Cache Components on or off; the site root's
+  // public, cached route logs one only under Cache Components (see the
+  // Overview's spec, seo-overview.spec.ts).
+  const missing = `/preview/blocks/seo-redirects-missing-${run}`;
   await page.request.get(`${baseURL}${missing}`, {
     headers: { referer: "https://news.example.org/story?id=7" },
   });

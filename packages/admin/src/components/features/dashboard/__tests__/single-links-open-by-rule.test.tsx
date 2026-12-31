@@ -121,6 +121,12 @@ const CONTACT = {
   label: "Contact details",
   fields: [{ name: "email", type: "email" }, layout],
 };
+const HOURS = {
+  id: "s3",
+  slug: "hours",
+  label: "Opening hours",
+  fields: [{ name: "weekdays", type: "text" }],
+};
 const BUILDER = "/admin/singles/homepage/builder?field=layout";
 
 /** Draws a nav, current at `pathname` as the sidebar's own check reads it. */
@@ -142,7 +148,7 @@ function draw(nav: "singles" | "group", pathname = "/admin") {
 }
 
 beforeEach(() => {
-  lists.singles = [HOMEPAGE, CONTACT];
+  lists.singles = [HOMEPAGE, CONTACT, HOURS];
   lists.readOnly = new Set();
 });
 
@@ -155,11 +161,19 @@ describe("the sidebar's Singles list", () => {
     );
   });
 
-  it("opens a Single whose first field is anything else as its form", () => {
+  it("opens a Single whose page layout comes after its other fields in the builder too", () => {
     draw("singles");
     expect(
       screen.getByRole("link", { name: /Contact details/ })
-    ).toHaveAttribute("href", "/admin/singles/contact");
+    ).toHaveAttribute("href", "/admin/singles/contact/builder?field=layout");
+  });
+
+  it("opens a Single with no page layout as its form", () => {
+    draw("singles");
+    expect(screen.getByRole("link", { name: /Opening hours/ })).toHaveAttribute(
+      "href",
+      "/admin/singles/hours"
+    );
   });
 
   it("opens the form for a reader who may only read the Single", () => {
@@ -183,7 +197,7 @@ describe("a Single in a custom sidebar group", () => {
   it("opens where the sidebar's own list opens it, and is marked current there", () => {
     lists.singles = [
       { ...HOMEPAGE, admin: { sidebarGroup: "site" } },
-      { ...CONTACT, admin: { sidebarGroup: "site" } },
+      { ...HOURS, admin: { sidebarGroup: "site" } },
     ];
     draw("group", "/admin/singles/homepage/builder");
     const homepage = screen.getByRole("link", { name: /Homepage/ });
@@ -192,8 +206,9 @@ describe("a Single in a custom sidebar group", () => {
       "data-active",
       "true"
     );
-    expect(
-      screen.getByRole("link", { name: /Contact details/ })
-    ).toHaveAttribute("href", "/admin/singles/contact");
+    expect(screen.getByRole("link", { name: /Opening hours/ })).toHaveAttribute(
+      "href",
+      "/admin/singles/hours"
+    );
   });
 });

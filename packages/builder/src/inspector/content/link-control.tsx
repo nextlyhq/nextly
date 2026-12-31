@@ -30,9 +30,9 @@ import {
   Label,
   Popover,
   PopoverAnchor,
-  PopoverContent,
   PopoverTrigger,
   Switch,
+  useIsomorphicLayoutEffect,
 } from "@nextlyhq/ui";
 import {
   ChevronRight,
@@ -47,7 +47,10 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
+import { LINK_WORDS, offerAsTheLink } from "../../glossary/words";
+import { BlockPopoverContent } from "../../popups/block-popover";
+import type { EditorState } from "../../store/editor-state";
+import { FieldRow } from "../field-row";
 import { HeldByLock } from "../held-by-lock";
 import {
   lockViewOf,
@@ -68,6 +71,8 @@ import {
   relOthers,
   relTokens,
   relWith,
+  keepTyped,
+  newTabValue,
   withChanges,
   type LinkChanges,
   type LinkGroup,
@@ -75,21 +80,19 @@ import {
   type LinkPick,
   type LinkValue,
 } from "./link-group";
+import {
+  linkKey,
+  useStoredTarget,
+  useTargets,
+  type FindLinkTargets,
+  type StoredLookup,
+  type Targets,
+} from "./link-targets";
 import type { BindableOptions, BindableWrapper } from "./prop-groups";
 
-/** How long typing pauses before the host is asked again. */
-const SEARCH_PAUSE_MS = 150;
-
-/** How many pages and entries one search lists. */
-const TARGETS_SHOWN = 10;
-
-/**
- * How many a lookup of the stored link reads: the host's most, so a page
- * named by its address is found among as many as one read can return.
- */
-const LOOKUP_LIMIT = 20;
-
-type FindLinkTargets = NonNullable<ContentServices["findLinkTargets"]>;
+// The host reads live in their own module; `useStoredTarget` is exported
+// from here too, where its callers have always found it.
+export { useStoredTarget } from "./link-targets";
 
 /**
  * Write the props `changes` names on one block, as one edit, or none of them.
@@ -122,154 +125,6 @@ export function commitLinkChanges(
     id: nodeId,
     patch: { props: withChanges(node.props, changes) },
   });
-}
-
-/** The pages and entries for what is typed, while the list is open. */
-type Targets =
-  | { readonly kind: "idle" }
-  | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly targets: readonly LinkTarget[] }
-  | { readonly kind: "failed" };
-
-/**
- * Read the targets for `search` while `active`, a pause after the last key,
- * cancelling a read a newer one replaces so a slow answer cannot overwrite a
- * later one.
- */
-function useTargets(
-  find: FindLinkTargets | undefined,
-  search: string,
-  active: boolean
-): Targets {
-  const [targets, setTargets] = React.useState<Targets>({ kind: "idle" });
-  React.useEffect(() => {
-    if (!active || find === undefined) return;
-    const controller = new AbortController();
-    setTargets({ kind: "loading" });
-    const timer = setTimeout(() => {
-      find({
-        search: search.trim(),
-        limit: TARGETS_SHOWN,
-        signal: controller.signal,
-      }).then(
-        found => {
-          if (!controller.signal.aborted) {
-            setTargets({ kind: "found", targets: found });
-          }
-        },
-        () => {
-          if (!controller.signal.aborted) setTargets({ kind: "failed" });
-        }
-      );
-    }, SEARCH_PAUSE_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [find, search, active]);
-  return targets;
-}
-
-/** The words a path's last part reads as: `/blog/spring-sale` is "spring sale". */
-function searchWordsOf(path: string): string {
-  const last = path.split(/[?#]/)[0]?.split("/").filter(Boolean).pop() ?? "";
-  return last.replace(/[-_]+/g, " ").trim();
-}
-
-/** A key naming one stored link, so a lookup is made once per link. */
-function linkKey(value: LinkValue): string | undefined {
-  if (value.kind === "entry") return `entry:${value.collection}:${value.id}`;
-  if (value.kind === "address" && linkKindOf(value.href) === "path") {
-    return `path:${value.href}`;
-  }
-  return undefined;
-}
-
-/**
- * What is known of the page or entry a stored link names.
- *
- * - `none`: nothing can be looked up, because the link is a typed address,
- *   or because the host lends no search to look it up with.
- * - `loading`, then `found` or `missing`: the lookup ran, and either named it
- *   or found nothing the author can open.
- * - `failed`: the lookup itself failed, which says nothing about the entry,
- *   so it is kept apart from `missing` and tried again.
- */
-type StoredLookup =
-  | { readonly kind: "none" }
-  | { readonly kind: "loading" }
-  | { readonly kind: "found"; readonly target: LinkTarget }
-  | { readonly kind: "missing" }
-  | { readonly kind: "failed" };
-
-/**
- * The page or entry the stored link names, looked up once per link: an entry
- * by its collection and id, and a path by its address, first among the pages
- * whose title reads like its last part, then among the first pages listed,
- * since a slug need not read like its page's title.
- *
- * A failed lookup is not repeated on its own, so a host that is down is not
- * asked again on every render. `retry` asks again, once, after a failure: the
- * control calls it when the author comes back to the link.
- */
-function useStoredTarget(
-  find: FindLinkTargets | undefined,
-  value: LinkValue
-): { lookup: StoredLookup; retry: () => void } {
-  const key = linkKey(value);
-  const [found, setFound] = React.useState<{
-    key: string;
-    lookup: StoredLookup;
-  }>();
-  // Bumped by `retry`, so the effect below runs again for the same link.
-  const [attempt, setAttempt] = React.useState(0);
-  React.useEffect(() => {
-    if (key === undefined || find === undefined) return;
-    const controller = new AbortController();
-    const [kind, ...rest] = key.split(":");
-    const matches = (target: LinkTarget): boolean =>
-      kind === "entry"
-        ? `${target.collection}:${target.id}` === rest.join(":")
-        : target.path === rest.join(":");
-    const settle = (lookup: StoredLookup): void => {
-      if (!controller.signal.aborted) setFound({ key, lookup });
-    };
-    const words = kind === "entry" ? "" : searchWordsOf(rest.join(":"));
-    const searches = words === "" ? [""] : [words, ""];
-    const lookUp = async (): Promise<LinkTarget | null> => {
-      for (const search of searches) {
-        const targets = await find({
-          search,
-          limit: LOOKUP_LIMIT,
-          signal: controller.signal,
-        });
-        const match = targets.find(matches);
-        if (match !== undefined) return match;
-      }
-      return null;
-    };
-    lookUp().then(
-      target =>
-        settle(
-          target === null ? { kind: "missing" } : { kind: "found", target }
-        ),
-      () => settle({ kind: "failed" })
-    );
-    return () => controller.abort();
-  }, [find, key, attempt]);
-  const lookup: StoredLookup =
-    key === undefined || find === undefined
-      ? { kind: "none" }
-      : found === undefined || found.key !== key
-        ? { kind: "loading" }
-        : found.lookup;
-  const retry = (): void => {
-    if (lookup.kind !== "failed") return;
-    // Shown as loading while it is asked again, and read again only once.
-    setFound(undefined);
-    setAttempt(at => at + 1);
-  };
-  return { lookup, retry };
 }
 
 /** One row of the open list. */
@@ -319,11 +174,16 @@ function optionsFor(
     : [...address, ...found];
 }
 
-/** What a chosen row writes. */
-function pickOf(option: LinkOption): LinkPick {
+/**
+ * What a chosen row writes. A page is linked by the address it is served
+ * at where it has one; `byReference`, as a Menu links its pages, it is
+ * linked by reference even then, so a rename or a new address reaches the
+ * link with no edit.
+ */
+function pickOf(option: LinkOption, byReference = false): LinkPick {
   if (option.kind === "address") return { kind: "address", href: option.href };
   const { target } = option;
-  return target.path === undefined
+  return target.path === undefined || byReference
     ? { kind: "entry", collection: target.collection, id: target.id }
     : { kind: "address", href: target.path };
 }
@@ -413,7 +273,9 @@ function pickKey(pick: LinkPick): string | undefined {
 function triggerLabel(label: string, words: ChipWords | undefined): string {
   // The placeholder's own words, so someone who says what they see
   // reaches it; the search field it opens says it in full.
-  if (words === undefined) return `${label}: search or paste a URL`;
+  if (words === undefined) {
+    return `${label}: ${LINK_WORDS.linkPlaceholder.toLowerCase()}`;
+  }
   const detail = words.detail === undefined ? "" : `, ${words.detail}`;
   return `${label}: ${words.title}${detail}. Change`;
 }
@@ -430,11 +292,11 @@ function TriggerContent({
         <Link2 aria-hidden="true" size={14} className="nx-link-pick__icon" />
         <span
           className="nx-link-pick__placeholder"
-          // Short enough for the control column; the search field it opens
-          // says it in full.
-          title="Search pages or paste a URL"
+          // The link box's one placeholder; cut with an ellipsis where the
+          // control column is narrow, and said in full as its tooltip.
+          title={LINK_WORDS.linkPlaceholder}
         >
-          Search or paste a URL
+          {LINK_WORDS.linkPlaceholder}
         </span>
       </>
     );
@@ -465,7 +327,8 @@ function TriggerContent({
  */
 function useChipWords(
   find: FindLinkTargets | undefined,
-  value: LinkValue
+  value: LinkValue,
+  known: LinkTarget | undefined
 ): {
   words: ChipWords | undefined;
   remember: (key: string | undefined, target: LinkTarget) => void;
@@ -477,10 +340,14 @@ function useChipWords(
   } | null>(null);
   // Only a page or an entry has a key; a typed address is shown as itself.
   const key = linkKey(value);
+  // The last row chosen here, else what the caller already knows of the
+  // stored entry (a Menu reads its pages itself), else a lookup.
   const pickedHere =
     picked !== null && picked.key !== undefined && picked.key === key
       ? picked.target
-      : undefined;
+      : known !== undefined && key === linkKey({ kind: "entry", ...known })
+        ? known
+        : undefined;
   const { lookup, retry } = useStoredTarget(
     pickedHere === undefined ? find : undefined,
     value
@@ -514,6 +381,10 @@ interface LinkControlProps {
   readonly clearable: boolean;
   /** The id of the words under the row that explain the link, if it has any. */
   readonly describedBy?: string | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean | undefined;
+  /** The stored entry as the caller already read it, named without a lookup. */
+  readonly known?: LinkTarget | undefined;
 }
 
 /** The link combobox: an empty trigger or the chosen link's chip, and the list. */
@@ -528,26 +399,38 @@ function LinkControl({
   onClear,
   clearable,
   describedBy,
+  byReference = false,
+  known,
 }: LinkControlProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [typed, setTyped] = React.useState("");
-  const { words, remember, retry } = useChipWords(find, value);
+  const { words, remember, retry } = useChipWords(find, value, known);
 
+  // The text the field started from as it opened, so leaving it untouched
+  // keeps nothing, even where the stored address would be spelled otherwise.
+  const seed = React.useRef("");
   const openWith = (next: boolean): void => {
     // Opened on a typed address, the field starts from it, so a typo is
     // fixed rather than typed again; on a page or an entry it starts empty.
     // A lookup of the stored link that failed is tried again as it opens.
     if (next) {
       retry();
-      setTyped(
-        value.kind === "address" && words?.page !== true ? value.href : ""
-      );
+      seed.current =
+        value.kind === "address" && words?.page !== true ? value.href : "";
+      setTyped(seed.current);
+    } else if (typed !== seed.current) {
+      // Closed with an address typed and nothing chosen (a click outside,
+      // Escape, focus leaving): the address is kept, as a choice of it
+      // would. A choice closes through `choose`, not here.
+      keepTyped(typed, value, onPick);
     }
     setOpen(next);
   };
 
+  const early = useEarlyLetters(open, openWith, setTyped);
+
   const choose = (option: LinkOption): void => {
-    const pick = pickOf(option);
+    const pick = pickOf(option, byReference);
     if (option.kind === "target") remember(pickKey(pick), option.target);
     setOpen(false);
     onPick(pick);
@@ -577,7 +460,12 @@ function LinkControl({
                 if (event.key === "ArrowDown" && !open) {
                   event.preventDefault();
                   openWith(true);
+                  return;
                 }
+                // A letter typed here, as when typing starts the moment the
+                // field is clicked and before its search has focus, starts
+                // the search rather than being lost or taken as a shortcut.
+                early.onTriggerKey(event);
               }}
             >
               <TriggerContent words={words} />
@@ -598,10 +486,12 @@ function LinkControl({
       </PopoverAnchor>
       {/* Aligned to the control's right edge: the list is wider than the
           control column, and the inspector sits at the window's right edge. */}
-      <PopoverContent
+      <BlockPopoverContent
+        ref={early.content}
         align="end"
         sideOffset={4}
         className="nx-link-pick__popover"
+        onOpenAutoFocus={early.onOpenAutoFocus}
       >
         <LinkList
           label={label}
@@ -611,7 +501,168 @@ function LinkControl({
           entryLinks={entryLinks}
           onChoose={choose}
         />
-      </PopoverContent>
+      </BlockPopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * Letters typed on a picker's trigger before its search has focus, as when
+ * typing starts the moment the trigger is pressed: they start the search
+ * rather than being lost or taken as a shortcut, and focus goes into the
+ * search with the caret after them. `content` goes on the list's popover,
+ * `onTriggerKey` on the trigger and `onOpenAutoFocus` on the popover.
+ */
+function useEarlyLetters(
+  open: boolean,
+  openWith: (next: boolean) => void,
+  setTyped: React.Dispatch<React.SetStateAction<string>>
+): {
+  readonly content: React.RefObject<HTMLDivElement | null>;
+  readonly onTriggerKey: (event: React.KeyboardEvent) => void;
+  readonly onOpenAutoFocus: (event: Event) => void;
+} {
+  // The list, and whether a letter typed on the trigger is waiting for the
+  // list's search to take focus.
+  const content = React.useRef<HTMLDivElement | null>(null);
+  const searchWaits = React.useRef(false);
+  // Focus goes into the search with the caret after what was typed, where
+  // the popover's own focusing would select it all and let the next letter
+  // replace it. Whether the list opens with the letter (below, as it mounts)
+  // or was already open (here, once the letter is drawn).
+  const focusSearchAtEnd = (): boolean => {
+    const field = content.current?.querySelector<HTMLInputElement>(
+      'input[role="combobox"]'
+    );
+    if (field === null || field === undefined) return false;
+    searchWaits.current = false;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    return true;
+  };
+  useIsomorphicLayoutEffect(() => {
+    if (open && searchWaits.current) focusSearchAtEnd();
+  });
+  return {
+    content,
+    onTriggerKey: event => {
+      if (!typesALetter(event)) return;
+      event.preventDefault();
+      const letter = event.key;
+      if (!open) openWith(true);
+      setTyped(was => (open ? was + letter : letter));
+      searchWaits.current = true;
+    },
+    onOpenAutoFocus: event => {
+      if (searchWaits.current && focusSearchAtEnd()) event.preventDefault();
+    },
+  };
+}
+
+/**
+ * Whether a key types one character: not Space, which presses the trigger
+ * as it does any button, and not a shortcut. Alt types characters (Option
+ * on a Mac), and so do Ctrl and Alt together (AltGr on Windows, as "@" on a
+ * German keyboard); Cmd, or Ctrl alone, is a shortcut.
+ */
+function typesALetter(event: React.KeyboardEvent): boolean {
+  if (event.metaKey || (event.ctrlKey && !event.altKey)) return false;
+  return event.key.length === 1 && event.key !== " ";
+}
+
+/**
+ * The site's link picker on its own, opened beside `children`, for a
+ * control that adds a link rather than changing one (a Menu's "Add link"):
+ * "Search pages or paste" an address, and a choice hands the pick on. A page
+ * is picked by reference, as a block that holds one links it.
+ *
+ * @experimental Settles with the Menu block's panel.
+ */
+export function LinkPicker({
+  open,
+  onOpenChange,
+  label,
+  find,
+  byReference = false,
+  onPick,
+  asTrigger = false,
+  returnFocusTo,
+  children,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** What the link being added is called, for the search's name. */
+  readonly label: string;
+  readonly find: FindLinkTargets | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean;
+  readonly onPick: (pick: LinkPick) => void;
+  /**
+   * Whether `children` is the button that opens and closes the picker, to
+   * which focus goes back as it closes.
+   */
+  readonly asTrigger?: boolean;
+  /**
+   * Where focus goes as the picker closes, for one opened from elsewhere
+   * (a row's ⋯ menu) beside `children`, which takes no focus itself.
+   */
+  readonly returnFocusTo?: () => HTMLElement | null | undefined;
+  /** What the picker opens beside. */
+  readonly children: React.ReactElement;
+}): React.JSX.Element {
+  const [typed, setTyped] = React.useState("");
+  // Whether it was open at the last render. It is opened and closed from
+  // outside too (a row's menu, an ask, a choice), never through `openWith`,
+  // so its text is forgotten as it closes by any way: a later opening that
+  // is left untouched then keeps nothing from the one before.
+  const [wasOpen, setWasOpen] = React.useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) setTyped("");
+  }
+  const openWith = (next: boolean): void => {
+    if (next) setTyped("");
+    // An address typed and left is added, as choosing it would.
+    else keepTyped(typed, { kind: "none" }, onPick);
+    onOpenChange(next);
+  };
+  // A letter typed on the trigger before the search has focus starts the
+  // search, as on the Link field.
+  const early = useEarlyLetters(open, openWith, setTyped);
+  return (
+    <Popover open={open} onOpenChange={openWith} modal={false}>
+      {asTrigger ? (
+        <PopoverTrigger asChild onKeyDown={early.onTriggerKey}>
+          {children}
+        </PopoverTrigger>
+      ) : (
+        <PopoverAnchor asChild>{children}</PopoverAnchor>
+      )}
+      <BlockPopoverContent
+        ref={early.content}
+        onOpenAutoFocus={early.onOpenAutoFocus}
+        align="start"
+        sideOffset={4}
+        className="nx-link-pick__popover"
+        onCloseAutoFocus={event => {
+          const back = returnFocusTo?.();
+          if (back === null || back === undefined) return;
+          event.preventDefault();
+          back.focus();
+        }}
+      >
+        <LinkList
+          label={label}
+          typed={typed}
+          onType={setTyped}
+          find={find}
+          entryLinks
+          onChoose={option => {
+            onOpenChange(false);
+            onPick(pickOf(option, byReference));
+          }}
+        />
+      </BlockPopoverContent>
     </Popover>
   );
 }
@@ -651,15 +702,13 @@ function listStatus(
   typed: string,
   listed: boolean
 ): string | undefined {
-  if (find === undefined) return "Type or paste an address.";
+  if (find === undefined) return `${LINK_WORDS.pasteLink}.`;
   if (targets.kind === "loading") return listed ? undefined : "Searching…";
   if (targets.kind === "failed") {
     return "Pages couldn't be searched. Try again in a moment.";
   }
   if (targets.kind !== "found" || targets.targets.length > 0) return undefined;
-  return typed.trim() === ""
-    ? "No pages yet. Type or paste an address."
-    : "No pages match.";
+  return typed.trim() === "" ? LINK_WORDS.noPagesPasteLink : "No pages match.";
 }
 
 /** Where an arrow key moves the active row, or `undefined` for any other key. */
@@ -669,14 +718,14 @@ function stepFrom(key: string, at: number, last: number): number | undefined {
   return undefined;
 }
 
-/** A row's words: "Use … as a URL", or a page's title and its address or the reason it can't be used. */
+/** A row's words: "Use … as the link", or a page's title and its address or the reason it can't be used. */
 function OptionWords({ option }: { option: LinkOption }): React.JSX.Element {
   if (option.kind === "address") {
     return (
       <>
         <AddressIcon kind={linkKindOf(option.href) ?? "web"} />
         <span className="nx-link-pick__option-title">
-          Use &ldquo;{option.href}&rdquo; as a URL
+          {offerAsTheLink(option.href)}
         </span>
       </>
     );
@@ -818,7 +867,7 @@ function LinkList({
         <Input
           type="text"
           role="combobox"
-          aria-label={`Search pages or paste a URL for ${label.toLowerCase()}`}
+          aria-label={`Search pages or paste a link for ${label.toLowerCase()}`}
           aria-controls={listId}
           aria-expanded="true"
           aria-autocomplete="list"
@@ -826,7 +875,9 @@ function LinkList({
             active === undefined ? undefined : optionId(active)
           }
           placeholder={
-            find === undefined ? "Paste a URL" : "Search pages or paste a URL"
+            find === undefined
+              ? LINK_WORDS.pasteLink
+              : LINK_WORDS.linkPlaceholder
           }
           autoComplete="off"
           spellCheck={false}
@@ -883,7 +934,12 @@ function OptionGroupList({
 }): React.JSX.Element {
   return (
     <li role="presentation">
-      <span id={id} className="nx-vars__group-name nx-link-pick__heading">
+      {/* The collection's name as the site named it, never set in the
+          capitals of the picker's own labels. */}
+      <span
+        id={id}
+        className="nx-vars__group-name nx-vars__group-name--typed nx-link-pick__heading"
+      >
         {group.name}
       </span>
       <ul role="group" aria-labelledby={id} className="nx-link-pick__group">
@@ -908,6 +964,7 @@ function LinkOptions({
   onRel: (next: string | undefined) => void;
 }): React.JSX.Element {
   const bodyId = React.useId();
+  const headingId = React.useId();
   const [open, setOpen] = React.useState(() => relTokens(rel).length > 0);
   const others = relOthers(rel);
   const set = REL_FLAGS.filter(flag => relHas(rel, flag.token));
@@ -936,14 +993,18 @@ function LinkOptions({
         <div
           id={bodyId}
           role="group"
-          aria-label="Link options"
+          aria-labelledby={headingId}
           className="nx-link-options__body"
         >
+          <p id={headingId} className="nx-link-options__heading">
+            {LINK_WORDS.tellSearchEngines}
+          </p>
           <div className="nx-link-options__flags">
             {REL_FLAGS.map(flag => (
               <RelFlag
                 key={flag.token}
                 label={flag.label}
+                hint={flag.hint}
                 checked={relHas(rel, flag.token)}
                 disabled={disabled}
                 onChange={on => onRel(relWith(rel, flag.token, on))}
@@ -953,7 +1014,7 @@ function LinkOptions({
           {others.length === 0 ? null : (
             <ul
               className="nx-link-options__others"
-              aria-label="Other link relationships"
+              aria-label={LINK_WORDS.alsoTells}
             >
               {others.map(token => (
                 <li key={token} className="nx-link-options__token">
@@ -976,28 +1037,38 @@ function LinkOptions({
   );
 }
 
-/** One `rel` flag: a checkbox and the word that names it. */
+/**
+ * One `rel` flag: a checkbox, the words that name it, and the line under
+ * them saying what it tells search engines, read with the checkbox.
+ */
 function RelFlag({
   label,
+  hint,
   checked,
   disabled,
   onChange,
 }: {
   label: string;
+  hint: string;
   checked: boolean;
   disabled: boolean;
   onChange: (on: boolean) => void;
 }): React.JSX.Element {
   const id = React.useId();
+  const hintId = React.useId();
   return (
     <div className="nx-link-options__flag">
       <Checkbox
         id={id}
         checked={checked}
         disabled={disabled}
+        aria-describedby={hintId}
         onCheckedChange={next => onChange(next === true)}
       />
       <Label htmlFor={id}>{label}</Label>
+      <p id={hintId} className="nx-inspector__note nx-link-options__hint">
+        {hint}
+      </p>
     </div>
   );
 }
@@ -1022,6 +1093,14 @@ export interface LinkGroupFieldProps {
   readonly document?: BlockDocument | undefined;
   /** The block's id. */
   readonly nodeId?: string | undefined;
+  /** Whether a page is linked by reference even where it has an address. */
+  readonly byReference?: boolean | undefined;
+  /**
+   * The stored entry as the caller already read it (a Menu reads every page
+   * it picks in one batch), so its chip names it without a lookup, which
+   * searches only the first pages and would call one past them unreachable.
+   */
+  readonly known?: LinkTarget | undefined;
 }
 
 /**
@@ -1082,6 +1161,25 @@ function bindOptions(
   };
 }
 
+/** What the link's row is called: its prop's own label, else "Link". */
+function linkLabelOf(
+  linkProp: Pick<EditableProp, "name" | "schema"> | undefined
+): string {
+  return linkProp === undefined
+    ? "Link"
+    : propLabel(linkProp.name, linkProp.schema);
+}
+
+/** The props a pick writes together: the link, and an entry reference. */
+function destinationOf(group: LinkGroup): string[] {
+  return [
+    group.link,
+    ...(group.entry === undefined
+      ? []
+      : [group.entry.collection, group.entry.id]),
+  ];
+}
+
 /** The link's hint under it, read as its description, where it has one. */
 function LinkHint({
   id,
@@ -1122,6 +1220,8 @@ export function LinkGroupField({
   bindable,
   document,
   nodeId,
+  byReference,
+  known,
 }: LinkGroupFieldProps): React.JSX.Element {
   const id = React.useId();
   const tabId = React.useId();
@@ -1133,8 +1233,7 @@ export function LinkGroupField({
     props.map(prop => [prop.name, prop.value ?? prop.defaultValue])
   );
   const linkProp = props.find(prop => prop.name === group.link);
-  const label =
-    linkProp === undefined ? "Link" : propLabel(linkProp.name, linkProp.schema);
+  const label = linkLabelOf(linkProp);
   const hint = linkHintOf(linkProp);
   const hintId = hint === undefined ? undefined : ownHintId;
   const value = linkValueOf(group, values);
@@ -1146,12 +1245,7 @@ export function LinkGroupField({
   // The destination is the link and, on a button, the entry reference that
   // replaces it: a pick writes them together, so it may change only when all
   // of them may. Otherwise the link is drawn held, pointing at the reason.
-  const destination = [
-    group.link,
-    ...(group.entry === undefined
-      ? []
-      : [group.entry.collection, group.entry.id]),
-  ];
+  const destination = destinationOf(group);
   const destinationWritable = destination.every(writable);
   // Something stored to clear: a link that is only the block's default has
   // none, and is changed by picking another rather than removed.
@@ -1165,8 +1259,14 @@ export function LinkGroupField({
       {(bindable ?? asDrawn)(
         group.link,
         <HeldByLock reasonId={destinationWritable ? undefined : reasonId}>
-          <div className="nx-inspector__field" data-content-control="link">
-            <Label htmlFor={id}>{label}</Label>
+          {/* A link is a wide value: its label above, the field the row's
+              width under it. */}
+          <FieldRow
+            type="above"
+            label={label}
+            htmlFor={id}
+            data-content-control="link"
+          >
             <LinkControl
               id={id}
               label={label}
@@ -1176,6 +1276,8 @@ export function LinkGroupField({
               find={services?.findLinkTargets}
               clearable={clearable}
               describedBy={hintId}
+              byReference={byReference}
+              known={known}
               onPick={pick => {
                 const changes = pickChanges(group, pick);
                 if (changes !== undefined && destinationWritable) {
@@ -1198,33 +1300,29 @@ export function LinkGroupField({
               }}
             />
             <LinkHint id={hintId} hint={hint} />
-          </div>
+          </FieldRow>
         </HeldByLock>,
         bindOptions(group, destination, writable, bound)
       )}
       {!linked || group.target === undefined ? null : (
         <HeldByLock reasonId={held(group.target)}>
-          <div className="nx-inspector__field" data-content-control="checkbox">
-            <Label htmlFor={tabId}>Open in a new tab</Label>
+          <FieldRow
+            label="Open in a new tab"
+            htmlFor={tabId}
+            data-content-control="checkbox"
+          >
             <Switch
               id={tabId}
               disabled={!writable(group.target)}
               checked={values[group.target] === "_blank"}
-              // Off clears the target rather than storing `_self`: the same
-              // tab is what a link does with none. Unless the block's own
-              // default is a new tab, which a cleared target falls back to:
-              // then off is stored as `_self`, or it would not stay off.
+              // What off stores: see `newTabValue`.
               onCheckedChange={on => {
                 const target = group.target;
                 if (target === undefined) return;
-                const fallsBackToNewTab =
-                  props.find(prop => prop.name === target)?.defaultValue ===
-                  "_blank";
-                const off = fallsBackToNewTab ? "_self" : undefined;
-                onCommitMany({ [target]: on ? "_blank" : off });
+                onCommitMany({ [target]: newTabValue(on, target, props) });
               }}
             />
-          </div>
+          </FieldRow>
         </HeldByLock>
       )}
       {!linked || group.rel === undefined ? null : (

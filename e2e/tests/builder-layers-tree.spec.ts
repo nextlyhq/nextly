@@ -29,6 +29,7 @@ import {
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasLayer } from "./support/canvas-frame";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -110,25 +111,12 @@ async function chooseDevice(page: Page, name: RegExp): Promise<void> {
   ).toHaveAccessibleName(name);
 }
 
-function entryWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
-
 /** Save the edits as a draft and publish them, from the top bar. */
 async function saveAndPublish(page: Page, id: string): Promise<void> {
   const saved = entryWrite(page, id);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await saved;
-  const published = entryWrite(page, id);
-  await page
-    .getByRole("button", { name: "Publish changes", exact: true })
-    .click();
-  await published;
+  await publishFromBar(page, id);
 }
 
 /** A row's eye or padlock, shown once the pointer is over the row. */
@@ -194,7 +182,11 @@ test("the eye hides a block on the device being edited only, and the canvas draw
   const TAG = "Hidden on Tablet · still here in the builder";
   try {
     const eye = await rowAction(page, LAST, "toggle-hidden");
-    await expect(eye).toHaveAttribute("title", "Hide on Tablet");
+    // Its tooltip says what it does on the live site.
+    await eye.hover();
+    await expect(page.getByRole("tooltip")).toContainText(
+      "Hide on Tablet · visitors on tablets won't see it"
+    );
     await eye.click();
     await expect(notice(page)).toHaveText("Hidden on Tablet.");
     await expect(layerRow(page, LAST)).toContainText("Hidden");
@@ -346,13 +338,16 @@ test("a row renames by F2, by double-click and from its menu, and the name stays
   await openHero(page);
   await layerRow(page, TITLE).locator(`[data-nx-layer="${TITLE}"]`).click();
   await layerRow(page, TITLE).press("F2");
-  const field = page.getByRole("textbox", { name: "Rename Heading" });
+  // A heading nobody named reads its own words.
+  const field = page.getByRole("textbox", {
+    name: "Rename Heading · Hero heading text",
+  });
   await expect(field).toBeFocused();
   await field.fill("Intro title");
   await field.press("Enter");
-  await expect(
-    layerRow(page, TITLE).locator(`[data-nx-layer="${TITLE}"]`).first()
-  ).toHaveText("Intro title");
+  // Read by its row's name: a name this long is drawn in two parts, with a
+  // copy of it whole for a screen reader.
+  await expect(layerRow(page, TITLE)).toHaveAccessibleName("Intro title");
   await expect(layerRow(page, TITLE)).toBeFocused();
 
   // Double-click, Escape keeps the old name.
@@ -381,6 +376,15 @@ test("a row renames by F2, by double-click and from its menu, and the name stays
     layerRow(page, HERO).locator(`[data-nx-layer="${HERO}"]`).first()
   ).toHaveText("Top band");
 
+  // The row's ⋯ opens the same menu, where Reset name takes the name away:
+  // the row reads its type and the heading inside it again.
+  await layerRow(page, HERO).first().hover();
+  await layerRow(page, HERO).first().locator('[data-action="more"]').click();
+  await menu.getByRole("menuitem", { name: /^Reset name/ }).click();
+  await expect(layerRow(page, HERO).first()).toHaveAccessibleName(
+    /^Section · Hero heading text/
+  );
+
   await saveAndPublish(page, id);
   const response = await page.request.get(`/${slug}`);
   const html = await response.text();
@@ -396,7 +400,11 @@ test("a row's padlock locks its block, a locked row refuses a rename, and the tr
   await openBuilder(page, id);
 
   const lock = await rowAction(page, LAST, "toggle-lock");
-  await expect(lock).toHaveAttribute("title", "Lock");
+  // Its tooltip says what it does on the live site.
+  await lock.hover();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Lock · nobody can change or move it"
+  );
   await lock.click();
   await expect(notice(page)).toHaveText("Locked.");
   await expect(layerRow(page, LAST)).toContainText("Locked");

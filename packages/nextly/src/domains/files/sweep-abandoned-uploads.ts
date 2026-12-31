@@ -114,8 +114,13 @@ export async function sweepAbandonedUploads(
       ],
     });
     for (const entry of waiting) {
-      await rejectFile(files, collection.slug, entry, "abandoned");
-      rejected++;
+      // A confirm that settled it since it was listed keeps it: counted only
+      // where this pass rejected it.
+      if (
+        (await rejectFile(files, collection.slug, entry, "abandoned")) === null
+      ) {
+        rejected++;
+      }
     }
 
     const linksExpired = await entriesWhere(deps, collection.slug, {

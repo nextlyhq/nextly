@@ -60,7 +60,11 @@ async function createInDialog(
     await gotoAdmin(page, "/builder/collections/new");
   }
   const dialog = page.getByRole("dialog", { name: "New collection" });
-  await dialog.getByLabel("Name", { exact: true }).fill("Pending product");
+  // By its name as read out: the label also draws the required mark, which
+  // a match on the label's whole text would have to spell.
+  await dialog
+    .getByRole("textbox", { name: "Name", exact: true })
+    .fill("Pending product");
   const address = dialog.getByLabel("API address");
   await address.fill(slug);
   const create = dialog.getByRole("button", { name: "Create", exact: true });
@@ -239,7 +243,7 @@ async function newFieldGroupFromPicker(
   await openFieldGroupChooser(page);
   await page.getByRole("button", { name: "New field group" }).click();
   const dialog = page.getByRole("dialog", { name: "New field group" });
-  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
   await dialog.getByLabel("API address").fill(slug);
   const create = dialog.getByRole("button", { name: "Create", exact: true });
   await expect(create).toBeEnabled({ timeout: 15_000 });
@@ -274,7 +278,9 @@ test("creates a field group from the picker, saves the host, and finds both", as
     ).toBeVisible();
     await page.getByRole("button", { name: "New field group" }).click();
     const again = page.getByRole("dialog", { name: "New field group" });
-    await again.getByLabel("Name", { exact: true }).fill("Hero again");
+    await again
+      .getByRole("textbox", { name: "Name", exact: true })
+      .fill("Hero again");
     const address = again.getByLabel("API address");
     await address.fill(group);
     await expect(address).toHaveAccessibleDescription(

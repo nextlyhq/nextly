@@ -4,9 +4,7 @@ import {
   detectOs,
   detectArch,
   detectPackageManager,
-  detectIsDocker,
   detectIsCi,
-  collectBaseContext,
 } from "../environment.js";
 
 describe("detectOs", () => {
@@ -73,23 +71,5 @@ describe("detectIsCi", () => {
   it("treats CI=0 and CI=false as not-CI", () => {
     expect(detectIsCi({ CI: "0" })).toBe(false);
     expect(detectIsCi({ CI: "false" })).toBe(false);
-  });
-});
-
-describe("detectIsDocker", () => {
-  it("returns a boolean", () => {
-    expect(typeof detectIsDocker()).toBe("boolean");
-  });
-});
-
-describe("collectBaseContext", () => {
-  it("produces a BaseContext with all required fields", () => {
-    const ctx = collectBaseContext("nextly", "0.1.3");
-    expect(ctx.cli_name).toBe("nextly");
-    expect(ctx.cli_version).toBe("0.1.3");
-    expect(ctx.node_version).toMatch(/^\d+\./);
-    expect(ctx.schema_version).toBeGreaterThan(0);
-    expect(typeof ctx.is_ci).toBe("boolean");
-    expect(typeof ctx.is_docker).toBe("boolean");
   });
 });

@@ -18,6 +18,8 @@
 
 import type { FieldConfig } from "nextly/config";
 
+import { heldInside } from "@admin/lib/form/held-instances";
+
 import { normalizeStoredValue } from "./value-display/normalize-stored-value";
 
 /** A field with a name of its own, under which it stores its value. */
@@ -48,6 +50,21 @@ export function formFieldsOf(fields: FieldConfig[]): NamedField[] {
  * container's gates down to its fields (a read-only row makes them all
  * read-only), so whatever judges a field as the form does folds them in.
  */
+/**
+ * The fields a form addresses, by name, with the unnamed groups around each:
+ * the one walk both the restore surface and the history's hand-off read.
+ */
+export function namedLayoutOf(fields: FieldConfig[]): {
+  named: Map<string, NamedField>;
+  around: Map<string, readonly FieldConfig[]>;
+} {
+  const placed = formFieldsWithin(fields);
+  return {
+    named: new Map(placed.map(({ field }) => [field.name, field])),
+    around: new Map(placed.map(({ field, within }) => [field.name, within])),
+  };
+}
+
 export function formFieldsWithin(
   fields: FieldConfig[]
 ): { field: NamedField; within: readonly FieldConfig[] }[] {
@@ -89,7 +106,11 @@ export function snapshotToFormValues(
   // read against the same object.
   for (const field of formFieldsOf(fields)) {
     const normalized = normalizeStoredValue(field, stored[field.name]);
-    if (normalized !== null) values[field.name] = normalized;
+    // A version holds a field group inside another as a read gives it, where
+    // its input takes the one instance itself, as for a document opened.
+    if (normalized !== null) {
+      values[field.name] = heldInside(field, normalized);
+    }
   }
   return values;
 }

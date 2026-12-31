@@ -50,7 +50,6 @@
 import type { WidgetCondition } from "../lifecycle";
 
 import { breakdownWidget } from "./breakdown";
-import { contentTableWidget } from "./content-table";
 import { continueWidget } from "./continue";
 import { countWidget } from "./count";
 import { CORE_WIDGET_ID } from "./ids";
@@ -72,7 +71,6 @@ import { upcomingReleasesWidget } from "./upcoming-releases";
  */
 export const CORE_DECLARATIONS = [
   setupWidget,
-  contentTableWidget,
   teamWidget,
   continueWidget,
   upcomingReleasesWidget,
@@ -95,10 +93,6 @@ export const CORE_DECLARATIONS = [
  * declaration has no field for a condition.
  */
 export const CORE_CONDITIONS: Readonly<Record<string, WidgetCondition>> = {
-  // Offered only while this reader has a collection or a Single to see that
-  // is neither internal nor hidden: a reader with nothing to list is not shown
-  // an empty table.
-  [CORE_WIDGET_ID.contentTable]: "content:present",
   // With no collection or Single the reader may read, nobody's saves could
   // reach a row, and the card would only ever say so.
   [CORE_WIDGET_ID.continue]: "content:present",

@@ -45,6 +45,8 @@ export type QueuedEmailState =
   | "waiting"
   | "retrying"
   | "sending"
+  // Kept unsent while the site is held.
+  | "held"
   | "sent"
   | "failed"
   | "cancelled";

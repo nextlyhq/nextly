@@ -87,7 +87,7 @@ describe("renaming a field from its card", () => {
     fireEvent.click(toggle);
 
     const input = screen.getByRole("textbox", {
-      name: "Name",
+      name: /^Name in the database and API/,
     }) as HTMLInputElement;
     input.focus();
     expect(document.activeElement).toBe(input);
@@ -107,7 +107,9 @@ describe("renaming a field from its card", () => {
     // The separating property: the input the author was typing in is still
     // the one in the document (the card was not unmounted and re-mounted
     // under a new key), and it still holds focus.
-    expect(screen.getByRole("textbox", { name: "Name" })).toBe(input);
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBe(input);
     expect(document.activeElement).toBe(input);
   });
 
@@ -124,16 +126,20 @@ describe("renaming a field from its card", () => {
     if (!toggle) throw new Error("field card header toggle not found");
     fireEvent.click(toggle);
     const input = screen.getByRole("textbox", {
-      name: "Name",
+      name: /^Name in the database and API/,
     }) as HTMLInputElement;
     input.focus();
 
     fireEvent.change(input, { target: { value: "" } });
-    expect(screen.queryByRole("textbox", { name: "Name" })).toBe(input);
+    expect(
+      screen.queryByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBe(input);
     expect(document.activeElement).toBe(input);
 
     fireEvent.change(input, { target: { value: "sms" } });
-    expect(screen.getByRole("textbox", { name: "Name" })).toBe(input);
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBe(input);
     expect(input).toHaveValue("sms");
   });
 });

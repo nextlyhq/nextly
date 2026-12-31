@@ -7,8 +7,10 @@
  * the same key is, and the person for a session. Every trail that names an
  * actor says so alike: the content events, the document's changer columns,
  * the webhook outbox and the activity log. A write the route makes as the
- * system, or as somebody else, is recorded as before. And recording the key
- * grants it nothing: its write is still judged on its own scope.
+ * system is recorded as the system's, and one it makes trusted for somebody
+ * else as that person's; a checked one for somebody else is refused. And
+ * recording the key grants it nothing: its write is still judged on its own
+ * scope.
  *
  * @module plugins/routes/__tests__/plugin-route-key-attribution.integration.test
  */
@@ -103,10 +105,15 @@ const writer = definePlugin({
             id: string;
             title: string;
           };
-          await ctx.services.collections.updateEntry(NOTES, id, {
-            title,
-            _overwrite: true,
-          });
+          await ctx.services.collections.updateEntry(
+            NOTES,
+            id,
+            {
+              title,
+              _overwrite: true,
+            },
+            { as: "system" }
+          );
           return Response.json({ wrote: true });
         },
       },
@@ -115,15 +122,16 @@ const writer = definePlugin({
         method: "POST",
         path: "/as-another",
         handler: async (req, ctx) => {
-          const { id, title } = (await req.json()) as {
+          const { id, title, as } = (await req.json()) as {
             id: string;
             title: string;
+            as: "user" | "system";
           };
           await ctx.services.collections.updateEntry(
             NOTES,
             id,
             { title, _overwrite: true },
-            { as: "user", user: somebodyElse }
+            { as, user: somebodyElse }
           );
           return Response.json({ wrote: true });
         },
@@ -406,7 +414,7 @@ describe.each(getConfiguredTestDialects())(
       expect(recorded.activity).toEqual({ kind: "user", id: author.id });
     });
 
-    it("leaves a write as the system, or as somebody else, recorded as before", async () => {
+    it("records a trusted write as the system, or as whom it names, and refuses a checked one for somebody else", async () => {
       const handle = await boot();
       const author = await holding(handle, "author", AUTHOR);
       somebodyElse = await holding(handle, "editor", AUTHOR);
@@ -425,9 +433,25 @@ describe.each(getConfiguredTestDialects())(
         id: null,
       });
 
+      const checked = await call("as-another", key.headers, {
+        id,
+        title: "refused",
+        as: "user",
+      });
+      expect(checked.status).toBe(403);
+      const stored = await handle.nextly.findByID({
+        collection: NOTES,
+        id,
+        overrideAccess: true,
+      });
+      expect((stored as { title?: unknown } | null)?.title).toBe(
+        "by the system"
+      );
+
       const byAnother = await call("as-another", key.headers, {
         id,
         title: "for the editor",
+        as: "system",
       });
       expect(byAnother.status).toBe(200);
       const recorded = await trails(handle, id);

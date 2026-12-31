@@ -22,6 +22,9 @@ import {
   type ComponentDocument,
   type ComponentLookup,
 } from "@nextlyhq/blocks-engine";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import {
   act,
   cleanup,
@@ -32,7 +35,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { SavedComponent } from "../panels/add/inserter";
 import type {
   ContentServices,
@@ -40,6 +43,7 @@ import type {
 } from "./content/content-controls";
 import { InspectorPanel } from "./inspector-panel";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions";
+import { chromeStylesheetSource } from "../styles/chrome-stylesheet";
 
 /** Verbs as a host shares them: the menu's locked answers are the same list. */
 function shared(verbs: Omit<SharedBlockVerbs, "withLocks">): SharedBlockVerbs {
@@ -217,7 +221,7 @@ describe("what a selected instance is shown as", () => {
     // instance's type is not in the registry.
     mount(instance());
 
-    expect(screen.getByRole("heading", { name: /Header/ })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Header" })).toBeDefined();
     expect(screen.getByText(/used on 12 pages/)).toBeDefined();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByText("Select a block to edit it.")).toBeNull();
@@ -226,7 +230,9 @@ describe("what a selected instance is shown as", () => {
   it("titles by the id when the library has no row, and says nothing about usage", () => {
     mount(instance(), header(), []);
 
-    expect(screen.getByRole("heading", { name: /header/ })).toBeDefined();
+    expect(
+      screen.getByRole("heading", { level: 2, name: /header/ })
+    ).toBeDefined();
     expect(screen.queryByText(/used on/)).toBeNull();
   });
 
@@ -258,7 +264,7 @@ describe("what a selected instance is shown as", () => {
 
     // With no Edit component on offer, the sentence points at nothing.
     expect(
-      screen.getByText(/has no fields to change on this page/).textContent
+      screen.getByText(/has no properties to change on this page/).textContent
     ).not.toContain("Edit component");
     expect(screen.queryByRole("status")).toBeNull();
   });
@@ -281,7 +287,7 @@ describe("what a selected instance is shown as", () => {
       />
     );
     expect(
-      screen.getByText(/has no fields to change on this page/).textContent
+      screen.getByText(/has no properties to change on this page/).textContent
     ).toContain("Use Edit component");
   });
 });
@@ -777,10 +783,40 @@ describe("the panel's words", () => {
     );
   });
 
-  it("calls the rows Fields, where it said Exposed properties", () => {
+  it("heads the rows with the component's name and its properties, never Fields", () => {
     mount(instance());
-    expect(screen.getByRole("heading", { name: "Fields" })).toBeDefined();
+    expect(
+      screen.getByRole("heading", { name: "Header · 3 properties" })
+    ).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Fields" })).toBeNull();
     expect(screen.queryByText(/Exposed properties/i)).toBeNull();
+  });
+
+  it("shows the component's name in that heading as the author typed it", () => {
+    // Case is the stylesheet's to draw, so the editor's real sheet is put in
+    // the document and the heading's computed case read. jsdom applies rules
+    // in source order without specificity; the typed-name rule is both later
+    // and more specific than the heading's own, so the two agree.
+    const sheet = document.createElement("style");
+    sheet.textContent = chromeStylesheetSource(url =>
+      readFileSync(fileURLToPath(url), "utf8")
+    );
+    document.head.append(sheet);
+    try {
+      mount(instance({ overrides: { subtitle: "Gone now" } }), header(), [
+        { id: "header", title: "my Header", usedOn: 12, document: header() },
+      ]);
+      const named = screen.getByRole("heading", {
+        name: /· 3 properties$/,
+      });
+      expect(named.textContent).toBe("my Header · 3 properties");
+      expect(window.getComputedStyle(named).textTransform).toBe("none");
+      // The panel's own heading below it keeps its capitals.
+      const own = screen.getByRole("heading", { name: "No longer exposed" });
+      expect(window.getComputedStyle(own).textTransform).toBe("uppercase");
+    } finally {
+      sheet.remove();
+    }
   });
 
   it("resets with an icon named for its row, not a word button", () => {

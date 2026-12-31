@@ -15,6 +15,7 @@ import type { StyleControl } from "../../styles/style-controls";
 
 import { ShadowControl } from "./shadow-control";
 import type { CommitOutcome } from "./style-field-surroundings";
+import { useTypesLive } from "./style-text-field";
 
 /** The CSS property the shadow control draws in the Style tab. */
 export const BOX_SHADOW = "box-shadow";
@@ -46,10 +47,15 @@ export function ShadowField({
   describedBy: string | undefined;
   onCommit: (value: StyleValue | null) => CommitOutcome;
 }): React.JSX.Element {
+  // A slider's drag writes as it moves where the panel writes as it is typed,
+  // so the canvas follows it; a shared style's shadow writes when it settles,
+  // since it changes every page that uses the style.
+  const live = useTypesLive();
   return (
     <div className="nx-shadow-field" id={id}>
       <ShadowControl
         label={actionName}
+        live={live}
         value={typeof stored === "string" ? stored : ""}
         tokens={tokens}
         readOnly={false}

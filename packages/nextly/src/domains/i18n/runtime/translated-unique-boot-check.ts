@@ -20,6 +20,7 @@ import {
   uniqueTranslatedColumns,
   type UniqueFieldLike,
 } from "../migration/companion-unique-indexes";
+import { hasTranslationsTable } from "../migration/derive-companion-spec";
 import { storesPerLanguage } from "../per-language-storage";
 
 import { companionTableExists } from "./companion-io";
@@ -68,8 +69,10 @@ export async function storedLocalizableEntities(
     rows: readonly StoredRow[]
   ): StoredLocalizableEntity[] =>
     rows
-      // Every entity whose translatable values live in a companion (`storesPerLanguage`).
-      .filter(row => storesPerLanguage(row))
+      // Every entity with a companion (`hasTranslationsTable`): one whose translatable values
+      // live per language and that has a field kept so. An entity without one has no companion
+      // to resolve or index, and asking the database about it costs a probe at every start.
+      .filter(row => hasTranslationsTable(row))
       .map(row => ({
         kind,
         slug: row.slug,
@@ -105,6 +108,13 @@ export async function warnAboutUnindexedTranslatedUnique(
   stored: readonly StoredLocalizableEntity[] = []
 ): Promise<void> {
   const configured = new Set<string>();
+  // A field group's translations table as the registry stores it, which is under `fg_<slug>` on a
+  // site on the current names, and which no configuration names.
+  const groupCompanions = new Map(
+    stored.flatMap(entity =>
+      entity.kind === "fieldGroup" ? [[entity.slug, entity.companionTable]] : []
+    )
+  );
   for (const [kind, entities, tableNameOf] of localizableConfigEntities(
     config
   )) {
@@ -115,7 +125,9 @@ export async function warnAboutUnindexedTranslatedUnique(
       const missing = await unindexedFields(
         adapter,
         entity.fields ?? [],
-        `${tableNameOf(entity)}_locales`,
+        (kind === "fieldGroup"
+          ? groupCompanions.get(entity.slug)
+          : undefined) ?? `${tableNameOf(entity)}_locales`,
         "codeFirst"
       );
       warnFor(

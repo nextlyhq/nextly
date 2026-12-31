@@ -1,0 +1,24 @@
+---
+title: OPERATION_DOOR_REFUSED
+description: "The operation was asked for through a door it does not run on, so it was refused before anything was read or changed."
+---
+
+## Cause
+
+The operation was asked for through a door it does not run on, so it was refused before anything was read or changed.
+
+Every operation says where it may run: on this machine against its own database, in a deploy pipeline, through a saved site's command door, or through a chat app. Schema upkeep, such as bringing the database up to the code, runs only on this machine or in a deploy, and work on a site's content runs only through the doors its operation names. Asked for anywhere else, the operation is refused before its input reaches the database, and the run ends with exit code 2.
+
+## Fix
+
+- Run the command where the message says it runs. The `Next` line names the command that reaches it.
+- To work on a database that is not on this machine, use the site's command door with `--site <name>` where the operation runs there.
+
+## Example
+
+```text
+✗ `nextly migrate` does not run through a saved site's command door. Nothing was read or changed.
+  Why:  It runs only on this machine, or in a deploy pipeline.
+  Next: Run `nextly migrate` on the machine the database is on.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-door-refused  (OPERATION_DOOR_REFUSED)
+```

@@ -1,0 +1,72 @@
+---
+title: Safety defaults
+description: What each environment does by default with email, webhooks and search.
+---
+
+<Callout type="info">
+  Environments are `@experimental`. Each row below is applied by its feature as
+  that feature learns the environment; until a row says it is applied, the
+  feature behaves as it did before.
+</Callout>
+
+Each [environment](/docs/environments) comes with defaults for what the site sends, so a copy of a
+site can't email real customers, call production's webhooks or appear in search by accident.
+
+| Environment  | Email                                                                                                  | Webhooks                          | Search                                 | Newsletters and scheduled sends  |
+| ------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------- | -------------------------------------- | -------------------------------- |
+| `local`      | Written to the log                                                                                     | Off                               | `noindex`, no search pings             | Held until released or discarded |
+| `staging`    | Sent to the test inbox (the catch-all address), staff's included; written to the log while none is set | Off until switched on, one by one | `noindex`, no sitemap, no search pings | Held until released or discarded |
+| `production` | Sent as addressed                                                                                      | Sent                              | Indexed as normal                      | Sent                             |
+
+**Settings › Environments** shows which of these is in effect on the site you are on, with where its
+environment came from, its stamp and whether it is held. People who may change settings set the test
+inbox there, switch webhooks on for a staging site, and release or discard what is held. Each change
+is recorded in the activity log.
+
+## Where each row stands
+
+| Feature  | Status                                                                                                                                                                                                                      |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Email    | Applied: see [Email by environment](/docs/guides/email#email-by-environment)                                                                                                                                                |
+| Webhooks | Applied: see [Webhooks by environment](/docs/webhooks#by-environment)                                                                                                                                                       |
+| Search   | Applied: see [Search by environment](/docs/guides/routing-and-seo#search-by-environment); the SEO plugin's sitemap and search pings too, see [Keeping copies out of search](/docs/plugins/seo#keeping-copies-out-of-search) |
+
+A [held](/docs/environments/held-mode) site keeps its email, webhook deliveries and newsletters
+waiting, whatever its environment, and the SEO plugin keeps its search pings waiting too.
+
+## Changing a default
+
+A site's config can send a local or staging site's email or webhooks normally, as production does.
+The change is reviewed with the code, and Settings › Environments and System health both show it as
+"changed in config":
+
+```ts title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  admin: {
+    environment: {
+      // Real email on staging, for a team that tests with its own inboxes.
+      defaults: { staging: { email: "normal" } },
+    },
+  },
+});
+```
+
+Each of `local` and `staging` takes `email` and `webhooks`, set to `"normal"`. Start-up refuses any
+other environment, default or value. Production can't be changed: it sends normally already. Search
+can't be changed either: what search engines are told is decided by the deploy before Nextly starts,
+and a site that should be indexed runs as production (`NEXTLY_ENV=production`).
+
+The defaults are read when the site starts, with its environment: restart the site (or `next dev`)
+after changing them.
+
+## Newsletters and scheduled sends
+
+A send to many people, or one scheduled for later (a newsletter, a campaign), is declared by the
+feature that makes it. Outside production, and on a held site, it waits unsent in Settings ›
+Environments under "Held newsletters and scheduled sends", until a person releases it or discards it.
+Releasing sends it under the site's email rule: to the test inbox on staging, or to the log while no
+test inbox is set; to the log on a local site; and to the people it is addressed to where the site's
+config changed its email default to `"normal"`. Nothing can be released while the site is held. A
+plugin declares its sends with [`ctx.site.bulkSends`](/docs/plugins/api-reference#declaring-a-bulk-send).

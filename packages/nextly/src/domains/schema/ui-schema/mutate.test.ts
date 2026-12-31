@@ -250,3 +250,31 @@ describe("mutateManifest and sibling fields", () => {
     ]);
   });
 });
+
+// A save hands over the whole entity, so a key it leaves out is unset: the workflow a save removed
+// goes from the file, and the drafts it still sends stay.
+it("replaces an entry whole, unsetting what the save leaves out", () => {
+  const named = uiSchemaManifest.parse({
+    collections: [
+      {
+        slug: "events",
+        versions: true,
+        workflow: "review",
+        drafts: true,
+        fields: [{ name: "title", type: "text" }],
+      },
+    ],
+  });
+  const next = mutateManifest(named, {
+    type: "upsert",
+    kind: "collections",
+    entity: {
+      slug: "events",
+      versions: true,
+      drafts: true,
+      fields: [{ name: "title", type: "text" }],
+    },
+  });
+  expect(next.collections[0]).not.toHaveProperty("workflow");
+  expect(next.collections[0]).toMatchObject({ versions: true, drafts: true });
+});

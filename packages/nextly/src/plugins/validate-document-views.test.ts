@@ -22,6 +22,7 @@ function plugin(
     label?: string;
     openLabel?: unknown;
     createDialog?: unknown;
+    opensForReaders?: unknown;
   }[],
   extra: Record<string, unknown> = {}
 ): unknown {
@@ -199,6 +200,7 @@ function fieldTypePlugin(
     openLabel?: string;
     createDialog?: string;
     opensFirst?: string;
+    opensForReaders?: unknown;
   }[],
   slugViews: Record<string, { path: string; opensFirst?: string }[]> = {}
 ): unknown {
@@ -591,5 +593,70 @@ describe("a view's own create dialog (`createDialog`)", () => {
         ])
       )
     ).not.toThrow();
+  });
+});
+
+describe("a view that opens for readers (`opensForReaders`)", () => {
+  it("publishes it on a slug view and on a field-type view", () => {
+    // The admin decides where a reader lands from what it is given, so the
+    // declaration has to reach it.
+    const slugView = plugin("@acme/forms", "submissions", [
+      { path: "review", opensForReaders: true },
+    ]);
+    const typeView = fieldTypePlugin(
+      "@acme/builder",
+      ["blocks"],
+      [{ path: "builder", fieldType: "blocks", opensForReaders: true }]
+    );
+    const plugins = asPlugins([slugView, typeView]);
+    expect(() => assertDocumentViews(plugins)).not.toThrow();
+    expect(contributedDocumentViews(plugins)).toEqual([
+      {
+        slug: "submissions",
+        path: "review",
+        component: "@acme/forms/admin#View",
+        opensForReaders: true,
+        plugin: "@acme/forms",
+      },
+      {
+        fieldType: "blocks",
+        path: "builder",
+        component: "@acme/builder/admin#View",
+        opensForReaders: true,
+        plugin: "@acme/builder",
+      },
+    ]);
+  });
+
+  it("leaves it off a view that declares false or nothing", () => {
+    const views = contributedDocumentViews(
+      asPlugins([
+        plugin("@acme/forms", "submissions", [
+          { path: "review", opensForReaders: false },
+          { path: "audit" },
+        ]),
+      ])
+    );
+    expect(views).toHaveLength(2);
+    for (const view of views)
+      expect(view).not.toHaveProperty("opensForReaders");
+  });
+
+  it.each([
+    ["text", "yes"],
+    ["a number", 1],
+    ["null", null],
+  ])("refuses a value that is %s, naming it", (_case, opensForReaders) => {
+    // Read as false without a word, readers would go on opening the form.
+    const error = refusal([
+      fieldTypePlugin(
+        "@acme/builder",
+        ["blocks"],
+        [{ path: "builder", fieldType: "blocks", opensForReaders }]
+      ),
+    ]);
+    expect(error.code).toBe("NEXTLY_PLUGIN_DOCUMENT_VIEW_INVALID");
+    expect(error.logMessage).toContain("opensForReaders");
+    expect(error.logMessage).toContain(JSON.stringify(opensForReaders));
   });
 });

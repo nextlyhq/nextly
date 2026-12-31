@@ -18,6 +18,10 @@
  * none, so it belongs when it ran on that pull request's head branch, in its
  * head repository, and lists no other pull request.
  *
+ * A cancel GitHub accepts can still leave a run cancelling for hours, its jobs
+ * queued or holding runners, so every run the cancel accepted is read again
+ * after a short wait and force-cancelled if it has not finished.
+ *
  * Usage, in a workflow step on `pull_request: closed`:
  *   node scripts/cancel-closed-pull-request-runs.mjs
  * Reads GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_RUN_ID and GH_TOKEN.
@@ -38,6 +42,13 @@ const UNFINISHED = ["requested", "waiting", "pending", "queued", "in_progress"];
 
 /** GitHub lists at most 1,000 runs for one filter: ten pages of 100. */
 const MAX_PAGES = 10;
+
+/**
+ * How long an accepted cancel gets to finish before the run is force-cancelled.
+ * A normal cancel lets each job's cleanup run; most runs finish within seconds,
+ * and one still unfinished after this is the kind that stays cancelling.
+ */
+const SETTLE_MS = 60_000;
 
 /** Scans of the whole list; another runs while the one before found runs to cancel, since runs move between states as they are read. */
 const MAX_PASSES = 3;
@@ -117,6 +128,24 @@ export async function cancelAll(runs, repository, context) {
 }
 
 /**
+ * Reads again each run whose cancel was accepted, and force-cancels the ones
+ * still unfinished: GitHub can accept a cancel and leave the run cancelling
+ * for hours, holding its place in the queue. A run that finished meanwhile
+ * answers 409, the outcome wanted, as with a cancel.
+ */
+export async function forceCancelUnfinished(outcomes, repository, context) {
+  const forced = [];
+  for (const outcome of outcomes.filter(entry => entry.status === 202)) {
+    const run = await githubJson(`repos/${repository}/actions/runs/${outcome.id}`, context);
+    // Only a run read in an unfinished state is forced; a finished one, or one read in no known state, is left.
+    if (!UNFINISHED.includes(run.status)) continue;
+    const response = await githubRequest(`repos/${repository}/actions/runs/${outcome.id}/force-cancel`, context, "POST");
+    forced.push({ id: outcome.id, workflow: outcome.workflow, status: response.status, ok: response.ok || response.status === 409 });
+  }
+  return forced;
+}
+
+/**
  * Scans and cancels until a scan finds nothing new and every list in it was
  * whole, at most `MAX_PASSES` times: a run that moved between states, or
  * arrived, while one scan read the lists is found by the next. Each scan
@@ -141,7 +170,7 @@ async function cancelInPasses(pull, env, context) {
 }
 
 /** Cancels the closed pull request's runs, and returns the exit code. */
-export async function main(env = process.env, { fetchImpl = fetch } = {}) {
+export async function main(env = process.env, { fetchImpl = fetch, settleMs = SETTLE_MS } = {}) {
   const pull = eventPayload(env).pull_request;
   if (!pull?.number) return refuse("the event names no pull request");
   const context = { token: env.GH_TOKEN, fetchImpl };
@@ -156,7 +185,11 @@ export async function main(env = process.env, { fetchImpl = fetch } = {}) {
     const { runs, outcomes, short } = await cancelInPasses(pull, env, context);
     for (const outcome of outcomes) console.log(`cancel-closed-pull-request-runs: ${outcome.workflow} run ${outcome.id}: HTTP ${outcome.status}`);
     console.log(`cancel-closed-pull-request-runs: #${pull.number} had ${runs.length} unfinished pull-request run(s)`);
-    const failed = outcomes.filter(outcome => !outcome.ok);
+    // The wait is skipped when no cancel was accepted, so a pull request with no runs left costs nothing.
+    if (outcomes.some(outcome => outcome.status === 202)) await new Promise(resolve => setTimeout(resolve, settleMs));
+    const forced = await forceCancelUnfinished(outcomes, env.GITHUB_REPOSITORY, context);
+    for (const outcome of forced) console.log(`cancel-closed-pull-request-runs: ${outcome.workflow} run ${outcome.id} still unfinished, force-cancelled: HTTP ${outcome.status}`);
+    const failed = [...outcomes, ...forced].filter(outcome => !outcome.ok);
     if (failed.length > 0) return refuse(`could not cancel ${failed.length} run(s): ${failed.map(outcome => outcome.id).join(", ")}`);
     return short.length === 0 ? 0 : refuse(`cancelled what was listed, but the last scan's lists were short, so a run may remain: ${short.join("; ")}`);
   } catch (error) {

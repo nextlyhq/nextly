@@ -25,6 +25,7 @@ import type { HookConfigFormProps } from "../types";
 
 import { getPrebuiltHook } from "./utils/prebuiltHooks";
 import {
+  getDescription,
   getZodTypeName,
   isZodType,
   unwrapZodType,
@@ -79,7 +80,7 @@ export function HookConfigForm({
     <div className="space-y-3">
       {fields.map(([key, fieldSchema]) => {
         const zodField = fieldSchema;
-        const description = zodField.description || key;
+        const description = getDescription(zodField) || key;
         const value = config[key];
 
         // Unwrap defaults and optionals to get the base type

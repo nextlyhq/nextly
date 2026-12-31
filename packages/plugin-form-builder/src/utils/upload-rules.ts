@@ -1,10 +1,12 @@
 /**
  * What a form's file field accepts, read the one way the upload route and
  * anything judging an upload read it: the types it allows, how large a file
- * may be, and the name a file is stored under.
+ * may be (and the words a larger one is refused with), and the name a file
+ * is stored under.
  *
  * @module utils/upload-rules
  */
+import { BUILT_IN_VISITOR_WORDS, type VisitorWords } from "./visitor-words";
 
 /** A file field's own limits, as the form stores them. */
 export interface FileFieldRules {
@@ -113,17 +115,34 @@ export function safeUploadName(raw: string): string {
   return named.slice(0, MAX_NAME_LENGTH - extension.length) + extension;
 }
 
-/** A byte count as a person reads it: `5 MB`, `512 KB`. */
+/**
+ * A limit in bytes as a person reads it: `5 MB`, `4.7 MB`, `512 KB`. Rounded
+ * down at the precision shown, so it never names more than the limit takes:
+ * 5,000,000 bytes is 4.77 MB, and "4.8 MB" would promise a file it refuses.
+ */
 export function readableBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) {
-    return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
-  }
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  const MB = 1024 * 1024;
+  // Exact for whole bytes: each divisor is a power of two.
+  if (bytes >= MB) return `${Math.floor((bytes * 10) / MB) / 10} MB`;
+  if (bytes >= 1024) return `${Math.floor(bytes / 1024)} KB`;
   return `${bytes} bytes`;
 }
 
-/** The media ids a file answer names: one id, or a list of them. */
-export function mediaIdsOf(answer: unknown): string[] {
+/**
+ * What a visitor is told about a file over `limit` bytes, in `words`' language:
+ * its `fileTooLarge` sentence with the limit filled in as `{size}`. The one
+ * sentence the server refuses such a file with and the page's script shows
+ * before sending one, so the two never disagree.
+ */
+export function tooLargeMessage(
+  limit: number,
+  words: Pick<VisitorWords, "fileTooLarge"> = BUILT_IN_VISITOR_WORDS.en
+): string {
+  return words.fileTooLarge.replaceAll("{size}", readableBytes(limit));
+}
+
+/** The file ids a file answer names: one id, or a list of them. */
+export function fileIdsOf(answer: unknown): string[] {
   if (typeof answer === "string") return answer === "" ? [] : [answer];
   if (!Array.isArray(answer)) return [];
   return answer.filter(

@@ -15,12 +15,15 @@
  *   verification. Consumed by the auth route handlers via deps-bridge.ts.
  */
 
+import { API_KEY_EXPIRY_NOTICE } from "../../domains/auth/api-key-expiry-notice";
+import { INVITE_ACCEPTED_NOTICE } from "../../domains/auth/invite-accepted-notice";
 import { linkingPolicyFromAuthConfig } from "../../domains/auth/linking-policy";
 import { ApiKeyService } from "../../domains/auth/services/api-key-service";
 import { AuthService } from "../../domains/auth/services/auth-service";
 import { IdentityService } from "../../domains/auth/services/identity-service";
 import { PermissionSeedService } from "../../domains/auth/services/permission-seed-service";
 import { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import type { EmailService } from "../../services/email/email-service";
 import { ServiceContainer } from "../../services/index";
 import { container } from "../container";
@@ -29,6 +32,12 @@ import type { RegistrationContext } from "./types";
 
 export function registerAuthServices(ctx: RegistrationContext): void {
   const { adapter, logger } = ctx;
+
+  // The alert an API key's owner and super admins get as the key nears its
+  // expiry. Its regular check is a sweep job, registered with the others.
+  registerNoticeKind(API_KEY_EXPIRY_NOTICE);
+  // The For-you item the person who sent an invite gets when it is accepted.
+  registerNoticeKind(INVITE_ACCEPTED_NOTICE);
 
   // PermissionSeedService — auto-generates CRUD permissions for
   // collections and singles.

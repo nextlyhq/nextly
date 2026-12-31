@@ -24,18 +24,21 @@ import {
 import { defineCollection, text } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { TEMPLATES_SLUG } from "../collections/templates";
+import { entryDesignKey, TEMPLATES_SLUG } from "../collections/templates";
 import { pageBuilder } from "../plugin";
 import type { EntryDesignsResponse } from "../templates/entry-designs-contract";
 import type { TemplateActionResult } from "../templates/template-actions-contract";
 
 import { call, holding, person, post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Someone who looks after templates and own designs, for both collections. */
 const DESIGNER = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "delete-templates",
   "publish-templates",
   "read-posts",
@@ -138,28 +141,50 @@ describe.each(getConfiguredTestDialects())(
           kind: "create-template",
           collection,
           title: collection === "posts" ? "Blog post" : "Article page",
-          publish: true,
         });
         templateOf[collection] =
           (made.body.item as TemplateActionResult).template?.id ?? "";
+        // A create makes a draft: published on its own.
+        const published = await act(cookie, {
+          kind: "publish-template",
+          id: templateOf[collection],
+        });
+        expect(published.status).toBe(200);
       }
       const hello = await entry(t, "posts", "Hello world");
       const notes = await entry(t, "posts", "Field notes");
       await entry(t, "posts", "Plain post");
       const essay = await entry(t, "articles", "An essay");
-      for (const [collection, id] of [
-        ["posts", hello],
-        ["posts", notes],
-        ["articles", essay],
+      for (const [collection, id, title] of [
+        ["posts", hello, "Hello world"],
+        ["posts", notes, "Field notes"],
+        ["articles", essay, "An essay"],
       ] as const) {
-        const given = await act(cookie, {
-          kind: "give-entry-design",
-          collection,
-          entry: id,
-        });
-        expect(given.status).toBe(200);
+        await ownDesign(t, collection, id, title);
       }
       return { templateOf, hello, notes, essay };
+    }
+
+    /**
+     * An own design of entry `id`, as a site made before alternates keeps
+     * one: a draft row naming the entry, titled as the entry is.
+     */
+    async function ownDesign(
+      t: TestNextly,
+      collection: string,
+      id: string,
+      title: string
+    ): Promise<void> {
+      await t.nextly.create({
+        collection: TEMPLATES_SLUG,
+        data: {
+          title,
+          entry: entryDesignKey(collection, id),
+          entryCollection: collection,
+          entryId: id,
+        },
+        overrideAccess: true,
+      });
     }
 
     it("lists only the asked collection's own designs, with its template and names", async () => {
@@ -191,10 +216,12 @@ describe.each(getConfiguredTestDialects())(
         },
         templateAllowed: true,
         templateReadable: true,
-        // Posts has its template, so another is not offered; an own design
-        // is, from the published one.
+        // Posts has its template, so a first one is not offered, and none of
+        // its entries is offered a new design of its own.
         mayCreateTemplate: false,
-        mayGiveDesign: true,
+        alternates: [],
+        picks: {},
+        mayMakeTemplate: true,
         entry: null,
         templatesCollection: TEMPLATES_SLUG,
         names: { singular: "Post", plural: "Posts" },
@@ -286,9 +313,14 @@ describe.each(getConfiguredTestDialects())(
       const made = await act(cookie, {
         kind: "create-template",
         collection: "guides",
-        publish: true,
       });
       expect(made.status).toBe(200);
+      // A create makes a draft: published on its own.
+      const published = await act(cookie, {
+        kind: "publish-template",
+        id: (made.body.item as TemplateActionResult).template?.id ?? "",
+      });
+      expect(published.status).toBe(200);
       const ids: Record<string, string> = {};
       for (const team of ["open", "closed"]) {
         const created = await t.nextly.create({
@@ -298,12 +330,7 @@ describe.each(getConfiguredTestDialects())(
         });
         const id = String((created as { item: { id: unknown } }).item.id);
         ids[team] = id;
-        const given = await act(cookie, {
-          kind: "give-entry-design",
-          collection: "guides",
-          entry: id,
-        });
-        expect(given.status).toBe(200);
+        await ownDesign(t, "guides", id, `A ${team} guide`);
       }
       const designs = await read(cookie, "?collection=guides");
       const designOf = (entry: string | undefined) =>
@@ -375,6 +402,61 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (await read(cookie, "?collection=posts")).meta.templateReadable
       ).toBe(true);
+    });
+
+    it("gives the collection's address only to a caller who may read templates", async () => {
+      // Posts declares its address in code; Articles has none anywhere.
+      current = await createTestNextly({
+        dialect,
+        plugins: [
+          pageBuilder({ templates: { addresses: { posts: "/blog" } } }),
+        ],
+        collections: [
+          addressed("posts", "Post", "Posts"),
+          addressed("articles", "Article", "Articles"),
+          guides,
+        ],
+        seedPublic: true,
+      });
+      const t = current;
+      await person(t, "owner");
+      const { cookie } = await holding(t, DESIGNER);
+      await site(t, cookie);
+
+      expect((await read(cookie, "?collection=posts")).meta.address).toBe(
+        "/blog"
+      );
+      // A published template with no address serves no entry.
+      expect(
+        (await read(cookie, "?collection=articles")).meta.address
+      ).toBeNull();
+
+      // The Pages panel's one read carries the same addresses.
+      const panel = await call("GET", cookie, ["templates", "panel"], {});
+      expect(panel.status).toBe(200);
+      const listed = (
+        panel.body as unknown as {
+          items: { collection: string; address: string | null }[];
+        }
+      ).items.map(item => [item.collection, item.address]);
+      expect(listed.sort()).toEqual([
+        ["articles", null],
+        ["posts", "/blog"],
+      ]);
+
+      const reader = await holding(t, ["read-posts"]);
+      const withheld = await read(reader.cookie, "?collection=posts");
+      expect(withheld.meta.templateReadable).toBe(false);
+      expect(withheld.meta.address).toBeNull();
+      // The panel's read is refused outright: no template, no address.
+      const refused = await call(
+        "GET",
+        reader.cookie,
+        ["templates", "panel"],
+        {}
+      );
+      expect(refused.status).toBe(403);
+      expect(JSON.stringify(refused.body)).not.toContain("/blog");
     });
 
     it("refuses deleting an own design whose entry the caller may not read, dry run included", async () => {

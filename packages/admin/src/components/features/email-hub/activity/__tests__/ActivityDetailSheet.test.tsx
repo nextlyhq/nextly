@@ -464,6 +464,15 @@ describe("a queued email's Retry and Cancel", () => {
     ).toBeTruthy();
   });
 
+  it("offers only Cancel for a held email, as the server refuses retrying one, and says why", () => {
+    managing({ state: "held", lastFailure: null });
+    expect(button("Try again now")).toBeNull();
+    expect(button("Cancel email")).toBeTruthy();
+    expect(
+      screen.getByText("It’s held, so it can’t be tried again.")
+    ).toBeTruthy();
+  });
+
   it.each(["sent", "cancelled"] as const)(
     "offers neither once the email is %s",
     state => {

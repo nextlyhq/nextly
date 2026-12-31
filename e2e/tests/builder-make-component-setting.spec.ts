@@ -8,6 +8,10 @@
  * it is live without the setting; publishing both, a visitor sees the titles. A refused component write takes the binding back off,
  * says why, and "Save again" stores the page without it.
  *
+ * Planned and never saved, a setting is gone after a reload, while the page
+ * put back from the last visit still stores a value of it: the first Save
+ * from that offer takes the value off and stores the page.
+ *
  * @module tests/builder-make-component-setting.spec
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
@@ -21,6 +25,8 @@ const POSTS = "/admin/api/collections/bound-entries/entries";
 const COMPONENTS = "/admin/api/collections/components/entries";
 
 const LIST = "00000000-0000-4000-8000-0000002008a1";
+/** What the offer to put back the last visit's changes says. */
+const LAST_VISIT = "Changes from your last visit aren't saved yet.";
 const PLACEMENT = "00000000-0000-4000-8000-0000002008a2";
 
 async function created(
@@ -138,11 +144,11 @@ async function makeKickerTheTitle(page: Page, pageId: string): Promise<void> {
     .first()
     .click();
   const section = page.getByRole("region", {
-    name: "Make this a setting of the component",
+    name: "Make this a property of the component",
   });
   await section
     .getByRole("button", {
-      name: "Make Kicker · Text a setting, bound to a field",
+      name: "Connect Kicker · Text to a field",
     })
     .click();
   await page
@@ -150,7 +156,7 @@ async function makeKickerTheTitle(page: Page, pageId: string): Promise<void> {
     .getByRole("group", { name: "Each blog post in the list" })
     .getByRole("option", { name: /^Title/ })
     .click();
-  await expect(section.getByRole("status")).toContainText("is a setting of");
+  await expect(section.getByRole("status")).toContainText("is a property of");
 }
 
 /** A stored document's content, as the admin reads it, drafts included. */
@@ -268,8 +274,9 @@ test.describe("making a component's block a setting from a placement", () => {
       .toEqual(seeded.posts);
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    // "Connection", the editor's word for a binding.
     const refusal = page.getByText(
-      /wasn't added to .* card, so this page's binding to it was taken off/
+      /wasn't added to .* card, so this page's connection to it was taken off/
     );
     await expect(refusal).toBeVisible({ timeout: 30_000 });
     // Taken back off: the kicker shows the Card's own text again.
@@ -300,5 +307,75 @@ test.describe("making a component's block a setting from a placement", () => {
         each => each.label
       )
     ).toEqual(["Headline"]);
+  });
+
+  test("a page put back after a reload is stored by the offer's first Save, without a value of a setting never made", async ({
+    page,
+  }) => {
+    await gotoAdmin(page, "/");
+    const mark = `V${Date.now().toString(36)}`;
+    const seeded = await seed(page.request, mark);
+    await gotoAdmin(
+      page,
+      `/collections/pages/${seeded.page}/builder?field=content`
+    );
+    await expect
+      .poll(() => kickers(page), { timeout: 60_000 })
+      .toEqual(["New", "New"]);
+    const root = await canvasRoot(page);
+    await root
+      .locator(
+        `[data-nx-instance="${PLACEMENT}"] h3, h3[data-nx-instance="${PLACEMENT}"]`
+      )
+      .first()
+      .click();
+    // Recorded with the value, and never saved, so the setting isn't made.
+    const recorded = page.waitForResponse(
+      response =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname.endsWith("/autosave") &&
+        (response.request().postData() ?? "").includes("overrides") &&
+        response.ok(),
+      { timeout: 60_000 }
+    );
+    await page
+      .getByRole("region", { name: "Make this a property of the component" })
+      .getByRole("button", { name: "Let each page change Kicker · Text" })
+      .click();
+    await recorded;
+
+    page.once("dialog", dialog => void dialog.accept());
+    await page.reload();
+    const offer = page.getByRole("dialog").filter({ hasText: LAST_VISIT });
+    await expect(offer).toBeVisible({ timeout: 60_000 });
+
+    // Every answer to a store of the page, so one refused before another
+    // went through is seen.
+    const answers: number[] = [];
+    page.on("response", response => {
+      const { pathname } = new URL(response.url());
+      if (
+        response.request().method() === "PATCH" &&
+        pathname === `${PAGES}/${seeded.page}`
+      ) {
+        answers.push(response.status());
+      }
+    });
+    await offer.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+      page.getByText(/which was never made, so this page's value of it/)
+    ).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => answers, { timeout: 30_000 }).toEqual([200]);
+
+    const content = await stored(page.request, PAGES, seeded.page);
+    const list = content.nodes[0] as {
+      slots: { children: { props: Record<string, unknown> }[] };
+    };
+    expect(list.slots.children[0]?.props).toEqual({
+      componentId: seeded.card,
+    });
+    await expect(
+      page.locator('[data-topbar="end"] [data-action="save"]')
+    ).toHaveText("Saved");
   });
 });

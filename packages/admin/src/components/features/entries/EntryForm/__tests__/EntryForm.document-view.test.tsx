@@ -54,7 +54,11 @@ const { useDocumentLock, update, recovery, updateOptions } = vi.hoisted(() => ({
   },
   recovery: {
     current: {
-      offer: null as { savedAt: Date; snapshot: unknown } | null,
+      offer: null as {
+        savedAt: Date;
+        snapshot: unknown;
+        olderVersion?: boolean;
+      } | null,
       isResolved: true,
       dismiss: () => {},
       discard: () => {},
@@ -98,6 +102,7 @@ import {
   useHostedRecoveryPoint,
 } from "../DocumentActionsContext";
 import { useDocumentRestore } from "../DocumentRestoreContext";
+import { DocumentSaveAndPublish } from "../DocumentSavePublish";
 import {
   DocumentPrimaryAction,
   DocumentSaveIndicator,
@@ -788,18 +793,30 @@ describe("EntryForm with a document view", () => {
       );
     }
 
-    /** A recovery point on offer whose checked restore answers `outcome`. */
-    function offerFromLastVisit(outcome: RestoreOutcome) {
+    /** What the recovery offers once a refused restore drew it again. */
+    type Redrawn = (typeof recovery.current)["offer"];
+
+    /**
+     * A recovery point on offer whose checked restore answers `outcome`.
+     * Refused, it draws the offer again from the server's answer as the real
+     * one does: `redrawn` where given (`null` for a point that is gone).
+     */
+    function offerFromLastVisit(outcome: RestoreOutcome, redrawn?: Redrawn) {
       const answer = { outcome };
       const dismiss = vi.fn();
       const discard = vi.fn();
-      // As the recovery's own take does: the snapshot into the form, kept
-      // dirty against the stored defaults.
+      // As the recovery's own take does: the offered snapshot into the form,
+      // kept dirty against the stored defaults.
       const take = vi.fn(() => {
-        formOf.reset?.(SNAPSHOT, { keepDefaultValues: true });
+        formOf.reset?.(recovery.current.offer?.snapshot ?? SNAPSHOT, {
+          keepDefaultValues: true,
+        });
       });
       const restoreChecked = vi.fn(async (apply?: () => void) => {
         if (answer.outcome === "restored") (apply ?? take)();
+        else if (redrawn !== undefined) {
+          recovery.current = { ...recovery.current, offer: redrawn };
+        }
         return answer.outcome;
       });
       recovery.current = {
@@ -877,21 +894,160 @@ describe("EntryForm with a document view", () => {
       expect(update.mock.calls[0]?.[0]).toMatchObject({ title: "Recovered" });
     });
 
-    it("saves nothing when the page changed after them, closes the offer and says why", async () => {
-      const { dismiss } = offerFromLastVisit("changed");
+    /** The page builder's own bar: Save, which makes the offer, and Publish. */
+    const LAST_VISIT_BAR_VIEW = "@acme/pb/admin#LastVisitBar";
+    function LastVisitBarView(): ReactElement {
+      const { register, reset } = useFormContext();
+      formOf.reset = reset as never;
+      return (
+        <>
+          <input aria-label="Page heading" {...register("title")} />
+          <DocumentSaveAndPublish />
+        </>
+      );
+    }
+    /**
+     * The editor with the bar, and `redraw`, which draws the editor again as
+     * the real recovery's answer does: the mocked one changes no state.
+     */
+    function openWithBar() {
+      registerComponent(LAST_VISIT_BAR_VIEW, LastVisitBarView);
+      const props = {
+        ...withDrafts,
+        documentView: { component: LAST_VISIT_BAR_VIEW, onExit },
+      };
+      const view = renderView(props);
+      return {
+        redraw: () =>
+          view.rerender(
+            <EntryForm {...props} mode="edit" onCancel={onCancel} />
+          ),
+      };
+    }
+    const NEWER = { title: "Recovered, newer" };
+    /** The offer's popover, open as it is drawn. */
+    const offerPopover = () => screen.findByRole("dialog");
+
+    it("keeps the newest copy on offer when theirs changed after the offer, says why, and Save keeps it", async () => {
+      // The point was rewritten since it was offered: newer work.
+      const { answer, dismiss, discard } = offerFromLastVisit("changed", {
+        savedAt: new Date(),
+        snapshot: NEWER,
+        olderVersion: false,
+      });
+      // Offered from an answer read minutes ago.
+      recovery.current = {
+        ...recovery.current,
+        offer: {
+          savedAt: new Date(Date.now() - 8 * 60_000),
+          snapshot: SNAPSHOT,
+        },
+      };
+      const { redraw } = openWithBar();
+      const offered = await offerPopover();
+      expect(within(offered).getByText("8 minutes ago")).toBeInTheDocument();
+
+      await userEvent.click(
+        within(offered).getByRole("button", { name: "Save" })
+      );
+      redraw();
+
+      // Drawn again, open, with the newest copy and why nothing was saved.
+      const popover = await offerPopover();
+      expect(within(popover).getByText("just now")).toBeInTheDocument();
+      // Said to a screen reader too, as the popover says it.
+      expect(
+        screen.getByTestId("document-save-publish-status").textContent
+      ).toBe(
+        "Nothing was saved: these changes were updated after they were offered. This is the newest copy."
+      );
+      expect(
+        within(popover).getByText(
+          "Nothing was saved: these changes were updated after they were offered. This is the newest copy."
+        )
+      ).toBeInTheDocument();
+      expect(update).not.toHaveBeenCalled();
+      // Never put off, nor emptied: the newest copy is still the author's.
+      expect(dismiss).not.toHaveBeenCalled();
+      expect(discard).not.toHaveBeenCalled();
+      expect(screen.queryByText("Not saved")).toBeNull();
+
+      // Save again keeps the newest copy.
+      answer.outcome = "restored";
+      await userEvent.click(
+        within(popover).getByRole("button", { name: "Save" })
+      );
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      expect(update.mock.calls[0]?.[0]).toMatchObject(NEWER);
+    });
+
+    it("warns, when the page was saved after their changes, that keeping them replaces that", async () => {
+      // Someone saved the page since: the same point, now an older version.
+      const { dismiss } = offerFromLastVisit("changed", {
+        savedAt: new Date(),
+        snapshot: SNAPSHOT,
+        olderVersion: true,
+      });
+      const { redraw } = openWithBar();
+
+      await userEvent.click(
+        within(await offerPopover()).getByRole("button", { name: "Save" })
+      );
+      redraw();
+
+      const popover = await offerPopover();
+      expect(
+        within(popover).getByText(
+          "Nothing was saved: this page was saved again after these changes were made."
+        )
+      ).toBeInTheDocument();
+      expect(
+        within(popover).getByText(
+          "These changes were made to an older version. Restoring them replaces changes made since."
+        )
+      ).toBeInTheDocument();
+      expect(dismiss).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("keeps the newest copy on offer in the save chip too, never putting it off", async () => {
+      const { dismiss } = offerFromLastVisit("changed", {
+        savedAt: new Date(),
+        snapshot: NEWER,
+        olderVersion: false,
+      });
       open();
 
       await userEvent.click(barSave());
 
       expect(
         await screen.findByText(
-          "Your earlier changes weren't saved because this page changed after them."
+          "Nothing was saved: these changes were updated after they were offered. This is the newest copy."
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Unsaved changes: Save or Discard" })
+      ).toBeInTheDocument();
+      expect(dismiss).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing and says why when their changes are no longer stored", async () => {
+      // Saved or discarded in another tab: nothing is left to offer.
+      const { dismiss } = offerFromLastVisit("gone", null);
+      open();
+
+      await userEvent.click(barSave());
+
+      expect(
+        await screen.findByText(
+          "Nothing was saved: your earlier changes are no longer waiting here. They were saved, discarded or replaced in another tab or window."
         )
       ).toBeInTheDocument();
       expect(screen.getByText("Not saved")).toBeInTheDocument();
-      expect(dismiss).toHaveBeenCalledTimes(1);
+      expect(dismiss).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
-      // Nothing to try again: the offer is closed.
+      // Nothing to try again: nothing is on offer.
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     });
 
@@ -1092,12 +1248,8 @@ describe("EntryForm with a document view", () => {
       // A draft page, whose Save is offered with nothing changed: the
       // refusal is about the earlier changes, and a store that lands
       // afterwards answers it.
-      const { dismiss } = offerFromLastVisit("changed");
-      // The real recovery stops offering on dismiss, and the editor draws
-      // again without the offer.
-      dismiss.mockImplementation(() => {
-        recovery.current = { ...recovery.current, offer: null };
-      });
+      // Gone, so the editor draws again without the offer.
+      offerFromLastVisit("gone", null);
       registerComponent(LAST_VISIT_VIEW, LastVisitView);
       const props = {
         collection: withDrafts.collection,
@@ -1106,7 +1258,7 @@ describe("EntryForm with a document view", () => {
       };
       const view = renderView(props);
       const message =
-        "Your earlier changes weren't saved because this page changed after them.";
+        "Nothing was saved: your earlier changes are no longer waiting here. They were saved, discarded or replaced in another tab or window.";
 
       pressSave(document.body);
       expect(await screen.findByText(message)).toBeInTheDocument();

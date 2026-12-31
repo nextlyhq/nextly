@@ -12,6 +12,7 @@
 import {
   cssColor,
   hasCssInjection,
+  type InlineStyleOptions,
   sanitizeInlineStyle as sanitizeInlineStyleValue,
 } from "@nextlyhq/blocks-engine";
 
@@ -92,7 +93,14 @@ export function sanitizeCssColor(value: string): string | null {
  * package — so the property allowlist and the value check live in
  * `blocks-engine`, which all three already depend on. A second copy here is how
  * one surface starts publishing what another refuses.
+ *
+ * `options.tokenPrefix` is the prefix a site writes its own CSS variables
+ * under, for text in a color the site defines.
  */
-export function sanitizeInlineStyle(value: string, format?: number): string {
-  return sanitizeInlineStyleValue(value, format);
+export function sanitizeInlineStyle(
+  value: string,
+  format?: number,
+  options?: InlineStyleOptions
+): string {
+  return sanitizeInlineStyleValue(value, format, options);
 }

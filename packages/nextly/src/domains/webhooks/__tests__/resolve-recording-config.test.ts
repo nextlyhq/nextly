@@ -97,6 +97,21 @@ describe("resolveWebhookRecording", () => {
     ).toEqual({ record: false });
   });
 
+  it("drops a curated release event: only a release's own change records one", () => {
+    // A collection's row emitting `release.published` would tell receivers a
+    // release ran that never did.
+    for (const event of [
+      "release.scheduled",
+      "release.published",
+      "release.stopped",
+      "release.cancelled",
+    ]) {
+      expect(
+        resolveWebhookRecording({ record: false, emit: { event } })
+      ).toEqual({ record: false });
+    }
+  });
+
   it("ignores a curated emit unless recording is opted out", () => {
     // `emit` REPLACES the default events, so it only applies with record:false.
     // record:true (or omitted, which defaults to record) must not emit both the

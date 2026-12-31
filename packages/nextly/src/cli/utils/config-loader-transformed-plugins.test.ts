@@ -152,3 +152,41 @@ describe("a plugin's settings permission, in the CLI", () => {
     await expect(load([paying("update-pay-settings")])).resolves.toBeDefined();
   });
 });
+
+describe("a plugin's Inbox kind audience, in the CLI", () => {
+  /** A plugin with one Inbox kind addressed to `resource`'s update permission. */
+  function telling(resource: string) {
+    return {
+      name: "@t/pay",
+      version: "1.0.0",
+      nextly: ">=0.0.0",
+      contributes: {
+        notices: [
+          {
+            key: "t-pay.payout-failed",
+            intent: "operational",
+            label: "Payout failed",
+            subjectType: "payout",
+            data: z.object({}),
+            render: () => ({ title: "A payout failed" }),
+            audience: { action: "update", resource },
+          },
+        ],
+      },
+    };
+  }
+
+  it("is refused when the site has no such permission, as the boot refuses it", async () => {
+    await expect(load([telling("setings")])).rejects.toSatisfy(
+      (err: unknown) =>
+        NextlyError.is(err) &&
+        (err.logContext as { reason?: string }).reason ===
+          "plugin-notice-kind-audience-unknown"
+    );
+  });
+
+  it("is accepted when it is one of core's permissions", async () => {
+    // The control: a check refusing every audience passes the case above.
+    await expect(load([telling("settings")])).resolves.toBeDefined();
+  });
+});

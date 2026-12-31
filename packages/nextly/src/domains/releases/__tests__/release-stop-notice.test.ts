@@ -19,6 +19,7 @@ import {
   registerNoticeKind,
 } from "../../notices/notice-kinds";
 import { RELEASE_NOTICE_EMAIL_JOB } from "../release-notice-email";
+import { RELEASE_PUBLISHER_ALERTS_JOB } from "../release-publisher-alerts";
 import { RELEASE_STOPPED_NOTICE } from "../release-stopped-notice";
 import { ReleasesRepository, type ReleasesDbApi } from "../releases-repository";
 
@@ -60,6 +61,11 @@ function oneConnection(tablePresent = true, kept?: string) {
     tableExists: async () => {
       if (inTransaction) poolAskedInside();
       return tablePresent;
+    },
+    // Readiness also reads one row to check the table has the current columns.
+    select: async () => {
+      if (inTransaction) poolAskedInside();
+      return [];
     },
     transaction: async <T>(work: (handle: typeof tx) => Promise<T>) => {
       inTransaction = true;
@@ -111,6 +117,25 @@ describe("stopping a release tells its owner", () => {
         }),
         inside: true,
       },
+      // The job that tells everyone who may publish releases, with the
+      // snapshot the owner's notice was given.
+      {
+        row: expect.objectContaining({
+          slug: RELEASE_PUBLISHER_ALERTS_JOB,
+          input: {
+            kind: "releases.stopped",
+            releaseId: "r1",
+            occurrence: "4",
+            data: {
+              title: "Launch",
+              scheduledAt: "2020-01-01T00:00:00.000Z",
+            },
+            onRepeat: "replace",
+          },
+          state: "pending",
+        }),
+        inside: true,
+      },
     ]);
   });
 
@@ -122,7 +147,10 @@ describe("stopping a release tells its owner", () => {
       { id: "r1", scheduledAt: new Date("2020-01-01T00:00:00Z") },
     ]);
 
-    expect(jobs).toEqual([]);
+    // The publishers' job is queued again; it tells nobody twice.
+    expect(
+      jobs.filter(job => job.row.slug === RELEASE_NOTICE_EMAIL_JOB)
+    ).toEqual([]);
   });
 });
 

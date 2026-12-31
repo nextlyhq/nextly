@@ -24,8 +24,7 @@
  *   tsx scripts/node-matrix.ts --github        write the outputs to $GITHUB_OUTPUT
  *   tsx scripts/node-matrix.ts --floor-only    the lowest floor alone, WITHOUT the network
  *
- * Through `tsx` rather than `node`, because the lowest supported Node cannot execute TypeScript
- * directly. That is also how the workflow invokes it.
+ * Through `tsx`, as the package's other scripts run and as the workflow invokes it.
  *
  * `--floor-only` exists because a pull request runs one leg, and that leg is derivable from the
  * manifest alone. Fetching anyway would let an outage at nodejs.org fail a UI pull request that

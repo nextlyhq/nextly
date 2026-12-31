@@ -1,0 +1,166 @@
+---
+title: AI tasks
+description: Declare what an AI feature needs from a model, and where its result goes, without being handed a provider or a key.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** `defineAITask`, `contributes.aiTasks` and the `AITask*` types are new and may change as the first AI features use them.
+
+An AI task is a declaration: it says what a model is given, what its answer must look like, which kind of model it needs, and where the result goes. Your plugin never calls a model. The site's AI package does the calling. Nextly checks the caller's input against your input shape before the model is asked, checks the answer against your output shape, records what the run used, and hands your task only the checked output. Nextly hands your task no provider, no API key and no network client: its one function gets the checked output and reads of content as the person the run acts as. That keeps model calls, and what they cost, in one place the site controls. It is not a sandbox: a plugin's code runs in the site's own process, with whatever that process can reach, so install only plugins you trust.
+
+A task does nothing until the site adds an AI package. Until then it stays registered, and the site's AI status lists it as not available.
+
+## Declare a task
+
+```ts
+import { defineAITask, definePlugin } from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+const summary = defineAITask({
+  name: "summary",
+  version: 1,
+  title: "Summary",
+  description: "Writes a short summary of a post.",
+  input: z.object({ audience: z.string() }),
+  output: z.object({ summary: z.string() }),
+  role: "writer",
+  abilities: { structuredOutput: true },
+  instructions:
+    "Summarise the post in two plain sentences for the audience named.",
+  reads: ["title", "body"],
+  resultGoesTo: "caller",
+  cacheable: true,
+  bulk: true,
+  costHint: { inputTokens: 1200, outputTokens: 120 },
+  toResult(output) {
+    return output.summary;
+  },
+});
+
+export default definePlugin({
+  name: "@acme/summaries",
+  version: "1.0.0",
+  nextly: ">=0.0.1",
+  contributes: { aiTasks: [summary] },
+});
+```
+
+| Field                  | What it says                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                 | Unique within your plugin. With your plugin's name it is the task's identity, so another plugin's `alt-text` is a different task.                                                                                                                                                                                                                                                                                                                                                                                       |
+| `version`              | Raise it when the instructions or shapes change.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `title`, `description` | Plain words for the people choosing and running the task.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `input`, `output`      | Zod schemas. A model's answer is checked against `output` before your task sees it.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `role`                 | The kind of model the task needs: `"fast"`, `"writer"`, `"vision"`, `"embedding"` or `"image"`. The site maps each role to a model; your task never names one.                                                                                                                                                                                                                                                                                                                                                          |
+| `abilities`            | `structuredOutput` and `imageInput`, when the task needs them. This version sends a model text only, so a run of a task that needs `imageInput` is refused with `AI_IMAGE_INPUT_UNAVAILABLE`, before anything is sent.                                                                                                                                                                                                                                                                                                  |
+| `instructions`         | The task's fixed instructions to the model.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `reads`                | The fields the task reads from the entry or Single a run names. Only these are sent, less what the site never sends ([What is never sent](/docs/ai/runs#what-is-never-sent)). A task that reads no field sends only its input.                                                                                                                                                                                                                                                                                          |
+| `resultGoesTo`         | `"suggestion"` (it waits beside a field for a person to decide on), `"draft"` (written as the person), or `"caller"` (handed back only). A task never publishes, deletes, emails or changes settings. See [Keep a result as a draft](#keep-a-result-as-a-draft) and [AI suggestions](/docs/ai/suggestions).                                                                                                                                                                                                             |
+| `cacheable`, `bulk`    | Whether an answer may be reused for the same input, and whether the task may run over many entries in one job.                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `costHint`             | Your estimate of one item's tokens, so a budget can be checked before a run starts.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `toResult`             | Optional. Turns the checked output into the result. It receives the checked output and a context that can read content (`listEntries`, `findEntryById`, `count`) as the person the run acts as (for a run on an API key, with the key's own access, not its owner's), and nothing else: it can't read as the system, write, delete, or reach a model, a key or the network. It is for a result kept as a draft or a suggestion: what it returns is what is written or proposed. A result for the caller is the checked output, and it isn't called. |
+
+## Run a task
+
+From your server code, run a task with `nextly.ai.run`, as the person it is for:
+
+```ts
+import { getNextly } from "nextly";
+
+import config from "../../nextly.config";
+
+const nextly = await getNextly({ config });
+
+export async function summarise(personId: string, postId: string) {
+  const { output, usage } = await nextly.ai.run({
+    user: { id: personId },
+    task: { owner: "@acme/summaries", name: "summary" },
+    input: { audience: "newsletter readers" },
+    target: { collection: "posts", id: postId },
+  });
+  return { output, usage };
+}
+```
+
+The run needs the person to hold "Use AI" and to be able to read the entry, and edit it where the task writes its result. It is held to the site's [monthly budgets](/docs/ai/usage#budgets) and goes through [the run pipeline](/docs/ai/runs): the site's instructions and its never-send list apply, and, for a cacheable task, the cache. It answers with the checked `output` and what the run used, in `usage`. `nextly.ai.tasks({ user })` lists every registered task and whether that person may run it; `nextly.ai.status({ user, target })` says whether AI is set up and what they may run on that entry.
+
+The site chooses the model: your task names a role, and the site maps each role to one of its providers. Your plugin never sees a key or a provider.
+
+## Keep a result as a draft
+
+A task with `resultGoesTo: "draft"` writes its result into one field of one entry, as the person the run is for. A run names both in its `target`:
+
+```ts
+const { draft } = await nextly.ai.run({
+  user: { id: personId },
+  task: { owner: "@acme/summaries", name: "summary-draft" },
+  input: { audience: "newsletter readers" },
+  target: { collection: "posts", id: postId, field: "summary" },
+});
+// What the person may not change, left as it was: [] when all of it was saved.
+draft?.keptBack;
+// The version of the entry it was saved as, or null where the save made none.
+draft?.versionNo;
+```
+
+- **It never goes live.** The result is saved as a draft: beside a published entry whose collection keeps drafts, or on an entry nobody sees yet. A save that would change what visitors see is refused with nothing written, whatever a hook does to it.
+- **It is written as the task's result.** With a `toResult`, what it returns is saved; without one, the checked output is. It has to fit the field, and is judged as any save of that person's is: their access rules, the field's own rules and the site's hooks.
+- **What the person may not change is kept back.** The rest of the result is saved, and `draft.keptBack` names each part left as it was, such as `items.price`, never its value. A row they may not remove is put back, and named by its list. A part the person isn't shown goes by the name of what holds it. Where nothing is left to save, the run fails and says so, and nothing is written.
+- **A group or a list is written whole.** What the result leaves out of it is taken out of the draft. Have the task read the field and give each row it keeps its `id` back: a row without one is a new row.
+- **An edit made meanwhile wins.** The model is told of the entry as the person would edit it, any waiting draft in place. If the entry is saved before the answer comes, the run fails with a conflict and the entry stays as that save left it.
+
+A run is refused before anything is sent to a model where it names no person, no entry or no field, where the entry's collection has Draft/Published off or a published entry's keeps no drafts, where the field is a password or the site [holds it, or something in it, back from AI](/docs/ai/runs#what-is-never-sent), and where the field holds a field group whose own fields have edit rules. It writes the site's default language only, to a collection's entry and not to a Single, and can't be streamed.
+
+The entry's history shows the draft as the person's own save. The activity log has a line of its own beside it, which names what made it (`AI (summary, gpt-5-mini)`, or the agent that acted for the person), the task, the entry and the field, never the text. The AI package records what made the version, its task, model and person among them: see [What AI made](/docs/ai/versions). It writes that record in the draft's own save, in one database transaction, so neither stands without the other.
+
+## Test a task
+
+In a test, start a site with your plugin and `@nextlyhq/plugin-ai`, and name as its provider a small server in your test that answers as an OpenAI-compatible service, at `http://localhost:<port>/v1` (a test site reaches `localhost` over plain HTTP, as a site in development does):
+
+```ts
+ai({
+  providers: [
+    {
+      kind: "openai-compatible",
+      id: "stub",
+      baseURL: "http://localhost:4010/v1",
+    },
+  ],
+  roles: { writer: { provider: "stub", model: "any" } },
+});
+```
+
+Have the server answer with JSON in your task's `output` shape, and look at what it was sent to see what your task sends: the task's instructions in one message, and in another the run's input and the fields it reads, as JSON between `<site-content>` markers. `createTestNextly` from `@nextlyhq/plugin-sdk/testing` starts the site; see [Testing plugins](/docs/plugins/testing).
+
+The AI package is told each task's `bulk` mark and `costHint` with the rest of its declaration, so it can estimate a run's cost before it is sent. The site's AI status says of each task whether it may run in a bulk job (`bulk`), so a feature knows whether to offer one.
+
+## When a site starts
+
+Each start reads the tasks of the plugins that start. A start is refused, naming the task and its plugin, when:
+
+- a task has no `name`, or an empty one;
+- your plugin declares two tasks with the same `name`;
+- a task's `name` is longer than 100 characters (counted as characters, not bytes), the most the AI usage ledger keeps for a task's name: a longer one is refused, never shortened;
+- a task has no `input` shape;
+- a task has no `output` shape;
+- a task's `role` is missing or isn't one of the five;
+- a task's `version` isn't a whole number of 1 or more, its `instructions` are empty, its `reads` isn't a list of field names, or its `resultGoesTo` isn't one of the three;
+- a task's `bulk` isn't `true` or `false`, or its `costHint` isn't two whole token counts of 0 or more (`inputTokens` and `outputTokens`);
+- a task's `input` or `output` shape can't be described as JSON Schema, such as a lazy part that builds a new schema each time or two parts sharing one `id`.
+
+A plugin that provides AI (`provides: ["ai"]`) can't have a `setup` function, and every start refuses one that does, with AI on or off: while AI is turned off that plugin stays quiet and none of its start-up or request code runs, `setup` included, so it declares its collections, permissions, services and schema in `contributes`.
+
+A plugin turned off (`enabled: false`) or removed from the configuration takes its tasks with it: at the next start, and in development as soon as the configuration reloads, when its tasks stop being listed or run (turning it on again in the same session brings them back). A run naming one of them is refused as an unknown task.
+
+## When a task runs
+
+Every run is checked against your task's own shapes:
+
+- The caller's input is parsed with your `input` shape before the model is asked, or the AI package asked anything. Input that doesn't match is refused, and the model is never asked. The model is given the parsed input, so keys your shape doesn't declare never reach it, and your shape's defaults and transforms apply.
+- The model's answer is parsed with your `output` shape. An answer that doesn't match ends the run as failed. One that matches is handed on as parsed, without keys your shape doesn't declare.
+- Both shapes may refine or transform asynchronously; Nextly waits for them.
+- A streamed run's input is checked the same way. Its text arrives in pieces, so it isn't checked against your `output` shape.
+- The AI package is handed a frozen copy of this task's declaration and of no other task's, made once at start: its `version`, `instructions`, `reads`, `resultGoesTo`, `cacheable` and `abilities`, with your `input` and `output` shapes as JSON Schema. Parts JSON Schema can't express, such as a date or a transform's result, are left open, and Nextly still checks them with your shapes. Your `toResult` stays with Nextly, which runs it on the checked output.
+- The AI package reads the run's content only through the reader Nextly hands it for that run (`listEntries`, `findEntryById`, `count` and `findSingle`). Each read is judged as the caller's own REST read would be: as the person, by an API key's own access rather than its owner's, and with the claims their sign-in carried. A run is checked with Nextly's own `checkAnswer` against your `output` shape before its result is written or kept, and the reader and the check stop working once the run ends. One known limit: a collection's `access.read` rule that decides on a claim refuses until access rules are handed claims, through every door alike; a read hook is handed them now.
+- Nextly checks once, before it asks the AI package for anything, and again before each read, whether the run's caller still stands; the AI package calls the run's `recheckCaller` before each model call for the same check. An API key that has since been revoked, has expired, or has had its role or grants changed, or an account (the person's, or the key creator's) that has been deactivated, stops the run with a plain refusal that names no key or reason. The key's own row is read each time; an account's standing is read through the same cache sign-ins use, so a deactivation is seen at once on the server that made it and within 10 seconds on any other. This holds for a run replayed later from a captured caller too, and a Direct API run made with an API key's scope names that key by `apiKeyId`. The id must be the key the scope came from: `nextly.access.checkApiKey` returns both, as `actor` and `apiKeyId`, and a scope built by hand, or one named by another key's id (even a key with the same owner, role and grants), is refused.
+
+Setting `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in its configuration, keeps your tasks registered but refuses every run.

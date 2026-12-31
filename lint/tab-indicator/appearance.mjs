@@ -1009,8 +1009,43 @@ function compiled(bare) {
   const cached = compiledCache.get(bare);
   if (cached !== undefined) return cached;
   const css = designSystem.candidatesToCss([bare])[0] ?? null;
-  compiledCache.set(bare, css);
-  return css;
+  const shaped = css === null ? null : nestUnderClass(css, bare);
+  compiledCache.set(bare, shaped);
+  return shaped;
+}
+/**
+ * A compiled utility in the nested shape everything above reads.
+ *
+ * Tailwind 4.3.5 and later write a utility flat, the variant joined onto the
+ * class (`.before\:x::before { … }`, `.\[\&_p\]\:x p { … }`), where earlier
+ * releases nested it under the class (`.before\:x { &::before { … } }`). Read
+ * flat, a rule for a pseudo-element or a descendant looks like the class's own
+ * rule, and its declarations were credited to the tab. So each rule naming the
+ * utility's class is put back under it, the class becoming `&`; output already
+ * nested passes through as written, and at-rules are walked into.
+ */
+function nestUnderClass(block, bare) {
+  const { declarations, rules } = partition(block);
+  return (
+    declarations +
+    rules
+      .map(({ selector, body }) => {
+        if (selector.startsWith("@")) {
+          return `${selector} {${nestUnderClass(body, bare)}}`;
+        }
+        // The class as Tailwind escaped it: a `.` and an identifier whose
+        // backslash escapes, removed, spell the candidate.
+        const own = (selector.match(/\.(?:\\.|[\w-])+/g) ?? []).find(
+          token => token.slice(1).replace(/\\(.)/g, "$1") === bare
+        );
+        if (own === undefined) return `${selector} {${body}}`;
+        const refined = selector.split(own).join("&");
+        return refined === "&"
+          ? `${own} {${body}}`
+          : `${own} {${refined} {${body}}}`;
+      })
+      .join("")
+  );
 }
 /**
  * What a caller's utility writes, shorthands expanded.

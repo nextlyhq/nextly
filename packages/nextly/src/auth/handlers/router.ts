@@ -11,6 +11,7 @@ import type { RateLimitStore } from "../../middleware/rate-limit";
 import type { PluginContext } from "../../plugins/plugin-context";
 import { getTrustedClientIp } from "../../utils/get-trusted-client-ip";
 import type { CredentialUserRow } from "../credentials/verify-credentials";
+import { validateOrigin } from "../csrf/validate";
 import { authRateLimiter } from "../middleware/rate-limiter";
 import type {
   UnknownSourceCounter,
@@ -75,6 +76,9 @@ const RATE_LIMITED_AUTH_PATHS = new Set([
   // Consumes a single-purpose pending token and sets a password — same
   // grind/replay surface as the other token-consuming paths.
   "set-initial-password",
+  // Spends a first administrator's one-time sign-in link and sets a password:
+  // the same grind surface as reset-password, for an attacker holding no link.
+  "first-admin-link",
 ]);
 
 /**
@@ -354,6 +358,23 @@ export interface AuthRouterDeps {
     passwordUpdatedAt: Date | null;
     sessionEpoch: number;
   }>;
+  /**
+   * @experimental Spends a first administrator's one-time sign-in link: the
+   * account it was made for, or `null` when the link cannot be used.
+   */
+  spendFirstAdminLink: (token: string) => Promise<string | null>;
+  /**
+   * @experimental Whether the account is an administrator made without a
+   * password and still to choose one: the only account a first
+   * administrator's link sets a password for.
+   */
+  firstAdminAwaitingPassword: (userId: string) => Promise<boolean>;
+  /**
+   * @experimental Each of the install's password rules `password` breaks; none
+   * when it meets them. Asked before a link is spent, so a refused password
+   * leaves the link usable.
+   */
+  passwordRuleBreaks: (password: string) => readonly string[];
   changePassword: (
     userId: string,
     currentPassword: string,
@@ -460,7 +481,20 @@ function handleAuthPost(
       case "logout":
         return handleLogout(request, deps);
       case "refresh":
-        return handleRefresh(request, deps);
+        // A refresh sets new session cookies: it takes no token, since the
+        // admin's silent refresh has none to send, but it must come from this
+        // site or an allowed origin, as every other auth write must.
+        // Refused as every CSRF failure is, its status from the error code.
+        return validateOrigin(request, deps.allowedOrigins)
+          ? handleRefresh(request, deps)
+          : Promise.resolve(
+              buildAuthErrorResponse(
+                NextlyError.csrfFailed({
+                  logContext: { reason: "refresh-cross-site" },
+                }),
+                readOrGenerateRequestId(request)
+              )
+            );
       case "setup":
         // Setup is not on the limited paths: a valid token must open it
         // whatever the budgets hold. Only a wrong token is counted.
@@ -484,6 +518,12 @@ function handleAuthPost(
         return handleAcceptInvite(request, deps);
       case "set-initial-password":
         return handleSetInitialPassword(request, deps);
+      case "first-admin-link":
+        // Loaded when asked: a site redeems this once, so every other request's
+        // module graph stays as it was.
+        return import("./first-admin-link").then(module =>
+          module.handleFirstAdminLink(request, deps)
+        );
       case "verify-email":
         return handleVerifyEmail(request, deps);
       case "verify-email/resend":

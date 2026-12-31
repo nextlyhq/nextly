@@ -56,6 +56,13 @@
  * nothing needs to read the document back, where a read hook could rewrite
  * what it reports.
  *
+ * ## Why the release is named beside the write
+ *
+ * The document's history records the release as what published it, by its id
+ * and its name at that moment, while the write still acts for the author
+ * (`runWithReleaseEventActor`). The release travels beside the write rather
+ * than as who it acts as, so naming it never changes what the write may do.
+ *
  * @module domains/releases/release-mutations
  */
 
@@ -66,6 +73,7 @@ import {
   runWithWriteReceipt,
   type WrittenState,
 } from "../../shared/lib/write-receipt";
+import { runWithReleaseEventActor } from "../content-events/release-actor";
 import { EVERY_LOCALE } from "../i18n/locale-selector";
 import { createJobContentApi } from "../jobs/job-content-api";
 import type { JobContentSource } from "../jobs/job-content-api";
@@ -99,7 +107,7 @@ export function createReleaseMutations(deps: {
   lockServer: RowLockServer;
 }): ReleaseMutations {
   const write = async (
-    { ref, user, receipt }: ReleaseWrite,
+    { ref, user, receipt, release }: ReleaseWrite,
     status: string
   ): Promise<void> => {
     const content = createJobContentApi(user, deps.contentApi);
@@ -144,24 +152,26 @@ export function createReleaseMutations(deps: {
       // A run makes live what its release was given, whatever was saved since,
       // so its own write to this document is not judged by version. Only that
       // write: one a hook makes meanwhile, to this document or another, is
-      // judged.
-      runAsReleaseRun(target, async () => {
-        if (ref.scopeKind === "single") {
-          await content.updateSingle({
-            slug: ref.scopeSlug as never,
+      // judged. Its published and unpublished events name the release.
+      runWithReleaseEventActor(release, target, () =>
+        runAsReleaseRun(target, async () => {
+          if (ref.scopeKind === "single") {
+            await content.updateSingle({
+              slug: ref.scopeSlug as never,
+              data: { status },
+              locale,
+            });
+            return;
+          }
+
+          await content.update({
+            collection: ref.scopeSlug as never,
+            id: ref.entryId,
             data: { status },
             locale,
           });
-          return;
-        }
-
-        await content.update({
-          collection: ref.scopeSlug as never,
-          id: ref.entryId,
-          data: { status },
-          locale,
-        });
-      })
+        })
+      )
     );
   };
 

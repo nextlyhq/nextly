@@ -4,8 +4,12 @@
  * the editor still shows can be conditioned on one it no longer draws, and
  * that condition must be judged on the value the version stored.
  */
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
+
+import { createTestQueryClient } from "@admin/__tests__/utils";
 
 import type { ViewedVersion } from "@admin/components/features/versions/document-history-context";
 import type { FieldConfig } from "nextly/config";
@@ -32,12 +36,22 @@ const version: ViewedVersion = {
   about: null,
 };
 
+/** The query client the host's comparison reads run under, as in the editors. */
+function withQueries({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={createTestQueryClient()}>
+      {children}
+    </QueryClientProvider>
+  );
+}
+
 describe("useViewedVersion — values over every declared field", () => {
   it("keeps a withheld controller's stored value while drawing it nowhere", () => {
     const drawn = [title, banner];
     const declared = [title, featured, banner];
-    const { result } = renderHook(() =>
-      useViewedVersion(drawn, [], undefined, undefined, declared)
+    const { result } = renderHook(
+      () => useViewedVersion(drawn, [], undefined, undefined, declared),
+      { wrapper: withQueries }
     );
     act(() => result.current.documentHistory.setViewing(version));
 
@@ -51,11 +65,30 @@ describe("useViewedVersion — values over every declared field", () => {
   });
 
   it("reads values over the drawn fields when no wider list is given", () => {
-    const { result } = renderHook(() => useViewedVersion([title], []));
+    const { result } = renderHook(() => useViewedVersion([title], []), {
+      wrapper: withQueries,
+    });
     act(() => result.current.documentHistory.setViewing(version));
 
     expect(Object.keys(result.current.historicalValues ?? {})).toEqual([
       "title",
     ]);
+  });
+
+  it("hands over no values for a failed read that kept its earlier snapshot", () => {
+    // A refetch that fails keeps the last answer beside its error, so the
+    // version still carries a snapshot: the leftover answer is not what the
+    // version holds, and the document must not show it as its values.
+    const failed = { ...version, error: new Error("the read failed") };
+    const drawn = [title, banner];
+    const declared = [title, featured, banner];
+    const { result } = renderHook(
+      () => useViewedVersion(drawn, [], undefined, undefined, declared),
+      { wrapper: withQueries }
+    );
+    act(() => result.current.documentHistory.setViewing(failed));
+
+    expect(result.current.historicalValues).toBeNull();
+    expect(result.current.historicalFields).toBeNull();
   });
 });

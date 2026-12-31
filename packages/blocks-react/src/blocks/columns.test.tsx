@@ -241,9 +241,12 @@ describe("the columns pair", () => {
     it("shares the container implementation rather than forking it", () => {
       // The pair must differ from a box in RELATIONSHIPS, never in
       // capabilities — that is the Elementor V3 Section/Column failure
-      // `container.tsx` cites. Two blocks pointing at one render function is
-      // what keeps that true.
-      expect(column.render).toBe(columns.render);
+      // `container.tsx` cites. Blocks pointing at one render function is what
+      // keeps that true: a column draws as a box does, its link included,
+      // and the row as a plain container.
+      expect(column.render).toBe(box.render);
+      expect(column.contentModel).toBe(box.contentModel);
+      expect(columns.render).toBe(section.render);
     });
   });
 });

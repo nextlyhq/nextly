@@ -10,7 +10,10 @@ import type {
   BlockDocument,
   BlockNode,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { describe, expect, it } from "vitest";
+
+import { catalogFrom } from "../panels/add/inserter";
 
 import { EMPTY_BLOCKS_CHECK } from "./empty-blocks-check";
 import { runPageChecks } from "./page-checks";
@@ -87,6 +90,22 @@ describe("a Button with no link", () => {
   it("is found with no address and no entry, opening the link setting", () => {
     expect(
       foundOn([node("b1", "core/button", { label: "Go", href: "" })])
+    ).toEqual([
+      {
+        nodeId: "b1",
+        what: "Button has no link",
+        fix: { tab: "content", id: "href" },
+      },
+    ]);
+  });
+
+  it("is found on a Button just added from the Add panel, which has a label and no link", () => {
+    const added = catalogFrom(coreBlocks).find(
+      entry => entry.id === "core/button"
+    );
+    if (added === undefined) throw new Error("core/button is not offered");
+    expect(
+      foundOn([node("b1", "core/button", structuredClone(added.props))])
     ).toEqual([
       {
         nodeId: "b1",

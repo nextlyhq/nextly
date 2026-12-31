@@ -17,6 +17,7 @@ import {
 import {
   BUILDER_CHROME_CLASS,
   BUILDER_TOKENS_CLASS,
+  CANVAS_WELL,
 } from "@nextlyhq/builder/shell-state";
 import { PortalProvider } from "@nextlyhq/ui";
 import { useMemo, useState, useSyncExternalStore } from "react";
@@ -101,14 +102,21 @@ function documentShape(document: BlockDocument): string {
   );
 }
 
-/** The window's size, which the frame is laid out at. */
+/**
+ * The window's size, which the frame is laid out at, less the 4px well the
+ * canvas keeps round the page on every side, so the page and its well fill
+ * the window.
+ */
 function useWindowSize(): string {
   return useSyncExternalStore(
     change => {
       window.addEventListener("resize", change);
       return () => window.removeEventListener("resize", change);
     },
-    () => `${window.innerWidth}x${window.innerHeight}`,
+    () =>
+      `${String(Math.max(0, window.innerWidth - 2 * CANVAS_WELL))}x${String(
+        Math.max(0, window.innerHeight - 2 * CANVAS_WELL)
+      )}`,
     () => "0x0"
   );
 }

@@ -261,6 +261,35 @@ describe("standalonePluginLanding", () => {
     ).toBe("#");
   });
 
+  it("skips a first menu item whose page refuses the reader, though the item asks nothing", () => {
+    const refusedFirst = plugin({
+      collections: [],
+      menu: [
+        { label: "Admin", to: "/admin/plugins/forms/settings", order: 10 },
+        { label: "Reports", to: "/admin/plugins/forms/reports", order: 20 },
+      ],
+    });
+    expect(standalonePluginLanding(refusedFirst, reader([]))).toBe(
+      "/admin/plugins/forms/reports"
+    );
+  });
+
+  it("goes to a branch's first child it may open, not the branch's own page that refuses the reader", () => {
+    const branch = plugin({
+      collections: [],
+      menu: [
+        {
+          label: "Admin",
+          to: "/admin/plugins/forms/settings",
+          children: [{ label: "Reports", to: "/admin/plugins/forms/reports" }],
+        },
+      ],
+    });
+    expect(standalonePluginLanding(branch, reader([]))).toBe(
+      "/admin/plugins/forms/reports"
+    );
+  });
+
   it("opens the panel when there is nothing to go to", () => {
     expect(
       standalonePluginLanding(
@@ -268,5 +297,29 @@ describe("standalonePluginLanding", () => {
         reader([])
       )
     ).toBe("#");
+  });
+});
+
+describe("standalonePluginLanding, for a plugin with one item in the main menu", () => {
+  /**
+   * A plugin placed elsewhere may put one item in the main menu on its own.
+   * Its collections belong to its own place, not to that entry, so the entry
+   * opens its item, never one of the collections listed elsewhere.
+   */
+  it("opens the item placed there, not a collection of the plugin's own place", () => {
+    const elsewhere = plugin({
+      placement: "settings",
+      collections: ["forms", "submissions"],
+      menu: [
+        {
+          label: "Reports",
+          to: "/admin/plugins/forms/reports",
+          section: "standalone",
+        },
+      ],
+    });
+    expect(
+      standalonePluginLanding(elsewhere, reader(["forms", "submissions"]))
+    ).toBe("/admin/plugins/forms/reports");
   });
 });

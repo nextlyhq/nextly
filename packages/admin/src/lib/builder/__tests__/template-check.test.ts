@@ -223,6 +223,15 @@ describe("a template's types", () => {
     ).toEqual(["rating type-not-offered"]);
   });
 
+  it("says what is unfinished once, naming the field by its label", () => {
+    // The Builder's message names the field already; nothing is put before it.
+    const [failure] = checkTemplate(
+      template([{ name: "size", label: "Size", type: "select", options: [] }]),
+      offered("collection")
+    ).failures;
+    expect(failure?.message).toBe('"Size" must have at least one option.');
+  });
+
   it("a field the Builder's save would refuse as unfinished", () => {
     // The Builder's own preflight, which a field typed into it meets too.
     expect(

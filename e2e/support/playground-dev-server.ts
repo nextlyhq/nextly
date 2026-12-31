@@ -141,13 +141,22 @@ export interface EmptyPlayground {
 }
 
 /**
- * Starts the playground's `next dev` on an empty SQLite database, with its own
- * port and build directory, and waits until it answers. For specs that need a
- * first-run setup the suite's own server cannot offer: that one seeds a user
- * and signs in by itself.
+ * Starts the playground's `next dev` on an empty SQLite database (or the one
+ * `options.database` names), with its own port and build directory, and waits
+ * until it answers. For specs that need a first-run setup the suite's own
+ * server cannot offer: that one seeds a user and signs in by itself.
  */
 export async function startEmptyPlayground(
-  label: string
+  label: string,
+  options: {
+    /**
+     * The environment the server starts with, in place of this process's:
+     * for a spec whose server must not carry the test run's own variables.
+     */
+    env?: NodeJS.ProcessEnv;
+    /** A SQLite file of the spec's own to serve, in place of an empty one. */
+    database?: string;
+  } = {}
 ): Promise<EmptyPlayground> {
   const port = await freePort();
   const work = mkdtempSync(path.join(tmpdir(), `nextly-${label}-`));
@@ -158,9 +167,9 @@ export async function startEmptyPlayground(
     cwd: PLAYGROUND,
     env: {
       ...exampleEnv(),
-      ...process.env,
+      ...(options.env ?? process.env),
       DB_DIALECT: "sqlite",
-      DATABASE_URL: `file:${path.join(work, "setup.db")}`,
+      DATABASE_URL: `file:${options.database ?? path.join(work, "setup.db")}`,
       // Its own build directory, so it never fights another server of this app.
       NEXT_DIST_DIR: distDir,
       NODE_ENV: "development",

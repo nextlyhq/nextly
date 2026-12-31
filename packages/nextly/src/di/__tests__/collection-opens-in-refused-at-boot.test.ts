@@ -9,7 +9,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../../route-handler/auth-handler", () => ({
+vi.mock("../../route-handler/handler-config", () => ({
   setBootedConfig: () => undefined,
 }));
 
@@ -87,5 +87,54 @@ describe("a collection's opensIn at boot", () => {
         plugins: [builderPlugin(false)],
       })
     ).not.toMatch(/opens its entries in/);
+  });
+});
+
+/** A plugin whose `builder` view asks to open first for `blocks` fields. */
+function openingPlugin() {
+  const plugin = builderPlugin(true);
+  plugin.contributes.admin.documentViews = [
+    {
+      fieldType: "blocks",
+      path: "builder",
+      component: "@acme/builder#View",
+      opensFirst: "mainField",
+    } as (typeof plugin.contributes.admin.documentViews)[number],
+  ];
+  return plugin;
+}
+
+/** Articles: two `blocks` fields, naming one or none. */
+function articles(mainField?: string) {
+  return {
+    slug: "articles",
+    fields: [
+      { name: "title", type: "text" },
+      { name: "body", type: "blocks" },
+      { name: "membersOnly", type: "blocks" },
+    ],
+    admin: mainField === undefined ? {} : { mainField },
+  };
+}
+
+const UNNAMED = /The collection "articles" has several fields/;
+
+describe("a collection with several fields a view opens first on, at boot", () => {
+  it("is refused when it names none, naming the collection and both fields", async () => {
+    const message = await bootError({
+      collections: [articles()],
+      plugins: [openingPlugin()],
+    });
+    expect(message).toMatch(UNNAMED);
+    expect(message).toContain('"body", "membersOnly"');
+  });
+
+  it("gets past the check naming one", async () => {
+    expect(
+      await bootError({
+        collections: [articles("membersOnly")],
+        plugins: [openingPlugin()],
+      })
+    ).not.toMatch(/main field/);
   });
 });

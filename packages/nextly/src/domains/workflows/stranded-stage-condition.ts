@@ -3,11 +3,9 @@
  *
  * Built from {@link strandedStageShape}, the one statement of which stages strand a part, so
  * this condition and the list of stranded parts (`strandedReviewStates`) cannot answer the
- * question two ways.
+ * question two ways. Read by the `_strandedStage` list filter.
  *
  * @module domains/workflows/stranded-stage-condition
- * @experimental Read by the `_strandedStage` list filter, which may change until the
- *   dashboard's Needs attention card is complete.
  */
 import type {
   SupportedDialect,
@@ -74,8 +72,6 @@ function shapeCondition(
  * the read's access rules were judged for, as the pending-change condition takes it, so a part
  * in a language withheld from the read keeps no entry; `null` considers every language. A
  * collection no workflow is attached to has no stranded part, and keeps no entry.
- *
- * @experimental
  */
 export function strandedStageCondition(args: {
   dialect: SupportedDialect;

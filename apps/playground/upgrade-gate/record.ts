@@ -228,6 +228,10 @@ async function nextly(
 }
 
 async function main(): Promise<void> {
+  // The release this records is a published one, carrying its release
+  // stamp, so its CLI would send usage data to production. Every child
+  // inherits this, which sends the recording's events to the test project.
+  process.env.NEXTLY_TELEMETRY_PROJECT = "test";
   const { values } = parseArgs({
     options: {
       release: { type: "string" },

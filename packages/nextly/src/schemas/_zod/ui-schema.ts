@@ -267,9 +267,9 @@ export type FieldNode = {
 
 /**
  * The single-field schema, exported so the schema-apply endpoints validate
- * incoming field payloads with EXACTLY the rules the ui-schema.json mirror
- * enforces. One validator for both writers is what keeps the DB and the
- * committed manifest from ever disagreeing about what a legal field is.
+ * incoming field payloads with EXACTLY the rules ui-schema.json has. One
+ * validator for both is what keeps the DB and the committed manifest from
+ * ever disagreeing about what a legal field is.
  */
 /**
  * The name the Schema Builder gives a field: snake case. The definition file
@@ -637,6 +637,21 @@ const admin = z.object({
   sidebarGroup: z.string().optional(),
 });
 
+/**
+ * A field group's admin options: the category the Builder lists it under, besides the shared ones.
+ * Unknown keys are stripped here, so without it the category a person chose stayed in the database
+ * it was chosen in and reached neither the file nor a migration.
+ */
+const fieldGroupAdmin = admin.extend({ category: z.string().optional() });
+
+/**
+ * The admin options of one kind. Only a field group has a category: on a collection or a Single the
+ * key is stripped as any unknown one is, so a file holding one reads as it did before.
+ */
+function adminOf(kind: "collection" | "single" | "component" | undefined) {
+  return kind === STORAGE_FORMAT.manifest.entityKind ? fieldGroupAdmin : admin;
+}
+
 function entity(kind?: "collection" | "single" | "component") {
   return z
     .object({
@@ -657,7 +672,7 @@ function entity(kind?: "collection" | "single" | "component") {
        * replayed.
        */
       hooks: z.array(storedHookConfig).optional(),
-      admin: admin.optional(),
+      admin: adminOf(kind).optional(),
       status: z.boolean().optional(),
       localized: z.boolean().optional(),
       /**
@@ -691,6 +706,21 @@ function entity(kind?: "collection" | "single" | "component") {
        * out of the outbox and therefore out of every delivery.
        */
       webhooks: z.boolean().optional(),
+      /**
+       * The slug of the review workflow a collection or Single names: the
+       * built-in `review`, or one the site defines in code. Absent means none,
+       * and nothing writes it but a person's choice in the Schema Builder. The
+       * stages and steps stay in code; start-up judges the name by the
+       * workflows registry.
+       */
+      workflow: z.string().min(1).max(100).optional(),
+      /**
+       * Whether drafts are kept beside the live version, within the history `versions` turns on.
+       * Naming a workflow turns them on, and they stay on when the workflow is removed, so edits
+       * held as a draft stay reachable; turning `versions` off is what turns them off. Absent
+       * means no drafts unless a workflow is named.
+       */
+      drafts: z.boolean().optional(),
       fields: z.array(uiSchemaFieldSchema),
     })
     .superRefine((e, ctx) => {
@@ -766,6 +796,30 @@ function entity(kind?: "collection" | "single" | "component") {
           code: z.ZodIssueCode.custom,
           message: "'webhooks' is not supported on components",
           path: ["webhooks"],
+        });
+      }
+      // Components keep no drafts of their own: the entity that embeds one does.
+      if (
+        kind === STORAGE_FORMAT.manifest.entityKind &&
+        e.drafts !== undefined
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "'drafts' is not supported on components",
+          path: ["drafts"],
+        });
+      }
+      // Components have no entries of their own to review: the collection or
+      // Single that embeds one decides its workflow, so the key is refused here
+      // rather than kept as a setting nothing reads.
+      if (
+        kind === STORAGE_FORMAT.manifest.entityKind &&
+        e.workflow !== undefined
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "'workflow' is not supported on components",
+          path: ["workflow"],
         });
       }
       // 🔴 Only `dynamic_collections` has a `hooks` column. Singles and

@@ -14,9 +14,10 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import type * as React from "react";
 
-import type { EditorState } from "../editor-state";
-import type { LockDropRefusal } from "../lock-refusal";
+import type { Point } from "../geometry";
 import type { SlotSource } from "../panels/add/inserter";
+import type { EditorState } from "../store/editor-state";
+import type { LockDropRefusal } from "../store/lock-refusal";
 
 import type { DropRefusal, DropTarget } from "./drop-targets";
 
@@ -74,7 +75,29 @@ export type DragSubject =
        * — would silently miss every insert made by dragging.
        */
       readonly onInserted?: (node: BlockNode) => void;
+      /** What the pointer carries on screen: the row's name and mark. */
+      readonly shown?: InsertDragShown;
     };
+
+/**
+ * What a palette row looks like in the preview at the pointer: the name and
+ * the mark its tile shows, so the author sees the row they picked up.
+ */
+export interface InsertDragShown {
+  /** The tile's name, as the panel shows it. */
+  readonly label: string;
+  /** The tile's mark, a concept `BlockIconMark` draws, if it has one. */
+  readonly icon?: string | undefined;
+}
+
+/**
+ * The preview a drag from a palette draws at the pointer: what the row is,
+ * and where the pointer is in the canvas's content coordinates, the space
+ * the drop line is placed in.
+ */
+export interface InsertDragPreview extends InsertDragShown {
+  readonly at: Point;
+}
 
 /**
  * What a palette hands the drag when a row is pressed.
@@ -90,6 +113,11 @@ export interface InsertDragEntry {
   makeNode: () => BlockNode | null;
   /** Notified with the node that landed, after a drop the editor accepted. */
   onInserted?: (node: BlockNode) => void;
+  /**
+   * The row's name and mark, for the preview at the pointer. Absent, the
+   * drag draws its line alone.
+   */
+  shown?: InsertDragShown;
 }
 
 /** What a drag is doing right now, for the canvas to draw. */
@@ -120,6 +148,15 @@ export interface CanvasDragState {
    * nothing tells them the editor did not notice.
    */
   readonly refusal: DropRefusal | LockDropRefusal | null;
+  /**
+   * The row a drag from a palette carries, drawn at the pointer, or null.
+   *
+   * Only while the block has somewhere to land: over a place that refuses
+   * it the refusal speaks, and off the canvas there is nothing to aim at.
+   * Optional, so a state built before the preview existed still reads as
+   * one without it.
+   */
+  readonly preview?: InsertDragPreview | null;
 }
 
 /** The handlers the canvas root must carry for a drag to work. */

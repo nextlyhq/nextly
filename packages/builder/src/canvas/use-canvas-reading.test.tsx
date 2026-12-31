@@ -20,7 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RichText } from "@nextlyhq/blocks-react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { useCanvasReading } from "./use-canvas-reading";
 
 afterEach(cleanup);
@@ -52,7 +52,21 @@ function Reader({ root, state }: { root: HTMLElement | null; state?: string }) {
           ? "unknown"
           : `${orientation.display ?? ""}/${orientation.flexDirection ?? ""}`}
       </span>
+      <ParentDirection orientation={orientation} />
     </>
+  );
+}
+
+/** The direction of the box that lays the node out, as read. */
+function ParentDirection({
+  orientation,
+}: {
+  orientation: ReturnType<typeof useCanvasReading>["orientation"];
+}) {
+  return (
+    <span data-testid="parent">
+      {orientation?.parentDirection ?? "unknown"}
+    </span>
   );
 }
 
@@ -318,6 +332,70 @@ describe("reading the axes from the same element", () => {
     // The tag came from the same read, so the two cannot disagree about which
     // element they describe.
     expect(screen.getByTestId("tag").textContent).toBe("h1");
+  });
+
+  it("reads the direction of the box that lays the element out, past one that draws none", () => {
+    // Align's Left and Right resolve by the laying-out box's direction,
+    // which an element can differ from by setting its own.
+    const canvas = document.createElement("div");
+    canvas.innerHTML =
+      '<section><div><p data-nx-node="n1">Words</p></div></section>';
+    const section = canvas.firstElementChild as HTMLElement;
+    const wrapper = section.firstElementChild as HTMLElement;
+    const drawn = wrapper.firstElementChild as HTMLElement;
+    let sectionDirection = "ltr";
+    vi.spyOn(window, "getComputedStyle").mockImplementation(((
+      element: Element,
+      pseudo?: string | null
+    ) => {
+      if (element === drawn) {
+        return {
+          writingMode: "horizontal-tb",
+          direction: "rtl",
+        } as unknown as CSSStyleDeclaration;
+      }
+      if (element === wrapper) {
+        return { display: "contents" } as unknown as CSSStyleDeclaration;
+      }
+      if (element === section) {
+        return {
+          writingMode: "horizontal-tb",
+          direction: sectionDirection,
+          display: "flex",
+        } as unknown as CSSStyleDeclaration;
+      }
+      return REAL(element, pseudo);
+    }) as typeof window.getComputedStyle);
+
+    const view = render(<Reader root={canvas} state="base" />);
+    expect(screen.getByTestId("axes").textContent).toBe("horizontal-tb/rtl");
+    expect(screen.getByTestId("parent").textContent).toBe("ltr");
+
+    // Only the parent's direction changes: the new reading is kept.
+    sectionDirection = "rtl";
+    view.rerender(<Reader root={canvas} state="hover" />);
+    expect(screen.getByTestId("parent").textContent).toBe("rtl");
+  });
+
+  it("says nothing of the parent's direction when it can't be read", () => {
+    // jsdom computes no direction for the parent: unknown, not left to right.
+    const canvas = document.createElement("div");
+    canvas.innerHTML = '<div><h1 data-nx-node="n1">A title</h1></div>';
+    const drawn = canvas.querySelector("h1") as HTMLElement;
+    vi.spyOn(window, "getComputedStyle").mockImplementation(((
+      element: Element,
+      pseudo?: string | null
+    ) =>
+      element === drawn
+        ? ({
+            writingMode: "horizontal-tb",
+            direction: "rtl",
+          } as unknown as CSSStyleDeclaration)
+        : REAL(element, pseudo)) as typeof window.getComputedStyle);
+
+    render(<Reader root={canvas} />);
+    expect(screen.getByTestId("axes").textContent).toBe("horizontal-tb/rtl");
+    expect(screen.getByTestId("parent").textContent).toBe("unknown");
   });
 
   it("says the axes are UNKNOWN when the element computes none", () => {

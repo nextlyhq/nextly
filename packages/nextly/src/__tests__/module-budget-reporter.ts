@@ -51,7 +51,10 @@
  *   and chains, each loading more. Raise the pin in the same pull request to
  *   the measured value plus the same margin, and say so in its description.
  * Otherwise the pins only go down, and a run lighter than a pin by more than
- * its margin fails until the pin is lowered.
+ * twice its margin fails until the pin is lowered to the measured value plus
+ * the margin. Twice, because a pin starts a margin above what was measured: at
+ * once the margin, a suite one module lighter than that measurement would fail
+ * for having improved.
  */
 
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -180,14 +183,140 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * collection's code, the settling of a left Builder save at migrate, and the
  * CLI's first line. CI and a local run both measured 109 and 1,508; the tail
  * mean's pin holds.
- * Each
- * pin is the higher measurement plus its margin, at
- * most the lower measurement plus it, so it holds on both. A run that
- * measures below a pin by more than its margin fails, naming the pin to set;
- * the list is refreshed with them. The pins are edited by hand so that a
+ * The heavy files' pin came down to 103 when six imports stopped loading what
+ * their files never run, after features had taken the suite to 127 heavy files
+ * and a tail mean of 1,558, over both pins. The readers of the route's stored
+ * configuration (the builder's availability, the list and Single dispatchers,
+ * the dashboard's readers, and the service registry publishing the plugins it
+ * booted) take it from the route handler's config store
+ * (`route-handler/handler-config`), not the route handler and its auth routes;
+ * the list dispatchers take a plugin's entity slugs from a module of their own
+ * (`plugins/plugin-entity-slugs`), not the admin metadata builder; a schema
+ * read that shows a workflow takes its steps' actions from
+ * `workflows/step-actions`, not the step-taking; the drop guard, an
+ * extension's publish and the migrate commands take the core table names from
+ * `schemas/core-table-names`, not every table's definition; the collection
+ * metadata service loads the schema pipeline where a create or an update
+ * applies a change; and the migrate commands lend their services where a write
+ * runs. The widget declarations' tests and the list, Single and collection
+ * dispatchers' went back under the heavy line: 100 and 1,503 measured. The
+ * tail mean's pin holds at 1,520, its measurement within the margin.
+ * The pins rose to 107 and 1,564 when CI measured 104 and 1,529 with no new
+ * edge. Four files joined the heavy list. The AI tasks' refusal before
+ * connecting boots the service registry on purpose, since what it proves is
+ * that a boot refuses before any connection opens. The other three, the data
+ * loss judgement's and the never-waits-for-input CLI tests and the Single
+ * dispatcher's response shapes, hold the chains they held at the last pin:
+ * through the migrate commands (`migrate`, `migrate-down`, `prune`, the zoned
+ * dates' conversion and the Single metadata service's save) to the registry,
+ * and through `schema-version` and `create-admin`'s database entry to the
+ * dialects' tables. They crossed the line on modules those chains gained,
+ * none of them an import of their own: each now loads 1,263 to 1,367.
+ * The pins rose to 128 and 1,605 when CI measured 125 and 1,570 after about a
+ * hundred merges, with no new edge. Twenty-one files joined the heavy list:
+ * widget declarations, the list and collection dispatchers, the CLI's manifest
+ * dry run, column repair and plugin rollback, the plugin context and the
+ * notice kinds' route. None reaches the registry by a value import; each
+ * reaches 21 to 41 more of the package's files than on main (893 to 914 for
+ * the note declaration's test), and what entered is spread over a dozen
+ * features' modules on chains the files already held: the audit log's kinds,
+ * the translation pipeline and suggestions, notices and their settings, jobs,
+ * releases, health, and media's hash backfill.
+ * The tail mean rose to 1,642 when CI measured 1,607 with the restore write's
+ * modules, which the collection and Single mutation services load: the
+ * registry gained them, the heavy-file set is unchanged, and no new edge
+ * reaches it.
+ * The pins rose to 176 and 1,757 when the check could read Vitest 5's records
+ * again and measured 173 and 1,722. It had read none since the Vitest update,
+ * and the last suite it read was already over, at 137 and 1,646. Thirty files
+ * crossed the line on modules spread over many features (the translation
+ * pipeline, the schema pipeline, email, the Direct API's namespaces, trash,
+ * versions, widgets), nine new ones are heavy, and one went back under. The two
+ * boot apply tests stand in for the plugins' ready pass rather than load the
+ * registry for it, and stay under the line.
+ * The heavy-file pin rose to 181 when two runs on the same code measured 178
+ * and a tail mean of 1,728, which the tail's pin holds within its margin. Five
+ * files crossed the line, each now loading 1,001 to 1,003 modules: the auth
+ * session's roles-read failure and row lock, the archive's rebuild on import,
+ * the dashboard's summary widget sources and the attention widget's items.
+ * Each already reached SQLite's tables through the dialect bundle at the last
+ * pin, and none gained an import of its own: the bundle gained the recent
+ * items table, and the two widget tests the recent items module too. CI had
+ * already counted the first and third heavy at the last pin.
+ * It rose to 182 when the one instance of several field groups
+ * (`field-groups/one-instance.ts`), the text an earlier restore left
+ * (`versions/left-over-text.ts`) and the refusal of a value that is no
+ * instance (`shared/lib/not-an-instance.ts`), which the drafts and the shared
+ * structures load, pushed one more file over the line: the user field-name
+ * check. No new edge reaches the registry or a dialect bundle. Measured 180
+ * heavy files at most, under its pin.
+ * The heavy-file pin rose to 184 when two runs measured 181 before the rise
+ * to 182 above, and a tail mean of 1,736, which the tail's pin holds within its
+ * margin. Three files crossed the line, one of them the same field-name check:
+ * the widget cards (1,008 modules), the notices' email timing parity (1,009)
+ * and the user field-name check (1,001). None gained an import of its own;
+ * each reaches the trash's modules on a chain it already held, and the trash
+ * gained the modules that keep and restore what a cascade deletes with an
+ * entry (8, 8 and 1 of those counts).
+ * The pins rose to 207 and 1,804 when a run measured 204 heavy files and a
+ * tail mean of 1,769. Twenty-three files crossed the line, none by an import
+ * of its own: each already reached the service registry or a dialect bundle
+ * and sat just under it, and the graph behind that reach gained 28 modules
+ * between 0.0.2-alpha.105 and this pin. Thirteen are the migration snapshot
+ * proof split into one module per area, the same code in more files; the
+ * rest came a few at a time with the transaction bounds, the schema-change
+ * notice and its catch-up, the AI key test, shell completion, the text an
+ * earlier restore left, the one instance of several field groups, and the
+ * unavailable error. Eight of the 23 are the DI and widget tests that reach
+ * the trash, which gained what a cascade deletes. No one module explains the
+ * rise, so no narrower import in the tests trims it.
+ * The heavy-file pin rose to 217 when a run measured 214, its tail mean
+ * 1,774 under the 1,804 pin. Ten files crossed the line, none by an import
+ * of its own: each already reached the service registry and sat just under
+ * it. Seven reach the direct API, whose AI namespace gained the AI settings
+ * summary with `nextly ai setup` and `nextly ai status`; two reach the CLI
+ * program, which gained those two commands; one also reaches the plugin
+ * settings pages' validation through the config loader; and one gained no
+ * static import at all and crossed on the dynamic ones. Each gained one to
+ * four modules, so no narrower import in the tests trims it.
+ * The pins rose to 230 and 1,843 when a run measured 227 heavy files and a
+ * tail mean of 1,808, every pinned file still among them. Thirteen files
+ * crossed the line, none by an import a narrower one would trim. Ten already
+ * reached a dialect's schema bundle and sat just under the line: seven direct
+ * API tests, the widgets' setup, the pending edit's visibility and the kept
+ * entities' recorded shape, now at 1,005 to 1,465 modules. Each gained the
+ * same eleven new modules on chains it already held: six are the collection
+ * query service split into one module per area, the same code in more files;
+ * the rest are the system alerts, their email setting and the stored switch
+ * it changes, the pairing of a list's rows by their own ids, and the ids a
+ * repeated instance keeps. Three are new tests that run what loads a dialect
+ * bundle by design: `nextly mcp`'s install offer and its site door, which read
+ * this database's environment through the dialect's tables, and a
+ * request-begun start's bounds, which boots.
+ * The pins rose to 235 and 1,892 when a run measured 233 heavy files and a
+ * tail mean of 1,857, hours after CI had measured 230 and 1,852, every pinned
+ * file still among them. One of the 233, the test of who may connect an AI
+ * app, loaded the boot only to mock one function of it: it mocks that module
+ * whole now and loads 433 modules in place of 1,387, which leaves 232. The
+ * rest is growth: the service registry loads 50 modules more than at the last
+ * pin, from about thirty small additions of one to three each, such as whose
+ * key a request is judged by, the setting for AI apps, the stale marks of
+ * cache tags, the index that goes with a removed plugin's column and the text
+ * a pending change holds. Eight of the 50 are the field-level registry split
+ * into one module per area, the same code in more files. The additions that
+ * look largest by what they import were tried without their edge, and the
+ * registry then loads one module fewer or none, so no lazy import trims it.
+ * Five files joined the heavy ones: a new test that sends writes through the
+ * REST route, three that run the whole command line, whose program gained 22
+ * modules, and the production guard of the dev server, which has crossed the
+ * line before.
+ * Each pin is the higher measurement plus its margin, at most the lower
+ * measurement plus it, so it holds on both. A run that measures below a pin by
+ * more than twice its margin fails, naming the pin to set; the list is
+ * refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 112, tailMeanModules: 1_520 };
+export const BUDGET = { heavyFiles: 235, tailMeanModules: 1_892 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",
@@ -242,13 +371,13 @@ export function judge(measured: Measured, budget = BUDGET) {
   const pins = { ...budget };
   for (const key of ["heavyFiles", "tailMeanModules"] as const) {
     if (measured[key] > budget[key]) over.push(key);
-    else if (measured[key] + MARGIN[key] < budget[key]) {
+    else if (measured[key] + 2 * MARGIN[key] < budget[key]) {
       lower.push(key);
       pins[key] = measured[key] + MARGIN[key];
     }
   }
   // `pins` is the budget as it should now read: each pin the suite has moved
-  // below by more than its margin, lowered to the measurement plus the margin.
+  // below by more than twice its margin, lowered to the measurement plus one.
   return { over, lower, pins };
 }
 
@@ -293,13 +422,56 @@ function describeMeasured(measured: Measured, budget?: typeof BUDGET): string {
   );
 }
 
-/** Vitest's dependency records: per project, the files and what each loaded. */
+/** Whether `value` is a plain map of names to values, as JSON objects are. */
+function isMap(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The version of Vitest's record format that {@link Records} describes. */
+const RECORDS_VERSION = 2;
+
+/**
+ * Vitest's dependency records: per project, the files, when each was recorded
+ * and the modules it loaded, as indexes into the project's `modules`.
+ */
 interface Records {
   version: number;
   projects: Record<
     string,
-    { modules: string[]; files: Record<string, number[]> }
+    { modules: string[]; files: Record<string, { at: number; deps: number[] }> }
   >;
+}
+
+/**
+ * Why `records` cannot be read as {@link Records}, or undefined when they can.
+ * Asked before a file's record is looked up, so a Vitest that writes them
+ * another way is named as that, and not as a file without a record.
+ */
+export function unreadableShape(records: unknown): string | undefined {
+  const { version, projects } = (
+    isMap(records) ? records : {}
+  ) as Partial<Records>;
+  const advice =
+    "correct Records and what reads it in src/__tests__/module-budget-reporter.ts";
+  if (version !== RECORDS_VERSION) {
+    return `Vitest's record has another shape: version ${String(version)}, and this reads version ${RECORDS_VERSION}; ${advice}`;
+  }
+  if (!isMap(projects)) {
+    return `Vitest's record has another shape: it lists no projects under "projects"; ${advice}`;
+  }
+  for (const [name, project] of Object.entries(projects)) {
+    // An empty map is a project that recorded no file yet: a file looked up
+    // in it is then named as one without a record, which is what it is.
+    if (!isMap(project) || !isMap(project.files)) {
+      return `Vitest's record has another shape: the project ${name} lists no files under "files"; ${advice}`;
+    }
+    for (const [file, record] of Object.entries(project.files)) {
+      if (!Array.isArray((record as Partial<typeof record> | null)?.deps)) {
+        return `Vitest's record has another shape: the one of ${file} lists no modules under "deps"; ${advice}`;
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -594,14 +766,17 @@ export default class ModuleBudgetReporter implements Reporter {
     if (statSync(path).mtimeMs < this.started) {
       return `module budget: the whole suite ran but its dependency records at ${path} predate this run, so this run wrote none; ${advice}`;
     }
-    const records = JSON.parse(readFileSync(path, "utf8")) as Records;
+    const written: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const unreadable = unreadableShape(written);
+    if (unreadable) return `module budget: ${unreadable}`;
+    const records = written as Records;
     const root = this.vitest.config.root;
     const counted: Counted[] = [];
     for (const module of testModules) {
       const count =
         records.projects[module.project.name]?.files[
           recordKey(root, module.moduleId)
-        ]?.length;
+        ]?.deps.length;
       if (count === undefined) {
         return `module budget: the whole suite ran but ${relative(root, module.moduleId)} has no dependency record`;
       }
@@ -646,9 +821,9 @@ export default class ModuleBudgetReporter implements Reporter {
       fail(exceededMessage(root, over, measured, change, heavy));
     } else if (lower.length > 0) {
       // A ratchet that only asks leaves the headroom for a later regression
-      // to spend unseen, so a suite lighter than a pin by more than its margin
-      // fails until the pin comes down. The counts are the same on every run,
-      // so this cannot flake.
+      // to spend unseen, so a suite lighter than a pin by more than twice its
+      // margin fails until the pin comes down. The counts are the same on
+      // every run, so this cannot flake.
       fail(
         `module budget: ${JUDGED_PROJECT} is lighter than its pins (${lower.join(", ")}), ` +
           "and the pins only go down. In src/__tests__/module-budget-reporter.ts set\n" +

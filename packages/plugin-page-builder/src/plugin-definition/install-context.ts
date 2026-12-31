@@ -32,6 +32,7 @@ import type { CommittedWriteReconciler } from "../class-usage-hook";
 import { COMPONENT_RETIRED_SLUG } from "../collections/component-retired-exposures";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { declaredSingleSlugs, isOrphanedSingle } from "../declared-singles";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import type { CompositionSetup } from "../fields/blocks-composition";
 import { readSiteFieldGroups } from "../host-rewrite/field-groups";
 import type { RewriteInstall } from "../host-rewrite/service";
@@ -283,7 +284,8 @@ export function siteStyleReads(
     // entry reaches a browser bundle, where the Direct API has no place.
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
     const nextly = await getCachedNextly();
-    return nextly.findSingle({ slug });
+    // The site style as stored, read as the server.
+    return nextly.findSingle({ overrideAccess: true, slug });
   };
   // On the transaction's own connection, so the read takes no second one
   // from the pool while the write holds one, and with no row lock.
@@ -342,6 +344,11 @@ export function rewriteInstallFor(
         ctx.config.localization?.locales.map(locale => locale.code) ?? [],
       defaultLocale: () => ctx.config.localization?.defaultLocale,
       layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
+      // Where the site's default header and footer are named, so a delete
+      // stops before converting anything while the site uses the component.
+      settings:
+        ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
+        PAGE_BUILDER_SETTINGS_SLUG,
       // A document whose field groups hold no blocks field is no host: its
       // field groups' values are stored apart, where no copy can be.
       fieldGroups: siteFieldGroups(ctx, nextly),
@@ -365,6 +372,8 @@ export function rewriteInstallFor(
     limits: () => opts.limits ?? DEFAULT_LIMITS,
     // The site's blocks, as the composition judges them.
     blocks: composition.blocks,
+    // The site's styles, so a copy turned into blocks keeps its style.
+    siteClasses: async () => (await composition.siteDefinitions?.())?.classes,
     // The plugin's own service, so a converted document's history names the
     // Page Builder beside the person who deleted the component.
     rewriteField: (request, as) =>
@@ -532,7 +541,12 @@ function siteFieldGroups(
   return () =>
     readSiteFieldGroups({
       page: async (offset, limit) =>
-        (await nextly()).fieldGroups.find({ limit, offset }),
+        (await nextly()).fieldGroups.find({
+          // The registry's own read, as the server.
+          overrideAccess: true,
+          limit,
+          offset,
+        }),
       inCode,
       warn: (message, meta) => ctx.logger.warn(message, meta),
     });

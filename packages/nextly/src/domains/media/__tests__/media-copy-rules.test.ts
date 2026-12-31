@@ -13,6 +13,7 @@ import {
   copyVersionOf,
   MEDIA_COPY_WIDTHS,
   mediaCopyAddress,
+  mediaRawAddress,
   nearestMediaCopyWidth,
   negotiateCopyFormat,
   parseCopyWidth,
@@ -253,5 +254,29 @@ describe("the address a copy is asked for at", () => {
   it("changes version when the original's file changes", () => {
     expect(copyVersionOf("media/a.jpg")).not.toBe(copyVersionOf("media/b.jpg"));
     expect(copyVersionOf("media/a.jpg")).toMatch(/^[0-9a-f]{12}$/);
+  });
+});
+
+describe("the address an item's own file is served at", () => {
+  const ID = "0b6f6c2e-3c3a-4b8e-9d2f-1f2e3d4c5b6a";
+
+  it("names the item and its file's current version, as a copy's address does", () => {
+    expect(mediaRawAddress({ id: ID, filename: "2026/12/a1-face.woff2" })).toBe(
+      `/api/media/${ID}/raw?v=${copyVersionOf("2026/12/a1-face.woff2")}`
+    );
+  });
+
+  it("changes when the file is replaced, even by one of the same name", () => {
+    // A replace stores under a new key; the name the uploader gave is kept
+    // only after the key's random part.
+    const before = mediaRawAddress({
+      id: ID,
+      filename: "2026/12/a1-face.woff2",
+    });
+    const after = mediaRawAddress({
+      id: ID,
+      filename: "2026/12/b2-face.woff2",
+    });
+    expect(after).not.toBe(before);
   });
 });

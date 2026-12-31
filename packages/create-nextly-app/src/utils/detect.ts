@@ -32,6 +32,18 @@ export async function detectPackageManager(
 }
 
 /**
+ * The manager a new project in `targetDir` installs with, read before
+ * anything is written there: as {@link detectPackageManager} reads it, or,
+ * for a folder to be emptied first, the launcher, since no lockfile is left.
+ */
+export async function newProjectPackageManager(
+  targetDir: string,
+  options: { emptied: boolean }
+): Promise<PackageManager> {
+  return options.emptied ? launcher() : detectPackageManager(targetDir);
+}
+
+/**
  * The package manager of an app that already exists, which may be one member
  * of a workspace: its own lockfile first, then the lockfile of the workspace
  * that lists it (see {@link findWorkspaceRoot}), then the launcher. A member
@@ -72,21 +84,29 @@ export interface PackageManagerSignal {
  * the mix a second manager would add to.
  */
 export async function packageManagerSignals(
-  appDir: string
+  appDir: string,
+  options: { emptied?: boolean } = {}
 ): Promise<PackageManagerSignal[]> {
-  const workspace = await findWorkspaceRoot(appDir);
+  // A folder whose files are to be removed says nothing of its own: only a
+  // workspace above it can still choose its manager.
+  const own = !options.emptied;
+  const found = await findWorkspaceRoot(appDir);
+  const workspace =
+    found && (own || path.resolve(found.dir) !== path.resolve(appDir))
+      ? found
+      : undefined;
   const rootLockfiles = workspace ? await lockfileManagers(workspace.dir) : [];
   const rootDeclared = workspace
     ? await declaredAppPackageManager(workspace.dir)
     : undefined;
   const signals: Array<{ manager: PackageManager | undefined; what: string }> =
     [
-      ...(await lockfileManagers(appDir)).map(manager => ({
+      ...(own ? await lockfileManagers(appDir) : []).map(manager => ({
         manager,
         what: "its lockfile",
       })),
       {
-        manager: await declaredAppPackageManager(appDir),
+        manager: own ? await declaredAppPackageManager(appDir) : undefined,
         what: "its package.json",
       },
       ...rootLockfiles.map(manager => ({

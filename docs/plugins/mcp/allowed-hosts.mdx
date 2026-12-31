@@ -1,0 +1,54 @@
+---
+title: Allowed hosts
+description: Which hostnames the MCP endpoint answers on, and how to add your own domain, a staging site or a preview deployment.
+---
+
+The [MCP endpoint](/docs/plugins/mcp) answers only on the hostnames it knows as your site's. This stops a page on another site from reaching it through a visitor's browser. A request to any other hostname gets `403`, even with a valid key.
+
+## Where the list comes from
+
+The endpoint takes the first of these that is set. It doesn't combine them.
+
+1. `allowedHosts` in the plugin's options.
+2. `NEXT_PUBLIC_APP_URL`, your site's address.
+3. The origins in `NEXTLY_ALLOWED_ORIGINS`, together with the addresses Vercel sets for the deployment: `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_URL` and `VERCEL_BRANCH_URL`.
+4. The names of your own machine: `localhost`, `127.0.0.1` and `[::1]`.
+
+So a site with `NEXT_PUBLIC_APP_URL` set to its public address needs nothing more. It also means that naming one host takes the others away: with `allowedHosts` set, `localhost` works only if you list it.
+
+## Name them yourself
+
+```ts
+import { mcpPlugin } from "@nextlyhq/plugin-mcp";
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  plugins: [
+    mcpPlugin({
+      enabled: true,
+      allowedHosts: ["cms.example.com", "cms.staging.example.com"],
+    }),
+  ],
+});
+```
+
+- Only the hostname counts. `https://cms.example.com` and `cms.example.com:3000` are the same entry as `cms.example.com`.
+- Write an IPv6 address in brackets: `[::1]`.
+- A wildcard such as `*.example.com` isn't an entry and is passed over.
+- A list with no usable entry refuses every request, rather than falling back to another source.
+
+## Preview deployments
+
+A preview has an address of its own, which is new each time.
+
+- **With `NEXT_PUBLIC_APP_URL` set for previews too,** the endpoint answers on that address alone, and a preview's own address gets `403`. Leave the variable unset for previews, or name the preview in `allowedHosts`.
+- **Without it,** on Vercel, the endpoint answers on the preview's own addresses.
+- **On another host,** pass the preview's address in `allowedHosts`, from the variable your host sets.
+
+**Vercel can ask for a sign-in of its own** before a request reaches your preview. An AI app can't pass it, and gets Vercel's page in place of an answer from Nextly. Turn that protection off for the preview, or have the app send Vercel's [bypass header](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation) beside the key, where the app can send two headers.
+
+A preview that works on the production database gives an agent the production content. Give such an agent a read-only key.
+
+## Requests from a browser
+
+A request that carries an `Origin` header, as a browser's does, must come from a page on one of the same hostnames, or it gets `403`. Agents that aren't web pages send no `Origin`, and nothing is asked of them.

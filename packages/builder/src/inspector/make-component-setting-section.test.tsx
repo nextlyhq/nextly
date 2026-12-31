@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * "Make this a setting of the component" from a placement's inspector: the
+ * "Make this a property of the component" from a placement's inspector: the
  * component's text props that are not settings yet, each with a field
  * picker; a pick asks the host to add the setting and binds the placement's
  * new setting to the field in one edit, and a refusal is said and changes
@@ -14,12 +14,15 @@ import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
   LIST_ENTRY_SLOT,
+  exposedValueFits,
   registerBlocks,
+  toOneParagraph,
   type BlockDocument,
   type BlockNode,
   type BuilderOp,
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
   act,
   cleanup,
@@ -36,8 +39,9 @@ import type {
   ContentServices,
   LoopCollection,
 } from "./content/content-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
+import { reachLine } from "./make-component-setting-section";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -118,7 +122,8 @@ const CARD: ComponentDocument = {
 /** The card placed in a Posts list's entry, as given. */
 function mount(
   placement: Partial<BlockNode> = {},
-  extra: Partial<ContentServices> = {}
+  extra: Partial<ContentServices> = {},
+  card: ComponentDocument = CARD
 ): EditorState & { apply: ReturnType<typeof vi.fn> } {
   registerBlocks(
     [
@@ -138,6 +143,7 @@ function mount(
     ] as never,
     { source: "instance-panel-binding-test" }
   );
+  registerBlocks(coreBlocks as never, { source: "core" });
   const node = {
     id: "p",
     type: COMPONENT_INSTANCE_TYPE,
@@ -187,8 +193,8 @@ function mount(
     <InspectorPanel
       editor={editor}
       componentLibrary={{
-        definitions: new Map([["card", CARD]]),
-        components: [{ id: "card", title: "Card", usedOn: 3, document: CARD }],
+        definitions: new Map([["card", card]]),
+        components: [{ id: "card", title: "Card", usedOn: 3, document: card }],
       }}
       contentServices={services}
     />
@@ -200,7 +206,7 @@ function mount(
 async function pickTitleForKicker(): Promise<void> {
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Make Kicker · Text a setting, bound to a field",
+      name: "Connect Kicker · Text to a field",
     })
   );
   const list = await screen.findByRole("listbox", {
@@ -216,16 +222,22 @@ describe("making a component's prop a setting, from a placement", () => {
   it("lists the component's text props that are not settings yet", () => {
     mount({}, { makeComponentSetting: vi.fn() });
     const section = screen.getByRole("region", {
-      name: "Make this a setting of the component",
+      name: "Make this a property of the component",
     });
     // The Heading's text is the Title setting already, so the Kicker's alone.
     expect(
       within(section)
         .getAllByRole("button")
         .map(button => button.getAttribute("aria-label"))
-    ).toEqual(["Make Kicker · Text a setting, bound to a field"]);
+    ).toEqual([
+      // Each icon says what it does, as it does everywhere in the builder:
+      // the component mark makes the property, the database icon connects
+      // it to a field.
+      "Let each page change Kicker · Text",
+      "Connect Kicker · Text to a field",
+    ]);
     // Said once: the change reaches every page placing the component.
-    expect(section.textContent).toContain("Card is used on 3 pages");
+    expect(section.textContent).toContain("Used on 3 pages.");
   });
 
   it("adds the setting named after the field and binds the placement's new setting, in one edit", async () => {
@@ -254,6 +266,143 @@ describe("making a component's prop a setting, from a placement", () => {
     expect((await screen.findByRole("status")).textContent).toContain(
       "saved with the page"
     );
+  });
+
+  it("makes the property with no field when each page may change it, opening no picker", async () => {
+    const makeComponentSetting = vi.fn(async () => ({ settingId: "kicker" }));
+    const editor = mount({}, { makeComponentSetting });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Let each page change Kicker · Text",
+      })
+    );
+    await waitFor(() =>
+      expect(makeComponentSetting).toHaveBeenCalledWith({
+        componentId: "card",
+        nodeId: "k",
+        propPath: "text",
+        label: "Kicker · Text",
+      })
+    );
+    // No field picked, so nothing is bound: the placement stores what it
+    // shows now as its own value of the new setting, in one edit, which is
+    // what keeps the setting for the page's Save and what one undo takes
+    // back with it.
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await waitFor(() => expect(editor.apply).toHaveBeenCalledTimes(1));
+    expect(editor.apply).toHaveBeenCalledWith({
+      kind: "update",
+      id: "p",
+      patch: {
+        props: { componentId: "card", overrides: { kicker: "New" } },
+      },
+    });
+    const said = await screen.findByRole("status");
+    expect(said.textContent).toContain(
+      "“Kicker · Text” is a property of Card now"
+    );
+    expect(said.textContent).toContain("saved with the page");
+  });
+
+  /** A card holding one real Text block, its words as given. */
+  const cardWithText = (text: unknown): ComponentDocument =>
+    ({
+      ...CARD,
+      nodes: [
+        {
+          id: "k",
+          type: "core/text",
+          name: "Kicker",
+          version: 2,
+          props: { text },
+        },
+      ],
+      exposed: [],
+    }) as ComponentDocument;
+
+  /** Press the Kicker's "Let each page change". */
+  const letEachPageChangeKicker = (): void => {
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Let each page change Kicker · Text",
+      })
+    );
+  };
+
+  it("stores a Text block's words as the string its property takes, its lines kept", async () => {
+    // A Text holds its words as a formatted paragraph even with no format on
+    // them, and a text property takes a string alone: stored as it was, the
+    // page's Save refused the placement with "needs text".
+    const makeComponentSetting = vi.fn(async () => ({ settingId: "kicker" }));
+    const editor = mount(
+      {},
+      { makeComponentSetting },
+      cardWithText(toOneParagraph("New\nthis week").value)
+    );
+    letEachPageChangeKicker();
+    await waitFor(() => expect(editor.apply).toHaveBeenCalledTimes(1));
+    const op = editor.apply.mock.calls[0]?.[0] as {
+      patch: { props: { overrides: Record<string, unknown> } };
+    };
+    expect(op.patch.props.overrides).toEqual({ kicker: "New\nthis week" });
+    expect(
+      exposedValueFits({ type: "text" }, op.patch.props.overrides.kicker)
+    ).toBe(true);
+  });
+
+  for (const [what, child] of [
+    ["bold", { type: "text", text: "New", format: 1 }],
+    [
+      "a link",
+      {
+        type: "link",
+        url: "/new",
+        children: [{ type: "text", text: "New", format: 0 }],
+      },
+    ],
+    [
+      "a colour",
+      { type: "text", text: "New", format: 0, style: "color: #ff0000" },
+    ],
+  ] as const) {
+    it(`refuses a Text holding ${what}, before anything is planned, and says why`, async () => {
+      // A page's own value is plain words: storing them would drop the format
+      // from this placement, and storing the format makes the page unsaveable.
+      const makeComponentSetting = vi.fn(async () => ({ settingId: "kicker" }));
+      const editor = mount(
+        {},
+        { makeComponentSetting },
+        cardWithText({
+          root: {
+            type: "root",
+            children: [{ type: "paragraph", children: [child] }],
+          },
+        })
+      );
+      letEachPageChangeKicker();
+      expect((await screen.findByRole("status")).textContent).toBe(
+        "Kicker · Text has bold, links or other formatting, which this page's own copy can't keep. Open Card to make it a property there."
+      );
+      expect(makeComponentSetting).not.toHaveBeenCalled();
+      expect(editor.apply).not.toHaveBeenCalled();
+    });
+  }
+
+  it("stores an empty Text as cleared, as the property's own field does", async () => {
+    const editor = mount(
+      {},
+      { makeComponentSetting: vi.fn(async () => ({ settingId: "kicker" })) },
+      cardWithText(toOneParagraph("").value)
+    );
+    letEachPageChangeKicker();
+    await waitFor(() => expect(editor.apply).toHaveBeenCalledTimes(1));
+    expect(editor.apply).toHaveBeenCalledWith({
+      kind: "update",
+      id: "p",
+      patch: {
+        props: { componentId: "card", overrides: { kicker: { $unset: true } } },
+      },
+    });
   });
 
   it("drops an answer that comes after its row has gone", async () => {
@@ -293,7 +442,7 @@ describe("making a component's prop a setting, from a placement", () => {
     mount();
     expect(
       screen.queryByRole("region", {
-        name: "Make this a setting of the component",
+        name: "Make this a property of the component",
       })
     ).toBeNull();
   });
@@ -302,8 +451,31 @@ describe("making a component's prop a setting, from a placement", () => {
     mount({ locked: true }, { makeComponentSetting: vi.fn() });
     expect(
       screen.queryByRole("region", {
-        name: "Make this a setting of the component",
+        name: "Make this a property of the component",
       })
     ).toBeNull();
+  });
+});
+
+describe("what a change to the component reaches", () => {
+  it("says it is not counted yet while the count is unknown, as for a new component", () => {
+    expect(reachLine(undefined)).toMatch(/^Not counted yet\./);
+    // No claim that it is on other pages: nobody counted.
+    expect(reachLine(undefined)).not.toMatch(/other pages/);
+  });
+
+  it("says it is only on this page when no saved page uses it yet", () => {
+    expect(reachLine(0)).toMatch(/^Only on this page\./);
+  });
+
+  it("says one saved page as a count, since it may be another page", () => {
+    // The library counts saved pages; an unsaved page placing the component
+    // is not among them, so one counted page is no proof it is this one.
+    expect(reachLine(1)).toMatch(/^Used on 1 page\./);
+    expect(reachLine(1)).not.toMatch(/this page/);
+  });
+
+  it("says how many pages use it when more than one do", () => {
+    expect(reachLine(3)).toMatch(/^Used on 3 pages\./);
   });
 });

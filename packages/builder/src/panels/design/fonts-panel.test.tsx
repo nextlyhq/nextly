@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The Fonts tab of the Design panel, driven as an author meets it: the site's
- * families, each with its details beside the panel; the font variables; the
- * upload; and every state's words.
+ * The Fonts screen, driven as an author meets it: the site's families in
+ * its table, each with its details and Remove; the upload; and every state's
+ * words. The jobs on top are `fonts-panel.jobs.test`'s.
  *
  * `font-library.test` asserts the rules this draws from.
  *
@@ -109,10 +109,45 @@ function panel(
   );
 }
 
-const row = (name: RegExp): HTMLElement => screen.getByRole("button", { name });
+/** The table's own row for a family, not the card view's copy of it. */
+function tableRow(family: string): HTMLElement {
+  const name = within(screen.getByRole("table")).getByText(family, {
+    selector: "[data-font-family]",
+  });
+  const row = name.closest("tr");
+  if (row === null) throw new Error(`${family} has no row`);
+  return row;
+}
+
+/** A family's row details, opened from the row's toggle. */
+async function details(family: string): Promise<HTMLElement> {
+  fireEvent.click(
+    within(tableRow(family)).getByRole("button", {
+      name: new RegExp(`^Details`),
+    })
+  );
+  // The table's own region, not the card view's copy of it.
+  return within(screen.getByRole("table")).findByRole("region", {
+    name: family,
+  });
+}
+
+/** Remove, chosen from a family's row menu: the question it asks. */
+async function askRemove(family: string): Promise<HTMLElement> {
+  // Enter as a browser presses it, a keydown and then the button's click: the
+  // table draws a plain button that opens on its click, and once used, a menu
+  // trigger that opens on the key.
+  const trigger = within(tableRow(family)).getByRole("button", {
+    name: `Actions for ${family}`,
+  });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  return screen.getByRole("group", { name: `Remove ${family}` });
+}
 
 async function openMenu(): Promise<void> {
-  fireEvent.keyDown(screen.getByRole("button", { name: "Add a font" }), {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Add font" }), {
     key: "Enter",
   });
   await screen.findByRole("menu");
@@ -142,17 +177,14 @@ describe("reading the site's fonts", () => {
 describe("the site's fonts", () => {
   it("lists each family once, drawn in itself, with its styles", () => {
     panel();
-    const inter = row(/^Inter, 3 styles/);
-    expect(inter.getAttribute("aria-label")).toBe(
-      "Inter, 3 styles: Regular 400, Bold 700, Italic 400, from Google Fonts"
+    const inter = tableRow("Inter");
+    // In the site's own Inter, loaded for previews under a name of its own,
+    // so the builder's own Inter is never restyled.
+    expect(within(inter).getByText("Inter").style.fontFamily).toMatch(
+      /^"nx-panel-font-\d+", var\(--font-sans/
     );
-    expect(within(inter).getByText("Aa").style.fontFamily).toBe('"Inter"');
     expect(within(inter).getByText("3 styles")).toBeTruthy();
-    expect(within(row(/^Brand,/)).getByText("100\u2013900")).toBeTruthy();
-    // The name is cut with an ellipsis when long, so it carries itself whole.
-    expect(within(inter).getByText("Inter").getAttribute("title")).toBe(
-      "Inter"
-    );
+    expect(within(tableRow("Brand")).getByText("100\u2013900")).toBeTruthy();
   });
 
   it("says where the fonts live, in the research's words", () => {
@@ -164,7 +196,7 @@ describe("the site's fonts", () => {
     ).toBeTruthy();
   });
 
-  it("offers Google Fonts and an upload from the group's add", async () => {
+  it("offers Google Fonts and an upload from Add font", async () => {
     panel();
     await openMenu();
     expect(
@@ -206,48 +238,23 @@ describe("the site's fonts", () => {
     ).toBeTruthy();
   });
 
-  it("narrows to a search, and offers the catalogue when nothing matches", () => {
+  it("opens a family's details: its styles, each drawn in itself, and its source", async () => {
     panel();
-    const search = screen.getByRole("searchbox", { name: "Search fonts" });
-    fireEvent.change(search, { target: { value: "bra" } });
-    expect(screen.queryByRole("button", { name: /^Inter,/ })).toBeNull();
-    expect(row(/^Brand,/)).toBeTruthy();
-    fireEvent.change(search, { target: { value: "zz" } });
-    expect(
-      screen.getByText("No fonts on this site match this search.")
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("button", {
-        name: "Search Google Fonts for \u201czz\u201d",
-      })
-    ).toBeTruthy();
-  });
-
-  it("opens a family's details beside the panel: its styles, each drawn in itself, and its source", async () => {
-    panel();
-    fireEvent.click(row(/^Inter,/));
-    const details = await screen.findByRole("dialog", { name: "Inter" });
-    const bold = within(details).getByText("Bold 700");
+    const open = await details("Inter");
+    const bold = within(open).getByText("Bold 700");
     expect(bold.style.fontWeight).toBe("700");
-    expect(within(details).getByText("Italic 400").style.fontStyle).toBe(
-      "italic"
-    );
+    expect(within(open).getByText("Italic 400").style.fontStyle).toBe("italic");
     expect(
-      within(details).getByText(
-        "From Google Fonts \u00b7 SIL Open Font License"
-      )
+      within(open).getByText("Google Fonts \u00b7 SIL Open Font License")
     ).toBeTruthy();
   });
 
-  it("says a family from the site's code is set there, and offers no Remove", async () => {
+  it("says a family from the site's code comes from it, and offers no Remove", () => {
     panel();
-    fireEvent.click(row(/^Geist,/));
-    const details = await screen.findByRole("dialog", { name: "Geist" });
+    const geist = tableRow("Geist");
+    expect(within(geist).getByText("Your site's code")).toBeTruthy();
     expect(
-      within(details).getByText("Set in your site\u2019s code")
-    ).toBeTruthy();
-    expect(
-      within(details).queryByRole("button", { name: "Remove" })
+      within(geist).queryByRole("button", { name: "Actions for Geist" })
     ).toBeNull();
   });
 
@@ -260,17 +267,14 @@ describe("the site's fonts", () => {
       source: { kind: "upload" },
     };
     panel({ faces: [...INTER, BRAND, GEIST, bold], onRemoveFamily });
-    fireEvent.click(row(/^Geist,/));
-    const details = await screen.findByRole("dialog", { name: "Geist" });
-    fireEvent.click(within(details).getByRole("button", { name: "Remove" }));
-    const confirm = within(details).getByRole("group", {
-      name: "Remove Geist",
-    });
+    const confirm = await askRemove("Geist");
     expect(confirm.textContent).toContain(
       "Remove the Geist styles you added here? Styles from your site\u2019s code stay."
     );
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Remove Geist" }));
+      fireEvent.click(
+        within(confirm).getByRole("button", { name: "Remove Geist" })
+      );
     });
     expect(onRemoveFamily).toHaveBeenCalledTimes(1);
   });
@@ -278,12 +282,7 @@ describe("the site's fonts", () => {
   it("removes a family only once the author confirms, keeping the files", async () => {
     const onRemoveFamily = vi.fn(async (_family: SiteFamily) => undefined);
     panel({ onRemoveFamily });
-    fireEvent.click(row(/^Inter,/));
-    const details = await screen.findByRole("dialog", { name: "Inter" });
-    fireEvent.click(within(details).getByRole("button", { name: "Remove" }));
-    const confirm = within(details).getByRole("group", {
-      name: "Remove Inter",
-    });
+    const confirm = await askRemove("Inter");
     // The Body variable names Inter first, so the confirmation says what it
     // falls back to.
     expect(confirm.textContent).toContain(
@@ -291,39 +290,42 @@ describe("the site's fonts", () => {
     );
     fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
     expect(onRemoveFamily).not.toHaveBeenCalled();
-    fireEvent.click(within(details).getByRole("button", { name: "Remove" }));
+    const again = await askRemove("Inter");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Remove Inter" }));
+      fireEvent.click(
+        within(again).getByRole("button", { name: "Remove Inter" })
+      );
     });
     expect(onRemoveFamily).toHaveBeenCalledTimes(1);
     expect(onRemoveFamily.mock.calls[0]?.[0]).toMatchObject({ key: "inter" });
   });
 
-  it("shows why a removal was refused, in the details", async () => {
+  it("shows why a removal was refused, in the question", async () => {
     panel({ onRemoveFamily: async () => "The site refused it." });
-    fireEvent.click(row(/^Inter,/));
-    const details = await screen.findByRole("dialog", { name: "Inter" });
-    fireEvent.click(within(details).getByRole("button", { name: "Remove" }));
+    const confirm = await askRemove("Inter");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Remove Inter" }));
+      fireEvent.click(
+        within(confirm).getByRole("button", { name: "Remove Inter" })
+      );
     });
-    expect(within(details).getByRole("alert").textContent).toBe(
+    expect(within(confirm).getByRole("alert").textContent).toBe(
       "The site refused it."
     );
   });
 
-  it("shows a role without the grant everything and lets it change nothing", async () => {
+  it("shows a role without the grant everything and lets it change nothing", () => {
     panel({ readOnly: true });
     expect(
       screen.getByText(
         "You can view the site\u2019s fonts but not change them."
       )
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Add a font" })).toBeNull();
-    fireEvent.click(row(/^Inter,/));
-    const details = await screen.findByRole("dialog", { name: "Inter" });
+    expect(screen.queryByRole("button", { name: "Add font" })).toBeNull();
+    expect(tableRow("Inter")).toBeTruthy();
     expect(
-      within(details).queryByRole("button", { name: "Remove" })
+      within(screen.getByRole("table")).queryByRole("button", {
+        name: /^Actions for/,
+      })
     ).toBeNull();
   });
 
@@ -332,64 +334,6 @@ describe("the site's fonts", () => {
     expect(
       screen.queryByRole("button", { name: "Add from Google Fonts" })
     ).toBeNull();
-  });
-});
-
-describe("the font variables", () => {
-  it("names a variable as Variables does when it has no name of its own", () => {
-    panel({
-      onOpenTokens: vi.fn(),
-      tokens: {
-        tokens: [
-          {
-            name: "font.body",
-            kind: "fontFamily",
-            values: { light: "system-ui" },
-          },
-        ],
-      },
-    });
-    expect(row(/^Body,/)).toBeTruthy();
-    expect(screen.queryByText("font.body")).toBeNull();
-  });
-
-  it("lists each font variable by its plain name, with its first family", () => {
-    panel({ onOpenTokens: vi.fn() });
-    const body = row(/^Body/);
-    expect(within(body).getByText("Inter")).toBeTruthy();
-    expect(within(body).getByText("Aa").style.fontFamily).toContain("Inter");
-  });
-
-  it("is named from text that starts with the words it shows", () => {
-    panel({ onOpenTokens: vi.fn() });
-    const body = row(/^Body/);
-    // No aria-label laid over the row: its name is its own text, which
-    // starts with the name and the family the row draws, so speaking what
-    // is on screen reaches it, and the decorative "Aa" is in no label.
-    expect(body.getAttribute("aria-label")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Body, Inter\b/ })).toBe(body);
-  });
-
-  it("says when a variable asks first for a family the site has no file for", () => {
-    const onOpenTokens = vi.fn();
-    panel({ onOpenTokens });
-    expect(screen.getByText(/Ghost/, { selector: "p" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Edit this variable" }));
-    expect(onOpenTokens).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens Variables from a variable's row", () => {
-    const onOpenTokens = vi.fn();
-    panel({ onOpenTokens });
-    fireEvent.click(row(/^Body/));
-    expect(onOpenTokens).toHaveBeenCalledTimes(1);
-  });
-
-  it("says a site has none, and where they are made", () => {
-    panel({ tokens: { tokens: [] } });
-    expect(
-      screen.getByText("No font variables yet. Variables creates them.")
-    ).toBeTruthy();
   });
 });
 
@@ -671,11 +615,9 @@ describe("the Fonts screen", () => {
   it("is one region named Fonts, holding the site's fonts", () => {
     render(<FontsScreen {...screenProps} />);
     const region = screen.getByRole("region", { name: "Fonts" });
+    expect(within(region).getByRole("table")).toBeTruthy();
     expect(
-      within(region).getByRole("button", { name: /^Inter,/ })
-    ).toBeTruthy();
-    expect(
-      within(region).getByRole("button", { name: "Add a font" })
+      within(region).getByRole("button", { name: "Add font" })
     ).toBeTruthy();
   });
 
@@ -717,7 +659,7 @@ describe("the Fonts screen", () => {
     render(<FontsScreen {...screenProps} readOnly onClose={() => {}} />);
     const region = screen.getByRole("region", { name: "Fonts" });
     expect(
-      within(region).queryByRole("button", { name: "Add a font" })
+      within(region).queryByRole("button", { name: "Add font" })
     ).toBeNull();
     expect(
       within(region).getByText(

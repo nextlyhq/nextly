@@ -11,7 +11,6 @@
  * nothing of its own.
  *
  * @module hooks/queries/useReviewState
- * @experimental
  */
 
 import {
@@ -114,6 +113,21 @@ export function useReviewState(
       : {}),
   });
 }
+
+/**
+ * Whether the review state on screen is being read again: an answer is held, and a newer one is
+ * on its way (a save or a step marked it stale, or the tab came back into view). Its steps then
+ * act on parts the server may already have moved, so every surface holds them until it lands.
+ * Read from the query itself, never kept beside it, so it cannot outlive the read.
+ */
+export function isReviewRereading(
+  query: Pick<UseQueryResult<ReviewStateAnswer, Error>, "data" | "isFetching">
+): boolean {
+  return query.data !== undefined && query.isFetching;
+}
+
+/** What a step refused while the review state is read again says. */
+export const REVIEW_REREADING = "Reading the review again…";
 
 /**
  * What a move of `document` (a step or an assignment) is shown in, marked stale: its review state,

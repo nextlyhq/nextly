@@ -93,6 +93,10 @@ const STATE_FACTS: Readonly<
   hover: { pseudo: ":hover", propagates: true },
   focus: { pseudo: ":focus-visible", propagates: false },
   active: { pseudo: ":active", propagates: true },
+  // A real disabled control, or one a block marks `aria-disabled`, which is
+  // how a control that must stay focusable says it can't be pressed. Neither
+  // reaches an ancestor: a box around a disabled button isn't disabled.
+  disabled: { pseudo: ':disabled, [aria-disabled="true"]', propagates: false },
 };
 
 /**

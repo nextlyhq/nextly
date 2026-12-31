@@ -12,6 +12,7 @@
  */
 import {
   resolveSiteTokens,
+  tokenDisplayLabel,
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
@@ -24,6 +25,7 @@ import {
   tokenSaveOutcome,
   tokensAfterRefusal,
 } from "./site-style";
+import { checkStoredTokens } from "./site-style-record";
 
 const ink: SiteToken = {
   name: "color.ink",
@@ -381,6 +383,29 @@ describe("the engine's own defaults are editable without being stored wholesale"
       resolved.tokens.find(t => t.name === "color.primary")?.values.light
     ).toBe(baseline.tokens.find(t => t.name === "color.primary")?.values.light);
   });
+
+  it("keeps what a built-in spacing value is for, changed and nothing else", () => {
+    const purposeOf = (set: SiteTokenSet | undefined) =>
+      set?.tokens.find(token => token.name === "space.card")?.purpose;
+    // CONTROL: the built-in says nothing of its own, so what is read back
+    // below is the author's choice.
+    expect(baseline.tokens.map(token => token.name)).toContain("space.card");
+    expect(purposeOf(baseline)).toBeUndefined();
+
+    const edited: SiteTokenSet = {
+      tokens: baseline.tokens.map(token =>
+        token.name === "space.card" ? { ...token, purpose: "gap" } : token
+      ),
+    };
+    const override = tokenOverrideOf(baseline, edited);
+    expect(override.tokens.map(token => token.name)).toEqual(["space.card"]);
+
+    // Through the save's own check and back, as the editor reads it next time.
+    const checked = checkStoredTokens(override);
+    expect(checked.issues).toEqual([]);
+    expect(purposeOf(checked.value)).toBe("gap");
+    expect(purposeOf(resolveSiteTokens(checked.value))).toBe("gap");
+  });
 });
 
 describe("classOverrideOf", () => {
@@ -424,5 +449,36 @@ describe("classOverrideOf", () => {
       fluidSizes: { base: { large: 32, small: 16 } },
     };
     expect(classOverrideOf([sized], [reordered])).toEqual([]);
+  });
+});
+
+describe("a gap variable a site stored under the name the code gave it before", () => {
+  it("shows the name of now, and saves back unrefused with its keys unchanged", () => {
+    // A site that gave the default gap its own value stored the whole token,
+    // the name it had then with it.
+    const stored: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space.stack",
+          kind: "dimension",
+          label: "Space between blocks",
+          values: { light: "2rem" },
+        },
+      ],
+    };
+    const read = resolveSiteTokens(stored);
+    const stack = read.tokens.find(token => token.name === "space.stack");
+    expect(stack && tokenDisplayLabel(stack)).toBe("Default gap");
+    // What the editor saves back from that read: the same name, kind and
+    // value, the former name gone, and the save not refused.
+    const saved = tokenOverrideOf(undefined, read).tokens.find(
+      token => token.name === "space.stack"
+    );
+    expect(saved).toEqual({
+      name: "space.stack",
+      kind: "dimension",
+      values: { light: "2rem" },
+    });
+    expect(checkStoredTokens({ tokens: [saved] }).issues).toEqual([]);
   });
 });

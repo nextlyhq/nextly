@@ -209,9 +209,14 @@ describe("the page outline's anchors, as the page draws them", () => {
     expect(headingIds(html)).toEqual(["faq-2"]);
   });
 
-  it("gives a heading with no words no id", async () => {
-    const html = await drawn(page(heading("   "), heading("Kept")));
-    expect(headingIds(html)).toEqual([null, "kept"]);
+  it("gives a heading with no words no id, where an author sees it", async () => {
+    // Only the canvas draws it: a published page draws no empty heading.
+    const document = page(heading("   "), heading("Kept"));
+    const canvas = await drawn(document, {
+      context: createStandaloneContext({ diagnostics: true }),
+    });
+    expect(headingIds(canvas)).toEqual([null, "kept"]);
+    expect(headingIds(await drawn(document))).toEqual(["kept"]);
   });
 
   it("lists a bound heading by its entry's words", async () => {
@@ -483,9 +488,11 @@ describe("the outline of a page drawn inside its Layout", () => {
             region("footer", [heading("Notes")]),
             region("header", [heading("Notes")]),
           ],
-          page: {
-            ...shared,
-            document: page(heading("Notes"), probeNode()),
+          content: {
+            page: {
+              ...shared,
+              document: page(heading("Notes"), probeNode()),
+            },
           },
           shared,
           siteStyles: undefined,
@@ -521,7 +528,12 @@ describe("the outline of parts that reuse a node id", () => {
               prepared: null,
             },
           ],
-          page: { ...shared, document: page(heading("Notes", { id: "same" })) },
+          content: {
+            page: {
+              ...shared,
+              document: page(heading("Notes", { id: "same" })),
+            },
+          },
           shared,
           siteStyles: undefined,
           definitions: new Map(),
@@ -736,22 +748,24 @@ describe("a heading drawn once per entry of a Collection list", () => {
               prepared: null,
             },
           ],
-          page: {
-            ...shared,
-            document: page({
-              id: "list",
-              type: "core/collection-loop",
-              version: 1,
-              props: { collection: "posts", limit: 10 },
-              slots: {
-                children: [
-                  {
-                    ...richText(empty, "r"),
-                    bindings: { content: { $bind: "body", source: "item" } },
-                  },
-                ],
-              },
-            }),
+          content: {
+            page: {
+              ...shared,
+              document: page({
+                id: "list",
+                type: "core/collection-loop",
+                version: 1,
+                props: { collection: "posts", limit: 10 },
+                slots: {
+                  children: [
+                    {
+                      ...richText(empty, "r"),
+                      bindings: { content: { $bind: "body", source: "item" } },
+                    },
+                  ],
+                },
+              }),
+            },
           },
           shared,
           siteStyles: undefined,

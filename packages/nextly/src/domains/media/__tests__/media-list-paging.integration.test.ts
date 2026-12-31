@@ -17,6 +17,7 @@ process.env.NEXTLY_SECRET =
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { Nextly } from "../../../direct-api/nextly";
 import {
   createTestNextly,
@@ -25,6 +26,9 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { pdfDocument } from "../../../services/upload-validation/__tests__/format-fixtures";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 const PDF = pdfDocument("paged");
 const FILES = 30;
@@ -39,7 +43,7 @@ describe.each(getConfiguredTestDialects())(
 
     beforeAll(async () => {
       t = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
-      nextly = new Nextly();
+      nextly = new Nextly({ overrideAccess: true });
       for (let n = 0; n < FILES; n += 1) {
         const file = await nextly.media.upload({
           file: {

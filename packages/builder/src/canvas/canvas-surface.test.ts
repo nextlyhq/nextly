@@ -252,7 +252,8 @@ describe("the canvas surface is the site's, not the admin's", () => {
      * exceptions are the admin's words on the page, which take the tokens the
      * frame hands them: a Layout region's badge and tag, a collection list's
      * note to its author and its "When empty" tag, and the danger hue of an
-     * Entry content block's failed note to its author. A hidden block's
+     * Entry content block's failed note to its author, and the outline a
+     * block just added wears for a moment. A hidden block's
      * edge reads a value the sheet itself sets on that block, never the
      * admin's.
      */
@@ -279,7 +280,7 @@ describe("the canvas surface is the site's, not the admin's", () => {
       // content is, by the same handed token.
       for (const part of selectors) {
         expect(part, "a rule painting with an admin token").toMatch(
-          /^(\.nx-canvas-region|\[data-nx-site-chrome\]|\[data-nx-list-diagnostic|\.nx-canvas \[data-nx-list-|\[data-nx-entry-content-note="failed"\])/
+          /^(\.nx-canvas-region|\[data-nx-site-chrome\]|\[data-nx-list-diagnostic|\.nx-canvas \[data-nx-list-|\[data-nx-entry-content-note="failed"\]|\.nx-canvas \[data-nx-just-added\])/
         );
       }
     }
@@ -570,25 +571,25 @@ describe("a Layout region drawn in the canvas frame", () => {
     expect(CHROME.includes(".nx-canvas-region")).toBe(false);
   });
 
-  it("marks it in the select hue for the page's ground, its tag's words passing AA in both", () => {
+  it("marks it in the component purple for the page's ground, its tag's words passing AA in both", () => {
     const region = ruleIn(CANVAS_FRAME_SHEET, ".nx-canvas-region");
     expect(declared(region, "--nx-region-mark")).toBe(
-      "var(--nx-builder-select-on-light)"
+      "var(--nx-builder-component-on-light)"
     );
     const dark = ruleIn(
       CANVAS_FRAME_SHEET,
       '.nx-canvas-region[data-nx-page-scheme="dark"]'
     );
     expect(declared(dark, "--nx-region-mark")).toBe(
-      "var(--nx-builder-select-on-dark)"
+      "var(--nx-builder-component-on-dark)"
     );
     expect(declared(dark, "--nx-region-mark-text")).toBe(
-      "var(--nx-builder-select-text-on-dark)"
+      "var(--nx-builder-component-text-on-dark)"
     );
     const constants = ruleFor(CONSTANTS);
     for (const scheme of ["light", "dark"]) {
-      const hue = hexOf(constants, `--nx-builder-select-on-${scheme}`);
-      const text = hexOf(constants, `--nx-builder-select-text-on-${scheme}`);
+      const hue = hexOf(constants, `--nx-builder-component-on-${scheme}`);
+      const text = hexOf(constants, `--nx-builder-component-text-on-${scheme}`);
       // The tag's words on its hue (WCAG 2.2 SC 1.4.3).
       expect(contrast(text, hue), `tag on ${scheme}`).toBeGreaterThanOrEqual(
         4.5
@@ -596,10 +597,10 @@ describe("a Layout region drawn in the canvas frame", () => {
     }
     // The outline on the ground each hue is for (SC 1.4.11).
     expect(
-      contrast(hexOf(constants, "--nx-builder-select-on-light"), "#ffffff")
+      contrast(hexOf(constants, "--nx-builder-component-on-light"), "#ffffff")
     ).toBeGreaterThanOrEqual(3);
     expect(
-      contrast(hexOf(constants, "--nx-builder-select-on-dark"), "#0b0f19")
+      contrast(hexOf(constants, "--nx-builder-component-on-dark"), "#0b0f19")
     ).toBeGreaterThanOrEqual(3);
   });
 });

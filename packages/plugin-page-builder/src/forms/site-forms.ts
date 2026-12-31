@@ -10,11 +10,12 @@
  *
  * @module forms/site-forms
  */
+import type { DocumentLimits } from "@nextlyhq/blocks-engine";
 import {
   SITE_FORMS_SERVICE,
   type SiteFormsService,
 } from "@nextlyhq/blocks-react";
-import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
 import { PAGES_CONTENT_FIELD } from "../collections/pages";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
@@ -23,7 +24,11 @@ import type { ComponentStore } from "../library-route";
 import { servedUnderBase } from "./base-path";
 import { definingDocumentValue } from "./defining-document";
 import type { FormProviders } from "./providers";
-import { definingStores, FORM_RECEIVER_PATH } from "./route";
+import { takePagePost } from "./receiver";
+import { definingStores, FORM_RECEIVER_PATH, receiverDeps } from "./route";
+
+/** A logger saying nothing, for a service no boot has started. */
+const SILENT: Pick<PluginContext["logger"], "warn"> = { warn: () => undefined };
 
 /**
  * Where the site's Nextly handler is mounted, as a scaffolded project mounts
@@ -41,8 +46,15 @@ export const SITE_FORMS_SERVICE_NAME: typeof SITE_FORMS_SERVICE.service =
 
 /** The `site-forms` service, and the start of each boot that binds it. */
 export interface SiteForms {
-  /** Bind to this boot's collection names, which a host may have renamed. */
-  start(self: PluginRouteContext["self"]): void;
+  /**
+   * Bind to this boot's collection names, which a host may have renamed, and
+   * to its send limit and logger, which a post the page takes is counted and
+   * logged under, as one the receiver's own address takes.
+   */
+  start(
+    self: PluginRouteContext["self"],
+    boot?: Pick<PluginContext, "limits" | "logger">
+  ): void;
   service(): SiteFormsService;
 }
 
@@ -50,16 +62,20 @@ export interface SiteForms {
 export function siteForms(parts: {
   readonly providers: FormProviders;
   readonly componentStore: ComponentStore;
+  /** The site's document limits, which its pages are drawn under. */
+  readonly limits?: DocumentLimits;
 }): SiteForms {
   let self: PluginRouteContext["self"] | undefined;
+  let boot: Pick<PluginContext, "limits" | "logger"> | undefined;
   const stores = () =>
     definingStores(
       self ?? { name: PAGE_BUILDER_PLUGIN_NAME, collections: {}, singles: {} },
       parts.componentStore
     );
   return {
-    start(started) {
+    start(started, booted) {
       self = started;
+      boot = booted;
     },
     service: () => ({
       // Under the app's base path, which a form's native post must carry.
@@ -88,6 +104,31 @@ export function siteForms(parts: {
         return undefined;
       },
       componentDocument: id => definingDocumentValue({ kind: "component", id }),
+      // The tags a change to the form expires, as its provider names them;
+      // none for a provider that names none or is not installed. The route
+      // keeps the form's description under them, so the form's write
+      // refreshes the pages drawing it.
+      cacheTags(form) {
+        const provider = parts.providers.get(form.provider);
+        return provider?.cacheTags?.(form.ref) ?? [];
+      },
+      // A post on the page itself, through the receiver's own checks, with
+      // the same reads, limit and providers its address uses. Before a boot
+      // has started the service, no limiter is known, and the receiver
+      // refuses every send rather than sending unlimited.
+      async take(entries, request) {
+        return takePagePost(
+          entries,
+          request,
+          await receiverDeps({
+            providers: parts.providers,
+            stores: stores(),
+            ...(parts.limits === undefined ? {} : { limits: parts.limits }),
+            rateLimits: boot?.limits,
+            logger: boot?.logger ?? SILENT,
+          })
+        );
+      },
       async describe(form, locale) {
         const provider = parts.providers.get(form.provider);
         if (provider === undefined) return { unavailable: "missing" };

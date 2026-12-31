@@ -402,11 +402,13 @@ export function batchStylePasteOps(
   const ops: BuilderOp[] = [];
   const skipped: SkippedSettings[] = [];
   for (const node of nodes) {
-    const supports = definitionOf(node.type)?.supports;
+    const definition = definitionOf(node.type);
+    const supports = definition?.supports;
     const supported = new Set(
       stylePropertiesForSupports(supports).map(entry => entry.property)
     );
-    const styles = supportedStylesOf(source.styles, supports);
+    // A Disabled look is kept only on a block that may be disabled.
+    const styles = supportedStylesOf(source.styles, supports, definition ?? {});
     const classes = keptClasses(
       source.classes,
       node.type,

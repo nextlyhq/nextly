@@ -1,6 +1,7 @@
 /**
  * The Next.js and React versions every published package and template
- * accepts: 16.4.1 and 19.3.0 onward, within those majors, and nothing older.
+ * accepts: from the floors `SUPPORTED_RANGES` names, within those majors, and
+ * nothing older.
  * CI builds and tests only these, so a wider peer range would promise support
  * nothing checks. A later minor is accepted, since semver keeps a minor
  * compatible; a new major is accepted only once a release raises these ranges.

@@ -41,7 +41,7 @@ const READ = {
   id: "form-1",
   name: "Contact",
   slug: "contact",
-  status: "draft",
+  status: "draft" as const,
   fields: [{ id: "f1", name: "email", label: "Email", type: "email" }],
   settings: {
     oneResponse: "email",
@@ -95,7 +95,7 @@ async function saveAButtonText(stored: Record<string, unknown>) {
   const button = screen.getByRole("textbox", { name: "Button text" });
   await user.clear(button);
   await user.type(button, "Send");
-  await user.click(screen.getByRole("button", { name: "Save", exact: true }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   return fetchMock;
 }
 

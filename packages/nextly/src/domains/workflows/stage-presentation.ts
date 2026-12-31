@@ -5,21 +5,25 @@
  * the label every surface shows.
  *
  * @module domains/workflows/stage-presentation
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../../di/container";
 
-import { attachedWorkflowSummary, workflowAttachedTo } from "./registry";
-import { primaryAction, stepAction } from "./steps";
+import {
+  attachedWorkflowSummary,
+  workflowAttachedTo,
+  workflowFallbackOf,
+  type WorkflowFallback,
+} from "./registry";
+import { primaryAction, stepAction } from "./step-actions";
 import type { Workflow } from "./types";
 import {
   readWorkflowSettings,
   type WorkflowSettings,
 } from "./workflow-settings-repository";
 
-/** A stage as a reader is shown it. @experimental */
+/** A stage as a reader is shown it. */
 export interface StagePresentation {
   label: string;
   /** The colour saved for it, a hex value; null where none is, never a guessed one. */
@@ -58,6 +62,29 @@ export async function readStagePresentation(
   return stage => stagePresentation(workflow, settings, stage);
 }
 
+/**
+ * A stage a part's review state holds that its workflow no longer has: its stored name, and its
+ * last known label, the one saved for it in Settings, else its name, since the code no longer
+ * names it.
+ */
+export interface RemovedStage {
+  name: string;
+  label: string;
+}
+
+/**
+ * The removed stage a part's placement names (`partPlacement`), shown as `shown` shows any stage;
+ * null where it names none.
+ */
+export function removedStageShown(
+  shown: (stage: string) => StagePresentation,
+  removed: string | null
+): RemovedStage | null {
+  return removed === null
+    ? null
+    : { name: removed, label: shown(removed).label };
+}
+
 /** A workflow's summary as a schema read names it. */
 type AttachedSummary = NonNullable<ReturnType<typeof attachedWorkflowSummary>>;
 
@@ -82,12 +109,29 @@ type ShownWorkflowSummary = Omit<AttachedSummary, "steps" | "stages"> & {
 };
 
 /**
+ * What every schema read of a collection or Single says of its workflow, the Schema Builder's own
+ * and the standalone schema routes alike: the one attached (`shownWorkflowSummary`), null where
+ * none is; and the one its definition file names that this start could not use
+ * (`workflowFallbackOf`), so the Schema Builder warns of it, null where there is none.
+ */
+export async function schemaReadWorkflow(
+  kind: "collection" | "single",
+  slug: string
+): Promise<{
+  workflow: ShownWorkflowSummary | null;
+  workflowFallback: WorkflowFallback | null;
+}> {
+  return {
+    workflow: await shownWorkflowSummary(kind, slug),
+    workflowFallback: workflowFallbackOf(kind, slug),
+  };
+}
+
+/**
  * The workflow a collection or Single is attached to, as its schema read names it
  * (`attachedWorkflowSummary`), each stage under the label every other surface shows it by: the
  * one saved in Settings, else the code's; and each step with the action it needs. Null where
  * none is attached.
- *
- * @experimental
  */
 export async function shownWorkflowSummary(
   kind: "collection" | "single",

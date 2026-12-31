@@ -1,0 +1,24 @@
+---
+title: SITE_CALL_FAILED
+description: "A saved site answered a call from the command line with an error this command line has no code of its own for, or could not be reached partway through a run."
+---
+
+## Cause
+
+A saved site answered a call from the command line with an error this command line has no code of its own for, or could not be reached partway through a run.
+
+The site refused a call or failed on it with an error this command line has no code of its own for, such as a server error or a rate limit, and the message is the site's own. Or the site stopped answering after the run had been sent, so whether it ran is not known.
+
+## Fix
+
+- Do what the site's message says, then run the command again.
+- Where the site stopped answering partway, look for the run in the site's Activity log before running it again.
+
+## Example
+
+```text
+✗ example.com answered 500 (INTERNAL_ERROR): An unexpected error occurred.
+  Why:  The site refused the call or failed on it, with an error this command line has no code of its own for.
+  Next: Do what the site's message says, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-call-failed  (SITE_CALL_FAILED)
+```

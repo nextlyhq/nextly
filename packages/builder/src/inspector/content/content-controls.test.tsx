@@ -23,7 +23,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { CONTENT_CONTROL_TYPES, contentControlFor } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { inspectSelection } from "../inspector";
 import { InspectorPanel } from "../inspector-panel";
 
@@ -245,6 +245,29 @@ describe("what an author reads", () => {
     const option = getByRole("option", { name: /Generic box/ });
     expect(
       option.querySelector(".nx-inspector__option-value")?.textContent
+    ).toBe("div");
+  });
+
+  it("holds a chosen option's words apart from its value in the closed menu, so the words alone are cut", () => {
+    // Words and tag as one run of text: at the panel's narrowest the tag was
+    // laid out past the panel's edge, behind the field's clipped end.
+    registerWorded();
+    const document = documentOf();
+    (document.nodes[0] as BlockNode).props = { tag: "div" };
+    const { getByRole } = render(
+      <InspectorPanel editor={editorFor(document)} />
+    );
+    const closed = getByRole("combobox", { name: "HTML tag" });
+    // The whole of it is still the field's text, as a screen reader reads it.
+    expect(closed.textContent).toBe("Generic boxdiv");
+    const option = closed.querySelector(
+      '[data-slot="select-value"] > .nx-inspector__option'
+    );
+    expect(
+      option?.querySelector(":scope > .nx-inspector__option-words")?.textContent
+    ).toBe("Generic box");
+    expect(
+      option?.querySelector(":scope > .nx-inspector__option-value")?.textContent
     ).toBe("div");
   });
 

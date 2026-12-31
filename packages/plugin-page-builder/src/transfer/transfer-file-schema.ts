@@ -13,7 +13,12 @@
  *
  * @module transfer/transfer-file-schema
  */
-import { isDefaultLook, resolveTokenPrefix } from "@nextlyhq/blocks-engine";
+import {
+  isDefaultLook,
+  isTokenPurpose,
+  resolveTokenPrefix,
+  type TokenPurpose,
+} from "@nextlyhq/blocks-engine";
 import { z } from "nextly/zod";
 
 import {
@@ -122,6 +127,12 @@ const TransferFileSchema = z
           id: id.optional(),
           name: id,
           kind: id,
+          // One this version does not know, from a newer site's file, is left
+          // out and the value is still imported.
+          purpose: z
+            .custom<TokenPurpose>(isTokenPurpose)
+            .optional()
+            .catch(undefined),
           values: z.looseObject({
             light: z.string(),
             dark: z.string().optional(),

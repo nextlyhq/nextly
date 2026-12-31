@@ -27,6 +27,7 @@ import {
 import type React from "react";
 
 import { DEFAULT_FORM_SETTINGS } from "../../../config/defaults";
+import { InboxPeoplePicker } from "../../../notices/inbox-people-picker";
 import type {
   AnyFormField,
   FormSettings,
@@ -313,6 +314,20 @@ function AfterSubmitSection({
           value={settings.confirmationType ?? "message"}
           onChange={confirmationType => updateSettings({ confirmationType })}
           choices={choices}
+        />
+      </SettingRow>
+      {/* Admin users told in their Inbox about each new submission. */}
+      <SettingRow
+        label="Tell in the Inbox"
+        htmlFor="settings-inbox-recipients"
+        description="These people get an item in their Inbox for each new submission. People who can't read this form's submissions aren't told."
+        stack
+      >
+        <InboxPeoplePicker
+          id="settings-inbox-recipients"
+          describedBy={descriptionIdOf("settings-inbox-recipients")}
+          value={settings.inboxRecipients ?? []}
+          onChange={inboxRecipients => updateSettings({ inboxRecipients })}
         />
       </SettingRow>
     </FormSection>

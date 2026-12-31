@@ -26,7 +26,8 @@ import { describe, expect, it } from "vitest";
 
 import { findUnscopedRules } from "./src/index.mjs";
 
-// import.meta.dirname requires Node 20.11+, above the repo's Node >=20 floor.
+// The directory from the module URL, which every Node resolves;
+// import.meta.dirname would need Node 20.11 or later.
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
 /*

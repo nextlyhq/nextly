@@ -65,7 +65,9 @@
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
 import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
+import type { SystemRunTarget } from "../audit/system-run";
 import type { UserContext } from "../collections/services/collection-types";
+import type { PublishingRelease } from "../content-events/release-actor";
 
 import {
   actionsByComponent,
@@ -80,6 +82,12 @@ import {
   planReleaseMaterialisation,
 } from "./plan-release-materialisation";
 import type { MaterialisationAction } from "./plan-release-materialisation";
+import type { ReleaseStopReason } from "./release-events";
+import {
+  openReleaseRuns,
+  type ReleaseRunEnds,
+  type ReleaseRuns,
+} from "./release-run-rows";
 import type {
   DocumentRef,
   DrainMemberRow,
@@ -121,6 +129,12 @@ export interface ReleaseWrite {
    * hook threw rejects having landed.
    */
   receipt: { memberId: string; revision: number };
+  /**
+   * The release the document's history names as what made this publish, by
+   * its id and its name as this pass read it. Recorded beside the write only:
+   * the write still acts as `user`.
+   */
+  release: PublishingRelease;
 }
 
 export interface ApplyDueReleasesDeps {
@@ -152,7 +166,9 @@ export interface ApplyDueReleasesDeps {
      */
     markReleasesPublished(
       entries: readonly { id: string; revision: number; scheduledAt: Date }[],
-      at: Date
+      at: Date,
+      /** The pass's runs, each settled release's recorded in the settle. */
+      options?: { runs?: ReleaseRunEnds }
     ): Promise<readonly string[]>;
     /**
      * Stop a COMPONENT of releases nothing about retrying could fix, atomically.
@@ -170,13 +186,19 @@ export interface ApplyDueReleasesDeps {
      * @returns the ids actually blocked: every entry, or none.
      */
     blockReleases(
-      entries: readonly { id: string; scheduledAt: Date }[],
+      // `reason` says why, for the stop's webhook event; the run gives one
+      // for every release it stops.
+      entries: readonly {
+        id: string;
+        scheduledAt: Date;
+        reason?: ReleaseStopReason;
+      }[],
       /**
        * `unlessBegun`: refuse the stop when a member of the component holds a
        * receipt for its release's current revision, asked inside the stop's
        * own transaction. Asked for a component stopped for holds alone.
        */
-      options?: { unlessBegun?: boolean }
+      options?: { unlessBegun?: boolean; runs?: ReleaseRunEnds }
     ): Promise<readonly string[]>;
     /**
      * Flush these releases' documents without moving them: for a component
@@ -230,6 +252,13 @@ export interface ApplyDueReleasesDeps {
    * tick.
    */
   deadline?: Date;
+  /**
+   * Where each due release's one activity row is written
+   * (`release-run-rows`): its documents' writes are counted into it rather
+   * than recorded a row each, and the settle that publishes or stops it
+   * records it. Absent, no run is kept and each write is recorded as made.
+   */
+  runTarget?: SystemRunTarget;
 }
 
 /** Why one action did not happen. Recorded, never swallowed. */
@@ -336,7 +365,8 @@ async function stopHopelessReleases(
   plan: ReturnType<typeof planReleaseMaterialisation>,
   outcomes: readonly MaterialisationOutcome[],
   plannedInstants: ReadonlyMap<string, Date>,
-  begun: ReadonlySet<string>
+  begun: ReadonlySet<string>,
+  runs: ReleaseRunEnds | undefined
 ): Promise<number> {
   const permanent = permanentlyBrokenReleases(outcomes, begun);
   if (permanent.size === 0) return 0;
@@ -354,9 +384,13 @@ async function stopHopelessReleases(
   // there is nothing to fence against, and its WHOLE component is left for the
   // next pass, which re-plans against a set it can fence completely.
   let blocked = 0;
+  // The reasons are for the stops' webhook events only; each stop is the same.
+  const reasonOf = stopReasonsOf(permanent, outcomes);
   for (const entries of componentsToStop(plan, permanent, id => {
     const at = plannedInstants.get(id);
-    return at === undefined ? undefined : { id, scheduledAt: at };
+    return at === undefined
+      ? undefined
+      : { id, scheduledAt: at, reason: reasonOf(id) };
   })) {
     // A component stopped for holds alone stays scheduled once part of it is written. Asked
     // again inside the stop's transaction (`unlessBegun`), for a receipt this pass committed
@@ -371,7 +405,10 @@ async function stopHopelessReleases(
     );
     blocked +=
       (await withinComponent("stop", entries, () =>
-        deps.repository.blockReleases(entries, { unlessBegun: holdsOnly })
+        deps.repository.blockReleases(entries, {
+          unlessBegun: holdsOnly,
+          ...(runs === undefined ? {} : { runs }),
+        })
       )) ?? 0;
   }
   return blocked;
@@ -458,6 +495,47 @@ async function withinComponent(
 }
 
 /**
+ * Why this pass stops each release, as its `release.stopped` webhook event
+ * says: a release whose own documents failed for good is stopped for them, as
+ * one no longer approved when that is all that failed; a release with no
+ * failure of its own, including one a component's hold refuses only for
+ * another release's document, is stopped for sharing documents with it.
+ *
+ * The outcomes are walked once, grouped by release, and each release is then
+ * looked up: a pass stopping many releases would otherwise walk every outcome
+ * again for each of them.
+ *
+ * @returns the reason for release `id`, of those `permanent` names or beside them
+ */
+export function stopReasonsOf(
+  permanent: ReadonlySet<string>,
+  outcomes: Iterable<MaterialisationOutcome>
+): (id: string) => ReleaseStopReason {
+  // Each release with a failure of its own no retry could fix, the ones that
+  // stopped it, and whether every such failure is a withdrawn approval. An
+  // action held only for another document of the component is not one of them.
+  const onlyNotApproved = new Map<string, boolean>();
+  for (const o of outcomes) {
+    if (
+      o.failure === null ||
+      RETRY_COULD_HELP[o.failure] ||
+      o.heldForAnother === true
+    ) {
+      continue;
+    }
+    onlyNotApproved.set(
+      o.releaseId,
+      (onlyNotApproved.get(o.releaseId) ?? true) && o.failure === "NOT_APPROVED"
+    );
+  }
+  return id => {
+    const own = permanent.has(id) ? onlyNotApproved.get(id) : undefined;
+    if (own === undefined) return "shares-documents";
+    return own ? "not-approved" : "document-problem";
+  };
+}
+
+/**
  * The releases this pass proved can never be applied as they stand.
  *
  * A hold (`NOT_APPROVED`) on a component an earlier pass already began is the
@@ -512,6 +590,14 @@ export interface MaterialisationOutcome {
   failure: MaterialisationFailure | null;
   /** The underlying message, when there was one. */
   detail?: string;
+  /**
+   * Set on an action a component's hold refuses only because another
+   * document of the component is held: the failure is the component's, not
+   * this document's. Read by the stop's webhook reason alone, so a release
+   * whose own documents are fine is said to share documents with a release
+   * that can't go ahead, as the early stop says of it.
+   */
+  heldForAnother?: true;
 }
 
 export interface ApplyDueReleasesResult {
@@ -589,11 +675,42 @@ export async function applyDueReleases(
     now: at,
   });
 
+  // Each due release's run: whatever this pass does not settle is set aside
+  // at the end, its changes kept for the pass that does, however it ends.
+  const runs =
+    deps.runTarget === undefined
+      ? undefined
+      : await openReleaseRuns(deps.runTarget, releases);
+  try {
+    return await applyPlanned(deps, releases, members, plan, now, at, runs);
+  } finally {
+    await runs?.setAsideRest();
+  }
+}
+
+/**
+ * The pass over a plan: apply what is due, then stop what can never run and
+ * settle what ran, each release's run recorded where it settles.
+ */
+async function applyPlanned(
+  deps: ApplyDueReleasesDeps,
+  releases: readonly ReleaseRow[],
+  members: readonly DrainMemberRow[],
+  plan: ReturnType<typeof planReleaseMaterialisation>,
+  now: () => Date,
+  at: Date,
+  runs: ReleaseRuns | undefined
+): Promise<ApplyDueReleasesResult> {
+  // Each release's name as this pass read it, which its documents' history
+  // keeps with their publish.
+  const names = new Map(releases.map(r => [r.id, r.title]));
   const { outcomes, unfinished, applied } = await applyWithinBudget(
     deps,
     plan,
     now,
-    deps.random ?? Math.random
+    deps.random ?? Math.random,
+    names,
+    runs
   );
 
   // A release is discharged only when nothing attributed to it failed — AND
@@ -640,7 +757,8 @@ export async function applyDueReleases(
     new Map(
       releases.flatMap(r => (r.scheduledAt ? [[r.id, r.scheduledAt]] : []))
     ),
-    begun
+    begun,
+    runs
   );
   await flushHeldBegunComponents(deps, plan, outcomes, begun);
 
@@ -658,7 +776,8 @@ export async function applyDueReleases(
           ? [[r.id, { revision: r.revision, scheduledAt: r.scheduledAt }]]
           : []
       )
-    )
+    ),
+    runs
   );
 
   const deferred = plan.actions.length - outcomes.length;
@@ -687,7 +806,9 @@ export async function applyDueReleases(
  */
 async function applyOne(
   deps: ApplyDueReleasesDeps,
-  action: MaterialisationAction
+  action: MaterialisationAction,
+  release: PublishingRelease,
+  runs: ReleaseRuns | undefined
 ): Promise<MaterialisationOutcome> {
   const base = {
     ref: action.ref,
@@ -738,7 +859,7 @@ async function applyOne(
   const refused = await scheduleRefusal(deps, action, base);
   if (refused !== null) return refused;
 
-  return writeAndConfirm(deps, action, identity.user, base);
+  return writeAndConfirm(deps, action, identity.user, release, base, runs);
 }
 
 /**
@@ -777,7 +898,14 @@ function heldOutcomeOf(
     if (hold.held.has(action.memberId)) {
       return { ...base, failure: "NOT_APPROVED" };
     }
-    return { ...base, failure: "NOT_APPROVED", detail: waitsFor };
+    // Marked, so the stop's reason tells this document's own hold from the
+    // component's.
+    return {
+      ...base,
+      failure: "NOT_APPROVED",
+      detail: waitsFor,
+      heldForAnother: true,
+    };
   };
 }
 
@@ -831,8 +959,14 @@ async function writeAndConfirm(
   deps: ApplyDueReleasesDeps,
   action: MaterialisationAction,
   user: UserContext,
-  base: Omit<MaterialisationOutcome, "failure">
+  release: PublishingRelease,
+  base: Omit<MaterialisationOutcome, "failure">,
+  runs: ReleaseRuns | undefined
 ): Promise<MaterialisationOutcome> {
+  // Inside its release's run, where there is one: the write is counted into
+  // the release's one row rather than recorded as a row of its own.
+  const write = (work: () => Promise<void>): Promise<void> =>
+    runs === undefined ? work() : runs.within(action.releaseId, work);
   try {
     // Called ON the object rather than through an extracted reference: a
     // mutations implementation that is a class method would lose `this` and
@@ -844,11 +978,14 @@ async function writeAndConfirm(
       ref: action.ref,
       user,
       receipt: { memberId: action.memberId, revision: action.revision },
+      release,
     };
-    await asReleaseRun(action.ref, () =>
-      action.effect === "publish"
-        ? deps.mutations.publish(input)
-        : deps.mutations.unpublish(input)
+    await write(() =>
+      asReleaseRun(action.ref, () =>
+        action.effect === "publish"
+          ? deps.mutations.publish(input)
+          : deps.mutations.unpublish(input)
+      )
     );
   } catch (error) {
     // A rejection is not proof the write did not land. Ask the member's mark,
@@ -983,6 +1120,18 @@ function messageOf(error: unknown): string {
 }
 
 /**
+ * The release an action's write is recorded as, by its id and the name this
+ * pass read for it. Every action comes from a release the pass read, so a
+ * missing name records none rather than a made-up one.
+ */
+function publishingRelease(
+  names: ReadonlyMap<string, string>,
+  action: MaterialisationAction
+): PublishingRelease {
+  return { id: action.releaseId, name: names.get(action.releaseId) ?? null };
+}
+
+/**
  * Perform the plan's actions until the budget runs out, a COMPONENT at a time.
  *
  * Extracted because it is a separate decision from what the pass then does with
@@ -994,7 +1143,9 @@ async function applyWithinBudget(
   deps: ApplyDueReleasesDeps,
   plan: ReturnType<typeof planReleaseMaterialisation>,
   now: () => Date,
-  random: () => number
+  random: () => number,
+  names: ReadonlyMap<string, string>,
+  runs: ReleaseRuns | undefined
 ): Promise<{
   outcomes: MaterialisationOutcome[];
   unfinished: Set<string>;
@@ -1082,7 +1233,7 @@ async function applyWithinBudget(
     outcomes.push(
       held !== null && !action.applied
         ? held(action)
-        : await applyOne(deps, action)
+        : await applyOne(deps, action, publishingRelease(names, action), runs)
     );
   }
 
@@ -1133,7 +1284,8 @@ async function dischargeSettledComponents(
   heldOpen: ReadonlySet<string>,
   applied: ReadonlySet<string>,
   now: () => Date,
-  planned: ReadonlyMap<string, { revision: number; scheduledAt: Date }>
+  planned: ReadonlyMap<string, { revision: number; scheduledAt: Date }>,
+  runs: ReleaseRunEnds | undefined
 ): Promise<{ published: number; undischarged: number }> {
   let published = 0;
   // Discharged by COMPONENT, for the reason the planner states: splitting one
@@ -1187,7 +1339,7 @@ async function dischargeSettledComponents(
       (await withinComponent(
         "settle",
         settleable.map(id => ({ id })),
-        () => settleComponent(deps, settleable, now, planned)
+        () => settleComponent(deps, settleable, now, planned, runs)
       )) ?? 0;
   }
   return { published, undischarged };
@@ -1208,7 +1360,8 @@ async function settleComponent(
   deps: ApplyDueReleasesDeps,
   ids: readonly string[],
   now: () => Date,
-  planned: ReadonlyMap<string, { revision: number; scheduledAt: Date }>
+  planned: ReadonlyMap<string, { revision: number; scheduledAt: Date }>,
+  runs: ReleaseRunEnds | undefined
 ): Promise<number> {
   const entries = ids.flatMap(id => {
     const fence = planned.get(id);
@@ -1221,5 +1374,9 @@ async function settleComponent(
   // moment materialisation completed, and the pass's start was captured before
   // members were loaded, identities resolved and every content mutation run —
   // on a slow pass or a large due set that difference is substantial.
-  return (await deps.repository.markReleasesPublished(entries, now())).length;
+  const settled =
+    runs === undefined
+      ? await deps.repository.markReleasesPublished(entries, now())
+      : await deps.repository.markReleasesPublished(entries, now(), { runs });
+  return settled.length;
 }

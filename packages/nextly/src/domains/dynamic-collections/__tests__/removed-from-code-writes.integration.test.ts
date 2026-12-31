@@ -55,6 +55,7 @@ import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
 import {
   definePlugin,
   type PluginContext,
+  type PluginDefinition,
 } from "../../../plugins/plugin-context";
 import type { PluginVersionPinHolder } from "../../../plugins/plugin-version-pins";
 import {
@@ -133,6 +134,42 @@ const WITH_REMOVED = {
 };
 const AFTER_REMOVAL = {
   collections: [articles(DECLARED.collection)],
+  singles: [notice(DECLARED.single)],
+};
+
+/**
+ * The plugin that contributes the two removed Singles in the cases where a
+ * plugin leaves the configuration, with everything that guarded them.
+ */
+const SHOP = "@test/rw-shop";
+/**
+ * The plugin's own collection, closed to every writer by its rules while the
+ * plugin runs, as a first-party plugin's internal collections are.
+ */
+const SHOP_ORDERS = "rw_shop_orders";
+const shop = () =>
+  definePlugin({
+    name: SHOP,
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    contributes: {
+      collections: [
+        defineCollection({
+          slug: SHOP_ORDERS,
+          fields: [text({ name: "title" })],
+          access: {
+            create: () => false,
+            update: () => false,
+            delete: () => false,
+          },
+        }),
+      ],
+      singles: [notice(REMOVED.single), notice(REMOVED_EMPTY_SINGLE)],
+    },
+  });
+/** What the app declares itself throughout those cases. */
+const BESIDE_THE_PLUGIN = {
+  collections: WITH_REMOVED.collections,
   singles: [notice(DECLARED.single)],
 };
 
@@ -853,13 +890,20 @@ const OPERATIONS: Operation[] = [
   {
     name: "Plugin versions.setLabel (collection)",
     kind: "collection",
-    run: x => plugin!.versions.setLabel(collectionRef(x), x.versionNo, "Named"),
+    run: x =>
+      plugin!.versions.setLabel(
+        collectionRef(x),
+        x.versionNo,
+        "Named",
+        undefined,
+        SYSTEM
+      ),
   },
   {
     name: "Plugin versions.deleteWorkingDraft (collection)",
     kind: "collection",
     run: x =>
-      plugin!.versions.deleteWorkingDraft(collectionRef(x), null, undefined, {
+      plugin!.versions.deleteWorkingDraft(collectionRef(x), null, SYSTEM, {
         _overwrite: true,
       }),
   },
@@ -867,11 +911,14 @@ const OPERATIONS: Operation[] = [
     name: "Plugin versions.autosave (collection)",
     kind: "collection",
     run: x =>
-      plugin!.versions.autosave({
-        ref: collectionRef(x),
-        status: "draft",
-        snapshot: { title: "Shared", headline: "Autosaved" },
-      }),
+      plugin!.versions.autosave(
+        {
+          ref: collectionRef(x),
+          status: "draft",
+          snapshot: { title: "Shared", headline: "Autosaved" },
+        },
+        SYSTEM
+      ),
   },
   {
     name: "Plugin versions.pins pin (collection)",
@@ -903,13 +950,19 @@ const OPERATIONS: Operation[] = [
     name: "Plugin versions.setLabel (Single)",
     kind: "single",
     run: x =>
-      plugin!.versions.setLabel(singleRef(x), x.singleVersionNo, "Named"),
+      plugin!.versions.setLabel(
+        singleRef(x),
+        x.singleVersionNo,
+        "Named",
+        undefined,
+        SYSTEM
+      ),
   },
   {
     name: "Plugin versions.deleteWorkingDraft (Single)",
     kind: "single",
     run: x =>
-      plugin!.versions.deleteWorkingDraft(singleRef(x), null, undefined, {
+      plugin!.versions.deleteWorkingDraft(singleRef(x), null, SYSTEM, {
         _overwrite: true,
       }),
   },
@@ -917,11 +970,14 @@ const OPERATIONS: Operation[] = [
     name: "Plugin versions.autosave (Single)",
     kind: "single",
     run: x =>
-      plugin!.versions.autosave({
-        ref: singleRef(x),
-        status: "draft",
-        snapshot: { title: "Shared", headline: "Autosaved" },
-      }),
+      plugin!.versions.autosave(
+        {
+          ref: singleRef(x),
+          status: "draft",
+          snapshot: { title: "Shared", headline: "Autosaved" },
+        },
+        SYSTEM
+      ),
   },
   {
     name: "Plugin versions.pins pin (Single)",
@@ -1144,17 +1200,20 @@ async function seedEntry(collection: string): Promise<{
 }> {
   const nextly = t().nextly;
   const created = (await nextly.create({
+    overrideAccess: true,
     collection: collection as never,
     data: { title: "Shared", headline: "First", status: "published" } as never,
   })) as unknown as { item: { id: string } };
   const entryId = String(created.item.id);
   await nextly.update({
+    overrideAccess: true,
     collection: collection as never,
     id: entryId,
     locale: "de",
     data: { headline: "Erste", status: "published", _overwrite: true } as never,
   });
   await nextly.update({
+    overrideAccess: true,
     collection: collection as never,
     id: entryId,
     data: {
@@ -1164,6 +1223,7 @@ async function seedEntry(collection: string): Promise<{
     } as never,
   });
   await nextly.update({
+    overrideAccess: true,
     collection: collection as never,
     id: entryId,
     // In a named language and naming no status, so the published document
@@ -1192,6 +1252,7 @@ async function seedSingle(single: string): Promise<{
 }> {
   const nextly = t().nextly;
   await nextly.updateSingle({
+    overrideAccess: true,
     slug: single as never,
     data: {
       title: "Shared",
@@ -1201,11 +1262,13 @@ async function seedSingle(single: string): Promise<{
     } as never,
   });
   await nextly.updateSingle({
+    overrideAccess: true,
     slug: single as never,
     locale: "de",
     data: { headline: "Erste", status: "published", _overwrite: true } as never,
   });
   await nextly.updateSingle({
+    overrideAccess: true,
     slug: single as never,
     data: {
       headline: "Second",
@@ -1214,6 +1277,7 @@ async function seedSingle(single: string): Promise<{
     } as never,
   });
   const updated = (await nextly.updateSingle({
+    overrideAccess: true,
     slug: single as never,
     locale: "en",
     data: {
@@ -1242,12 +1306,15 @@ async function seedHistory(
   },
   versionNo: number
 ): Promise<void> {
-  await plugin!.versions.setLabel(ref, versionNo, "Launch");
-  await plugin!.versions.autosave({
-    ref,
-    status: "draft",
-    snapshot: { title: "Shared draft", headline: "Autosaved earlier" },
-  });
+  await plugin!.versions.setLabel(ref, versionNo, "Launch", undefined, SYSTEM);
+  await plugin!.versions.autosave(
+    {
+      ref,
+      status: "draft",
+      snapshot: { title: "Shared draft", headline: "Autosaved earlier" },
+    },
+    SYSTEM
+  );
   await pinning((holder, opts) =>
     holder.pin(ref, { slot: "held", versionNo }, opts)
   );
@@ -1268,7 +1335,8 @@ async function seedHistory(
 /** Boot with `declared` as the configuration's entities, on the case database. */
 async function boot(
   database: CaseDatabase,
-  declared: typeof WITH_REMOVED
+  declared: typeof WITH_REMOVED,
+  plugins: PluginDefinition[] = []
 ): Promise<void> {
   clearServices();
   current = await createTestNextly({
@@ -1276,8 +1344,58 @@ async function boot(
     collections: declared.collections,
     singles: declared.singles,
     localization: LOCALIZATION,
-    plugins: [probe],
+    plugins: [probe, ...plugins],
   });
+}
+
+/** A key whose role holds only the update permission of the removed Single. */
+async function editorKey(adapter: DrizzleAdapter): Promise<string> {
+  return keyOfRoleHolding(adapter, [`update-${REMOVED.single}`]);
+}
+
+/** A key whose role holds exactly `slugs`, minted by the founder. */
+async function keyOfRoleHolding(
+  adapter: DrizzleAdapter,
+  slugs: readonly string[]
+): Promise<string> {
+  const roleId = randomBytes(12).toString("hex");
+  const now = new Date();
+  await adapter.insert("roles", {
+    id: roleId,
+    // A role of its own per key, as a case may mint more than one.
+    name: `Removed writer ${roleId}`,
+    slug: `removed-writer-${roleId}`,
+    level: 10,
+    isSystem: false,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const permissions = await adapter.executeQuery<{ id: string; slug: string }>(
+    `SELECT id, slug FROM permissions`
+  );
+  for (const { id, slug } of permissions) {
+    if (!slugs.includes(slug)) continue;
+    await adapter.insert("role_permissions", {
+      id: randomBytes(12).toString("hex"),
+      roleId,
+      permissionId: id,
+      createdAt: now,
+    });
+  }
+  const apiKeys = t().getService("apiKeyService") as unknown as {
+    createApiKey(
+      userId: string,
+      input: Record<string, string>
+    ): Promise<{ key: string }>;
+  };
+  return (
+    await apiKeys.createApiKey(founder, {
+      name: "removed-writer",
+      tokenType: "role-based",
+      roleId,
+      expiresIn: "unlimited",
+    })
+  ).key;
 }
 
 /** Seed the founder, the key, both entities' documents and their history. */
@@ -1603,5 +1721,293 @@ describe.each(getConfiguredTestDialects())(
       expect(hookCalls).toContain(`beforeUpdate ${DECLARED.collection}`);
       expect(hookCalls).toContain(`beforeChange ${DECLARED.collection}`);
     }, 600_000);
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "writes to the Single of a plugin that left the configuration (%s)",
+  dialect => {
+    let database: CaseDatabase | undefined;
+    const caseDb = (): CaseDatabase => {
+      if (!database) throw new Error("the case database is not open");
+      return database;
+    };
+    let removed: Target;
+    let roleKey = "";
+
+    beforeEach(async () => {
+      database = await openDatabase(dialect);
+      await boot(caseDb(), BESIDE_THE_PLUGIN, [shop()]);
+      ({ removed } = await seedBoth());
+      roleKey = await editorKey(caseDb().adapter);
+      // The deploy of the configuration without the plugin.
+      await boot(caseDb(), BESIDE_THE_PLUGIN);
+    }, 120_000);
+
+    afterEach(async () => {
+      clearServices();
+      current = undefined;
+      plugin = undefined;
+      pinHolder = undefined;
+      await database?.close();
+      database = undefined;
+      vi.unstubAllEnvs();
+      _resetEnvCache();
+    });
+
+    it("refuses every write operation on it, whoever asks, with nothing in the database changed, and still serves reads", async () => {
+      const [row] = await caseDb().adapter.executeQuery<{ source: string }>(
+        `SELECT source FROM dynamic_singles WHERE slug = '${REMOVED.single}'`
+      );
+      expect(row?.source).toBe(`plugin:${SHOP}`);
+      const before = await everyRow(caseDb().adapter);
+      hookCalls.length = 0;
+      const operations = [
+        ...OPERATIONS.filter(({ kind }) => kind === "single"),
+        {
+          name: "HTTP PATCH with a key of the role that may update it",
+          run: async () => {
+            apiKey = roleKey;
+            return httpWrite("PATCH", ["singles", REMOVED.single], {
+              headline: "Changed",
+              _overwrite: true,
+            });
+          },
+        },
+      ];
+      // More than the one road: a table emptied by a rename would pass.
+      expect(operations.length).toBeGreaterThan(10);
+      for (const operation of operations) {
+        expect
+          .soft(
+            refusalOf(await refusedWith(operation.run(removed))),
+            `${operation.name} is refused`
+          )
+          .toMatchObject({
+            code: "ENTITY_REMOVED_FROM_CODE",
+            data: { kind: "single", slug: REMOVED.single },
+            status: 409,
+          });
+      }
+      expect
+        .soft(changedTables(before, await everyRow(caseDb().adapter)))
+        .toEqual([]);
+      expect.soft(hookCalls, "no write hook ran").toEqual([]);
+
+      // The refusal names the plugin, and that putting it back is the way on.
+      const { message } = refusalOf(
+        await refusedWith(
+          t().nextly.updateSingle({
+            slug: REMOVED.single as never,
+            data: { headline: "Changed", _overwrite: true } as never,
+          })
+        )
+      );
+      expect(message).toContain(`"${REMOVED.single}"`);
+      expect(message).toContain(`"${SHOP}"`);
+      expect(message).toContain("add the plugin back");
+
+      const single = (await t().nextly.findSingle({
+        slug: REMOVED.single as never,
+      })) as unknown as { title?: string };
+      expect(single.title).toBe("Shared");
+      // One with no document is read as holding none, rather than given one.
+      await expect(
+        t().nextly.findSingle({ slug: REMOVED_EMPTY_SINGLE as never })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(changedTables(before, await everyRow(caseDb().adapter))).toEqual(
+        []
+      );
+    }, 300_000);
+
+    it("refuses the release engine's write, leaving the document as it was", async () => {
+      const repo = new ReleasesRepository(caseDb().adapter as never);
+      const release = await repo.createRelease({ title: "Go live" });
+      await repo.addMember(
+        {
+          releaseId: release.id,
+          scopeKind: "single",
+          scopeSlug: REMOVED.single,
+          entryId: removed.singleId,
+          locale: null,
+          action: "publish",
+          createdBy: founder,
+        },
+        ANY_EDITABLE_STATE
+      );
+      await scheduleAsItStands(
+        repo,
+        release.id,
+        new Date("2020-01-01T00:00:00Z"),
+        "UTC"
+      );
+      const before = await everyRow(caseDb().adapter);
+      const mutations = createReleaseMutations({
+        contentApi: t().nextly,
+        lockServer: lockServerOf(t()),
+      });
+      const refusals: unknown[] = [];
+      await applyDueReleases({
+        repository: repo,
+        mutations: {
+          publish: async input => {
+            try {
+              await mutations.publish(input);
+            } catch (error) {
+              refusals.push(refusalOf(error));
+              throw error;
+            }
+          },
+          unpublish: input => mutations.unpublish(input),
+        },
+        runAs: {
+          findUser: async id => ({ id, isActive: true }),
+          listRoleSlugs: async () => [],
+        },
+      }).catch(() => undefined);
+
+      expect(refusals).toEqual([
+        expect.objectContaining({
+          code: "ENTITY_REMOVED_FROM_CODE",
+          data: { kind: "single", slug: REMOVED.single },
+        }),
+      ]);
+      const changed = changedTables(before, await everyRow(caseDb().adapter));
+      expect(changed.filter(table => !/release/i.test(table))).toEqual([]);
+    }, 300_000);
+
+    /**
+     * A plugin's collection goes as its Single does: its rules, hooks and
+     * validation left with the plugin, so a role or key granted its
+     * permissions would otherwise write rows the plugin kept closed. Every
+     * write is refused, the system's included, until the plugin is back.
+     */
+    it("refuses every write to its collection, whoever asks, and takes them again once the plugin is back", async () => {
+      await boot(caseDb(), BESIDE_THE_PLUGIN, [shop()]);
+      const created = (await t().nextly.create({
+        overrideAccess: true,
+        collection: SHOP_ORDERS as never,
+        data: { title: "First" } as never,
+      })) as unknown as { item: { id: string } };
+      const orderId = String(created.item.id);
+      const writerKey = await keyOfRoleHolding(caseDb().adapter, [
+        `create-${SHOP_ORDERS}`,
+        `update-${SHOP_ORDERS}`,
+        `delete-${SHOP_ORDERS}`,
+      ]);
+      // The deploy of the configuration without the plugin.
+      await boot(caseDb(), BESIDE_THE_PLUGIN);
+
+      const [row] = await caseDb().adapter.executeQuery<{ source: string }>(
+        `SELECT source FROM dynamic_collections WHERE slug = '${SHOP_ORDERS}'`
+      );
+      expect(row?.source).toBe(`plugin:${SHOP}`);
+      const before = await everyRow(caseDb().adapter);
+      const operations = [
+        {
+          name: "Direct API create as the system",
+          run: () =>
+            t().nextly.create({
+              overrideAccess: true,
+              collection: SHOP_ORDERS as never,
+              data: { title: "New" } as never,
+            }),
+        },
+        {
+          name: "Direct API update as the system",
+          run: () =>
+            t().nextly.update({
+              overrideAccess: true,
+              collection: SHOP_ORDERS as never,
+              id: orderId,
+              data: { title: "Changed" } as never,
+            }),
+        },
+        {
+          name: "Direct API delete as the system",
+          run: () =>
+            t().nextly.delete({
+              overrideAccess: true,
+              collection: SHOP_ORDERS as never,
+              id: orderId,
+            }),
+        },
+        {
+          name: "HTTP POST with a key of a role that may create",
+          run: () => {
+            apiKey = writerKey;
+            return httpWrite("POST", ["collections", SHOP_ORDERS, "entries"], {
+              title: "New",
+            });
+          },
+        },
+        {
+          name: "HTTP PATCH with a key of a role that may update",
+          run: () => {
+            apiKey = writerKey;
+            return httpWrite(
+              "PATCH",
+              ["collections", SHOP_ORDERS, "entries", orderId],
+              { title: "Changed", _overwrite: true }
+            );
+          },
+        },
+      ];
+      for (const operation of operations) {
+        expect
+          .soft(
+            refusalOf(await refusedWith(operation.run())),
+            `${operation.name} is refused`
+          )
+          .toMatchObject({
+            code: "ENTITY_REMOVED_FROM_CODE",
+            data: { kind: "collection", slug: SHOP_ORDERS },
+            status: 409,
+          });
+      }
+      expect
+        .soft(changedTables(before, await everyRow(caseDb().adapter)))
+        .toEqual([]);
+
+      // The refusal names the plugin and the way on, and no step that would
+      // drop the data the plugin keeps.
+      const { message } = refusalOf(await refusedWith(operations[0].run()));
+      expect(message).toContain(`"${SHOP_ORDERS}"`);
+      expect(message).toContain(`"${SHOP}"`);
+      expect(message).toContain("add the plugin back");
+      expect(message).not.toContain("migrate:create");
+
+      // Its entries are still read.
+      const kept = (await t().nextly.find({
+        overrideAccess: true,
+        collection: SHOP_ORDERS as never,
+      })) as unknown as { items: Array<{ title?: string }> };
+      expect(kept.items.map(item => item.title)).toEqual(["First"]);
+
+      await boot(caseDb(), BESIDE_THE_PLUGIN, [shop()]);
+      const back = (await t().nextly.create({
+        overrideAccess: true,
+        collection: SHOP_ORDERS as never,
+        data: { title: "Back" } as never,
+      })) as unknown as { item: { id: string } };
+      expect(back.item.id).toBeDefined();
+    }, 300_000);
+
+    it("takes writes again once the plugin is back", async () => {
+      await boot(caseDb(), BESIDE_THE_PLUGIN, [shop()]);
+
+      await t().nextly.updateSingle({
+        slug: REMOVED.single as never,
+        data: {
+          title: "Back",
+          status: "published",
+          _overwrite: true,
+        } as never,
+      });
+      const single = (await t().nextly.findSingle({
+        slug: REMOVED.single as never,
+      })) as unknown as { title?: string };
+      expect(single.title).toBe("Back");
+    }, 300_000);
   }
 );

@@ -30,7 +30,10 @@ import { assertPluginFieldDeclarations } from "../../../shared/lib/assert-plugin
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import type { JudgedEntity } from "../migrate-create/addresses";
 import { toMinimalEntities } from "../migrate-create/config-entities";
-import type { EntitySettingsRecord } from "../migrate-create/entity-settings";
+import {
+  settingsOf,
+  type EntitySettingsRecord,
+} from "../migrate-create/entity-settings";
 import type { MinimalConfigEntity } from "../migrate-create/generate";
 import {
   resolveCollectionTableName,
@@ -45,6 +48,10 @@ import {
   type BuilderEntityKind,
   mergeUiEntities,
 } from "./merge";
+import {
+  entriesWithUnsaidSettings,
+  type KeptSettings,
+} from "./unsaid-settings";
 
 /** Each kind as a sentence names it. */
 const KIND_WORD: Record<BuilderEntityKind, string> = {
@@ -176,6 +183,59 @@ export async function readBuilderDefinitions(
 }
 
 /**
+ * The definitions with the settings the file leaves out that the newest snapshot records
+ * (`unsaid-settings`), and what was kept of each entity: the one reading `migrate:create`,
+ * `migrate:check`, `nextly migrate` and a start that runs migrations compare and write from, so
+ * none of them takes a setting the file merely does not mention for one somebody cleared.
+ *
+ * `judged` is the entity a Builder save writes: its entry is what the save decided, whole.
+ */
+export function definitionsWithUnsaidSettings(
+  definitions: BuilderDefinitions,
+  recorded: EntitySettingsRecord | undefined,
+  judged?: JudgedEntity
+): { definitions: BuilderDefinitions; kept: KeptSettings[] } {
+  const { entries, kept } = entriesWithUnsaidSettings(
+    definitions.surviving,
+    recorded,
+    judged
+  );
+  const { merged } = definitions;
+  return {
+    kept,
+    definitions: {
+      ...definitions,
+      surviving: entries,
+      merged: {
+        collections: withSettingsOf(merged.collections, entries.collections),
+        singles: withSettingsOf(merged.singles, entries.singles),
+        components: withSettingsOf(merged.components, entries.components),
+      },
+    },
+  };
+}
+
+/** `merged` with each Builder entity's settings taken from its entry of `entries`. */
+function withSettingsOf(
+  merged: readonly MinimalConfigEntity[],
+  entries: readonly UiSchemaEntity[]
+): MinimalConfigEntity[] {
+  const bySlug = new Map(entries.map(entry => [entry.slug, entry]));
+  return merged.map(entity => {
+    const entry = bySlug.get(entity.slug);
+    return entry === undefined || entity.settings?.source !== "builder"
+      ? entity
+      : {
+          ...entity,
+          settings: {
+            ...entity.settings,
+            settings: settingsOf(entry, "builder"),
+          },
+        };
+  });
+}
+
+/**
  * Judge the Builder's definitions against the newest snapshot, as `migrate:create` and
  * `migrate:check` both do before planning or checking anything from them.
  *
@@ -194,6 +254,11 @@ export function judgeBuilderDefinitions(args: {
   recorded: EntitySettingsRecord | undefined;
   /** The one entity a Builder save writes; absent, every entity is judged. */
   judged?: JudgedEntity;
+  /**
+   * The collections a plugin taken out of the configuration keeps (`departedPluginEntities`):
+   * their tables stay, so a Builder relationship may still name them.
+   */
+  keptCollections?: readonly string[];
 }): void {
   const { definitions, recorded, judged } = args;
   if (judged === undefined) {
@@ -207,7 +272,10 @@ export function judgeBuilderDefinitions(args: {
   // relationships included.
   const { surviving } = definitions;
   assertRelationTargetsDeclared({
-    codeCollectionSlugs: definitions.codeCollectionSlugs,
+    codeCollectionSlugs: [
+      ...definitions.codeCollectionSlugs,
+      ...(args.keptCollections ?? []),
+    ],
     manifest: { ...definitions.manifest, ...surviving },
     ...(judged === undefined
       ? {}

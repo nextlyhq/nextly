@@ -28,6 +28,7 @@ import {
 } from "nextly/field-group-type";
 
 import { storedValueOf } from "./default-values";
+import { instanceFields, nestedFields } from "./nested-fields";
 
 /** The key that marks a reference value as a placeholder. */
 export const RESTRICTED_REFERENCE = "__restrictedReference";
@@ -61,9 +62,10 @@ interface StoredLink {
 /**
  * A depth-0 value read as a link: a bare id, the `{ relationTo, value }` pair
  * a field naming several collections stores, or the object a link inside a
- * group or a repeater may be stored as, which names it by its `id`. The read
- * gives such a container as stored, and an older save could store the media
- * object it was sent there rather than the id.
+ * group, a repeater or a field group may be stored as, on its own or as the
+ * pair's `value`, which names it by its `id`. The read gives such a container
+ * as stored, and a save could store the object it was sent there rather than
+ * the id.
  */
 function storedLinkOf(value: unknown): StoredLink | undefined {
   if (isRecord(value) && typeof value.relationTo !== "string") {
@@ -74,7 +76,7 @@ function storedLinkOf(value: unknown): StoredLink | undefined {
     return { key: id, placeholder: { id, [RESTRICTED_REFERENCE]: true } };
   }
   if (isRecord(value) && typeof value.relationTo === "string") {
-    const target = idOf(value.value);
+    const target = idOf(isRecord(value.value) ? value.value.id : value.value);
     if (target === undefined) return undefined;
     return {
       key: `${value.relationTo}\u0000${target}`,
@@ -103,9 +105,21 @@ function populatedRowKey(value: unknown): string | undefined {
   return idOf(value.id);
 }
 
+/** Whether a stored link is a pair that holds the entry it names, not its id. */
+function holdsEntry(stored: unknown): boolean {
+  return (
+    isRecord(stored) &&
+    typeof stored.relationTo === "string" &&
+    isRecord(stored.value)
+  );
+}
+
 /**
  * One relationship or upload value: the stored links in stored order, each
  * as its populated row where the populated read gave one, else a placeholder.
+ * In a list, a pair that holds its entry stays as it is stored where the read
+ * gave no row for it, and a link stored more often than the read gave its row
+ * takes that row again.
  */
 function mergeReference(populated: unknown, stored: unknown): unknown {
   if (Array.isArray(stored)) {
@@ -118,39 +132,19 @@ function mergeReference(populated: unknown, stored: unknown): unknown {
       if (queue) queue.push(item);
       else rows.set(key, [item]);
     }
+    const taken = new Map<string, unknown>();
     return stored.map(item => {
       const link = storedLinkOf(item);
       if (!link) return item;
-      return rows.get(link.key)?.shift() ?? link.placeholder;
+      const row = rows.get(link.key)?.shift() ?? taken.get(link.key);
+      if (row === undefined) return holdsEntry(item) ? item : link.placeholder;
+      taken.set(link.key, row);
+      return row;
     });
   }
   const link = storedLinkOf(stored);
   if (!link) return populated;
   return populatedRowKey(populated) === link.key ? populated : link.placeholder;
-}
-
-/** The fields nested inside a group or a repeater. */
-function nestedFields(field: FieldConfig): FieldConfig[] {
-  const fields = (field as { fields?: unknown }).fields;
-  return Array.isArray(fields) ? (fields as FieldConfig[]) : [];
-}
-
-/**
- * The fields of one field group instance, as the schema API enriches the
- * field: its component's under `componentFields`, or, in a dynamic zone, those
- * of the type the instance names, under `componentSchemas`.
- */
-function instanceFields(field: FieldConfig, instance: Doc): FieldConfig[] {
-  const enriched = field as {
-    componentFields?: unknown;
-    componentSchemas?: Record<string, { fields?: unknown } | undefined>;
-  };
-  const type = readFieldGroupType(instance);
-  const fields =
-    (type === undefined
-      ? undefined
-      : enriched.componentSchemas?.[type]?.fields) ?? enriched.componentFields;
-  return Array.isArray(fields) ? (fields as FieldConfig[]) : [];
 }
 
 /**
@@ -392,33 +386,74 @@ function referenceOf(value: unknown): unknown {
     : value.id;
 }
 
-/** One field's value to write, by what kind of field it is. */
-function writableField(field: FieldConfig, value: unknown): unknown {
+/** What becomes of a field that holds no other fields; `undefined` leaves it out. */
+type EachValue = (field: FieldConfig, value: unknown) => unknown;
+
+/** One field's value with `each` applied to every value inside it. */
+function mappedValue(
+  field: FieldConfig,
+  value: unknown,
+  each: EachValue
+): unknown {
   if (isFieldGroupFieldType(field.type)) {
     return eachInstance(value, instance =>
       isRecord(instance)
-        ? withoutPlaceholders(instanceFields(field, instance), instance)
+        ? mappedValues(instanceFields(field, instance), instance, each)
         : instance
     );
   }
   switch (field.type) {
-    case "relationship":
-    case "upload":
-      return Array.isArray(value) ? value.map(referenceOf) : referenceOf(value);
     case "group":
       return isRecord(value)
-        ? withoutPlaceholders(nestedFields(field), value)
+        ? mappedValues(nestedFields(field), value, each)
         : value;
     case "repeater":
       return Array.isArray(value)
         ? value.map((row: unknown) =>
-            isRecord(row) ? withoutPlaceholders(nestedFields(field), row) : row
+            isRecord(row) ? mappedValues(nestedFields(field), row, each) : row
           )
         : value;
     default:
-      return value;
+      return each(field, value);
   }
 }
+
+/**
+ * Form values with `each` applied to every field's value, at the top level and
+ * inside groups, repeaters and field groups, a dynamic zone's rows each by the
+ * fields of the type they name. A group with no name only lays its fields out
+ * on the level it sits in. A key no field names is kept as it is.
+ */
+function mappedValues<T extends Doc>(
+  fields: FieldConfig[],
+  data: T,
+  each: EachValue
+): T {
+  const mapped: Doc = { ...data };
+  const mapLevel = (level: FieldConfig[]): void => {
+    for (const field of level) {
+      const name = (field as { name?: unknown }).name;
+      if (typeof name !== "string") {
+        mapLevel(nestedFields(field));
+        continue;
+      }
+      if (!(name in data)) continue;
+      const value = mappedValue(field, data[name], each);
+      // Left out only where `each` left it out: a key already without a value
+      // stays as it was.
+      if (value === undefined && data[name] !== undefined) delete mapped[name];
+      else mapped[name] = value;
+    }
+  };
+  mapLevel(fields);
+  return mapped as T;
+}
+
+/** A relationship's or an upload's value to write; any other as it is. */
+const writableValue: EachValue = (field, value) => {
+  if (field.type !== "relationship" && field.type !== "upload") return value;
+  return Array.isArray(value) ? value.map(referenceOf) : referenceOf(value);
+};
 
 /**
  * Form values to save, with every placeholder turned back into the reference
@@ -437,13 +472,20 @@ export function withoutPlaceholders<T extends Doc>(
   fields: FieldConfig[],
   data: T
 ): T {
-  const writable: Doc = { ...data };
-  for (const field of fields) {
-    const name = (field as { name?: unknown }).name;
-    if (typeof name !== "string" || !(name in data)) continue;
-    writable[name] = writableField(field, data[name]);
-  }
-  return writable as T;
+  return mappedValues(fields, data, writableValue);
+}
+
+/**
+ * Form values without the passwords typed into them, at every depth: what a
+ * document read back holds, since a stored password is never given back.
+ */
+export function withoutPasswords<T extends Doc>(
+  fields: FieldConfig[],
+  data: T
+): T {
+  return mappedValues(fields, data, (field, value) =>
+    field.type === "password" ? undefined : value
+  );
 }
 
 /**

@@ -30,7 +30,16 @@ import {
   type SanitizedNextlyConfig,
 } from "../../collections/config/define-config";
 import { assertOpensIn } from "../../collections/config/opens-in";
+import {
+  mysqlTransactionIsolationFrom,
+  publishMysqlTransactionIsolation,
+} from "../../database/mysql-transaction-isolation";
 import type { NextlyServiceConfig } from "../../di/register";
+import {
+  aiLockSnapshot,
+  aiPluginsForStart,
+  aiQuietPlugins,
+} from "../../domains/ai/ai-switch";
 import { emailRetentionAfterTransform } from "../../domains/email/retention-config";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
 import {
@@ -45,14 +54,9 @@ import {
   currentWithheldScopeFields,
   publishWithheldScopeFields,
 } from "../../domains/schema/pipeline/withheld-scope-fields";
-import {
-  resolvePostgresSchema,
-  setActivePostgresSchema,
-} from "../../domains/schema/services/postgres-schema";
 import { assertBuilderDefinitionsKept } from "../../domains/schema/ui-schema/builder-definitions";
 import { readUiSchema } from "../../domains/schema/ui-schema/loader";
 import { manifestToBuilderEntities } from "../../domains/schema/ui-schema/merge";
-import { publishWebhookEventTypes } from "../../domains/webhooks/event-type-registry";
 import { NextlyError, describeError } from "../../errors/index";
 import type { PluginFieldType } from "../../plugins/contributions";
 import { getCoreVersion } from "../../plugins/core-version";
@@ -66,6 +70,7 @@ import {
 } from "../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import {
+  assertPluginManifests,
   resolveDeclaredPlugins,
   resolveTransformedPlugins,
 } from "../../plugins/resolve";
@@ -84,6 +89,7 @@ import {
 } from "../../plugins/schema/validate-relations";
 import { assertSettingsPermissionsOwned } from "../../plugins/settings-permission";
 import { assertFieldTypeSettings } from "../../plugins/validate-field-type-settings";
+import { assertNoticeAudiencesExist } from "../../plugins/validate-notice-kinds";
 import { withEditorPlaces } from "../../shared/lib/build-messages";
 import {
   CONFIG_FILE_NAMES,
@@ -95,8 +101,10 @@ import {
   configurationProblems,
 } from "../../shared/lib/config-problems";
 import { consoleLogger } from "../../shared/types";
+import { isValidatedConfig } from "../../shared/types/config";
 
 import { bundleAndRequire } from "./config-bundler";
+import { publishConfiguredPostgresSchema } from "./publish-postgres-schema";
 
 /**
  * What `readBuilderEntities` gives for a definition file it could not read: no entities, and,
@@ -301,10 +309,13 @@ export function orderConfigPlugins(
   consent: PluginConsent
 ): ReturnType<typeof resolveDeclaredPlugins> {
   if (plugins.length === 0) {
-    // Resolution is skipped for an empty list, so nothing it would publish is
-    // published. The webhook event types are published empty here, so a config
-    // reloaded down to no plugins stops offering the last one's types.
-    publishWebhookEventTypes([]);
+    // Resolution is skipped for an empty list, but what it publishes must
+    // still be replaced: a config reloaded down to no plugins would otherwise
+    // keep the last one's webhook event types, Inbox kinds, audit kinds and
+    // filters, kinds of signed-in person and hook points. The manifest checks
+    // publish every one of them, so run on no plugins they publish each
+    // empty, and a reload's staging installs that when it commits.
+    assertPluginManifests([]);
     return { plugins: [], preSetup: [] };
   }
   return resolveDeclaredPlugins(plugins, {
@@ -357,6 +368,11 @@ function applyFoldedToBase(
     // beside it, through the same function the DI root uses. Carrying both
     // independently is what let them disagree in the first place.
     email: transformed.email ?? base.email,
+    // The MySQL options as the boot reads them: from the transformed config,
+    // which a plugin's setup() may change. Left at the base, a CLI command's
+    // MySQL transactions would open at another level than the running
+    // server's. Only `mysql`: the rest of the db block stays the base's.
+    db: { ...base.db, mysql: transformed.db?.mysql },
     emailRetention:
       emailRetentionAfterTransform(transformed.email, base.emailRetention) ??
       base.emailRetention,
@@ -935,11 +951,26 @@ async function loadConfigInternal(
 
     // Kept as written: the transformers below receive copies of it
     // (`setupTransformerInput`), and `config` is rebuilt from their result,
-    // so this stays the untransformed config a boot starts from.
-    const appConfig = defineConfig(rawConfig);
+    // so this stays the untransformed config a boot starts from. An export
+    // `defineConfig` already made is taken as it is, since it was validated
+    // and sanitized there and is the config the app's own boot reads; any
+    // other, one the bare `sanitizeConfig` made included, is validated and
+    // sanitized here.
+    const appConfig = isValidatedConfig(rawConfig)
+      ? rawConfig
+      : defineConfig(rawConfig);
     let config = appConfig;
     let deferredExtends: DeferredExtend[] | undefined;
     let fieldsAddedByPlugins: FieldsAddedByPlugins | undefined;
+
+    // AI turned off (`NEXTLY_AI=off`, or the config's `ai: "off"`) turns each
+    // plugin providing or needing AI off before any plugin's `setup` runs, as
+    // the boot does, so a command or a reload starts none of it while its
+    // schema stays. The boot, not this loader, logs the line that says so, so
+    // a development start does not say it twice.
+    const aiLock = aiLockSnapshot(config);
+    const declaredPlugins = aiPluginsForStart(config.plugins ?? [], aiLock);
+    const quietBeforeSetup = aiQuietPlugins(config.plugins ?? [], aiLock);
 
     // Resolve (validate + topo order) before running setups, mirroring the
     // runtime boot (register.ts) so both paths agree (D5/D6/D7).
@@ -949,7 +980,7 @@ async function loadConfigInternal(
     // is plugin code and must not be able to list a plugin itself.
     const pluginConsent = pluginConsentFromConfig(config);
     const { plugins, preSetup } = orderConfigPlugins(
-      config.plugins ?? [],
+      declaredPlugins,
       pluginConsent
     );
 
@@ -1005,10 +1036,22 @@ async function loadConfigInternal(
       // order, is also what the fold and the field types below read, so a
       // transformer-added plugin's collections and field types reach the CLI
       // exactly as they reach the boot.
+      // The list the transformers returned is judged against the lock as it
+      // stood before any `setup` ran, and before it is resolved, so a plugin
+      // providing or needing AI that one of them added is turned off as a
+      // declared one is, and one kept quiet before stays so by name.
+      const withheld = withWithheldConfig(config, transformedConfig);
       transformedConfig = resolveTransformedPlugins(
         // The app's own live handles back in: the transformers were handed
         // none of them (`setupTransformerInput`).
-        withWithheldConfig(config, transformedConfig),
+        {
+          ...withheld,
+          plugins: aiPluginsForStart(
+            withheld.plugins ?? [],
+            aiLock,
+            quietBeforeSetup
+          ),
+        },
         {
           coreVersion: getCoreVersion(),
           consent: pluginConsent,
@@ -1102,6 +1145,19 @@ async function loadConfigInternal(
           ...(builderEntities.singles ?? []),
         ].map(entity => entity.slug)
       );
+      // And each plugin Inbox kind's audience, as the boot asks it: against
+      // the config's entities and core's own permissions, never a Schema
+      // Builder collection.
+      // Core's list sits in the seeder, loaded only here.
+      const { SYSTEM_PERMISSIONS } = await import(
+        "../../domains/auth/services/permission-seed-service"
+      );
+      assertNoticeAudiencesExist(transformedPlugins, {
+        collections: config.collections,
+        singles: config.singles,
+        core: SYSTEM_PERMISSIONS,
+        collected: collectCustomPermissions(config, transformedPlugins),
+      });
 
       debugLog(
         options,
@@ -1220,42 +1276,6 @@ async function loadConfigInternal(
 }
 
 /**
- * Make the config's PostgreSQL schema the one this CLI process resolves in.
- *
- * The runtime publishes the same value at boot, from the dialect the adapter
- * reports. A CLI command has no adapter yet when it loads the config, so it
- * resolves against the dialect the environment names — the same answer, taken
- * one step earlier.
- *
- * Without this the application ran in `cms` while `migrate`, `migrate:down`
- * and the status commands worked through `public`: a split lock, a split
- * ledger, and DDL applied to a namespace nothing reads.
- */
-function publishConfiguredPostgresSchema(config: {
-  db?: { postgres?: { schema?: string } };
-}): void {
-  const dialect =
-    process.env.DB_DIALECT ??
-    (process.env.DATABASE_URL?.startsWith("postgres") === true
-      ? "postgresql"
-      : "sqlite");
-  // Published on EVERY load, including one that names no schema.
-  //
-  // Returning early when the key was absent made the value sticky: a process
-  // that loaded a config naming `cms` and then loaded one without the key kept
-  // `cms` active, so the second config's commands read and wrote a schema it
-  // never asked for — its migrations and ledger landing somewhere its own
-  // settings do not describe. The CLI reloads config (watch mode, a second
-  // command in one process), so this is reachable, not theoretical.
-  //
-  // `resolvePostgresSchema` already answers `public` for `undefined`, so the
-  // absent case has a value; it was simply never being published.
-  setActivePostgresSchema(
-    resolvePostgresSchema(config.db?.postgres?.schema, dialect)
-  );
-}
-
-/**
  * Load the Nextly configuration from file.
  *
  * Searches for config files in the following locations (in order):
@@ -1326,6 +1346,12 @@ export async function loadConfig(
   // otherwise interleave with it and put its own set back over this one's.
   const result = await withRegistryLock(async () => {
     const loaded = await loadConfigInternal(options);
+    // Its `db.mysql.transactionIsolation` checked before the config is cached
+    // or installed: a load refused for a value that is neither level must
+    // leave nothing a later call could return without the check.
+    const transactionIsolation = mysqlTransactionIsolationFrom(
+      loaded.config.db?.mysql?.transactionIsolation
+    );
 
     cachedConfig = loaded;
     cachedBuilderPolicy = builderPolicyOf(options);
@@ -1338,6 +1364,11 @@ export async function loadConfig(
     // pipeline both read the active value, so `migrate` cannot end up applying
     // DDL to `public` while the application it is migrating runs in `cms`.
     publishConfiguredPostgresSchema(loaded.config);
+    // Likewise its `db.mysql.transactionIsolation`, for the MySQL adapter each
+    // command opens (`createForTarget`): checked above, and published on every
+    // load, an unset one included, so a later load without it keeps no earlier
+    // value.
+    publishMysqlTransactionIsolation(transactionIsolation);
     return loaded;
   });
 

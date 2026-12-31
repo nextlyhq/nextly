@@ -305,6 +305,7 @@ export type CollectionRowValues = DynamicCollectionInsert &
       | "versions"
       | "revalidate"
       | "webhooks"
+      | "workflow"
       | "migrationStatus"
     >
   > & { id: string };
@@ -323,6 +324,7 @@ export type SingleRowValues = DynamicSingleInsert &
       | "versions"
       | "revalidate"
       | "webhooks"
+      | "workflow"
       | "migrationStatus"
     >
   > & { id: string };
@@ -361,11 +363,7 @@ export function collectionRowValues(
     fields: storedFields(entity),
     source: "ui",
     schemaHash: hashOf(entity),
-    status: entity.status === true,
-    localized: entity.localized === true,
-    versions: resolveBuilderVersions(entity.versions, entity.versionsMaxPerDoc),
-    revalidate: resolveBuilderRevalidate(entity.revalidate),
-    webhooks: resolveBuilderWebhooks(entity.webhooks),
+    ...settingsValues(entity),
     migrationStatus: "applied",
     ...(entity.admin !== undefined ? { admin: entity.admin } : {}),
     ...(entity.hooks !== undefined ? { hooks: entity.hooks } : {}),
@@ -384,11 +382,7 @@ export function singleRowValues(entity: UiSchemaEntity): SingleRowValues {
     fields: storedFields(entity),
     source: "ui",
     schemaHash: hashOf(entity),
-    status: entity.status === true,
-    localized: entity.localized === true,
-    versions: resolveBuilderVersions(entity.versions, entity.versionsMaxPerDoc),
-    revalidate: resolveBuilderRevalidate(entity.revalidate),
-    webhooks: resolveBuilderWebhooks(entity.webhooks),
+    ...settingsValues(entity),
     migrationStatus: "applied",
     ...(entity.admin !== undefined ? { admin: entity.admin } : {}),
     ...descriptionValue(entity),
@@ -427,6 +421,128 @@ export function componentRowValues(
   };
 }
 
+/**
+ * The settings a collection's and a Single's registry row share, from the manifest entity:
+ * Draft/Published, translation, history (with the drafts a named workflow keeps), revalidation,
+ * webhooks and the review workflow, each normalized as the Builder's write paths store it.
+ */
+function settingsValues(
+  entity: UiSchemaEntity
+): Pick<
+  CollectionRowValues,
+  "status" | "localized" | "versions" | "revalidate" | "webhooks" | "workflow"
+> {
+  return {
+    status: entity.status === true,
+    localized: entity.localized === true,
+    versions: resolveBuilderVersions(
+      entity.versions,
+      entity.versionsMaxPerDoc,
+      entity.workflow,
+      entity.drafts
+    ),
+    revalidate: resolveBuilderRevalidate(entity.revalidate),
+    webhooks: resolveBuilderWebhooks(entity.webhooks),
+    // The workflow the definition names, judged by the registry at start-up.
+    workflow: entity.workflow ?? null,
+  };
+}
+
+/**
+ * The upsert's columns for those shared settings, in the order the committed SQL carries them.
+ * Each is always written, so turning a switch off, or removing the workflow, clears its column on
+ * replay: a column left out of the upsert is untouched by its DO UPDATE SET.
+ */
+function settingsColumns(
+  row: ReturnType<typeof settingsValues>,
+  dialect: Dialect
+): Column[] {
+  return [
+    { name: "status", value: boolLiteral(row.status, dialect), update: true },
+    {
+      // Boot registers the companion runtime table from this flag, so a translated entity
+      // resolves its `_locales` fields.
+      name: "localized",
+      value: boolLiteral(row.localized, dialect),
+      update: true,
+    },
+    {
+      name: "versions",
+      value: nullableJsonLiteral(row.versions, dialect),
+      update: true,
+    },
+    {
+      name: "revalidate",
+      value: nullableJsonLiteral(row.revalidate, dialect),
+      update: true,
+    },
+    {
+      name: "webhooks",
+      value: nullableJsonLiteral(row.webhooks, dialect),
+      update: true,
+    },
+    {
+      name: "workflow",
+      value: row.workflow === null ? "NULL" : sqlStr(row.workflow, dialect),
+      update: true,
+    },
+  ];
+}
+
+/**
+ * The upsert's columns a collection's and a Single's registry row share after their identity and
+ * labels: the table, fields, source and hash, the settings (`settingsColumns`) and the migration
+ * status, in the order the committed SQL carries them.
+ */
+function sharedColumns(
+  row: ReturnType<typeof settingsValues> &
+    Pick<
+      CollectionRowValues,
+      "tableName" | "fields" | "source" | "schemaHash" | "migrationStatus"
+    >,
+  dialect: Dialect
+): Column[] {
+  return [
+    { name: "table_name", value: sqlStr(row.tableName, dialect) },
+    { name: "fields", value: jsonLiteral(row.fields, dialect), update: true },
+    { name: "source", value: sqlStr(row.source, dialect) },
+    {
+      name: "schema_hash",
+      value: sqlStr(row.schemaHash, dialect),
+      update: true,
+    },
+    ...settingsColumns(row, dialect),
+    { name: "migration_status", value: sqlStr(row.migrationStatus, dialect) },
+  ];
+}
+
+/** A Single's or a field group's identity columns: its id, slug and one label. */
+function labelledIdentityColumns(
+  row: { id: string; slug: string; label: string },
+  dialect: Dialect
+): Column[] {
+  return [
+    { name: "id", value: sqlStr(row.id, dialect) },
+    { name: "slug", value: sqlStr(row.slug, dialect) },
+    { name: "label", value: sqlStr(row.label, dialect), update: true },
+  ];
+}
+
+/**
+ * The columns a Single's and a field group's upsert end with: the timestamps, then the admin
+ * options and description where the manifest carries them.
+ */
+function presentationColumns(
+  row: { admin?: object | null; description?: string | null },
+  dialect: Dialect
+): Column[] {
+  return [
+    ...timestampColumns(dialect),
+    ...adminColumns(row.admin, dialect),
+    ...descriptionColumns(row.description, dialect),
+  ];
+}
+
 // The builders below render the row values above, column by column in the
 // order the committed SQL has always carried them, so the statement for any
 // entity is unchanged by computing the values separately.
@@ -439,59 +555,7 @@ export function buildCollectionMetadataUpsert(
     { name: "id", value: sqlStr(row.id, dialect) },
     { name: "slug", value: sqlStr(row.slug, dialect) },
     { name: "labels", value: jsonLiteral(row.labels, dialect), update: true },
-    {
-      name: "table_name",
-      value: sqlStr(row.tableName, dialect),
-    },
-    {
-      name: "fields",
-      value: jsonLiteral(row.fields, dialect),
-      update: true,
-    },
-    { name: "source", value: sqlStr(row.source, dialect) },
-    {
-      name: "schema_hash",
-      value: sqlStr(row.schemaHash, dialect),
-      update: true,
-    },
-    {
-      name: "status",
-      value: boolLiteral(row.status, dialect),
-      update: true,
-    },
-    {
-      // Persist the localization flag so boot's loadDynamicTables registers the
-      // companion runtime table; without it the registry row stays localized=false
-      // and a Builder-localized collection never resolves its _locales fields.
-      name: "localized",
-      value: boolLiteral(row.localized, dialect),
-      update: true,
-    },
-    {
-      // Always written, including when off: turning the switch off has to clear
-      // the column, and a column left out of the upsert is untouched by its
-      // DO UPDATE SET.
-      name: "versions",
-      value: nullableJsonLiteral(row.versions, dialect),
-      update: true,
-    },
-    {
-      // Always written, including when off (same reason as versions): flipping
-      // the switch off must clear the column, and a column left out of the
-      // upsert is untouched by its DO UPDATE SET.
-      name: "revalidate",
-      value: nullableJsonLiteral(row.revalidate, dialect),
-      update: true,
-    },
-    {
-      // Always written, including when recording is on (same reason as
-      // revalidate): turning it off has to occupy the column, and a column left
-      // out of the upsert is untouched by its DO UPDATE SET.
-      name: "webhooks",
-      value: nullableJsonLiteral(row.webhooks, dialect),
-      update: true,
-    },
-    { name: "migration_status", value: sqlStr(row.migrationStatus, dialect) },
+    ...sharedColumns(row, dialect),
   ];
   // 🔴 Emitted for every kind, because every registry table HAS this column —
   // checked per table rather than assumed. The shared manifest schema accepts
@@ -516,63 +580,10 @@ export function buildSingleMetadataUpsert(
 ): string {
   const row = singleRowValues(entity);
   const columns: Column[] = [
-    { name: "id", value: sqlStr(row.id, dialect) },
-    { name: "slug", value: sqlStr(row.slug, dialect) },
-    { name: "label", value: sqlStr(row.label, dialect), update: true },
-    {
-      name: "table_name",
-      value: sqlStr(row.tableName, dialect),
-    },
-    {
-      name: "fields",
-      value: jsonLiteral(row.fields, dialect),
-      update: true,
-    },
-    { name: "source", value: sqlStr(row.source, dialect) },
-    {
-      name: "schema_hash",
-      value: sqlStr(row.schemaHash, dialect),
-      update: true,
-    },
-    {
-      name: "status",
-      value: boolLiteral(row.status, dialect),
-      update: true,
-    },
-    {
-      // Mirror the collection upsert: persist the flag so the registry row and
-      // boot-time companion registration reflect the single's config.
-      name: "localized",
-      value: boolLiteral(row.localized, dialect),
-      update: true,
-    },
-    {
-      // Always written, including when off: turning the switch off has to clear
-      // the column, and a column left out of the upsert is untouched by its
-      // DO UPDATE SET.
-      name: "versions",
-      value: nullableJsonLiteral(row.versions, dialect),
-      update: true,
-    },
-    {
-      // Mirror the collection upsert: always written so flipping off clears it.
-      name: "revalidate",
-      value: nullableJsonLiteral(row.revalidate, dialect),
-      update: true,
-    },
-    {
-      // Always written, including when recording is on (same reason as
-      // revalidate): turning it off has to occupy the column, and a column left
-      // out of the upsert is untouched by its DO UPDATE SET.
-      name: "webhooks",
-      value: nullableJsonLiteral(row.webhooks, dialect),
-      update: true,
-    },
-    { name: "migration_status", value: sqlStr(row.migrationStatus, dialect) },
+    ...labelledIdentityColumns(row, dialect),
+    ...sharedColumns(row, dialect),
   ];
-  columns.push(...timestampColumns(dialect));
-  columns.push(...adminColumns(row.admin, dialect));
-  columns.push(...descriptionColumns(row.description, dialect));
+  columns.push(...presentationColumns(row, dialect));
   return buildUpsert("dynamic_singles", columns, dialect);
 }
 
@@ -586,9 +597,7 @@ export function buildComponentMetadataUpsert(
 ): string {
   const row = componentRowValues(entity, registryTable, storedTableName);
   const columns: Column[] = [
-    { name: "id", value: sqlStr(row.id, dialect) },
-    { name: "slug", value: sqlStr(row.slug, dialect) },
-    { name: "label", value: sqlStr(row.label, dialect), update: true },
+    ...labelledIdentityColumns(row, dialect),
     {
       name: "table_name",
       value: sqlStr(row.tableName, dialect),
@@ -614,8 +623,6 @@ export function buildComponentMetadataUpsert(
     },
     { name: "migration_status", value: sqlStr(row.migrationStatus, dialect) },
   ];
-  columns.push(...timestampColumns(dialect));
-  columns.push(...adminColumns(row.admin, dialect));
-  columns.push(...descriptionColumns(row.description, dialect));
+  columns.push(...presentationColumns(row, dialect));
   return buildUpsert(registryTable, columns, dialect);
 }

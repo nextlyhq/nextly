@@ -11,13 +11,22 @@
  *
  * @module layout/__tests__/DashboardLayout.rail-foot.test
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@admin/__tests__/utils";
 import userEvent from "@testing-library/user-event";
 import { useEffect, type JSX, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerComponent } from "@admin/lib/plugins/component-registry";
 
+// The held banner asks the server; this suite is about the shell around it.
+vi.mock("@admin/components/features/environments/HeldBanner", () => ({
+  HeldBanner: () => null,
+}));
+// The environment mark reads the same answer, which these tests don't give.
+vi.mock("@admin/components/features/environments/EnvironmentMark", () => ({
+  EnvironmentMark: () => null,
+  EnvironmentBarMark: () => null,
+}));
 vi.mock("@admin/components/layout/sidebar/DualSidebar", async () => {
   const { RailFootPluginPlace } = await import(
     "@admin/components/layout/sidebar/RailFootPluginItems"
@@ -147,8 +156,14 @@ describe("a plugin's rail-foot item in the layout", () => {
     // The control: a press outside the drawer does close it, so the drawer
     // staying open above is its own reading of the press as inside, not a
     // dismissal this test cannot see. The page behind is inert to the
-    // pointer while the drawer is open, so the press is dispatched directly.
-    fireEvent.pointerDown(screen.getByText("Page"));
+    // pointer while the drawer is open, so the press skips user-event's
+    // `pointer-events` check. It is a whole press, down to its click: a
+    // modal Radix dialog closes on the click that ends a press outside, not
+    // on the pointerdown that starts it, so that a press another layer stops
+    // on its way leaves it open.
+    await userEvent
+      .setup({ pointerEventsCheck: 0 })
+      .click(screen.getByText("Page"));
     await vi.waitFor(() =>
       expect(
         screen.queryByRole("dialog", { name: "Navigation menu" })

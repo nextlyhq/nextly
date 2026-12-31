@@ -9,6 +9,8 @@
 export const workflowKeys = {
   all: () => ["workflows"] as const,
   list: () => [...workflowKeys.all(), "list"] as const,
+  candidates: () => [...workflowKeys.all(), "candidates"] as const,
+  fallbacks: () => [...workflowKeys.all(), "fallbacks"] as const,
   settings: (slug: string) =>
     [...workflowKeys.all(), "settings", slug] as const,
 };

@@ -40,7 +40,7 @@ test('a builder-first row\'s menu reaches "Edit details" by keyboard, and it ope
   // Tab from the page's start to the row's menu button, as a keyboard user
   // does; the bound only keeps a regression from looping forever.
   const rowMenu = rowOf(page, title).getByRole("button", {
-    name: "Row actions",
+    name: /^Actions for /,
   });
   await page.locator("body").focus();
   let reached = false;
@@ -87,7 +87,9 @@ test("a post's row menu and its form's bar both open it in the builder", async (
   );
 
   await gotoAdmin(page, "/collections/posts");
-  await rowOf(page, title).getByRole("button", { name: "Row actions" }).click();
+  await rowOf(page, title)
+    .getByRole("button", { name: /^Actions for / })
+    .click();
   await expect(
     page.getByRole("menuitem", { name: "Edit details" })
   ).toHaveCount(0);

@@ -13,13 +13,14 @@
  * @module colour-groups
  */
 import {
+  isColourOrder,
   tokenIdentity,
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
 /** What a group is called where no colour before it names one. */
-const DEFAULT_COLOUR_GROUP = "Colours";
+const DEFAULT_COLOUR_GROUP = "Colors";
 
 /** One named group and its colours, by identity, in order. */
 export interface ColourGroup {
@@ -85,16 +86,29 @@ function pushed<T>(list: T[], item: T): T {
 /**
  * The set laid out as the groups say: each colour carries the group it is
  * listed in, written only where it differs, and the order is every colour in
- * turn. Nothing but those display fields changes.
+ * turn, then what the order holds of every other kind, in its places: one
+ * order serves every list, and each reads only its own. Nothing but those
+ * display fields changes, and nothing at all where the order would be more
+ * than the site can store.
  */
-function laidOut(
+export function laidOut(
   tokens: SiteTokenSet,
   groups: readonly ColourGroup[]
 ): SiteTokenSet {
   const groupOf = new Map<string, string>();
+  const colours = new Set(
+    tokens.tokens.filter(isColour).map(token => tokenIdentity(token))
+  );
   for (const group of groups) {
     for (const identity of group.identities) groupOf.set(identity, group.name);
   }
+  const order = [
+    ...groups.flatMap(group => group.identities),
+    ...(tokens.order ?? []).filter(identity => !colours.has(identity)),
+  ];
+  // An order the site would refuse to store is no change at all: written,
+  // the save would drop every list's order with it.
+  if (!isColourOrder(order)) return tokens;
   return {
     ...tokens,
     tokens: tokens.tokens.map(token => {
@@ -105,7 +119,7 @@ function laidOut(
         ? token
         : { ...token, group };
     }),
-    order: groups.flatMap(group => group.identities),
+    order,
   };
 }
 
@@ -199,6 +213,42 @@ export function inColourGroup(
   const next = [...tokens.tokens];
   next[at] = { ...token, group };
   return { ...tokens, tokens: next };
+}
+
+/**
+ * The set with a colour listed last in the "Colors" group, where an add that
+ * knows no group files a colour, so it isn't listed in the group above it.
+ * The group is found as `colourGroups` lists it, wherever it sits, its
+ * colours named "Colors" or carrying no group; the colour goes right after
+ * its last one and so inherits that group. Where no "Colors" group exists,
+ * the colour goes first, starting one at the top. Only the order changes: no
+ * group is written on it or on any other colour.
+ */
+export function inUngroupedColours(
+  tokens: SiteTokenSet,
+  identity: string
+): SiteTokenSet {
+  const colourTokens = tokens.tokens.filter(isColour);
+  const added = colourTokens.find(token => tokenIdentity(token) === identity);
+  if (added === undefined || added.group !== undefined) return tokens;
+  const others: SiteTokenSet = {
+    ...tokens,
+    tokens: tokens.tokens.filter(token => token !== added),
+  };
+  const rest = storedOrder(others);
+  const last = colourGroups(others)
+    .find(group => group.name === DEFAULT_COLOUR_GROUP)
+    ?.identities.at(-1);
+  const at = last === undefined ? 0 : rest.indexOf(last) + 1;
+  const colours = [...rest.slice(0, at), identity, ...rest.slice(at)];
+  const present = new Set(colourTokens.map(tokenIdentity));
+  const order = [
+    ...colours,
+    ...(tokens.order ?? []).filter(each => !present.has(each)),
+  ];
+  // As a move: an order the site would refuse to store is no change.
+  if (!isColourOrder(order)) return tokens;
+  return { ...tokens, order };
 }
 
 /** The set with a colour moved to the end of a group. */

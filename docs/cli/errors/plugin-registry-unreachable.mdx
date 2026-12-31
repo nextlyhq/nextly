@@ -1,0 +1,24 @@
+---
+title: PLUGIN_REGISTRY_UNREACHABLE
+description: "`nextly plugins add` could not read the plugin from the package registry, so it could not check that the plugin fits before installing it."
+---
+
+## Cause
+
+`nextly plugins add` could not read the plugin from the package registry, so it could not check that the plugin fits before installing it.
+
+`nextly plugins add` reads the plugin from the package registry the package manager uses (`npm_config_registry`, or npm's public registry) before anything is installed, so it can check that it fits first. The registry could not be reached, or answered with an error, and the message says which. For Nextly's own plugins named by their short names, the declaration shipped with this release is checked instead and the plan says so; any other package is refused. Your package.json, lockfile and `node_modules` were not changed.
+
+## Fix
+
+- Check your network and the registry address, then run the command again.
+- To add a package you have installed yourself, run `nextly plugins add <name> --skip-install`: it reads the installed package instead.
+
+## Example
+
+```text
+✗ "@acme/seo" could not be read from the package registry.
+  Why:  The registry at https://registry.npmjs.org/ could not be reached: fetch failed. A plugin is checked before it is installed, and nothing was installed or changed.
+  Next: Run the command again once the registry can be reached. To add a package you have installed yourself, run `nextly plugins add @acme/seo --skip-install`.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-registry-unreachable  (PLUGIN_REGISTRY_UNREACHABLE)
+```

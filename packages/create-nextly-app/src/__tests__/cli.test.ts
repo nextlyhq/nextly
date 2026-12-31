@@ -13,12 +13,9 @@ import {
 import { packageVersion } from "../lib/package-version";
 import { buildProgram } from "../program";
 
-vi.mock("@nextlyhq/telemetry", () => ({
-  init: async () => {},
-  capture: () => {},
-  shutdown: async () => {},
-  classifyError: () => "unknown",
-}));
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 
 /** Parses `args` without running a scaffold: what it printed and its exit code. */
 async function parse(args: string[]) {
@@ -64,12 +61,38 @@ describe("the create-nextly-app command line", () => {
     expect(result.ran).toBe(0);
   });
 
-  // --no-git is parsed and handed on, by design: the scaffold makes no
-  // repository yet, so the flag changes nothing until it does (the full
-  // scaffold test checks no .git is made either way).
-  it("--no-git reaches the scaffold as git: false, and git is on otherwise", async () => {
+  // Left out, the scaffold decides from the folder it makes the project in:
+  // a repository outside one, and word of why where git cannot make it.
+  it("--git and --no-git reach the scaffold, and nothing otherwise", async () => {
     expect((await parse(["my-app", "--no-git"])).options?.git).toBe(false);
-    expect((await parse(["my-app"])).options?.git).toBe(true);
+    expect((await parse(["my-app", "--git"])).options?.git).toBe(true);
+    expect((await parse(["my-app"])).options?.git).toBeUndefined();
+  });
+
+  // The scaffold adds them once the project is installed; a run that drops
+  // them here ends with a project that has none of them.
+  it("--features and --languages reach the scaffold, and a Website's features otherwise", async () => {
+    const given = await parse([
+      "my-app",
+      "--yes",
+      "--start",
+      "blank",
+      "--features",
+      "seo,forms,languages",
+      "--languages",
+      "fr",
+    ]);
+    expect(given.options?.features).toEqual(["seo", "forms", "languages"]);
+    expect(given.options?.languages).toEqual(["en", "fr"]);
+    const website = await parse(["my-app", "--yes", "--start", "website"]);
+    expect(website.options?.features).toEqual(["page-builder", "seo", "forms"]);
+  });
+
+  it("a misspelt new flag is refused with the nearest suggested", async () => {
+    const result = await parse(["my-app", "--strat", "website"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.out).toContain("Did you mean --start?");
+    expect(result.ran).toBe(0);
   });
 
   it("a misspelt choice is refused with the nearest suggested", async () => {
@@ -77,11 +100,11 @@ describe("the create-nextly-app command line", () => {
     vi.spyOn(process, "exit").mockImplementation(code => {
       throw new Error(`process.exit(${String(code)})`);
     });
-    const result = await parse(["my-app", "-d", "postgres"]);
+    const result = await parse(["my-app", "--db", "postgress"]);
     expect(result.thrown).toContain("process.exit(1)");
     expect(result.ran).toBe(0);
     expect(String(error.mock.calls[0]?.[0])).toContain(
-      "Did you mean --database postgresql?"
+      "Did you mean --db postgres?"
     );
     vi.restoreAllMocks();
   });
@@ -221,13 +244,13 @@ describe("validateTemplateName", () => {
   // The interactive prompt offers every registered template, so the flag has
   // to accept the same set or `--template plugin` is refused for a template
   // the prompt would have scaffolded.
-  it.each(["blank", "blog", "plugin"])("accepts the '%s' template", name => {
+  it.each(["blank", "plugin"])("accepts the '%s' template", name => {
     expect(validateTemplateName(name)).toBeUndefined();
   });
 
   it("rejects an unknown template and lists every registered one", () => {
     const error = validateTemplateName("nope");
     expect(error).toContain("'nope'");
-    expect(error).toContain("blank, blog, plugin");
+    expect(error).toContain("Use: blank, plugin");
   });
 });

@@ -17,6 +17,7 @@ import type { ValidationPublicData } from "../../../errors/public-data";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
 import { movesFileFacts, planMovingEntity } from "../field-moves/entity-moves";
+import { refuseMovesWhereHeld } from "../field-moves/held-field-groups";
 import { moveCandidates } from "../field-moves/move-candidates";
 import { workingDraftsStop } from "../field-moves/move-statements";
 import type { EntityMoves } from "../field-moves/plan-moves";
@@ -221,14 +222,28 @@ const INSTEAD =
   " To write it as a delete at the old place and an empty field at the new one instead, which loses its values, answer no when nextly migrate:create asks, or leave out --accept-moves.";
 
 /**
- * The entity's moves planned (`planMovingEntity`), or the planner's refusal of the first that
- * cannot keep its values, saying what this road can do instead: decline the move.
+ * The entity's moves planned (`planMovingEntity`), or the refusal of the first that cannot keep its
+ * values, saying what this road can do instead: decline the move. A field group's are refused
+ * first where an entity of the run holds it in a group or a repeater (`refuseMovesWhereHeld`),
+ * judged by the config as it is now: the placements a development database may hold values in
+ * already, whether or not a migration has recorded them.
  */
 function plannedOrRefused(
   entity: Parameters<typeof planMovingEntity>[0],
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  entities: CodeMovesRun["entities"]
 ): EntityMoves {
   try {
+    if (entity.kind === "fieldGroup") {
+      refuseMovesWhereHeld({
+        ...entity,
+        owners: entities.map(({ kind, entity: { slug, fields } }) => ({
+          entityType: kind,
+          entitySlug: slug,
+          fields,
+        })),
+      });
+    }
     return planMovingEntity(entity, dialect);
   } catch (error) {
     const errors = (
@@ -290,7 +305,8 @@ export async function planCodeMoves(run: CodeMovesRun): Promise<CodeMovesPlan> {
           // The settings the config's declaration keeps, which may name a field it moves.
           admin: adminReferencesOf(entity),
         },
-        run.dialect
+        run.dialect,
+        run.entities
       ),
     });
   }

@@ -15,6 +15,7 @@ import {
 import { sha256 } from "../address-record/rows";
 import { isRecord, textOf } from "../plain-values";
 
+import { isNextBuild } from "./building";
 import { CODE_PAGES_CACHE_PART, codePagesSlug } from "./collection";
 
 /** A row, read back, every column checked rather than trusted. */
@@ -29,6 +30,11 @@ export interface CodePageRow {
   connected: boolean;
   /** What the route's code supplied when it last called, as its head used it. */
   code: PageMetadataValues;
+  /**
+   * The name the route gives the page in structured data
+   * (`structuredDataHints.name`), which every output names the page by.
+   */
+  structuredDataName?: string;
   /**
    * When the route says the page last changed, as ISO text, from its
    * `openGraph.modifiedTime` when it last called: the page's sitemap date.
@@ -153,6 +159,10 @@ function codePageRowOf(entry: unknown): CodePageRow {
     code: codeValuesOf(row.codeValues),
     // Kept beside the code values, in the same stored JSON.
     ...optional(
+      "structuredDataName",
+      isRecord(row.codeValues) ? row.codeValues.structuredDataName : undefined
+    ),
+    ...optional(
       "lastModified",
       isRecord(row.codeValues)
         ? isoDateOf(row.codeValues.lastModified)
@@ -161,8 +171,8 @@ function codePageRowOf(entry: unknown): CodePageRow {
   };
 }
 
-/** The row holding the SEO of `path`, where there is one. */
-export async function readCodePage(
+/** The row holding the SEO of `path`, where there is one, read now. */
+async function readStoredCodePage(
   ctx: PluginContext,
   path: string
 ): Promise<CodePageRow | undefined> {
@@ -176,6 +186,55 @@ export async function readCodePage(
   );
   const [entry] = data as unknown[];
   return entry === undefined ? undefined : codePageRowOf(entry);
+}
+
+/**
+ * The rows this build process has read, by database, then by address: kept
+ * only while `next build` renders the site.
+ */
+const readWhileBuilt = new WeakMap<
+  object,
+  Map<string, Promise<CodePageRow | undefined>>
+>();
+
+/** The rows `ctx`'s database answered this build process. */
+function rowsReadIn(
+  ctx: PluginContext
+): Map<string, Promise<CodePageRow | undefined>> {
+  let rows = readWhileBuilt.get(ctx.db);
+  if (rows === undefined) {
+    rows = new Map();
+    readWhileBuilt.set(ctx.db, rows);
+  }
+  return rows;
+}
+
+/**
+ * The row holding the SEO of `path`, where there is one.
+ *
+ * While `next build` renders the site, a page's row is asked for by its
+ * head, its structured data and the record of each call (`connections`),
+ * the same row four or five times for one page, each a round trip to a
+ * database the build often runs far from. So during the build each process
+ * reads a row once and answers it again from memory until this process
+ * writes it (`upsert` forgets it), as nothing else changes the row while
+ * the site is built. While the site is served every read is made afresh,
+ * so a save shows at once.
+ */
+export function readCodePage(
+  ctx: PluginContext,
+  path: string
+): Promise<CodePageRow | undefined> {
+  if (!isNextBuild()) return readStoredCodePage(ctx, path);
+  const rows = rowsReadIn(ctx);
+  let row = rows.get(path);
+  if (row === undefined) {
+    row = readStoredCodePage(ctx, path);
+    rows.set(path, row);
+    // A read that failed is not kept: the next one asks again.
+    row.catch(() => rows.delete(path));
+  }
+  return row;
 }
 
 /** How many rows one read takes. */
@@ -236,34 +295,82 @@ export function codePageDocument(
 async function upsert(
   ctx: PluginContext,
   path: string,
-  values: Record<string, unknown>
+  values: Record<string, unknown>,
+  /**
+   * The row as the caller has just read it, where it has: written over
+   * without reading it again. A row made since by another writer is still
+   * found, by the create it refuses.
+   */
+  read?: { row: CodePageRow | undefined }
 ): Promise<void> {
   const slug = codePagesSlug(ctx);
-  const existing = await readCodePage(ctx, path);
+  // Whatever this write does, a row a build process kept for `path` is no
+  // longer the stored one: the next read asks the database again.
+  readWhileBuilt.get(ctx.db)?.delete(path);
+  try {
+    await writeRow(ctx, slug, path, values, read);
+  } finally {
+    readWhileBuilt.get(ctx.db)?.delete(path);
+  }
+}
+
+/** The write `upsert` makes, from the row as stored now. */
+async function writeRow(
+  ctx: PluginContext,
+  slug: string,
+  path: string,
+  values: Record<string, unknown>,
+  read: { row: CodePageRow | undefined } | undefined
+): Promise<void> {
+  const existing =
+    read === undefined ? await readStoredCodePage(ctx, path) : read.row;
   if (existing !== undefined) {
     // Applied over whatever version is current: the row is the plugin's
     // own bookkeeping, never edited beside it.
-    await ctx.services.collections.updateEntry(slug, existing.id, {
-      ...values,
-      _overwrite: true,
-    });
+    await ctx.services.collections.updateEntry(
+      slug,
+      existing.id,
+      {
+        ...values,
+        _overwrite: true,
+      },
+      { as: "system" }
+    );
     return;
   }
+  const pathKey = sha256(path);
   try {
-    await ctx.services.collections.createEntry(slug, {
-      pathKey: sha256(path),
-      path,
-      ...values,
-    });
+    await ctx.services.collections.createEntry(
+      slug,
+      {
+        pathKey,
+        path,
+        // The row's own slug is its address's key, given rather than left
+        // to Nextly to make from the page's name. A made slug is unique only
+        // by a check before the insert, so pages named alike, recorded at
+        // once by a build's workers, were each given the same slug and all
+        // but one refused; the address's key is one per address, so only
+        // two writes for one address ever meet, and the one that loses
+        // changes the row the other made, below.
+        slug: pathKey,
+        ...values,
+      },
+      { as: "system" }
+    );
   } catch (error) {
     // Another request made the row first: change that one.
     if (!NextlyError.isCode(error, "DUPLICATE")) throw error;
-    const made = await readCodePage(ctx, path);
+    const made = await readStoredCodePage(ctx, path);
     if (made === undefined) throw error;
-    await ctx.services.collections.updateEntry(slug, made.id, {
-      ...values,
-      _overwrite: true,
-    });
+    await ctx.services.collections.updateEntry(
+      slug,
+      made.id,
+      {
+        ...values,
+        _overwrite: true,
+      },
+      { as: "system" }
+    );
   }
 }
 
@@ -274,6 +381,8 @@ export interface Connection {
   code: PageMetadataValues;
   /** When the route says the page last changed, as ISO text. */
   lastModified?: string;
+  /** The name the route gives the page in structured data. */
+  structuredDataName?: string;
 }
 
 /** Whether `row` already says what `connection` would record. */
@@ -286,6 +395,7 @@ export function recorded(
     row.connected &&
     row.name === connection.name &&
     row.lastModified === connection.lastModified &&
+    row.structuredDataName === connection.structuredDataName &&
     sortedJson(row.code) === sortedJson(codeValuesOf(connection.code))
   );
 }
@@ -302,16 +412,25 @@ export async function recordConnection(
   connection: Connection
 ): Promise<void> {
   if (recorded(row, connection)) return;
-  await upsert(ctx, path, {
-    connected: true,
-    name: connection.name ?? null,
-    codeValues: {
-      ...codeValuesOf(connection.code),
-      ...(connection.lastModified === undefined
-        ? {}
-        : { lastModified: connection.lastModified }),
+  // `row` is the row as the caller just read it, so it is not read again.
+  await upsert(
+    ctx,
+    path,
+    {
+      connected: true,
+      name: connection.name ?? null,
+      codeValues: {
+        ...codeValuesOf(connection.code),
+        ...(connection.lastModified === undefined
+          ? {}
+          : { lastModified: connection.lastModified }),
+        ...(connection.structuredDataName === undefined
+          ? {}
+          : { structuredDataName: connection.structuredDataName }),
+      },
     },
-  });
+    { row }
+  );
 }
 
 /** What a person saves for a page with no entry; blank text is no value. */

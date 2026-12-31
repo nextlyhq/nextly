@@ -11,6 +11,7 @@ import { join } from "node:path";
 
 import { expect } from "@playwright/test";
 
+import { answeredNotFound } from "../support/not-found";
 import { test } from "../support/visible";
 
 import {
@@ -27,15 +28,19 @@ import { PLAYGROUND, stop, waitFor } from "../../support/playground-dev-server";
 /**
  * A site's first start over a database that has been seeded and had its
  * plugins installed, but never served, answers its public pages with 200 and
- * their content in the first HTML.
+ * their content in the first HTML, and an address that holds nothing with a
+ * not-found page: to a browser after the route's shell, to a crawler as a
+ * real 404.
  *
  * That is a fresh deploy: the build was made against another database, so
- * the seed's writes come after it and expire every page the build stored.
- * Each page is then drawn again on its first visit. With Cache Components on
- * that draw is a prerender, which Next.js refuses when a read there is not
- * cached and no Suspense boundary is above it, so the visit used to answer
- * 500, on every visit. The playground's root layout holds its body in a
- * boundary, which React never sends hidden.
+ * the seed's writes come after it and expire every page the build stored,
+ * and the shell each public catch-all keeps for an address it didn't list,
+ * which carries the root layout's site code read. That shell is empty, since
+ * the page waits for its address with no boundary above it, and Next.js
+ * accepts an empty shell when it draws it again on a visit only from a route
+ * that says it may wait for its page (`instant = false`). Without that, every
+ * browser's visit answered 500. No Suspense boundary holds the body instead,
+ * since one would send an address that holds nothing to a crawler as 200.
  *
  * The build under test's own: a second `next start` from the same build, over
  * a database of its own made just before it starts, so the suite's main
@@ -60,6 +65,13 @@ const removeDatabase = () => {
     rmSync(join(PLAYGROUND, "data", name), { force: true });
   }
 };
+
+/** An address no route holds a page at, under the root catch-all. */
+const MISSING = "/fresh-database-holds-nothing-here";
+
+/** Next.js's crawler list holds this one, so it is answered whole. */
+const GOOGLEBOT =
+  "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
 
 /** What React writes where it sends part of a page for its script to reveal. */
 const HIDDEN_PART = /<div hidden id="S:\d+">/;
@@ -164,6 +176,19 @@ test("each public page answers 200 with its content inline, on its first visit a
   const visitor = await playwright.request.newContext({ baseURL: FRESH_URL });
   try {
     for (const visit of ["first", "repeat"]) {
+      // The address that holds nothing first, so on the first round it is
+      // what draws the root catch-all's shell again.
+      const miss = await visitor.get(MISSING, { headers: { cookie: "" } });
+      expect(
+        answeredNotFound({ status: miss.status(), html: await miss.text() }),
+        `${MISSING}, ${visit} visit, as a browser`
+      ).toBe(true);
+      const crawled = await visitor.get(MISSING, {
+        headers: { cookie: "", "user-agent": GOOGLEBOT },
+      });
+      expect(crawled.status(), `${MISSING}, ${visit} visit, as Googlebot`).toBe(
+        404
+      );
       for (const [path, text] of PAGES) {
         const response = await visitor.get(path, { headers: { cookie: "" } });
         const html = await response.text();

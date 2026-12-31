@@ -23,6 +23,7 @@ import { gotoAdmin } from "./support/admin";
 import { EVERY_DIALECT } from "./support/every-dialect";
 import { LOCK } from "./support/locks";
 import { claimedBy, SECOND_EDITOR, secondEditor } from "./support/two-editors";
+import { saveFromBar } from "./support/document-bar";
 
 // Creates a second user; see support/locks.ts for what each lock guards. The
 // entry itself is this file's own, created under a unique name.
@@ -85,7 +86,7 @@ async function saveAsA(page: Page, id: string): Promise<void> {
       response.request().method() === "PATCH",
     { timeout: 30_000 }
   );
-  await page.getByRole("button", { name: /save draft/i }).click();
+  await saveFromBar(page);
   expect((await saved).ok(), "A's save must be stored").toBe(true);
 }
 
@@ -137,19 +138,18 @@ test.describe(
         await gotoAdmin(page, `/collections/posts/${id}`);
         await expect(excerpt(page)).toBeEditable({ timeout: 30_000 });
         // A's claim has landed before B arrives, so B finds it held by A.
-        expect(
-          await claimedBy(page.request, {
-            scopeKind: "collection",
-            slug: "posts",
-            entryId: id,
-          })
-        ).not.toBe(SECOND_EDITOR);
+        const holder = await claimedBy(page.request, {
+          scopeKind: "collection",
+          slug: "posts",
+          entryId: id,
+        });
+        expect(holder).not.toBe(SECOND_EDITOR);
 
         const other = await secondEditor(browser, page, baseURL);
         try {
           await gotoAdmin(other.page, `/collections/posts/${id}`);
           await expect(
-            other.page.getByText(/is editing this document/)
+            other.page.getByText(`${holder} is editing this document.`)
           ).toBeVisible({ timeout: 30_000 });
           await expect(excerpt(other.page)).toHaveValue(BEFORE);
           await expect(excerpt(other.page)).not.toBeEditable();
@@ -197,19 +197,18 @@ test.describe(
       const id = await createPost(page);
       await gotoAdmin(page, `/collections/posts/${id}`);
       await expect(excerpt(page)).toBeEditable({ timeout: 30_000 });
-      expect(
-        await claimedBy(page.request, {
-          scopeKind: "collection",
-          slug: "posts",
-          entryId: id,
-        })
-      ).not.toBe(SECOND_EDITOR);
+      const holder = await claimedBy(page.request, {
+        scopeKind: "collection",
+        slug: "posts",
+        entryId: id,
+      });
+      expect(holder).not.toBe(SECOND_EDITOR);
 
       const other = await secondEditor(browser, page, baseURL);
       try {
         await gotoAdmin(other.page, `/collections/posts/${id}`);
         await expect(
-          other.page.getByText(/is editing this document/)
+          other.page.getByText(`${holder} is editing this document.`)
         ).toBeVisible({ timeout: 30_000 });
         await saveAsA(page, id);
 

@@ -1,10 +1,10 @@
 /**
  * The entry and settings screens against axe's WCAG 2.2 AA scan, in light
- * and in dark: the New page dialog; Page settings, each of its tabs (General,
- * Fields, SEO, Code, the Code tab with the page's own CSS box); Site settings
+ * and in dark: the New page dialog; a page's Details, each of its tabs
+ * (Content, SEO, Code, the Code tab with the page's own CSS box); Settings
  * → Code with the site's CSS box open; a post's entry header (its document bar and address
  * chip) and Details; a Single's side panel (what it is, Last changed, "Shown
- * on (from the builder)", For developers); and the dashboard's Continue card
+ * on (from the builder)", Details); and the dashboard's Continue card
  * with its Pinned and Recent groups. And the polite announcements of copying
  * an address and of a pin, which a screen reader says without interrupting.
  *
@@ -16,11 +16,12 @@ import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
 import { createEntry } from "./support/runtime-collection";
+import { openPageSettings, openSiteSettings } from "./support/settings-doors";
 import { test } from "./support/test";
 
 // The Single panel opens the Homepage, whose form claims it; the Continue
 // card reads the file's own dashboard, and the dashboard's SEO card counts
-// the SEO pages this file writes. Site settings → Code reads the site's code,
+// the SEO pages this file writes. Settings → Code reads the site's code,
 // which another spec stores and clears.
 test.describe.configure({
   lock: [LOCK.homepage, LOCK.dashboard, LOCK.siteCode],
@@ -81,15 +82,46 @@ for (const theme of THEMES) {
     await gotoAdmin(page, "/collections/pages", theme);
     await page.getByRole("button", { name: /^New / }).click();
     const dialog = page.getByRole("dialog", { name: "New page" });
-    await expect(
-      dialog.getByRole("combobox", { name: "Header & footer" })
-    ).toBeEnabled();
+    // With a missing title said on the field, then with the page URL hint.
+    await dialog.getByRole("button", { name: "Create page" }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    // Judged with the pointer on "Create page": its hover paints a shade
+    // chosen with its label, so the label keeps 4.5:1 under this suite's
+    // brand in both modes. A faded hover (the button at 90% opacity) read
+    // 3.96:1 here in dark mode. The colour eases in over 150ms, so the check
+    // waits for the hovered fill to settle before axe measures it.
+    const create = dialog.getByRole("button", { name: "Create page" });
+    /** The button's fill once no transition is running on it, else null. */
+    const settledFill = () =>
+      create.evaluate(element =>
+        element.getAnimations().length === 0
+          ? getComputedStyle(element).backgroundColor
+          : null
+      );
+    // The click left the pointer on the button: read its fill at rest first,
+    // so the hover below is known to have painted a different one.
+    await page.mouse.move(1, 1);
+    let atRest: string | null = null;
+    await expect
+      .poll(async () => (atRest = await settledFill()))
+      .not.toBeNull();
+    await create.hover();
+    await expect
+      .poll(async () => {
+        const fill = await settledFill();
+        return fill !== null && fill !== atRest;
+      })
+      .toBe(true);
+    await expectNoAxeViolations(page, { include: '[role="dialog"]' });
     await dialog.getByRole("textbox", { name: "Title" }).fill(`Axe ${RUN}`);
+    await expect(dialog.locator("[data-slot=new-page-url]")).toContainText(
+      `/axe-${RUN}`.toLowerCase()
+    );
     await expectNoAxeViolations(page, { include: '[role="dialog"]' });
   });
 
-  test(`Page settings, each tab (${theme})`, async ({ page }) => {
-    // A page has General, Fields and Code. The playground's SEO plugin leaves
+  test(`A page's Details, each tab (${theme})`, async ({ page }) => {
+    // A page has its Content and Code. The playground's SEO plugin leaves
     // Pages out and edits its own SEO pages, so the SEO tab is met on one.
     const pageId = await seedPage(page, "Axe settings");
     const seoId = await createEntry(page.request, "seo-pages", {
@@ -101,7 +133,7 @@ for (const theme of THEMES) {
     const visits: Array<[string, readonly (string | RegExp)[]]> = [
       [
         `/collections/pages/${pageId}/builder?field=content`,
-        ["General", "Fields", "Code"],
+        ["Content", "Code"],
       ],
       [`/collections/seo-pages/${seoId}/builder?field=body`, [/^SEO\b/]],
     ];
@@ -110,36 +142,30 @@ for (const theme of THEMES) {
       await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
         timeout: 60_000,
       });
-      await page
-        .getByRole("navigation", { name: "Editor panels" })
-        .getByRole("button", { name: "Settings" })
-        .click();
-      const dialog = page.getByRole("dialog", { name: /^Page settings · / });
-      await expect(dialog).toBeVisible();
+      const details = await openPageSettings(page);
       for (const name of tabs) {
         const tab =
           typeof name === "string"
-            ? dialog.getByRole("tab", { name, exact: true })
-            : dialog.getByRole("tab", { name });
+            ? details.getByRole("tab", { name, exact: true })
+            : details.getByRole("tab", { name });
         await tab.click();
         await expect(tab).toHaveAttribute("aria-selected", "true");
-        await expect(dialog.getByRole("tabpanel")).toBeVisible();
         // The Code tab holds the page's own CSS box, above its code.
         if (name === "Code") {
           await expect(
-            dialog.getByText(
-              "CSS for this page only. Site-wide CSS lives in Site settings."
+            details.getByText(
+              "CSS for this page only. Site-wide CSS is in Settings › Code."
             )
           ).toBeVisible();
         }
-        // The whole page: the builder draws Page settings where a scan
-        // scoped by selector measures none of it.
+        // The whole page: the builder draws Details where a scan scoped by
+        // selector measures none of it.
         await expectNoAxeViolations(page);
       }
     }
   });
 
-  test(`Site settings → Code, with the site's CSS box open (${theme})`, async ({
+  test(`Settings → Code, with the site's CSS box open (${theme})`, async ({
     page,
   }) => {
     const id = await seedPage(page, "Axe site css");
@@ -151,15 +177,7 @@ for (const theme of THEMES) {
     await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
       timeout: 60_000,
     });
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Settings" })
-      .click();
-    await page
-      .getByRole("dialog", { name: /^Page settings · / })
-      .getByRole("button", { name: "Site settings" })
-      .click();
-    const site = page.getByRole("dialog", { name: "Site settings" });
+    const site = await openSiteSettings(page, "Code");
     const code = site.getByRole("region", { name: "Code" });
     // "Add code" on a site with none, "Edit code" once it has some. Opening
     // the editor saves nothing.
@@ -199,9 +217,7 @@ for (const theme of THEMES) {
     await expect(
       panel.getByRole("region", { name: "Shown on (from the builder)" })
     ).toBeVisible({ timeout: 30_000 });
-    await expect(
-      panel.getByRole("region", { name: "For developers" })
-    ).toBeVisible();
+    await expect(panel.getByRole("region", { name: "Details" })).toBeVisible();
     await expectNoAxeViolations(page, {
       include: '[data-testid="document-panel-sections"]',
     });

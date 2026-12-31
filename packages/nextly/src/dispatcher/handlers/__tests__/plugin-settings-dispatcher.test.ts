@@ -82,6 +82,7 @@ describe("a settings update's record", () => {
       announcePluginSettingsChange: async (input: unknown) => {
         announced.push(input);
       },
+      recordPluginSettingsChange: async () => {},
     }));
     vi.resetModules();
     const { dispatchPluginSettings: dispatch } = await import(
@@ -108,6 +109,8 @@ describe("a settings update's record", () => {
         plugin: "acme-auth",
         changedKeys: ["since"],
         actor: { type: "user", id: "user-7" },
+        // Recorded in the write's own transaction, so announced only.
+        recorded: true,
       },
     ]);
     vi.doUnmock("../../../domains/plugins/settings-activity");

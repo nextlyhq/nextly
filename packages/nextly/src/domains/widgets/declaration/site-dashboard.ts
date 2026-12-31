@@ -4,7 +4,9 @@
  *
  * Every fault is gathered and refused together with the widget declarations'
  * own, each naming "the site config" and the entry, so one restart shows the
- * author everything to fix. Every key it accepts but one is applied: `widgets`
+ * author everything to fix. One entry is warned of rather than refused: a
+ * retired card in `hide`, which is gone as the site asked. Every key it accepts
+ * but one is applied: `widgets`
  * are registered with the plugins', `defaultLayout` through
  * `siteDefaultLayoutPlan`, and `hide`, `replace` and `overrides` through the
  * site's rules. `suggestions` is still checked, so a config that sets it keeps
@@ -13,6 +15,7 @@
  * @module domains/widgets/declaration/site-dashboard
  */
 
+import { getNextlyLogger } from "../../../observability/logger";
 import { allWidgets, sizeFacts } from "../canonical";
 // Core's ids and default alone, not the widgets: this check runs wherever a config is read.
 import { CORE_DEFAULT_LAYOUT } from "../core-widgets/ids";
@@ -322,6 +325,12 @@ function hideFaults(
   const sparse = sparseListProblem(site.hide, "hide");
   if (sparse !== undefined) return [fault("(hide)", sparse)];
   return site.hide.flatMap(id => {
+    // 🔴 A retired card in `hide` is no fault: the site wanted the card gone,
+    // and it is gone, so the upgrade that retired it must not stop the site.
+    // It is warned of once startup goes on (`warnOfRetiredHidden`). Anywhere
+    // else in the config a retired card asks for something that cannot be
+    // drawn, and is refused.
+    if (typeof id === "string" && isRetiredWidget(id)) return [];
     const problem = unknownWidget("hide", id, ctx);
     return problem === undefined
       ? []
@@ -691,6 +700,10 @@ function replacementProblem(
   site: Record<string, unknown>,
   ctx: SiteDashboardContext
 ): string | undefined {
+  // A retired card is told what replaced it, ahead of "not a built-in", which
+  // would leave the author guessing why a card core once had is unknown.
+  const retired = retiredWidgetReplacement(core);
+  if (retired !== undefined) return `replace names "${core}", which ${retired}`;
   if (!ctx.coreIds.has(core)) {
     return `replace names "${core}", which is not a built-in widget`;
   }
@@ -883,6 +896,26 @@ function replacements(site: Record<string, unknown>): Map<string, string> {
         )
       : []
   );
+}
+
+/**
+ * Warns of every retired card the site config's `hide` names, in one warning,
+ * each with what replaced it, so the author can remove the entry. Called once
+ * the config has passed its check: a refused startup says nothing here.
+ */
+export function warnOfRetiredHidden(dashboard: unknown): void {
+  const hidden = isRecord(dashboard) ? [...hiddenIds(dashboard)] : [];
+  const told = hidden.flatMap(id => {
+    const replacement = retiredWidgetReplacement(id);
+    return replacement === undefined ? [] : [`- "${id}" ${replacement}`];
+  });
+  if (told.length === 0) return;
+  getNextlyLogger().warn({
+    kind: "site-dashboard-hides-retired-card",
+    message:
+      "The site config's admin.dashboard.hide names retired cards. They are gone already, so remove them from hide:\n" +
+      told.join("\n"),
+  });
 }
 
 /**

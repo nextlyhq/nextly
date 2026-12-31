@@ -10,6 +10,8 @@ import type { JSX } from "react";
 import { expectTypeOf } from "vitest";
 
 import {
+  DocumentLanguages,
+  EnvironmentBarMark,
   DocumentPrimaryAction,
   DocumentSaveAndPublish,
   DocumentSaveIndicator,
@@ -81,6 +83,17 @@ expectTypeOf(DocumentSaveAndPublish).parameters.toEqualTypeOf<[]>();
 expectTypeOf(
   DocumentSaveAndPublish
 ).returns.toEqualTypeOf<JSX.Element | null>();
+// The document's Languages button for the same bar: placed with nothing, or
+// told the bar is too narrow for its word; nothing outside a translated
+// document's editor.
+expectTypeOf(DocumentLanguages).parameter(0).toEqualTypeOf<{
+  iconOnly?: boolean;
+}>();
+expectTypeOf(DocumentLanguages).returns.toEqualTypeOf<JSX.Element | null>();
+// The site's environment for the same bar: placed with nothing, and nothing
+// where the admin's strip carries the environment.
+expectTypeOf(EnvironmentBarMark).parameters.toEqualTypeOf<[]>();
+expectTypeOf(EnvironmentBarMark).returns.toEqualTypeOf<JSX.Element | null>();
 // The life stage beside it: one of three, its words, and when a scheduled
 // page goes live; null outside an editor or without a lifecycle.
 expectTypeOf(useDocumentLifeStage).returns.toEqualTypeOf<{

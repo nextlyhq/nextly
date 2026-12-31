@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installDependencies } from "../installers/dependencies";
 import type { NextlySource } from "../lib/nextly-release";
 import type { DatabaseConfig, ProjectInfo } from "../types";
+import { hostingDependencies } from "../utils/template";
 
 const execa = vi.hoisted(() => vi.fn().mockResolvedValue({ stdout: "" }));
 vi.mock("execa", () => ({ execa }));
@@ -287,6 +288,98 @@ describe("installDependencies (existing project, what reading the config needs)"
     await expect(run("pnpm")).rejects.toThrow(
       /Kept the app's own esbuild@0\.28\.1 rule\./
     );
+  });
+});
+
+describe("installDependencies (existing project, what the host needs)", () => {
+  beforeEach(() => {
+    execa.mockReset();
+    execa.mockResolvedValue({ stdout: "" });
+  });
+
+  const postgres = {
+    type: "postgresql",
+    adapter: "@nextlyhq/adapter-postgres",
+  } as DatabaseConfig;
+  const sqlite = {
+    type: "sqlite",
+    adapter: "@nextlyhq/adapter-sqlite",
+  } as DatabaseConfig;
+
+  /** Every install command that names @vercel/functions, as its arguments. */
+  const vercelFunctionsAdds = (): string[][] =>
+    execa.mock.calls
+      .map(([, args]: [string, string[]]) => args)
+      .filter(args => args.some(arg => arg.startsWith("@vercel/functions")));
+
+  // On Vercel the PostgreSQL adapter keeps a function alive until its idle
+  // connections close only with @vercel/functions in the app. It is added as
+  // a regular dependency: the function loads it at run time.
+  it("adds @vercel/functions to an app on Vercel with PostgreSQL", async () => {
+    await installDependencies(
+      "/tmp/project",
+      projectInfo,
+      postgres,
+      RELEASE,
+      false,
+      undefined,
+      false,
+      "vercel"
+    );
+
+    // At the range a fresh scaffold declares, read from the same rule.
+    const range = hostingDependencies("vercel", "postgresql")[
+      "@vercel/functions"
+    ];
+    expect(vercelFunctionsAdds()).toEqual([
+      ["add", `@vercel/functions@${range}`],
+    ]);
+  });
+
+  it.each([
+    ["Vercel with SQLite", sqlite, "vercel"],
+    ["a server with PostgreSQL", postgres, "server"],
+    ["no host given, with PostgreSQL", postgres, undefined],
+  ] as const)("adds nothing for %s", async (_label, db, host) => {
+    await installDependencies(
+      "/tmp/project",
+      projectInfo,
+      db,
+      RELEASE,
+      false,
+      undefined,
+      false,
+      host
+    );
+
+    expect(vercelFunctionsAdds()).toEqual([]);
+  });
+
+  // An app that already uses it keeps the version it chose.
+  it("leaves a @vercel/functions the app already declares as it is", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nextly-deps-"));
+    try {
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ dependencies: { "@vercel/functions": "^3.0.0" } }) +
+          "\n"
+      );
+
+      await installDependencies(
+        dir,
+        projectInfo,
+        postgres,
+        RELEASE,
+        false,
+        undefined,
+        false,
+        "vercel"
+      );
+
+      expect(vercelFunctionsAdds()).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -47,6 +47,7 @@ import {
 import { createDynamicHandlers } from "../../../routeHandler";
 import { invalidateAllPermissionCaches } from "../../../services/lib/permissions";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 type Doc = Record<string, unknown>;
 
@@ -179,7 +180,11 @@ describe.each(getConfiguredTestDialects())(
       return handlers[method]!(
         new Request(url, {
           method,
-          headers: { cookie: cookies[who], "content-type": "application/json" },
+          headers: {
+            cookie: cookies[who],
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
           ...(options.body === undefined
             ? {}
             : { body: JSON.stringify(options.body) }),
@@ -391,7 +396,7 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
       } as never);
-      trusted = new Nextly();
+      trusted = new Nextly({ overrideAccess: true });
       const seeder = t.getService("permissionSeedService") as unknown as {
         seedSystemPermissions: () => Promise<unknown>;
         seedAllCollectionPermissions: () => Promise<unknown>;
@@ -599,7 +604,7 @@ describe.each(getConfiguredTestDialects())(
         expect((allowed.one as Doc).secret).toBe("secret-site");
       });
 
-      it("answers an update with the stored row, which holds no field-group instance", async () => {
+      it("withholds, in an update's answer, a field-group field the writer may not read", async () => {
         const result = (await checkedAs("editor").updateSingle({
           slug: "site",
           data: {
@@ -608,12 +613,14 @@ describe.each(getConfiguredTestDialects())(
             _overwrite: true,
           },
         } as never)) as unknown as { item: Doc };
-        // The response is the stored Single row: its field groups live in
-        // their own tables, and the update hooks cannot reshape it (their
-        // return is discarded). So there is no instance here for a field rule
-        // to judge; should one ever appear, this fails before it is shown.
+        // The answer carries the Single's field groups, read beside its row, so
+        // each is judged as a read of it is.
         expect(result.item.title).toBe("s2");
-        expect(result.item).not.toHaveProperty("one");
+        expect(result.item.one).toMatchObject({
+          heading: "h2",
+          label: "label-w",
+        });
+        expect(result.item.one).not.toHaveProperty("secret");
         expect(JSON.stringify(result)).not.toContain("secret-w");
       });
     });
@@ -767,6 +774,12 @@ describe.each(getConfiguredTestDialects())(
               "read-authors",
               "read-site",
             ],
+            grants: grantsNamed([
+              "create-pages",
+              "read-pages",
+              "read-authors",
+              "read-site",
+            ]),
           },
         } as never);
       const ownerOnlyIn = (doc: Doc) =>

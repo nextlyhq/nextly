@@ -10,8 +10,12 @@
  *   have, and an edit writes that field of that item only.
  * - A list of records with no item schema says it can't be edited here.
  * - Read-only on a locked block.
+ * - An item with no text shows "Empty item" in its field, never stored.
+ * - A moved item, by Move up, Move down or a drag, is highlighted at its new
+ *   place and "Moved to position N" is said in a live region.
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -23,12 +27,16 @@ import * as React from "react";
 
 import {
   clearBlocks,
+  DOCUMENT_FORMAT_VERSION,
   registerBlocks,
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
+import { createBlockResolver, PageRenderer } from "@nextlyhq/blocks-react";
+import { list as listBlock } from "@nextlyhq/blocks-react/blocks";
+import { renderToReadableStream } from "react-dom/server";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -48,6 +56,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   clearBlocks();
+  vi.useRealTimers();
 });
 
 function register(): void {
@@ -198,6 +207,313 @@ describe("a list of text", () => {
     );
     expect(written(editor).items).toEqual(["", "Two"]);
     expect(editor.apply).toHaveBeenCalledTimes(3);
+  });
+});
+
+/**
+ * The panel over a document that takes each write, as the editor's does, so
+ * what a move wrote is what the panel draws next.
+ */
+function Live({ items }: { items: unknown[] }): React.JSX.Element {
+  const [props, setProps] = React.useState<Record<string, unknown>>({
+    items,
+  });
+  const editor = React.useMemo(() => {
+    const made = editorFor(props);
+    made.apply.mockImplementation(
+      (op: { patch: { props: Record<string, unknown> } }) => {
+        setProps(op.patch.props);
+        return made.document;
+      }
+    );
+    return made;
+  }, [props]);
+  return <InspectorPanel editor={editor} />;
+}
+
+/** The text each item's field holds, in order. */
+const drawn = (): string[] =>
+  group("Items")
+    .getAllByRole("textbox")
+    .map(field => (field as HTMLInputElement).value);
+
+/** The item rows the panel marks as just moved, by their names. */
+const highlighted = (): string[] =>
+  Array.from(document.querySelectorAll("[data-moved]")).map(
+    row => row.getAttribute("aria-label") ?? ""
+  );
+
+/** What the list's live region says. */
+const said = (): string => group("Items").getByRole("status").textContent ?? "";
+
+/** A drag's data, held as a browser holds it between its events. */
+function dragData() {
+  const data = new Map<string, string>();
+  return {
+    setData: (type: string, value: string) => void data.set(type, value),
+    getData: (type: string) => data.get(type) ?? "",
+    types: [] as string[],
+    effectAllowed: "",
+    dropEffect: "",
+  };
+}
+
+describe("an item with no text", () => {
+  it('shows a muted "Empty item" in its field, and only while it has none', () => {
+    register();
+    render(<InspectorPanel editor={editorFor({ items: ["", "Two"] })} />);
+    // Found by its name, "Item 1": the hint is not what the item is called.
+    const empty = group("Items").getByRole("textbox", {
+      name: "Item 1",
+    }) as HTMLInputElement;
+    const filled = group("Items").getByRole("textbox", {
+      name: "Item 2",
+    }) as HTMLInputElement;
+    // A placeholder: the field's own muted hint, which is never its value.
+    expect(empty.placeholder).toBe("Empty item");
+    expect(empty.value).toBe("");
+    expect(filled.value).toBe("Two");
+    // Typed into, it is no longer empty: the hint is the browser's to hide.
+    expect(filled.placeholder).toBe("Empty item");
+  });
+
+  it("stores an empty item as empty text, never the word shown in it", () => {
+    register();
+    const editor = editorFor({ items: ["One"] });
+    render(<InspectorPanel editor={editor} />);
+    fireEvent.click(
+      group("Items").getByRole("button", { name: "Add to Items" })
+    );
+    expect(written(editor).items).toEqual(["One", ""]);
+    expect(JSON.stringify(written(editor))).not.toContain("Empty item");
+  });
+
+  it('publishes a List whose item the panel left empty with no "Empty item" on the page', async () => {
+    // The real List block, edited in the panel, then drawn as a published
+    // page draws it: the panel's word must not reach the page.
+    registerBlocks([listBlock] as never, {
+      source: "content-controls-array-test",
+    });
+    const node = {
+      id: "l",
+      type: "core/list",
+      version: 1,
+      props: { kind: "unordered", items: ["First"] },
+    } as BlockNode;
+    const editor = editorFor({});
+    (editor as { document: BlockDocument }).document = {
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "page",
+      nodes: [node],
+    } as BlockDocument;
+    (editor as { selectedId: string }).selectedId = "l";
+    (editor as { selection: unknown }).selection = {
+      ids: ["l"],
+      primary: "l",
+    };
+    render(<InspectorPanel editor={editor} />);
+    const items = screen.getByRole("group", { name: "Items" });
+    fireEvent.click(
+      within(items).getByRole("button", { name: "Add to Items" })
+    );
+    expect(written(editor).items).toEqual(["First", ""]);
+    const saved = {
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "page",
+      nodes: [{ ...node, props: { ...node.props, ...written(editor) } }],
+    } as BlockDocument;
+    // The page drawn from what the panel saved.
+    const stream = await renderToReadableStream(
+      <PageRenderer
+        document={saved}
+        blocks={createBlockResolver([listBlock] as never)}
+      />
+    );
+    await stream.allReady;
+    const html = await new Response(stream).text();
+    expect(html).toContain("First");
+    expect(html).not.toContain("Empty item");
+  });
+});
+
+describe("moving an item", () => {
+  it("highlights it at its new place and says where it went, by Move down", () => {
+    register();
+    render(<Live items={["", "Two", "Three"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 1 down" }));
+    expect(drawn()).toEqual(["Two", "", "Three"]);
+    // The empty item moved: it is the one marked, at its new place.
+    expect(highlighted()).toEqual(["Item 2"]);
+    expect(said()).toBe("Moved to position 2");
+  });
+
+  it("highlights it at its new place and says where it went, by Move up", () => {
+    register();
+    render(<Live items={["", "", "First"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 3 up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 2 up" }));
+    expect(drawn()).toEqual(["First", "", ""]);
+    expect(highlighted()).toEqual(["Item 1"]);
+    expect(said()).toBe("Moved to position 1");
+  });
+
+  it("keeps focus on the moved item, so the next press moves it again", () => {
+    register();
+    render(<Live items={["A", "B", "C"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 1 down" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Move Item 2 down" })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 2 down" }));
+    expect(drawn()).toEqual(["B", "C", "A"]);
+    // At the end Move down is off, so focus stays on the item's Move up.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Move Item 3 up" })
+    );
+  });
+
+  it("offers Move up on every item but the first, Move down on every item but the last", () => {
+    register();
+    render(<InspectorPanel editor={editorFor({ items: ["A", "B", "C"] })} />);
+    const button = (name: string) =>
+      screen.getByRole("button", { name }) as HTMLButtonElement;
+    expect(button("Move Item 1 up").disabled).toBe(true);
+    expect(button("Move Item 2 up").disabled).toBe(false);
+    expect(button("Move Item 2 down").disabled).toBe(false);
+    expect(button("Move Item 3 down").disabled).toBe(true);
+  });
+
+  it("moves an item dragged by its handle onto another, as Move up and Move down do", () => {
+    register();
+    render(<Live items={["First", "Second", "Third"]} />);
+    const handles = Array.from(
+      document.querySelectorAll(".nx-inspector__array-grip")
+    );
+    expect(handles).toHaveLength(3);
+    const dataTransfer = dragData();
+    fireEvent.dragStart(handles[0]!, { dataTransfer });
+    const target = group("Items").getByRole("group", { name: "Item 3" });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    expect(drawn()).toEqual(["Second", "Third", "First"]);
+    expect(highlighted()).toEqual(["Item 3"]);
+    expect(said()).toBe("Moved to position 3");
+  });
+
+  it("takes no drop that did not start at one of its own handles", () => {
+    register();
+    const editor = editorFor({ items: ["First", "Second"] });
+    render(<InspectorPanel editor={editor} />);
+    const target = group("Items").getByRole("group", { name: "Item 2" });
+    const dataTransfer = dragData();
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    expect(editor.apply).not.toHaveBeenCalled();
+    expect(said()).toBe("");
+  });
+
+  it("lets the highlight go after a moment", () => {
+    vi.useFakeTimers();
+    register();
+    render(<Live items={["A", "B"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 1 down" }));
+    expect(highlighted()).toEqual(["Item 2"]);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(highlighted()).toEqual([]);
+  });
+
+  it("says nothing and marks nothing when the document refuses the move", () => {
+    register();
+    const editor = editorFor({ items: ["A", "B"] });
+    editor.apply.mockReturnValueOnce(null);
+    render(<InspectorPanel editor={editor} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 1 down" }));
+    expect(highlighted()).toEqual([]);
+    expect(said()).toBe("");
+  });
+
+  it("drops the highlight once the list changes another way", () => {
+    register();
+    render(<Live items={["A", "B", "C"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 1 down" }));
+    expect(highlighted()).toEqual(["Item 2"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Item 1" }));
+    expect(highlighted()).toEqual([]);
+  });
+
+  it("lets the highlight go when the move is undone, rather than mark another item", () => {
+    register();
+    const { rerender } = render(
+      <InspectorPanel editor={editorFor({ items: ["A", "B", "C"] })} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 1 down" }));
+    rerender(<InspectorPanel editor={editorFor({ items: ["B", "A", "C"] })} />);
+    expect(highlighted()).toEqual(["Item 2"]);
+    // Undo puts the list back: "B" now sits where the moved "A" was.
+    rerender(<InspectorPanel editor={editorFor({ items: ["A", "B", "C"] })} />);
+    expect(highlighted()).toEqual([]);
+  });
+
+  it("takes no drop dragged from another list's handle", () => {
+    registerBlocks(
+      [
+        {
+          name: "acme/two-lists",
+          version: 1,
+          description: "Two lists.",
+          example: { props: {} },
+          editor: { label: "Two lists" },
+          props: {
+            first: { role: "content", type: "array", of: "text" },
+            second: { role: "content", type: "array", of: "text" },
+          },
+          render: () => null,
+        },
+      ] as never,
+      { source: "content-controls-array-test" }
+    );
+    const editor = editorFor({});
+    (editor as { document: BlockDocument }).document = {
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "page",
+      nodes: [
+        {
+          id: "a",
+          type: "acme/two-lists",
+          version: 1,
+          props: { first: ["One", "Two"], second: ["Three", "Four"] },
+        } as BlockNode,
+      ],
+    } as BlockDocument;
+    render(<InspectorPanel editor={editor} />);
+    const first = screen.getByRole("group", { name: "First" });
+    const second = screen.getByRole("group", { name: "Second" });
+    const dataTransfer = dragData();
+    fireEvent.dragStart(
+      first.querySelector(".nx-inspector__array-grip") as Element,
+      { dataTransfer }
+    );
+    const target = within(second).getByRole("group", { name: "Item 2" });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    expect(editor.apply).not.toHaveBeenCalled();
+    expect(within(second).getByRole("status").textContent).toBe("");
+  });
+
+  it("says a second move to the same place again, as a new announcement", () => {
+    register();
+    render(<Live items={["A", "B", "C"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 1 down" }));
+    const first = group("Items").getByRole("status").firstElementChild;
+    fireEvent.click(screen.getByRole("button", { name: "Move Item 3 up" }));
+    const second = group("Items").getByRole("status").firstElementChild;
+    expect(said()).toBe("Moved to position 2");
+    // A new node, not the same text left in place: a screen reader reads an
+    // addition to a live region, and text that did not change is no news.
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
   });
 });
 

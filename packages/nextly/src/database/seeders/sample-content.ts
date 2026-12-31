@@ -43,6 +43,11 @@ import { buildErrorResponse } from "../../api/error-response";
 import { readBoundedBytes } from "../../api/read-json-body";
 import { readOrGenerateRequestId } from "../../api/request-id";
 import { respondMutation } from "../../api/response-shapes";
+import { checkSessionWriteOrigin } from "../../auth/csrf/cross-site-session-write";
+import {
+  appSystemRunTarget,
+  recordSystemRun,
+} from "../../domains/audit/system-run";
 import type { SampleRun } from "../../domains/widgets/setup-steps";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
@@ -453,6 +458,33 @@ async function lostClaim(store: SampleContentStore): Promise<SampleRefusal> {
 }
 
 /**
+ * The load, as one seed run of the person who started it: the entries it
+ * writes are counted into one activity row ("Sample content", with the
+ * counts), not a row each. Where the app has no database registered, the load
+ * runs unrecorded.
+ */
+function loadAsRun<Result>(
+  by: string,
+  generation: number,
+  load: () => Promise<Result>
+): Promise<Result> {
+  const target = appSystemRunTarget();
+  if (target === undefined) return load();
+  return recordSystemRun(
+    {
+      kind: "seed",
+      title: "Sample content",
+      actor: { kind: "person", userId: by },
+      // The answer's own generation, so the row names the load the site's
+      // record of it names.
+      id: `sample-content-${generation}`,
+    },
+    target,
+    load
+  );
+}
+
+/**
  * Starts loading sample content for the site, and loads it only when this
  * request holds the site's one load.
  *
@@ -495,7 +527,7 @@ export async function startSampleContent<Result>(
 
   let result: Result;
   try {
-    result = await options.load();
+    result = await loadAsRun(options.by, claimed.generation, options.load);
   } catch (error) {
     const failure = publicFailure(
       error,
@@ -713,6 +745,10 @@ async function confirmedIn(request: Request): Promise<boolean> {
  * starts the load, and answers in the canonical envelopes. Recording a load
  * on its own and declining are core's (`PUT /api/dashboard/setup`), so they
  * never reach a route that loads.
+ *
+ * A start the session cookie authenticates must come from the site's own
+ * origin or one `NEXTLY_ALLOWED_ORIGINS` lists (`checkSessionWriteOrigin`),
+ * asked first, before the body is read or anything is claimed.
  */
 export async function sampleContentPost<Result>(
   request: Request,
@@ -722,6 +758,8 @@ export async function sampleContentPost<Result>(
     load: () => Promise<Result>;
   }
 ): Promise<Response> {
+  const crossSite = await checkSessionWriteOrigin(request);
+  if (crossSite) return crossSite;
   try {
     const confirm = await confirmedIn(request);
     return startAnswer(

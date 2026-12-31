@@ -17,12 +17,29 @@ import type { ReactElement, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cleanup, createTestQueryClient, screen } from "@admin/__tests__/utils";
+import {
+  cleanup,
+  createTestQueryClient,
+  screen,
+  within,
+} from "@admin/__tests__/utils";
 import {
   HeaderTrail,
   HeaderTrailProvider,
 } from "@admin/components/layout/header/HeaderTrail";
 
+// The panel's details read, answered with nothing, so the panel is drawn on
+// the first render: holding it until the read answers is the sidebar's own
+// test.
+vi.mock(
+  "@admin/components/features/entries/EntryForm/entry-details-read",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/entries/EntryForm/entry-details-read")
+    >()),
+    useEntryDetailsRead: () => ({ details: undefined, settled: true }),
+  })
+);
 vi.mock("@admin/hooks/queries/useDocumentLock", () => ({
   useDocumentLock: () => ({
     state: { status: "held-by-me" },
@@ -158,7 +175,10 @@ describe("the entry editor's layout", () => {
       "aria-label",
       "Breadcrumb"
     );
-    expect(screen.getByText("Hello world")).toHaveAttribute(
+    const trail = within(
+      screen.getByRole("navigation", { name: "Breadcrumb" })
+    );
+    expect(trail.getByText("Hello world")).toHaveAttribute(
       "aria-current",
       "page"
     );

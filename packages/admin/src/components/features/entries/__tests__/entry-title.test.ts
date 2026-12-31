@@ -11,8 +11,11 @@ import { describe, it, expect } from "vitest";
 
 import {
   COMMON_TITLE_FIELDS,
+  entryDisplayTitle,
   entryTitleField,
   entryTitleValue,
+  relatedEntryLabel,
+  UNTITLED,
 } from "../entry-title";
 
 describe("entryTitleField — which field names an entry", () => {
@@ -137,5 +140,44 @@ describe("the two answers agree", () => {
       "subject",
       "heading",
     ]);
+  });
+});
+
+/**
+ * An entry with an empty title, such as a draft saved before it was named, is
+ * "Untitled" on screen. Its address is generated (`entry-<time>-<random>`),
+ * and must never stand in as its name.
+ */
+describe("entryDisplayTitle — what a screen calls an entry", () => {
+  it("is the entry's title", () => {
+    expect(entryDisplayTitle({ title: "Spring launch" })).toBe("Spring launch");
+  });
+
+  it('is "Untitled" for an empty or blank title, never its address', () => {
+    const slug = "entry-1797311722158-4hehf5";
+    expect(entryDisplayTitle({ title: "", slug })).toBe(UNTITLED);
+    expect(entryDisplayTitle({ title: "   ", slug })).toBe("Untitled");
+    expect(entryDisplayTitle({ headline: "", slug }, "headline")).toBe(
+      "Untitled"
+    );
+  });
+});
+
+describe("relatedEntryLabel — a related entry's name in a chip or picker", () => {
+  it("is its title, else a user's email", () => {
+    expect(relatedEntryLabel({ id: "p1", title: "Pricing" })).toBe("Pricing");
+    expect(relatedEntryLabel({ id: "u1", email: "ada@example.com" })).toBe(
+      "ada@example.com"
+    );
+  });
+
+  it('is "Untitled" for an entry whose title is empty', () => {
+    expect(
+      relatedEntryLabel({ id: "p1", title: "", slug: "entry-1-abcdef" })
+    ).toBe("Untitled");
+  });
+
+  it("is the id for an entry with no title field at all", () => {
+    expect(relatedEntryLabel({ id: "r1" })).toBe("r1");
   });
 });

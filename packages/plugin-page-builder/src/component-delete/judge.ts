@@ -1,225 +1,199 @@
 /**
- * The check a component delete makes before it converts anything, over one
- * slice of the site's documents: what each document would come to, and
- * whether the person may make every write the delete needs there.
+ * The check a component delete makes, over one slice of the site's
+ * documents: where the component is used. Writing nothing.
  *
- * Every host is judged as the conversion would judge it, writing nothing.
- * Anything that would stop the delete part way stops it here, with no host
- * changed:
+ * A component is deleted only while nothing uses it, so every use stops the
+ * delete, with the documents named:
  *
- * - a copy that can't be converted (a locked area's starting blocks, a setting
- *   that installs the component), or a host that can't be read, or written
- *   where it is;
- * - a Layout using the component;
- * - a document the person may not write as the conversion will: its update
- *   gate for that row, the update rule of the field each write sets, judged
- *   on the body that write sends (the field's new value, and the status it
- *   names), and the lifecycle gate only where the status the write names
- *   moves the row into or out of published, asked of core's own gates
- *   (`mayWriteEntry`), so the check asks what the write asks, no more. The conversion names the
- *   state it read the live row in, so it never moves one. A document whose
- *   gates cannot be asked counts as one they may not write. A collection
- *   entry with a pending draft is converted by one field rewrite of its live
- *   row and drafts, which also needs the right to publish it; it is asked
- *   here as its draft's save, which is what the conversion falls back to
- *   where that right is missing, leaving the entry for its pending draft.
+ * - a document holding a copy of it, in its live row or in unpublished
+ *   changes, as the host walk reads every document as stored: a page, a
+ *   Single, another component, a section. A copy the walk could not have
+ *   turned into plain blocks (a locked area, a repeater, a pending draft) is
+ *   a copy all the same;
+ * - a page that chose it as its own header or footer, read from the stored
+ *   pages, drafts and unpublished components included, on the first slice;
+ * - the site using it as its default header or footer, or a Layout naming
+ *   it, as the walk reports them.
+ *
+ * Doubt counts as use: a document the walk could not read to the end, or a
+ * read of the pages' parts that stopped before the last page, stops the
+ * delete too, saying so.
  *
  * @module component-delete/judge
  */
-import type { PluginWriteCheck } from "@nextlyhq/plugin-sdk";
-
 import {
   documentKeyOf,
   type HostAddress,
-  type LeftReason,
-  type PlannedHostWrite,
-  type RewriteReport,
+  type LeftHost,
 } from "../host-rewrite/contract";
-import type { HostProgress } from "../host-rewrite/progress";
 import type {
   ComponentDeleteRewriteService,
   PlanSlice,
   RewriteCaller,
 } from "../host-rewrite/service";
+import type { UsageCount } from "../usage-count";
 
 import type {
   DeletePlan,
   DocumentList,
   LeftDocument,
   LeftDocumentReason,
+  PageReach,
 } from "./contract";
 import { MOST_NAMED, namedDocuments, type NamingDeps } from "./hosts";
 import { leftWords } from "./words";
 
-/** How many documents one step judges or converts at most. */
-export const STEP_DOCUMENTS = 25;
+/** How many documents one step judges at most. */
+const STEP_DOCUMENTS = 25;
 
-/** How long one step judges or converts for at most. */
-export const STEP_MS = 8000;
+/** How long one step judges for at most. */
+const STEP_MS = 8000;
+
+/** The pages that chose a component as their own header or footer. */
+export interface PartPages {
+  /** Their ids, in the pages collection. */
+  readonly ids: readonly string[];
+  /** False when the read stopped before the last page. */
+  readonly complete: boolean;
+}
 
 /** What judging needs. */
 export interface JudgeDeps extends NamingDeps {
   readonly componentId: string;
   readonly caller: RewriteCaller;
   readonly rewrite: Pick<ComponentDeleteRewriteService, "plan">;
-  /** Whether the caller may make this write, asked of core's own gates. */
-  readonly mayWrite: (check: PluginWriteCheck) => Promise<boolean>;
   readonly now: () => Date;
+  /**
+   * The pages naming the component as their own header or footer; absent
+   * where the host keeps no pages of the Page Builder's.
+   */
+  readonly partPages?: () => Promise<PartPages>;
+  /** The collection those pages live in, which their ids are keyed under. */
+  readonly pagesCollection?: string;
+  /**
+   * How many pages the component reaches, as the component lists count it;
+   * absent where the host does not count it.
+   */
+  readonly pageReach?: () => Promise<UsageCount>;
 }
 
 /** What the check found, over one slice. */
 export interface Judged {
   readonly plan: DeletePlan;
+  /** How many pages it reaches, on the first slice where it is counted. */
+  readonly pages?: PageReach;
   readonly layouts?: DocumentList;
+  /** What stops it other than a use: the site's default, or doubt. */
   readonly left: readonly LeftDocument[];
   /** How many more documents stop it than `left` lists. */
   readonly leftMore: number;
+  /** Whether anything found stops the delete. */
   readonly blocked: boolean;
 }
 
-/** The reasons a document left by the check stops the delete before it starts. */
-const STOPS: ReadonlySet<LeftReason> = new Set<LeftReason>([
-  "refused",
-  "unreadable",
-  "unaddressable",
-  "write-refused",
-  "changed",
-  "not-permitted",
-  "layout",
-]);
-
-/** Judge one slice of the hosts, after `after`, as the delete would, writing nothing. */
+/** Judge one slice of the documents, after `after`, writing nothing. */
 export async function judge(
   deps: JudgeDeps,
   after: string | null
 ): Promise<Judged> {
-  const slice: PlanSlice = await deps.rewrite.plan({
-    componentId: deps.componentId,
-    caller: deps.caller,
-    after,
-    maxDocuments: STEP_DOCUMENTS,
-    plannedWrites: true,
-    deadline: new Date(deps.now().getTime() + STEP_MS),
-  });
-  const { report } = slice;
-  const drafted = report.left
-    .filter(left => left.reason === "pending-draft")
-    .map(left => left.host);
-  const stopping: Map<string, LeftDocumentReason> = stoppingDocuments(report);
-  for (const [key, reason] of await writesRefused(deps, report)) {
-    if (!stopping.has(key)) stopping.set(key, reason);
-  }
-  const layoutKeys = [...stopping]
-    .filter(([, reason]) => reason === "layout")
-    .map(([key]) => key);
-  const others = [...stopping]
-    .filter(([, reason]) => reason !== "layout")
-    .map(([key, reason]) => ({ key, reason }));
+  const first = after === null;
+  const [slice, parts, reach] = await Promise.all([
+    deps.rewrite.plan({
+      componentId: deps.componentId,
+      caller: deps.caller,
+      after,
+      maxDocuments: STEP_DOCUMENTS,
+      deadline: new Date(deps.now().getTime() + STEP_MS),
+    }),
+    first ? readParts(deps) : Promise.resolve(NO_PARTS),
+    first && deps.pageReach !== undefined
+      ? deps.pageReach()
+      : Promise.resolve(undefined),
+  ]);
+  const found = sorted(slice);
+  const using = [...new Set([...found.using, ...parts.keys])];
+  const stopping = [...found.stopping, ...parts.stopping];
   return {
     plan: {
       complete: slice.complete,
       next: slice.next,
-      convert: await namedDocuments(deps, keysOf(report.rewritten)),
-      drafts: await namedDocuments(deps, keysOf(drafted)),
+      using: await namedDocuments(deps, using),
     },
-    ...(layoutKeys.length === 0
+    ...(reach === undefined
       ? {}
-      : { layouts: await namedDocuments(deps, layoutKeys) }),
-    left: await leftDocumentsOf(deps, others.slice(0, MOST_NAMED)),
-    leftMore: Math.max(0, others.length - MOST_NAMED),
-    blocked: stopping.size > 0,
+      : { pages: { count: reach.documents, complete: reach.complete } }),
+    ...(found.layouts.length === 0
+      ? {}
+      : { layouts: await namedDocuments(deps, found.layouts) }),
+    left: await leftDocumentsOf(deps, stopping.slice(0, MOST_NAMED)),
+    leftMore: Math.max(0, stopping.length - MOST_NAMED),
+    blocked:
+      using.length > 0 || stopping.length > 0 || found.layouts.length > 0,
   };
 }
 
+/** What a slice's hosts come to, by document, once each. */
+interface Sorted {
+  /** Documents holding a copy. */
+  readonly using: string[];
+  /** Layouts naming it. */
+  readonly layouts: string[];
+  /** Documents that stop it for another reason, with why. */
+  readonly stopping: { key: string; reason: LeftDocumentReason }[];
+}
+
 /**
- * The documents the walk itself would leave, and why: one entry per document
- * and reason, since a document with two hosts left for one reason is one
- * place to go.
+ * The walk's hosts, sorted by what each means for a delete. Every host the
+ * walk would have converted, or left for any reason but these three, holds a
+ * copy; a host it could not read, a Layout and the site's settings are told
+ * apart.
  */
-function stoppingDocuments(report: RewriteReport): Map<string, LeftReason> {
-  const stopping = new Map<string, LeftReason>();
-  for (const left of report.left) {
-    if (!STOPS.has(left.reason)) continue;
+function sorted(slice: PlanSlice): Sorted {
+  const using = new Set<string>(keysOf(slice.report.rewritten));
+  const layouts = new Set<string>();
+  const stopping = new Map<string, LeftDocumentReason>();
+  for (const left of slice.report.left) {
     const key = documentKeyOf(left.host);
-    if (!stopping.has(key)) stopping.set(key, left.reason);
+    const reason = stopReasonOf(left);
+    if (left.reason === "layout") layouts.add(key);
+    else if (reason === null) using.add(key);
+    else if (!stopping.has(key)) stopping.set(key, reason);
   }
-  return stopping;
+  return {
+    using: [...using],
+    layouts: [...layouts],
+    stopping: [...stopping].map(([key, reason]) => ({ key, reason })),
+  };
 }
 
-/**
- * The documents the person may not write as the conversion will, each write
- * the dry run reported asked as it would be sent: the field it sets with the
- * value it sets there, and the status it names. Only those writes are asked:
- * a host left for its pending draft makes none, and keeps its own reason. A
- * dry run that reported no writes at all while it rewrote hosts, or a check
- * that cannot be asked, counts as refused.
- */
-async function writesRefused(
-  deps: JudgeDeps,
-  report: RewriteReport
-): Promise<Map<string, LeftDocumentReason>> {
-  if (report.writes === undefined) {
-    return new Map(
-      keysOf(report.rewritten).map(key => [key, "not-permitted"] as const)
-    );
-  }
-  const refused = new Map<string, LeftDocumentReason>();
-  for (const write of report.writes) {
-    const key = documentKeyOf(write.host);
-    if (refused.has(key)) continue;
-    if (!(await mayMake(deps.mayWrite, write))) {
-      refused.set(key, await refusalOf(deps, write));
-    }
-  }
-  return refused;
+/** The reason a left host stops the delete other than as a use; null for a use. */
+function stopReasonOf(left: LeftHost): LeftDocumentReason | null {
+  if (left.reason === "unreadable") return "unreadable";
+  if (left.reason === "site-default") return "site-default";
+  return null;
 }
 
-/**
- * Why the person may not make a write the check refused: for one that keeps
- * the live row in its state (it names a status), the right to publish it
- * where the same write saved without a status would be allowed, as a
- * person who may change a document but not publish it is told; otherwise
- * the right to change it.
- */
-async function refusalOf(
-  deps: JudgeDeps,
-  write: PlannedHostWrite
-): Promise<LeftDocumentReason> {
-  if (write.status === undefined) return "not-permitted";
-  return (await mayMake(deps.mayWrite, {
-    host: write.host,
-    value: write.value,
-  }))
-    ? "not-permitted-to-publish"
-    : "not-permitted";
+/** The pages' own parts, as document keys, and doubt where the read stopped. */
+interface Parts {
+  readonly keys: readonly string[];
+  readonly stopping: readonly { key: string; reason: LeftDocumentReason }[];
 }
 
-/**
- * Whether the person may make one write, asked with the body the write sends
- * (`siteHostWriter` sends the host's field, with the status where it names
- * one), so a field rule reading `data` judges what it will judge on the
- * write. `false` where it can't be asked.
- */
-export async function mayMake(
-  mayWrite: (check: PluginWriteCheck) => Promise<boolean>,
-  write: PlannedHostWrite
-): Promise<boolean> {
-  const field = write.host.path[0];
-  if (field === undefined || write.host.path.length !== 1) return false;
-  const target =
-    write.host.kind === "single"
-      ? { single: write.host.slug }
-      : { collection: write.host.slug, id: write.host.id ?? "" };
-  try {
-    return await mayWrite({
-      ...target,
-      ...(write.status === undefined ? {} : { status: write.status }),
-      data: { [field]: write.value },
-      ...(write.host.locale === undefined ? {} : { locale: write.host.locale }),
-    });
-  } catch {
-    return false;
-  }
+const NO_PARTS: Parts = { keys: [], stopping: [] };
+
+/** Read which pages chose the component for a part, as document keys. */
+async function readParts(deps: JudgeDeps): Promise<Parts> {
+  const pages = deps.pagesCollection;
+  if (deps.partPages === undefined || pages === undefined) return NO_PARTS;
+  const read = await deps.partPages();
+  const keyOf = (id: string) =>
+    documentKeyOf({ kind: "collection", slug: pages, id });
+  return {
+    keys: read.ids.map(keyOf),
+    // The pages past where the read stopped can't be told: the collection
+    // itself is named, unaddressed, as a document that couldn't be read.
+    stopping: read.complete ? [] : [{ key: keyOf(""), reason: "unreadable" }],
+  };
 }
 
 /** The documents the hosts belong to, once each, in the order found. */
@@ -227,27 +201,7 @@ function keysOf(hosts: readonly HostAddress[]): string[] {
   return [...new Set(hosts.map(host => documentKeyOf(host)))];
 }
 
-/** The first documents a finished run left, named for the person, with why. */
-export async function leftDocuments(
-  deps: NamingDeps,
-  rows: readonly HostProgress[],
-  report: RewriteReport
-): Promise<LeftDocument[]> {
-  // This call's own report knows the reason of a document it left itself;
-  // the row holds the first reason recorded for it.
-  const fromReport = new Map(
-    report.left.map(left => [documentKeyOf(left.host), left.reason] as const)
-  );
-  return leftDocumentsOf(
-    deps,
-    rows.map(row => ({
-      key: row.documentKey,
-      reason: reasonOf(fromReport.get(row.documentKey) ?? row.reason),
-    }))
-  );
-}
-
-/** Left documents, named where the person may read them. */
+/** Documents that stop the delete, named where the person may read them. */
 async function leftDocumentsOf(
   deps: NamingDeps,
   found: readonly {
@@ -268,22 +222,3 @@ async function leftDocumentsOf(
     words: leftWords(entry.reason),
   }));
 }
-
-/** A recorded reason, read strictly: one nobody can classify was unreadable. */
-function reasonOf(value: string | null | undefined): LeftDocumentReason {
-  return value !== null && value !== undefined && LEFT_REASONS.has(value)
-    ? (value as LeftDocumentReason)
-    : "unreadable";
-}
-
-const LEFT_REASONS: ReadonlySet<string> = new Set<LeftDocumentReason>([
-  "refused",
-  "pending-draft",
-  "not-permitted",
-  "not-permitted-to-publish",
-  "unreadable",
-  "unaddressable",
-  "changed",
-  "write-refused",
-  "layout",
-]);

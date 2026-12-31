@@ -8,6 +8,7 @@
  * itself would assert only that this file calls a function.
  */
 import {
+  BUILT_IN_BREAKPOINTS,
   DEFAULT_LIMITS,
   DOCUMENT_FORMAT_VERSION,
 } from "@nextlyhq/blocks-engine";
@@ -1938,17 +1939,41 @@ describe("createBlocksPage and the site stylesheet", () => {
     expect(siteOf(props)?.tokens?.tokens[0]?.name).toBe("color.primary");
   });
 
-  it("emits NO site sheet when the site states no breakpoints anywhere", async () => {
-    // A sheet compiled against breakpoints nobody chose would put the
-    // block-default tier under at-rules the page sheet does not use. Refusing is
-    // the answer that cannot silently disagree.
+  it("compiles the site sheet under the built-in screen sizes when the site states none", async () => {
+    // A site stating no sizes anywhere draws at the engine's built-in ones,
+    // the set the editor's canvas draws it at, so the two agree on where a
+    // tier applies. The ONE shared object, not a second spelling of it.
     const props = await render({
       collections: ["pages"],
       field: "content",
       nextly: reader({ slug: "about", content: document }),
     });
 
-    expect(props.siteStyles).toBeUndefined();
+    expect(siteOf(props)?.breakpoints).toBe(BUILT_IN_BREAKPOINTS);
+  });
+
+  it("keeps the site's stored tokens and classes on a site that states no sizes", async () => {
+    // The route dropped the site's whole style when no breakpoints were
+    // stated, so a site with none lost its stored tokens and classes on its
+    // published pages while the canvas drew them.
+    const props = await render({
+      collections: ["pages"],
+      field: "content",
+      nextly: reader({ slug: "about", content: document }),
+      siteStyles: {
+        tokens: {
+          tokens: [
+            { name: "color.primary", kind: "color", values: { light: "#abc" } },
+          ],
+        },
+        classes: [{ id: "c1", slug: "card", orderIndex: 0, styles: {} }],
+      },
+    });
+
+    const site = siteOf(props);
+    expect(site?.tokens?.tokens[0]?.name).toBe("color.primary");
+    expect(site?.classes?.[0]?.slug).toBe("card");
+    expect(site?.breakpoints).toBe(BUILT_IN_BREAKPOINTS);
   });
 });
 

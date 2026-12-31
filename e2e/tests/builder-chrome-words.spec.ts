@@ -140,6 +140,25 @@ function placement(page: Page): Locator {
   return page.locator(".nx-insert-panel__placement").first();
 }
 
+/** The halves of the Add panel's Inside / After switch. */
+function placeHalves(page: Page): Locator {
+  return page
+    .getByRole("group", { name: "Where the next block goes" })
+    .getByRole("button");
+}
+
+/** The switch's pressed half. */
+function pressedHalf(page: Page): Locator {
+  return page
+    .getByRole("group", { name: "Where the next block goes" })
+    .locator('[aria-pressed="true"]');
+}
+
+/** What the switch's polite region says of its place. */
+function switchSays(page: Page): Locator {
+  return placement(page).locator("[aria-live]");
+}
+
 /** An Add panel tile, by its block's name. */
 function tile(page: Page, name: string): Locator {
   return page.getByRole("option", { name, exact: true });
@@ -167,6 +186,13 @@ async function expectMarkedWords(
   ).toBe(true);
 }
 
+/** Start typing in the hero's title, once the editor it loads is ready. */
+async function editHeroTitle(page: Page): Promise<void> {
+  const title = canvasBlock(page, HERO_TITLE);
+  await title.dblclick();
+  await expect(title).toHaveAttribute("contenteditable", "true");
+}
+
 test.describe("the chrome's words", () => {
   test.describe.configure({ timeout: 300_000 });
 
@@ -187,8 +213,8 @@ test.describe("the chrome's words", () => {
         "Add a block"
       );
       await expect(
-        start.getByRole("button", { name: "Insert a saved section" })
-      ).toHaveText("Insert a saved section");
+        start.getByRole("button", { name: "Add a section" })
+      ).toHaveText("Add a section");
       await expect(start).toContainText("or drag a block here");
       retired.push(...(await retiredSaid(page, "the start area")));
 
@@ -202,7 +228,9 @@ test.describe("the chrome's words", () => {
         picker.getByRole("combobox", { name: "Search blocks" })
       ).toHaveAttribute("placeholder", "Search blocks");
       await expect(
-        picker.getByRole("button", { name: "Browse all blocks and sections →" })
+        picker.getByRole("button", {
+          name: "Browse all blocks and sections →",
+        })
       ).toBeVisible();
       retired.push(...(await retiredSaid(page, "the picker")));
       await page.keyboard.press("Escape");
@@ -244,28 +272,41 @@ test.describe("the chrome's words", () => {
       });
 
       // Nothing selected: Page settings, and the end of the page.
-      const inspector = page.getByRole("complementary", { name: "Inspector" });
+      const inspector = page.getByRole("complementary", {
+        name: "Right panel",
+      });
       await expect(
-        inspector.getByRole("heading", { name: "Page settings" })
+        inspector.getByRole("button", { name: "Page settings", pressed: true })
       ).toBeVisible();
       await expect(
-        inspector.getByRole("button", { name: "All page settings…" })
+        inspector.getByRole("region", { name: "Page settings" })
       ).toBeVisible();
+      await expect(
+        inspector.getByRole("button", { name: /^All .* settings…$/ })
+      ).toHaveCount(0);
       await openAdd(page);
       await expect(placement(page)).toHaveText("Adding at the end of the page");
       retired.push(...(await retiredSaid(page, "nothing selected")));
 
-      // A Section selected: inside it, at the end; a leaf: after it.
+      // A Section selected: the line is the switch "Inside Hero · After
+      // it", at rest inside (where a content block goes), saying so; each
+      // tile says its own place. A leaf selected: words, after it.
       await canvasBlock(page, HERO).click({ position: { x: 4, y: 4 } });
-      await expect(placement(page)).toHaveText(
+      await expect(placeHalves(page)).toHaveText(["Inside Hero", "After it"]);
+      await expect(pressedHalf(page)).toHaveText("Inside Hero");
+      await expect(switchSays(page)).toHaveText(
         "Adding inside Hero, at the end"
       );
       await tile(page, "Heading").hover();
-      await expect(placement(page)).toHaveText(
-        "Heading goes inside Hero, at the end"
+      await expect(pressedHalf(page)).toHaveText("Inside Hero");
+      await expect(tile(page, "Heading")).toHaveAccessibleDescription(
+        /^Goes inside Hero, at the end\./
       );
       await tile(page, "Section").hover();
-      await expect(placement(page)).toHaveText("Section goes after Hero");
+      await expect(pressedHalf(page)).toHaveText("After it");
+      await expect(tile(page, "Section")).toHaveAccessibleDescription(
+        /^Goes after Hero\./
+      );
       await page.mouse.move(0, 0);
       await canvasBlock(page, HERO_TITLE).click();
       await expect(placement(page)).toHaveText(
@@ -331,7 +372,7 @@ test.describe("the chrome's words", () => {
       // The meter, near its limit, says what it counts and how to learn more.
       const meter = bar.locator('.nx-read-meter[data-place="bar"]');
       await expect(meter).toHaveText(
-        `Page data: ${count} of ${limit} · what's this?`
+        `Content this page loads: ${count} of ${limit} · what's this?`
       );
       // The panel it opens counts in the same words.
       await meter.click();
@@ -341,7 +382,7 @@ test.describe("the chrome's words", () => {
       await expect(page.locator(".nx-read-panel")).toBeHidden();
 
       // An edit: Save, and Publish's preview line saying it saves first.
-      await canvasBlock(page, HERO_TITLE).dblclick();
+      await editHeroTitle(page);
       await page.keyboard.press("End");
       await page.keyboard.type(" home");
       await page.keyboard.press("Escape");
@@ -395,7 +436,7 @@ test.describe("the chrome's words", () => {
       await page.unrouteAll({ behavior: "wait" });
 
       // Live and edited: Publish changes; a save refused: Retry save.
-      await canvasBlock(page, HERO_TITLE).dblclick();
+      await editHeroTitle(page);
       await page.keyboard.press("End");
       await page.keyboard.type("!");
       await page.keyboard.press("Escape");

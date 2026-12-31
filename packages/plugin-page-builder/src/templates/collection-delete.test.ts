@@ -164,6 +164,7 @@ describe("the page builder's collection-delete handlers", () => {
     expect(stored.map(row => row.id)).toEqual(["d3"]);
     expect(asked.map(call => call.where)).toEqual([
       { entryCollection: { equals: "articles" } },
+      { alternateOf: { equals: "articles" } },
       { [TEMPLATE_COLLECTION_FIELD]: { equals: "articles" } },
     ]);
   });

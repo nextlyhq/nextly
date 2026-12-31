@@ -379,7 +379,7 @@ describeEachDialect("a transaction opened inside another joins it", dialect => {
             tx,
             "posts",
             { title: "inner" },
-            {}
+            { as: "system" }
           )
         );
       },

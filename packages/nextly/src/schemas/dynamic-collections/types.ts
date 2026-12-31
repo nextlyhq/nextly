@@ -191,6 +191,14 @@ export interface CollectionAdminConfig {
   opensIn?: string;
 
   /**
+   * @experimental The field the admin opens the collection's entries on,
+   * where several fields have a document view that asks to open first.
+   * Code-first only, as `opensIn` is: a Schema Builder collection with
+   * several such fields opens in the view, which asks which field to edit.
+   */
+  mainField?: string;
+
+  /**
    * Preview URL configuration for content preview workflows.
    *
    * For UI-created collections, use `urlTemplate` with placeholders.
@@ -457,6 +465,13 @@ export interface DynamicCollectionInsert {
    * collections the code-first `webhooks` option stays the source of truth.
    */
   webhooks?: StoredWebhookRecording | null;
+
+  /**
+   * The slug of the review workflow this collection's Schema Builder definition names,
+   * or null where it names none. Persisted on the `workflow` column; start-up
+   * judges it by the workflows registry.
+   */
+  workflow?: string | null;
 
   /** Collection-level i18n master switch. Default: false. */
   localized?: boolean;

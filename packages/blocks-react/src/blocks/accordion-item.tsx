@@ -48,6 +48,7 @@ import {
   type BlockDefinition,
   defineBlock,
   DISCLOSURE_ICON_CLASS,
+  stylePropertiesForSupports,
   DISCLOSURE_TITLE_CLASS,
   toOneParagraph,
 } from "@nextlyhq/blocks-engine";
@@ -96,12 +97,13 @@ const STARTING_ANSWER = [
  * styles compile onto a block's own root and the catalog expresses no
  * descendant selector.
  *
- * **`layout` is withheld deliberately.** A `<details>` is not a flex or grid
- * container in any useful sense: its children are a `<summary>` and the flow
- * content the browser reveals, so `display: flex` there sets the title beside
- * the body, which is never what was wanted. The engine would accept it — every
- * key here must be a registered support, and `layout` is one — so withholding
- * it is this block's decision rather than a limitation.
+ * **`layout` arranges the blocks, not the title.** A `<details>` is not a
+ * flex or grid container in any useful sense: its children are a `<summary>`
+ * and the flow content the browser reveals, so `display: flex` there sets the
+ * title beside the body, which is never what was wanted. So the blocks sit in
+ * a body of their own, which takes the item's arranging from its root
+ * ({@link ACCORDION_ITEM_PARTS}): an item set to Row lays its blocks out in a
+ * row under its title, and the space between them follows the body.
  *
  * Every key is a STYLE CATALOG group. The older page-builder's accordion also
  * declared `visibility` and `customAttributes`, which are not groups in this
@@ -112,12 +114,15 @@ const STARTING_ANSWER = [
  */
 export const ACCORDION_ITEM_SUPPORTS = {
   spacing: true,
+  layout: true,
   border: true,
   background: true,
   color: true,
   typography: true,
   dimensions: true,
+  shadow: true,
   effects: true,
+  position: true,
 } as const;
 
 /**
@@ -147,6 +152,25 @@ const TITLE_HEADINGS: ReadonlySet<string> = new Set(
  * title looks as the section is styled whatever level it is.
  */
 const ACCORDION_ITEM_PARTS = {
+  // The `<details>` itself, named so its body can take its arranging.
+  disclosure: {},
+  // The blocks, under the title: the item's arranging (Row, Grid, the gap
+  // between them) is written here rather than on the `<details>`, from every
+  // tier that styles the item. How the box itself is sized stays the item's.
+  // Until it is arranged it draws no box of its own, so its blocks sit in the
+  // `<details>`'s flow beside the title, spaced and laid out exactly as they
+  // were before they had a body: a block's own top margin still replaces the
+  // gap under the title, and a body whose blocks all draw nothing adds no
+  // space.
+  body: {
+    baseStyles: { base: { base: { display: "contents" } } },
+    takesFromRoot: {
+      properties: stylePropertiesForSupports({ layout: true })
+        .map(entry => entry.property)
+        .filter(property => property !== "boxSizing"),
+      whenRootIs: ["disclosure"],
+    },
+  },
   // The `<summary>`: a target at least 44px tall, and a ring in the text's
   // colour while it has keyboard focus, which a reset stylesheet may have
   // taken away. Drawn just outside the row, so it never covers the title.
@@ -212,6 +236,17 @@ function startsOpen(
   return group?.name === undefined && props.open === true;
 }
 
+/**
+ * Whether a section holds any block, read from the stored node as an Entry
+ * content reads its own: an emptied one draws its title alone.
+ */
+function holdsBlocks(
+  node: BlockRenderArgs<AccordionItemProps>["node"]
+): boolean {
+  const children = node.slots?.children;
+  return Array.isArray(children) && children.length > 0;
+}
+
 /** A section: its title always visible, its children revealed when open. */
 function renderAccordionItem({
   props,
@@ -231,7 +266,7 @@ function renderAccordionItem({
   const group = ctx.accordionGroup;
   return (
     <details
-      className={className}
+      className={`${className} ${partClass("disclosure")}`}
       open={startsOpen(props, node.id, group)}
       {...(group?.name === undefined ? {} : { name: group.name })}
     >
@@ -245,7 +280,12 @@ function renderAccordionItem({
           {title}
         </Title>
       </summary>
-      {renderSlot("children")}
+      {/* The blocks, in a body that lays them out as the item is arranged.
+          None for an emptied question, which the editor then reads as its
+          title alone and draws its start under. */}
+      {holdsBlocks(node) ? (
+        <div className={partClass("body")}>{renderSlot("children")}</div>
+      ) : null}
     </details>
   );
 }

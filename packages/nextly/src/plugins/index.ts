@@ -29,7 +29,16 @@ export {
   type PluginAdminConfig,
   type PluginActionRegistry,
   type PluginAuditApi,
+  // `ctx.files` and what its calls take and answer (@experimental).
+  type PluginFilesApi,
+  type StoreFileInput,
+  type StoredFileInfo,
+  type StoredFileContent,
+  type PrivateFileStorageInfo,
   type PluginSecurityApi,
+  type PluginAllowedPart,
+  type PluginAllowedPartContributions,
+  type PluginAllowedParts,
   type PluginCapabilities,
   type PluginConfig,
   type PluginContext,
@@ -77,6 +86,12 @@ export type {
   TxOption,
 } from "./security/one-time-secrets";
 export type { KeyedDigests } from "./security/keyed-digest";
+export type {
+  OpenedSealedValue,
+  PluginSealedValues,
+  SealedValueUnreadableReason,
+} from "./security/sealed-values";
+export { Secret, secret, isSecret } from "./security/secret-value";
 export type { OpaqueSecrets } from "./security/opaque-secrets";
 export {
   standardWebhooks,
@@ -113,6 +128,7 @@ export type {
   PluginContributions,
   PluginHookPointDeclaration,
   PluginPermission,
+  PermissionHolding,
   PluginRole,
   PluginEmailProvider,
   PluginEmailTemplate,
@@ -167,6 +183,8 @@ export type {
   PluginNavSection,
   PluginAdminPanel,
   PluginPanelGroup,
+  PluginSettingsGroup,
+  PluginSettingsPage,
   PluginItemCount,
   PluginHeaderContributions,
   PluginHeaderSlotContributions,
@@ -225,3 +243,24 @@ export type {
   PrincipalRef,
   PrincipalReportOptions,
 } from "./principals/types";
+
+// A plugin package's declaration: the `nextly` key of its package.json, read
+// as data, and compared with the plugin's own definition.
+export {
+  PLUGIN_DATABASE_KINDS,
+  PLUGIN_PACKAGE_DECLARATION_FORMAT,
+  checkPluginPackageDeclaration,
+  comparePluginPackageDeclaration,
+  pluginPackageDeclarationJsonSchema,
+  readPluginPackageDeclaration,
+  type CheckPluginPackageDeclarationOptions,
+  type PluginContentTarget,
+  type PluginDatabaseKind,
+  type PluginDeclarationDifference,
+  type PluginDeclarationDifferenceDirection,
+  type PluginDeclarationDifferenceKind,
+  type PluginPackageDeclaration,
+  type PluginPackageDeclarationReading,
+  type PluginPackageInstallOption,
+  type PluginPackageRegistration,
+} from "./declaration";

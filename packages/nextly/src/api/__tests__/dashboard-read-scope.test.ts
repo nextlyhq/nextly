@@ -85,7 +85,10 @@ import { grant } from "../../auth/access/__tests__/gate-answer-fixtures";
 import { clearDeclaredTargets } from "../../auth/access/declared-rules";
 import { requireAuthentication } from "../../auth/middleware";
 import { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
-import { SETTINGS_ACTIVITY_NAMESPACES } from "../../domains/audit/settings-activity-namespaces";
+import {
+  SETTINGS_ACTIVITY_NAMESPACES,
+  settingsNamespaceReadWith,
+} from "../../domains/audit/settings-activity-namespaces";
 import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../../domains/email/provider-activity";
 import { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../../domains/email/template-activity";
 import {
@@ -97,6 +100,7 @@ import {
   resolveRoleSlugs,
 } from "../../services/lib/permissions";
 import { getDashboardActivity, getDashboardStats } from "../dashboard";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const asMock = (fn: unknown): ReturnType<typeof vi.fn> =>
   fn as ReturnType<typeof vi.fn>;
@@ -300,6 +304,7 @@ describe("the resolver no longer parses permission slugs", () => {
       userId: "owner-1",
       authMethod: "api-key",
       permissions: ["read-site-settings"],
+      grants: grantsNamed(["read-site-settings"]),
       roles: ["viewer"],
     });
     asMock(resolveRoleSlugs).mockResolvedValue(["viewer"]);
@@ -318,6 +323,7 @@ describe("the resolver no longer parses permission slugs", () => {
       userId: "owner-1",
       authMethod: "api-key",
       permissions: ["read-posts", "read-pages"],
+      grants: grantsNamed(["read-posts", "read-pages"]),
       roles: ["viewer"],
     });
     asMock(resolveRoleSlugs).mockResolvedValue(["viewer"]);
@@ -368,7 +374,15 @@ describe("the resolver fails closed", () => {
 
     await getDashboardStats(new Request("http://x/api/dashboard/stats"));
 
-    expect(scopeOf(getStats)).toEqual(new Set(SETTINGS_ACTIVITY_NAMESPACES));
+    // Every namespace whose stated permission this caller holds: all but the
+    // ones owners alone read, which a grant does not open.
+    expect(scopeOf(getStats)).toEqual(
+      new Set(
+        SETTINGS_ACTIVITY_NAMESPACES.filter(
+          namespace => settingsNamespaceReadWith(namespace) !== null
+        )
+      )
+    );
   });
 
   it("admits nothing at all when the caller can be granted nothing", async () => {

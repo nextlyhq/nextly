@@ -50,11 +50,21 @@ describe("checkedCaller", () => {
     });
   });
 
-  it("is null for a trusted call, the instance's default", () => {
-    expect(checkedCaller({}, {})).toBeNull();
+  it("is null for a trusted call, by the instance's default or its own", () => {
+    expect(checkedCaller({ overrideAccess: true }, {})).toBeNull();
     expect(
       checkedCaller({ overrideAccess: false }, { overrideAccess: true })
     ).toBeNull();
+  });
+
+  it("reads a default that does not say true as checked, undefined included", () => {
+    // Only `true` is trust: a default left out, or forwarded as undefined
+    // from an optional, is judged, and names nobody here.
+    for (const defaults of [{}, { overrideAccess: undefined }]) {
+      expect(() => checkedCaller(defaults, {})).toThrow(
+        expect.objectContaining({ code: "AUTH_REQUIRED" })
+      );
+    }
   });
 
   it("keeps the instance's request to be checked when a call passes undefined", () => {

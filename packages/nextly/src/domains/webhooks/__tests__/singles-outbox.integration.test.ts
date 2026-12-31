@@ -13,6 +13,7 @@ import {
   fieldGroup,
   defineFieldGroup,
   defineSingle,
+  group,
   number,
   password,
   repeater,
@@ -446,6 +447,147 @@ describe("webhook outbox capture — singles (integration)", () => {
     expect((german!.data as { slides?: unknown }).slides).toEqual([
       expect.objectContaining({ id: slide!.id, caption: "erste", rank: 1 }),
     ]);
+  });
+
+  // A language's column can hold a container's whole value, copied over from before its text was
+  // kept apart, beside a row with its structure or without one. Read and event put it together the
+  // same way.
+  it.each([
+    ["a list", "slides", true],
+    ["a list", "slides", false],
+    ["a group", "facts", true],
+    ["a group", "facts", false],
+  ])(
+    "carries %s a language holds whole as a read gives it (%s, its structure on the row: %s)",
+    async (_what, name, structured) => {
+      const inside = () => [
+        text({ name: "caption" }),
+        number({ name: "rank" }),
+      ];
+      current = await createTestNextly({
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+        singles: [
+          defineSingle({
+            slug: "gallerysite",
+            localized: true,
+            fields: [
+              text({ name: "title" }),
+              repeater({ name: "slides", fields: inside() }),
+              group({ name: "facts", fields: inside() }),
+            ],
+          }),
+        ],
+      });
+      const save = (data: Record<string, unknown>) =>
+        singles(current!).update(
+          "gallerysite",
+          { ...data, _overwrite: true },
+          { overrideAccess: true, locale: "en" }
+        );
+      const read = async () =>
+        (
+          await singles(current!).get("gallerysite", {
+            overrideAccess: true,
+            locale: "en",
+          })
+        ).data as Record<string, unknown>;
+      await save({
+        title: "before",
+        slides: [{ caption: "first", rank: 1 }],
+        facts: { caption: "fact", rank: 2 },
+      });
+      const { id, [name]: whole } = await read();
+      const { adapter } = current;
+      await adapter.update(
+        "single_gallerysite_locales",
+        { [name]: JSON.stringify(whole) },
+        {
+          and: [
+            { column: "_parent", op: "=", value: id as string },
+            { column: "_locale", op: "=", value: "en" },
+          ],
+        }
+      );
+      if (!structured) {
+        await adapter.update(
+          "single_gallerysite",
+          { [name]: null },
+          { and: [{ column: "id", op: "=", value: id as string }] }
+        );
+      }
+
+      await save({ title: "after" });
+
+      const told = (await events(current))
+        .map(envelopeOf)
+        .map(event => event.data as Record<string, unknown>)
+        .find(data => data.title === "after");
+      expect(told).toBeDefined();
+      expect(told![name] ?? null).toEqual((await read())[name] ?? null);
+    }
+  );
+
+  // A field group held in a group keeps its text with the language and the rest on the row.
+  it("carries a field group held in a group as a read gives it", async () => {
+    current = await createTestNextly({
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+      fieldGroups: [
+        defineFieldGroup({
+          slug: "contact",
+          fields: [
+            text({ name: "label" }),
+            number({ name: "floor" }),
+            password({ name: "pin" }),
+          ],
+        }),
+      ],
+      singles: [
+        defineSingle({
+          slug: "officesite",
+          localized: true,
+          fields: [
+            text({ name: "title" }),
+            group({
+              name: "desk",
+              fields: [fieldGroup({ name: "contact", component: "contact" })],
+            }),
+          ],
+        }),
+      ],
+    });
+
+    await singles(current).update(
+      "officesite",
+      {
+        title: "office",
+        desk: {
+          contact: {
+            _componentType: "contact",
+            label: "front",
+            floor: 3,
+            pin: "s3cr3t-value",
+          },
+        },
+        _overwrite: true,
+      },
+      { overrideAccess: true, locale: "en" }
+    );
+
+    const told = (await events(current))
+      .filter(r => r.type === "single.updated")
+      .map(envelopeOf);
+    expect(told).toHaveLength(1);
+    const { desk } = told[0]!.data as {
+      desk: { contact: Record<string, unknown> };
+    };
+    expect(desk.contact).toMatchObject({ label: "front", floor: 3 });
+    expect(desk.contact).not.toHaveProperty("pin");
+    expect(JSON.stringify(told)).not.toContain("s3cr3t-value");
+    const { data } = await singles(current).get("officesite", {
+      overrideAccess: true,
+      locale: "en",
+    });
+    expect(desk).toEqual((data as { desk?: unknown }).desk);
   });
 
   it("omits resource.locale for a non-localized single even when localization is configured", async () => {

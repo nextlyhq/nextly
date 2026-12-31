@@ -40,6 +40,12 @@ export interface BreakpointUse {
   styles: number;
   /** Blocks storing their own visibility at the breakpoint. */
   hides: number;
+  /**
+   * Menus whose "Show ☰ menu on" names the breakpoint. Nothing is dropped
+   * from them: a removed size falls back to the default where the menu is
+   * drawn. They are counted so the warning names every block using it.
+   */
+  menus: number;
   /** Whether any of it is on a block a Layers lock holds. */
   locked: boolean;
 }
@@ -60,7 +66,7 @@ export interface ValueUses {
 function entryFor(uses: BreakpointUses, id: string): BreakpointUse {
   let use = uses.get(id);
   if (use === undefined) {
-    use = { styles: 0, hides: 0, locked: false };
+    use = { styles: 0, hides: 0, menus: 0, locked: false };
     uses.set(id, use);
   }
   return use;
@@ -151,9 +157,42 @@ function countEnvelope(
   }
 }
 
+/** A Menu's block type, and its choice of where "☰" shows. */
+const MENU_BLOCK = "core/menu";
+const PHONE_MENU_PROP = "phoneMenuOn";
+/** The choices that name no screen size: never, and at every size. */
+const NO_SIZE = new Set(["never", "always"]);
+
+/** The screen size a Menu's "Show ☰ menu on" names, if it names one. */
+function menuSizeOf(node: {
+  type?: unknown;
+  props?: unknown;
+}): string | undefined {
+  if (node.type !== MENU_BLOCK || !isPlainRecord(node.props)) return undefined;
+  const chosen = node.props[PHONE_MENU_PROP];
+  return typeof chosen === "string" && chosen !== "" && !NO_SIZE.has(chosen)
+    ? chosen
+    : undefined;
+}
+
+/**
+ * Count a Menu showing "☰" at a size asked about. Not marked locked: nothing
+ * is dropped from a Menu, so a lock holds nothing the removal changes.
+ */
+function countMenu(
+  node: { type?: unknown; props?: unknown },
+  asked: AskedBreakpoints,
+  uses: BreakpointUses
+): void {
+  const size = menuSizeOf(node);
+  if (size === undefined || (asked !== "every" && !asked.has(size))) return;
+  entryFor(uses, size).menus += 1;
+}
+
 /**
  * What a stored blocks value keeps under the breakpoints asked about: each
- * block's styles and own visibility, and the page's own styles.
+ * block's styles and own visibility, each Menu showing "☰" at one where
+ * `options.menus` asks, and the page's own styles.
  *
  * The blocks are the ones the compiler reads, by the engine's own walk within
  * `limits`, slot content included. A block inside a locked one is held by
@@ -163,7 +202,14 @@ function countEnvelope(
 export function breakpointUsesIn(
   stored: unknown,
   asked: AskedBreakpoints,
-  limits: DocumentLimits = DEFAULT_LIMITS
+  limits: DocumentLimits = DEFAULT_LIMITS,
+  /**
+   * Whether a Menu's "Show ☰ menu on" counts too: for the removal warning,
+   * which names every block using a size. Left out otherwise, since nothing
+   * of a Menu's is dropped or refused for a size the site no longer has: its
+   * choice falls back to the default where it is drawn.
+   */
+  options: { readonly menus?: boolean } = {}
 ): ValueUses {
   const uses: BreakpointUses = new Map();
   const document = readStoredJson(stored);
@@ -179,6 +225,8 @@ export function breakpointUsesIn(
   const lockedAt: boolean[] = [];
   selection.nodes.forEach(({ node, parent }, index) => {
     const read = node as {
+      type?: unknown;
+      props?: unknown;
       locked?: unknown;
       styles?: unknown;
       visibility?: unknown;
@@ -186,6 +234,7 @@ export function breakpointUsesIn(
     const locked = read.locked === true || (lockedAt[parent] ?? false);
     lockedAt[index] = locked;
     countEnvelope(read.styles, asked, uses, locked);
+    if (options.menus === true) countMenu(read, asked, uses);
     const devices = isPlainRecord(read.visibility)
       ? read.visibility.devices
       : undefined;

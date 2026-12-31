@@ -29,6 +29,7 @@ import type { WhereCondition } from "@nextlyhq/adapter-drizzle/types";
 
 import type { Logger } from "../../shared/types";
 
+import { NOT_SENT_STATUS } from "./delivery-policy";
 import {
   EVENT_RETENTION_CLASSES,
   windowForClass,
@@ -40,11 +41,26 @@ const EVENTS_TABLE = "nextly_events";
 const DELIVERIES_TABLE = "nextly_webhook_deliveries";
 const WEBHOOKS_TABLE = "nextly_webhooks";
 
-/** Delivery states that still represent work the drain may pick up. */
-const LIVE_DELIVERY_STATUSES = ["pending", "processing", "retrying"] as const;
+/**
+ * Delivery states that still represent work the drain may pick up, or work
+ * kept unsent while the site is held: neither may be pruned with its event.
+ */
+const LIVE_DELIVERY_STATUSES = [
+  "pending",
+  "processing",
+  "retrying",
+  "held",
+] as const;
 
-/** Delivery states that are finished and therefore prunable. */
-const TERMINAL_DELIVERY_STATUSES = ["delivered", "failed"] as const;
+/**
+ * Delivery states that are finished and therefore prunable: a delivery the
+ * site's environment kept from being sent is as finished as a failed one.
+ */
+const TERMINAL_DELIVERY_STATUSES = [
+  "delivered",
+  "failed",
+  NOT_SENT_STATUS,
+] as const;
 
 /** The subset of the adapter this module needs, so tests can supply a double. */
 export interface PruneAdapter {
@@ -266,6 +282,36 @@ async function pruneEventClass(
   return { deleted, exhausted: false };
 }
 
+/**
+ * The endpoints whose delivery rows are kept whatever their age: those the
+ * site switched off whose window is still held (still off, or turned back on
+ * with the resend offer unanswered). Their missed events are the window's
+ * events with no delivery, so a delivered row pruned from inside the window
+ * would read as missed and be sent twice. The window is bounded by the
+ * events' own retention, which removes the rows with their events.
+ *
+ * Read a page of the pass's batch size at a time. Few endpoints hold a window
+ * at once, and the delivery prune leaves their rows out of its own query, so
+ * held rows never take up its batches.
+ */
+async function endpointsHoldingWindows(
+  adapter: PruneAdapter,
+  pageSize: number
+): Promise<string[]> {
+  const held: string[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const rows = await adapter.select<{ id: string }>(WEBHOOKS_TABLE, {
+      where: { and: [{ column: "switchedOffAt", op: "IS NOT NULL" }] },
+      orderBy: [{ column: "id", direction: "asc" }],
+      columns: ["id"],
+      limit: pageSize,
+      offset,
+    });
+    held.push(...rows.map(row => String(row.id)));
+    if (rows.length < pageSize) return held;
+  }
+}
+
 /** Prune terminal delivery rows that have aged out ahead of their event. */
 async function pruneDeliveries(
   deps: PruneDeps,
@@ -278,6 +324,8 @@ async function pruneDeliveries(
   // Only meaningful in a dry run, where nothing leaves the table; a real pass
   // deletes every row it reads here, so the next read starts fresh.
   let skipped = 0;
+  // Left out by the query itself, so they never take up a batch.
+  const held = await endpointsHoldingWindows(deps.adapter, policy.batchSize);
 
   while (budget.batchesLeft > 0) {
     if (deps.deadline && (deps.now ?? (() => new Date()))() >= deps.deadline) {
@@ -300,6 +348,9 @@ async function pruneDeliveries(
             // moment it finished, losing the attempt log exactly when it became
             // worth reading.
             { column: "updatedAt", op: "<", value: cutoff },
+            ...(held.length === 0
+              ? []
+              : [{ column: "webhookId", op: "NOT IN" as const, value: held }]),
           ],
         },
         orderBy: [{ column: "updatedAt", direction: "asc" }],

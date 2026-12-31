@@ -23,6 +23,7 @@ import {
 
 import {
   CHART_WIDTH,
+  pointAt,
   prefersReducedMotion,
   sizeChartsInTests,
 } from "./chart-env";
@@ -366,6 +367,25 @@ describe("bars", () => {
         centres[index] ?? NaN,
         0
       );
+    }
+  });
+
+  it("names the interval whose bar the pointer is over, at either edge of the bar", async () => {
+    // 🔴 Read against where each interval's band starts rather than where its bar stands, the
+    // right half of every bar named the next interval.
+    const drawing = await drawAt("medium", [series("Posts", [1, 2, 3])], {
+      chartStyle: "bars",
+    });
+    const bars = barsIn(drawing);
+    expect(bars).toHaveLength(3);
+    for (const [index, bar] of bars.entries()) {
+      for (const x of [bar.x + 1, bar.x + bar.width - 1]) {
+        await pointAt(drawing, x, 30);
+        expect(
+          screen.getByTestId("chart-tooltip"),
+          `the pointer at ${x}, over the bar of Day ${index + 1}`
+        ).toHaveTextContent(`Day ${index + 1}`);
+      }
     }
   });
 });

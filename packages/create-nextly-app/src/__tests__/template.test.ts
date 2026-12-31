@@ -8,14 +8,21 @@ import path from "path";
 import fs from "fs-extra";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+import type { Host } from "../plan/values";
 import type { DatabaseConfig } from "../types";
 import {
   copyTemplate,
   generatePackageJson,
   generateNpmrc,
   generatePnpmWorkspaceYaml,
+  hostingDependencies,
   NATIVE_BUILD_DEPENDENCIES,
 } from "../utils/template";
+import {
+  highestMajorIn,
+  lowestVersionIn,
+  satisfiesRange,
+} from "../utils/version-range";
 
 // Mock fs-extra
 vi.mock("fs-extra", () => ({
@@ -188,7 +195,9 @@ describe("generatePackageJson", () => {
     // No search-index step, and no `search:index`, because no template directory was passed —
     // so the generator saw a scaffold that does not receive the Pagefind builder. A template
     // that does ship it is covered in template-search-index.test.ts, against a real tree.
-    expect(result.scripts.build).toBe("nextly migrate && next build");
+    expect(result.scripts.build).toBe(
+      "nextly migrate --mode production && next build"
+    );
     expect(result.scripts["search:index"]).toBeUndefined();
     expect(result.scripts.start).toBe("next start");
     // Next.js 16 removed `next lint`, so that script fails in every project the generator
@@ -223,6 +232,94 @@ describe("generatePackageJson", () => {
     expect(pg.pnpm).toBeUndefined();
     expect(sqlite.pnpm).toBeUndefined();
   });
+});
+
+// ============================================================
+// Hosting packages
+// ============================================================
+
+describe("generatePackageJson (the host's packages)", () => {
+  const RANGE = hostingDependencies("vercel", "postgresql")[
+    "@vercel/functions"
+  ];
+  const dependenciesFor = async (
+    database: DatabaseConfig,
+    host?: Host
+  ): Promise<Record<string, string>> =>
+    JSON.parse(
+      await generatePackageJson(
+        "test",
+        database,
+        undefined,
+        "blank",
+        [],
+        undefined,
+        host
+      )
+    ).dependencies;
+
+  // On Vercel the PostgreSQL and MySQL adapters hand their pool to
+  // `attachDatabasePool` only when the app has `@vercel/functions`; without it
+  // a function is suspended with its idle connections still open.
+  it.each([
+    ["PostgreSQL", pgDatabase],
+    ["MySQL", mysqlDatabase],
+  ])("declares @vercel/functions on Vercel with %s", async (_label, db) => {
+    const declared = (await dependenciesFor(db, "vercel"))["@vercel/functions"];
+    // Defined first: a rule that added nothing would leave both undefined.
+    expect(declared).toBeDefined();
+    expect(declared).toBe(RANGE);
+  });
+
+  it.each([
+    ["Vercel with SQLite", sqliteDatabase, "vercel"],
+    ["a server with PostgreSQL", pgDatabase, "server"],
+    ["a host not chosen yet, with PostgreSQL", pgDatabase, "unsure"],
+    ["no host given, with PostgreSQL", pgDatabase, undefined],
+  ] as const)("declares no @vercel/functions for %s", async (_l, db, host) => {
+    expect(
+      (await dependenciesFor(db, host))["@vercel/functions"]
+    ).toBeUndefined();
+  });
+
+  // A yalc scaffold leaves Nextly's own packages out, not the registry ones.
+  it("declares it under yalc too", async () => {
+    const result = JSON.parse(
+      await generatePackageJson(
+        "test",
+        pgDatabase,
+        { kind: "yalc", cliVersion: "0.0.2-alpha.40" },
+        "blank",
+        [],
+        undefined,
+        "vercel"
+      )
+    );
+    expect(result.dependencies["@vercel/functions"]).toBeDefined();
+    expect(result.dependencies["@vercel/functions"]).toBe(RANGE);
+  });
+
+  // The range the scaffold declares has to install a version both adapters
+  // accept as their optional peer, or the package manager warns (or, with
+  // strict peers, refuses). It is held to one major, and that major's lowest
+  // version to the peer range: a `^X.Y.Z` / `>=X.Y.Z` alternative that admits
+  // the lowest version of a one-major range admits all of it.
+  it.each(["adapter-postgres", "adapter-mysql"])(
+    "stays inside the %s peer range for @vercel/functions",
+    adapter => {
+      const peer: string = JSON.parse(
+        readFileSync(
+          new URL(`../../../${adapter}/package.json`, import.meta.url),
+          "utf8"
+        )
+      ).peerDependencies["@vercel/functions"];
+      const lowest = lowestVersionIn(RANGE);
+
+      expect(lowest).toBeDefined();
+      expect(highestMajorIn(RANGE)).toBe(Number(lowest?.split(".")[0]));
+      expect(satisfiesRange(String(lowest), peer)).toBe(true);
+    }
+  );
 });
 
 // ============================================================
@@ -496,6 +593,8 @@ describe("copyTemplate", () => {
       projectType: "blank",
       targetDir: "/test/my-app",
       database: sqliteDatabase,
+      // pnpm, the only manager the file is written for.
+      packageManager: "pnpm",
     });
 
     const writeCall = mockWriteFile.mock.calls.find(

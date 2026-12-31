@@ -6,13 +6,18 @@
  * resolve them.
  */
 
+import { EMAIL_NOT_SENDING_NOTICE } from "../../domains/email/email-not-sending";
 import { EmailErrorCode } from "../../domains/email/errors";
 import { activeEmailRetention } from "../../domains/email/retention-config";
 import { getAttachmentLimits } from "../../domains/email/services/attachment-limits";
 import { EmailDeliveryService } from "../../domains/email/services/email-delivery-service";
 import type { EmailAttachmentSource } from "../../domains/email/services/email-service";
+import { siteEmailRule } from "../../domains/environments/catch-all/email-rule";
+import { siteHeldGate } from "../../domains/environments/held/gate";
+import { readStoredFile } from "../../domains/files/stored-files";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { runJobNow } from "../../domains/jobs/jobs-runner";
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { MetaRetentionGate } from "../../domains/retention/gate";
 import {
   buildRetentionRunner,
@@ -88,6 +93,10 @@ export function asAttachmentReadError(
 export function registerEmailServices(ctx: RegistrationContext): void {
   const { adapter, logger, config, storage } = ctx;
 
+  // The alert raised while the site's email isn't going out. Registered with
+  // the feature, so no boot can find email stuck without being able to say so.
+  registerNoticeKind(EMAIL_NOT_SENDING_NOTICE);
+
   // EmailDeliveryService — the durable record of what was sent. Registered
   // first because the provider service resolves it for test sends.
   container.registerSingleton<EmailDeliveryService>(
@@ -140,7 +149,9 @@ export function registerEmailServices(ctx: RegistrationContext): void {
         logger,
         // The Test button dispatches a real message, so it belongs in the
         // delivery log like any other send.
-        container.get<EmailDeliveryService>("emailDeliveryService")
+        container.get<EmailDeliveryService>("emailDeliveryService"),
+        // A test follows the site's email rule, as every send does.
+        siteEmailRule
       )
   );
 
@@ -211,6 +222,21 @@ export function registerEmailServices(ctx: RegistrationContext): void {
             throw asAttachmentReadError(err, limits.maxTotalBytes);
           }
         },
+        // A collection's private file, read as trusted code: who may attach
+        // which collection's files is the send's view's to decide, and a
+        // file that is not ready, or no longer there, reads as none. Capped
+        // at the email's own limit, as a media item is, so a collection that
+        // takes larger files never has one buffered only to be refused.
+        readFile: async file => {
+          const limits = getAttachmentLimits();
+          try {
+            return await readStoredFile(file.collection, file.id, {
+              maxBytes: limits.maxTotalBytes,
+            });
+          } catch (err) {
+            throw asAttachmentReadError(err, limits.maxTotalBytes);
+          }
+        },
       };
     }
 
@@ -225,7 +251,13 @@ export function registerEmailServices(ctx: RegistrationContext): void {
       // A queued email's first attempt: its job, run now through the same
       // claim a jobs trigger takes, so the two never attempt it twice.
       jobId =>
-        runJobNow(adapter, container.get<JobRegistry>("jobRegistry"), jobId)
+        runJobNow(adapter, container.get<JobRegistry>("jobRegistry"), jobId),
+      // Asked in front of every send: a held site keeps each email unsent.
+      siteHeldGate,
+      // Asked in front of every send, after the held gate: where the site's
+      // environment sends email (the log, its catch-all address, or as
+      // addressed).
+      siteEmailRule
     );
   });
 }

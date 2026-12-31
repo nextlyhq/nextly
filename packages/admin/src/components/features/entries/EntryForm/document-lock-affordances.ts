@@ -12,6 +12,7 @@
 import type { DocumentLockHolder } from "nextly/document-lock";
 
 import type { DocumentLockState } from "@admin/hooks/queries/useDocumentLock";
+import type { DocumentReadOnlyReason } from "@admin/lib/plugins/component-registry";
 
 /**
  * What this editor may do about a colleague's claim, short of taking it.
@@ -101,6 +102,13 @@ export interface DocumentLockAffordances {
   readonly actionsDisabled: boolean;
   /** What to say above the document, or null when there is nothing to say. */
   readonly notice: DocumentLockNotice | null;
+  /**
+   * Why the document is read-only for as long as it is open, where that is
+   * so: the person's access, or the removal of its collection or Single from
+   * code. Absent where it is read-only only for now (a colleague's claim, a
+   * lost connection), or not at all.
+   */
+  readonly readOnlyBecause?: DocumentReadOnlyReason;
 }
 
 /**
@@ -182,6 +190,7 @@ function holderLabel(holder: DocumentLockHolder): string | null {
  */
 const READ_ONLY_FOR_READER: DocumentLockAffordances = {
   readOnly: true,
+  readOnlyBecause: "access",
   actionsDisabled: false,
   notice: {
     tone: "reader",
@@ -200,6 +209,7 @@ const READ_ONLY_FOR_READER: DocumentLockAffordances = {
  */
 export const READ_ONLY_REMOVED_FROM_CODE: DocumentLockAffordances = {
   readOnly: true,
+  readOnlyBecause: "removed-from-code",
   actionsDisabled: false,
   notice: null,
 };
@@ -483,7 +493,7 @@ function claimAffordances(
 /**
  * What holds the document for what a plugin draws on its editor, a side panel
  * section, a replaced action or a tab, as both editors tell it: `readOnly`
- * where the fields and the language panel's copies into the form are held
+ * where the fields and a copy from another language are held
  * (`contentHeld`), and `actionsDisabled` where the built-in Delete is: a
  * colleague's claim or a past version on screen (`writesHeld`), a refused
  * publish's recovery, or a document removed from code, where the server

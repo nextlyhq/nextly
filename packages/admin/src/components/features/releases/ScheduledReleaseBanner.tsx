@@ -39,7 +39,7 @@ import { Badge } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useReleasesContaining } from "@admin/hooks/queries/useReleases";
-import { useCan } from "@admin/hooks/useCan";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import type { Release, ReleaseDocumentRef } from "@admin/types/releases";
 
 import {
@@ -48,6 +48,7 @@ import {
   useDocumentReleaseActions,
   winnerSentence,
 } from "./DocumentReleaseLines";
+import { ScheduledWorkDocumentStrip } from "./ScheduledWorkWarnings";
 import { useMinuteClock } from "./useMinuteClock";
 
 /** What a membership will do, said as the consequence rather than the verb. */
@@ -207,13 +208,42 @@ export interface ScheduledReleaseBannerProps {
   onDefaultLocale: boolean;
 }
 
-export function ScheduledReleaseBanner({
+/**
+ * The document's scheduled banner, with the warning that scheduled work is
+ * not running in its own strip above it while it is late or not running.
+ * The banner itself stays as it is: the strip is a second fact about the
+ * document, not a change to the first.
+ */
+export function ScheduledReleaseBanner(
+  props: ScheduledReleaseBannerProps
+): JSX.Element {
+  // The list endpoint is gated, so a reader who may not read releases must
+  // not issue a request whose only outcome is a 403 under every document they
+  // open. Asked of the admin's one releases capability: creating or
+  // publishing a release implies reading them, as the server decides it.
+  const canRead = useCurrentUserPermissions().capabilities.canViewReleases;
+  const { data } = useReleasesContaining(props.document, canRead);
+  return (
+    <>
+      {/* Only a release still to run is held up: a stopped one says so
+          itself, below. A reader who may not read releases is told by the
+          strip's own read, which names the document. */}
+      <ScheduledWorkDocumentStrip
+        document={props.document}
+        scheduledHere={(data?.items ?? []).some(
+          release => release.state === "scheduled"
+        )}
+      />
+      <ScheduledReleaseLines {...props} canRead={canRead} />
+    </>
+  );
+}
+
+function ScheduledReleaseLines({
   document,
   onDefaultLocale,
-}: ScheduledReleaseBannerProps): JSX.Element | null {
-  // The list endpoint is gated, so a reader without the grant must not issue a
-  // request whose only outcome is a 403 under every document they open.
-  const canRead = useCan("read-content-releases");
+  canRead,
+}: ScheduledReleaseBannerProps & { canRead: boolean }): JSX.Element | null {
   const { data, isError } = useReleasesContaining(document, canRead);
   // Moved on only while there is a release to show a time for: with none the
   // banner draws nothing, and must not draw the screen again every minute.

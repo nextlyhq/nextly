@@ -440,6 +440,30 @@ describe("the collection control", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
+  it("draws an alternate's collection read-only by its name, saying it is an alternate, and offers no choice", () => {
+    identity.mockReturnValue({
+      kind: "collection",
+      slug: "templates",
+      documentId: "a1",
+    });
+    render(
+      <Form
+        defaults={{ collection: null, alternateOf: "posts", address: null }}
+      />
+    );
+    const shown = screen.getByRole("textbox", { name: "Collection" });
+    expect(shown.getAttribute("aria-readonly")).toBe("true");
+    expect(shown.textContent).toBe("Posts posts");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(
+      screen.getByText(
+        "One of this collection's templates beside its default: entries pick it in their Design section."
+      )
+    ).toBeTruthy();
+    // Nothing is offered to choose, so the choices are never asked for.
+    expect(askedUnder(TEMPLATE_COLLECTION_CHOICES_ROUTE_PATH)).toEqual([]);
+  });
+
   it("chooses a new template's collection by name, storing its slug", async () => {
     renderField("");
     const trigger = screen.getByRole("combobox", { name: "Collection" });
@@ -480,6 +504,12 @@ describe("the collection control", () => {
       "Posts posts",
       "Events events",
     ]);
+  });
+
+  it("asks for the collection's name where the admin shows it, never its slug", () => {
+    expect(TYPE_SLUG_NOTE).toBe(
+      "Couldn't list the collections. Type the collection's name from its admin address, like “posts” in /admin/collections/posts, or reload the page to try again."
+    );
   });
 
   it("falls back to typing the slug when the choices cannot be read", () => {

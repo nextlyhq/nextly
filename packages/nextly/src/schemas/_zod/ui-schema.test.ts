@@ -44,7 +44,7 @@ describe("parseUiSchema", () => {
     // The builder's upload editor deliberately collects no relationTo (the
     // runtime always targets the media library), so the manifest must
     // accept the builder's default output or every builder upload field
-    // fails the mirror write while the DB apply succeeds.
+    // fails its save.
     const r = parseUiSchema({
       collections: [
         { slug: "pages", fields: [{ name: "hero", type: "upload" }] },
@@ -392,6 +392,93 @@ describe("a field with no name", () => {
     expect(parsed.success).toBe(false);
     expect(parsed.error?.issues.map(issue => issue.path.join("."))).toEqual([
       "collections.0.fields.0.fields.0.name",
+    ]);
+  });
+});
+
+describe("the review workflow a Builder entity names", () => {
+  const entry = (extra: Record<string, unknown>) => ({
+    slug: "news",
+    status: true,
+    versions: true,
+    fields: [{ name: "title", type: "text" }],
+    ...extra,
+  });
+
+  it("is kept on a collection and a Single, beside status and versions", () => {
+    const parsed = parseUiSchema({
+      version: 1,
+      collections: [entry({ workflow: "review" })],
+      singles: [entry({ slug: "home", workflow: "legal" })],
+    });
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data?.collections[0]?.workflow).toBe("review");
+    expect(parsed.data?.singles[0]?.workflow).toBe("legal");
+  });
+
+  it("is absent where an entity names none, as every existing file reads", () => {
+    const parsed = parseUiSchema({ version: 1, collections: [entry({})] });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.collections[0]).not.toHaveProperty("workflow");
+  });
+
+  it("is refused on a component, which has no entries of its own to review", () => {
+    const parsed = parseUiSchema({
+      version: 1,
+      components: [
+        {
+          slug: "seo",
+          workflow: "review",
+          fields: [{ name: "title", type: "text" }],
+        },
+      ],
+    });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map(issue => issue.message)).toEqual([
+      "'workflow' is not supported on components",
+    ]);
+  });
+
+  it("is refused when it is not a slug", () => {
+    const parsed = parseUiSchema({
+      version: 1,
+      collections: [entry({ workflow: "" })],
+    });
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe("the drafts a Builder entity keeps", () => {
+  it("is kept on a collection, beside the workflow that turned it on or after it is removed", () => {
+    const parsed = parseUiSchema({
+      version: 1,
+      collections: [
+        {
+          slug: "news",
+          status: true,
+          versions: true,
+          drafts: true,
+          fields: [{ name: "title", type: "text" }],
+        },
+      ],
+    });
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data?.collections[0]?.drafts).toBe(true);
+  });
+
+  it("is refused on a component", () => {
+    const parsed = parseUiSchema({
+      version: 1,
+      components: [
+        {
+          slug: "seo",
+          drafts: true,
+          fields: [{ name: "title", type: "text" }],
+        },
+      ],
+    });
+    expect(parsed.error?.issues.map(issue => issue.message)).toEqual([
+      "'drafts' is not supported on components",
     ]);
   });
 });

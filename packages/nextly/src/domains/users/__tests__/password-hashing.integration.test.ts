@@ -54,6 +54,8 @@ function dispatchAsAdmin(
   );
 }
 
+/** An origin to read a path-only invite link against: the site has no address set. */
+const SITE = "http://site.invalid";
 const PASSPHRASE = "Correct-Horse:Battery-Staple:2026-Phrase";
 const OTHER = "Str0ng-P@ssw0rd!";
 
@@ -248,9 +250,11 @@ describe.each(getConfiguredTestDialects())(
         name: "Invited",
         emailVerification: "admin-vouched",
       });
-      const token = new URL(created.invite?.link as string).searchParams.get(
-        "token"
-      );
+      // With no site address the link is a path alone, read against a placeholder origin.
+      const token = new URL(
+        created.invite?.link as string,
+        SITE
+      ).searchParams.get("token");
       await auth(t).acceptInvite(token as string, PASSPHRASE);
       await expectHashed(t, "invited@example.com", PASSPHRASE);
     });
@@ -414,9 +418,11 @@ describe.each(getConfiguredTestDialects())(
         name: "Invited",
         emailVerification: "admin-vouched",
       });
-      const token = new URL(created.invite?.link as string).searchParams.get(
-        "token"
-      );
+      // With no site address the link is a path alone, read against a placeholder origin.
+      const token = new URL(
+        created.invite?.link as string,
+        SITE
+      ).searchParams.get("token");
       await auth(t).acceptInvite(token as string, EDGED);
       await expectStoredAsTyped(t, "invited@example.com");
     });

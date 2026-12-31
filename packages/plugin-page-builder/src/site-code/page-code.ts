@@ -6,6 +6,7 @@
  * @module site-code/page-code
  */
 import { isPlainRecord } from "@nextlyhq/blocks-engine";
+import { currentSiteOrigin } from "@nextlyhq/plugin-sdk";
 
 /** A page's code as one document holds it: each place's text. */
 export interface HeldPageCode {
@@ -63,9 +64,30 @@ export function samePageCode(
  * write, as the request's origin stands for them in the editor's check.
  */
 export function appOrigin(address: string | undefined): string {
+  if (address === undefined) return UNSERVED_ORIGIN;
   try {
-    return new URL(address ?? "http://localhost").origin;
+    return new URL(address).origin;
   } catch {
-    return "http://localhost";
+    return UNSERVED_ORIGIN;
   }
 }
+
+/**
+ * The site's own origin page code is judged from on a write: core's answer
+ * for the request being handled (`currentSiteOrigin`: the configured address,
+ * else the request's known address), else an address nothing is served from,
+ * so only relative URLs count as the site's own. A forged `Host` is never the
+ * site's own. The one rule the field's check and the audit both judge by.
+ */
+export function siteOwnOrigin(): string {
+  return appOrigin(currentSiteOrigin() ?? undefined);
+}
+
+/**
+ * The site's own origin when no address is configured: one nothing can be
+ * served from (RFC 2606 reserves `.invalid`). A relative URL resolves to it
+ * and so counts as the site's own; any absolute URL, `http://localhost`
+ * included, is from elsewhere. A site can be served on any address, so
+ * none can be assumed to be its own.
+ */
+const UNSERVED_ORIGIN = "http://site.invalid";

@@ -18,6 +18,7 @@ import type { RequestActor } from "../../../auth/request-actor";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { keysToSnakeCase } from "../../../lib/case-conversion";
 import { stripImmutableSystemFields } from "../../../lib/immutable-system-fields";
+import { coerceDateFieldsToDate } from "../../../shared/lib/field-transform";
 import type { LocalizedFieldRef } from "../../i18n/companion-join";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
 import {
@@ -103,6 +104,10 @@ export function splitPendingChange(
       )
     )
   );
+  // A draft holds a date as text, as every JSON value; its column takes a Date,
+  // as an ordinary write gives it. These values are this function's own, so the
+  // stored draft keeps its text.
+  coerceDateFieldsToDate(rowValues, fields as FieldConfig[]);
   // A draft holds JSON-backed fields parsed, as reads do; the row stores them
   // encoded, as an ordinary write encodes them. Encoding is idempotent, so a
   // draft written before drafts held the read shape passes through unchanged.
@@ -119,7 +124,8 @@ export function splitPendingChange(
   if (!companion) return { main: payload, companion: {}, components };
   const { main, companion: companionValues } = splitLocalizedWrite(
     payload,
-    companion.localizedFields
+    companion.localizedFields,
+    "column"
   );
   return { main, companion: companionValues, components };
 }
@@ -194,20 +200,30 @@ export async function readCompanionValuesInTx(
   },
   parentId: string,
   locale: string,
-  mainRow?: Record<string, unknown>
+  mainRow?: Record<string, unknown>,
+  /**
+   * Read the row under a lock, as it stands now (`forUpdate`), for a caller
+   * judging a write by it: on MySQL a plain read answers from the snapshot
+   * the transaction's first plain read fixed. SQLite's builder takes none.
+   */
+  options: { forUpdate?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   const table = companion.table as Record<string, Column>;
   const drizzle = tx.getDrizzle<{
     select: () => {
       from: (t: unknown) => {
-        where: (c: unknown) => Promise<Record<string, unknown>[]>;
+        where: (c: unknown) => Promise<Record<string, unknown>[]> & {
+          for?: (strength: "update") => Promise<Record<string, unknown>[]>;
+        };
       };
     };
   }>();
-  const rows = await drizzle
+  const query = drizzle
     .select()
     .from(companion.table)
     .where(and(eq(table._parent, parentId), eq(table._locale, locale)));
+  const rows =
+    options.forUpdate && query.for ? await query.for("update") : await query;
   const row = rows[0];
   if (!row) return {};
   const refs = companion.localizedFields.some(field => field.sharedStructure)

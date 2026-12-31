@@ -15,6 +15,7 @@ import { vi } from "vitest";
 import { GET as listCollectionsSchema } from "../../../api/collections-schema";
 import { createMediaHandlers } from "../../../api/media-handlers";
 import { container } from "../../../di/container";
+import { requireNextly } from "../../../direct-api/nextly";
 import { CollectionAccessService } from "../../../domains/collections/services/collection-access-service";
 import { checkSingleAccess } from "../../../domains/singles/services/single-query-service";
 import {
@@ -393,8 +394,15 @@ function directCaller(who: CallerHandle) {
 }
 
 type Nextly = World["t"]["nextly"];
-type DirectCaller = ReturnType<typeof directCaller>;
-type CheckedCaller = ReturnType<typeof checkedCallerOf>;
+/**
+ * The access options a Direct API call carries: the caller as the checked
+ * door names one, or none at all, as a site's own server code calls it.
+ */
+type CheckedCaller = Partial<ReturnType<typeof checkedCallerOf>>;
+type DirectCaller = ReturnType<typeof directCaller> | CheckedCaller;
+
+/** No access options: no caller named and no trust asked for. */
+const NO_ACCESS_OPTIONS: CheckedCaller = {};
 
 /** The Direct API call each collection action is, on `collection` and `id`. */
 const DIRECT_CALLS: Record<
@@ -481,15 +489,53 @@ const DIRECT_SYSTEM_WRITES: Partial<
   },
 };
 
-async function direct(world: World, row: Row, who: CallerHandle) {
-  const nextly = world.t.nextly;
-  const as = directCaller(who);
+function direct(world: World, row: Row, who: CallerHandle) {
+  return directAs(
+    world.t.nextly,
+    world,
+    row,
+    "direct",
+    directCaller(who),
+    checkedCallerOf(who)
+  );
+}
+
+/**
+ * The Direct API called with no access options at all, as a site's own server
+ * code calls it: the visitor's row asked with nobody named and no trust asked
+ * for, on rows of its own. Through the instance a site's code reaches
+ * (`requireNextly()`), not the test's own trusted handle.
+ */
+function directDefault(world: World, row: Row) {
+  return directAs(
+    requireNextly(),
+    world,
+    row,
+    "direct-default",
+    NO_ACCESS_OPTIONS,
+    NO_ACCESS_OPTIONS
+  );
+}
+
+/**
+ * The Direct API asked the row's call at `door`'s rows, with `as` on
+ * collection and Single calls and `system` on the namespaces a principal
+ * cannot call.
+ */
+async function directAs(
+  nextly: Nextly,
+  world: World,
+  row: Row,
+  door: Door,
+  as: DirectCaller,
+  system: CheckedCaller
+) {
   const systemWrite = DIRECT_SYSTEM_WRITES[row.target]?.[row.action];
   if (systemWrite) {
     // Never a principal, as the reads. The gate let it through when it
     // answers anything but a refusal: a queued email that does not exist.
     try {
-      await systemWrite(nextly, checkedCallerOf(who));
+      await systemWrite(nextly, system);
     } catch (error) {
       if ((error as { code?: unknown })?.code !== "NOT_FOUND") throw error;
     }
@@ -499,10 +545,10 @@ async function direct(world: World, row: Row, who: CallerHandle) {
     row.action === "read" ? DIRECT_SYSTEM_READS[row.target] : undefined;
   if (systemRead) {
     // Never a principal: the table asks these reads of the callers REST names.
-    await systemRead(nextly, checkedCallerOf(who));
+    await systemRead(nextly, system);
     return "A";
   }
-  const { slug, id } = addressOf(world, row, "direct");
+  const { slug, id } = addressOf(world, row, door);
   if (row.target === "single") {
     if (row.action === "read") await nextly.findSingle({ slug, ...as });
     else
@@ -610,7 +656,9 @@ async function website(world: World, row: Row, who: CallerHandle) {
     collectionOf(row.rule, row.setup),
     "probe",
     {
-      nextly: world.t.nextly,
+      // The instance a site's rendering code reaches, never the test's own
+      // trusted handle.
+      nextly: requireNextly(),
       ...(who.user ? { user: who.user } : {}),
     }
   );
@@ -662,27 +710,40 @@ function serviceProbe(
   row: Row,
   who: CallerHandle,
   slug: string,
-  id: string
+  id: string,
+  door: Door
 ): Promise<Response> {
   const search = `?id=${encodeURIComponent(id)}`;
   const person = personRoute(row.caller);
+  // The default door's route passes the service no options at all.
+  const route =
+    door === "service-default"
+      ? "default-service"
+      : row.caller === "visitor"
+        ? "public-service"
+        : "service";
   return person
     ? runPersonRoute(`${person}/${slug}/${row.action}`, search, who.headers)
-    : pluginRequest(
-        [
-          "probe",
-          row.caller === "visitor" ? "public-service" : "service",
-          slug,
-          row.action,
-        ],
-        who.headers,
-        search
-      );
+    : pluginRequest(["probe", route, slug, row.action], who.headers, search);
 }
 
-async function service(world: World, row: Row, who: CallerHandle) {
-  const { slug, id } = addressOf(world, row, "service");
-  const res = await serviceProbe(row, who, slug, id);
+function service(world: World, row: Row, who: CallerHandle) {
+  return serviceAt(world, row, who, "service");
+}
+
+/** A plugin service called with no `as` and no caller, on rows of its own. */
+function serviceDefault(world: World, row: Row, who: CallerHandle) {
+  return serviceAt(world, row, who, "service-default");
+}
+
+async function serviceAt(
+  world: World,
+  row: Row,
+  who: CallerHandle,
+  door: Door
+) {
+  const { slug, id } = addressOf(world, row, door);
+  const res = await serviceProbe(row, who, slug, id, door);
   if (res.status !== 200) {
     await noteResponse(res);
     return String(res.status);
@@ -692,7 +753,7 @@ async function service(world: World, row: Row, who: CallerHandle) {
   // As at REST and the Direct API: a refused call naming one entry is
   // compared with the same call for an entry that does not exist.
   if (!reply.ok && BY_ID.has(row.action)) {
-    await noteServiceMissing(row, who, slug);
+    await noteServiceMissing(row, who, slug, door);
   }
   return answer;
 }
@@ -701,9 +762,10 @@ async function service(world: World, row: Row, who: CallerHandle) {
 async function noteServiceMissing(
   row: Row,
   who: CallerHandle,
-  slug: string
+  slug: string,
+  door: Door
 ): Promise<void> {
-  const res = await serviceProbe(row, who, slug, ABSENT_ID);
+  const res = await serviceProbe(row, who, slug, ABSENT_ID, door);
   if (res.status !== 200) {
     noteMissingRefusal(await refusalOf(res));
     return;
@@ -1287,6 +1349,8 @@ const ADAPTERS: Record<
   capabilities,
   bulk,
   sample,
+  "direct-default": directDefault,
+  "service-default": serviceDefault,
 };
 
 /**
