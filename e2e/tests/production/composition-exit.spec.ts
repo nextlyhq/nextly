@@ -337,7 +337,13 @@ test.describe("the composition exit tests", () => {
       .getByRole("button", { name: "Add", exact: true });
     if ((await add.getAttribute("aria-pressed")) !== "true") await add.click();
     await page.getByRole("tab", { name: "Sections" }).click();
-    const tile = page.getByRole("option", { name: patternTitle, exact: true });
+    // The tile is named by the section's title and the mark it draws, which
+    // tells the author that adding it adds a copy.
+    const tile = page.getByRole("option", {
+      name: `${patternTitle}, Copy`,
+      exact: true,
+    });
+    await expect(tile.getByText("Copy", { exact: true })).toBeVisible();
     await tile.click();
     await tile.click();
     const saved = page.waitForResponse(

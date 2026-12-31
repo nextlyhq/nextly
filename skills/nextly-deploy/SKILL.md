@@ -8,7 +8,7 @@ description: >-
   Also use when a deployed Nextly app has missing tables, refuses to start,
   or loses uploaded files.
 metadata:
-  nextly-version: 0.0.2-alpha.106.7
+  nextly-version: 0.0.2-alpha.106.10
 ---
 
 # Deploy a Nextly project
@@ -164,12 +164,13 @@ token. Pick one of these; both refuse once an admin exists.
 
 - **The setup token, after deploying.** Either set your own token before the
   deploy, as `NEXTLY_SETUP_TOKEN` (at least 43 characters with at least 16
-  distinct ones; `npx --no nextly setup token --generate --reveal` prints one), or let
-  Nextly generate one: the first production start prints a line beginning
-  `[nextly] SETUP TOKEN` to the server's output (on Vercel, the runtime logs).
-  Then open `/admin/setup` on the live site and enter it. A generated token
-  lasts 24 hours and one setup; `npx --no nextly setup token --reveal`, run with the
-  production environment, replaces a lost one.
+  distinct ones; `npx --no nextly setup token --generate --reveal` prints one), or
+  make one after: `npx --no nextly setup token --reveal`, run with the production
+  environment, stores one in the production database and prints it. A server
+  start never prints a token; it logs a line beginning `[nextly] SETUP TOKEN`
+  that says setup is waiting for one. Then open `/admin/setup` on the live site
+  and enter it. A generated token lasts 24 hours and one setup; run the command
+  again for a new one, and the one before stops working.
 - **The CLI, before or after deploying.** With the production environment
   (`DATABASE_URL`, and every other variable the config reads):
 

@@ -40,7 +40,13 @@ import { join, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { defineCollection, text } from "../../../config";
 import { CORE_OPERATIONS } from "../../../operations/core";
+import { takenNouns } from "../../../operations/core/content/taken-nouns";
+import {
+  contentEntities,
+  contentViews,
+} from "../../../operations/core/content/views";
 import type { OperationDefinition } from "../../../operations/definition";
 import { assembleOperationList } from "../../../operations/list";
 import { readOperation } from "../../../operations/__tests__/fixtures";
@@ -136,6 +142,7 @@ function deps(
         })
       ).operations;
     },
+    views: () => Promise.resolve([]),
     handCommands: () => [],
     packageManager: "npm",
     packageStep: version => ({
@@ -191,6 +198,44 @@ function record(): Record<string, Record<string, string[]>> {
 }
 
 describe("nextly agents setup", () => {
+  it("writes an ask rule for each command of the project's own that saves", async () => {
+    useTools(".claude", ".codex");
+    const configs: (string | undefined)[] = [];
+    const views = contentViews(
+      contentEntities({
+        collections: [
+          defineCollection({
+            slug: "posts",
+            fields: [text({ name: "title" })],
+          }),
+        ],
+      }),
+      CORE_OPERATIONS,
+      takenNouns(CORE_OPERATIONS)
+    );
+    const { world } = deps({
+      views: config => {
+        configs.push(config);
+        return Promise.resolve(views);
+      },
+    });
+    await setup({}, world);
+
+    const { ask, allow } = json(".claude/settings.json").permissions as Record<
+      "ask" | "allow",
+      string[]
+    >;
+    for (const words of ["posts create", "content posts update"]) {
+      expect(
+        ask.filter(rule => rule.includes(` ${words} `)),
+        words
+      ).not.toEqual([]);
+    }
+    expect(allow.join("\n")).not.toContain("posts");
+    // From the same configuration as the operations.
+    expect(configs).toEqual([undefined]);
+  });
+
   it("shows one question listing every file, entry and rule for each tool found, the package and the record", async () => {
     useTools(".claude", ".cursor", ".codex");
     const { world, seen } = deps();

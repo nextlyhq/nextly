@@ -64,10 +64,10 @@ function schemaWithAutosave(enabled: boolean): SingleSchema {
 
 /** Edits the title and lets the recording delay pass several times over. */
 async function editTitle(container: HTMLElement): Promise<void> {
-  const input = container.querySelector<HTMLInputElement>(
-    'input[name="title"]'
+  const input = container.querySelector<HTMLTextAreaElement>(
+    'textarea[name="title"]'
   );
-  if (!input) throw new Error("the title input did not render");
+  if (!input) throw new Error("the title did not render");
   fireEvent.change(input, { target: { value: "Changed" } });
   await act(async () => {
     vi.advanceTimersByTime(DEBOUNCE * 10);

@@ -1540,6 +1540,48 @@ export { fieldPartsHaveEditRules } from "nextly";
 export type { FieldPartsCheck } from "nextly";
 
 /**
+ * @experimental What a route's caller is shown of the suggestions AI made for
+ *   one entry (`AISuggestionAsked`: the field, the value proposed, the
+ *   fields it was made from and the person it was made for): the field's value
+ *   now and whether an accept is live at once (`AISuggestionShown`), or null for one they aren't to be told of. They are shown one where
+ *   they may change its field, and are shown the whole of that field and of
+ *   every field it was made from, by today's rules; and where one of those has
+ *   changed since, or its run was given an input, only as the person it was
+ *   made for. Null is the one answer
+ *   for every reason, an entry that isn't there included, so a route passes it
+ *   on as "not found" and never counts it. `aiSuggestionToAccept` answers one of them for its person to
+ *   accept (`AISuggestionToAccept`): the same of it, and a `save` that puts
+ *   the value proposed in the field as their own draft, or as their own live
+ *   save where the entry keeps none (`goesLive`), with what the plugin
+ *   writes of its own in the same transaction. Tell the person before a save that goes live. An API key is
+ *   refused; whether anybody else acts for the person is the route's to ask
+ *   first.
+ */
+export { aiSuggestionsShownTo, aiSuggestionToAccept } from "nextly";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "nextly";
+
+/**
+ * @experimental The fields of one entry that a route's caller is shown there
+ *   and may change, any waiting draft in place: whom to tell of what AI put in
+ *   them. None for an entry that isn't there or that they may not read.
+ */
+export { aiFieldsShownTo } from "nextly";
+
+/**
+ * @experimental Which waiting AI suggestions have nothing left to wait beside
+ *   (`AISuggestionPlace`: a collection, an entry id and a field): the field is
+ *   no longer the collection's, or the entry was deleted for good. An entry in
+ *   the trash is still there. For the clean-up of a plugin that keeps
+ *   suggestions; it asks nobody's permission.
+ */
+export { aiSuggestionsLeftBehind } from "nextly";
+export type { AISuggestionPlace } from "nextly";
+
+/**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
  * The component-registration runtime lives on `@nextlyhq/plugin-sdk/admin`.
  *
@@ -2121,6 +2163,52 @@ export type {
   PluginJobsNamespace,
   QueueJobArgs,
   QueueJobResult,
+} from "nextly";
+
+/**
+ * @experimental Long-running work a plugin declares: kinds of run.
+ *
+ * A plugin declares a kind with `defineRunKind` in `contributes.runKinds`,
+ * named in its own namespace (`<plugin slug>.<name>`), and starts, reads and
+ * steers runs of its own kinds through `ctx.services.runs`
+ * (`PluginRunsService`). A run does its work in bounded steps on the site's
+ * jobs runner and keeps its place between passes. A step may pause its run
+ * with a reason (`RunStepOutcome.pause`) or put its next pass off
+ * (`retryAt`, at most `RUN_RETRY_AT_MOST_MS` ahead). A kind may run every
+ * step as the person who started the run (`runAs`), judged again before
+ * each step, and may narrow who may steer its runs from the command line
+ * (`maySteer`).
+ *
+ * Held experimental until the first first-party plugin ships a kind: the
+ * step contract is core's own and settled, but the plugin-facing shapes have
+ * no exerciser outside this repository's tests yet. Intended to become
+ * stable once one does. See STABILITY.md.
+ */
+export {
+  defineRunKind,
+  RUN_PAUSE_TEXT_MOST,
+  RUN_RETRY_AT_MOST_MS,
+  RUN_STARTER_NO_LONGER_STANDS,
+  PLUGIN_RUN_DRIVE_NOW_MAX_MS,
+} from "nextly";
+/** @experimental See `defineRunKind`. */
+export type {
+  DataRunState,
+  NoRunner,
+  PluginListRuns,
+  PluginRunsService,
+  PluginStartRun,
+  RunAsCaller,
+  RunAsNeeds,
+  RunCounts,
+  RunJson,
+  RunKind,
+  RunPauseReason,
+  RunStart,
+  RunStepContext,
+  RunStepOutcome,
+  RunSteerer,
+  RunView,
 } from "nextly";
 
 /**

@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen } from "@admin/__tests__/utils";
-import { documentApiAddress } from "@admin/hooks/useEntryJSON";
+import { documentApiAddress } from "@admin/lib/document-api-address";
 
 import { DetailsSection } from "../DetailsSection";
 

@@ -410,6 +410,9 @@ const { ContentPage, generateMetadata, generateStaticParams } =
   });
 
 export { generateMetadata, generateStaticParams };
+// Under Cache Components, the route may wait for its page:
+// https://nextlyhq.com/docs/page-builder#let-the-route-wait-for-its-page
+export const instant = false;
 export default ContentPage;
 ```
 
