@@ -26,8 +26,14 @@ export const SUGGESTIONS_CLEANUP_SCHEDULE: PluginSchedule = {
   job: SUGGESTIONS_CLEANUP_JOB,
 };
 
-/** Where a pass that ran out of time stopped: the last id it looked at, null before the first. */
-const STOPPED = z.object({ after: z.string().max(36).nullable() });
+/** Where a pass that ran out of time stopped. */
+type Stopped = {
+  /** The last id it looked at, null before the first. */
+  after: string | null;
+};
+const STOPPED: z.ZodType<Stopped> = z.object({
+  after: z.string().max(36).nullable(),
+});
 
 /**
  * One pass of the clean-up: suggestions that have waited
@@ -42,8 +48,8 @@ export async function suggestionsPass(
   now: Date,
   deadline: Date,
   from: string | null = null,
-  batch = BATCH
-): Promise<"done" | z.infer<typeof STOPPED>> {
+  batch: number = BATCH
+): Promise<"done" | Stopped> {
   const outOfTime = () => Date.now() >= deadline.getTime();
   const before = new Date(now.getTime() - SUGGESTION_KEEP_DAYS * DAY_MS);
   while ((await discardOlder(db, before, batch)) === batch) {
