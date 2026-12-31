@@ -683,15 +683,22 @@ describe.each(getConfiguredTestDialects())(
             roles: [],
             claims: { tenant: "acme" },
           });
-        expect(
-          await codeOf(
-            site.runs.start({
-              kind: "test-runs.count",
-              input: { total: 1 },
-              as: await claimed(),
-            })
-          )
-        ).toBe("INVALID_INPUT");
+        // Taken off the caller afterwards, the claims were carried all the same.
+        const replaced = await claimed();
+        replaced.user = { id: replaced.user.id };
+        const deleted = await claimed();
+        delete deleted.user.tenant;
+        for (const as of [await claimed(), replaced, deleted]) {
+          expect(
+            await codeOf(
+              site.runs.start({
+                kind: "test-runs.count",
+                input: { total: 1 },
+                as,
+              })
+            )
+          ).toBe("INVALID_INPUT");
+        }
         expect(await site.runs.list()).toEqual([]);
 
         const taken = await site.runs.start({

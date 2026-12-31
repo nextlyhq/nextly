@@ -10,12 +10,12 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { carriesClaims } from "../../../../auth/authenticated-caller";
 import { keyOfScope, scopeKeyId } from "../../../../auth/authenticated-scope";
 import { buildUserContext } from "../../../../auth/user-context";
 import { agentKeyAttribution } from "../../../agent-access/caller/agent-key";
 import type { ApiKeyStanding } from "../../../auth/services/api-key-service";
 import {
-  carriesClaims,
   inputWithoutRunAs,
   RUN_AS_INPUT_KEY,
   runAsResolver,

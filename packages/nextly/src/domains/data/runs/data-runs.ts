@@ -23,6 +23,7 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { carriesClaims } from "../../../auth/authenticated-caller";
 import { NextlyError } from "../../../errors";
 import type { DataRunRunner } from "../../../schemas/data-runs/types";
 import type { ReadCaller } from "../../../services/dashboard/readable-resources";
@@ -32,7 +33,6 @@ import { enqueueInTransaction } from "../../jobs/jobs-repository";
 
 import { DATA_RUN_JOB_SLUG, handedToPass } from "./data-run-job";
 import {
-  carriesClaims,
   liveRunAsReads,
   runAsResolver,
   starterOf,

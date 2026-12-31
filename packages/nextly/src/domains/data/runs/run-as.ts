@@ -312,19 +312,6 @@ export function keepsStarter(input: RunJson | null): boolean {
   return input !== null && Object.hasOwn(input, RUN_AS_INPUT_KEY);
 }
 
-/** The fields core itself gives a caller's `user` (`buildUserContext`). */
-const OWN_USER_FIELDS = new Set(["id", "name", "email", "roles", "role"]);
-
-/**
- * Whether `caller`'s sign-in carried claims of its own, which a rule may
- * decide on: anything on its user beyond what core itself gives one.
- */
-export function carriesClaims(caller: ReadCaller): boolean {
-  return Object.entries(caller.user).some(
-    ([field, value]) => value !== undefined && !OWN_USER_FIELDS.has(field)
-  );
-}
-
 /** A run's input as a step or a plugin is shown it: without core's key. */
 export function inputWithoutRunAs(input: RunJson): RunJson {
   if (!Object.hasOwn(input, RUN_AS_INPUT_KEY)) return input;
