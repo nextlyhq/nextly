@@ -14,6 +14,11 @@ Every run of your kinds shows up wherever runs are followed: `nextly jobs list`,
 ```ts
 import { defineRunKind, definePlugin } from "@nextlyhq/plugin-sdk";
 
+/** Your own work, for one entry. */
+async function reindexOne(id: string): Promise<void> {
+  // ...
+}
+
 const reindex = defineRunKind<{ ids: string[] }, { next: number }>({
   kind: "acme-search.reindex",
   async start(input) {
@@ -55,13 +60,13 @@ Each step starts from the position the last saved step returned, does a bounded 
 
 `ctx.services.runs` sees only your plugin's own kinds:
 
-| Method                            | Does                                                                                                                         |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `start({ kind, input, as })`      | Records a run queued for the jobs runner. `as` is who starts it (below).                                                     |
-| `get(id)`                         | One of your runs, or `null`.                                                                                                 |
-| `list({ kind, states })`          | Your runs, newest first, 20 at a time unless told (at most 100).                                                             |
-| `cancel(id)`                      | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.              |
-| `resume(id)`                      | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped.                                     |
+| Method                            | Does                                                                                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start({ kind, input, as })`      | Records a run queued for the jobs runner. `as` is who starts it (below).                                                                    |
+| `get(id)`                         | One of your runs, or `null`.                                                                                                                |
+| `list({ kind, states })`          | Your runs, newest first, 20 at a time unless told (at most 100).                                                                            |
+| `cancel(id)`                      | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.                             |
+| `resume(id)`                      | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped.                                                    |
 | `driveNow(id, { maxDurationMs })` | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due. |
 
 A run of another plugin's kind, or of Nextly's own, reads as not there: `get` answers `null`, `list` leaves it out, and `cancel`, `resume` and `driveNow` refuse it as `NOT_FOUND`. Starting a kind that isn't yours is refused as `FORBIDDEN`.
@@ -84,22 +89,40 @@ A step may finish, pause or wait, but only one of them.
 A kind that declares `runAs` runs every step as the person who started the run, or the API key they started it on:
 
 ```ts
+import { defineRunKind } from "@nextlyhq/plugin-sdk";
+
 const altText = defineRunKind<{ ids: string[] }, { next: number }>({
   kind: "acme-media.alt-text",
   runAs: { permissions: ["use-ai", "run-bulk-ai-jobs"] },
-  // ...
+  async start() {
+    return { position: { next: 0 }, stage: "writing", counts: {} };
+  },
   async step({ input, position, runAs }) {
-    // `runAs` is the caller, as an enforced read takes it.
-    // ...
+    // Do the work for `input.ids[position.next]` here. `runAs` is the caller,
+    // as an enforced read takes it.
+    const next = position.next + 1;
+    return {
+      position: { next },
+      stage: "writing",
+      counts: {},
+      ...(next >= input.ids.length ? { finished: { result: {} } } : {}),
+    };
   },
 });
+```
 
-// In your route: start it as the caller.
-await ctx.services.runs.start({
-  kind: "acme-media.alt-text",
-  input: { ids },
-  as: await ctx.caller.identity(),
-});
+In your route, start it as the caller:
+
+```ts
+handler: async (req, ctx) => {
+  const { ids } = await req.json();
+  const run = await ctx.services.runs.start({
+    kind: "acme-media.alt-text",
+    input: { ids },
+    as: await ctx.caller.identity(),
+  });
+  return Response.json({ id: run.id }, { status: 202 });
+},
 ```
 
 Pass `as` the very answer of `ctx.caller.identity()`. Such a run goes on after its request has ended, so it begins only for somebody signed in when it was asked for: a caller you write by hand, copy or change is refused, however well you know the person. An AI app a person connected acts within what they allowed it and only until they end it, which a run can't be held to, so an AI app can't start one.
