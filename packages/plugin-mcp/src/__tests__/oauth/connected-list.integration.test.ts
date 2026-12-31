@@ -28,16 +28,18 @@ import {
   bootSignIn,
   CLIENT_ID,
   connected,
+  type Credential,
   endInstall,
   exchange,
   HOST,
   ISSUER,
+  LOOPBACK,
   READ_POSTS,
   refresh,
   RESOURCE,
-  standing,
-  type Credential,
   type SignInInstall,
+  siteOpens,
+  standing,
 } from "./sign-in-install";
 
 const MINUTE = 60_000;
@@ -319,6 +321,71 @@ describe.each(getConfiguredTestDialects())(
       // The person's other connection to the same app stands.
       expect(await standing(install, other.accessToken)).toBe("stands");
       expect((await revoke(install, made)).status).toBe(404);
+    });
+
+    it("leaves the person's other apps, and other people's, at work", async () => {
+      const install = await bootSignIn(dialect);
+      const second = await anotherPerson(install);
+      const revoked = await connected(install);
+      const [made = ""] = install.recorder.connections.keys();
+      const theirs = await connected(install, undefined, second.credential);
+      // Another app of the same person's, which returns to their computer.
+      const { clientId } = await addedByHand(install);
+      const app = { client_id: clientId, redirect_uri: LOOPBACK };
+      const { code = "" } = appAnswer(
+        await allow(install, await begin(install, app))
+      );
+      const desk = await exchange(install, code, app);
+      expect(desk.status, JSON.stringify(desk.json)).toBe(200);
+
+      expect((await revoke(install, made)).status).toBe(200);
+
+      expect(await standing(install, revoked.accessToken)).toBe("revoked");
+      expect(await standing(install, theirs.accessToken)).toBe("stands");
+      expect(await standing(install, String(desk.json.access_token))).toBe(
+        "stands"
+      );
+      const goesOn = [
+        await refresh(install, theirs.refreshToken),
+        await refresh(install, String(desk.json.refresh_token), {
+          client_id: clientId,
+        }),
+      ];
+      for (const { status, json } of goesOn) {
+        expect(status, JSON.stringify(json)).toBe(200);
+        expect(await standing(install, String(json.access_token))).toBe(
+          "stands"
+        );
+      }
+      expect((await shown(install)).items.map(({ name }) => name)).toEqual([
+        "Desk",
+        "Chat Helper",
+      ]);
+    });
+
+    it("can be revoked while AI access is Off, and stays out once it is on again", async () => {
+      const install = await bootSignIn(dialect);
+      const revoked = await connected(install);
+      const kept = await connected(install);
+      const [made = ""] = install.recorder.connections.keys();
+      await siteOpens(install, "drafts", "off");
+
+      // Nobody is let in, and what is connected is still listed.
+      for (const { accessToken, refreshToken } of [revoked, kept]) {
+        expect(await standing(install, accessToken)).toBe("ai-access-off");
+        expect((await refresh(install, refreshToken)).json).not.toHaveProperty(
+          "access_token"
+        );
+      }
+      expect((await shown(install)).total).toBe(2);
+      expect((await revoke(install, made)).status).toBe(200);
+      expect((await shown(install)).total).toBe(1);
+
+      await siteOpens(install, "off", "drafts");
+      expect(await standing(install, revoked.accessToken)).toBe("revoked");
+      expect((await refresh(install, revoked.refreshToken)).status).toBe(400);
+      expect(await standing(install, kept.accessToken)).toBe("stands");
+      expect((await refresh(install, kept.refreshToken)).status).toBe(200);
     });
 
     it("gives no tokens for a code of a connection revoked before it was picked up", async () => {

@@ -124,7 +124,8 @@ export function splitPendingChange(
   if (!companion) return { main: payload, companion: {}, components };
   const { main, companion: companionValues } = splitLocalizedWrite(
     payload,
-    companion.localizedFields
+    companion.localizedFields,
+    "column"
   );
   return { main, companion: companionValues, components };
 }

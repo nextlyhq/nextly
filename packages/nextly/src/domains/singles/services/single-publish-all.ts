@@ -3530,6 +3530,7 @@ export class SinglePublishAllService extends BaseService {
     return liveSharedSingle(
       tx,
       {
+        dialect: this.dialect,
         fieldGroupDataService: this.fieldGroupDataService,
         deserialize: row =>
           reader.deserializeJsonFields(

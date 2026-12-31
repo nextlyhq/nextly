@@ -54,9 +54,13 @@ const STATEMENT_HOLDER = join(
 
 const quiet = { warn: () => {}, info: () => {} };
 
-const LEASE_SECONDS = 2;
-/** Long enough past a 2 s lease for the holder's row to have lapsed. */
-const PAST_THE_LEASE_MS = 2_500;
+/**
+ * Short, so a stopped holder's lock lapses soon, and long enough that a whole second lost to a
+ * clock that counts seconds leaves the lease above what a holder needs in hand.
+ */
+const LEASE_SECONDS = 5;
+/** Long enough past the lease for the holder's row to have lapsed. */
+const PAST_THE_LEASE_MS = LEASE_SECONDS * 1_000 + 500;
 
 const SERVERS = LOCK_DIALECTS.filter(
   (dialect): dialect is Exclude<SupportedDialect, "sqlite"> =>
