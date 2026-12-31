@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import {
   NextlyError,
   respondDoc,
@@ -14,8 +12,6 @@ import { z } from "zod";
 
 import { TASK_NAMED } from "../budgets/rules";
 import { jsonBody } from "../keys/routes";
-import { monthOf } from "../ledger/month";
-import { KEEP_MONTHS, oldestKeptMonth } from "../ledger/rollup";
 import type { AIRuntime } from "../runtime";
 
 import {
@@ -28,18 +24,12 @@ import {
   readerOf,
   shownJob,
 } from "./access";
-import { assertRoom, budgetsLeft } from "./budgets";
+import { assertRoom } from "./budgets";
+import { askedOf, bulkTask, confirmedOf, estimateJob } from "./estimate";
+import type { JobTask } from "./job";
+import { stillCounted } from "./ledger";
 import {
-  askedOf,
-  bulkTask,
-  confirmedOf,
-  estimatedAt,
-  estimateJob,
-  planOf,
-} from "./estimate";
-import { BULK_KIND, jobInputOf, type JobInput, type JobTask } from "./job";
-import { costKept } from "./price";
-import {
+  endedRuns,
   frontOf,
   inTurn,
   jobInFront,
@@ -48,8 +38,8 @@ import {
   queuesOf,
   sameTask,
   startedBefore,
-  type LiveJob,
 } from "./queue";
+import { startConfirmed } from "./start";
 import {
   jobDetail,
   jobOf,
@@ -59,14 +49,13 @@ import {
   type JobDetail,
   type JobView,
 } from "./view";
+import { TOO_OLD_PAUSE } from "./words";
 
 /** A job is its starter's and the managers' to see: no cache keeps an answer. */
 const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
 
-/** The most jobs a list answers, and how many of the newest that are over it looks among. */
+/** The most jobs a list answers. */
 const LIST_MOST = 20;
-const PAGE = 100;
-const PAGES = 5;
 
 /** One task, by both of its names, or every task. */
 const LIST_QUERY = z
@@ -108,197 +97,28 @@ async function detailOf(
   });
 }
 
-/**
- * Whether `run` is the job `asked` asks for: `person`'s own, of the same
- * estimate, on the same API key or signed in alike. One asked to stop isn't: it
- * does no more than the entry under way.
- */
-function isSameJob(
-  run: RunView,
-  person: string | null,
-  asked: JobInput
-): boolean {
-  const input = jobInputOf(run.input);
-  return (
-    run.startedBy === person &&
-    !run.cancelRequested &&
-    input?.confirm === asked.confirm &&
-    input.startedOn === asked.startedOn
-  );
-}
-
-/** The {@link isSameJob} jobs `person` has going, the first started first. */
-async function sameJobs(
-  ctx: PluginRouteContext,
-  person: string | null,
-  asked: JobInput
-): Promise<readonly RunView[]> {
-  const place = ({ run, position }: LiveJob) => ({
-    id: run.id,
-    startedAt: position.startedAt,
-  });
-  return (await liveJobs(ctx.services.runs, asked.task))
-    .filter(({ run }) => isSameJob(run, person, asked))
-    .sort((a, b) => (startedBefore(place(a), place(b)) ? -1 : 1))
-    .map(({ run }) => run);
-}
-
-/** The newest runs of jobs that are over in one of `states`, as many as are looked among. */
-async function* endedRuns(
-  ctx: PluginRouteContext,
-  states: readonly RunView["state"][]
-): AsyncGenerator<RunView> {
-  let last: RunView | undefined;
-  for (let page = 0; page < PAGES; page += 1) {
-    const runs = await ctx.services.runs.list({
-      kind: BULK_KIND,
-      states,
-      limit: PAGE,
-      ...(last === undefined
-        ? {}
-        : { after: { queuedAt: last.queuedAt, id: last.id } }),
-    });
-    yield* runs;
-    last = runs.at(-1);
-    if (runs.length < PAGE) return;
-  }
-}
-
-/** `at` in whole seconds, which is all SQLite keeps of a run's end. */
-const secondOf = (at: Date): number => Math.floor(at.getTime() / 1_000);
-
-/**
- * The {@link isSameJob} job that ended in the second `since`, when the estimate
- * now confirmed was made, or later: done, or stopped before its end, which a
- * resume goes on with. That estimate was of this very job, and its confirm may
- * have been answered with it before. An estimate made once the job had ended is
- * another matter, and starts a job; one of the same second can't be told from
- * one before, and is taken for it, since the other mistake pays twice. Never
- * the one just `started`.
- */
-async function endedSince(
-  ctx: PluginRouteContext,
-  person: string | null,
-  asked: JobInput,
-  since: Date,
-  started?: string
-): Promise<RunView | undefined> {
-  for await (const run of endedRuns(ctx, ["done", "failed"])) {
-    if (
-      run.id !== started &&
-      run.endedAt !== null &&
-      secondOf(run.endedAt) >= secondOf(since) &&
-      isSameJob(run, person, asked)
-    ) {
-      return run;
-    }
-  }
-  return undefined;
-}
-
-/**
- * The one job that goes on of those started for the same estimate: the first.
- * Two estimates of one job can be confirmed at the same instant, as from two
- * windows, and neither start then finds the other's. Each looks again once its
- * own is recorded, so the later look finds both, and cancels every one but the
- * first. The other may be over by then, begun and done between the two looks:
- * the one just started would do its work again, and is cancelled.
- */
-async function onlyOne(
-  ctx: PluginRouteContext,
-  started: RunView,
-  asked: JobInput,
-  since: Date
-): Promise<RunView> {
-  const person = started.startedBy;
-  // Those that go on first: one that ends after that look is found by the next.
-  const [first, ...others] = await sameJobs(ctx, person, asked);
-  const over = await endedSince(ctx, person, asked, since, started.id);
-  const extra = over === undefined ? others.map(({ id }) => id) : [started.id];
-  for (const id of extra) {
-    // One that ended meanwhile, or that the other start cancelled, is over.
-    await ctx.services.runs.cancel(id).catch(() => undefined);
-  }
-  return over ?? first ?? started;
-}
-
-/**
- * Starts the job a person confirmed. Refused where it is no longer the one
- * they were shown, and where a budget applies to a model with no price, since
- * its first entry would be. The same job asked for twice is started once: by
- * one estimate for good, at the same instant too, and by another made before
- * the first job ended. A person's sign-in and each of their API keys start
- * their own.
- */
+/** Starts the job a person confirmed (`startConfirmed`), and answers it as its own route does. */
 async function startJob(
   req: Request,
   ctx: PluginRouteContext,
   runtime: AIRuntime
 ): Promise<{ detail: JobDetail; started: boolean }> {
-  const caller = await bulkCaller(ctx);
-  const { asked, shown, confirm } = confirmedOf(await jsonBody(req));
-  const now = new Date();
-  const plan = await planOf(ctx.db, runtime, caller, asked, now);
-  if (plan.shown !== shown) {
-    throw NextlyError.conflict({
-      reason: "state",
-      message:
-        "This isn't the job that was estimated: its entries, its model or its price differ. Nothing was started. Ask for the estimate again, then confirm it.",
-      logContext: { reason: "ai-bulk-estimate-stale" },
-    });
-  }
-  if (typeof plan.entryCost !== "number") {
-    const budgets = await budgetsLeft(
-      ctx.db,
-      asked.task,
-      caller.user.id,
-      null,
-      now
-    );
-    if (budgets.some(each => each.applies)) throw plan.entryCost;
-  }
-  const input: JobInput = {
-    ...asked,
-    confirm: shown,
-    startId: randomUUID(),
-    startedOn: ctx.caller?.apiKeyId ?? null,
-    entryCost: costKept(plan.entryCost),
-  };
-  const since = estimatedAt(confirm);
-  const same =
-    (await sameJobs(ctx, caller.user.id, input))[0] ??
-    (await endedSince(ctx, caller.user.id, input, since));
-  if (same !== undefined) {
-    return { detail: await detailOf(ctx, same), started: false };
-  }
-  const run = await ctx.services.runs.start({
-    kind: BULK_KIND,
-    input,
-    as: caller,
-    // Core knows a start by its person alone, and a job is its key's too.
-    once: JSON.stringify([input.startedOn, confirm]),
-  });
-  // One found under this estimate may be well on its way, or over. Its own,
-  // which a runner may have taken up already, is held to the others.
-  if (jobInputOf(run.input)?.startId !== input.startId) {
-    return { detail: await detailOf(ctx, run), started: false };
-  }
-  const first = await onlyOne(ctx, run, input, since);
-  return { detail: await detailOf(ctx, first), started: first.id === run.id };
+  const identity = await bulkCaller(ctx);
+  const { run, started } = await startConfirmed(
+    { db: ctx.db, runs: ctx.services.runs },
+    runtime,
+    { identity, apiKeyId: ctx.caller?.apiKeyId ?? null },
+    confirmedOf(await jsonBody(req))
+  );
+  return { detail: await detailOf(ctx, run), started };
 }
 
-/**
- * Refuses to go on with a job so old that the ledger's rows of its first
- * entries may be rolled up into the monthly totals, which name no job: what it
- * spent couldn't be told any more.
- */
+/** Refuses to go on with a job so old that what it spent can't be told of it any more. */
 function assertCounted({ run, position }: Job): void {
-  if (monthOf(new Date(position.startedAt)) >= oldestKeptMonth(new Date())) {
-    return;
-  }
+  if (stillCounted(position, new Date())) return;
   throw NextlyError.conflict({
     reason: "state",
-    message: `This job was started more than ${KEEP_MONTHS} months ago, and what it spent is no longer kept by job, so it can't go on. Cancel it, then start a new one with the entries that are left.`,
+    message: TOO_OLD_PAUSE.text,
     logContext: { reason: "ai-bulk-too-old", runId: run.id },
   });
 }
@@ -380,7 +200,11 @@ async function endedJobs(
 ): Promise<readonly Job[]> {
   const jobs: Job[] = [];
   if (most === 0) return jobs;
-  for await (const run of endedRuns(ctx, ["done", "failed", "cancelled"])) {
+  for await (const run of endedRuns(ctx.services.runs, [
+    "done",
+    "failed",
+    "cancelled",
+  ])) {
     const job = (await mayReadJob(reader, run)) ? jobOf(run) : null;
     if (
       job !== null &&

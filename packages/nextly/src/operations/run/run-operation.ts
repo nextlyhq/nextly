@@ -58,6 +58,7 @@ import { getNextlyLogger } from "../../observability/logger";
 import type {
   Door,
   OperationAccess,
+  OperationAICaller,
   OperationApiKeysContext,
   OperationApprovalsContext,
   OperationContext,
@@ -88,6 +89,7 @@ import type {
 import { makePlan } from "./plan";
 import { boundedSite } from "./site-boundary";
 import {
+  AI_SPEND_REFUSALS,
   RUN_EXIT_CODES,
   type OperationApprovalsDependency,
   type OperationRunDependencies,
@@ -96,6 +98,7 @@ import {
   type OperationRunRequest,
   type OperationRunStatus,
   type RunCaller,
+  type SiteHandles,
 } from "./request";
 
 /** An operation as the list holds it, with its own code, which only this path reads. */
@@ -135,6 +138,19 @@ function ended(
     ...others,
     ...(plan === undefined || status === "refused" ? {} : { plan }),
   };
+}
+
+/**
+ * How a run ends that `error` stopped while it was planned or ran: refused
+ * where AI's own spend check stopped it before anything was sent, else failed.
+ */
+function endedBy(
+  error: unknown,
+  rest: { plan?: OperationPlan } = {}
+): OperationRunOutcome {
+  const refusedToSpend =
+    NextlyError.is(error) && AI_SPEND_REFUSALS.includes(String(error.code));
+  return ended(refusedToSpend ? "refused" : "failed", { error, ...rest });
 }
 
 /** The issues a schema found, as one line each: `path: message`. */
@@ -232,7 +248,7 @@ async function planFor(
     made.latest = plan;
     return { plan };
   } catch (error) {
-    return { outcome: ended("failed", { error }) };
+    return { outcome: endedBy(error) };
   } finally {
     await phase?.close();
   }
@@ -256,6 +272,7 @@ function contextFor(
   // other operation's code is handed a way to make one.
   const apiKeys = op.handsOver === true ? dependencies.apiKeys : undefined;
   const handed = {
+    ...(request.dryRun === true ? { dryRun: true } : {}),
     ...(runs === undefined ? {} : { runs }),
     ...(approvals === undefined ? {} : { approvals }),
     ...(apiKeys === undefined ? {} : { apiKeys }),
@@ -277,15 +294,37 @@ function contextFor(
     return { door: request.door, access, site: null, ...handed };
   }
   try {
+    const aiCaller = aiCallerOf(op, access, request.caller, dependencies.site);
     return {
       door: request.door,
       access,
       site: dependencies.site.forAccess(access),
       ...handed,
+      ...(aiCaller === undefined ? {} : { aiCaller }),
     };
   } catch (error) {
     return { outcome: ended("failed", { error }) };
   }
+}
+
+/**
+ * Who the run acts as for AI's own functions, where the door hands it to an
+ * operation of `op`'s plugin: the plugin that provides AI, and no other.
+ */
+function aiCallerOf(
+  op: RunnableOperation,
+  access: OperationAccess,
+  caller: RunCaller,
+  site: SiteHandles
+): OperationAICaller | undefined {
+  if (access.kind !== "person" || caller.kind !== "person") return undefined;
+  const made = site.aiCallerFor?.(op.source, access.person);
+  if (made === undefined) return undefined;
+  return Object.freeze({
+    ...made,
+    ...(caller.apiKeyId === undefined ? {} : { apiKeyId: caller.apiKeyId }),
+    holds: (permission: string) => caller.holds(permission),
+  });
 }
 
 /**
@@ -306,7 +345,8 @@ function runsContextOf(
       get: (id: string) => record.get(id),
       list: (input: Parameters<typeof record.list>[0]) => record.list(input),
       cancel: (id: string) => record.cancel(id),
-      resume: (id: string) => record.resume(id),
+      resume: (id: string, options?: { step?: number }) =>
+        record.resume(id, options),
     },
     longOperation: (kind: string) => longOperationOf(operations, kind),
     // Only a person is ever let follow runs; anyone else reads none of what they made.
@@ -948,7 +988,7 @@ async function ranToEnd(
     );
   }
   if (ran.threw) {
-    return ended("failed", { error: ran.error, ...withPlan(context.plan) });
+    return endedBy(ran.error, withPlan(context.plan));
   }
   if (op.long) {
     return startedRun(op, request, context, ran.result, dependencies);

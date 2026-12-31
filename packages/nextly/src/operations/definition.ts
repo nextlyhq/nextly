@@ -15,6 +15,8 @@
 import type { Nextly } from "../direct-api/nextly";
 import type { JsonValue } from "../direct-api/types/jobs";
 import type { ApprovalRequestView } from "../domains/agent-access/approvals/request-view";
+import type { AIAgent } from "../domains/ai/ai-contract";
+import type { PluginRouteIdentity } from "../plugins/routes/route-types";
 
 import type { OperationRunsContext } from "./long/runs";
 import type {
@@ -578,6 +580,28 @@ export interface OperationHandOver {
 }
 
 /**
+ * Who a run acts as, as the plugin SDK's AI functions take a caller
+ * (`runAITaskAs` and the rest), so an AI run started by an operation is judged
+ * as one the same person or key asks for anywhere else.
+ *
+ * @experimental
+ */
+export interface OperationAICaller {
+  /**
+   * The person as they stand now, or the API key's own scope, as a plugin
+   * route's `ctx.caller.identity()` answers it. Refused for an account that is
+   * gone or no longer active.
+   */
+  readonly identity: () => Promise<PluginRouteIdentity>;
+  /** The agent acting for them, as an AI run records it; null where none is. */
+  readonly agent: AIAgent | null;
+  /** The API key the run came on, by its id; absent where none was used. */
+  readonly apiKeyId?: string;
+  /** Whether they hold a stored permission (`use-ai`), as the run path asks it. */
+  readonly holds: (permission: string) => Promise<boolean>;
+}
+
+/**
  * What an operation's own code is given: the door the run came through, how
  * it may reach the site's data, and the handle to reach it with.
  *
@@ -586,6 +610,15 @@ export interface OperationHandOver {
 export interface OperationContext {
   readonly door: Door;
   readonly access: OperationAccess;
+  /**
+   * True while a plan is made that is asked for alone (a dry run). A plan that
+   * would refuse the run itself, such as one of something nobody agreed to
+   * yet, refuses where this is left out: before the approval rules let the run
+   * go ahead, and before what an agent changes is counted.
+   *
+   * @experimental
+   */
+  readonly dryRun?: boolean;
   /**
    * The site's data, or null for project work, which reaches none, and on a
    * door that gives none.
@@ -614,6 +647,16 @@ export interface OperationContext {
    * @experimental
    */
   readonly apiKeys?: OperationApiKeysContext;
+  /**
+   * Who the run acts as, for AI's own functions: given only to an operation of
+   * the plugin that provides AI, on a door that runs one as a person or an API
+   * key. No other operation is handed a caller to run an AI task as, and
+   * `site.nextly.ai` is on no operation's handle, so no other one spends the
+   * site's AI budget.
+   *
+   * @experimental
+   */
+  readonly aiCaller?: OperationAICaller;
   /**
    * The configuration file the run was pointed at (`--config`), for project
    * work on the person's machine: an operation that reads the project's

@@ -18,10 +18,12 @@ import { aiPlugin } from "../../plugin";
 
 import { SENDS_TO_ANOTHER_PROVIDER } from "./operations";
 
-/** The operations a site with OpenAI configured contributes. */
+/** The settings' operations of a site with OpenAI configured, the suggestions' aside. */
 function contributed() {
   const plugin = aiPlugin({ providers: [{ kind: "openai" }] });
-  return plugin.contributes?.operations ?? [];
+  return (plugin.contributes?.operations ?? []).filter(
+    op => !op.id.startsWith("ai.suggestions.")
+  );
 }
 
 const CHANGES = [

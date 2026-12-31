@@ -30,3 +30,7 @@ Each takes `--json`, and gives one document under its operation's ID: `ai.setup`
 | `ai.keys.remove` | removes a provider's saved key                                                                                                 |
 
 A role's model, and its fallback, decide which provider content is sent to. Providers and their addresses are named in the config alone, so no operation adds one.
+
+## AI tasks as operations
+
+The package also makes operations of the AI tasks your plugins declare (`ai.tasks.<plugin>.<task>`, and `ai.jobs.<plugin>.<task>` over many entries), and of what AI suggests (`ai.suggestions.list`, `ai.suggestions.accept`, `ai.suggestions.dismiss`). They run the same way: by their ID, through a site's command door. A task's operation spends the site's AI budget, says so in `nextly commands`, and gives its estimate and its cost. See [AI tasks for scripts and coding agents](/docs/ai/operations).

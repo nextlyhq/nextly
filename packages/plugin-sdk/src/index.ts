@@ -2326,6 +2326,7 @@ export type {
   AITaskContext,
   AITaskCostHint,
   AITaskDeclaration,
+  AITaskOfPlugin,
   AITaskPerson,
   AITaskResultTarget,
   AITaskShape,
@@ -2372,9 +2373,14 @@ export type { AIRunOutput, AITaskDescribed, AITaskRunAsked } from "nextly";
  * `run` stay in the plugin, and the run path calls them as the person the run
  * acts as, after the same checks as a core operation's. Held experimental
  * until Nextly's own plugins add their commands through it.
+ *
+ * `OperationAICaller` is who a run acts as for the AI functions here
+ * (`runAITaskAs`): handed, as `context.aiCaller`, only to an operation of the
+ * plugin that provides AI.
  */
 export type {
   Door,
+  OperationAICaller,
   OperationEffects,
   PluginOperationDefinition as OperationDefinition,
   RiskLevel,

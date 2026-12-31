@@ -9,6 +9,8 @@ An AI task's estimated cost would have taken a monthly AI budget (the site's, th
 
 The owner of a site can give `@nextlyhq/plugin-ai` monthly budgets in US dollars of estimated cost: one for the whole site, one that applies to each person on their own, and one per task. Before a run asks a model, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and again before it sends anything, from the size of what it would send; each is added to what the budget's runs have cost this month. A run that would go past a limit is refused, and costs nothing. One that has a [saved answer](/docs/ai/cache) asks no model, so no budget stops it. The message names the budget and the day it starts again: the 1st of next month, UTC. It says how much is used only of the person's own budget, since the site's and a task's spend is everyone's. Every amount is an estimate, not the provider's bill.
 
+A run of [an AI task's operation](/docs/ai/operations) that ends with this error ends with exit code 2: refused, and not failed.
+
 ## Fix
 
 - Wait for the budget to start again on the 1st of next month (UTC). Over the API, the refusal's `Retry-After` header gives the seconds until then.

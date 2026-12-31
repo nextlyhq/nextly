@@ -9,9 +9,14 @@
  * stays in the plugin; the run path calls it with the person the run acts as,
  * after the same checks as a core operation's.
  *
+ * The plugin that provides AI adds one more set: the operations it makes from
+ * every running plugin's AI tasks (`contributes.aiTaskOperations`), which come
+ * from it as its own do, and so are held to its nouns and its permissions.
+ *
  * @module plugins/plugin-operations
  * @experimental
  */
+import { AI_CAPABILITY } from "../domains/ai/ai-contract";
 import { configuredEntityPermissions } from "../domains/auth/services/entity-permission-spelling";
 import type { Workflow } from "../domains/workflows/types";
 import type { OperationDefinition } from "../operations/definition";
@@ -19,6 +24,7 @@ import type { PluginOwnership } from "../operations/plugin-claims";
 import type { StandardSchema } from "../operations/standard-schema";
 import { permissionSlug } from "../schemas/_zod/rbac";
 
+import type { AITaskOfPlugin } from "./ai-tasks/types";
 import type { PluginDefinition } from "./plugin-context";
 import { pluginEntitySlugs } from "./plugin-entity-slugs";
 import { renamedSlug } from "./served-collection-slug";
@@ -187,6 +193,48 @@ function fromPlugin(plugin: PluginDefinition, operations: unknown): unknown {
 }
 
 /**
+ * Every AI task the plugins in `running` declare, each with the plugin that
+ * declares it. What the start refuses of them (a value that is no list, a task
+ * with no name, a name declared twice: `collectAITasks`) is left out, so the
+ * start names the plugin that declares it, and the list doesn't say it of the
+ * plugin that provides AI.
+ */
+function aiTasksOf(running: readonly PluginDefinition[]): AITaskOfPlugin[] {
+  return running.flatMap(plugin => {
+    const tasks: unknown = plugin.contributes?.aiTasks;
+    if (!Array.isArray(tasks)) return [];
+    const byName = new Map<string, AITaskOfPlugin>();
+    for (const task of tasks as (Partial<AITaskOfPlugin> | null)[]) {
+      const name = task?.name;
+      if (typeof name !== "string" || name === "" || byName.has(name)) continue;
+      byName.set(name, { ...(task as AITaskOfPlugin), owner: plugin.name });
+    }
+    return [...byName.values()];
+  });
+}
+
+/**
+ * What `plugin` adds to the list: the operations it declares and, for the
+ * plugin that provides AI, those it makes from the AI tasks of the plugins in
+ * `running`.
+ */
+function declaredOperations(
+  plugin: PluginDefinition,
+  running: readonly PluginDefinition[]
+): unknown {
+  const own: unknown = plugin.contributes?.operations ?? [];
+  const fromTasks = plugin.contributes?.aiTaskOperations;
+  if (
+    fromTasks === undefined ||
+    !Array.isArray(own) ||
+    !(plugin.provides ?? []).includes(AI_CAPABILITY)
+  ) {
+    return own;
+  }
+  return [...(own as unknown[]), ...fromTasks(aiTasksOf(running))];
+}
+
+/**
  * The plugins' operations, as the list is given them: one source for each
  * plugin that is on, in the order the plugins are given. A plugin that lists
  * no operations still has a source, with none, so the nouns of the
@@ -201,16 +249,15 @@ function fromPlugin(plugin: PluginDefinition, operations: unknown): unknown {
 export function pluginOperationSources(
   plugins: readonly PluginDefinition[]
 ): PluginOperationSource[] {
-  return plugins
-    .filter(plugin => plugin.enabled !== false)
-    .map(plugin => ({
-      name: plugin.name,
-      // The list refuses an entry that is not an operation, and a value
-      // that is not a list, naming the plugin.
-      operations: fromPlugin(
-        plugin,
-        plugin.contributes?.operations ?? []
-      ) as OperationDefinition[],
-      owns: ownershipOf(plugin),
-    }));
+  const running = plugins.filter(plugin => plugin.enabled !== false);
+  return running.map(plugin => ({
+    name: plugin.name,
+    // The list refuses an entry that is not an operation, and a value
+    // that is not a list, naming the plugin.
+    operations: fromPlugin(
+      plugin,
+      declaredOperations(plugin, running)
+    ) as OperationDefinition[],
+    owns: ownershipOf(plugin),
+  }));
 }

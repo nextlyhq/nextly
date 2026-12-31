@@ -79,6 +79,21 @@ describe("an AI run from a plugin's code", () => {
     });
   });
 
+  it("says it came from the command line, and names the agent that asked, but for a job's run", async () => {
+    const agent = { id: "pass-1", name: "Docs agent" };
+    await runAITaskAs(person, { task, input: {}, startedBy: "cli", agent });
+    await runAITaskAs(person, {
+      task,
+      input: {},
+      startedBy: "cli",
+      jobId: "job-1",
+    });
+    expect(seen.runs.map(each => each.args)).toMatchObject([
+      { startedBy: "cli", agent },
+      { startedBy: "bulk", jobId: "job-1", agent: null },
+    ]);
+  });
+
   it("is never trusted code, whatever an untyped call carries", async () => {
     const untyped = { task, input: {}, overrideAccess: true } as never;
     await runAITaskAs(person, untyped);

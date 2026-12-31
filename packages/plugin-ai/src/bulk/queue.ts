@@ -56,6 +56,30 @@ export async function liveJobs(
   }
 }
 
+/** How many pages of the newest runs that are over are looked among. */
+const ENDED_PAGES = 5;
+
+/** The newest runs of jobs that are over in one of `states`, as many as are looked among. */
+export async function* endedRuns(
+  runs: Runs,
+  states: readonly RunView["state"][]
+): AsyncGenerator<RunView, void, undefined> {
+  let last: RunView | undefined;
+  for (let at = 0; at < ENDED_PAGES; at += 1) {
+    const page = await runs.list({
+      kind: BULK_KIND,
+      states,
+      limit: PAGE,
+      ...(last === undefined
+        ? {}
+        : { after: { queuedAt: last.queuedAt, id: last.id } }),
+    });
+    yield* page;
+    last = page.at(-1);
+    if (page.length < PAGE) return;
+  }
+}
+
 /** Whether `a` was started before `b`; of two at one instant, the lower id. */
 export function startedBefore(
   a: { readonly id: string; readonly startedAt: string },

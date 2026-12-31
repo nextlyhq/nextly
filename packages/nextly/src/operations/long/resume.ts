@@ -18,15 +18,18 @@ import type { Door } from "../definition";
 import type { OperationRunRecord } from "./runs";
 
 /**
- * Resumes the run `id` as asked through `door`, and answers it as it now stands.
+ * Resumes the run `id` as asked through `door`, and answers it as it now stands. With `step`,
+ * only while it stands where whoever asked was told it does.
  *
  * @throws NextlyError (`NOT_FOUND`) when there is no such run, and (`CONFLICT`) when it can't be
- *   resumed: done, cancelled, waiting for approval, or still run by a runner elsewhere.
+ *   resumed: done, cancelled, waiting for approval, gone on from `step`, or still run by a runner
+ *   elsewhere.
  */
 export async function resumeRun(
   record: Pick<OperationRunRecord, "get" | "resume">,
   id: string,
-  door: Door
+  door: Door,
+  { step }: { step?: number } = {}
 ): Promise<DataRunView> {
   const run = await record.get(id);
   if (run === null) throw NextlyError.notFound({ logContext: { runId: id } });
@@ -50,5 +53,5 @@ export async function resumeRun(
   const waitsOnPass =
     (run.state === "queued" || run.state === "running") && !run.runnerStopped;
   if (door === "local" && waitsOnPass) return run;
-  return record.resume(id);
+  return record.resume(id, { step });
 }

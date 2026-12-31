@@ -35,7 +35,7 @@ import type {
   PluginAdminContributions,
   ComponentPath,
 } from "./admin-contributions";
-import type { AITaskDeclaration } from "./ai-tasks/types";
+import type { AITaskDeclaration, AITaskOfPlugin } from "./ai-tasks/types";
 import type { PluginArchiveDeclaration } from "./archive/types";
 import type { PluginAuthContributions } from "./auth-contributions";
 import type { ContentTypeScope } from "./content-type-scope";
@@ -1150,6 +1150,21 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * data and says why.
    */
   operations?: PluginOperationDefinition[];
+  /**
+   * @experimental How the plugin that provides AI turns AI tasks into
+   * operations of its own: called with every running plugin's `aiTasks`, each
+   * with its owner, wherever the operation list is read, and what it answers
+   * joins `operations` under the same checks. A list of its own can't hold
+   * them, since a plugin's declaration knows no other plugin's.
+   *
+   * Read only from the plugin that provides `"ai"`: without one, or with AI
+   * turned off, no task has an operation. It reads the declarations alone,
+   * before any plugin starts, so it must open nothing, and answer the same
+   * operations for the same tasks.
+   */
+  aiTaskOperations?: (
+    tasks: readonly AITaskOfPlugin[]
+  ) => PluginOperationDefinition[];
   /**
    * @experimental Custom services registered into DI. Each entry is a
    * factory `(ctx) => instance`; the service is exposed lazily (instantiated on

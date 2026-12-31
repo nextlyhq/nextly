@@ -33,6 +33,7 @@ import type { DiscoveryDocument } from "../../api/command-door/discovery/documen
 import { POLICY_REFUSAL_CODES } from "../../domains/agent-access/policy/policy";
 import { SITE_ENVIRONMENTS } from "../../domains/environments/environments";
 import { RISK_LEVELS } from "../../operations/definition";
+import { AI_SPEND_REFUSALS } from "../../operations/run/request";
 import { getCoreVersion } from "../../plugins/core-version";
 import { DATA_RUN_STATES } from "../../schemas/data-runs/types";
 import { freshSignIn } from "../commands/login-renew";
@@ -651,6 +652,8 @@ export function siteRefusalExitCode(error: unknown): 1 | 2 {
     "APPROVALS_NOT_AVAILABLE",
     // The approval policy's own refusals, each before anything changed, read from its one list.
     ...POLICY_REFUSAL_CODES,
+    // An AI run no budget has room for, refused before anything was sent, as on this machine.
+    ...AI_SPEND_REFUSALS,
   ].includes(error.code)
     ? 2
     : 1;

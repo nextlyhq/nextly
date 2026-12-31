@@ -5,7 +5,9 @@
  *   is refused at the access step too, whatever the person holds, should it reach the run path
  *   without the list's check;
  * - a plan reads runs and never steers one: a cancel asked for while planning is refused, and
- *   the run's record is never asked to cancel; the run itself may (the control).
+ *   the run's record is never asked to cancel; the run itself may (the control);
+ * - a resume names the step its plan was told, so a run that went on and paused anew meanwhile,
+ *   which may ask something else, isn't resumed by it.
  *
  * What separates a correct path from a plausible broken one: trust granted by the declaration
  * alone (a plugin's `background-run` operation follows every run of a person with
@@ -17,6 +19,7 @@ import { z } from "zod";
 import { CliError } from "../../cli/errors/cli-error";
 import type { DataRunView } from "../../domains/data/runs/data-runs";
 import type { OperationDefinition } from "../definition";
+import { JOBS_OPERATIONS } from "../core/jobs";
 import { assembleOperationList } from "../list";
 import type { OperationRunRecord } from "../long/runs";
 import { accessFor } from "../run/access";
@@ -235,6 +238,35 @@ describe("a plan of an operation that steers runs", () => {
     const ran = await ask("jobs.cancel-in-run");
     expect(ran).toMatchObject({ status: "done", exitCode: 0 });
     expect(record.cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("nextly jobs resume", () => {
+  it("resumes the run only as its plan was told it stands", async () => {
+    const list = await assembleOperationList({ core: JOBS_OPERATIONS });
+    const run: DataRunView = { ...queuedStubRun(), state: "paused", step: 4 };
+    const record = {
+      ...recordOf(),
+      get: vi.fn(() => Promise.resolve(run)),
+      resume: vi.fn((_id: string, _as?: { step?: number }) =>
+        Promise.resolve(run)
+      ),
+    } satisfies OperationRunRecord;
+    const outcome = await list.run(
+      {
+        operation: "jobs.resume",
+        input: { id: run.id },
+        door: "local",
+        caller: MANAGER,
+      },
+      {
+        activity: NO_ROWS,
+        approval: LOCAL_AND_DEPLOY_APPROVALS,
+        runs: { record, operations: list.operations },
+      }
+    );
+    expect(outcome).toMatchObject({ exitCode: 0 });
+    expect(record.resume.mock.calls).toEqual([[run.id, { step: 4 }]]);
   });
 });
 

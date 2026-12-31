@@ -257,7 +257,7 @@ export function imageInputUnavailable(task: string): NextlyError {
 export type BudgetNamed = "site" | "person" | "task";
 
 /** How a refusal names each budget: the site's, the person's own, the task's. */
-const BUDGET_WORDS: Record<BudgetNamed, string> = {
+export const BUDGET_WORDS: Record<BudgetNamed, string> = {
   site: "the site's monthly AI budget",
   person: "your monthly AI budget",
   task: "this task's monthly AI budget",

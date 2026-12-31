@@ -1489,6 +1489,7 @@ export type {
   AITaskContext,
   AITaskCostHint,
   AITaskDeclaration,
+  AITaskOfPlugin,
   AITaskPerson,
   AITaskResultTarget,
   AITaskShape,
@@ -1515,6 +1516,7 @@ export type { AIRunOutput } from "./domains/ai/ai-service";
 export type { PluginOperationDefinition } from "./plugins/plugin-operations";
 export type {
   Door,
+  OperationAICaller,
   OperationEffects,
   RiskLevel,
 } from "./operations/definition";

@@ -13,10 +13,12 @@ import type {
   Door,
   EntityPermissionAction,
   OperationAccess,
+  OperationAICaller,
   OperationApiKeysContext,
   OperationHandOver,
   OperationPlan,
   OperationSite,
+  OperationSource,
   RunPerson,
 } from "../definition";
 import type { OperationJob } from "../long/job";
@@ -204,6 +206,15 @@ export interface SiteHandles {
   forAccess(
     access: Exclude<OperationAccess, { kind: "project" }>
   ): OperationSite;
+  /**
+   * Who `person`'s run acts as, for an operation that comes from `source`:
+   * only for the plugin that provides AI (`OperationContext.aiCaller`), and
+   * undefined for any other. Left out by a door that hands none.
+   */
+  aiCallerFor?(
+    source: OperationSource,
+    person: RunPerson
+  ): Pick<OperationAICaller, "identity" | "agent"> | undefined;
 }
 
 /**
@@ -244,6 +255,17 @@ export const RUN_EXIT_CODES: Readonly<Record<OperationRunStatus, number>> =
     refused: 2,
     held: 5,
   });
+
+/**
+ * The codes of an AI run refused before anything was sent to a model: a
+ * monthly budget has no room for it, or applies to a model with no price. A run
+ * that ends with one was refused, not broken: it ends with 2, on this machine
+ * and on a site, so a script can tell a used-up budget from a failure.
+ */
+export const AI_SPEND_REFUSALS: readonly string[] = Object.freeze([
+  "AI_BUDGET_USED_UP",
+  "AI_MODEL_NOT_PRICED",
+]);
 
 /**
  * A run's outcome, the same whichever door asked.

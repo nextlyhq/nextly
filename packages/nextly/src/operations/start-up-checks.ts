@@ -509,6 +509,20 @@ export function showsWhatTheSiteHolds(
   return op.showsSiteData !== false;
 }
 
+/**
+ * An operation that spends the site's AI budget stays off the door outside AI
+ * apps use: they look and read alone. Judged of the door itself, not of the
+ * chat mark, so that neither is enough to reach it.
+ */
+const aiSpendDoorProblems: DefinitionCheck = op =>
+  op.effects?.spendsAi === true &&
+  (op.chatExposed === true ||
+    (Array.isArray(op.doors) && op.doors.includes("chat")))
+    ? [
+        "it spends the site's AI budget and is open to chat apps, which may only look and read",
+      ]
+    : [];
+
 /** The chat mark: a yes or a no, and a yes only with the chat door. */
 const chatMarkProblems: DefinitionCheck = op => {
   if (op.chatExposed === undefined) return [];
@@ -1143,6 +1157,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   effectsProblems,
   doorsProblems,
   chatMarkProblems,
+  aiSpendDoorProblems,
   siteDataMarkProblems,
   deployDoorProblems,
   permissionProblems,

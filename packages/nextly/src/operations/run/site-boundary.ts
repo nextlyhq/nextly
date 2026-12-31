@@ -8,6 +8,9 @@
  *   every other property (its own services among them, which check no one)
  *   is refused;
  * - while planning, only reads;
+ * - AI is reachable on none, a maintenance run's included: an AI task runs only
+ *   through an operation of the plugin that provides AI, which is handed who it
+ *   runs as apart (`OperationContext.aiCaller`);
  * - a namespace answers only its own keys, a namespace within it held the
  *   same way: anything it inherits (`valueOf`, `constructor`, ...) is
  *   refused, since one of those hands back the namespace itself;
@@ -85,6 +88,12 @@ const NAMESPACES: ReadonlySet<string> = new Set([
   // What a collection or a Single is made of, as the person may know it.
   "fields",
 ]);
+
+/**
+ * What no operation's handle answers, whatever its access: AI, whose runs send
+ * content to an outside service and spend the site's budget.
+ */
+const NEVER: ReadonlySet<string> = new Set(["ai"]);
 
 /** A namespace's calls a plan may make: reads, by the names the Direct API gives them. */
 const NAMESPACE_READS: ReadonlySet<string> = new Set([
@@ -832,7 +841,9 @@ function boundedNextly(nextly: object, held: Held): object {
     // does no work before the refusal.
     const read = TOP_READS.has(key);
     const open = read || TOP_WRITES.has(key) || NAMESPACES.has(key);
-    if (listed(held.bounds) && !open) throw refused("not on the list", key);
+    if (NEVER.has(key) || (listed(held.bounds) && !open)) {
+      throw refused("not on the list", key);
+    }
     const value: unknown = Reflect.get(nextly, key, nextly);
     if (typeof value === "function") {
       return boundedCall(
