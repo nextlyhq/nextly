@@ -3,6 +3,8 @@
  *
  * @module domains/schema/describe/input-places
  */
+import { currentFieldGroupTypeKey } from "../../field-groups/storage/field-group-type-key";
+
 import type { DescribedField } from "./describe-source";
 
 export type Item = Record<string, unknown>;
@@ -88,7 +90,7 @@ export function needsOf(field: DescribedField): string {
   if (accepts !== undefined) {
     return listOf(
       field,
-      `an object with _componentType, one of: ${listed(accepts)}`
+      `an object with ${currentFieldGroupTypeKey}, one of: ${listed(accepts)}`
     );
   }
   if (holds !== undefined) {
