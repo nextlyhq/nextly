@@ -75,7 +75,7 @@ The answer holds the job's ID. `jobs.get` says how far it is, and what it cost s
 
 - An agent works as the person whose [pass](/docs/cli/login) or key it uses: their permissions, and their share of every budget. The usage ledger names the agent beside them.
 - The site's AI access has to be at Drafts or above. At Read only an agent runs no AI task, since each spends money, and at Off none reaches the site.
-- An agent needs its person to hold "Run bulk AI jobs" to start a job, and starts one only by giving back the estimate it was shown. The ledger records the job's runs under the job; the activity log names the agent that started it.
+- An agent needs its person to hold "Run bulk AI jobs" to start a job, and starts one only by giving back the estimate it was shown. The ledger records the job's runs under the job; the activity log names the agent that started it. The job stops at its next pass once the pass or key it was started with is revoked or ends, or AI access is turned off.
 - A job that paused is [resumed by a person](/docs/ai/jobs#who-may-and-as-whom), signed in themselves. No operation here resumes one, and `jobs.resume` is refused to every agent and API key.
 - On a live site one agent [changes at most 100 items in 10 minutes](/docs/cli/errors/agent-change-limit-reached). A run of a task counts as one, and so does a dismissal. The start of a job takes all 100, so an agent starts one job in 10 minutes. A dry run counts as nothing, nor does a job that is refused because nobody agreed to its estimate.
 - [AI apps](/docs/plugins/mcp) such as Claude and ChatGPT aren't offered these operations at all: they look and read alone. Nor are they tools of [`nextly mcp`](/docs/cli/mcp).

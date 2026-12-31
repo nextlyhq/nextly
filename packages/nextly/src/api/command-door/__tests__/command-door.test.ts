@@ -790,7 +790,8 @@ describe("the command door's runs", () => {
     // The control: the person's own sign-in resumes it.
     const byPerson = await asked(door.signIn);
     expect(byPerson.status).toBe(200);
-    expect(runs.resume).toHaveBeenCalledWith("run-1");
+    // At the step its plan was told the run stands at.
+    expect(runs.resume).toHaveBeenCalledWith("run-1", { step: 0 });
     // The run it steered comes back as the outcome's job, as the same command gives it locally.
     expect(await byPerson.json()).toMatchObject({
       status: "done",
