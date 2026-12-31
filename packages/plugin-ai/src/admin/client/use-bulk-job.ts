@@ -2,8 +2,10 @@
  * Watching one job: read as the page opens, then again every few seconds
  * while it can move. Whoever may steer it moves it along with each look, so
  * it goes on where nothing drains the site's jobs queue; anyone else only
- * reads, and so does whoever watches one that waits behind another. Nothing is
- * asked while the page isn't in view, nor once the job is paused or over.
+ * reads, and so does whoever watches one that waits behind another. One that
+ * stands until somebody resumes it is only read, and seldom: another page or the
+ * command line may resume it. Nothing is asked while the page isn't in view, nor
+ * once the job is over for good.
  *
  * @module admin/client/use-bulk-job
  */
@@ -21,6 +23,16 @@ import { refusalOf } from "./writes";
 
 /** How long after one look the next is taken. */
 export const LOOK_AGAIN_MS = 4_000;
+/** The same for a job that stands until somebody resumes it. */
+export const STANDS_LOOK_MS = 15_000;
+
+/** How long until the next look at a job seen as `last`, or null where it can't move again. */
+function untilNext(last: JobDetail | null): number | null {
+  if (last === null || isLive(last)) return LOOK_AGAIN_MS;
+  return last.state === "paused" || last.state === "failed"
+    ? STANDS_LOOK_MS
+    : null;
+}
 
 /** A write to a job's route, answering the job as it then is. */
 async function write(
@@ -84,6 +96,10 @@ export function useBulkJob(id: string, moves: boolean): WatchedJob {
   useEffect(() => {
     const over = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const later = (last: JobDetail | null): void => {
+      const ms = untilNext(last);
+      if (ms !== null) timer = setTimeout(() => void next(last), ms);
+    };
     const next = async (last: JobDetail | null): Promise<void> => {
       let seen = last;
       if (document.visibilityState !== "hidden") {
@@ -97,15 +113,10 @@ export function useBulkJob(id: string, moves: boolean): WatchedJob {
           setUnread(apiErrorMessage(error, "The job couldn’t be read."));
         }
       }
-      if (seen === null || isLive(seen)) {
-        timer = setTimeout(() => void next(seen), LOOK_AGAIN_MS);
-      }
+      later(seen);
     };
     if (from.last === null) void next(null);
-    else if (isLive(from.last)) {
-      const { last } = from;
-      timer = setTimeout(() => void next(last), LOOK_AGAIN_MS);
-    }
+    else later(from.last);
     return () => {
       over.abort();
       clearTimeout(timer);

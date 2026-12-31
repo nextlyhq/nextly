@@ -21,13 +21,14 @@ export interface LiveJob {
   readonly position: JobPosition;
 }
 
-const sameTask = (a: JobTask, b: JobTask): boolean =>
+/** Whether `a` and `b` name one task. */
+export const sameTask = (a: JobTask, b: JobTask): boolean =>
   a.owner === b.owner && a.name === b.name;
 
-/** The jobs of `task` that aren't over: queued, running or paused. */
+/** The jobs that aren't over, queued, running or paused: of `task`, or of every task without one. */
 export async function liveJobs(
   runs: Runs,
-  task: JobTask
+  task?: JobTask
 ): Promise<readonly LiveJob[]> {
   const live: LiveJob[] = [];
   for (let last: RunView | undefined; ; ) {
@@ -42,7 +43,11 @@ export async function liveJobs(
     for (const run of page) {
       const input = jobInputOf(run.input);
       const position = jobPositionOf(run.position);
-      if (input !== null && position !== null && sameTask(input.task, task)) {
+      if (
+        input !== null &&
+        position !== null &&
+        (task === undefined || sameTask(input.task, task))
+      ) {
         live.push({ run, task: input.task, position });
       }
     }
@@ -104,16 +109,59 @@ export function frontOf(
   live: readonly LiveJob[],
   own: Omit<Queued, "task">
 ): LiveJob | null {
-  const place = ({ run, position }: LiveJob) => ({
-    id: run.id,
-    startedAt: position.startedAt,
-  });
-  const before = live
-    .filter(
+  return headOf(
+    live.filter(
       each =>
         each.run.id !== own.id &&
-        (startedBefore(place(each), own) || hasTurn(each))
+        (startedBefore(placeOf(each), own) || hasTurn(each))
     )
-    .sort((a, b) => (startedBefore(place(a), place(b)) ? -1 : 1));
-  return before.find(hasTurn) ?? before[0] ?? null;
+  );
+}
+
+const placeOf = ({ run, position }: LiveJob) => ({
+  id: run.id,
+  startedAt: position.startedAt,
+});
+
+const asStarted = (a: LiveJob, b: LiveJob): number =>
+  startedBefore(placeOf(a), placeOf(b)) ? -1 : 1;
+
+/** The one of `queue`, jobs of one task, that the others wait for: the one with the turn, else the first started. */
+function headOf(queue: readonly LiveJob[]): LiveJob | null {
+  const inOrder = [...queue].sort(asStarted);
+  return inOrder.find(hasTurn) ?? inOrder[0] ?? null;
+}
+
+/** The jobs that aren't over, by their task ({@link queueOf}). */
+export type Queues = ReadonlyMap<string, readonly LiveJob[]>;
+
+const keyOf = ({ owner, name }: JobTask): string =>
+  JSON.stringify([owner, name]);
+
+/** `live` as the queues of its tasks. */
+export function queuesOf(live: readonly LiveJob[]): Queues {
+  const queues = new Map<string, LiveJob[]>();
+  for (const job of live) {
+    const key = keyOf(job.task);
+    queues.set(key, [...(queues.get(key) ?? []), job]);
+  }
+  return queues;
+}
+
+/** The queue of `task` among `queues`. */
+export const queueOf = (queues: Queues, task: JobTask): readonly LiveJob[] =>
+  queues.get(keyOf(task)) ?? [];
+
+/**
+ * The jobs of `queues` in the order they matter to whoever can be shown only
+ * some: first the one each queue waits for, since nothing behind it moves until
+ * it does, then the rest as they were started.
+ */
+export function inTurn(queues: Queues): LiveJob[] {
+  const heads = new Set([...queues.values()].map(headOf));
+  return [...queues.values()]
+    .flat()
+    .sort(
+      (a, b) => Number(heads.has(b)) - Number(heads.has(a)) || asStarted(a, b)
+    );
 }

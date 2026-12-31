@@ -14,366 +14,70 @@ process.env["NEXTLY_SECRET"] =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import {
-  definePlugin,
-  type PluginContext,
-  type PluginDefinition,
-} from "@nextlyhq/plugin-sdk";
-import { isNotNull } from "@nextlyhq/plugin-sdk/db";
-import {
-  createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { createDynamicHandlers } from "nextly/runtime";
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
-import { spendTable, usageTable } from "../ledger/tables";
-import { pipelineSiteOf } from "../pipeline/register";
-import { pipelineRunner } from "../pipeline/runner";
-import { aiPlugin } from "../plugin";
-import { cache, keys, suggestions } from "../schema/tables";
-import {
-  startScriptedModelServer,
-  type ScriptedReply,
-  type StubModelServer,
-} from "../test-support/stub-model-server";
+import { usageTable } from "../ledger/tables";
 
-import { bulkPeople, RUNS_BULK, type Person } from "./__tests__/people";
-import { OWNER, task } from "./__tests__/tasks";
-import { BULK_KIND } from "./job";
+import { RUNS_BULK, type Person } from "./__tests__/people";
+import {
+  ANSWER,
+  bulkSite,
+  NOTES,
+  SERVER_KEY,
+  SLOW,
+  type Doc,
+  type Who,
+} from "./__tests__/site";
+import { OWNER } from "./__tests__/tasks";
 import { FAILURES_IN_A_ROW } from "./progress";
 
-const SLOW = 180_000;
-const ORIGIN = "http://localhost";
-const CSRF = "c".repeat(64);
-const PREFIX = "plugins/@nextlyhq/plugin-ai/bulk";
-/** The cases change the settings more often in a minute than a site lets one caller. */
-const NO_LIMIT = { config: { rateLimit: { enabled: false } } } as never;
-/** What only some may read, which no run for the others may send. */
-const NOTES = "for-the-owner-alone";
-/** The providers' key on the server, and one an owner saves beside it. */
-const SERVER_KEY = "sk-on-the-server-in-plain-words-lynx";
+/** A key an owner saves beside the server's. */
 const SAVED_KEY = "sk-saved-here-in-plain-words-wren";
-
-/** The stub model's price, in dollars per million tokens. */
-const PRICE = { inUsdPerMillion: 1_000, outUsdPerMillion: 2_000 };
 /** What one entry of the tasks is estimated at: 201 dollars. */
 const ESTIMATED = 201_000_000;
-/** What each answer says it used, and what that cost: 200 dollars and half a cent. */
-const ANSWER = {
-  answer: { alt: "From AI" },
-  tokensIn: 5,
-  tokensOut: 100_000,
-} as const;
+/** What each answer costs: 200 dollars and half a cent. */
 const COST = 200_005_000;
-
-type Doc = Record<string, unknown>;
-type Who = { cookie: string } | { bearer: string } | null;
 
 describe.each(getConfiguredTestDialects())(
   "AI jobs over many entries on %s",
   (dialect: TestDialect) => {
+    const {
+      on,
+      started,
+      plugin,
+      requests,
+      asked,
+      call,
+      ask,
+      estimate,
+      start,
+      job,
+      steer,
+      open,
+      model,
+      price,
+      budget,
+      drive,
+      driveOn,
+      makeDue,
+      posts,
+      waiting,
+      holdStarts,
+      askedOf,
+      keyOf,
+      permissionIds,
+      person,
+      roleOf,
+    } = bulkSite(dialect);
     let site: TestNextly;
-    let server: StubModelServer;
-    let ctx: PluginContext | undefined;
-    /** What the model does with its n-th request of a case. */
-    let reply: (count: number) => ScriptedReply | Promise<ScriptedReply>;
-    /** Requests made before the case began. */
-    let before = 0;
-    /** Called as a start is about to record its job, past its look for another. */
-    let recording: () => Promise<void> = () => Promise.resolve();
-    /** Called before each step, with where its job stands. */
-    let stepping: (position: unknown) => Promise<void> = () =>
-      Promise.resolve();
     let owner: Person;
-    /** The one person shown the notes; read by their rule, so set apart from {@link owner}. */
-    let ownerId = "";
     let runner: Person;
-
-    const plugin = (): PluginContext => {
-      if (ctx === undefined) throw new Error("the AI plugin never started");
-      return ctx;
-    };
-    const asked = () => server.requests.length - before;
-    const { keyOf, permissionIds, person, roleOf } = bulkPeople(() => site);
-
-    const call = async (
-      method: "GET" | "POST" | "PUT",
-      path: string,
-      as: Who,
-      sent?: unknown
-    ) => {
-      const headers: Record<string, string> = { origin: ORIGIN };
-      if (sent !== undefined) headers["content-type"] = "application/json";
-      if (as !== null && "cookie" in as) {
-        headers["cookie"] = `${as.cookie}; nextly_csrf=${CSRF}`;
-        headers["x-csrf-token"] = CSRF;
-      } else if (as !== null) headers["authorization"] = `Bearer ${as.bearer}`;
-      const at = `${PREFIX}/${path}`.replace("bulk/../", "");
-      const [pathname = ""] = at.split("?");
-      const response = await createDynamicHandlers(NO_LIMIT)[method](
-        new Request(`${ORIGIN}/api/${at}`, {
-          method,
-          headers,
-          ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
-        }),
-        { params: Promise.resolve({ params: pathname.split("/") }) }
-      );
-      return { status: response.status, body: (await response.json()) as Doc };
-    };
-
-    const ask = (entries: string[], name = "alt") => ({
-      task: { owner: OWNER, name },
-      target: { collection: "posts", field: "summary" },
-      entries,
-    });
-    const estimate = async (as: Who, entries: string[], name = "alt") =>
-      call("POST", "estimate", as, ask(entries, name));
-    /** Estimates a job and starts the one estimated; answers its id. */
-    const start = async (as: Who, entries: string[], name = "alt") => {
-      const { body } = await estimate(as, entries, name);
-      const started = await call("POST", "jobs", as, {
-        ...ask(entries, name),
-        confirm: body["confirm"],
-      });
-      expect(started.status).toBe(201);
-      return String((started.body["item"] as Doc)["id"]);
-    };
-    const job = async (id: string, as: Who = owner.as) => {
-      const { status, body } = await call("GET", `jobs/${id}`, as);
-      expect(status).toBe(200);
-      return body;
-    };
-    const steer = (
-      id: string,
-      verb: "cancel" | "resume" | "advance",
-      as: Who,
-      body: Doc = {}
-    ) => call("POST", `jobs/${id}/${verb}`, as, body);
-    /** The jobs that aren't over. */
-    const open = () =>
-      plugin().services.runs.list({
-        kind: BULK_KIND,
-        states: ["queued", "running", "paused"],
-      });
-    /** The model the tasks' role is mapped to, saved as an owner does. */
-    const model = async (name: string, fallback?: string) => {
-      const { status } = await call("PUT", "../roles/fast", owner.as, {
-        provider: "stub",
-        model: name,
-        ...(fallback === undefined
-          ? {}
-          : { fallback: { provider: "backup", model: fallback } }),
-      });
-      expect(status).toBe(200);
-    };
-    /** Every model's price, `times` the usual; none with 0. */
-    const price = async (times = 1) => {
-      const one = {
-        inUsdPerMillion: times * PRICE.inUsdPerMillion,
-        outUsdPerMillion: times * PRICE.outUsdPerMillion,
-      };
-      const { status } = await call("PUT", "../prices", owner.as, {
-        overrides:
-          times === 0
-            ? []
-            : [
-                { provider: "stub", model: "small", ...one },
-                { provider: "stub", model: "large", ...one },
-                { provider: "backup", model: "small", ...one },
-              ],
-      });
-      expect(status).toBe(200);
-    };
-    const drive = (id: string) => plugin().services.runs.driveNow(id);
-    /** Runs the job's passes until none is due. */
-    const driveOn = async (id: string) => {
-      for (let passes = 0; passes < 20; passes += 1) {
-        if (!(await drive(id)).ran) return;
-      }
-      throw new Error("the job never came to rest");
-    };
-    /** Lets every pass put off until later come now. */
-    const makeDue = () =>
-      site.adapter.update(
-        "nextly_jobs",
-        { run_at: new Date(0) },
-        { and: [{ column: "runAt", op: "IS NOT NULL", value: null }] }
-      );
-
-    const posts = async (count: number, body = "") => {
-      const ids: string[] = [];
-      for (let at = 0; at < count; at += 1) {
-        const { item } = await site.nextly.create({
-          collection: "posts",
-          data: {
-            title: `Post ${at}`,
-            summary: "Before",
-            body,
-            notes: NOTES,
-            status: "published",
-          },
-          overrideAccess: true,
-        } as never);
-        ids.push(String((item as { id: string | number }).id));
-      }
-      return ids;
-    };
-    const waiting = () => plugin().db.select(suggestions).all();
-    /** Holds each start until `count` of them have looked and found no job. */
-    const holdStarts = (count: number) => {
-      let come = 0;
-      let letGo: () => void = () => undefined;
-      const all = new Promise<void>(resolve => (letGo = resolve));
-      recording = () => {
-        come += 1;
-        if (come === count) letGo();
-        return all;
-      };
-      return () => come;
-    };
-    /** Whether the model was just asked about an entry that holds `text`. */
-    const askedOf = (text: string) =>
-      JSON.stringify(server.requests.at(-1)?.body).includes(text);
-    const budget = async (site: number | null) => {
-      const { status } = await call("PUT", "../budgets", owner.as, {
-        site,
-        perPerson: null,
-        tasks: [],
-      });
-      expect(status).toBe(200);
-    };
-
-    beforeAll(async () => {
-      vi.stubEnv("AI_STUB_KEY", SERVER_KEY);
-      server = await startScriptedModelServer(count => reply(count - before));
-      const ai = aiPlugin(
-        {
-          providers: [
-            {
-              kind: "openai-compatible",
-              id: "stub",
-              baseURL: server.baseURL,
-              apiKeyEnv: "AI_STUB_KEY",
-            },
-            {
-              kind: "openai-compatible",
-              id: "backup",
-              baseURL: server.baseURL,
-              apiKeyEnv: "AI_STUB_KEY",
-            },
-          ],
-          // The role's model is saved in the settings, so a case can change it.
-        },
-        runtime =>
-          // No retry, so each run is one request.
-          pipelineRunner(runtime, {
-            site: pipelineSiteOf(runtime),
-            limits: { retries: 0 },
-          })
-      );
-      const captured: PluginDefinition = {
-        ...ai,
-        contributes: {
-          ...ai.contributes,
-          runKinds: ai.contributes?.runKinds?.map(kind => ({
-            ...kind,
-            start: async (input, context) => {
-              await recording();
-              return kind.start(input, context);
-            },
-            step: async context => {
-              await stepping(context.position);
-              return kind.step(context);
-            },
-          })),
-        },
-        init: async (started: PluginContext) => {
-          await ai.init?.(started);
-          ctx = started;
-        },
-      };
-      site = await createTestNextly({
-        ...(dialect === "sqlite" ? {} : { dialect }),
-        seedPublic: true,
-        collections: [
-          {
-            slug: "posts",
-            status: true,
-            versions: { drafts: true },
-            fields: [
-              { name: "title", type: "text" as const },
-              { name: "summary", type: "text" as const },
-              { name: "body", type: "textarea" as const },
-              {
-                name: "notes",
-                type: "text" as const,
-                access: {
-                  read: ({ user }: { user?: { id?: string } | null }) =>
-                    user?.id === ownerId,
-                },
-              },
-            ],
-          } as never,
-        ],
-        plugins: [
-          definePlugin({
-            name: OWNER,
-            version: "1.0.0",
-            nextly: ">=0.0.0",
-            contributes: {
-              aiTasks: [
-                task("alt"),
-                task("kept", { cacheable: true }),
-                task("one", { bulk: false }),
-                task("fill", { resultGoesTo: "draft" }),
-              ] as never,
-            },
-          }),
-          captured,
-        ],
-      });
-      // The site's first account is its super admin.
-      owner = await person();
-      ownerId = owner.id;
-      runner = await person(RUNS_BULK);
-    }, SLOW);
-
-    beforeEach(async () => {
-      reply = () => ANSWER;
-      recording = () => Promise.resolve();
-      stepping = () => Promise.resolve();
-      const { runs } = plugin().services;
-      for (const run of await runs.list({
-        kind: BULK_KIND,
-        states: ["queued", "running", "paused"],
-        limit: 100,
-      })) {
-        await runs.cancel(run.id);
-      }
-      const { db } = plugin();
-      for (const table of [suggestions, usageTable, spendTable, cache, keys]) {
-        await db.delete(table).where(isNotNull(db.table(table).id));
-      }
-      await budget(null);
-      await model("small");
-      await price();
-      before = server.requests.length;
-    }, SLOW);
-
-    afterAll(async () => {
-      vi.unstubAllEnvs();
-      await site?.destroy();
-      await server?.close();
+    beforeAll(() => {
+      ({ site, owner, runner } = started());
     });
 
     it(
@@ -454,7 +158,7 @@ describe.each(getConfiguredTestDialects())(
         );
         // The starter isn't shown the notes, so no model is told of them, and
         // the job itself holds no entry's text.
-        const sent = JSON.stringify(server.requests.slice(before));
+        const sent = JSON.stringify(requests());
         expect(sent).toContain("Post 0");
         expect(sent).not.toContain(NOTES);
         expect(JSON.stringify([run, await job(id)])).not.toContain("Post 0");
@@ -522,7 +226,7 @@ describe.each(getConfiguredTestDialects())(
       async () => {
         const entries = await posts(2);
         const id = await start(runner.as, entries);
-        reply = () => ({ ...ANSWER, answer: { wrong: true } });
+        on.reply = () => ({ ...ANSWER, answer: { wrong: true } });
         await expect(
           site.nextly.ai.run({
             user: { id: runner.id },
@@ -537,7 +241,7 @@ describe.each(getConfiguredTestDialects())(
             jobId: id,
           })
         ).rejects.toBeDefined();
-        reply = () => ANSWER;
+        on.reply = () => ANSWER;
         await driveOn(id);
         expect(asked()).toBe(3);
         expect(await job(id)).toMatchObject({
@@ -558,7 +262,7 @@ describe.each(getConfiguredTestDialects())(
           id: entries[2] ?? "",
           overrideAccess: true,
         } as never);
-        reply = count =>
+        on.reply = count =>
           count === 2 ? { ...ANSWER, answer: { wrong: true } } : ANSWER;
         await driveOn(id);
         expect(await job(id)).toMatchObject({
@@ -640,7 +344,7 @@ describe.each(getConfiguredTestDialects())(
       async () => {
         const entries = await posts(FAILURES_IN_A_ROW + 2);
         const id = await start(runner.as, entries);
-        reply = count => (count === 1 ? ANSWER : { status: 503 });
+        on.reply = count => (count === 1 ? ANSWER : { status: 503 });
         await driveOn(id);
         expect(await job(id)).toMatchObject({
           state: "paused",
@@ -651,7 +355,7 @@ describe.each(getConfiguredTestDialects())(
           waitingForReview: 1,
         });
         expect(asked()).toBe(1 + FAILURES_IN_A_ROW);
-        reply = () => ANSWER;
+        on.reply = () => ANSWER;
         expect((await steer(id, "resume", runner.as)).status).toBe(200);
         await driveOn(id);
         expect(await job(id)).toMatchObject({
@@ -671,7 +375,7 @@ describe.each(getConfiguredTestDialects())(
         const bad = await posts(FAILURES_IN_A_ROW, "always fails");
         const good = await posts(2);
         const id = await start(runner.as, [...bad, ...good]);
-        reply = () => (askedOf("always fails") ? { status: 503 } : ANSWER);
+        on.reply = () => (askedOf("always fails") ? { status: 503 } : ANSWER);
         await driveOn(id);
         expect(await job(id)).toMatchObject({ state: "paused", done: 0 });
         expect(asked()).toBe(FAILURES_IN_A_ROW);
@@ -707,7 +411,7 @@ describe.each(getConfiguredTestDialects())(
         });
         expect(asked()).toBe(0);
         // The same room again, once the usual one is paid for.
-        reply = async () => {
+        on.reply = async () => {
           await budget((COST + room) / 1_000_000);
           return ANSWER;
         };
@@ -758,7 +462,7 @@ describe.each(getConfiguredTestDialects())(
         const who = await person(RUNS_BULK);
         const entries = await posts(5);
         const id = await start(who.as, entries);
-        reply = async count => {
+        on.reply = async count => {
           if (count === 2) await fall(who);
           return ANSWER;
         };
@@ -792,7 +496,7 @@ describe.each(getConfiguredTestDialects())(
         });
         const entries = await posts(4);
         const id = await start({ bearer: key.key }, entries);
-        reply = async count => {
+        on.reply = async count => {
           if (count === 2) {
             await site.nextly.apiKeys.revoke({ id: String(key.doc.id) });
           }
@@ -853,7 +557,7 @@ describe.each(getConfiguredTestDialects())(
         const asking = new Promise<void>(resolve => (reached = resolve));
         let letGo: () => void = () => undefined;
         const held = new Promise<void>(resolve => (letGo = resolve));
-        reply = async count => {
+        on.reply = async count => {
           if (count === 2) {
             reached();
             await held;
@@ -1032,7 +736,7 @@ describe.each(getConfiguredTestDialects())(
         const entries = await posts(2);
         const id = await start(runner.as, entries);
         let next = "";
-        reply = async count => {
+        on.reply = async count => {
           if (count === 1) {
             const { body } = await steer(id, "cancel", runner.as);
             expect(body["item"]).toMatchObject({ stopping: true });
@@ -1109,7 +813,7 @@ describe.each(getConfiguredTestDialects())(
       async () => {
         const entries = await posts(3);
         const id = await start(runner.as, entries);
-        reply = async count => {
+        on.reply = async count => {
           if (count === 1) await price(2);
           return ANSWER;
         };
@@ -1159,7 +863,7 @@ describe.each(getConfiguredTestDialects())(
       async () => {
         await price(0);
         const id = await start(runner.as, await posts(3));
-        reply = async count => {
+        on.reply = async count => {
           if (count === 1) await price();
           return ANSWER;
         };
@@ -1243,7 +947,7 @@ describe.each(getConfiguredTestDialects())(
         await budget(1);
         const id = await start(runner.as, entries, "kept");
         let passedOver = 0;
-        stepping = async position => {
+        on.stepping = async position => {
           const { held } = position as { held: readonly unknown[] };
           passedOver = Math.max(passedOver, held.length);
           // Before the last saved answer, with both paid ones passed over.
@@ -1296,7 +1000,7 @@ describe.each(getConfiguredTestDialects())(
         const saved = await call("PUT", "../keys/stub", owner.as, key);
         expect(saved.status).toBe(200);
         // Of its two entries, one gets an answer of the wrong shape that holds the key.
-        reply = count =>
+        on.reply = count =>
           count === 1 ? { ...ANSWER, answer: { told: SERVER_KEY } } : ANSWER;
         const entries = await posts(2);
         const estimated = await estimate(owner.as, entries);
@@ -1312,7 +1016,7 @@ describe.each(getConfiguredTestDialects())(
         );
         expect(shown).toContain('"lastFour":"lynx"');
         expect(shown).toContain('"lastFour":"wren"');
-        expect(server.requests.at(-1)?.authorization).toContain(SERVER_KEY);
+        expect(requests().at(-1)?.authorization).toContain(SERVER_KEY);
         const told = JSON.stringify([estimated.body, queued, ended]);
         expect(told).not.toContain(SERVER_KEY);
         expect(told).not.toContain(SAVED_KEY);

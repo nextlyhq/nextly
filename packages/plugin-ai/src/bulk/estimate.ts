@@ -103,6 +103,14 @@ export function confirmedOf(body: unknown): JobConfirmed {
   };
 }
 
+/**
+ * Whether a job may run `task`: it says it may run over many entries, and its
+ * results wait for a person as suggestions. The one rule, for a job's start and
+ * for each of its entries, since a deployment can change the task meanwhile.
+ */
+export const mayRunInJob = ({ declaration }: AITaskDescribed): boolean =>
+  declaration.bulk === true && declaration.resultGoesTo === "suggestion";
+
 /** The task `name` names, refused where it isn't one a job may run. */
 export function bulkTask(name: JobTask): AITaskDescribed {
   const task = describeAITask(name);
@@ -112,10 +120,9 @@ export function bulkTask(name: JobTask): AITaskDescribed {
       logContext: { reason: "ai-bulk-task-unknown" },
     });
   }
-  const { bulk, resultGoesTo } = task.declaration;
-  if (!bulk || resultGoesTo !== "suggestion") {
+  if (!mayRunInJob(task)) {
     throw NextlyError.invalidInput({
-      message: bulk
+      message: task.declaration.bulk
         ? `The AI task "${name.owner}/${name.name}" can't run over many entries: only a task whose results wait for review as suggestions can.`
         : `The AI task "${name.owner}/${name.name}" can't run over many entries: it doesn't say that it may.`,
       logContext: { reason: "ai-bulk-task-not-bulk" },

@@ -13,6 +13,7 @@ import type { AIRuntime } from "../runtime";
 import { BULK_NEEDS, mayReadJob, maySteerJob } from "./access";
 import { hasRoom } from "./budgets";
 import { runEntry, type EntryEnd } from "./entry";
+import { mayRunInJob } from "./estimate";
 import {
   BULK_KIND,
   firstPosition,
@@ -21,13 +22,7 @@ import {
   type JobInput,
   type JobPosition,
 } from "./job";
-import {
-  costOf,
-  hasUnpriced,
-  jobRunCount,
-  jobRuns,
-  modelAnswered,
-} from "./ledger";
+import { costOf, jobRuns, tallyOf } from "./ledger";
 import { entryCostNow, priceBefore } from "./price";
 import {
   afterEntry,
@@ -40,7 +35,13 @@ import { waitsBehind } from "./queue";
 import { bulkSiteOf, type BulkSite } from "./started";
 import { keptBy } from "./suggestions";
 import { ledgerOfJob, progressOf } from "./view";
-import { budgetPause, outagePause, pricePause, tooLongPause } from "./words";
+import {
+  budgetPause,
+  NOT_FOR_JOBS_PAUSE,
+  outagePause,
+  pricePause,
+  tooLongPause,
+} from "./words";
 
 /** How long a job waits before it asks again whether its turn has come. */
 const TURN_RETRY_MS = 30_000;
@@ -78,13 +79,11 @@ interface Work {
 
 /**
  * What came of the entry whose turn it is. A step cut off before it was saved
- * may have done the entry: its run is then in the ledger beyond those counted,
- * and where it left a suggestion that still waits, the entry is done and no
- * model is asked again.
+ * may have done the entry: where a run of this job left the suggestion that
+ * waits beside it, the entry is done and no model is asked again.
  */
 async function entryEnd(
   { site, step: { runId, runAs }, job }: Work,
-  position: JobPosition,
   entryId: string
 ): Promise<EntryEnd> {
   if (runAs === undefined) {
@@ -92,12 +91,8 @@ async function entryEnd(
       logContext: { reason: "ai-bulk-step-without-starter" },
     });
   }
-  const ofJob = { id: runId, startedAt: position.startedAt };
-  if ((await jobRunCount(site.db, ofJob)) > position.runs) {
-    const uncounted = (await jobRuns(site.db, ofJob)).slice(position.runs);
-    if (await keptBy(site.db, uncounted, job.target, entryId)) {
-      return { end: "done" };
-    }
+  if (await keptBy(site.db, runId, job.target, entryId)) {
+    return { end: "done" };
   }
   return runEntry(runAs, job, runId, entryId, error =>
     site.logger.error("An entry of a bulk AI job failed", {
@@ -146,12 +141,13 @@ async function takeEntry(
 ): Promise<Outcome> {
   const { site, step, job } = work;
   const total = job.entries.length;
-  const end = await entryEnd(work, position, entryId);
+  const end = await entryEnd(work, entryId);
   const rows = await jobRuns(site.db, {
     id: step.runId,
     startedAt: position.startedAt,
   });
-  const spent = { runs: rows.length, costMicroUsd: costOf(rows) };
+  const tally = tallyOf(rows);
+  const spent = { tally, costMicroUsd: costOf(rows) };
   if (end.end === "pause") {
     return paused({ ...position, ...spent }, total, end.reason);
   }
@@ -164,18 +160,18 @@ async function takeEntry(
           budgetPause(end.budget, step.now)
         );
   }
-  const own = rows.slice(position.runs);
+  const { tally: was } = position;
   const after = afterEntry(
     position,
     index,
     end.end === "done"
-      ? { end: "done", cached: own.at(-1)?.result === "cached" }
+      ? { end: "done", cached: tally.saved > was.saved }
       : {
           end: "failed",
           code: end.code,
           inARow: end.inARow,
-          answered: modelAnswered(own),
-          unpriced: hasUnpriced(own),
+          answered: tally.answered > was.answered,
+          unpriced: tally.unpriced > was.unpriced,
         },
     spent
   );
@@ -197,7 +193,9 @@ function pauseOfRow(last: EntryEnd, now: Date): RunPauseReason {
  * entry it can't finish. What an entry keeps, a suggestion and a ledger row,
  * is written by its own run, before the step is saved.
  *
- * Before the entry, its cost now is held to what was agreed to: the model a
+ * Before the entry, its task is held to being one a job may run, since a
+ * deployment can make it save drafts, or answer its caller alone, while a job
+ * goes on. Then its cost now is held to what was agreed to: the model a
  * task's role is mapped to and its price can change while a job runs, and a job
  * then asks before it spends more.
  */
@@ -234,6 +232,12 @@ async function takeStep(
   const index = entryNow(position, total);
   const entryId = index === null ? undefined : job.entries[index];
   if (index === null || entryId === undefined) return onFrom(work, taken);
+
+  // One gone from the site altogether is told by its run's own refusal.
+  const task = describeAITask(job.task);
+  if (task !== undefined && !mayRunInJob(task)) {
+    return paused(taken, total, NOT_FOR_JOBS_PAUSE);
+  }
 
   const price = priceBefore(
     position.price,

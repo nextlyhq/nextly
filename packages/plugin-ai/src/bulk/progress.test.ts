@@ -22,6 +22,8 @@ import {
 import { TOO_LONG } from "./words";
 
 const TOTAL = 12;
+/** What the job's runs were, which only its step asks. */
+const { tally } = firstPosition(new Date(0));
 const DONE: EntrySettled = { end: "done", cached: false };
 const SAVED: EntrySettled = { end: "done", cached: true };
 type Failed = Extract<EntrySettled, { end: "failed" }>;
@@ -62,7 +64,7 @@ function take(
     if (index === null) throw new Error("no entry is left");
     ran.push(index);
     const after = afterEntry(position, index, end, {
-      runs: position.runs + 1,
+      tally,
       costMicroUsd: position.costMicroUsd + each,
     });
     position = after.position;
@@ -93,11 +95,11 @@ describe("a job's progress", () => {
     const first = take([DONE], { each: 100 }).position;
     // Two runs in the ledger since the last save: one of a step never saved.
     const { position } = afterEntry(first, 1, UNUSABLE, {
-      runs: 3,
+      tally: { ...tally, answered: 3 },
       costMicroUsd: 350,
     });
     expect(position).toMatchObject({
-      runs: 3,
+      tally: { answered: 3 },
       costMicroUsd: 350,
       failed: {
         AI_ANSWER_UNUSABLE: { entries: 1, costMicroUsd: 250, unpriced: 0 },
@@ -214,7 +216,7 @@ describe("a job's progress", () => {
 
   it("passes over an entry a budget has no room for, which is still to do", () => {
     const { position } = take([DONE]);
-    const held = heldBack(position, 1, "site", { runs: 1, costMicroUsd: 0 });
+    const held = heldBack(position, 1, "site", { tally, costMicroUsd: 0 });
     expect(entryNow(held, TOTAL)).toBe(2);
     expect([held.done, failedCount(held)]).toEqual([1, 0]);
     const later = take([SAVED, SAVED], { from: held }).position;
@@ -235,7 +237,7 @@ describe("a job's progress", () => {
     const { position } = take(times(TOTAL - FAILURES_IN_A_ROW, DONE), {
       from: first,
     });
-    const spent = { runs: position.runs, costMicroUsd: 0 };
+    const spent = { tally, costMicroUsd: 0 };
     const held = heldBack(position, 0, "site", spent);
     expect(held.held).toEqual(putBack([0], DOWN));
     expect(heldPutBack(held).again).toEqual(putBack([1, 2, 3, 4, 0], DOWN));

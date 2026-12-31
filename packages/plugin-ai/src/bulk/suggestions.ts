@@ -12,6 +12,7 @@ import { contentHashOf } from "../suggestions/hash";
 import { waitingFor } from "../suggestions/store";
 
 import type { JobTarget } from "./job";
+import { isRunOfJob } from "./ledger";
 
 type Db = PluginContext["db"];
 
@@ -23,17 +24,20 @@ interface LedgerRun {
 /** Run ids asked about at a time, well inside every database's most parameters. */
 const IDS = 500;
 
-/** Whether one of `runs` left the suggestion that waits beside the entry's field. */
+/**
+ * Whether a run of the job `jobId` left the suggestion that waits beside the
+ * entry's field. The suggestion names its entry and its run, so neither the
+ * order of the job's runs nor how many were counted is asked.
+ */
 export async function keptBy(
   db: Db,
-  runs: readonly LedgerRun[],
+  jobId: string,
   { collection, field }: JobTarget,
   entryId: string
 ): Promise<boolean> {
-  const ids = new Set(runs.map(run => run.id));
-  return (await waitingFor(db, { collection, entryId })).some(
-    each => each.field === field && each.runId !== null && ids.has(each.runId)
-  );
+  const waiting = await waitingFor(db, { collection, entryId });
+  const runId = waiting.find(each => each.field === field)?.runId ?? null;
+  return runId !== null && (await isRunOfJob(db, runId, jobId));
 }
 
 /**

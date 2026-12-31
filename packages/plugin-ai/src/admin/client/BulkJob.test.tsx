@@ -35,7 +35,7 @@ import type { JobDetail } from "../contract";
 import { doneJob, job, TASK, WORDS } from "./__tests__/bulk";
 import { expectThemeColours, MODES, renderIn } from "./__tests__/theme";
 import { AIBulkJobPanel, JobCard } from "./BulkJob";
-import { LOOK_AGAIN_MS } from "./use-bulk-job";
+import { LOOK_AGAIN_MS, STANDS_LOOK_MS } from "./use-bulk-job";
 
 const read = vi.mocked(readPluginRoute);
 const write = vi.mocked(writePluginRoute);
@@ -446,7 +446,7 @@ describe("a task's panel", () => {
     expect(written()).toEqual([]);
   });
 
-  it("asks nothing while the page isn't in view, nor about a paused job", async () => {
+  it("asks nothing while the page isn't in view, and seldom about a paused job, which it only reads", async () => {
     read.mockResolvedValue(job());
     const seen = vi
       .spyOn(document, "visibilityState", "get")
@@ -458,11 +458,34 @@ describe("a task's panel", () => {
     read.mockResolvedValue(job({ state: "paused", pause: BUDGET_PAUSE }));
     await wait(LOOK_AGAIN_MS);
     expect(title()).toContain("Paused");
-    await wait(5 * LOOK_AGAIN_MS);
+    await wait(STANDS_LOOK_MS - 1);
     expect(read).toHaveBeenCalledTimes(1);
+    await wait(1 + 3 * STANDS_LOOK_MS);
+    expect(read).toHaveBeenCalledTimes(5);
     expect(written()).toEqual([]);
     seen.mockRestore();
   });
+
+  it.each<[string, Partial<JobDetail>]>([
+    ["paused", { state: "paused", pause: BUDGET_PAUSE }],
+    ["stopped", { state: "failed", error: "Gone." }],
+  ])(
+    "sees a %s job that was resumed elsewhere, and moves it along again",
+    async (_state, stands) => {
+      read.mockResolvedValue(job(stands));
+      write.mockResolvedValue({ item: job() });
+      panel([job(stands)]);
+      await wait();
+      expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+      read.mockResolvedValue(job());
+      await wait(STANDS_LOOK_MS);
+      expect(title()).toBe("Writing alt text for 214 images");
+      expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+      expect(written()).toEqual([]);
+      await wait(LOOK_AGAIN_MS);
+      expect(written()).toEqual(["/bulk/jobs/job-1/advance"]);
+    }
+  );
 
   it("keeps the job as last seen when a look fails, and says so", async () => {
     read.mockResolvedValueOnce(job({ maySteer: false }));

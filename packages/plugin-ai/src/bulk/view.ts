@@ -8,7 +8,7 @@ import {
   type JobTarget,
   type JobTask,
 } from "./job";
-import { costOf, hasUnpriced, jobRuns } from "./ledger";
+import { costOf, jobRuns, tallyOf } from "./ledger";
 import { failedCount } from "./progress";
 import type { LiveJob } from "./queue";
 import { waitingOf } from "./suggestions";
@@ -198,7 +198,7 @@ export async function ledgerOfJob(
   return {
     costMicroUsd: costOf(rows),
     waitingForReview: await waitingOf(db, rows),
-    unpriced: hasUnpriced(rows),
+    unpriced: tallyOf(rows).unpriced > 0,
   };
 }
 
