@@ -46,7 +46,10 @@ const pointsAt = (target: string) => ({
   options: { target, relationType: "manyToOne" },
 });
 
-type Chosen = { slug: string; id: string };
+type Chosen = { slug: string; id: string; createdAt: string };
+const MADE = "2026-01-01T00:00:00.000Z";
+/** How the answer names one. */
+const named = ({ slug, id }: Chosen) => ({ slug, id });
 
 describe.each(getConfiguredTestDialects())(
   "a bulk delete of collections (%s)",
@@ -62,16 +65,13 @@ describe.each(getConfiguredTestDialects())(
         fields: [NOTE, ...more],
       });
 
-    /** `slugs` as the list holds them when a person selects them: with their ids. */
+    /** `slugs` as the Schema Builder's list shows them when a person selects them. */
     async function chosen(...slugs: string[]): Promise<Chosen[]> {
-      const rows = await project.adapter.select<{ slug: string; id: string }>(
-        "dynamic_collections",
-        { columns: ["slug", "id"] }
-      );
+      const rows = await project.listedInBuilder();
       return slugs.map(slug => {
         const row = rows.find(each => each.slug === slug);
-        if (row === undefined) throw new Error(`${slug} is not registered`);
-        return { slug, id: String(row.id) };
+        if (row === undefined) throw new Error(`${slug} is not listed`);
+        return { slug, id: row.id, createdAt: row.createdAt };
       });
     }
 
@@ -113,10 +113,10 @@ describe.each(getConfiguredTestDialects())(
 
       const { items, errors } = await project.deleteWhatCanGo(set);
 
-      expect(items).toEqual([set[1], set[2]]);
+      expect(items).toEqual([set[1], set[2]].map(named));
       expect(errors).toEqual([
         {
-          ...set[0],
+          ...named(set[0]),
           outcome: "already-deleted",
           code: "NOT_FOUND",
           message: '"posts" had been deleted already.',
@@ -133,15 +133,20 @@ describe.each(getConfiguredTestDialects())(
       for (const name of ["posts", "tags"]) await make(name);
       const set = await chosen("posts", "tags");
       await project.deleteCollections(["posts"]);
+      // Made in a later second, as one made after a person's selection is: MySQL and SQLite keep a
+      // creation time in whole seconds.
+      await new Promise(resolve => setTimeout(resolve, 1_100));
       await make("posts");
+      // The Builder gives it the same id, so the id alone would not tell the two apart.
+      expect((await chosen("posts"))[0].id).toBe(set[0].id);
       const files = project.migrationFiles().length;
 
       const { items, errors } = await project.deleteWhatCanGo(set);
 
-      expect(items).toEqual([set[1]]);
+      expect(items).toEqual([named(set[1])]);
       expect(errors).toEqual([
         {
-          ...set[0],
+          ...named(set[0]),
           outcome: "kept",
           code: "CONFLICT",
           message:
@@ -167,10 +172,10 @@ describe.each(getConfiguredTestDialects())(
 
       const { items, errors } = await project.deleteWhatCanGo(set);
 
-      expect(items).toEqual([set[1]]);
+      expect(items).toEqual([named(set[1])]);
       expect(errors).toEqual([
         {
-          ...set[0],
+          ...named(set[0]),
           outcome: "kept",
           code: "FORBIDDEN",
           message: '"posts" is defined in code, so it can\'t be deleted here.',
@@ -193,7 +198,7 @@ describe.each(getConfiguredTestDialects())(
 
       const { items, errors } = await project.deleteWhatCanGo(set);
 
-      expect(items).toEqual([set[2]]);
+      expect(items).toEqual([named(set[2])]);
       expect(
         errors.map(({ slug, outcome, code }) => ({ slug, outcome, code }))
       ).toEqual([
@@ -223,7 +228,7 @@ describe.each(getConfiguredTestDialects())(
       const { items, errors } = await project.deleteWhatCanGo(set);
 
       expect(errors).toEqual([]);
-      expect(items).toEqual(set);
+      expect(items).toEqual(set.map(named));
       expect(await standing("tags", "posts")).toEqual({
         tags: GONE,
         posts: GONE,
@@ -268,12 +273,13 @@ describe.each(getConfiguredTestDialects())(
 
     it.each([
       ["no collection", []],
-      ["one without the id it was selected by", [{ slug: "tags" }]],
+      ["one without its id", [{ slug: "tags", createdAt: MADE }]],
+      ["one without when it was created", [{ slug: "tags", id: "a" }]],
       [
         "the same collection twice",
         [
-          { slug: "tags", id: "a" },
-          { slug: "tags", id: "a" },
+          { slug: "tags", id: "a", createdAt: MADE },
+          { slug: "tags", id: "a", createdAt: MADE },
         ],
       ],
     ])(

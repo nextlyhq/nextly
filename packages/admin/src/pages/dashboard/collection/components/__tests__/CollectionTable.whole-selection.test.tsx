@@ -196,6 +196,11 @@ describe("CollectionTable's bulk delete takes what its bar counts", () => {
     );
     await confirm(dialog, "Delete 2 Collections");
     expect(asked()).toEqual([["c0:col_0", "c11:col_11"]]);
+    // With when each was created, which tells it from another made since under its address.
+    expect(bulkDelete.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ createdAt: "2026-01-01T00:00:00.000Z" }),
+      expect.objectContaining({ createdAt: "2026-01-01T00:00:00.000Z" }),
+    ]);
   }, 30_000);
 
   it("names and deletes a selected collection a search now hides", async () => {

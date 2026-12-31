@@ -22,15 +22,22 @@ import {
   type DependentsSources,
 } from "./collection-dependents";
 
-/** A collection as the person selected it: by its address, and the id it had then. */
+/** A collection as the person selected it: by its address, and what it was then. */
 export interface ChosenCollection {
   readonly slug: string;
   readonly id: string;
+  /**
+   * When it was created, as the list showed it. The Builder derives a
+   * collection's id from its slug, so another one made under the address has
+   * the same id, and only this tells the two apart.
+   */
+  readonly createdAt: string;
 }
 
 /** A collection's registry row, as far as this reads one. */
 export interface ChosenRow {
   id?: unknown;
+  createdAt?: unknown;
   /** Set on a code-first collection's row: its definition is the code's. */
   locked?: boolean | number | null;
 }
@@ -98,11 +105,35 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
   };
 }
 
+/** The whole second an instant falls in, all MySQL and SQLite keep of one; NaN where it is none. */
+function secondOf(instant: unknown): number {
+  const time =
+    instant instanceof Date
+      ? instant.getTime()
+      : typeof instant === "string"
+        ? Date.parse(instant)
+        : Number.NaN;
+  return Math.floor(time / 1000);
+}
+
+/**
+ * Whether `row` is the collection that was chosen, not another made since under
+ * its address. A creation time that can't be read is no match, so what can't be
+ * told apart stays.
+ */
+function isTheOneChosen(chosen: ChosenCollection, row: ChosenRow): boolean {
+  return (
+    String(row.id) === chosen.id &&
+    secondOf(row.createdAt) === secondOf(chosen.createdAt)
+  );
+}
+
 /** Why `chosen` can't go whatever else is chosen with it, or undefined. */
 function reasonOfItsOwn(
-  { slug, id }: ChosenCollection,
+  chosen: ChosenCollection,
   row: ChosenRow | null
 ): NextlyError | undefined {
+  const { slug } = chosen;
   if (row === null) {
     return NextlyError.notFound({
       message: `"${slug}" had been deleted already.`,
@@ -110,7 +141,7 @@ function reasonOfItsOwn(
     });
   }
   // An address deleted and used again names another collection, which nobody chose.
-  if (String(row.id) !== id) {
+  if (!isTheOneChosen(chosen, row)) {
     return NextlyError.conflict({
       reason: "state",
       message: `"${slug}" was deleted and another collection made under its address, which stays as it is.`,

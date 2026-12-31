@@ -31,4 +31,4 @@
 
 Deleting several collections at once in the Schema Builder's list now deletes those that can go and names the others. One deleted already, replaced by another collection under the same address, defined in code by now, or used by something that stays no longer stops the rest: it stays as it is, and the dialog says why. Only the deleted ones get a migration file and leave the definition file.
 
-`POST /api/collections/schema/bulk-delete` does this for a list of `{ slug, id }`, answering `{ message, items, errors }`. Deleting one collection, and `?together=`, still delete all of what they name or nothing.
+`POST /api/collections/schema/bulk-delete` does this for a list of `{ slug, id, createdAt }`, as the list of collections answers them, answering `{ message, items, errors }`. Deleting one collection, and `?together=`, still delete all of what they name or nothing.

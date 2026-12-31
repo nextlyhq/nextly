@@ -278,7 +278,11 @@ export default function CollectionTable(): JSX.Element {
   };
 
   const handleConfirmBulkDelete = () => {
-    const selected = selectedRows.map(({ id, name }) => ({ id, slug: name }));
+    const selected = selectedRows.map(({ id, name, createdAt }) => ({
+      id,
+      slug: name,
+      createdAt,
+    }));
     deleteSelected(selected, {
       onSuccess: ({ message, items, errors }) => {
         // One deleted by somebody else is gone as asked: said, and selected no more.

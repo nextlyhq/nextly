@@ -148,10 +148,15 @@ export const deleteCollection = async (collectionId: string): Promise<void> => {
   );
 };
 
-/** A collection as it was selected: by its slug, and the id it had then. */
+/**
+ * A collection as it was selected: by its slug, its id, and when the list says
+ * it was created, which tells it from another made since under its slug. The
+ * server refuses a delete naming one without it.
+ */
 export interface SelectedCollection {
   slug: string;
   id: string;
+  createdAt?: string;
 }
 
 /**
@@ -165,7 +170,7 @@ export type NotDeletedCollection = PerItemError & {
 
 /** What a delete of the selected collections did, one by one. */
 export type SelectedCollectionsDeleted = Omit<
-  BulkResponse<SelectedCollection>,
+  BulkResponse<Pick<SelectedCollection, "slug" | "id">>,
   "errors"
 > & { errors: NotDeletedCollection[] };
 

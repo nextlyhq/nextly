@@ -265,12 +265,28 @@ export class BuilderProject {
     );
   }
 
+  /** The collections as the Builder's list is answered them. */
+  async listedInBuilder(): Promise<
+    { slug: string; id: string; createdAt: string }[]
+  > {
+    const answer = (await dispatchCollections(
+      {} as ServiceContainer,
+      "listCollections",
+      { limit: "100" },
+      undefined
+    )) as Response;
+    const { items } = (await answer.json()) as {
+      items: { slug: string; id: string; createdAt: string }[];
+    };
+    return items;
+  }
+
   /**
    * Deletes what can go of `collections`, as the Builder's list asks for those a person selected,
-   * each by its address and the id it had then. Answers what went and what stayed, and why.
+   * each by its address its id and when it was created. Answers what went and what stayed, and why.
    */
   async deleteWhatCanGo(
-    collections: readonly { slug: string; id: string }[]
+    collections: readonly { slug: string; id: string; createdAt: string }[]
   ): Promise<{
     items: { id: string; slug: string }[];
     errors: {

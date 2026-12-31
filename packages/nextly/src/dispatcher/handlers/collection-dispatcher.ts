@@ -498,8 +498,9 @@ function parseTogetherParam(value: string | undefined): string[] {
 }
 
 /**
- * The body of a bulk delete of collections: each by its slug and the id it had
- * when it was selected, once, and at most as many as one delete takes.
+ * The body of a bulk delete of collections: each by its slug, with the id and
+ * creation time the list showed when it was selected, once, and at most as many
+ * as one delete takes.
  */
 const BulkDeleteBody = z.object({
   collections: z
@@ -509,6 +510,7 @@ const BulkDeleteBody = z.object({
           .string()
           .regex(SLUG_PATTERN, "Each collection must be named by its slug."),
         id: z.string().min(1).max(64),
+        createdAt: z.iso.datetime({ offset: true }),
       })
     )
     .min(1)

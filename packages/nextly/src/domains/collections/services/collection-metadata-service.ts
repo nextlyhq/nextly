@@ -73,6 +73,7 @@ import type { TeardownAdapter } from "./teardown-adapter-in-transaction";
 interface DeletedCollectionRow {
   /** The registry row's id: a slug deleted and created again names a new one. */
   id?: unknown;
+  createdAt?: unknown;
   tableName: string;
   labels?: { singular: string; plural: string };
   fields?: FieldDefinition[];
@@ -1824,8 +1825,9 @@ export class CollectionMetadataService extends BaseService {
    * Delete those of `collections` that can go, in one operation, and answer
    * which went and why each other one stayed (`collectionsThatCanGo`).
    *
-   * Each is named by its slug and the id it had when it was selected, so a
-   * collection made since under a deleted one's address is never taken for it.
+   * Each is named by its slug with the id and creation time it had when it was
+   * selected, so a collection made since under a deleted one's address is never
+   * taken for it.
    * What is set aside is judged under the schema lock and before anything is
    * removed; the rest is then deleted as {@link deleteCollection} deletes
    * several. What concerns the whole operation still refuses it whole.
