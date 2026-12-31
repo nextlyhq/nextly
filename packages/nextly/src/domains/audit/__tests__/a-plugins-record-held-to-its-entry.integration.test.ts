@@ -1,7 +1,8 @@
 /**
  * A plugin's records that name an entry are told to who may read the entry, where the plugin holds
  * their kind to it (`heldToEntry`), as core's own records are; and to whoever reads the log's settings
- * records alone where it doesn't.
+ * records alone where it doesn't. Records of a kind no running plugin declares, its plugin removed or
+ * disabled since, don't say which they were: one that names an entry is held to it.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -81,35 +82,40 @@ describeEachDialect("a plugin's record that names an entry", dialect => {
     readers.admin = await presetHolder(t, "admin");
     // Reads content and the log, and no settings.
     readers.editor = await presetHolder(t, "editor");
-    await grantTo(t, readers.editor, "read", ["activity-log"]);
+    // A preset reaches no collection it isn't opened to.
+    await grantTo(t, readers.admin, "read", [OPEN, SHUT]);
+    await grantTo(t, readers.editor, "read", ["activity-log", OPEN, SHUT]);
   }, 300_000);
   afterAll(async () => {
     await t?.destroy();
   });
 
+  const row = (id: string, kind: string, collection: string, entry = "") => ({
+    source: "audit" as const,
+    row: {
+      id,
+      kind,
+      actorUserId: readers.owner,
+      metadata: {
+        collection,
+        entryId: entry === "" ? entries[collection] : entry,
+        field: "title",
+      } as Record<string, unknown>,
+    },
+  });
   /** What each record says to `reader`, by its name. */
-  const shownTo = async (reader: string) => {
-    const row = (id: string, kind: string, collection: string, entry = "") => ({
-      source: "audit" as const,
-      row: {
-        id,
-        kind: `acme-notes.${kind}`,
-        actorUserId: readers.owner,
-        metadata: {
-          collection,
-          entryId: entry === "" ? entries[collection] : entry,
-          field: "title",
-        },
-      },
-    });
+  const shownTo = async (
+    reader: string,
+    records = [
+      row("held-open", "acme-notes.held", OPEN),
+      row("held-shut", "acme-notes.held", SHUT),
+      row("held-gone", "acme-notes.held", OPEN, "no-such-entry"),
+      row("plain-shut", "acme-notes.plain", SHUT),
+    ]
+  ) => {
     const id = readers[reader] ?? "";
     const { rows } = await visibleActivityRows(
-      [
-        row("held-open", "held", OPEN),
-        row("held-shut", "held", SHUT),
-        row("held-gone", "held", OPEN, "no-such-entry"),
-        row("plain-shut", "plain", SHUT),
-      ],
+      records,
       await resolveActivityViewer(session(id), readerOf(id))
     );
     return Object.fromEntries(
@@ -134,5 +140,24 @@ describeEachDialect("a plugin's record that names an entry", dialect => {
     ]);
     expect(owner["held-gone"]).toEqual({ collection: OPEN, field: "title" });
     expect(owner["held-shut"]).toMatchObject({ entryId: entries[SHUT] });
+  });
+
+  it("is held to the entry where no running plugin declares its kind, and to the settings records alone where it names none", async () => {
+    const kind = "acme-removed.done";
+    const plain = row("none", kind, SHUT);
+    const records = [
+      row("open", kind, OPEN),
+      row("shut", kind, SHUT),
+      row("gone", kind, OPEN, "no-such-entry"),
+      { ...plain, row: { ...plain.row, metadata: { count: 1 } } },
+    ];
+    expect(Object.keys(await shownTo("admin", records)).sort()).toEqual([
+      "none",
+      "open",
+    ]);
+    expect(await shownTo("editor", records)).toEqual({});
+    const owner = await shownTo("owner", records);
+    expect(Object.keys(owner).sort()).toEqual(["gone", "none", "open", "shut"]);
+    expect(owner["gone"]).toEqual({ collection: OPEN, field: "title" });
   });
 });

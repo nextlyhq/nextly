@@ -601,9 +601,16 @@ function auditNeed(
   }
   // A plugin's kind (`<plugin>.<name>`): plugins declare no permission for
   // their kinds, so the site settings read decides, and the entry's own read
-  // too where the kind is declared so.
+  // too where the kind is declared so. A kind no running plugin declares (its
+  // plugin removed or disabled) doesn't say, so its row is held to the entry
+  // where it names one.
   if (kind.includes(".") && !CORE_DOTTED_AUDIT_KINDS.has(kind)) {
-    return publishedPluginAuditKinds().get(kind)?.heldToEntry === true
+    const declared = publishedPluginAuditKinds().get(kind);
+    const held =
+      declared === undefined
+        ? auditDocumentOf(activityMetadataOf(row.metadata)) !== undefined
+        : declared.heldToEntry === true;
+    return held
       ? pluginEntryNeed(row, documents)
       : { kind: "area", area: "settings" };
   }
@@ -613,8 +620,8 @@ function auditNeed(
 }
 
 /**
- * What a plugin's row of a kind held to its entry (`heldToEntry`) needs of its
- * reader: the settings read, and the read rule of the entry it names. A row
+ * What a plugin's row held to its entry (`heldToEntry`, or a kind nothing
+ * declares now) needs of its reader: the settings read, and the read rule of the entry it names. A row
  * naming none, or one that can no longer be judged, is an owner's.
  */
 function pluginEntryNeed(

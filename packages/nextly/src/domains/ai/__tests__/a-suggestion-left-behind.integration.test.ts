@@ -127,4 +127,33 @@ describeEachDialect("a suggestion left behind", dialect => {
     await t.nextly.trash.empty({ overrideAccess: true });
     expect(await left()).toBe(true);
   });
+
+  it("is told of many entries by as many statements as of one", async () => {
+    const ids: string[] = [];
+    for (const title of ["One", "Two", "Three", "Four"]) {
+      ids.push(await make(BOOKS, { title }));
+    }
+    const [first = "", ...others] = ids;
+    for (const id of ids) await t.nextly.delete({ collection: BOOKS, id });
+    const { item } = await t.nextly.trash.empty({ overrideAccess: true });
+    expect(item.removed.map(({ itemId }) => itemId).sort()).toEqual(
+      [...ids].sort()
+    );
+    const select = vi.spyOn(t.adapter, "select");
+    try {
+      const asked = async (of: string[]) => {
+        select.mockClear();
+        const left = await aiSuggestionsLeftBehind(
+          of.map(id => ({ collection: BOOKS, id, field: "title" }))
+        );
+        expect(left).toEqual(of.map(() => true));
+        return select.mock.calls.length;
+      };
+      const one = await asked([first]);
+      expect(one).toBeGreaterThan(0);
+      expect(await asked(others)).toBe(one);
+    } finally {
+      select.mockRestore();
+    }
+  });
 });

@@ -35,7 +35,7 @@ Anybody else is told nothing: a list leaves the suggestion out without counting 
 
 A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion. A run is refused too for a field that holds a field group whose own fields have edit rules, and for a field that is the same in every language of a published entry whose collection keeps no drafts, since a change to such a field can't be saved by itself there.
 
-A task's `toResult` can read other content as the person the run is for. What it puts into the result is shown with the suggestion, so read there only what everybody who may change the field may see.
+A task's `toResult` can read other content as the person the run is for. Nextly can't tell what of it went into the result, so a suggestion whose task read anything there, the entry itself among it, is shown only to the person it was made for, signed in themselves. What the task declares in `reads` isn't such a read.
 
 ## When the field changes
 

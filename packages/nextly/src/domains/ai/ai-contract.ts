@@ -455,7 +455,8 @@ export interface AISuggestionRead {
   readonly field: string;
   /**
    * Tells whether the field holds the same value still, and nothing of the value itself. Empty for
-   * what the run was given as its input, which no field holds: it never matches.
+   * what the run was given as its input, or read of other content, which no field answers for: it
+   * never matches.
    */
   readonly mark: string;
 }
@@ -474,7 +475,9 @@ export interface AIRunSuggestionPlace {
    * The fields the task reads that the run's person is shown, each with the mark of its value now.
    * Kept with the suggestion as they are: it may tell of any of them, so it is shown to nobody who
    * isn't shown them whole, and where one changed since, to nobody but the run's person. A run given
-   * an input has one more, under the field it is for, that no value matches.
+   * an input, or during which anything was read through its `content`, has one more, under the field
+   * it is for, that no value matches. Read it once {@link propose} has answered: until then what the
+   * value is made from isn't known, and that one is among them.
    */
   readonly reads: readonly AISuggestionRead[];
   /**
@@ -577,6 +580,13 @@ export interface AIProviderRunRequest {
    * that ends without is failed by core.
    */
   suggestion?: AIRunSuggestionPlace;
+  /**
+   * @experimental Tell core what the run has used, for a run that is about to fail after a model
+   * answered: a run that throws hands back no outcome, and its usage event carries what was told
+   * here. Not needed where the run hands back its outcome, whose usage is the one recorded. Says
+   * nothing of the failure, which core passes on as it was thrown. Absent on a stream and a probe.
+   */
+  used?(usage: AIRunUsage): void;
   /**
    * @experimental Ask again whether the run's caller still stands as
    * authentication would judge them now: their API key not revoked, expired
