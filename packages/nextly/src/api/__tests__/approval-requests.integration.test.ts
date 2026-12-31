@@ -90,6 +90,7 @@ import type { SiteEnvironment } from "../../domains/environments/environments";
 import { JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { runJobsPass } from "../../domains/jobs/jobs-runner";
+import { memoryChangeLimit } from "../../domains/agent-access/limits/__tests__/helpers/memory-change-limit";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import { MetaService } from "../../domains/meta/services/meta-service";
@@ -446,6 +447,7 @@ for (const dialect of getConfiguredTestDialects()) {
           meta,
           credentials,
           apiKeys: requireApiKeyAuth,
+          changes: memoryChangeLimit(),
           limits: createCommandDoorLimits({
             store: createMemoryLimitStore(),
             secret: SECRET,

@@ -74,6 +74,7 @@ import {
   asNotMigrated,
   collectionNotMigrated,
   collectionRowNotMigrated,
+  fieldNotMigrated,
 } from "../../../database/with-db-errors";
 // The public CollectionServiceResult shape is preserved because the legacy
 // CollectionEntryService facade and CollectionBulkService still consume it;
@@ -114,11 +115,18 @@ import type { InTransactionHandlerSet } from "../../../hooks/in-transaction-phas
 import { resolveRequestFacts } from "../../../hooks/request-facts";
 import { toSnakeCase } from "../../../lib/case-conversion";
 import {
+  declaredBodyOf,
   isStatusOnlyWrite,
+  refuseUnknownFields,
+  rowByColumn,
+  settleColumnNames,
+  storedIn,
   stripImmutableSystemFields,
+  unmigratedFieldAmong,
   valueKeysOf,
   withoutContributedColumns,
   writableBodyOf,
+  type RefusedKeysAnswer,
   writeGateFor,
 } from "../../../lib/immutable-system-fields";
 import {
@@ -128,6 +136,7 @@ import {
   transitionGrantNeeded,
   selectPublicationTransition,
   stripUndefinedStatus,
+  statusWordRefusal,
   unknownStatusRefusal,
 } from "../../../lib/status-transition";
 import { forUnpublishedEntry } from "../../../revalidation/compute-tags";
@@ -308,6 +317,7 @@ import {
   answerWithFieldGroups,
   type AnsweredFieldGroups,
 } from "../../field-groups/answered-field-groups";
+import { withDeclaredNamesInside } from "../../field-groups/declared-names-inside";
 import { directComponentFields } from "../../field-groups/direct-component-fields";
 import {
   applyFieldGroupWriteAccessToDocument,
@@ -467,6 +477,7 @@ import { releaseTakenAddresses } from "../../public-addresses/trash-address-call
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
+import { isHandedToBuilder } from "../../schema/pipeline/registered-collections";
 import {
   columnsDeclaredBy,
   fieldsStoredOnRow,
@@ -534,6 +545,8 @@ import {
   inFieldShape,
   mayChangeShared,
   namedFieldShapes,
+  refuseSaveGoingLive,
+  statusToStore,
   resolveDraftHold,
   sharedEditCannotWaitRefusal,
   sharedEditTakingLanguageDownRefusal,
@@ -590,6 +603,7 @@ import {
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { sharedConflictAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
+import { captureLiveVersion } from "../../versions/live-version";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -683,6 +697,7 @@ import {
   type VersionCheck,
   versionCheckFor,
 } from "../../versions/stale-version";
+import { shownByDueRelease } from "../../versions/stays-draft";
 import {
   containedComponentResolver,
   rehydrateSnapshotDates,
@@ -3319,6 +3334,110 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * A create's body, or that of an update in a caller's transaction, with every value under the
+   * name its field declares: the entry's own ({@link declaredBodyOf}), then its field groups'
+   * ({@link namedInside}).
+   */
+  private namedBodyOf(
+    body: Record<string, unknown>,
+    fields: FieldDefinition[],
+    tableName: string,
+    executor?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.namedInside(
+      declaredBodyOf(body, "collection", fields, tableName),
+      fields,
+      executor
+    );
+  }
+
+  /**
+   * What a write refused for the keys it names is answered with where one of them names a field
+   * the running configuration declares and the collection's registry row does not hold: that the
+   * database is not migrated for it, naming the field only to trusted server code. A collection
+   * handed to the Schema Builder is the Builder's, whatever its old entry in code declares.
+   */
+  private unmigratedAnswer(
+    params: Parameters<typeof fieldTrustOf>[0] & { collectionName: string },
+    collection: unknown,
+    row: { fields: FieldDefinition[]; tableName: string }
+  ): RefusedKeysAnswer {
+    return keys => {
+      if (
+        isHandedToBuilder(collection as Parameters<typeof isHandedToBuilder>[0])
+      ) {
+        return undefined;
+      }
+      const entity = collectionRowNotMigrated(params.collectionName, row, {
+        trusted: fieldTrustOf(params),
+      });
+      const field = unmigratedFieldAmong(
+        keys,
+        "collection",
+        entity.declaredFields?.(),
+        row.fields
+      );
+      return field === undefined
+        ? undefined
+        : fieldNotMigrated(entity, field, row.tableName);
+    };
+  }
+
+  /** `body` with its field groups' values under their fields' names (`withDeclaredNamesInside`). */
+  private namedInside(
+    body: Record<string, unknown>,
+    fields: FieldDefinition[],
+    executor?: unknown,
+    from: "caller" | "hooks" = "caller"
+  ): Promise<Record<string, unknown>> {
+    return withDeclaredNamesInside({
+      data: body,
+      fields: fields as unknown as FieldConfig[],
+      source: this.fieldGroupDataService,
+      executor,
+      from,
+    });
+  }
+
+  /**
+   * A create's field-level `beforeValidate` hooks, run on `data` in place, with each value they
+   * leave under its field's name before anything judges it ({@link settleColumnNames}).
+   */
+  private async runBeforeValidateOnCreate(
+    data: Record<string, unknown>,
+    of: {
+      collectionName: string;
+      user: UserContext | undefined;
+      fields: FieldDefinition[];
+      tableName: string;
+    }
+  ): Promise<void> {
+    const handed = new Set(Object.keys(data));
+    await runFieldHooks({
+      kind: "collection",
+      slug: of.collectionName,
+      phase: "beforeValidate",
+      data,
+      operation: "create",
+      user: of.user,
+    });
+    settleColumnNames(data, "collection", of.fields, of.tableName, handed);
+  }
+
+  /**
+   * What the last hook left in `data`'s field groups, each value the site wrote under a column's
+   * name put under the field's, in place, since the save finds a value by that name alone.
+   */
+  private async nameWhatHooksLeft(
+    data: Record<string, unknown>,
+    fields: FieldDefinition[],
+    executor?: unknown
+  ): Promise<void> {
+    const named = await this.namedInside(data, fields, executor, "hooks");
+    if (named !== data) Object.assign(data, named);
+  }
+
+  /**
    * The field rules of the field groups a create stores inline, inside its
    * groups and repeaters, applied in place: no field-group save reaches an
    * instance stored in its container's column, so it is judged here, as the
@@ -3969,12 +4088,6 @@ export class CollectionMutationService extends BaseService {
       fields: FieldDefinition[];
       main: Record<string, unknown>;
       locale: string | null;
-      /**
-       * The handle the shared relations and components are read on, where it is not `tx`: a
-       * current-read view (`lockingReads`) for a caller that judges a held change against them.
-       * The schemas this reads stay on `tx`.
-       */
-      sharedOn?: TransactionContext;
     }
   ): Promise<SharedComparison & { live: Record<string, unknown> }> {
     const { collectionName, entryId, tableName, main } = args;
@@ -3986,7 +4099,7 @@ export class CollectionMutationService extends BaseService {
       f => f.type === "relationship" && f.options?.relationType === "manyToMany"
     );
     const relations = await this.buildFullSnapshotRelations(
-      args.sharedOn ?? tx,
+      tx,
       entryId,
       collectionName,
       tableName,
@@ -4012,6 +4125,7 @@ export class CollectionMutationService extends BaseService {
         translated: translatedAsStored(companion?.localizedFields, fields)
           .names,
         document: live,
+        dialect: this.dialect,
         componentFields: service
           ? await resolveComponentFieldMap(schema, slug =>
               service.getComponentFields(slug, executor)
@@ -4535,6 +4649,24 @@ export class CollectionMutationService extends BaseService {
   ): Promise<void> {
     if (!judgedAsDraft || hooked.status !== "published") return;
     await this.assertEntryValid({ ...validation, data: hooked });
+  }
+
+  /** Refuse a create that must stay a draft (`staysDraft`) where its hooks left it to go live. */
+  private refuseCreateGoingLive(
+    params: { collectionName: string; staysDraft?: boolean },
+    collection: unknown,
+    writtenStatus: unknown
+  ): void {
+    if (params.staysDraft !== true) return;
+    refuseSaveGoingLive(
+      {
+        hold: false,
+        hasLifecycle: hasLifecycle(collection),
+        writtenStatus,
+        changesLiveShared: false,
+      },
+      { collection: params.collectionName }
+    );
   }
 
   /**
@@ -6402,11 +6534,8 @@ export class CollectionMutationService extends BaseService {
                   field,
                   structure,
                 })),
-                // The drafts left, as committed now (`lockingReads`).
                 () =>
-                  new VersionsRepository(
-                    lockingReads(tx, this.dialect)
-                  ).findAllWorkingDrafts(discardedRef)
+                  new VersionsRepository(tx).findAllWorkingDrafts(discardedRef)
               );
             }
           }
@@ -7073,16 +7202,11 @@ export class CollectionMutationService extends BaseService {
       params.locale ?? undefined
     );
     if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
-    // The pending change and the live row it is taken onto, read as committed now (`lockingReads`):
-    // at REPEATABLE READ a plain read answers from the transaction's first snapshot, which may hold
-    // an older pending change or live row than the ones this lock guards. So is the live shared
-    // document the change is brought up to date with.
-    const current = lockingReads(tx, this.dialect);
-    const pending = await new VersionsRepository(current).findWorkingDraft(
+    const pending = await new VersionsRepository(tx).findWorkingDraft(
       ref,
       draftLocale
     );
-    const [row] = await current
+    const [row] = await tx
       .getDrizzle<typeof this.db>()
       .select()
       .from(schema)
@@ -7091,29 +7215,23 @@ export class CollectionMutationService extends BaseService {
     if (!pending || !row) return null;
     // Judged under the lock, once there is a pending change to rewrite and
     // before it is written: with none, the answer is the one it always was.
-    // As committed now (`current`), as the pending change is read.
     const before = await this.refuseIfPendingChangeMoved(
-      current,
+      tx,
       version.judging,
       version.holder
     );
-    const { live, shared, views, byHand } = await this.liveSharedDocument(
-      current,
-      {
-        collectionName: params.collectionName,
-        entryId: params.entryId,
-        tableName,
-        fields,
-        main: this.deserializeJsonFieldsForSnapshot(
-          convertTimestampsToCamelCase({ ...(row as Record<string, unknown>) }),
-          fields
-        ),
-        locale: draftLocale,
-      }
-    );
-    // As committed now (`current`), as the pending change is: the base the change is judged
-    // against, and the draft it rewrites, are read through it; what it writes is the transaction's.
-    const took = await takeLiveSharedValuesInto(current, this.versionCapture, {
+    const { live, shared, views, byHand } = await this.liveSharedDocument(tx, {
+      collectionName: params.collectionName,
+      entryId: params.entryId,
+      tableName,
+      fields,
+      main: this.deserializeJsonFieldsForSnapshot(
+        convertTimestampsToCamelCase({ ...(row as Record<string, unknown>) }),
+        fields
+      ),
+      locale: draftLocale,
+    });
+    const took = await takeLiveSharedValuesInto(tx, this.versionCapture, {
       ref,
       locale: draftLocale,
       shared,
@@ -7707,17 +7825,14 @@ export class CollectionMutationService extends BaseService {
     if ((args.collection as { status?: boolean }).status !== true) {
       return configured;
     }
-    // As committed now (`lockingReads`): the languages showing the entry decide whose rules are
-    // asked, and a read from the transaction's first snapshot at REPEATABLE READ could ask fewer.
-    const current = lockingReads(tx, this.dialect);
-    const main = await current.selectOne<{ status?: unknown }>(tableName, {
+    const main = await tx.selectOne<{ status?: unknown }>(tableName, {
       columns: ["status"],
       where: { and: [{ column: "id", op: "=", value: params.entryId }] },
     });
     if (args.sharedRewrite?.languagesKeepStatus !== true) {
       return main?.status === "published" ? configured : [];
     }
-    const live = await this.livePartsOn(current, {
+    const live = await this.livePartsOn(tx, {
       collectionName: params.collectionName,
       entryId: params.entryId,
       mainStatus: main?.status,
@@ -7823,12 +7938,7 @@ export class CollectionMutationService extends BaseService {
       field: args.field,
       translatedIn,
       liveValue: liveBefore.value,
-      // As committed now, under the rewrite's lock (`lockingReads`): the drafts decide which copies
-      // the rewrite changes, and a plain read at REPEATABLE READ answers from the transaction's
-      // first snapshot, which a draft saved since is not in.
-      workingDrafts: await new VersionsRepository(
-        lockingReads(tx, this.dialect)
-      ).findAllWorkingDrafts(ref),
+      workingDrafts: await new VersionsRepository(tx).findAllWorkingDrafts(ref),
     });
     // A rewrite of a field kept on the shared row, or one whose copies change a container's
     // structure or shared values, changes what every language shows: while another language is
@@ -7950,10 +8060,8 @@ export class CollectionMutationService extends BaseService {
     // status included: a draft translation is never recorded as published.
     const recorded = { ...parentRow };
     if (translatedIn !== null && args.languageStatusTable) {
-      // The language's status as committed now (`lockingReads`), so the version records the status
-      // the language has, not one from the transaction's first snapshot at REPEATABLE READ.
       const inLanguage = await readCompanionLocaleStatus(
-        lockingReads(tx, this.dialect).getDrizzle(),
+        tx.getDrizzle(),
         args.languageStatusTable.table,
         params.entryId,
         translatedIn,
@@ -8493,13 +8601,10 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * The write locale's per-locale `_status` as committed now, or null when its
+   * The write locale's committed per-locale `_status`, or null when its
    * companion row has none. Through the shared typed reader on the write
-   * transaction, so it sees the transaction's own writes and is ordered behind
-   * the main-row lock taken before it. A locking read (`lockingReads`): it
-   * decides whether the write moves the language, and at REPEATABLE READ a
-   * plain read answers from the transaction's first snapshot, which may predate
-   * another writer's publish of it.
+   * transaction's Drizzle handle, so it sees the transaction's own writes and
+   * is ordered behind the main-row lock taken before it.
    */
   private readLocaleStatus(
     tx: TransactionContext,
@@ -8511,9 +8616,7 @@ export class CollectionMutationService extends BaseService {
     entryId: string
   ): Promise<string | null> {
     return readCompanionLocaleStatus(
-      lockingReads(tx, this.dialect).getDrizzle<
-        Parameters<typeof readCompanionLocaleStatus>[0]
-      >(),
+      tx.getDrizzle<Parameters<typeof readCompanionLocaleStatus>[0]>(),
       localizedUpdate.companionTable,
       entryId,
       localizedUpdate.writeLocale,
@@ -9351,18 +9454,56 @@ export class CollectionMutationService extends BaseService {
    */
   /**
    * Refuses a write whose status the collection's workflow cannot place: under a workflow only
-   * "draft" and "published" are statuses, and anything else would be stored past it. A collection
-   * with no workflow stores any value, as before.
+   * "draft" and "published" are statuses, and anything else would be stored past it. With the
+   * lifecycle and no workflow, `statusWordRefusal` answers; `stored` is the status the row written
+   * holds.
    */
   private refuseUnknownStatus(
     collectionName: string,
-    data: Readonly<Record<string, unknown>>
+    collection: unknown,
+    data: Readonly<Record<string, unknown>>,
+    stored?: unknown
   ): void {
-    const refusal = unknownStatusRefusal(
-      data,
-      workflowAttachedTo("collection", collectionName) !== undefined
-    );
+    const refusal =
+      unknownStatusRefusal(
+        data,
+        workflowAttachedTo("collection", collectionName) !== undefined
+      ) ?? statusWordRefusal(data, hasLifecycle(collection), stored);
     if (refusal) throw refusal;
+  }
+
+  /**
+   * {@link refuseUnknownStatus} for an update, judged against the status of the row it writes: the
+   * entry's, or, for a write in another language, that language's own where it keeps one. That one
+   * is read only for a value that would be refused without it, so other writes ask the database
+   * nothing more.
+   */
+  private async refuseUnknownUpdateStatus(
+    collectionName: string,
+    collection: unknown,
+    data: Readonly<Record<string, unknown>>,
+    row: Record<string, unknown>,
+    locale: string | undefined
+  ): Promise<void> {
+    const language = this.otherLanguageOf(locale);
+    const stored =
+      language !== undefined &&
+      statusWordRefusal(data, hasLifecycle(collection)) !== null
+        ? await this.storedStatusInLocale(
+            collectionName,
+            String(row.id),
+            row,
+            language
+          )
+        : row.status;
+    this.refuseUnknownStatus(collectionName, collection, data, stored);
+  }
+
+  /** The language a write naming `locale` is stored in, where it is not the default one. */
+  private otherLanguageOf(locale: string | undefined): string | undefined {
+    if (!this.localization) return undefined;
+    const language = resolveRequestedLocale(this.localization, locale);
+    return language === this.localization.defaultLocale ? undefined : language;
   }
 
   /**
@@ -9937,6 +10078,56 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * What a create that is not on a caller's transaction fills its slug and
+   * title by (`applyGeneratedSlugAndTitle`): whether an address is taken, in
+   * the language the write stores where the slug is kept per language;
+   * whether an untitled draft keeps its title empty; and whether it waits for
+   * its address.
+   */
+  private slugAndTitleRules(
+    collection: unknown,
+    fields: FieldDefinition[],
+    { collectionName, locale }: { collectionName: string; locale?: string }
+  ) {
+    return {
+      isSlugTaken: (slug: string) =>
+        this.checkFieldUniqueness(collectionName, "slug", slug, locale ?? null),
+      keepsEmptyTitle: this.keepsEmptyTitle(collection, fields, collectionName),
+      waitsForAddress: this.waitsForAddress(collection, fields, collectionName),
+    };
+  }
+
+  /**
+   * Fills the slug and the title in `data`, in place, as a create of it does
+   * before the field rules and the validation judge it. Writes nothing.
+   *
+   * @experimental
+   */
+  async fillSlugAndTitle(params: {
+    collectionName: string;
+    data: Record<string, unknown>;
+    /** The language the create stores. */
+    locale?: string;
+  }): Promise<void> {
+    const { collectionName, data } = params;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    const { isSlugTaken, keepsEmptyTitle, waitsForAddress } =
+      this.slugAndTitleRules(
+        collection,
+        collectionFields(collection),
+        this.inConfiguredLocale(params)
+      );
+    await this.applyGeneratedSlugAndTitle(
+      data,
+      isSlugTaken,
+      collectionName,
+      keepsEmptyTitle,
+      waitsForAddress
+    );
+  }
+
+  /**
    * Whether a create stores an empty title empty rather than filling it from
    * the slug (`applyGeneratedSlugAndTitle`): where the collection has
    * Draft/Published, so publishing refuses the empty title, and its title is
@@ -10295,6 +10486,8 @@ export class CollectionMutationService extends BaseService {
     params: Parameters<CollectionMutationService["createEntryInParts"]>[0];
     body: Record<string, unknown>;
     fields: FieldDefinition[];
+    /** The collection's SQL table, whose columns a hook's values are settled by. */
+    tableName: string;
     storedHooks: ReturnType<CollectionHookService["getStoredHooks"]>;
     sharedContext: Record<string, unknown>;
     requestFacts: ReturnType<typeof resolveRequestFacts>;
@@ -10307,7 +10500,7 @@ export class CollectionMutationService extends BaseService {
     data: Record<string, unknown>;
     defaults: Record<string, unknown>;
   }> {
-    const { params, body, fields, storedHooks } = args;
+    const { params, body, fields, tableName, storedHooks } = args;
     const { sharedContext, requestFacts, isSlugTaken } = args;
     const { keepsEmptyTitle, waitsForAddress } = args;
     // Execute beforeOperation hooks FIRST (before operation-specific hooks)
@@ -10384,6 +10577,7 @@ export class CollectionMutationService extends BaseService {
       )
     );
 
+    const handed = new Set(Object.keys(seededBody));
     const beforeOpArgs =
       await this.hookService.hookRegistry.executeBeforeOperation({
         collection: params.collectionName,
@@ -10447,6 +10641,8 @@ export class CollectionMutationService extends BaseService {
       string,
       unknown
     >;
+    // What the hooks left, each value under its field's name before a rule reads it.
+    settleColumnNames(finalData, "collection", fields, tableName, handed);
 
     // Password fields store bcrypt hashes, never the submitted value.
     // Runs after hooks (so hooks see the plaintext they may validate
@@ -10485,13 +10681,11 @@ export class CollectionMutationService extends BaseService {
 
     // Field-level beforeValidate hooks transform values ahead of the
     // validation gate (functions resolved via the field-level registry).
-    await runFieldHooks({
-      kind: "collection",
-      slug: params.collectionName,
-      phase: "beforeValidate",
-      data: finalData,
-      operation: "create",
+    await this.runBeforeValidateOnCreate(finalData, {
+      collectionName: params.collectionName,
       user: params.user,
+      fields,
+      tableName,
     });
 
     return { data: finalData, defaults };
@@ -10564,6 +10758,13 @@ export class CollectionMutationService extends BaseService {
        * that is not such a copy is handed on to none of them.
        */
       copiedFrom?: SourceReadCopy;
+      /**
+       * Set where what is saved must stay a draft: a save that would change what visitors see, a hook's
+       * change included, is refused with nothing written (`refuseSaveGoingLive`).
+       *
+       * @internal
+       */
+      staysDraft?: boolean;
     },
     body: Record<string, unknown>,
     depth: number | undefined,
@@ -10632,6 +10833,10 @@ export class CollectionMutationService extends BaseService {
       );
       const { fields, storedHooks, tableName, requestFacts, ...setup } =
         this.operationSetup(collection, params);
+      // Every value under the name its field declares, once the create is allowed and before a
+      // rule, a validator, a hook or the publish gate reads the body. A name that is no field's is
+      // the hooks' to take out, and refused after the last of them.
+      body = await this.namedBodyOf(body, fields, tableName);
       // One context for every hook of the create, however often it is made.
       const sharedContext = await tries.once(
         "context",
@@ -10665,26 +10870,9 @@ export class CollectionMutationService extends BaseService {
         });
       }
 
-      // In the language the write stores, where the slug is kept per language.
-      const isSlugTaken = (slug: string) =>
-        this.checkFieldUniqueness(
-          params.collectionName,
-          "slug",
-          slug,
-          params.locale ?? null
-        );
-      // Whether an untitled draft keeps its title empty, and whether it waits
-      // for its address: read once for generation and each later re-sanitize.
-      const keepsEmptyTitle = this.keepsEmptyTitle(
-        collection,
-        fields,
-        params.collectionName
-      );
-      const waitsForAddress = this.waitsForAddress(
-        collection,
-        fields,
-        params.collectionName
-      );
+      // Read once for generation and each later re-sanitize.
+      const { isSlugTaken, keepsEmptyTitle, waitsForAddress } =
+        this.slugAndTitleRules(collection, fields, params);
       // The definition the kept data was made for.
       const madeFor = await tries.once("definition", () =>
         loadedRegistryRowOf(collection)
@@ -10696,6 +10884,7 @@ export class CollectionMutationService extends BaseService {
             params,
             body,
             fields,
+            tableName,
             storedHooks,
             sharedContext,
             requestFacts,
@@ -10758,6 +10947,7 @@ export class CollectionMutationService extends BaseService {
       const validated = finalData;
       finalData = asDefinedNow(
         await tries.kept("changed", async () => {
+          const handed = new Set(Object.keys(validated));
           await this.hookService.runBeforeChange({
             // The language the write stores, which a stored uniqueness hook judges in.
             locale: params.locale ?? null,
@@ -10783,6 +10973,16 @@ export class CollectionMutationService extends BaseService {
             operation: "create",
             user: params.user,
           });
+          settleColumnNames(validated, "collection", fields, tableName, handed);
+          refuseUnknownFields(
+            validated,
+            "collection",
+            fields,
+            tableName,
+            "refuse",
+            this.unmigratedAnswer(params, collection, { fields, tableName })
+          );
+          await this.nameWhatHooksLeft(validated, fields);
           return validated;
         })
       );
@@ -10813,7 +11013,7 @@ export class CollectionMutationService extends BaseService {
 
       // After every hook: a status the workflow cannot place is refused before anything is
       // stored, trusted code included.
-      this.refuseUnknownStatus(params.collectionName, finalData);
+      this.refuseUnknownStatus(params.collectionName, collection, finalData);
       // A hook that publishes a create the gate judged as a draft: what goes
       // live is held to `required`, judged on what the hooks left.
       await this.assertHookPublishedCreateComplete(
@@ -10821,6 +11021,7 @@ export class CollectionMutationService extends BaseService {
         createValidation,
         finalData
       );
+      this.refuseCreateGoingLive(params, collection, statusToStore(finalData));
 
       // What the hooks left, before it is shaped for its columns: the fields
       // the hold compares with the definition it finds.
@@ -10950,10 +11151,10 @@ export class CollectionMutationService extends BaseService {
         // tell who made the row. Null for system/seed creates (no user context).
         created_by: params.user?.id ?? null,
       };
-      const entryData: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(rawEntryData)) {
-        entryData[toSnakeCase(key)] = value;
-      }
+      const entryData = rowByColumn(rawEntryData, "collection", fields);
+      // The status the row is stored with, which every verdict on this create reads: taken before
+      // the locale split below, which removes it from a non-default-locale main payload.
+      const storedStatus = storedIn(entryData, "status");
       // Who created it is the document's first changer, at the moment it was
       // created; its counter starts at the column default, 1.
       Object.assign(
@@ -10963,13 +11164,12 @@ export class CollectionMutationService extends BaseService {
       );
 
       // A create has no prior status, so landing on published IS a first publication. Read from
-      // the post-hook `finalData`: a hook that derives `status: "published"`, or a status the
-      // caller could not write itself, must stamp the value actually stored. Taken before the
-      // locale split, which strips `status` from a non-default-locale main payload.
+      // the row as it is stored: a hook that derives `status: "published"`, or a status the caller
+      // could not write itself, must stamp that value.
       const createStamp = resolveFirstPublishedStamp({
         hasStatus: (collection as { status?: boolean }).status === true,
         previousStatus: null,
-        nextStatus: finalData.status,
+        nextStatus: storedStatus,
         existingMarker: null,
         now,
       });
@@ -10978,19 +11178,18 @@ export class CollectionMutationService extends BaseService {
       }
 
       // Authorize the published state this create will persist, judged on the
-      // post-hook `finalData` rather than the raw body: a beforeCreate/stored
-      // hook that derives `status: "published"`, or a status field the caller
-      // may not write (stripped by field-write-access above), must be gated on
-      // the value actually stored. A create has no prior status, so landing
+      // row's own status rather than the raw body: a beforeCreate/stored hook
+      // that derives `status: "published"`, or a status field the caller may
+      // not write (stripped by field-write-access above), must be gated on the
+      // value actually stored. A create has no prior status, so landing
       // directly on published is a publish and needs `publish-<slug>` on top of
-      // create. Read before the locale split below removes `status` from the
-      // non-default-locale main payload.
+      // create.
       const createTransitionDenied = await this.checkStatusTransitionAccess({
         collectionName: params.collectionName,
         collectionHasStatus:
           (collection as { status?: boolean }).status === true,
         previousStatus: null,
-        nextStatus: finalData.status,
+        nextStatus: storedStatus,
         accessUser,
         overrideAccess: params.overrideAccess,
         authenticatedScope: params.authenticatedScope,
@@ -11081,7 +11280,7 @@ export class CollectionMutationService extends BaseService {
           const settleCreateGate = await this.judgeCreateOnTx(
             tx,
             { ...params, entryId: String(entry.id) },
-            { status: finalData.status, locale: params.locale, withoutReview },
+            { status: storedStatus, locale: params.locale, withoutReview },
             collection
           );
 
@@ -13182,13 +13381,6 @@ export class CollectionMutationService extends BaseService {
           const lockedStatusRaw = (lockedRow as { status?: unknown }).status;
           lockedPreviousStatus =
             typeof lockedStatusRaw === "string" ? lockedStatusRaw : null;
-          // The working drafts this publish promotes, consumes or refuses on, and the parts' state
-          // its value rules judge, read as committed now (`lockingReads`), as the row above is: at
-          // REPEATABLE READ a plain read answers from the transaction's first snapshot, so the
-          // publish could promote an older draft and consume a newer one saved since. So are the
-          // other reads below that decide what goes live, what each promotion is judged and laid
-          // on, whether the review gate lets it through, and what the version records.
-          const current = lockingReads(tx, this.dialect);
 
           // A draft held before the `localized-component` rule is read-only:
           // never promoted, and never consumed unwritten by the cleanup below.
@@ -13196,11 +13388,8 @@ export class CollectionMutationService extends BaseService {
           // while one is there; it stays to be copied from and discarded.
           if (
             refusesEarlierDraft &&
-            (
-              await new VersionsRepository(current).listWorkingDraftLocales(
-                draftRef
-              )
-            ).length > 0
+            (await new VersionsRepository(tx).listWorkingDraftLocales(draftRef))
+              .length > 0
           ) {
             throw heldBeforeTheRuleRefusal(
               params.collectionName,
@@ -13208,16 +13397,13 @@ export class CollectionMutationService extends BaseService {
             );
           }
 
-          // The committed pre-publish row in the main-table schema shape, read
-          // on the TRANSACTION connection (never the pool: the transaction
-          // already holds a connection, and a pooled read would wait on itself
-          // against a one-connection pool and deadlock). This is the
-          // concurrency-correct event pre-image. Read after the lock, so on a
-          // retry it reflects the concurrent winner just like the pre-read did.
-          // As committed now (`current`): at REPEATABLE READ a plain read
-          // answers from the transaction's first snapshot, and the languages
-          // going live are judged on it below.
-          const [lockedSchemaRow] = (await current
+          // The committed pre-publish row in the main-table schema shape, read on
+          // the TRANSACTION connection (never the pool: the transaction already
+          // holds a connection, and a pooled read would wait on itself against a
+          // one-connection pool and deadlock). This is the concurrency-correct
+          // event pre-image. Read after the lock, so on a retry it reflects the
+          // concurrent winner just like the pre-read did.
+          const [lockedSchemaRow] = (await tx
             .getDrizzle<typeof this.db>()
             .select()
             .from(schema)
@@ -13230,12 +13416,8 @@ export class CollectionMutationService extends BaseService {
           // locale that was already live. Read under the lock and inside the
           // retry so it reflects the state this publish actually overwrites;
           // what goes live, each language's outcome and the events all read it.
-          // As committed now (`current`), as the locked row is: at REPEATABLE
-          // READ a plain read answers from the transaction's first snapshot,
-          // where a language another writer published since is still a draft,
-          // and the shared part could be taken down beneath it.
           const priorCompanionStatuses = await this.priorCompanionStatusesOnTx(
-            current,
+            tx,
             {
               companion: companionPublishable ? companion : null,
               collectionName: params.collectionName,
@@ -13283,10 +13465,10 @@ export class CollectionMutationService extends BaseService {
           // shared part's own (kept under no language) only when the shared part moves.
           const pending = promotion
             ? await this.pendingChangesForParts(
-                current,
+                tx,
                 draftRef,
                 params.parts,
-                await this.pendingStructureOf(current, {
+                await this.pendingStructureOf(tx, {
                   row: preImageRow,
                   collectionName: params.collectionName,
                   entryId: params.entryId,
@@ -13307,10 +13489,7 @@ export class CollectionMutationService extends BaseService {
             fields,
             ...promotes,
             parts: params.parts,
-            // As committed now (`current`): at REPEATABLE READ a plain read answers from the
-            // transaction's first snapshot, which may hold fewer languages than the publish puts
-            // live, and one added since would go live unasked.
-            tx: current,
+            tx,
             asked: askedLanguages,
           });
           if (languagesChanged) {
@@ -13337,11 +13516,9 @@ export class CollectionMutationService extends BaseService {
           // Judged under the lock, once the caller is known to still be
           // allowed to move the entry and before anything is written: the
           // entry's own row, then every language it moves. A refusal throws,
-          // rolling back whatever this transaction would have moved. Every language is read as
-          // committed now (`current`), as this transaction's other reads of them are: this is the
-          // publish's one check of each language's version.
+          // rolling back whatever this transaction would have moved.
           const mainBefore = await refuseIfMainMoved(
-            current,
+            tx,
             this.dialect,
             versionCheck,
             {
@@ -13377,7 +13554,7 @@ export class CollectionMutationService extends BaseService {
                 },
                 withSharedEdits: judgesSharedEdits,
               },
-              current
+              tx
             );
             const lockedIssues = [
               ...(valueRulesApply
@@ -13421,7 +13598,7 @@ export class CollectionMutationService extends BaseService {
           const gateVerdict =
             gateDirection !== "publish"
               ? undefined
-              : await publishGate().judge(current, {
+              : await publishGate().judge(tx, {
                   scope: { kind: "collection", slug: params.collectionName },
                   entryId: params.entryId,
                   direction: gateDirection,
@@ -13469,7 +13646,7 @@ export class CollectionMutationService extends BaseService {
           // component tables they would otherwise be read from afterwards.
           let storedBefore = new Map<string | null, Record<string, unknown>>();
           const readStoredBefore = async () => {
-            storedBefore = await this.languageDocumentsOnTx(current, {
+            storedBefore = await this.languageDocumentsOnTx(tx, {
               row: preImageRow,
               collectionName: params.collectionName,
               entryId: params.entryId,
@@ -13501,10 +13678,10 @@ export class CollectionMutationService extends BaseService {
               const changes =
                 promotion && pending.length > 0 && documentLocalized
                   ? await sharedStateForPublish(
-                      current,
+                      tx,
                       draftRef,
                       pending,
-                      await this.liveSharedDocument(current, {
+                      await this.liveSharedDocument(tx, {
                         collectionName: params.collectionName,
                         entryId: params.entryId,
                         tableName,
@@ -13525,7 +13702,7 @@ export class CollectionMutationService extends BaseService {
                   : pending;
               await readStoredBefore();
               promotions.push(
-                ...(await this.promotionsJudgedOnTx(current, {
+                ...(await this.promotionsJudgedOnTx(tx, {
                   changes,
                   pending,
                   promotion,
@@ -13765,7 +13942,7 @@ export class CollectionMutationService extends BaseService {
           // back on.
           if (publishes && !promotion) {
             for (const locale of await new VersionsRepository(
-              current
+              tx
             ).listWorkingDraftLocales(draftRef)) {
               // Only the chosen parts' changes, where a publish chooses some.
               if (
@@ -13839,7 +14016,7 @@ export class CollectionMutationService extends BaseService {
           });
           // Every language's version, after the moves above: what a caller
           // of a publish or takedown of every language holds next.
-          allLocalesVersion = await documentVersionOn(current, {
+          allLocalesVersion = await documentVersionOn(tx, {
             dialect: this.dialect,
             table: tableName,
             id: params.entryId,
@@ -13964,7 +14141,7 @@ export class CollectionMutationService extends BaseService {
                 components: snapshotComponents,
                 manyToMany: snapshotM2M,
               } = await this.buildFullSnapshotRelations(
-                current,
+                tx,
                 params.entryId,
                 params.collectionName,
                 tableName,
@@ -16809,6 +16986,30 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Whether a save that names no status keeps the entry a draft, a new one
+   * where none is named, so its required fields may wait for publishing: the
+   * save's own answer ({@link writeKeepsDraft}).
+   *
+   * @experimental
+   */
+  async saveKeepsDraft(params: {
+    collectionName: string;
+    entryId?: string;
+  }): Promise<boolean> {
+    const { collectionName, entryId } = params;
+    return this.writeKeepsDraft(
+      await this.collectionService.getCollection(collectionName),
+      undefined,
+      entryId === undefined
+        ? undefined
+        : async () => {
+            const row = await this.storedEntry(collectionName, entryId);
+            return row && this.storedLiveStatus(collectionName, entryId, row);
+          }
+    );
+  }
+
+  /**
    * Whether this user may update the entry, decided without writing as
    * {@link canUpdateEntry} decides it, and again of its row once a transaction
    * has locked it: each filter the gate answered is matched there as an update
@@ -17253,19 +17454,12 @@ export class CollectionMutationService extends BaseService {
         localizedUpdate.companionTableName
       );
       // One language reads its own row, as a write of it always has; several
-      // read every translation's status in one statement. As committed now
-      // (`lockingReads`): the status decides whether a save is held as a draft
-      // or written live, and at REPEATABLE READ a plain read answers from the
-      // transaction's first snapshot, which may predate another writer's
-      // publish of the language. A caller's transaction can take that snapshot
-      // well before this write's row lock.
+      // read every translation's status in one statement.
       if (translated.length === 1) {
         statusByLanguage.set(
           translated[0],
           await readCompanionLocaleStatus(
-            lockingReads(tx, this.dialect).getDrizzle<
-              Parameters<typeof readCompanionLocaleStatus>[0]
-            >(),
+            tx.getDrizzle<Parameters<typeof readCompanionLocaleStatus>[0]>(),
             localizedUpdate.companionTable,
             args.entryId,
             translated[0],
@@ -17274,9 +17468,7 @@ export class CollectionMutationService extends BaseService {
         );
       } else if (translated.length > 1) {
         for (const [locale, status] of await readCompanionLocaleStatusAll(
-          lockingReads(tx, this.dialect).getDrizzle<
-            Parameters<typeof readCompanionLocaleStatusAll>[0]
-          >(),
+          tx.getDrizzle<Parameters<typeof readCompanionLocaleStatusAll>[0]>(),
           localizedUpdate.companionTable,
           args.entryId,
           readiness
@@ -19148,6 +19340,8 @@ export class CollectionMutationService extends BaseService {
       main: Record<string, unknown>;
       ref: VersionRef;
       locale: string | null;
+      /** Records the live entry as a version, where none kept holds it. */
+      recordLive: () => Promise<number | null>;
     }
   ): Promise<void> {
     if (
@@ -19172,6 +19366,69 @@ export class CollectionMutationService extends BaseService {
       shared,
       live,
       views,
+      recordLive: args.recordLive,
+    });
+  }
+
+  /**
+   * The live entry recorded as a version (`captureLiveVersion`), whole and in
+   * the language of the change about to begin over it, and that version's
+   * number. For an entry no kept version holds: a version is what a change
+   * records it began from. Read on the save's transaction, which holds the
+   * entry's lock.
+   */
+  private async recordLiveEntry(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext
+  ): Promise<number | null> {
+    const { collectionName, entryId } = ctx.params;
+    const row = await tx.selectOne<Record<string, unknown>>(ctx.tableName, {
+      where: this.whereEq("id", entryId),
+    });
+    if (!row) return null;
+    const localizedUpdate = await this.splitLocalizedWriteData(
+      collectionName,
+      {},
+      ctx.draftLocale ?? undefined,
+      false,
+      tx.getDrizzle()
+    );
+    const stored = await this.storedDocumentOnTx(tx, {
+      row,
+      collectionName,
+      entryId,
+      tableName: ctx.tableName,
+      fields: ctx.fields,
+      manyToManyFields: manyToManyFieldsOf(ctx.fields),
+      localizedUpdate,
+      locale: ctx.draftLocale ?? undefined,
+    });
+    // A language with no row of its own yet is a draft, whatever the entry's
+    // main row says.
+    const untranslated =
+      localizedUpdate?.hasStatus === true &&
+      localizedUpdate.writeLocale !== this.localization?.defaultLocale &&
+      stored.committedLocaleStatus === null;
+    const parentRow = untranslated
+      ? { ...stored.parentRow, status: "draft" }
+      : stored.parentRow;
+    return captureLiveVersion(tx, this.versionCapture, {
+      ref: {
+        scopeKind: "collection",
+        scopeSlug: collectionName,
+        entryId,
+      },
+      locale: ctx.draftLocale,
+      contentStatus: parentRow.status,
+      parts: await this.snapshotPartsFor(
+        {
+          parentRow,
+          components: stored.components,
+          manyToMany: stored.manyToMany,
+        },
+        ctx.fields,
+        tx
+      ),
     });
   }
 
@@ -19490,16 +19747,7 @@ export class CollectionMutationService extends BaseService {
     } = ctx;
     let priorWorkingDraftDocument: Record<string, unknown> | undefined;
 
-    // The working drafts this save accumulates onto and rewrites, read under the update's row lock
-    // as committed now (`current`, `lockingReads`): at REPEATABLE READ a plain read answers from
-    // the transaction's first snapshot, so the save would be laid over a draft older than one
-    // another writer saved since, writing that draft's other fields back over the newer one's. The
-    // live document the save is built on, judged by and recorded as its change's base, and the
-    // stored field-group values a denied held value is kept at, are read through it too, so a first
-    // held save is not built on a live value another writer has since replaced. What is written
-    // through it is written on the transaction itself.
-    const current = lockingReads(tx, this.dialect);
-    const draftRepo = new VersionsRepository(current);
+    const draftRepo = new VersionsRepository(tx);
     const draftRef = {
       scopeKind: "collection" as const,
       scopeSlug: params.collectionName,
@@ -19519,7 +19767,7 @@ export class CollectionMutationService extends BaseService {
     const existingDraft = parts
       ? holdsPendingChange(parts)
         ? await (async () => {
-            const live = await this.liveDocumentOf(current, ctx);
+            const live = await this.liveDocumentOf(tx, ctx);
             return { snapshot: combinedDraft(live, parts, { keys, live }) };
           })()
         : undefined
@@ -19533,7 +19781,7 @@ export class CollectionMutationService extends BaseService {
     // relations and REPLACED a single component whole, so a partial
     // patch is captured here (touched keys only) and merged onto the
     const { draftDocument: built, replaces } = await this.buildAccumulatedDraft(
-      current,
+      tx,
       ctx,
       existingDraft
     );
@@ -19546,7 +19794,7 @@ export class CollectionMutationService extends BaseService {
       live:
         existingDraft === undefined
           ? undefined
-          : () => this.liveDocumentOf(current, ctx),
+          : () => this.liveDocumentOf(tx, ctx),
       // Kept by part, another language holding a change may hold text on a held instance.
       othersMayHoldText: async () =>
         byPart &&
@@ -19570,21 +19818,21 @@ export class CollectionMutationService extends BaseService {
       // Saved again, the held change's instances are also matched to the live ones, as its publish
       // pairs them: by part only, where a one-instance group is named.
       existingDraft !== undefined && draftsKeptByPart()
-        ? await this.liveDocumentOf(current, ctx)
+        ? await this.liveDocumentOf(tx, ctx)
         : replaces
     );
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
     const refusedBy = await this.heldEditRefusedBy(
-      current,
+      tx,
       ctx,
       existingDraft !== undefined,
       draftDocument,
       replaces
     );
     if (refusedBy) return { refusedBy };
-    await this.judgeHeldFieldGroups(current, ctx, draftDocument, replaces);
+    await this.judgeHeldFieldGroups(tx, ctx, draftDocument, replaces);
     // Judged as the publish will write it: a field group placed directly in an instance that the
     // write leaves absent is left out of the held change too.
     const nestedAbsent = new Set<string>();
@@ -19627,7 +19875,7 @@ export class CollectionMutationService extends BaseService {
     }
     // Recorded before the save's own capture, whose retention pass then keeps
     // it.
-    await this.recordBaseOfNewChange(current, {
+    await this.recordBaseOfNewChange(tx, {
       // Kept by part, the change begins when its language's draft does: that
       // draft keeps a copy of a translated component's shared parts, judged
       // against this base when it is published.
@@ -19639,6 +19887,7 @@ export class CollectionMutationService extends BaseService {
       main: ctx.liveParentRow,
       ref: draftRef,
       locale: draftLocale,
+      recordLive: () => this.recordLiveEntry(tx, ctx),
     });
     // The draft, and the save as a version of its own, in this transaction.
     // A save that changes nothing against what it replaces records no version.
@@ -19666,8 +19915,6 @@ export class CollectionMutationService extends BaseService {
         : undefined;
     const { versionNo } = await storeDraftSave(tx, this.versionCapture, {
       ref: draftRef,
-      // The draft rows rewritten as they stand now, as the drafts above were read.
-      workingDraftOn: current,
       // The key the read overlay, the promote and the discard look under,
       // from `workingDraftLocale`.
       locale: draftLocale,
@@ -20896,7 +21143,16 @@ export class CollectionMutationService extends BaseService {
       // its name: refused here, with access judged and before any hook, rather than left to fail
       // in the database. The keys a read adds are taken off, so a document sent back as it was
       // read still saves.
-      body = writableBodyOf(body, "collection", fields, tableName);
+      body = writableBodyOf(
+        body,
+        "collection",
+        fields,
+        tableName,
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
+      // A field group's value may name its field by its column: moved to the declared name before a
+      // rule, a validator or a hook reads it.
+      body = await this.namedInside(body, fields);
       // A language the body says a value was translated from must be one it may be, as the caller
       // may know of it: asked once they may update the entry, and before any hook.
       await assertSourcesEligible({
@@ -21227,6 +21483,7 @@ export class CollectionMutationService extends BaseService {
           operation: "update",
           user: params.user,
         });
+        await this.nameWhatHooksLeft(validated, fields);
         return validated;
       });
       // Every hook has run: a conditional write made whole is judged here, on
@@ -21293,7 +21550,13 @@ export class CollectionMutationService extends BaseService {
       stripUndefinedStatus(finalData);
       // A status the workflow cannot place is refused here, after every hook and before the
       // transition gate a trusted write skips, so trusted code is held to it too.
-      this.refuseUnknownStatus(params.collectionName, finalData);
+      await this.refuseUnknownUpdateStatus(
+        params.collectionName,
+        collection,
+        finalData,
+        existingEntry as Record<string, unknown>,
+        params.locale
+      );
 
       // A status-only write was judged by its publish or unpublish gate in
       // place of update. A hook that made it an edit, naming a field or
@@ -21438,6 +21701,13 @@ export class CollectionMutationService extends BaseService {
         });
       }
 
+      const shownByRelease =
+        params.staysDraft === true &&
+        (await shownByDueRelease(this.adapter, {
+          scopeKind: "collection",
+          scopeSlug: params.collectionName,
+          entryId: String(existingEntry.id),
+        }));
       // i18n M5/M6: pull translatable values out of the main update (finalData uses camelCase field
       // keys) so they update the companion `_locales` row for the write's locale instead. `null` =
       // not localized / companion not migrated yet (values stay on main — dev path, unchanged).
@@ -21446,6 +21716,7 @@ export class CollectionMutationService extends BaseService {
       // (it moves into the companion `_status`). Post-hook value, not the raw
       // body — see the create path.
       const intendedStatus = finalData.status;
+      const statusOfRow = statusToStore(finalData);
 
       // A wildcard that no longer carries a status after hooks has nothing to
       // move, and must say so rather than commit an ordinary write.
@@ -22027,20 +22298,6 @@ export class CollectionMutationService extends BaseService {
           // The adapter owns the dialect specifics and no-ops where row locking
           // does not exist.
           await tx.lockRow(tableName, params.entryId);
-          // The row this write is decided by (its status: held or live, and the
-          // rest read below) is read as committed now (`lockingReads`): at
-          // REPEATABLE READ a plain read answers from the snapshot the
-          // transaction's first read took, which may predate another writer's
-          // publish, and inside a caller's transaction that first read can come
-          // well before this lock. Elsewhere the view is the transaction
-          // itself. The other reads below that judge the save (the review gate,
-          // a held expectation, the shared change going live, the relations it
-          // requires) or that it records (the revision, the version) read
-          // through it too, except those of a translation row the write may
-          // insert, which stay on `tx` (see the prior status below).
-          const current = lockingReads(tx, this.dialect);
-          // Its query builder, for the two whole reads of the entry's row below.
-          const currentRows = () => current.getDrizzle<typeof this.db>();
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
           // overwrite, whose history names whom it replaced from this read.
@@ -22066,7 +22323,8 @@ export class CollectionMutationService extends BaseService {
           // `this.db`: on Postgres and MySQL those are different connections, so
           // a pooled read could observe a concurrent commit that this
           // transaction will not, and report prior state the write never saw.
-          const [preUpdateRow] = await currentRows()
+          const [preUpdateRow] = await tx
+            .getDrizzle<typeof this.db>()
             .select()
             .from(schema)
             .where(eq(schema.id, params.entryId))
@@ -22103,11 +22361,10 @@ export class CollectionMutationService extends BaseService {
             )
           );
           // A draft's save that the entry's publishing overtook, in any
-          // language: what is live as this lock reads it, as committed now
-          // (`current`).
+          // language: what is live as this lock reads it.
           if (updatesDraft) {
             refuseIfWentLive(
-              await this.livePartsOn(current, {
+              await this.livePartsOn(tx, {
                 collectionName: params.collectionName,
                 entryId: params.entryId,
                 mainStatus: (preUpdateRow as { status?: unknown } | undefined)
@@ -22119,9 +22376,7 @@ export class CollectionMutationService extends BaseService {
           // The publish gate's verdict on a save that names a status, on this transaction now the
           // entry is locked: judged on the status its hooks left, of what is live as this lock reads
           // it. A part held back refuses the save before anything is written; what the verdict
-          // started is settled once the save is written, below. Its inputs are read as committed
-          // now (`current`): they decide whether the save needs the permission to publish every
-          // language, and a read from an older snapshot would ask for less.
+          // started is settled once the save is written, below.
           const lockedSave = this.statusSaveOf(
             params,
             {
@@ -22131,14 +22386,14 @@ export class CollectionMutationService extends BaseService {
               withoutReview,
               writtenKeys: gateWrittenKeys,
               sharedDraftPending: await this.publishedSaveCarriesSharedDraft(
-                current,
+                tx,
                 params.collectionName,
                 params.entryId,
                 intendedStatus,
                 gateCollection,
                 params.locale
               ),
-              languagesMoved: await this.everyLanguageSaveMoves(current, {
+              languagesMoved: await this.everyLanguageSaveMoves(tx, {
                 collectionName: params.collectionName,
                 entryId: params.entryId,
                 status: intendedStatus,
@@ -22156,9 +22411,9 @@ export class CollectionMutationService extends BaseService {
           const settleGate =
             lockedSave && !transitionGuard?.permissionDenied
               ? await judgeStatusSave(
-                  current,
+                  tx,
                   lockedSave,
-                  await this.livePartsOn(current, {
+                  await this.livePartsOn(tx, {
                     collectionName: params.collectionName,
                     entryId: params.entryId,
                     mainStatus: (
@@ -22178,11 +22433,7 @@ export class CollectionMutationService extends BaseService {
               slug: params.collectionName,
               id: params.entryId,
             },
-            {
-              tx: current,
-              localization: this.localization,
-              locale: params.locale,
-            },
+            { tx, localization: this.localization, locale: params.locale },
             lockedPromotion
           );
 
@@ -22205,11 +22456,7 @@ export class CollectionMutationService extends BaseService {
           // the working draft, whose undo point the draft save records.
           let captureBeforeRestore: (() => Promise<void>) | undefined;
           if (preUpdateRow) {
-            // Every part of it read as committed now (`current`): it feeds the update's diff, a
-            // restore's undo snapshot and the live document a promotion is laid over, and at
-            // REPEATABLE READ a plain read answers from the transaction's first snapshot, which may
-            // predate the values this write replaces.
-            const stored = await this.storedDocumentOnTx(current, {
+            const stored = await this.storedDocumentOnTx(tx, {
               row: preUpdateRow as Record<string, unknown>,
               collectionName: params.collectionName,
               entryId: params.entryId,
@@ -22338,7 +22585,7 @@ export class CollectionMutationService extends BaseService {
             | Promise<SharedComparison & { live: Record<string, unknown> }>
             | undefined;
           const liveShared = () =>
-            (liveSharedRead ??= this.liveSharedOf(current, {
+            (liveSharedRead ??= this.liveSharedOf(tx, {
               collection,
               collectionName: params.collectionName,
               entryId: params.entryId,
@@ -22366,10 +22613,7 @@ export class CollectionMutationService extends BaseService {
               : languageWritten !== undefined
                 ? { locale: languageWritten }
                 : undefined;
-          // Whether the save changes a live shared value, and whether it continues held work, are
-          // read as committed now (`current`, as the live document above is): both decide whether
-          // the save is held (`resolveDraftHold`).
-          const sharedEdit = await this.sharedEditWhileLive(current, {
+          const sharedEdit = await this.sharedEditWhileLive(tx, {
             collection,
             collectionName: params.collectionName,
             entryId: params.entryId,
@@ -22405,7 +22649,7 @@ export class CollectionMutationService extends BaseService {
             !takesLiveDown &&
             transitionNextStatus !== "published" &&
             !changesLiveShared &&
-            (await this.continuesHeldWork(current, {
+            (await this.continuesHeldWork(tx, {
               collection,
               collectionName: params.collectionName,
               entryId: params.entryId,
@@ -22443,24 +22687,6 @@ export class CollectionMutationService extends BaseService {
             });
           }
           storeAsWorkingDraft = holdDecision.hold;
-          // A held save writes no translation row, so its language is judged again here as
-          // committed now (`current`). The check above reads the language plainly, as a write that
-          // inserts the row must (a locking read of a row not there yet takes a gap lock); at
-          // REPEATABLE READ that plain read answers from the transaction's first snapshot, where
-          // another writer's change of the language is not yet made.
-          if (storeAsWorkingDraft) {
-            await refuseIfMainMoved(
-              current,
-              this.dialect,
-              versionCheck,
-              {
-                table: tableName,
-                id: params.entryId,
-                languages: judgedLanguages,
-              },
-              staleWrite
-            );
-          }
           // Whether this write promotes the held change: the one answer the promotion below and
           // the shared-part check that judges what it promotes both read. A document that can
           // keep no pending change promotes none, a draft left from before included.
@@ -22481,11 +22707,9 @@ export class CollectionMutationService extends BaseService {
               // One status for every language: every language shows the entry while it is live.
               (!this.keepsStatusPerLanguageOf(collection) &&
                 lockedMainRowStatus === "published") ||
-              // As committed now (`current`), as the gate's inputs above: they decide whether
-              // the publish of the shared part is asked for.
               (languageWritten !== undefined &&
                 (await this.isDocumentAlreadyPublic(
-                  current,
+                  tx,
                   params.collectionName,
                   params.entryId,
                   null,
@@ -22493,7 +22717,7 @@ export class CollectionMutationService extends BaseService {
                 )))) &&
             (changesLiveShared ||
               (promotesHeldDraft &&
-                (await this.promotedDraftChangesShared(current, {
+                (await this.promotedDraftChangesShared(tx, {
                   collection,
                   collectionName: params.collectionName,
                   entryId: params.entryId,
@@ -22564,7 +22788,7 @@ export class CollectionMutationService extends BaseService {
             promoteGrants !== undefined &&
             !storeAsWorkingDraft
           ) {
-            await this.refuseSharedChangeOfPublish(current, {
+            await this.refuseSharedChangeOfPublish(tx, {
               collection,
               collectionName: params.collectionName,
               entryId: params.entryId,
@@ -22610,9 +22834,7 @@ export class CollectionMutationService extends BaseService {
           if (
             mayHoldEarlierDraft &&
             !isRestoreWrite &&
-            // As committed now (`current`): a draft saved since the transaction's first read
-            // refuses the write too.
-            (await new VersionsRepository(current).findWorkingDraft(
+            (await new VersionsRepository(tx).findWorkingDraft(
               {
                 scopeKind: "collection",
                 scopeSlug: params.collectionName,
@@ -22646,6 +22868,30 @@ export class CollectionMutationService extends BaseService {
                 sourceVersionNo: params.sourceVersionNo,
               },
             });
+          }
+          if (params.staysDraft === true) {
+            refuseSaveGoingLive(
+              {
+                hold: storeAsWorkingDraft,
+                hasLifecycle: collectionHasStatus,
+                before: {
+                  mainStatus: lockedMainRowStatus,
+                  ownStatus: committedLocaleStatus,
+                  // A move of every language, and a release that shows the entry, are the
+                  // document's, which its main row answers for.
+                  locale:
+                    sweepAllLocales || shownByRelease
+                      ? null
+                      : (languageWritten ?? null),
+                  defaultLocale: this.localization?.defaultLocale ?? null,
+                  perLanguageStatus: keepsOwnStatus,
+                  mainRevealed: shownByRelease,
+                },
+                writtenStatus: statusOfRow,
+                changesLiveShared,
+              },
+              { collection: params.collectionName, entryId: params.entryId }
+            );
           }
           // A restore that writes the live row snapshots it first; a held one
           // records the draft it replaces instead.
@@ -22731,9 +22977,7 @@ export class CollectionMutationService extends BaseService {
                   row: preUpdateRow as Record<string, unknown>,
                   fields,
                   promotesDraftOf: collection,
-                  // As committed now (`current`), for the reason the publish of every
-                  // language reads them so: a language added since goes live unasked.
-                  tx: current,
+                  tx,
                   asked: askedLanguages,
                 });
                 if (changed) {
@@ -22776,9 +23020,8 @@ export class CollectionMutationService extends BaseService {
           ) {
             const heldBy = this.heldLanguages(
               collection,
-              // As committed now (`current`), for the reason above.
               (
-                await new VersionsRepository(current).findAllWorkingDrafts({
+                await new VersionsRepository(tx).findAllWorkingDrafts({
                   scopeKind: "collection",
                   scopeSlug: params.collectionName,
                   entryId: params.entryId,
@@ -22831,11 +23074,7 @@ export class CollectionMutationService extends BaseService {
               scopeSlug: params.collectionName,
               entryId: params.entryId,
             };
-            // The draft promoted is read as committed now (`current`): it is the one folded into
-            // the live row and then consumed, and a read from the transaction's first snapshot at
-            // REPEATABLE READ could fold an older draft and consume a newer one saved since. Only
-            // reads go through it; what the promotion writes is written on `tx`, as before.
-            const promoteRepo = new VersionsRepository(current);
+            const promoteRepo = new VersionsRepository(tx);
             // Under the same key the read overlay and the store use. Kept by
             // part, the change is this language's draft with the shared draft
             // when it publishes: a language's publish carries the shared
@@ -22893,12 +23132,6 @@ export class CollectionMutationService extends BaseService {
               // (`sharedFieldsJudged`): every one, or kept by part, the
               // language's copy of a translated component's shared parts.
               if (documentLocalized) {
-                // The shared links and components the change is judged against are read as
-                // committed now (`sharedOn: current`): nothing else guards them, and a plain read
-                // at REPEATABLE READ answers from the transaction's first snapshot, where a shared
-                // change another language published since is not yet made. Such a read can take a
-                // gap lock, so two publishes of different entries can rarely deadlock, which fails
-                // loudly. The schemas it reads stay on `tx`.
                 const { live, shared, views, byHand } =
                   await this.liveSharedDocument(tx, {
                     collectionName: params.collectionName,
@@ -22912,15 +23145,12 @@ export class CollectionMutationService extends BaseService {
                       fields
                     ),
                     locale: draftLocaleKey,
-                    sharedOn: current,
                   });
                 const leftOver = promoteKeys
                   ? await leftOverText(promoteParts?.shared, {
                       keys: promoteKeys,
                       parts: () => promoteRepo.findAllWorkingDrafts(promoteRef),
                       liveIn: async locale =>
-                        // On `tx`: it reads the language's translation row, which the
-                        // promoted upsert may insert (see the prior status below).
                         (
                           await this.languageDocumentsOnTx(tx, {
                             row: preUpdateRow as Record<string, unknown>,
@@ -22938,11 +23168,7 @@ export class CollectionMutationService extends BaseService {
                   outOfDateShared = leftOverRefused(leftOver, live);
                   throw new SharedValuesOutOfDateError();
                 }
-                // The base the promoted change began from, as committed now (`current`), as the
-                // change itself is read: at REPEATABLE READ a plain read answers from the
-                // transaction's first snapshot, where a change saved since has no base, and its
-                // shared edit would be refused as behind the live value.
-                const stale = await outOfDateSharedFields(current, {
+                const stale = await outOfDateSharedFields(tx, {
                   ref: {
                     scopeKind: "collection",
                     scopeSlug: params.collectionName,
@@ -23001,7 +23227,7 @@ export class CollectionMutationService extends BaseService {
               // stored value before the lock; judged again under it, as
               // another writer may have removed it since.
               await this.refuseLockedPromotionRelations(
-                current,
+                tx,
                 {
                   collectionName: params.collectionName,
                   entryId: params.entryId,
@@ -23170,18 +23396,20 @@ export class CollectionMutationService extends BaseService {
             )
           );
 
-          // The write locale's prior `_status`, for the status events: as read
-          // under the row lock with the prior document, never read again here.
-          // At REPEATABLE READ a plain read answers from the transaction's
-          // first snapshot, and an event judged on that would be left out where
-          // another writer moved the language since. Only when the write names
-          // this locale's status (companion `_status` is present only when
-          // `status` was explicitly in the patch).
+          // Capture the committed per-locale `_status` BEFORE the upsert so the
+          // post-commit event can report the real prior value. Only when the
+          // write actually changes this locale's status (companion `_status` is
+          // present only when `status` was explicitly in the patch).
           if (
             !storeAsWorkingDraft &&
-            typeof localizedUpdate?.companionData._status === "string"
+            localizedUpdate &&
+            typeof localizedUpdate.companionData._status === "string"
           ) {
-            localizedPreviousStatus = committedLocaleStatus;
+            localizedPreviousStatus = await this.readLocaleStatus(
+              tx,
+              localizedUpdate,
+              params.entryId
+            );
           }
 
           // Whether the promoted locale already HAS a row decides what the
@@ -23196,8 +23424,7 @@ export class CollectionMutationService extends BaseService {
               : null;
           const promotedLocaleRowExists =
             promotedLocaleCompanion && localizedUpdate
-              ? // On `tx`, for the same reason: the row may not be there yet.
-                await companionRowExists(
+              ? await companionRowExists(
                   tx.getDrizzle<Parameters<typeof companionRowExists>[0]>(),
                   promotedLocaleCompanion.table,
                   params.entryId,
@@ -23225,7 +23452,7 @@ export class CollectionMutationService extends BaseService {
               writeClaim => writeClaim.origin === "copy"
             )
               ? ownRevisionOf(
-                  await current.selectOne<Record<string, unknown>>(tableName, {
+                  await tx.selectOne<Record<string, unknown>>(tableName, {
                     where: this.whereEq("id", params.entryId),
                     columns: [DOCUMENT_REVISION_COLUMN],
                   })
@@ -23410,15 +23637,13 @@ export class CollectionMutationService extends BaseService {
           // are completed from current state so a scalar-only edit does not drop
           // existing relations. Status prefers the new value, else the prior one.
           {
-            // Read on the transaction handle. Every update reaches this block now that the assembly
-            // serves the outbox as well as versioning, and a pooled read here would take a second
-            // connection while this transaction still holds its own — enough to stall against a
-            // small pool — besides being unable to see this transaction's own UPDATE. As committed
-            // now (`current`), with its translations and relations below: a held save writes no
-            // live row, and at REPEATABLE READ a plain read answers from the transaction's first
-            // snapshot, so the draft would be built on a live value another writer has since
-            // replaced.
-            const freshRows = await currentRows()
+            // Read on the transaction handle. Every update reaches this block
+            // now that the assembly serves the outbox as well as versioning, and
+            // a pooled read here would take a second connection while this
+            // transaction still holds its own — enough to stall against a small
+            // pool — besides being unable to see this transaction's own UPDATE.
+            const freshRows = await tx
+              .getDrizzle<typeof this.db>()
               .select()
               .from(schema)
               .where(eq(schema.id, params.entryId))
@@ -23481,7 +23706,7 @@ export class CollectionMutationService extends BaseService {
               // field is not written as `undefined` over the main value.
               const priorLocalizedValues = localizedUpdate
                 ? await this.readCompanionLocalizedValues(
-                    current,
+                    tx,
                     params.collectionName,
                     params.entryId,
                     localizedUpdate.writeLocale
@@ -23515,7 +23740,7 @@ export class CollectionMutationService extends BaseService {
                 components: snapshotComponents,
                 manyToMany: snapshotM2M,
               } = await this.buildFullSnapshotRelations(
-                current,
+                tx,
                 params.entryId,
                 params.collectionName,
                 tableName,
@@ -24193,7 +24418,7 @@ export class CollectionMutationService extends BaseService {
             { main: mainBefore, language: languageBefore, locale: judgedLocale }
           );
 
-          writtenVersion = await documentVersionOn(current, {
+          writtenVersion = await documentVersionOn(tx, {
             dialect: this.dialect,
             table: tableName,
             id: params.entryId,
@@ -24996,13 +25221,7 @@ export class CollectionMutationService extends BaseService {
     >,
     asked: readonly string[]
   ): Promise<CollectionServiceResult | null> {
-    // As committed now (`lockingReads`): at REPEATABLE READ a plain read answers from the
-    // transaction's first snapshot, where a language added since is missing, and the delete would
-    // remove it unasked.
-    const locked = await this.languagesToDelete({
-      ...entry,
-      tx: lockingReads(tx, this.dialect),
-    });
+    const locked = await this.languagesToDelete({ ...entry, tx });
     const unasked = unaskedLanguages(asked, locked);
     const lost = unaskedLanguages(locked, asked);
     if (unasked.length === 0 && lost.length === 0) return null;
@@ -27101,6 +27320,9 @@ export class CollectionMutationService extends BaseService {
         params.collectionName,
         loadedRegistryRowOf(collection, body, { insertsOnly: true })
       );
+      // Every value under the name its field declares, before a rule, a validator, a hook or the
+      // publish gate reads the body; see createEntry.
+      body = await this.namedBodyOf(body, fields, tableName, tx.getDrizzle());
 
       // Authorization is resolved once by the batch caller before this shared
       // transaction (or here when called directly), so no permission read runs
@@ -27154,6 +27376,7 @@ export class CollectionMutationService extends BaseService {
       const requestFacts = resolveRequestFacts(params.request);
 
       // Execute hooks (unless skipped)
+      let handed = new Set(Object.keys(currentData));
       if (options.runHooks) {
         // Execute beforeOperation hooks FIRST (before operation-specific hooks)
         // Can modify operation arguments or throw to abort
@@ -27229,6 +27452,8 @@ export class CollectionMutationService extends BaseService {
       }
 
       const finalData = currentData;
+      // What the hooks left, each value under its field's name before a rule reads it.
+      settleColumnNames(finalData, "collection", fields, tableName, handed);
 
       // Password fields store bcrypt hashes, never the submitted value —
       // same guarantee as the non-transaction paths.
@@ -27298,13 +27523,11 @@ export class CollectionMutationService extends BaseService {
       // hook can set `slug`, so re-sanitize after it so the validated and
       // stored value stays URL-safe.
       if (options.runHooks) {
-        await runFieldHooks({
-          kind: "collection",
-          slug: params.collectionName,
-          phase: "beforeValidate",
-          data: finalData,
-          operation: "create",
+        await this.runBeforeValidateOnCreate(finalData, {
+          collectionName: params.collectionName,
           user: params.user,
+          fields,
+          tableName,
         });
         await this.reSanitizeSlug(
           finalData,
@@ -27343,6 +27566,7 @@ export class CollectionMutationService extends BaseService {
       // collection-level handler running while the field-level one is skipped
       // would be the gate half-applied.
       if (options.runHooks) {
+        handed = new Set(Object.keys(finalData));
         await this.hookService.runBeforeChange({
           // This pipeline writes the default language, as its params name none.
           locale: null,
@@ -27366,6 +27590,7 @@ export class CollectionMutationService extends BaseService {
           operation: "create",
           user: params.user,
         });
+        settleColumnNames(finalData, "collection", fields, tableName, handed);
         // The whole-number floor judges what the hooks changed: a fraction a
         // hook produced would reach the integer column and let the database
         // decide, on every verb this gate guards.
@@ -27379,6 +27604,18 @@ export class CollectionMutationService extends BaseService {
         if (hookIssues.length > 0) {
           throw NextlyError.validation({ errors: hookIssues });
         }
+      }
+      // Whatever the hooks did, and where none ran: a name that is no field's has no place to go.
+      refuseUnknownFields(
+        finalData,
+        "collection",
+        fields,
+        tableName,
+        "refuse",
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
+      if (options.runHooks) {
+        await this.nameWhatHooksLeft(finalData, fields, tx.getDrizzle());
       }
       // A beforeChange hook can also set `slug`, so re-sanitize before
       // storage. Outside the hooks' gate: a write that skips hooks still
@@ -27395,7 +27632,7 @@ export class CollectionMutationService extends BaseService {
 
       // After every hook: a status the workflow cannot place is refused before anything is
       // stored, trusted code included.
-      this.refuseUnknownStatus(params.collectionName, finalData);
+      this.refuseUnknownStatus(params.collectionName, collection, finalData);
       // A hook that publishes a create the gate judged as a draft: what goes
       // live is held to `required`, judged on what the hooks left.
       await this.assertHookPublishedCreateComplete(
@@ -27403,6 +27640,7 @@ export class CollectionMutationService extends BaseService {
         createValidation,
         finalData
       );
+      this.refuseCreateGoingLive(params, collection, statusToStore(finalData));
 
       const { manyToManyFields, manyToManyData, componentFieldData } =
         await this.prepareCreateWritePayload(
@@ -27452,6 +27690,10 @@ export class CollectionMutationService extends BaseService {
         // tell who made the row. Null for system/seed creates (no user context).
         created_by: params.user?.id ?? null,
       };
+      // The status the row is stored with, which every verdict on this create reads; see
+      // createEntry. By its own name alone: the row's keys are still the fields' names here, and a
+      // field of the collection may be spelt like it.
+      const storedStatus = finalData.status;
 
       // The bulk worker is a separate, streamlined path — the batch service calls it rather than
       // `createEntryInTransaction` — so it needs the rule too. Leaving it out is how batch writes
@@ -27459,7 +27701,7 @@ export class CollectionMutationService extends BaseService {
       const createStamp = resolveFirstPublishedStamp({
         hasStatus: (collection as { status?: boolean }).status === true,
         previousStatus: null,
-        nextStatus: finalData.status,
+        nextStatus: storedStatus,
         existingMarker: null,
         now: nowForTxCreate,
       });
@@ -27476,14 +27718,14 @@ export class CollectionMutationService extends BaseService {
 
       // The bulk create worker inserts status like any other field, so publishing
       // through it needs `publish-<slug>` the same as a single create — otherwise
-      // batch create is a way around the gate. Judged on the post-hook `finalData`
-      // (hooks run unless skipped); a create has no prior status, and a trusted
-      // server write bypasses via overrideAccess.
+      // batch create is a way around the gate. Judged on the status the row is
+      // stored with (hooks run unless skipped); a create has no prior status, and
+      // a trusted server write bypasses via overrideAccess.
       //
       // Authorization was resolved once, before the hooks (`transitionAuth`).
       const transitionDenied = await this.enforceTransitionUnderLock(tx, {
         tableName,
-        nextStatus: finalData.status,
+        nextStatus: storedStatus,
         isCreate: true,
         auth: transitionAuth,
         createDocument: entryData,
@@ -27620,7 +27862,7 @@ export class CollectionMutationService extends BaseService {
         settleCreateGate = await this.judgeCreateOnTx(
           tx,
           { ...params, entryId: String((entry as { id: unknown }).id) },
-          { status: finalData.status, locale: undefined, withoutReview },
+          { status: storedStatus, locale: undefined, withoutReview },
           collection
         );
 
@@ -29813,6 +30055,10 @@ export class CollectionMutationService extends BaseService {
         }
         if (gate !== "update") rowAllowed = gate;
       }
+      // Every value under the name its field declares, once the write is allowed and before the row
+      // is locked or a hook, a rule or a validator reads the body. A name that is no field's is the
+      // hooks' to take out, and refused after the last of them; see createEntryWrite.
+      body = await this.namedBodyOf(body, fields, tableName, tx.getDrizzle());
 
       // No owner predicate: write access is decided for the collection rather
       // than per row, so the fetch is by id alone and the access service holds
@@ -30158,6 +30404,20 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
+      // Whatever the hooks did, and where none ran: a name that is no field's has no place to go.
+      // A hook's own value under a column's name keeps the column it names.
+      refuseUnknownFields(
+        finalData,
+        "collection",
+        fields,
+        tableName,
+        "leave",
+        this.unmigratedAnswer(params, collection, { fields, tableName })
+      );
+      if (options.runHooks) {
+        await this.nameWhatHooksLeft(finalData, fields, tx.getDrizzle());
+      }
+
       // A collection storing slug paths has its slug held to them here too,
       // after every hook that may set it: a transactional update must not
       // store an address (`../admin`) its plain update would refuse. Other
@@ -30252,7 +30512,12 @@ export class CollectionMutationService extends BaseService {
       stripUndefinedStatus(finalData);
       // A status the workflow cannot place is refused here, after every hook and before the
       // transition gate a trusted write skips, so trusted code is held to it too.
-      this.refuseUnknownStatus(params.collectionName, finalData);
+      this.refuseUnknownStatus(
+        params.collectionName,
+        collection,
+        finalData,
+        existingEntry.status
+      );
       // The payload is final, as on updateEntry: what it moves is told to the
       // hooks after the write and its events. It writes the default language.
       settleWriteParts(

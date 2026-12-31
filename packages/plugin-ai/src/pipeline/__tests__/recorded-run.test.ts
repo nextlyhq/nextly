@@ -5,13 +5,14 @@
  * run's span. Over stand-in steps, so it is the pipeline itself that carries
  * them.
  */
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { runPipeline } from "../run";
 import { NOTHING_RECORDED } from "../steps/usage";
 import type { PipelineRun, PipelineSteps, RecordedRun } from "../types";
 
-import { altTextTask, requestFor } from "./fixtures";
+import { altTextTask, noTracer, requestFor } from "./fixtures";
 import { recordingProvider } from "./recording-tracer";
 
 const TASK = altTextTask({ version: 1 });
@@ -56,7 +57,7 @@ function steps(
     check: () =>
       Promise.resolve({ verdict: "passed", output: { alt: "A red bicycle." } }),
     cacheKeep: () => Promise.resolve(),
-    result: (_run, handed) => Promise.resolve(handed.answer),
+    result: () => Promise.resolve(undefined),
     usage: () =>
       typeof recorded === "function" ? recorded() : Promise.resolve(recorded),
   };
@@ -108,5 +109,51 @@ describe("a recorded run", () => {
     expect(span?.attributes["nextly.ai.record_failed"]).toBe(true);
     expect(span?.events).toContain("nextly.ai.record_failed");
     expect(span?.ended).toBe(true);
+  });
+});
+
+describe("a run that fails", () => {
+  const paid = { runId: "run-42", estimatedCostMicroUsd: 3_200 };
+  const used = {
+    model: "m1",
+    tokensIn: 11,
+    tokensOut: 7,
+    estimatedCostMicroUsd: 3_200,
+    fieldsLeftOut: 0,
+  };
+  const refused = NextlyError.forbidden();
+  const fails = () => Promise.reject(refused);
+
+  /** What core is told was used by a run failing in the step `broken` stands in for. */
+  async function toldOf(broken: Partial<PipelineSteps>): Promise<unknown[]> {
+    const told: unknown[] = [];
+    const run: PipelineRun = {
+      ...RUN,
+      request: { ...RUN.request, used: usage => told.push(usage) },
+    };
+    await expect(
+      runPipeline(run, { ...steps(paid), ...broken }, noTracer)
+    ).rejects.toBe(refused);
+    return told;
+  }
+
+  it.each<[string, Partial<PipelineSteps>]>([
+    ["the result can't be kept", { result: fails }],
+    ["the answer can't be checked", { check: fails }],
+  ])(
+    "tells core what the model used, at its ledger row's cost, where %s",
+    async (_, broken) => {
+      expect(await toldOf(broken)).toEqual([used]);
+    }
+  );
+
+  it("tells core of nothing used where no model answered", async () => {
+    expect(await toldOf({ call: fails })).toEqual([]);
+    expect(
+      await toldOf({
+        cacheLook: () => Promise.resolve({ answer: { alt: "Kept." } }),
+        result: fails,
+      })
+    ).toEqual([]);
   });
 });

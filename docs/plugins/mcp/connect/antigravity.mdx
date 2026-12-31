@@ -1,0 +1,58 @@
+---
+title: Antigravity
+description: Connect Google Antigravity to your Nextly project on your own computer, and to your live site with an API key.
+---
+
+The Antigravity app, its command line and its editor read the same files, so what you add once works in all three.
+
+## Your project, on your computer
+
+`nextly agents setup` doesn't write Antigravity's file, so add it by hand.
+
+1. In your project's folder, see which version of Nextly it has:
+
+   ```bash
+   npx --no nextly --version
+   ```
+
+2. Install the MCP package at exactly that version:
+
+   ```bash
+   npm install -D --save-exact @nextlyhq/plugin-mcp@<version>
+   ```
+
+3. In the project's `.agents` folder, make the file `mcp_config.json`, with the same version:
+
+   ```json
+   {
+     "mcpServers": {
+       "nextly": {
+         "command": "npx",
+         "args": ["--no", "nextly@<version>", "mcp"]
+       }
+     }
+   }
+   ```
+
+4. Open the project in Antigravity and trust it. A project's own servers stay blocked until you do.
+
+Change the version in both places when you upgrade Nextly. To check it, ask:
+
+> Use nextly to list the newest posts.
+
+## Your live site
+
+1. [Make a key](/docs/plugins/mcp/connection-keys).
+2. In the Antigravity app, open **Plugins > Installed** and find **MCP Servers**. Select **+**, then **+ Custom**.
+3. Enter your site's address, such as `https://cms.example.com/admin/api/mcp`, and select **Continue**.
+4. Give it a name, such as `my-site`.
+5. Under **Other options**, select **+ Add extra header**. The name is `Authorization`. The value is `Bearer`, a space, and the key.
+6. Select **Add**.
+
+If you see no **MCP Servers**, set **Settings > General > Interface Layout** to **Software Engineering**.
+
+Antigravity saves the key in `~/.gemini/config/mcp_config.json`, in your home folder. Don't share that file.
+
+## If it doesn't connect
+
+In the command line, type `/mcp` to see each server and its state. Look up the status it shows in [Troubleshooting](/docs/plugins/mcp/troubleshooting).

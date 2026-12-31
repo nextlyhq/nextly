@@ -11,6 +11,7 @@ import {
   restLimitTargetOf,
   runPluginRoute,
 } from "../../plugins/routes/dispatch";
+import { presentedPass } from "../../plugins/routes/pass-door";
 import { getPluginRouteRegistry } from "../../plugins/routes/route-registry";
 import type { PluginRouteMount } from "../../plugins/routes/route-types";
 import {
@@ -76,7 +77,7 @@ export async function reachPluginRoute(
     return refused ?? pluginRouteAuthRequired(req, decision.route);
   }
   if (decision.kind === "boot") {
-    const refused = await limitBeforeBoot(httpMethod, requestPath, mount);
+    const refused = await limitBeforeBoot(req, httpMethod, requestPath, mount);
     if (refused) return refused;
     await ensureServicesInitialized();
   }
@@ -90,10 +91,13 @@ export async function reachPluginRoute(
  * judged from the route's declaration so an over-budget request costs no
  * boot. A route asking for a person is only checked against its plugin's
  * spent failed-resolution bound here; its limit is settled around the
- * person's resolution, which needs the booted app. A route only boot can
- * name, behind a `setup` transformer, is judged once it is booted.
+ * person's resolution, which needs the booted app. So is an AI app's pass,
+ * which only the started door can tell from another token, and which must not
+ * be looked up as an API key. A route only boot can name, behind a `setup`
+ * transformer, is judged once it is booted.
  */
 async function limitBeforeBoot(
+  req: Request,
   method: string,
   path: string,
   mount: PluginRouteMount
@@ -106,6 +110,7 @@ async function limitBeforeBoot(
     mount
   );
   if (declared === null) return null;
+  if (declared.takesPasses && presentedPass(req) !== null) return null;
   return declared.route.principal === undefined
     ? gate.settle(restLimitTargetOf(declared.route))
     : gate.personBoundRefusal(declared.pluginName);
