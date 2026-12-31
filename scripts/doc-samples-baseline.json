@@ -360,6 +360,10 @@
       "samples": 13,
       "compiled": 7
     },
+    "docs/plugins/run-kinds.mdx": {
+      "samples": 5,
+      "compiled": 2
+    },
     "docs/plugins/schema.mdx": {
       "samples": 11,
       "compiled": 7
