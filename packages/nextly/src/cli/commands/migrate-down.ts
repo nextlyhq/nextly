@@ -68,6 +68,7 @@ import {
   runStatements,
   type DeletionFacts,
 } from "../../domains/schema/migrate/file-deletions";
+import { sidesOfRollback } from "../../domains/schema/migrate/line-states";
 import { readMigrationSnapshot } from "../../domains/schema/migrate/migration-snapshot-file";
 import {
   outsideTransactionNotice,
@@ -1396,8 +1397,8 @@ const NOTHING_RECORDED: Pick<SnapshotFile, "snapshot" | "entities"> = {
 
 /**
  * The entities each of `planned`'s DOWNs retires, by its file: those its own snapshot records and
- * the point it returns to does not, judged as an UP's (`fileRetirements`). That point is the newest
- * snapshot of the applied files before it, or nothing at all before a project's first migration.
+ * the point it returns to does not, judged as an UP's (`fileRetirements`). That point is what the
+ * files applied without it make (`sidesOfRollback`), or nothing at all before a project's first.
  * Refused where one leaves an entity unsettled; nothing for a file nothing says it of.
  */
 async function downRetirements(
@@ -1408,18 +1409,20 @@ async function downRetirements(
 ): Promise<Map<string, readonly RetiredEntity[]>> {
   const downs = new Map(planned.map(down => [down.filename, down]));
   const retired = new Map<string, readonly RetiredEntity[]>();
-  let point: Pick<SnapshotFile, "snapshot" | "entities"> | null = null;
+  const applied = appliedAppMigrations(rows);
+  const { sidesOf } = await sidesOfRollback({
+    applied,
+    rolledBack: planned.map(down => down.filename.replace(/\.sql$/i, "")),
+    metaDir,
+    snapshotOf: name => readMigrationSnapshot(metaDir, name),
+  });
   // The ledger's applied migrations, oldest first: the targets are among them.
-  for (const name of [...appliedAppMigrations(rows)].sort(
-    compareMigrationBaseNames
-  )) {
+  for (const name of [...applied].sort(compareMigrationBaseNames)) {
     const filename = `${name}.sql`;
-    const snapshot = await readMigrationSnapshot(metaDir, name);
     const down = downs.get(filename);
-    if (down !== undefined) {
-      retired.set(filename, retiredByDown(down, dialect, snapshot, point));
-    }
-    point = snapshot ?? point;
+    if (down === undefined) continue;
+    const { target, before } = await sidesOf(name);
+    retired.set(filename, retiredByDown(down, dialect, target, before));
   }
   return retired;
 }

@@ -19,6 +19,7 @@
  * migrations of its own make and change. Each case owns its database, reached by the commands
  * through `DATABASE_URL` as an app's would.
  */
+import { randomUUID } from "node:crypto";
 import {
   cpSync,
   mkdirSync,
@@ -38,6 +39,8 @@ import { createScratchDatabase } from "../../../../__tests__/helpers/fresh-datab
 import {
   defineCollection,
   defineConfig,
+  defineFieldGroup,
+  defineSingle,
   number,
   text,
 } from "../../../../config";
@@ -49,11 +52,14 @@ import {
   type TestDialect,
 } from "../../../../plugins/test-nextly";
 import { _resetEnvCache } from "../../../../shared/lib/env";
+import { parsedValue } from "../../../../shared/lib/json-column-value";
 import type { CommandContext } from "../../../program";
 import { createLogger } from "../../../utils/logger";
+import { installRegistryResolver } from "../../../utils/registry-resolver";
 import { runMigrate } from "../../migrate";
 import { runMigrateCheck } from "../../migrate-check";
 import { runMigrateCreate } from "../../migrate-create";
+import { runMigrateDown } from "../../migrate-down";
 import { runMigrateResolve } from "../../migrate-resolve";
 
 /**
@@ -76,6 +82,8 @@ const RECORDS_THE_MERGE = "-- Records the merge.";
 
 const POSTS = "bm_posts";
 const TAGS = "bm_tags";
+const HOME = "bm_home";
+const CARD = "bm_card";
 const POSTS_TABLE = `dc_${POSTS}`;
 const TAGS_TABLE = `dc_${TAGS}`;
 
@@ -89,6 +97,8 @@ interface Project {
   tags?: boolean;
   /** Numbers the second collection has beside its text. */
   tagNumbers?: string[];
+  /** A Single and a field group, each with a text field. */
+  homeAndCard?: boolean;
   /** Permissions the app declares on the posts, by action. */
   permissions?: string[];
 }
@@ -121,6 +131,19 @@ const configOf = (project: Project) =>
           ]
         : []),
     ],
+    ...(project.homeAndCard === true
+      ? {
+          singles: [
+            defineSingle({ slug: HOME, fields: [text({ name: "headline" })] }),
+          ],
+          fieldGroups: [
+            defineFieldGroup({
+              slug: CARD,
+              fields: [text({ name: "caption" })],
+            }),
+          ],
+        }
+      : {}),
     permissions: (project.permissions ?? []).map(action => ({
       action,
       resource: POSTS,
@@ -335,6 +358,109 @@ export function branchMergeCases(args: {
       [table]
     );
     return (tables[0]?.columns ?? []).map(column => column.name);
+  }
+
+  /** The fields the registry records of each collection, Single and field group, by slug. */
+  async function registered(
+    adapter: DrizzleAdapter
+  ): Promise<Record<string, string[]>> {
+    const found: Record<string, string[]> = {};
+    for (const table of [
+      "dynamic_collections",
+      "dynamic_singles",
+      "dynamic_field_groups",
+    ]) {
+      const rows = await adapter.executeQuery<{
+        slug: string;
+        fields: unknown;
+      }>(`SELECT slug, fields FROM ${table}`);
+      for (const { slug, fields } of rows) {
+        found[slug] = (parsedValue(fields) as { name: string }[]).map(
+          each => each.name
+        );
+      }
+    }
+    return found;
+  }
+
+  /** An autosave, a version pin and a dashboard pin of a document of the second collection. */
+  async function seedOutside(adapter: DrizzleAdapter): Promise<void> {
+    installRegistryResolver(adapter);
+    const now = new Date();
+    const scope = {
+      scopeKind: "collection",
+      scopeSlug: TAGS,
+      entryId: "e1",
+      createdAt: now,
+      updatedAt: now,
+    };
+    await adapter.insert("nextly_versions", {
+      id: randomUUID(),
+      ...scope,
+      versionNo: null,
+      status: "draft",
+      isAutosave: true,
+      snapshot: JSON.stringify({}),
+    });
+    await adapter.insert("nextly_version_pins", {
+      id: randomUUID(),
+      ...scope,
+      holder: "release",
+      slot: "s",
+      versionNo: 1,
+      pinKey: `collection:${TAGS}:e1`,
+    });
+    await adapter.insert("users", {
+      id: "bm-reader",
+      email: "reader@example.com",
+      is_active: true,
+    });
+    await adapter.insert("nextly_dashboard_pins", {
+      id: randomUUID(),
+      userId: "bm-reader",
+      targetType: "collection",
+      targetSlug: TAGS,
+      entryId: "e1",
+      pinnedAt: now,
+    });
+  }
+
+  /** What the second collection keeps outside its table: how many of each, and its live permissions. */
+  async function outside(adapter: DrizzleAdapter) {
+    const rows = (sql: string) =>
+      adapter.executeQuery<Record<string, unknown>>(sql);
+    const permissions = await rows(
+      `SELECT slug, orphaned_at FROM permissions WHERE resource = '${TAGS}'`
+    );
+    return {
+      autosaves: (
+        await rows(
+          `SELECT id FROM nextly_versions WHERE scope_slug = '${TAGS}'`
+        )
+      ).length,
+      versionPins: (
+        await rows(
+          `SELECT id FROM nextly_version_pins WHERE scope_slug = '${TAGS}'`
+        )
+      ).length,
+      dashboardPins: (
+        await rows(
+          `SELECT id FROM nextly_dashboard_pins WHERE target_slug = '${TAGS}'`
+        )
+      ).length,
+      permissions: permissions
+        .filter(row => row.orphaned_at === null)
+        .map(row => String(row.slug))
+        .sort(),
+    };
+  }
+
+  /** `nextly migrate:down --step <step>` over `project`, which must succeed. */
+  async function rolledBack(project: Project, step = 1): Promise<void> {
+    const { code, said } = await run(project, context =>
+      runMigrateDown({ cwd: dir, step, acceptDataLoss: true }, context)
+    );
+    expect(well, said).toContain(code);
   }
 
   /** What `nextly migrate` says as it refuses a database whose posts table is gone, put back after. */
@@ -677,6 +803,128 @@ export function branchMergeCases(args: {
 
         expect(await migrated(later)).toContain("Nothing to migrate");
       }, 240_000);
+
+      // Broken by going back to what the newest branch's snapshot records alone, which never knew
+      // what the other branch added: its registry rows were removed, its tables and entries left.
+      it("rolling the record back, and then a branch, leaves registered what the migrations left make", async () => {
+        const adapter = await begin(dialect);
+        await branches(
+          {
+            name: "add_tags",
+            project: { tags: true, homeAndCard: true, numbers: ["color"] },
+          },
+          { name: "add_size", project: { numbers: ["size"] } }
+        );
+        const both = {
+          tags: true,
+          homeAndCard: true,
+          numbers: ["color", "size"],
+        };
+        expect(upOf(await recorded(both))).toBe("");
+        await migrated(both);
+        const before = await registered(adapter);
+        await seedOutside(adapter);
+        const kept = await outside(adapter);
+        // CONTROL: the registry has both branches' parts once their record is applied.
+        expect(kept).toMatchObject({
+          autosaves: 1,
+          versionPins: 1,
+          dashboardPins: 1,
+        });
+        expect(kept.permissions.length).toBeGreaterThan(0);
+        expect(Object.keys(before).sort()).toEqual(
+          [CARD, HOME, POSTS, TAGS].sort()
+        );
+        expect(before[POSTS]).toEqual(
+          expect.arrayContaining(["color", "size"])
+        );
+
+        await rolledBack(both);
+        expect(await adapter.tableExists(TAGS_TABLE)).toBe(true);
+        expect(await registered(adapter)).toEqual(before);
+        expect(await outside(adapter)).toEqual(kept);
+
+        await rolledBack(both);
+        expect(await registered(adapter)).toEqual({
+          ...before,
+          [POSTS]: before[POSTS].filter(name => name !== "size"),
+        });
+
+        await migrated(both);
+        expect(await registered(adapter)).toEqual(before);
+        expect(await outside(adapter)).toEqual(kept);
+      }, 240_000);
+
+      // The other way round: the newest branch still knew the collection, so its row came back.
+      it("rolling the record back does not register again a collection a branch dropped", async () => {
+        const adapter = await begin(dialect, { tags: true });
+        await branches(
+          { name: "drop_tags", project: {}, consent: { acceptDataLoss: true } },
+          { name: "add_size", project: { tags: true, numbers: ["size"] } }
+        );
+        const merged = { numbers: ["size"] };
+        await written("record_merge", merged);
+        await migrated(merged, { acceptDataLoss: true });
+        const before = await registered(adapter);
+        expect(Object.keys(before)).toEqual([POSTS]);
+
+        await rolledBack(merged);
+
+        expect(await adapter.tableExists(TAGS_TABLE)).toBe(false);
+        expect(await registered(adapter)).toEqual(before);
+      }, 240_000);
+
+      // The files run as the first branch's, the other's, the first's, the other's, and the record.
+      it.each([
+        { undone: "one branch's second migration", step: 2, left: ["height"] },
+        { undone: "both branches' second migrations", step: 3, left: [] },
+      ])(
+        "rolling back $undone leaves the first branch's collection whole, and what the others made",
+        async ({ step, left }) => {
+          const adapter = await begin(dialect);
+          const [first, other] = await branches(
+            { name: "add_tags", project: { tags: true } },
+            { name: "add_size", project: { numbers: ["size"] } }
+          );
+          move(other, "aside");
+          const second = await written("add_height", {
+            tags: true,
+            numbers: ["height"],
+          });
+          move([...first, ...second], "aside");
+          move(other, "migrations");
+          await written("add_color", { numbers: ["size", "color"] });
+          move([...first, ...second], "migrations");
+          // CONTROL: the branches' files take turns.
+          expect(
+            sqlFiles()
+              .slice(-3)
+              .map(file => /_(add_\w+)\.sql$/.exec(file)?.[1])
+          ).toEqual(["add_size", "add_height", "add_color"]);
+          const both = { tags: true, numbers: ["height", "size", "color"] };
+          await recorded(both);
+          await migrated(both);
+          const before = await registered(adapter);
+          await seedOutside(adapter);
+          const kept = await outside(adapter);
+          expect(kept.autosaves).toBe(1);
+
+          await rolledBack(both, step);
+
+          const columns = await columnsOf(adapter, dialect, POSTS_TABLE);
+          const gone = both.numbers.filter(
+            name => ![...left, "size"].includes(name)
+          );
+          for (const name of gone) expect(columns).not.toContain(name);
+          expect(await adapter.tableExists(TAGS_TABLE)).toBe(true);
+          expect(await registered(adapter)).toEqual({
+            ...before,
+            [POSTS]: before[POSTS].filter(name => !gone.includes(name)),
+          });
+          expect(await outside(adapter)).toEqual(kept);
+        },
+        240_000
+      );
 
       // Broken by naming the one change by its table and the other by its column, which never
       // matched: the merge was recorded, and where the drop runs first the other file then fails.

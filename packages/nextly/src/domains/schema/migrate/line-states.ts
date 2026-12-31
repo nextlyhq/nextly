@@ -26,9 +26,11 @@ import {
 import {
   headerLinesOf,
   readHistoryLine,
+  textsOfMigrations,
   type HistoryLine,
 } from "./history-line";
 import { RECORDS_MERGE_LINE } from "./history-line-names";
+import { compareMigrationBaseNames } from "./migration-order";
 
 const SNAPSHOT_SUFFIX = ".snapshot.json";
 
@@ -95,6 +97,9 @@ function changedEntries(
  * `onto` with the change from `from` to `to` made to it. An object is changed key by key and a
  * list of named entries entry by entry, so two changes to different columns of one table both
  * stand; any other value both sides changed is the later change's.
+ *
+ * So a table comes out the same whichever change is made last: branches that change one thing of a
+ * table, or one of which drops it, are never recorded as merged (`refuseUnrecordableMerge`).
  */
 export function withChange(onto: unknown, from: unknown, to: unknown): unknown {
   if (isDeepStrictEqual(from, to) || isDeepStrictEqual(onto, to)) return onto;
@@ -276,17 +281,10 @@ export async function sidesOfFiles(args: {
   const { files, applied } = args;
   const at = new Map(files.map((file, index) => [file.name, index]));
   const snapshotOf = readLately(args.snapshotOf);
-  const newestBefore = async (name: string): Promise<SnapshotFile | null> => {
-    for (let i = (at.get(name) ?? 0) - 1; i >= 0; i -= 1) {
-      const snapshot = await snapshotOf(files[i].name);
-      if (snapshot !== null) return snapshot;
-    }
-    return null;
-  };
-  const asFiled: SidesOf = async name => ({
-    before: await newestBefore(name),
-    target: await snapshotOf(name),
-  });
+  const { newestBefore, asFiled } = filedSides(
+    files.map(file => file.name),
+    snapshotOf
+  );
 
   const line = await readHistoryLine(dirname(args.metaDir));
   if (!hasBranches(line)) return asFiled;
@@ -307,14 +305,10 @@ export async function sidesOfFiles(args: {
         ((at.get(other) ?? 0) < index || applied.has(other)) &&
         !line.known(other).has(name)
     );
-    const known = line.known(name);
     const comparedWithNewest =
       target !== null &&
-      endsAmong(
-        line,
-        order.filter(other => known.has(other))
-      ).length > 1 &&
-      !headerLinesOf(files[index].content).includes(RECORDS_MERGE_LINE);
+      followsBranches(line, order, name) &&
+      !saysItRecordsMerge(files[index].content);
     return {
       before: comparedWithNewest
         ? await newestBefore(name)
@@ -325,6 +319,143 @@ export async function sidesOfFiles(args: {
           : ofFile(target, await stateOf(new Set([...there, name]))),
     };
   };
+}
+
+/** What `nextly migrate:down` goes back to: file by file, and once it is done. */
+export interface RollbackSides {
+  /** The schema a rolled-back file's DOWN starts from, its `target`, and the one it leaves, its `before`. */
+  sidesOf: SidesOf;
+  /**
+   * What the migrations that stay applied make together, where branches wrote some of them without
+   * each other; undefined where the newest one's snapshot says it whole.
+   */
+  left: () => Promise<SnapshotFile | undefined>;
+}
+
+/**
+ * The schema each of `rolledBack` goes from and leaves, in the order their DOWNs run, and what is
+ * left after the last. `applied` is every migration the database has before the first.
+ *
+ * On a history with no branches that is each file's own snapshot and the newest one named before
+ * it. Beside a branch it is what the migrations still applied by then make together, by the same
+ * reading `sidesOfFiles` gives the runner. Entities and permissions are said only where every
+ * branch's snapshot says them: an earlier release's records none, which is not to have dropped them.
+ *
+ * A record of a merge an earlier release wrote repeats the other branch's change, so its DOWN
+ * undoes that change with it: a rollback of one is read as filed.
+ */
+export async function sidesOfRollback(args: {
+  applied: ReadonlySet<string>;
+  rolledBack: readonly string[];
+  metaDir: string;
+  snapshotOf: SnapshotOf;
+}): Promise<RollbackSides> {
+  const { rolledBack, metaDir } = args;
+  const applied = [...args.applied].sort(compareMigrationBaseNames);
+  const snapshotOf = readLately(args.snapshotOf);
+  const { asFiled } = filedSides(applied, snapshotOf);
+  const filed: RollbackSides = {
+    sidesOf: asFiled,
+    left: () => Promise.resolve(undefined),
+  };
+  const line = await readHistoryLine(dirname(metaDir));
+  if (!hasBranches(line)) return filed;
+
+  const recorded = new Set(
+    (await recordedSnapshotNames(metaDir)).map(migrationOf)
+  );
+  const order = applied.filter(name => recorded.has(name));
+  const records = new Set(
+    rolledBack.filter(
+      name => recorded.has(name) && followsBranches(line, order, name)
+    )
+  );
+  for (const texts of (
+    await textsOfMigrations(dirname(metaDir), records)
+  ).values()) {
+    if (!texts.some(saysItRecordsMerge)) return filed;
+  }
+
+  const stateOf = statesOf(line, order, args.snapshotOf);
+  const said = async (names: ReadonlySet<string>) => {
+    const state = await stateOf(names);
+    if (state === null) return null;
+    const ends = await Promise.all(
+      endsAmong(
+        line,
+        order.filter(name => names.has(name))
+      ).map(snapshotOf)
+    );
+    const unsaid = (["entities", "permissions"] as const).filter(part =>
+      ends.some(end => end !== null && end[part] === undefined)
+    );
+    return unsaid.length === 0
+      ? state
+      : {
+          ...state,
+          ...Object.fromEntries(unsaid.map(part => [part, undefined])),
+        };
+  };
+  return {
+    sidesOf: async name => {
+      const target = await snapshotOf(name);
+      // A snapshot whose migration file is not in the folder is part of no line.
+      if (target !== null && !recorded.has(name)) return asFiled(name);
+      const undone = new Set(rolledBack.slice(0, rolledBack.indexOf(name) + 1));
+      const there = order.filter(
+        other => !undone.has(other) && !line.known(other).has(name)
+      );
+      return {
+        before: await said(new Set(there)),
+        target:
+          target === null
+            ? null
+            : ofFile(target, await said(new Set([...there, name]))),
+      };
+    },
+    left: async () => {
+      const names = order.filter(name => !rolledBack.includes(name));
+      if (endsAmong(line, names).length < 2) return undefined;
+      return (await said(new Set(names))) ?? undefined;
+    },
+  };
+}
+
+/** Each file's sides where one follows the other: the newest snapshot of `names` before it, and its own. */
+function filedSides(names: readonly string[], snapshotOf: SnapshotOf) {
+  const at = new Map(names.map((name, index) => [name, index]));
+  const newestBefore = async (name: string): Promise<SnapshotFile | null> => {
+    for (let i = (at.get(name) ?? 0) - 1; i >= 0; i -= 1) {
+      const snapshot = await snapshotOf(names[i]);
+      if (snapshot !== null) return snapshot;
+    }
+    return null;
+  };
+  const asFiled: SidesOf = async name => ({
+    before: await newestBefore(name),
+    target: await snapshotOf(name),
+  });
+  return { newestBefore, asFiled };
+}
+
+/** Whether `name` was written after more than one branch of `order`: where it records their merge. */
+function followsBranches(
+  line: HistoryLine,
+  order: readonly string[],
+  name: string
+): boolean {
+  const known = line.known(name);
+  return (
+    endsAmong(
+      line,
+      order.filter(other => known.has(other))
+    ).length > 1
+  );
+}
+
+/** Whether a migration file says it records a merge, as this release writes one. */
+function saysItRecordsMerge(content: string): boolean {
+  return headerLinesOf(content).includes(RECORDS_MERGE_LINE);
 }
 
 /** `target` with the schema `state` records, still saying what it says of its own file. */

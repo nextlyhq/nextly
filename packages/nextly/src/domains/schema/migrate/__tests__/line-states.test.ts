@@ -21,7 +21,12 @@ import {
   missingFromDatabase,
 } from "../database-behind-migrations";
 import { RECORDS_MERGE_LINE } from "../history-line-names";
-import { loadHistoryEnd, sidesOfFiles, withChange } from "../line-states";
+import {
+  loadHistoryEnd,
+  sidesOfFiles,
+  sidesOfRollback,
+  withChange,
+} from "../line-states";
 
 let dir: string;
 let files: { name: string; content: string }[];
@@ -418,6 +423,135 @@ describe("a database behind its migrations", () => {
     expect((await behind(base)).missing).toEqual([
       { table: "later", createdBy: "0004_d" },
     ]);
+  });
+});
+
+describe("a rollback", () => {
+  const back = (rolledBack: string[], applied = [...snapshots.keys()]) =>
+    sidesOfRollback({
+      applied: new Set(applied),
+      rolledBack,
+      metaDir: join(dir, "meta"),
+      snapshotOf: name => Promise.resolve(snapshots.get(name) ?? null),
+    });
+  const entities = (...slugs: string[]) =>
+    ({
+      entities: {
+        collections: Object.fromEntries(slugs.map(slug => [slug, {}])),
+        singles: {},
+        fieldGroups: {},
+      },
+    }) as unknown as Partial<SnapshotFile>;
+
+  /** Two branches of two migrations each, taking turns, and the record of their merge. */
+  function branchesTakingTurns(record: { marked?: true } = { marked: true }) {
+    const base = { posts: ["title"] };
+    migration("0001_p", base, { parent: null }, entities("posts"));
+    const tags = { ...base, tags: ["label"] };
+    migration("0002_a", tags, { parent: "0001_p" }, entities("posts", "tags"));
+    migration(
+      "0003_b",
+      { posts: ["title", "size"] },
+      { parent: "0001_p" },
+      entities("posts")
+    );
+    migration(
+      "0004_a",
+      { ...tags, posts: ["title", "color"] },
+      { parent: "0002_a" },
+      entities("posts", "tags")
+    );
+    migration(
+      "0005_b",
+      { posts: ["title", "size", "width"] },
+      { parent: "0003_b" },
+      entities("posts")
+    );
+    migration(
+      "0006_r",
+      { ...tags, posts: ["title", "color", "size", "width"] },
+      { parent: "0005_b", merges: ["0004_a"], ...record },
+      entities("posts", "tags")
+    );
+  }
+
+  it("goes back to the newest snapshot left, as filed, where there are no branches", async () => {
+    migration("0001_a", { posts: ["title"] }, { parent: null });
+    migration("0002_b", { posts: ["title", "size"] }, { parent: "0001_a" });
+    migration("0003_c", { posts: ["title"] }, { parent: "0002_b" });
+
+    const { sidesOf, left } = await back(["0003_c", "0002_b"]);
+
+    expect((await sidesOf("0003_c")).target).toBe(snapshots.get("0003_c"));
+    expect((await sidesOf("0003_c")).before).toBe(snapshots.get("0002_b"));
+    expect((await sidesOf("0002_b")).before).toBe(snapshots.get("0001_a"));
+    // Nothing beside the newest snapshot to read.
+    expect(await left()).toBeUndefined();
+    expect(
+      (await (await back(["0001_a"], ["0001_a"])).sidesOf("0001_a")).before
+    ).toBeNull();
+  });
+
+  it("goes back to what the migrations left make together, one file at a time", async () => {
+    branchesTakingTurns();
+
+    const { sidesOf, left } = await back(["0006_r", "0005_b", "0004_a"]);
+
+    const record = await sidesOf("0006_r");
+    const whole = {
+      posts: ["title", "color", "size", "width"],
+      tags: ["label"],
+    };
+    expect(schemaOf(record.target)).toEqual(whole);
+    expect(schemaOf(record.before)?.posts.sort()).toEqual(whole.posts.sort());
+    expect(schemaOf(record.before)?.tags).toEqual(["label"]);
+    const second = await sidesOf("0005_b");
+    expect(schemaOf(second.target)?.posts).toContain("width");
+    expect(schemaOf(second.before)?.posts.sort()).toEqual([
+      "color",
+      "size",
+      "title",
+    ]);
+    const point = await left();
+    expect(schemaOf(point ?? null)).toEqual({
+      posts: ["title", "size"],
+      tags: ["label"],
+    });
+    expect(Object.keys(point?.entities?.collections ?? {}).sort()).toEqual([
+      "posts",
+      "tags",
+    ]);
+  });
+
+  it("is the one branch's own snapshot once the other is rolled back whole", async () => {
+    branchesTakingTurns();
+
+    const { left } = await back(["0006_r", "0005_b", "0003_b"]);
+
+    // Its newest snapshot says it whole.
+    expect(await left()).toBeUndefined();
+  });
+
+  it("says nothing of the entities where a branch's snapshot records none", async () => {
+    branchesTakingTurns();
+    const without = { ...(snapshots.get("0004_a") as SnapshotFile) };
+    delete without.entities;
+    snapshots.set("0004_a", without);
+
+    const point = await (await back(["0006_r"])).left();
+
+    expect(point?.entities).toBeUndefined();
+    expect(schemaOf(point ?? null)?.tags).toEqual(["label"]);
+  });
+
+  // Its DOWN undoes the change it repeats.
+  it("reads a record an earlier release wrote as filed", async () => {
+    branchesTakingTurns({});
+
+    const { sidesOf, left } = await back(["0006_r"]);
+
+    expect((await sidesOf("0006_r")).before).toBe(snapshots.get("0005_b"));
+    expect(await left()).toBeUndefined();
   });
 });
 

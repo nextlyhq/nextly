@@ -38,6 +38,8 @@
  * plugin the point records, the point alone says what it declares, so
  * rolling back the migration that recorded a plugin release's new permission
  * orphans it; a plugin the point does not know keeps what its install wrote.
+ * Where branches wrote the migrations left without each other, that point is
+ * what they make together (`sidesOfRollback`), which no one snapshot records.
  *
  * @module domains/schema/migrate/rollback-to-record
  */
@@ -88,6 +90,7 @@ import {
   snapshotMetadataOf,
   type AppMigrationStanding,
 } from "./first-run";
+import { sidesOfRollback, type RollbackSides } from "./line-states";
 import { readMigrationSnapshot } from "./migration-snapshot-file";
 import {
   declarationsOf,
@@ -583,8 +586,14 @@ export async function planRollbackBookkeeping(args: {
     logger: args.logger,
     entitySources: declaredEntitySources(args.config.plugins ?? []),
   };
-  const perFile = await typeChangedRowsPerDown({
+  const sides = await sidesOfRollback({
+    applied,
+    rolledBack: args.rolledBack.map(baseNameOf),
     metaDir,
+    snapshotOf: name => readMigrationSnapshot(metaDir, name),
+  });
+  const perFile = await typeChangedRowsPerDown({
+    sides,
     applied,
     rolledBack: args.rolledBack,
     deps: writeDeps,
@@ -598,6 +607,7 @@ export async function planRollbackBookkeeping(args: {
         metaDir,
         remaining: remaining.map(m => m.name),
         targets,
+        sides,
         deps: writeDeps,
         judge,
       })),
@@ -620,12 +630,12 @@ export async function planRollbackBookkeeping(args: {
 
 /**
  * For each rolled-back migration whose DOWN changes a field's type back, the
- * registry rows written with that DOWN: brought from its snapshot to the one
- * the database stands at once it has run (the newest applied migration
- * before it that has a snapshot). Keyed by the filename as rolled back.
+ * registry rows written with that DOWN: brought from what the database stands
+ * at before it to what it stands at once it has run (`sidesOfRollback`). Keyed
+ * by the filename as rolled back.
  */
 async function typeChangedRowsPerDown(args: {
-  metaDir: string;
+  sides: RollbackSides;
   applied: ReadonlySet<string>;
   rolledBack: readonly string[];
   deps: RegistryWriteDeps;
@@ -634,16 +644,13 @@ async function typeChangedRowsPerDown(args: {
     string,
     (inFileTransaction: boolean) => Promise<void>
   >();
-  const inOrder = [...args.applied].sort(compareMigrationBaseNames);
   for (const filename of args.rolledBack) {
     const name = baseNameOf(filename);
-    const at = inOrder.indexOf(name);
-    if (at < 0) continue;
-    const from = await readMigrationSnapshot(args.metaDir, name);
-    const to = await newestSnapshotOf(args.metaDir, inOrder.slice(0, at));
+    if (!args.applied.has(name)) continue;
+    const { target, before } = await args.sides.sidesOf(name);
     const write = typeChangedRowsWriter({
-      from,
-      to: to?.snapshot ?? null,
+      from: target,
+      to: before,
       file: filename,
       deps: args.deps,
     });
@@ -682,23 +689,30 @@ async function newestSnapshotOf(
  * undone against that snapshot (`orphanMarksUndone` for the marks, every grant
  * kept); nothing where it records nothing (an earlier release's) or no
  * migration left has one, so such a point's rows and marks stay as they are.
+ *
+ * Where branches wrote the migrations left without each other, the point is
+ * what they make together (`RollbackSides.left`), as is what each rolled-back
+ * migration stood at.
  */
 async function undoToOwnSource(args: {
   metaDir: string;
   remaining: readonly string[];
   targets: ReadonlySet<string>;
+  sides: RollbackSides;
   deps: RegistryWriteDeps;
   judge: () => Promise<MarksJudge>;
 }): Promise<Pick<RollbackBookkeeping, "restore" | "summary" | "removes">> {
   const newest = await newestSnapshotOf(args.metaDir, args.remaining);
   if (newest === undefined) return {};
-  const at = newest.snapshot;
+  const joined = await args.sides.left();
+  const at = joined ?? newest.snapshot;
   if (!carriesRegistryMetadata(at)) return {};
   // The records the database stood at before the rollback: the rolled-back
-  // migrations' and the applied ones' before that snapshot, back to the first
-  // that records nothing.
+  // migrations' and the applied ones' before that snapshot (each of them,
+  // where the point is no one snapshot), back to the first that records nothing.
   const earlier: EntitySettingsRecord[] = [];
-  for (const name of [...newest.before].reverse()) {
+  const before = joined === undefined ? newest.before : args.remaining;
+  for (const name of [...before].reverse()) {
     const snapshot = await readMigrationSnapshot(args.metaDir, name);
     if (snapshot === null) continue;
     if (!carriesRegistryMetadata(snapshot)) break;
@@ -707,7 +721,7 @@ async function undoToOwnSource(args: {
   const undone: EntitySettingsRecord[] = [];
   const rolledBack: RolledBackMigration[] = [];
   for (const name of args.targets) {
-    const snapshot = await readMigrationSnapshot(args.metaDir, name);
+    const { target: snapshot } = await args.sides.sidesOf(name);
     rolledBack.push({ snapshot });
     if (snapshot !== null && carriesRegistryMetadata(snapshot)) {
       undone.push(snapshot.entities);
@@ -736,12 +750,16 @@ async function undoToOwnSource(args: {
     strict: true,
   };
   const named = pointNamed(newest.name);
+  const recorded =
+    joined === undefined
+      ? `${named} records`
+      : "the migrations still applied record together";
   return {
     removes: plan.remove,
     summary:
       decide === undefined
-        ? `The registry rows would go back to what ${named} records.`
-        : `The registry rows and the rolled-back migrations' permission orphan marks would go back to what ${named} records, every grant kept.`,
+        ? `The registry rows would go back to what ${recorded}.`
+        : `The registry rows and the rolled-back migrations' permission orphan marks would go back to what ${recorded}, every grant kept.`,
     restore: async (inFileTransaction: boolean) => {
       if (inFileTransaction) writesInFileTransaction(args.deps, named);
       const outcome = await writeRegistryRows(
@@ -779,7 +797,7 @@ async function undoToOwnSource(args: {
         });
       }
       args.deps.logger.info(
-        `The registry rows are back to what ${named} records: ` +
+        `The registry rows are back to what ${recorded}: ` +
           `${rewritten} row(s) written back, ${outcome.removed.length} removed, ` +
           `${outcome.marks} orphan mark(s) set or cleared.`
       );
