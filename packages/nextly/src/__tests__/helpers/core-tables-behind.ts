@@ -564,3 +564,124 @@ export async function rowsOfBefore(
 
 /** `rowsOfBefore` where nothing touched them. */
 export const ROWS_OF_BEFORE = { url: READABLE_ADDRESS, prefix: null, links: 1 };
+
+/** The two core columns naming the user who uploaded a file or made a folder. */
+const USER_COLUMNS = [
+  ["media", "uploaded_by"],
+  ["media_folders", "created_by"],
+] as const;
+
+/** Drops the keys to users the media tables hold, whatever they are named. */
+export async function withoutUserKeysOnMedia(
+  adapter: DrizzleAdapter
+): Promise<void> {
+  const live = await introspectLiveSnapshot(
+    adapter.getDrizzle(),
+    adapter.dialect,
+    USER_COLUMNS.map(([table]) => table)
+  );
+  for (const [table, column] of USER_COLUMNS) {
+    const key = live.tables
+      .find(each => each.name === table)
+      ?.foreignKeys?.find(each => each.columns.includes(column));
+    if (key === undefined) throw new Error(`no key on ${table}.${column}`);
+    await adapter.executeQuery(
+      `ALTER TABLE ${quoted(adapter, table)} DROP ${adapter.dialect === "mysql" ? "FOREIGN KEY" : "CONSTRAINT"} ${quoted(adapter, key.name)}`
+    );
+  }
+}
+
+/**
+ * Puts both of a user's keys on the media tables back to the rules an earlier release declared
+ * (their rows go with the user, and a folder's creator may not be empty), with every column as it
+ * is, and one user's file and folder in them. Answers readers of the rules and of those rows.
+ */
+export async function withEarlierDeleteRules(adapter: DrizzleAdapter) {
+  const run = (statement: string) =>
+    adapter.executeQuery<Record<string, unknown>>(statement);
+  const { dialect } = adapter;
+  if (dialect === "sqlite") {
+    // SQLite changes a key only by making its table again: from the database's own statement.
+    await run("PRAGMA foreign_keys = OFF");
+    for (const [table, column] of USER_COLUMNS) {
+      const made = await run(
+        `SELECT type, name, sql FROM sqlite_master WHERE tbl_name = '${table}' AND sql IS NOT NULL`
+      );
+      const now = String(made.find(each => each.type === "table")?.sql);
+      const earlier = now
+        .replace(
+          new RegExp(
+            // The column's name in whichever quote the statement keeps it.
+            `(FOREIGN KEY \\(.${column}.\\)[^,\\n]*ON DELETE )SET NULL`,
+            "i"
+          ),
+          "$1CASCADE"
+        )
+        .replace(/([`"]created_by[`"] text)(,)/i, "$1 NOT NULL$2");
+      if (earlier === now) throw new Error(`no such key in: ${now}`);
+      await run(`DROP TABLE "${table}"`);
+      await run(earlier);
+      for (const index of made.filter(each => each.type === "index")) {
+        await run(String(index.sql));
+      }
+    }
+    await run("PRAGMA foreign_keys = ON");
+  } else {
+    await withoutUserKeysOnMedia(adapter);
+    if (dialect === "postgresql") {
+      await run(
+        "ALTER TABLE media_folders ALTER COLUMN created_by SET NOT NULL"
+      );
+    } else {
+      const [column] = await run(
+        "SELECT COLUMN_TYPE AS type FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'media_folders' AND COLUMN_NAME = 'created_by'"
+      );
+      await run(
+        `ALTER TABLE media_folders MODIFY created_by ${String(column.type)} NOT NULL`
+      );
+    }
+    for (const [table, column] of USER_COLUMNS) {
+      await run(
+        `ALTER TABLE ${table} ADD CONSTRAINT ${table}_${column}_users_id_fk FOREIGN KEY (${column}) REFERENCES users (id) ON DELETE CASCADE`
+      );
+    }
+  }
+  const now = dialect === "sqlite" ? "1700000000" : "'2024-01-02 03:04:05'";
+  const yes = dialect === "postgresql" ? "true" : "1";
+  await run(
+    `INSERT INTO users (id, email, is_active, created_at, updated_at) VALUES ('library-owner', 'library@example.com', ${yes}, ${now}, ${now})`
+  );
+  await run(
+    `INSERT INTO media_folders (id, name, created_by, created_at, updated_at) VALUES ('library-folder', 'Kept', 'library-owner', ${now}, ${now})`
+  );
+  await run(
+    `INSERT INTO media (id, filename, original_filename, mime_type, size, url, folder_id, uploaded_by, uploaded_at, updated_at) VALUES ('library-file', 'a.pdf', 'a.pdf', 'application/pdf', 7, '/uploads/a.pdf', 'library-folder', 'library-owner', ${now}, ${now})`
+  );
+  return {
+    rules: async () => {
+      const live = await introspectLiveSnapshot(adapter.getDrizzle(), dialect, [
+        "media",
+        "media_folders",
+      ]);
+      const table = (name: string) => live.tables.find(t => t.name === name);
+      const ruleOf = (name: string, column: string) =>
+        table(name)?.foreignKeys?.find(key => key.columns.includes(column))
+          ?.onDelete;
+      return {
+        uploader: ruleOf("media", "uploaded_by"),
+        creator: ruleOf("media_folders", "created_by"),
+        creatorMayBeEmpty: table("media_folders")?.columns.find(
+          column => column.name === "created_by"
+        )?.nullable,
+      };
+    },
+    rows: async () => ({
+      media: (await run("SELECT id, uploaded_by FROM media")).map(row => ({
+        ...row,
+      })),
+      folders: (await run("SELECT id, created_by FROM media_folders")).map(
+        row => ({ ...row })
+      ),
+    }),
+  };
+}

@@ -63,15 +63,20 @@ import { coreTableWithLiveContributions } from "../services/core-table-contribut
 import { fillCoreData } from "./core-data-steps";
 import {
   beforeCorePush,
+  changeRulesOncePlanned,
   deleteRuleChanges,
-  describeDeleteRuleLeft,
+  deleteRuleChangesIn,
+  deleteRulesLeft,
   runAsUnit,
+  type CoreStep,
 } from "./core-delete-rules";
 import {
   bundleWithoutKeys,
+  idsOfNobodyIn,
   missingKeys,
   plannedKeyRepairs,
   repairMissingKeys,
+  type IdsOfNobody,
   type MissingKey,
   type PlannedKeyRepair,
 } from "./core-missing-keys";
@@ -83,6 +88,7 @@ import {
   isCoreDrop,
   retiredCoreColumns,
 } from "./core-retired-columns";
+import { CORE_PUSH_STEP } from "./core-statements-in-tries";
 import {
   consentToCover,
   countDeletions,
@@ -242,7 +248,10 @@ export interface ReconcileCoreDeps {
    * that bounds how long a statement waits for a table another session holds.
    * Absent, they run in a transaction of `db`'s with no bound.
    */
-  runAsUnit?: (statements: readonly string[]) => Promise<unknown>;
+  runAsUnit?: (
+    statements: readonly string[],
+    step: CoreStep
+  ) => Promise<unknown>;
   /**
    * Injectable for tests. Default: `planFreshPush` over the same bundle: the
    * statements the push would run, which a dry run names.
@@ -328,7 +337,7 @@ export async function reconcileCore(
   const { logger } = deps;
   const { ops, bundle, keysMissing } = await diffCore(deps);
   if (ops.length === 0) {
-    const repaired = await repairKeys(deps, keysMissing);
+    const repaired = await repairKeys(deps, keysMissing, []);
     // Rows are not schema, so "up to date" says nothing about them either: a
     // column added by an earlier run, or by a dev push, still needs its rows
     // filled in.
@@ -361,7 +370,11 @@ export async function reconcileCore(
   }
 
   // Once the push has let each column be empty.
-  const repaired = await repairKeys(deps, keysMissing);
+  const repaired = await repairKeys(
+    deps,
+    keysMissing,
+    pushOps.length > 0 ? [CORE_PUSH_STEP] : []
+  );
 
   // After the apply, which is what adds the columns being filled. Outside the
   // `try`, so a failure here is reported as itself rather than as a failed
@@ -411,6 +424,7 @@ async function pushCore(
       database: unknown,
       schema: Record<string, unknown>
     ) => freshPushSchema(d, database, schema, { refuseUnplannable: true }));
+  let rulesChanged = 0;
   try {
     // 1. Apply the core schema first (drizzle-kit pushSchema over
     //    getDialectTables). The ledger is NOT in that set, so pushSchema sees
@@ -422,12 +436,14 @@ async function pushCore(
     // yet live stays out; adding it is the app migration stream's.
     // A changed delete rule goes first on PostgreSQL, where the push
     // cannot carry it on a database an earlier release made.
-    const { statements: first } = beforeCorePush(dialect, pushOps);
-    if (first.length > 0) {
-      await runAsUnit(deps, first);
-    }
+    const first = beforeCorePush(dialect, pushOps);
+    rulesChanged = await changeRulesOncePlanned(deps, first, () =>
+      readingCatalog(deps, on =>
+        (deps.planPush ?? planCorePush)(dialect, on, first.plannedOver(bundle))
+      )
+    );
     const result = await applyCore(dialect, db, bundle);
-    const executed = first.length + result.statementsExecuted.length;
+    const executed = rulesChanged + result.statementsExecuted.length;
 
     // 2. Bootstrap the ledger out-of-band, after applyCore and before
     //    recording, so the record has a table to go to, and record the
@@ -435,7 +451,7 @@ async function pushCore(
     await recordCoreApply(deps, executed);
     logger?.info?.(`Core schema reconciled (${executed} statements).`);
   } catch (err) {
-    if (err instanceof UnplannablePushError) {
+    if (err instanceof UnplannablePushError && rulesChanged === 0) {
       throw coreUpgradeUnsupported(pushOps, err);
     }
     // A table another session holds is reported as that, with its holder
@@ -454,15 +470,17 @@ async function pushCore(
 /** `repairMissingKeys`, reading, writing and speaking as `deps` has the run do. */
 function repairKeys(
   deps: ReconcileCoreDeps,
-  keys: readonly MissingKey[]
+  keys: readonly MissingKey[],
+  after: readonly string[]
 ): Promise<boolean> {
   return repairMissingKeys(keys, {
     dialect: deps.dialect,
-    leaveRows: deps.leaveRows !== undefined,
+    leaveKeys: deps.leaveRows !== undefined,
     say: message => (deps.logger?.say ?? deps.logger?.warn)?.(message),
     detail: message => deps.logger?.info?.(message),
     read: work => readingCatalog(deps, work),
-    runAsUnit: statements => runAsUnit(deps, statements),
+    runAsUnit: (statements, { name, repaired }) =>
+      runAsUnit(deps, statements, { name, after: [...after, ...repaired] }),
     record: count => recordCoreApply(deps, count),
   });
 }
@@ -788,7 +806,7 @@ async function assertCoreComplete(deps: ReconcileCoreDeps): Promise<void> {
     return;
   }
   if (missingTables.length === 0 && missingColumns.length === 0) {
-    throw coreDeleteRulesLeft(rulesLeft.map(describeDeleteRuleLeft));
+    throw deleteRulesLeft(rulesLeft);
   }
   const what = [
     ...missingTables.map(table => `table ${table}`),
@@ -806,19 +824,6 @@ export function coreUpgradeIncomplete(what: readonly string[]): NextlyError {
     publicMessage:
       `The core upgrade ran, but Nextly's own tables still lack what this version declares (${what.join("; ")}). ` +
       `Run \`npx nextly@${CORE_UPGRADE_STEPPING_STONE} migrate\` first, then this version's \`nextly migrate\`.`,
-  });
-}
-
-/**
- * A core upgrade that ran and left delete rules as they were. Run again, it
- * plans them again from the database as it then stands.
- */
-function coreDeleteRulesLeft(what: readonly string[]): NextlyError {
-  return new NextlyError({
-    code: "NEXTLY_CORE_UPGRADE_INCOMPLETE",
-    publicMessage:
-      `The core upgrade ran, but these delete rules are still not the ones this version declares (${what.join("; ")}). ` +
-      "Run `nextly migrate` again to finish them.",
   });
 }
 
@@ -1015,6 +1020,8 @@ export interface CoreReconcilePlan {
   statements: string[];
   /** Each missing key it would put back, and the rows it would empty first. */
   keyRepairs: readonly PlannedKeyRepair[];
+  /** The rows naming no user beside a key it would change, which the database may refuse. */
+  idsOfNobody: readonly IdsOfNobody[];
   /**
    * Whether the push would degrade and take a second pass once the first has
    * run, whose statements are not planned here.
@@ -1059,20 +1066,26 @@ export async function planCoreReconcile(
     keysMissing
   );
   const repairStatements = keyRepairs.flatMap(repair => repair.statements);
-  const retiredDrops = await decideRetiredDrops(deps);
   const { deletions } = await coreDeletionsAmong(deps, ops);
-  const drops = ops.filter(isCoreDrop).map(coreDeletionOf);
+  const found = {
+    idsOfNobody: await idsOfNobodyIn(
+      deps.db,
+      deps.dialect,
+      deleteRuleChangesIn(ops)
+    ),
+    deletions,
+    retiredDrops: await decideRetiredDrops(deps),
+    drops: ops.filter(isCoreDrop).map(coreDeletionOf),
+  };
   if (
     deps.planWithoutDiff !== true &&
     ops.filter(op => !isCoreDrop(op)).length === 0
   ) {
     return {
+      ...found,
       statements: repairStatements,
       keyRepairs,
       degraded: false,
-      deletions,
-      retiredDrops,
-      drops,
     };
   }
   // What the run does first, and the push planned as it will meet the database
@@ -1089,12 +1102,10 @@ export async function planCoreReconcile(
     if (!(err instanceof UnplannablePushError)) throw err;
     // What the run would refuse with, as it refuses: the same named error.
     return {
+      ...found,
       statements: [],
       keyRepairs: [],
       degraded: false,
-      deletions,
-      retiredDrops,
-      drops,
       unsupported: coreUpgradeUnsupported(
         ops.filter(op => !isCoreDrop(op)),
         err
@@ -1102,12 +1113,10 @@ export async function planCoreReconcile(
     };
   }
   return {
+    ...found,
     statements: [...first.statements, ...push.runnable, ...repairStatements],
     keyRepairs,
     degraded: push.degraded,
-    deletions,
-    retiredDrops,
-    drops,
   };
 }
 

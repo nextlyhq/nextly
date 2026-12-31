@@ -289,9 +289,11 @@ the media they uploaded and the media folders they made, however the user is rem
 run straight on the database included: the uploader or creator becomes empty, and a folder keeps
 its subfolders, other people's too, and the media filed in them. The database holds this rule, so
 an existing database gets it as it gets the tables above: a development start or
-`npx nextly db:sync` changes it, and on a live site `nextly migrate` does, keeping every row. Until
-then, Nextly's own user delete still keeps a user's media, but refuses to delete a user who made
-folders rather than delete the folders, and the log says to run `nextly migrate`. On PostgreSQL that
+`npx nextly db:sync` changes it, and on a live site `nextly migrate` does, keeping every row. A
+development start on a database stamped staging or production changes neither rule, nor anything
+else on Nextly's own tables while they wait, and says what to run instead: `nextly migrate`, or
+`npx nextly db:sync --production-database` where it is your development database. Until then, Nextly's own user delete still keeps a user's media, but refuses to delete a user who made
+folders rather than delete the folders, and the log names the command to run. On PostgreSQL that
 change blocks reads and writes of media and media folders until it ends, which takes longer the more
 media a site has, so run it at a quiet time on a large site.
 

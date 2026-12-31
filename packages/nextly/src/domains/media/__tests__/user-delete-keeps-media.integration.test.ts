@@ -456,9 +456,10 @@ describe.each(getConfiguredTestDialects().filter(each => each !== "sqlite"))(
       await insertFolderOwnedBy(handle, "maker", "made", null);
       await asBeforeTheUpgrade(handle, dialect);
 
-      expect(await refusalOf(handle.adapter, "maker")).toContain(
-        "nextly migrate"
-      );
+      const said = await refusalOf(handle.adapter, "maker");
+      expect(said).toContain("nextly migrate");
+      // What a project without migration files runs instead.
+      expect(said).toContain("nextly db:sync");
       expect((await readFolderRow(handle, "made"))?.createdBy).toBe("maker");
       expect(await refusalOf(handle.adapter, "other")).toBe("deleted");
     });

@@ -245,19 +245,19 @@ type DrizzleChainMethod = (
 ) => DrizzleChain & PromiseLike<Record<string, unknown>[]>;
 
 /**
+ * The media folders' creator column on this database: no folders table, a
+ * creator that may be empty, or one that still refuses empty (and so still
+ * cascades), as on a database the core schema has not been applied to since
+ * it stopped.
+ */
+type FolderCreatorColumn = "absent" | "emptiable" | "required";
+
+/**
  * Minimal interface for the Drizzle transaction object returned by
  * BaseService.withTransaction. The real type is dialect-specific
  * (NodePgTransaction / MySql2Transaction / BetterSQLite3Database),
  * but the fluent query API is identical across all three.
  */
-/**
- * The media folders' creator column on this database: no folders table, a
- * creator that may be empty, or one that still refuses empty (and so still
- * cascades), as on a database that has not run `nextly migrate` since it
- * stopped.
- */
-type FolderCreatorColumn = "absent" | "emptiable" | "required";
-
 interface DrizzleTransactionLike {
   insert(table: unknown): { values(data: unknown): Promise<unknown> };
   update(table: unknown): {
@@ -2830,7 +2830,8 @@ export class UserMutationService extends BaseService {
           "media_folders.created_by still refuses an empty value, so " +
           "deleting this user would delete every media folder they made " +
           "and every subfolder under those. Run `nextly migrate` to apply " +
-          "the core schema.",
+          "the core schema, or `nextly db:sync` on a development database " +
+          "without migration files.",
         logContext: { operation: "deleteUser" },
       });
     }

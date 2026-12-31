@@ -349,9 +349,26 @@ async function previewCoreDeletions(
     );
     return;
   }
-  if (plan.deletions.length === 0 && plan.keyRepairs.length === 0) return;
+  if (
+    plan.deletions.length === 0 &&
+    plan.keyRepairs.length === 0 &&
+    plan.idsOfNobody.length === 0
+  ) {
+    return;
+  }
   logger.info(`  • ${CORE_UPGRADE_LABEL}`);
-  for (const { table, column, emptied } of plan.keyRepairs) {
+  for (const { table, column, rows } of plan.idsOfNobody) {
+    logger.info(
+      `    changes the foreign key on ${table}.${column}, where ${rows} ${rows === 1 ? "row names" : "rows name"} a user who no longer exists: the database may refuse it until ${column} there is emptied or names a user`
+    );
+  }
+  for (const { table, column, emptied, refused } of plan.keyRepairs) {
+    if (refused !== undefined) {
+      logger.info(
+        `    cannot put back the foreign key on ${table}.${column}, which the database refused (${refused}); the rest goes on without it`
+      );
+      continue;
+    }
     logger.info(
       `    puts back the foreign key on ${table}.${column}` +
         (emptied === 0

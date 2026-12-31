@@ -9,18 +9,28 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { runUnitInTries, type BusyTableRun } from "../busy-table/run-unit";
 
-/** Runs `statements` in one transaction, in tries within `run`'s bounds (`runUnitInTries`). */
+import type { CoreStep } from "./core-delete-rules";
+
+/** What the core push itself is called, in a report of what stands. */
+export const CORE_PUSH_STEP = "Nextly's own tables";
+
+/**
+ * Runs `statements` in one transaction, in tries within `run`'s bounds (`runUnitInTries`). `step`
+ * is what a run stopped in them reports: what they are, and what the upgrade had changed before
+ * them, so that it never says nothing was when an earlier step had committed.
+ */
 export function runCoreStatementsInTries(
   adapter: DrizzleAdapter,
   statements: readonly string[],
-  run: Omit<BusyTableRun, "appliedBefore">
+  run: Omit<BusyTableRun, "appliedBefore">,
+  step: CoreStep
 ): Promise<number> {
   return runUnitInTries(
     adapter,
     statements,
-    { source: "Nextly's own tables", transaction: true },
+    { source: step.name, transaction: true },
     () => Promise.resolve(),
-    { ...run, appliedBefore: () => [] }
+    { ...run, appliedBefore: () => step.after }
   );
 }
 
@@ -32,13 +42,23 @@ export function runCoreStatementsInTries(
 export function boundedCoreRunner(
   adapter: DrizzleAdapter,
   busyTable: Omit<BusyTableRun, "appliedBefore"> | undefined
-): { runAsUnit?: (statements: readonly string[]) => Promise<number> } {
+): {
+  runAsUnit?: (
+    statements: readonly string[],
+    step: CoreStep
+  ) => Promise<number>;
+} {
   if (busyTable === undefined) return {};
   return {
-    runAsUnit: statements =>
-      runCoreStatementsInTries(adapter, statements, {
-        resume: "Run `nextly migrate` again once the table is free.",
-        ...busyTable,
-      }),
+    runAsUnit: (statements, step) =>
+      runCoreStatementsInTries(
+        adapter,
+        statements,
+        {
+          resume: "Run `nextly migrate` again once the table is free.",
+          ...busyTable,
+        },
+        step
+      ),
   };
 }

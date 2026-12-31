@@ -25,6 +25,7 @@ import { getTableConfig as pgTableConfig } from "drizzle-orm/pg-core";
 import { getTableConfig as sqliteTableConfig } from "drizzle-orm/sqlite-core";
 
 import { getDialectTables } from "../../../database/index";
+import { NextlyError } from "../../../errors/nextly-error";
 import type {
   ChangeForeignKeyActionOp,
   NextlySchemaSnapshot,
@@ -122,14 +123,64 @@ export function deleteRuleChanges(
 }
 
 /** How one change still needed reads in a message: `media.uploaded_by: ON DELETE CASCADE`. */
-export function describeDeleteRuleLeft(
-  change: ChangeForeignKeyActionOp
-): string {
+function describeDeleteRuleLeft(change: ChangeForeignKeyActionOp): string {
   return `${change.tableName}.${change.columnName}: ON DELETE ${change.fromOnDelete}, not ${change.toOnDelete}`;
 }
 
+/**
+ * A core upgrade that ran and left delete rules as they were. Run again, it
+ * plans them again from the database as it then stands.
+ */
+export function deleteRulesLeft(
+  changes: readonly ChangeForeignKeyActionOp[]
+): NextlyError {
+  const what = changes.map(describeDeleteRuleLeft).join("; ");
+  return new NextlyError({
+    code: "NEXTLY_CORE_UPGRADE_INCOMPLETE",
+    publicMessage:
+      `The core upgrade ran, but these delete rules are still not the ones this version declares (${what}). ` +
+      "Run `nextly migrate` again to finish them, or `nextly db:sync` on a development database without migration files.",
+  });
+}
+
+/**
+ * What of the changed rules a database still lacks, in words, for a start or a sync that compares
+ * the tables: each listed key under its earlier rule, and each listed column that may not be empty
+ * yet though it is declared so. The second can stand without the first, where an upgrade stopped
+ * between the two.
+ */
+export function deleteRulesBehind(
+  live: NextlySchemaSnapshot,
+  desired: NextlySchemaSnapshot,
+  dialect: SupportedDialect
+): string[] {
+  const columnIn = (
+    { tables }: NextlySchemaSnapshot,
+    table: string,
+    column: string
+  ) =>
+    tables
+      .find(each => each.name === table)
+      ?.columns.find(each => each.name === column);
+  const rules = new Set(
+    deleteRuleChanges(live, dialect).map(
+      ({ tableName, columnName }) => `${tableName}.${columnName}`
+    )
+  );
+  return CHANGED_DELETE_RULES.flatMap(({ table, column }) => {
+    const name = `${table}.${column}`;
+    if (rules.has(name)) {
+      return [`${name} (deleting its user empties it and keeps the row)`];
+    }
+    return columnIn(live, table, column)?.nullable === false &&
+      columnIn(desired, table, column)?.nullable === true
+      ? [`${name} (may be empty)`]
+      : [];
+  });
+}
+
 /** The changes among a plan's operations that are this step's. */
-function deleteRuleChangesIn(
+export function deleteRuleChangesIn(
   ops: readonly Operation[]
 ): ChangeForeignKeyActionOp[] {
   return ops.filter(
@@ -226,16 +277,46 @@ function withKeysAsHeld(
   );
 }
 
+/** What a run stopped on a busy table calls the step before the core push. */
+const DELETE_RULES_STEP = "the delete rules of media and media folders";
+
+/** One step of a core upgrade beside its push, as a run stopped in it reports. */
+export interface CoreStep {
+  readonly name: string;
+  /** What the same upgrade had changed before it, in order. */
+  readonly after: readonly string[];
+}
+
 /** `statements` in one transaction, bounded where the run bounds its waits for a busy table. */
 export async function runAsUnit(
   run: {
     readonly db: unknown;
-    runAsUnit?: (statements: readonly string[]) => Promise<unknown>;
+    runAsUnit?: (
+      statements: readonly string[],
+      step: CoreStep
+    ) => Promise<unknown>;
   },
-  statements: readonly string[]
+  statements: readonly string[],
+  step: CoreStep
 ): Promise<void> {
-  if (run.runAsUnit !== undefined) await run.runAsUnit(statements);
+  if (run.runAsUnit !== undefined) await run.runAsUnit(statements, step);
   else await runInOneTransaction(run.db, statements);
+}
+
+/**
+ * Runs what goes before the core push, once `plan` has planned that push, and answers how many
+ * statements it ran. The step commits, so a push that cannot be planned has to fail here, before
+ * it: the upgrade is then refused with nothing changed, as its refusal says.
+ */
+export async function changeRulesOncePlanned(
+  run: Parameters<typeof runAsUnit>[0],
+  { statements }: BeforeCorePush,
+  plan: () => Promise<unknown>
+): Promise<number> {
+  if (statements.length === 0) return 0;
+  await plan();
+  await runAsUnit(run, statements, { name: DELETE_RULES_STEP, after: [] });
+  return statements.length;
 }
 
 /** Runs `statements` in one transaction of `db`'s, with no bound on a wait for a busy table. */

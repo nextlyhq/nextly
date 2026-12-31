@@ -846,10 +846,10 @@ async function bringCoreTablesUpToDate(
   } catch (error) {
     // Not compared: the bounded check asks the same and reports its failure.
     if (!NextlyError.isCode(error, "NEXTLY_TABLE_BUSY")) return "not-compared";
-    notUpdated({ tables: [], columns: [], changes: [] }, error);
+    notUpdated(words.NOTHING_MISSING, error);
     return "kept-waiting";
   }
-  if (words.coreElementNames(missing).length === 0) return "compared";
+  if (words.nothingToBringUpToDate(missing)) return "compared";
 
   const update = await updateCoreTablesAndSay(args, words, missing, () =>
     step.updateCoreTables({

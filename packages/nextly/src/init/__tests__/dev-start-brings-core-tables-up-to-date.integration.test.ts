@@ -33,6 +33,8 @@ import {
   rowsOfBefore,
   setBack,
   stampAs,
+  withEarlierDeleteRules,
+  withoutUserKeysOnMedia,
   whoseAccountLeaves,
   withoutVersionsIndex,
   writeAnUnboundLink,
@@ -253,6 +255,8 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
       tables: [],
       columns: [],
       changes: [],
+      rules: [],
+      keys: [],
     });
     await setBack(beside);
     await writeEarlierRows(beside);
@@ -585,6 +589,74 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     240_000
   );
 
+  it("changes the delete rules an earlier release made, with every column there, and says so once", async () => {
+    await start();
+    await stop();
+    const library = await withEarlierDeleteRules(beside);
+    expect(await library.rules()).toEqual({
+      uploader: "cascade",
+      creator: "cascade",
+      creatorMayBeEmpty: false,
+    });
+    const before = await library.rows();
+
+    await start();
+
+    expect(await library.rules()).toEqual({
+      uploader: "set null",
+      creator: "set null",
+      creatorMayBeEmpty: true,
+    });
+    expect(await library.rows()).toEqual(before);
+    expect(changesNamed()).toEqual([
+      expect.stringMatching(/media\.uploaded_by.*media_folders\.created_by/),
+    ]);
+    expect(
+      coreWarnings().filter(line => line.includes("could not be"))
+    ).toEqual([]);
+
+    // Then nothing is left for a start to see, and a user's own deletion keeps what they made.
+    const recorded = await coreChangesRecorded(beside);
+    await start();
+    expect(changesNamed()).toEqual([]);
+    expect(await coreChangesRecorded(beside)).toBe(recorded);
+    await stop();
+    await beside.executeQuery("DELETE FROM users WHERE id = 'library-owner'");
+    expect(await library.rows()).toEqual({
+      media: [{ id: "library-file", uploaded_by: null }],
+      folders: [{ id: "library-folder", created_by: null }],
+    });
+  }, 240_000);
+
+  it.skipIf(dialect === "sqlite")(
+    "puts back a key to users the media tables lack, with every column there",
+    async () => {
+      await start();
+      await stop();
+      const library = await withEarlierDeleteRules(beside);
+      await withoutUserKeysOnMedia(beside);
+      // With no key, the deletion leaves the user's id behind; the folders still refuse none.
+      await beside.executeQuery("DELETE FROM users WHERE id = 'library-owner'");
+
+      await start();
+
+      expect(await library.rules()).toEqual({
+        uploader: "set null",
+        creator: "set null",
+        creatorMayBeEmpty: true,
+      });
+      expect(await library.rows()).toEqual({
+        media: [{ id: "library-file", uploaded_by: null }],
+        folders: [{ id: "library-folder", created_by: null }],
+      });
+      expect(warnings.filter(line => line.includes("emptied"))).toHaveLength(2);
+
+      await start();
+      expect(warnings.filter(line => line.includes("foreign key"))).toEqual([]);
+    },
+    240_000
+  );
+
   // The site a stamp speaks for may run an earlier version on the same database.
   describe.each<[string, SiteEnvironment | "unreadable", string?]>([
     ["stamped production", "production"],
@@ -620,6 +692,47 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
       ]);
       expect(said.warnings.join()).not.toContain("hooks.example.com");
     }, 120_000);
+
+    it("leaves the delete rules alone, which would hold up the site's media, and says what changes them", async () => {
+      // Every column is there, so the rules are all there is to change.
+      await stampAs(beside, "local");
+      vi.stubEnv("NEXTLY_ENV", "");
+      await firstRunOn(beside);
+      const library = await withEarlierDeleteRules(beside);
+      await stampAs(beside, stamp);
+      if (env !== undefined) vi.stubEnv("NEXTLY_ENV", env);
+      const recorded = await coreChangesRecorded(beside);
+
+      const { warnings: said } = await firstRunOn(beside);
+
+      expect(await library.rules()).toEqual({
+        uploader: "cascade",
+        creator: "cascade",
+        creatorMayBeEmpty: false,
+      });
+      expect(await coreChangesRecorded(beside)).toBe(recorded);
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(
+        /left them as they are[^]*media\.uploaded_by[^]*media_folders\.created_by/
+      );
+      expect(said[0]).toContain("`nextly migrate`");
+      expect(said[0]).toContain("nextly db:sync --production-database");
+      expect(said[0].match(/media\.uploaded_by/g)).toHaveLength(1);
+    }, 120_000);
+
+    it.skipIf(dialect === "sqlite")(
+      "adds what is missing beside a key the media tables lack, which it leaves",
+      async () => {
+        await withoutUserKeysOnMedia(beside);
+
+        const { warnings: said } = await firstRunOn(beside);
+
+        expect(await laterOnesMissing(beside)).toEqual([]);
+        expect((await readMissingCore(beside)).keys).toHaveLength(2);
+        expect(said.filter(line => line.includes("left so"))).toHaveLength(2);
+      },
+      120_000
+    );
 
     it("changes nothing where a type would change, and names it all once", async () => {
       await asEarlierDeclared(beside, "description");

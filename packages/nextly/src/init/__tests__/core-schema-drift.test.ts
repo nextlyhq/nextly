@@ -14,6 +14,7 @@ import {
   coreSchemaFingerprint,
   findCoreSchemaDrift,
   findMissingCoreTables,
+  NOTHING_MISSING,
   coreElementNames,
   formatCoreSchemaDriftWarning,
   formatCoreTablesNotUpdated,
@@ -178,6 +179,10 @@ describe("the names in every message about the core tables", () => {
       },
     ],
     changes: ["api_keys.key_prefix (becomes required)"],
+    rules: [
+      "media.uploaded_by (deleting its user empties it and keeps the row)",
+    ],
+    keys: [],
   };
 
   it.each([
@@ -193,9 +198,21 @@ describe("the names in every message about the core tables", () => {
     expect(message).toContain("nextly_cli_credentials.code_challenge");
   });
 
+  it("names a delete rule still to change, and never a key the database may refuse, as not up to date", () => {
+    const message = formatCoreTablesNotUpdated(
+      {
+        ...missing,
+        keys: ["media_folders.created_by (its foreign key to users)"],
+      },
+      "permission denied"
+    );
+    expect(message).toContain("media.uploaded_by");
+    expect(message).not.toContain("media_folders.created_by");
+  });
+
   it("says why it stopped, and lists nothing as missing where nothing is", () => {
     const message = formatCoreTablesNotUpdated(
-      { tables: [], columns: [], changes: [] },
+      NOTHING_MISSING,
       "permission denied"
     );
     expect(message).toContain("permission denied");

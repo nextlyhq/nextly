@@ -36,6 +36,28 @@ export interface MissingCore {
   columns: CoreTableDrift[];
   /** Each column whose type changes or that becomes required, in words. */
   changes: string[];
+  /** Each key still under the delete rule an earlier release gave it, in words. */
+  rules: string[];
+  /**
+   * Each of those keys the database lacks altogether, in words. Looked for and
+   * put back, but never among what is not up to date (`coreElementNames`): a
+   * database may refuse one, and the site then runs without it as before.
+   */
+  keys: string[];
+}
+
+/** A comparison that found nothing. */
+export const NOTHING_MISSING: MissingCore = {
+  tables: [],
+  columns: [],
+  changes: [],
+  rules: [],
+  keys: [],
+};
+
+/** Whether a comparison found nothing to do, a key to put back included. */
+export function nothingToBringUpToDate(missing: MissingCore): boolean {
+  return coreElementNames(missing).length === 0 && missing.keys.length === 0;
 }
 
 /**
@@ -48,6 +70,7 @@ export function coreElementNames(missing: MissingCore): string[] {
     ...missing.tables,
     ...missing.columns.flatMap(columnNames),
     ...missing.changes,
+    ...missing.rules,
   ];
 }
 
@@ -180,7 +203,7 @@ export function formatMissingCoreTablesWarning(
 export interface CoreLeftAlone {
   /** What the database's stamp says, as a clause. */
   because: string;
-  /** Each change that could break a site running an earlier version, in words. */
+  /** Each change that could break a site running an earlier version, or hold it up, in words. */
   changes: string[];
 }
 
@@ -189,9 +212,10 @@ export function missingBeside(
   { changes }: CoreLeftAlone,
   missing: MissingCore
 ): string[] {
-  return coreElementNames({ ...missing, changes: [] }).filter(
-    name => !changes.some(change => change.startsWith(`${name} `))
-  );
+  return [
+    ...coreElementNames({ ...missing, changes: [], rules: [] }),
+    ...missing.keys,
+  ].filter(name => !changes.some(change => change.startsWith(`${name} `)));
 }
 
 /** The line that says which rows were left as they are, with their counts and never a value. */
@@ -222,7 +246,7 @@ export function formatCoreTablesLeftAlone(
 ): string {
   const absent = missingBeside(left, missing);
   return [
-    `[nextly] Nextly's own tables are behind this version, and this start left them as they are: ${left.because}, and a site running an earlier version on it could break.`,
+    `[nextly] Nextly's own tables are behind this version, and this start left them as they are: ${left.because}, and a site running an earlier version on it could break or be held up.`,
     "",
     "  Would change:",
     ...left.changes.map(change => `  ${change}`),

@@ -26,7 +26,11 @@
  * On MySQL, which commits each statement, an upgrade stopped between a key's
  * drop and its add leaves the table without it: the next run puts it back,
  * emptying first the name of a user deleted meanwhile, and a database that
- * refuses the key still gets the rest of the upgrade.
+ * refuses the key, or refuses even to compare the ids it would hold, still
+ * gets the rest of the upgrade.
+ *
+ * A push that cannot be planned is refused with nothing changed, the two keys
+ * included, and a run that stops on a busy table says which part of it stands.
  *
  * And on SQLite, an upgrade stopped after its first statement changes
  * nothing (it runs in one transaction), and the next run finishes it. The
@@ -59,7 +63,7 @@ import { ensureSchemaEventsTable } from "../events/schema-events-ddl";
 import { lockWorld } from "../pipeline/__tests__/helpers/schema-lock-world";
 import { introspectLiveSnapshot } from "../pipeline/diff/introspect-live";
 
-import { boundedReconcileCore } from "./core-in-development";
+import { boundedReconcileCore, updateCoreTables } from "./core-in-development";
 import { planCoreReconcile, reconcileCore } from "./core-reconcile";
 import { resolveDataLossConsent } from "./data-loss-consent";
 
@@ -123,7 +127,30 @@ vi.mock(
   }
 );
 
+/** How many counts of ids of nobody still answer before the database refuses the next; unset, all. */
+const refusedCounts = vi.hoisted(() => ({
+  after: undefined as number | undefined,
+}));
+
+vi.mock("../pipeline/classifier/count-helpers", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("../pipeline/classifier/count-helpers")
+    >();
+  return {
+    ...actual,
+    countDanglingReferences: async (
+      ...args: Parameters<typeof actual.countDanglingReferences>
+    ) => {
+      if (refusedCounts.after === 0) throw new Error("refused to compare");
+      if (refusedCounts.after !== undefined) refusedCounts.after -= 1;
+      return actual.countDanglingReferences(...args);
+    },
+  };
+});
+
 afterEach(() => {
+  refusedCounts.after = undefined;
   beforeStatement.hook = undefined;
   failingAdd.table = undefined;
   refusedKeys.on = false;
@@ -827,7 +854,7 @@ describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
       });
     });
 
-    it("leaves the rows on a development start that may change none, and nextly migrate then adds the key", async () => {
+    it("is left as it is by a development start on a live site's database, and nextly migrate then adds it", async () => {
       await withMigrated045Site(
         dialect,
         async ({ connection, migrate, adapter }) => {
@@ -837,7 +864,7 @@ describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
           const before = await libraryOf(connection);
           const heard = heardLogger();
 
-          // A database stamped as a live site's, whose rows a start leaves.
+          // A database stamped as a live site's, which adding a key would hold up.
           await migrate({
             logger: heard.logger,
             reconcileCoreFn: boundedReconcileCore(
@@ -852,7 +879,7 @@ describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
           expect((await rulesOf(connection, dialect)).uploader).toBeUndefined();
           expect(
             heard.lines.find(line => line.includes("media.uploaded_by"))
-          ).toMatch(/3 rows name a user who no longer exists/);
+          ).toMatch(/left so.*`nextly migrate` adds it.*nextly db:sync/);
 
           await migrate();
           expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
@@ -931,6 +958,236 @@ describe.each(availableDialects().filter(dialect => dialect === "mysql"))(
         );
       }
     );
+  }
+);
+
+/** `count` ids naming no user beside a key that stands, as a load with its checks off leaves them. */
+async function writeIdsOfNobody(
+  adapter: DrizzleAdapter,
+  dialect: SupportedDialect
+): Promise<void> {
+  await adapter.transaction(async tx => {
+    await tx.execute(
+      dialect === "mysql"
+        ? "SET SESSION foreign_key_checks = 0"
+        : "SET LOCAL session_replication_role = replica"
+    );
+    await tx.execute(
+      "UPDATE media SET uploaded_by = 'u-nobody' WHERE uploaded_by = 'u-leaving'"
+    );
+    if (dialect === "mysql") {
+      await tx.execute("SET SESSION foreign_key_checks = 1");
+    }
+  });
+}
+
+describe.each(availableDialects().filter(dialect => dialect === "mysql"))(
+  "a missing key whose ids the database will not compare (%s)",
+  dialect => {
+    /** Gives the uploader another collation of the same character set than a user's id has. */
+    async function collateApart(connection: Connection): Promise<void> {
+      await connection.run(
+        "ALTER TABLE media MODIFY uploaded_by VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL"
+      );
+      await connection.run(
+        "ALTER TABLE users MODIFY id VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL"
+      );
+      // The control: the count itself is what the database refuses.
+      await expect(
+        connection.run(
+          "SELECT COUNT(*) FROM media WHERE NOT EXISTS (SELECT 1 FROM users WHERE users.id = media.uploaded_by)"
+        )
+      ).rejects.toThrow(/Illegal mix of collations/);
+    }
+
+    /** Drops every key on `users.id`, which a change of its collation is refused over. */
+    async function dropKeysOnUsers(connection: Connection): Promise<void> {
+      const keys = await connection.run(
+        "SELECT TABLE_NAME AS t, CONSTRAINT_NAME AS k FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME = 'users'"
+      );
+      for (const { t, k } of keys) {
+        await connection.run(
+          `ALTER TABLE ${String(t)} DROP FOREIGN KEY ${String(k)}`
+        );
+      }
+    }
+
+    it("is said on each run, which goes on, and is named by the plan", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        await migrate();
+        await dropKeysOnUsers(connection);
+        await collateApart(connection);
+        const before = await libraryOf(connection);
+
+        const { keyRepairs } = await planOf(connection, dialect);
+        expect(keyRepairs.map(({ table }) => table)).toEqual([
+          "media",
+          "media_folders",
+        ]);
+        expect(keyRepairs[0].refused).toMatch(/Illegal mix of collations/);
+        expect(keyRepairs[0].statements).toEqual([]);
+
+        for (const run of ["the first run", "the next"]) {
+          const heard = heardLogger();
+          await migrate({ logger: heard.logger });
+          expect(
+            heard.lines.filter(line =>
+              line.includes("media.uploaded_by has no foreign key to users")
+            ),
+            run
+          ).toEqual([expect.stringMatching(/Illegal mix of collations/)]);
+        }
+        expect(await libraryOf(connection)).toEqual(before);
+      });
+    });
+  }
+);
+
+describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
+  "a refused key's rows that cannot be counted again (%s)",
+  dialect => {
+    it("does not end the run", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        await migrate();
+        await dropBothKeys(connection, dialect);
+        await connection.run("DELETE FROM users WHERE id = 'u-leaving'");
+        refusedKeys.on = true;
+        refusedCounts.after = 1;
+        const heard = heardLogger();
+
+        await migrate({ logger: heard.logger });
+
+        const said = heard.lines.filter(line =>
+          line.includes("no foreign key to users")
+        );
+        expect(said).toHaveLength(2);
+        // What it emptied is not claimed where the database would not say.
+        expect(said[0]).toMatch(/3 rows .*may have/);
+      });
+    });
+
+    it("is no failure of a sync or a start, which say it and go on", async () => {
+      await withMigrated045Site(
+        dialect,
+        async ({ connection, migrate, adapter }) => {
+          await migrate();
+          await dropBothKeys(connection, dialect);
+          refusedKeys.on = true;
+          const heard = heardLogger();
+
+          const done = await updateCoreTables({
+            adapter,
+            logger: heard.logger,
+            bounds: BRIEF,
+          });
+
+          expect(done.failure).toBeUndefined();
+          expect(done.missing).toMatchObject({
+            tables: [],
+            columns: [],
+            changes: [],
+            rules: [],
+          });
+          expect(done.missing.keys).toHaveLength(2);
+          expect(
+            heard.lines.filter(line => line.includes("no foreign key to users"))
+          ).toHaveLength(2);
+        }
+      );
+    });
+  }
+);
+
+describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
+  "ids of nobody beside a key that still stands (%s)",
+  dialect => {
+    it("are named by the plan, since the database may refuse the changed key over them", async () => {
+      await withMigrated045Site(dialect, async ({ connection, adapter }) => {
+        expect((await planOf(connection, dialect)).idsOfNobody).toEqual([]);
+        await writeIdsOfNobody(adapter, dialect);
+        // The control: the key stands beside them.
+        expect((await rulesOf(connection, dialect)).uploader).toBe("cascade");
+
+        expect((await planOf(connection, dialect)).idsOfNobody).toEqual([
+          { table: "media", column: "uploaded_by", rows: 3 },
+        ]);
+      });
+    });
+  }
+);
+
+describe.each(availableDialects().filter(dialect => dialect === "postgresql"))(
+  "the two keys and a push that comes after them (%s)",
+  dialect => {
+    it("keep their rules where the push cannot be planned, as the refusal says", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        // Another core key under another rule than declared, which drizzle-kit reads as a rename
+        // to ask about, so it plans nothing.
+        const folder = await keyNameOf(
+          connection,
+          dialect,
+          "media",
+          "folder_id"
+        );
+        await connection.run(
+          `ALTER TABLE media DROP CONSTRAINT "${folder}", ADD CONSTRAINT "${folder}" FOREIGN KEY (folder_id) REFERENCES media_folders (id) ON DELETE CASCADE`
+        );
+
+        const refused = await migrate().catch((error: unknown) => error);
+
+        expect(refused).toMatchObject({
+          code: "NEXTLY_CORE_UPGRADE_UNSUPPORTED",
+        });
+        expect(textOf(refused)).toContain("changed nothing");
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_BEFORE);
+      });
+    });
+
+    it("are named as changed where the push then stops on a busy table", async () => {
+      await withMigrated045Site(
+        dialect,
+        async ({ connection, migrate, adapter, beside }) => {
+          // A table the push changes, and the keys' step does not.
+          const held = (await planOf(connection, dialect)).statements
+            .map(statement => /^ALTER TABLE "(\w+)"/.exec(statement)?.[1] ?? "")
+            .find(table => table !== "" && !table.startsWith("media"));
+          expect(held).toBeDefined();
+          const other = await beside();
+          let release = () => {};
+          const released = new Promise<void>(resolve => (release = resolve));
+          let holding = () => {};
+          const isHeld = new Promise<void>(resolve => (holding = resolve));
+          const holder = other.transaction(async tx => {
+            await tx.execute(`SELECT 1 FROM "${held}"`);
+            holding();
+            await released;
+          });
+          let ended: unknown;
+          try {
+            await Promise.race([isHeld, holder]);
+            ended = await migrate({
+              reconcileCoreFn: boundedReconcileCore(adapter, BRIEF, () => {}),
+            }).catch((error: unknown) => error);
+          } finally {
+            release();
+            await holder;
+            await other.disconnect();
+          }
+
+          expect(ended).toMatchObject({ code: "NEXTLY_TABLE_BUSY" });
+          expect(textOf(ended)).not.toContain("Nothing was applied before it");
+          expect(textOf(ended)).toMatch(
+            /Applied before it in this run: .*delete rules/
+          );
+          expect((await rulesOf(connection, dialect)).uploader).toBe(
+            "set null"
+          );
+
+          await migrate();
+          expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+        }
+      );
+    });
   }
 );
 

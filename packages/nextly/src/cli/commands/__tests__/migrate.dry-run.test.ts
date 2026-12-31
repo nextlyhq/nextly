@@ -164,6 +164,7 @@ describe("migrate --dry-run", () => {
         Promise.resolve({
           statements: [],
           keyRepairs: [],
+          idsOfNobody: [],
           degraded: false,
           deletions: [],
           retiredDrops: [],
@@ -218,6 +219,30 @@ describe("migrate --dry-run", () => {
       "  • Nextly's own tables (core upgrade)",
       "    puts back the foreign key on media.uploaded_by, and empties uploaded_by on 3 rows naming a user who no longer exists",
       "    puts back the foreign key on media_folders.created_by",
+    ]);
+  });
+
+  it("names a core key it cannot put back, and ids of nobody beside one it changes", async () => {
+    await previewCorePlan({
+      idsOfNobody: [{ table: "media_folders", column: "created_by", rows: 1 }],
+      keyRepairs: [
+        {
+          onDelete: "set null",
+          onUpdate: "no action",
+          statements: [],
+          table: "media",
+          column: "uploaded_by",
+          dangling: 0,
+          emptied: 0,
+          refused: "Illegal mix of collations",
+        },
+      ],
+    });
+
+    expect(lines.slice(1, 4)).toEqual([
+      "  • Nextly's own tables (core upgrade)",
+      "    changes the foreign key on media_folders.created_by, where 1 row names a user who no longer exists: the database may refuse it until created_by there is emptied or names a user",
+      "    cannot put back the foreign key on media.uploaded_by, which the database refused (Illegal mix of collations); the rest goes on without it",
     ]);
   });
 
