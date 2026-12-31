@@ -703,6 +703,12 @@ describe.each(getConfiguredTestDialects())(
           "fields.raw",
         ],
         [
+          "a long text in a value of JSON, with what stood beside it left",
+          { raw: { said: long, label: "Keep this label" } },
+          () => ({ fields: { raw: { label: "Keep this label" } } }),
+          "fields.raw",
+        ],
+        [
           "a text given as it is stored",
           { body: left },
           () => ({ fields: { body: plain("New.") } }),

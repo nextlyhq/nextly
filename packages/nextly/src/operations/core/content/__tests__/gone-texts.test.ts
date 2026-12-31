@@ -119,6 +119,45 @@ describe("the texts a change takes away", () => {
     expect(placesOf({ it: was }, { it: now }, field)).toEqual([]);
   });
 
+  it.each<[string, unknown, unknown, unknown]>([
+    [
+      "none for one that is deleted, whatever is left beside it",
+      { text: long, label: "Keep" },
+      { label: "Keep" },
+      null,
+    ],
+    [
+      "none for one deleted from a list, whose next item moves up",
+      [long, "Keep"],
+      ["Keep"],
+      null,
+    ],
+    [
+      "none for an item that is gone, by its ID",
+      [
+        { id: "a", said: long },
+        { id: "b", said: "Keep" },
+      ],
+      [{ id: "b", said: "Changed" }],
+      null,
+    ],
+    [
+      "the text that is given in its place",
+      { deep: [{ said: long, label: "Keep" }] },
+      { deep: [{ said: "Another", label: "Keep" }] },
+      "Another",
+    ],
+    [
+      "the text of the same item, wherever it stands",
+      [{ id: "a" }, { id: "b", said: long }],
+      [{ id: "b", said: "Another" }, { id: "a" }],
+      "Another",
+    ],
+  ])("in JSON have in their place %s", (_, was, now, inPlace) => {
+    const gone = goneTexts({ it: was }, { it: now }, [JSON_FIELD], []);
+    expect(gone.map(each => each.now ?? null)).toEqual([inPlace]);
+  });
+
   it("are told by the row's removal, and by the list where a row is only left out", () => {
     const stored = {
       it: [

@@ -106,8 +106,9 @@ async function neededIn(values: Item, judging: Judging): Promise<string[]> {
     {
       mode: "create",
       write: NOT_AN_ENTRY_WRITE,
-      // Run by the save alone, once.
+      // Nothing but what is missing is asked here, and neither of the two says it.
       ownValidators: false,
+      typeValidators: false,
       assembledFromStorage: true,
       componentFields: await containedComponentResolver(
         top.fields as FieldConfig[],
