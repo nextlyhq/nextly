@@ -1254,6 +1254,8 @@ export type { FieldPartsCheck } from "./plugins/field-parts-rules";
 // change, and are shown the whole of, as of each field it was made from. Here for
 // `@nextlyhq/plugin-sdk` to publish.
 export {
+  // And whom the record of what AI put in an entry's fields is for.
+  aiFieldsShownTo,
   aiSuggestionsShownTo,
   aiSuggestionToAccept,
 } from "./domains/ai/ai-run-suggestions";

@@ -11,11 +11,13 @@ description: The usage ledger @nextlyhq/plugin-ai keeps of every AI run, its mon
 
 When a run ends, the package records one row: when it ran, the task and its version, the provider, model and role, the tokens in and out, the estimated cost, the person it ran for, the agent where one acted, how it started, and how it ended:
 
-| Result   | When                                                                   |
-| -------- | ---------------------------------------------------------------------- |
-| `kept`   | the model answered and the answer was handed back                      |
-| `cached` | an earlier answer was used, at no cost                                 |
-| `failed` | the run failed after it was let through, with what it had used by then |
+| Result      | When                                                                                          |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| `kept`      | the model answered, and the answer was handed back, saved as a draft, or accepted by a person |
+| `waiting`   | the answer waits as [a suggestion](/docs/ai/suggestions) for a person to decide on            |
+| `discarded` | the suggestion was dismissed, replaced by a newer one, or taken away undecided                |
+| `cached`    | an earlier answer was used, at no cost                                                        |
+| `failed`    | the run failed after it was let through, with what it had used by then                        |
 
 A run refused before it was let through (by a permission, the target, or a budget) spends nothing and has no row. The ledger keeps **no prompt, content or answer**: only what ran, what it used and what it cost.
 
