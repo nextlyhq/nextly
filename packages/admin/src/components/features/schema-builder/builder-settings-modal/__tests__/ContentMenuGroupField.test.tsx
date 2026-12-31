@@ -108,6 +108,45 @@ describe("ContentMenuGroupField", () => {
   });
 });
 
+describe("ContentMenuGroupField, a group kept until another is named", () => {
+  it("keeps the group chosen when + New group is picked and nothing is typed", async () => {
+    const onChange = vi.fn();
+    render(<Controlled initial="Blog" onChange={onChange} />);
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Content menu group" }),
+      "+ New group"
+    );
+    expect(screen.getByRole("textbox", { name: "New group name" })).toHaveValue(
+      ""
+    );
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the group chosen before when the new name is emptied", async () => {
+    const onChange = vi.fn();
+    render(<Controlled initial="Blog" onChange={onChange} />);
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Content menu group" }),
+      "+ New group"
+    );
+    const name = screen.getByRole("textbox", { name: "New group name" });
+    await userEvent.type(name, "S");
+    await userEvent.clear(name);
+    expect(onChange).toHaveBeenLastCalledWith("Blog");
+  });
+
+  // The Content menu lists groups by name with case ignored, so one heading
+  // stands for "Blog" and "blog": the field offers it once.
+  it("lists a group the menu spells differently once, as the menu spells it", () => {
+    render(<Controlled initial="blog" />);
+    expect(optionNames()).toEqual(["No group", "Blog", "Site", "+ New group"]);
+    expect(screen.getByRole("option", { name: "Blog" })).toHaveProperty(
+      "selected",
+      true
+    );
+  });
+});
+
 describe("savedContentMenuGroup", () => {
   // The menu's rows, each with its group as the server resolves it (from
   // `group`, else an older `sidebarGroup`): a hidden entity is among them

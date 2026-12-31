@@ -258,7 +258,11 @@ export default function SingleBuilderEditPage({
       updateSingle(
         {
           slug,
-          updates: singleSettingsUpdate(settings, pending.settingChanges),
+          updates: singleSettingsUpdate(
+            settings,
+            pending.settingChanges,
+            single?.admin
+          ),
         },
         {
           onSuccess: () => {
@@ -269,7 +273,14 @@ export default function SingleBuilderEditPage({
         }
       );
     },
-    [slug, settings, updateSingle, pinSettings, pending.settingChanges]
+    [
+      slug,
+      settings,
+      updateSingle,
+      pinSettings,
+      pending.settingChanges,
+      single?.admin,
+    ]
   );
   // Where the stored workflow fell back, a save changing what the apply is judged with as stored
   // (the workflow, or the switches its drafts need) writes the settings first
@@ -291,7 +302,11 @@ export default function SingleBuilderEditPage({
           slug,
           // The settings as both saves send them, with the fields. Group and order never are.
           updates: {
-            ...singleSettingsUpdate(settings, pending.settingChanges),
+            ...singleSettingsUpdate(
+              settings,
+              pending.settingChanges,
+              single?.admin
+            ),
             fields: fieldDefinitions,
           },
         },
@@ -322,6 +337,7 @@ export default function SingleBuilderEditPage({
       pinSettings,
       groupsFirst,
       pending.settingChanges,
+      single?.admin,
     ]
   );
 

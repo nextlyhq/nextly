@@ -6,7 +6,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { UiSchemaEntity } from "../../../../schemas/_zod/ui-schema";
-import { entityAfterUpdate, withContentMenuGroup } from "../update-save";
+import {
+  adminAfterUpdate,
+  entityAfterUpdate,
+  singleAdminAfterUpdate,
+  withContentMenuGroup,
+} from "../update-save";
 
 const previous = {
   slug: "products",
@@ -78,5 +83,53 @@ describe("withContentMenuGroup", () => {
   it("changes nothing when no group is named", () => {
     const admin = { sidebarGroup: "shop" };
     expect(withContentMenuGroup(admin, undefined)).toBe(admin);
+  });
+});
+
+// A Single's update and a field group's send their admin options as one object. Only a Single
+// is listed in the Content menu, so only its update keeps the group as a collection's does.
+describe("singleAdminAfterUpdate", () => {
+  it("writes a Single's older sidebarGroup back as the group it sends", () => {
+    expect(
+      singleAdminAfterUpdate(
+        { icon: "Box", sidebarGroup: "shop" },
+        { icon: "Box", group: " Shop " }
+      )
+    ).toEqual({ icon: "Box", group: "Shop" });
+  });
+
+  it("saves a Single's empty group as no group, its older sidebarGroup too", () => {
+    expect(
+      singleAdminAfterUpdate(
+        { icon: "Box", group: "Shop", sidebarGroup: "shop" },
+        { group: "" }
+      )
+    ).toEqual({ icon: "Box" });
+  });
+
+  it("keeps a Single's older sidebarGroup when the update sends no group", () => {
+    expect(
+      singleAdminAfterUpdate(
+        { icon: "Box", sidebarGroup: "shop" },
+        { icon: "Star" }
+      )
+    ).toEqual({ icon: "Star", sidebarGroup: "shop" });
+  });
+});
+
+describe("adminAfterUpdate", () => {
+  it("lays a field group's options over its stored ones, a sent group included, as sent", () => {
+    const stored = {
+      category: "Layout",
+      icon: "Box",
+      group: "Kept",
+      sidebarGroup: "kept",
+    };
+    expect(adminAfterUpdate(stored, { icon: "Grid", group: "" })).toEqual({
+      category: "Layout",
+      icon: "Grid",
+      group: "",
+      sidebarGroup: "kept",
+    });
   });
 });

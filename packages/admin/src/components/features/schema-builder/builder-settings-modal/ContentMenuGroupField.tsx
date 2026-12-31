@@ -43,12 +43,18 @@ type Props = {
   onChange: (next: string | undefined) => void;
 };
 
+/** One group name as the Content menu keys it: with case ignored. */
+const groupKey = (name: string) => name.toLowerCase();
+
 /** The names of the site's groups, in the menu's order, each once. */
 function useSiteGroupNames(): string[] {
   const { data } = useContentMenuGroups();
   const names: string[] = [];
   for (const group of data ?? []) {
-    if (group.kind === "group" && !names.includes(group.name)) {
+    if (
+      group.kind === "group" &&
+      !names.some(name => groupKey(name) === groupKey(group.name))
+    ) {
       names.push(group.name);
     }
   }
@@ -59,6 +65,11 @@ export function ContentMenuGroupField({ value, onChange }: Props): JSX.Element {
   const id = useId();
   const names = useSiteGroupNames();
   const [adding, setAdding] = useState(false);
+  // The name being typed for a new group, and the group chosen before it: an
+  // empty name changes nothing, so the field never drops a group nobody
+  // replaced.
+  const [typed, setTyped] = useState("");
+  const before = useRef<string | undefined>(undefined);
   const newName = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -66,17 +77,22 @@ export function ContentMenuGroupField({ value, onChange }: Props): JSX.Element {
   }, [adding]);
 
   const chosen = value?.trim() ? value : undefined;
+  // The menu's spelling of the chosen group, which it lists with case ignored.
+  const listedAs =
+    chosen === undefined
+      ? undefined
+      : names.find(name => groupKey(name) === groupKey(chosen));
   // A group the menu does not list yet (one only this entity names, or one
   // read from the older `sidebarGroup`) stays listed while it is chosen.
   const listed =
-    chosen !== undefined && !adding && !names.includes(chosen)
+    chosen !== undefined && !adding && listedAs === undefined
       ? [...names, chosen]
       : names;
   const selected = adding
     ? NEW
     : chosen === undefined
       ? NONE
-      : `${GROUP}${chosen}`;
+      : `${GROUP}${listedAs ?? chosen}`;
 
   return (
     <div className="space-y-1">
@@ -88,8 +104,9 @@ export function ContentMenuGroupField({ value, onChange }: Props): JSX.Element {
         onChange={event => {
           const next = event.target.value;
           if (next === NEW) {
+            before.current = value;
+            setTyped("");
             setAdding(true);
-            onChange(undefined);
             return;
           }
           setAdding(false);
@@ -109,10 +126,13 @@ export function ContentMenuGroupField({ value, onChange }: Props): JSX.Element {
         <Input
           ref={newName}
           aria-label="New group name"
-          value={value ?? ""}
-          onChange={event =>
-            onChange(event.target.value === "" ? undefined : event.target.value)
-          }
+          value={typed}
+          onChange={event => {
+            setTyped(event.target.value);
+            onChange(
+              event.target.value === "" ? before.current : event.target.value
+            );
+          }}
         />
       )}
       <p id={`${id}-help`} className="text-xs text-muted-foreground">

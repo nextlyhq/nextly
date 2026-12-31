@@ -292,7 +292,11 @@ export default function CollectionBuilderEditPage({
       updateCollection(
         {
           collectionName: slug,
-          updates: collectionSettingsUpdate(settings, pending.settingChanges),
+          updates: collectionSettingsUpdate(
+            settings,
+            pending.settingChanges,
+            collection?.admin
+          ),
         },
         {
           onSuccess: () => {
@@ -303,7 +307,14 @@ export default function CollectionBuilderEditPage({
         }
       );
     },
-    [slug, settings, updateCollection, pinSettings, pending.settingChanges]
+    [
+      slug,
+      settings,
+      updateCollection,
+      pinSettings,
+      pending.settingChanges,
+      collection?.admin,
+    ]
   );
   // Where the stored workflow fell back, a save changing what the apply is judged with as stored
   // (the workflow, or the switches its drafts need) writes the settings first
@@ -329,7 +340,11 @@ export default function CollectionBuilderEditPage({
           // The settings as both saves send them, with the fields. Stored hooks are not sent
           // (see above), and the order never is.
           updates: {
-            ...collectionSettingsUpdate(settings, pending.settingChanges),
+            ...collectionSettingsUpdate(
+              settings,
+              pending.settingChanges,
+              collection?.admin
+            ),
             fields: fieldDefinitions,
           },
         },
@@ -361,6 +376,7 @@ export default function CollectionBuilderEditPage({
       pinSettings,
       groupsFirst,
       pending.settingChanges,
+      collection?.admin,
     ]
   );
 

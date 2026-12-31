@@ -5,7 +5,9 @@
  * The settings dialog knows some of the options (the icon, a field group's category) and the API
  * sets others: the menu group, the order, `hidden`, the sidebar group, the title field. One
  * ordinary save in the dialog has to leave those as they were, in the database, in the definition
- * file and in the migration a deploy applies. An option is cleared by sending its empty value.
+ * file and in the migration a deploy applies. An option is cleared by sending its empty value; the
+ * Content menu group of a collection or a Single goes with the older `sidebarGroup` it replaces,
+ * since an empty group is no group, the default heading.
  */
 // Set before the harness boots (env validation reads it once).
 process.env.NEXTLY_SECRET =
@@ -98,7 +100,16 @@ describe.each(getConfiguredTestDialects())(
         it("clears the one option whose empty value it sends", async () => {
           await project.update(kind, options(kind, { group: "" }));
 
-          const after = { icon: "Link", ...BY_API, group: "" };
+          // A field group is in no Content menu: its group is an option like any other.
+          const {
+            group: _group,
+            sidebarGroup: _sidebarGroup,
+            ...rest
+          } = BY_API;
+          const after =
+            kind === "fieldGroup"
+              ? { icon: "Link", ...BY_API, group: "" }
+              : { icon: "Link", ...rest };
           expect(await everywhere()).toEqual([after, after, after]);
         }, 300_000);
       }

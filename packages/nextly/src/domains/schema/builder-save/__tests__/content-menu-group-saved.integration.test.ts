@@ -171,7 +171,37 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
-    it("writes back a Single's older sidebarGroup as group", async () => {
+    // The admin's own save of a Single's settings: the Schema Builder's update,
+    // through the route every site serves.
+    it("writes back a Single's older sidebarGroup as group through the Builder's update", async () => {
+      const nextly = await boot();
+      await dispatchSingles(
+        "createSingle",
+        {},
+        {
+          slug: "cases",
+          label: "Cases",
+          fields,
+          admin: { icon: "Box", sidebarGroup: "shop" },
+        }
+      );
+
+      await dispatchSingles(
+        "updateSingleSchema",
+        { slug: "cases" },
+        { admin: { group: " Shop " } }
+      );
+
+      const stored = await nextly
+        .getService("singleRegistryService")
+        .getSingleBySlug("cases");
+      for (const admin of [writtenAdmin("singles"), parsed(stored?.admin)]) {
+        expect(admin).toMatchObject({ group: "Shop", icon: "Box" });
+        expect(admin).not.toHaveProperty("sidebarGroup");
+      }
+    });
+
+    it("writes back a Single's older sidebarGroup as group through the route a site mounts itself", async () => {
       const nextly = await boot();
       await dispatchSingles(
         "createSingle",
@@ -216,6 +246,8 @@ describe.each(getConfiguredTestDialects())(
           method: "PATCH",
           headers: {
             cookie: `nextly_session=${token}`,
+            // From the app's own origin, as the admin's write comes.
+            origin: "http://localhost",
             "content-type": "application/json",
           },
           body: JSON.stringify({ admin: { icon: "Box", group: " Shop " } }),

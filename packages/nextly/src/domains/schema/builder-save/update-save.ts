@@ -56,6 +56,23 @@ export function adminAfterUpdate(
 }
 
 /**
+ * A Single's admin options after an update (`adminAfterUpdate`), with the Content menu group it
+ * sends kept as a collection's is (`withContentMenuGroup`): as shown, an empty one as none, and
+ * replacing the older `sidebarGroup`. A field group is listed in no Content menu, so its update
+ * keeps `adminAfterUpdate` alone.
+ */
+export function singleAdminAfterUpdate(
+  stored: unknown,
+  sent: object
+): Record<string, unknown> {
+  const group: unknown = (sent as { group?: unknown }).group;
+  return withContentMenuGroup(
+    adminAfterUpdate(stored, sent),
+    typeof group === "string" ? group : undefined
+  );
+}
+
+/**
  * An admin block after an update that names a Content menu group, or as it
  * was when the update names none. The group is kept as shown, with only its
  * surrounding spaces dropped, and an empty one is no group: the default

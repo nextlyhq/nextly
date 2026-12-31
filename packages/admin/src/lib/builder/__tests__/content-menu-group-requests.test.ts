@@ -1,9 +1,10 @@
 /**
  * The Content menu group a Builder save sends: the review lists its change,
- * an update sends the group the form holds (so a definition read through the
- * older `sidebarGroup` is written back as `group`), sends an empty one only
- * when the person cleared it, and sends none for an entity that has no group,
- * so a save never wipes one it did not show. A create sends the chosen group.
+ * an update sends the group where the save changes it, an empty one where the
+ * person cleared it, and an unchanged one only to write a group the
+ * definition holds as the older `sidebarGroup` back as `group`. Otherwise it
+ * sends none, so a save never puts back a group changed elsewhere since the
+ * form read it. A create sends the chosen group.
  */
 import { describe, expect, it } from "vitest";
 
@@ -31,14 +32,26 @@ const LOADED: BuilderSettingsValues = {
 const UPDATES = [
   [
     "collection",
-    (settings: BuilderSettingsValues, before: BuilderSettingsValues) =>
-      collectionSettingsUpdate(settings, settingChanges(before, settings)),
+    (
+      settings: BuilderSettingsValues,
+      before: BuilderSettingsValues,
+      stored?: object
+    ) =>
+      collectionSettingsUpdate(
+        settings,
+        settingChanges(before, settings),
+        stored
+      ),
     (payload: object) => payload,
   ],
   [
     "Single",
-    (settings: BuilderSettingsValues, before: BuilderSettingsValues) =>
-      singleSettingsUpdate(settings, settingChanges(before, settings)),
+    (
+      settings: BuilderSettingsValues,
+      before: BuilderSettingsValues,
+      stored?: object
+    ) =>
+      singleSettingsUpdate(settings, settingChanges(before, settings), stored),
     (payload: object) => (payload as { admin?: object }).admin ?? {},
   ],
 ] as const;
@@ -52,9 +65,26 @@ describe("the Content menu group a Builder save sends", () => {
   });
 
   for (const [kind, update, where] of UPDATES) {
-    it(`sends the group a ${kind}'s form holds, changed or not`, () => {
+    it(`sends the group a ${kind}'s save changes`, () => {
       const held = { ...LOADED, group: "Shop" };
-      expect(where(update(held, held))).toMatchObject({ group: "Shop" });
+      expect(where(update(held, LOADED, {}))).toMatchObject({ group: "Shop" });
+    });
+
+    it(`writes a ${kind}'s group held as the older sidebarGroup back as group`, () => {
+      const held = { ...LOADED, group: "Shop" };
+      expect(where(update(held, held, { sidebarGroup: "shop" }))).toMatchObject(
+        { group: "Shop" }
+      );
+    });
+
+    // The form reads the group from the Content menu's answer, which can be
+    // older than the definition: sending it unchanged would put back a group
+    // changed elsewhere since.
+    it(`sends no unchanged group for a ${kind} whose definition names one`, () => {
+      const held = { ...LOADED, group: "Shop" };
+      expect(where(update(held, held, { group: "News" }))).not.toHaveProperty(
+        "group"
+      );
     });
 
     it(`sends an empty group when a ${kind}'s group is cleared`, () => {

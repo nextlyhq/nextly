@@ -87,7 +87,7 @@ import {
   reviewWithRowFillsSettled,
 } from "../../domains/schema/builder-save/single-row-fills";
 import { singleEntity } from "../../domains/schema/builder-save/stored-entity";
-import { adminAfterUpdate } from "../../domains/schema/builder-save/update-save";
+import { singleAdminAfterUpdate } from "../../domains/schema/builder-save/update-save";
 import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
 import {
   parseFieldRenameAnswers,
@@ -2370,8 +2370,8 @@ export function dispatchSingles(
 /**
  * A Single update's version history, workflow judgement and admin options, settled from `current`,
  * the row the Single service re-read under the schema lock (`settleBuilderSave`, as every schema
- * update settles the first two; `adminAfterUpdate`): answers the history and the options to write,
- * where the update changes them.
+ * update settles the first two; `singleAdminAfterUpdate`): answers the history and the options to
+ * write, where the update changes them.
  */
 async function settleSingleUnderLock(
   slug: string,
@@ -2412,6 +2412,6 @@ async function settleSingleUnderLock(
     ...(versions === undefined ? {} : { versions }),
     ...(b.admin == null
       ? {}
-      : { admin: adminAfterUpdate(current.admin, b.admin) }),
+      : { admin: singleAdminAfterUpdate(current.admin, b.admin) }),
   };
 }
