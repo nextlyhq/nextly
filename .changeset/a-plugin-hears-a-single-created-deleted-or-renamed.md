@@ -31,6 +31,8 @@
 
 A plugin hears a Single being created, deleted or renamed. `ctx.hooks.onSingleCreate`, `onSingleDelete` and `onSingleRename` run their `inTransaction` handler once per change, inside the transaction that makes it, and core emits `single.created`, `single.deleted` and `single.renamed` (`SingleEvents`) after the commit. A rename hands the slug and the label, each as `{ from, to }`. Each change is told once whichever way it is made: the Schema Builder, the schema API, code, or a migration applied where plugins are set up. A read, or a write that changes nothing, tells nothing.
 
+A Single that a migration file's own SQL registers is told by `single.created` alone, and a label it changes by `single.renamed`, once the migration commits: no hook runs inside a migration's statements.
+
 Plugins are told only in the process that makes the change. `nextly migrate` does not set plugins up, and a production boot applies its migrations before it does, so a Single a migration creates, renames or deletes there tells no plugin.
 
 **Compatibility:** Additive, and experimental. A plugin can no longer emit an event whose name begins `single.`: core now owns that prefix, as it owns `user.`. No first-party plugin emits one.

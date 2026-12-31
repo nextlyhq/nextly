@@ -296,6 +296,10 @@ init(ctx) {
 - `inTransaction` runs inside the change's transaction. `transaction` is a token for the
   `*InTransaction` methods of `ctx.services.collections`, refused once your handler
   settles. Throwing rolls the change back.
+- **What a migration file's own SQL does to a Single is told by the event alone**: a Single
+  it registers by `single.created`, a label it changes by `single.renamed`. No plugin code
+  runs inside a migration's statements, so `onSingleCreate` and `onSingleRename` are not
+  called for it. Subscribe to the events to hear these changes too.
 - The event is emitted after the commit and never for a change that rolled back. A
   plugin cannot emit a `single.` event.
 - A rename hands `slug` and `label` each as `{ from, to }`: a label change, a slug change

@@ -258,7 +258,9 @@ export interface PluginHookRegistry {
    * applied where plugins are set up. `inTransaction` runs once per Single created, inside the
    * transaction that writes its registration, with `transaction` as a token for
    * the `*InTransaction` methods of `ctx.services.collections`, refused once the
-   * handler settles; a handler that throws rolls the change back. Core also
+   * handler settles; a handler that throws rolls the change back. A Single a
+   * migration file's own SQL registers does not call it, since no plugin code
+   * runs inside a migration's statements: `single.created` tells of it. Core also
    * emits `single.created` after the commit.
    *
    * Told only in the process that makes the change, to the plugins set up
@@ -294,7 +296,8 @@ export interface PluginHookRegistry {
    * @experimental Hear a Single being renamed: its label, its slug, or both,
    * each handed as `{ from, to }` (an unchanged one with `from` equal to `to`).
    * `inTransaction` runs once per rename, inside the transaction that writes
-   * it, as {@link onSingleCreate}'s does. Core also emits `single.renamed` after
+   * it, as {@link onSingleCreate}'s does. A label a migration file's own SQL
+   * changes is told by `single.renamed` alone. Core also emits `single.renamed` after
    * the commit. Not told by `nextly migrate`, as for {@link onSingleCreate}.
    */
   onSingleRename(handlers: SingleRenameHandlers): void;

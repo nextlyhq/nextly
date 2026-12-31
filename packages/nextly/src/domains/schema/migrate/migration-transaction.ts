@@ -9,6 +9,7 @@ import type {
   SqlParam,
   StatementSession,
   SupportedDialect,
+  TransactionContext,
   TransactionIsolationLevel,
 } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
@@ -18,6 +19,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { NextlyError } from "../../../errors/nextly-error";
 import { assertNoOpenTransaction } from "../../../shared/lib/open-transaction";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import type { RegisteredSingles } from "../../singles/services/single-change-notices";
 import {
   causeChain,
   endedWaiting,
@@ -77,6 +79,14 @@ export interface MigrationTransaction {
    * connection id), so a try for a busy table can be watched from another; undefined on SQLite.
    */
   session(): Promise<string | undefined>;
+  /**
+   * The adapter's transaction the unit runs in, for a read that must ask on
+   * its connection (whether a table exists, the registered Singles), never for
+   * the unit's own statements. Set by the runner's own transactions; a handle
+   * built elsewhere (a rebuild's) may leave it out, and then nothing reads
+   * through it.
+   */
+  readonly context?: TransactionContext;
 }
 
 /**
@@ -269,6 +279,7 @@ export async function executeTransaction<T>(
             await ctx.execute(statement);
           },
           db: ctx.getDrizzle(),
+          context: ctx,
           // MySQL has no transaction-scoped setting a unit can change that
           // reroutes a table name: `USE` is refused before anything runs.
           restoreSession: () =>
@@ -302,6 +313,7 @@ export async function executeTransaction<T>(
           await ctx.execute(statement);
         },
         db: ctx.getDrizzle(),
+        context: ctx,
         // SQLite has no setting a statement can change that reroutes a
         // table name: ATTACH and DETACH are refused before anything runs.
         restoreSession: () => Promise.resolve(),
@@ -375,6 +387,57 @@ export function ownWriteLockError(
     logContext: { reason: "own-write-lock" },
     ...(cause instanceof Error ? { cause } : {}),
   });
+}
+
+/**
+ * The Singles registered before each unit's first statement, kept per unit
+ * across its tries: a MySQL try that resumes after statements that committed
+ * reads the registry after them, so the first try's reading stands.
+ */
+const singlesBeforeUnit = new WeakMap<MigrationUnit, RegisteredSingles>();
+
+/**
+ * Note the Singles registered before `unit`'s statements, on its transaction.
+ * Loaded here so the migration runner takes on no static import of the hook
+ * registry.
+ */
+async function noteSinglesBefore(
+  adapter: DrizzleAdapter,
+  tx: MigrationTransaction,
+  unit: MigrationUnit
+): Promise<void> {
+  const { registeredSingles } = await import(
+    "../../singles/services/single-change-notices"
+  );
+  const singles =
+    tx.context === undefined
+      ? undefined
+      : await registeredSingles(adapter, tx.context);
+  if (singles === undefined) singlesBeforeUnit.delete(unit);
+  else singlesBeforeUnit.set(unit, singles);
+}
+
+/**
+ * Tell plugins, after the commit, of each Single `unit`'s statements registered
+ * or relabelled, against what was registered before its first statement. A unit
+ * that made the registry table itself had none before it.
+ */
+async function announceSinglesOfUnit(
+  adapter: DrizzleAdapter,
+  tx: MigrationTransaction,
+  unit: MigrationUnit
+): Promise<void> {
+  const { registeredSingles, announceSinglesChangedBy } = await import(
+    "../../singles/services/single-change-notices"
+  );
+  if (tx.context === undefined) return;
+  const after = await registeredSingles(adapter, tx.context);
+  if (after === undefined) return;
+  await announceSinglesChangedBy(
+    adapter,
+    singlesBeforeUnit.get(unit) ?? new Map(),
+    after
+  );
 }
 
 /** One migration unit as its runner needs it: a name, and how it runs. */
@@ -976,6 +1039,9 @@ async function runUnitStatements(
         // MySQL try resumed after statements that committed on their own skips it, as below.
         if (from > 0) await bound?.beforeResume?.(tx.db);
         if (from === 0) await bound?.before?.(tx.db);
+        // The Singles registered before the unit's first statement, read once, on the try that
+        // starts there, so each Single its statements register or relabel is told to plugins after the commit.
+        if (from === 0) await noteSinglesBefore(adapter, tx, unit);
         await retirement.begin(tx.db, from);
         // Whether the ledger write is left outside the unit's transaction (MySQL only).
         let outside = await commitBeforeLedgerOnlyTry(
@@ -1014,6 +1080,9 @@ async function runUnitStatements(
           await reachStopPoint(`${unit.source}: after statement ${index + 1}`);
         }
         bound?.onStatement?.(statements.length);
+        // Each Single the unit's own statements registered or relabelled, told once the unit commits; read before
+        // the ledger write and the registry writer, whose own inserts tell plugins themselves.
+        await announceSinglesOfUnit(adapter, tx, unit);
         // A capture whose table the drop left standing goes with the unit's own commit.
         await retirement.done(tx.db);
         // A unit may rewrite registry rows (a schema save's upsert of its own
