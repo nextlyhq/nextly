@@ -68,6 +68,8 @@ describeEachDialect(
   "a translated field inside a group with no name",
   dialect => {
     let current: TestNextly;
+    const q = (name: string) =>
+      dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
 
     beforeEach(async () => {
       // The Builder's create runs its migrations in development only.
@@ -282,6 +284,62 @@ describeEachDialect(
         heading: "Parte",
         subtitle: "En español",
       });
+    });
+
+    // A JSON-backed child's value reaches the companion through the serializer the main row's
+    // write uses, and the serializer must find the child among the fields a row holds: matched
+    // against the top-level list alone, a child of a group with no name is written raw, and
+    // SQLite binds a bare `true` as 1.
+    it("writes a field group's json child inside the group as JSON", async () => {
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug: "lug_parts",
+          label: "Parts",
+          localized: true,
+          fields: [{ name: "flag", type: "json", localized: true }],
+        }
+      );
+      const loaded = await (
+        current.getService("fieldGroupRegistryService") as unknown as {
+          getComponentBySlug(
+            slug: string
+          ): Promise<{ schemaVersion?: number; tableName: string } | null>;
+        }
+      ).getComponentBySlug("lug_parts");
+      await dispatchComponents(
+        "applyComponentSchemaChanges",
+        { slug: "lug_parts" },
+        {
+          fields: [{ type: "group", fields: [{ name: "flag", type: "json" }] }],
+          confirmed: true,
+          schemaVersion: loaded?.schemaVersion,
+        }
+      );
+      const created = await handler().createCollection({
+        name: "posts",
+        label: "Post",
+        localized: true,
+        fields: [{ name: "part", type: "component", component: "lug_parts" }],
+      });
+      expect(created.success, JSON.stringify(created)).toBe(true);
+
+      const entries = handler().getEntryService();
+      const english = await entries.createEntry(
+        { collectionName: "posts", overrideAccess: true, locale: "en" },
+        { part: { flag: true } }
+      );
+      expect(english.success, JSON.stringify(english)).toBe(true);
+
+      const rows = await (
+        current.adapter as unknown as {
+          executeQuery<R>(statement: string): Promise<R[]>;
+        }
+      ).executeQuery<{ flag: unknown }>(
+        `SELECT ${q("flag")} AS flag FROM ${q(loaded!.tableName)}_locales`
+      );
+      expect(rows.map(row => row.flag)).toEqual(["true"]);
     });
 
     // A Single's write of only a field group's translated child inside the group with no name is
