@@ -562,7 +562,7 @@ describe.each(getConfiguredTestDialects())(
     const RUN_AGAIN =
       "The schema is applied, but this after-migrate work is unfinished: run nextly migrate again to finish it.";
 
-    it("names the plugin whose handler outlasts the limit, says to run it again, and ends with 5", async () => {
+    it("names the plugin whose handler outlasts the limit, says to run it again, and ends with 6", async () => {
       const config = await installedAndMigrated();
       handlerLimit.ms = 300;
       hookSetsOff = true;
@@ -575,7 +575,7 @@ describe.each(getConfiguredTestDialects())(
       expect(finished).toEqual([]);
       expect(said).toContain(CUT_SHORT);
       expect(said).toContain(RUN_AGAIN);
-      expect(code, said).toBe(5);
+      expect(code, said).toBe(6);
     }, 60_000);
 
     it("ends as today where the handler finishes within the limit", async () => {
@@ -600,7 +600,7 @@ describe.each(getConfiguredTestDialects())(
       gate = closedGate();
 
       const first = await migrateEnding(config);
-      expect(first.code, first.said).toBe(5);
+      expect(first.code, first.said).toBe(6);
       const cutShort = hookRuns;
       expect(finished).not.toContain(cutShort);
 

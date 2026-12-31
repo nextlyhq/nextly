@@ -13,7 +13,9 @@
 import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
 
+import { SHARED_EXIT_CODES } from "../../operations/definition";
 import { COMPONENT_MAP_CHECK_EXIT } from "../commands/component-map-check-command";
+import { MIGRATE_UNFINISHED_EXIT } from "../commands/migrate/unfinished-exit";
 import { COMMAND_EXIT_CODES } from "../exit-codes";
 import { createProgram } from "../program";
 
@@ -29,7 +31,7 @@ const SHARED =
 const MIGRATE = [
   "2 an applied migration file was edited since it ran",
   "3 a migration the database records applied is missing from the migrations folder",
-  "5 the schema is applied, but plugins' after-migrate work was cut short: run nextly migrate again",
+  "6 the schema is applied, but plugins' after-migrate work was cut short: run nextly migrate again",
 ];
 
 /** The codes each command adds, as its help must print them. */
@@ -325,5 +327,14 @@ describe("the codes a run ends with", () => {
       outOfDate: 2,
       couldNotCheck: 1,
     });
+  });
+
+  it("nextly migrate's code for unfinished after-migrate work is none of the shared codes", () => {
+    // Read from the operation contract, whose list is longer than the line
+    // above: a shared code here would tell a script something else, 5 that a
+    // person must approve the run.
+    const shared = Object.keys(SHARED_EXIT_CODES).map(Number);
+    expect(shared).toContain(5);
+    expect(shared).not.toContain(MIGRATE_UNFINISHED_EXIT);
   });
 });
