@@ -12,6 +12,7 @@ const bob: DocumentLockHolder = {
   ownerId: "u2",
   ownerLabel: "Bob",
   expiresInSeconds: 90,
+  heldForSeconds: 30,
 };
 
 describe("what a lock state means for the editor", () => {
@@ -313,6 +314,7 @@ describe("the same person in another tab", () => {
     ownerId: "u1",
     ownerLabel: "Ada",
     expiresInSeconds: 90,
+    heldForSeconds: 30,
   };
 
   it("tells a tab its own user opened the document elsewhere, and offers to continue here", () => {

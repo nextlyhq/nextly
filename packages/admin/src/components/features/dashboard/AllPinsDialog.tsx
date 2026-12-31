@@ -18,7 +18,7 @@
  */
 
 import { Pin } from "lucide-react";
-import type { JSX } from "react";
+import { createElement, type JSX } from "react";
 
 import { resolveIconName } from "@admin/components/features/widgets/archetypes/icon";
 import { useCollectionLabel } from "@admin/components/features/widgets/frame/collection-label";
@@ -40,6 +40,7 @@ import {
   useRemoveUnreadablePins,
   type ShownPin,
 } from "@admin/hooks/queries/useDashboardPins";
+import { contentIcon } from "@admin/lib/content-icons";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 import {
   useDocumentAddress,
@@ -89,6 +90,16 @@ function PinRow({
   unpin: () => void;
 }): JSX.Element {
   const fallback = pin.targetType === "single" ? "FileText" : "Database";
+  // A whole collection is drawn as the Content panel's Pinned draws it: the
+  // icon it names, else the list that marks a collection. An entry and a
+  // Single keep the Continue card's icons, so an entry and its collection are
+  // told apart by their icon as well as by the line under them.
+  const icon =
+    pin.targetType === "collection-list"
+      ? createElement(contentIcon("collection", pin.icon), {
+          className: "h-4 w-4",
+        })
+      : (resolveIconName(pin.icon) ?? resolveIconName(fallback));
   return (
     <li
       data-testid="all-pins-row"
@@ -98,7 +109,7 @@ function PinRow({
         aria-hidden="true"
         className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
       >
-        {resolveIconName(pin.icon) ?? resolveIconName(fallback)}
+        {icon}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <Link

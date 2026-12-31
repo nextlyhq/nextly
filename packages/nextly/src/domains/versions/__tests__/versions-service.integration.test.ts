@@ -89,6 +89,26 @@ describe("VersionsService (integration)", () => {
     expect((version.snapshot as { title?: string }).title).toBe("v1");
   });
 
+  it("names the versions that stay once the next save is recorded, and one fewer where the live document may be recorded with it", async () => {
+    const { id, handle } = await seed();
+    const versions = handle.getService<VersionsService>("versionsService");
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: "posts",
+      entryId: id,
+    };
+    const left = (maxPerDoc: number | false, besideLive?: boolean) =>
+      versions.leftByNextSave(ref, maxPerDoc, { besideLive });
+
+    expect(await left(3)).toEqual([3, 2]);
+    expect(await left(3, true)).toEqual([3]);
+    // The latest version is what readers were served, which the live document's own replaces.
+    expect(await left(2, true)).toEqual([]);
+    // No limit, and room for both: every one stays.
+    expect(await left(false, true)).toEqual([3, 2, 1]);
+    expect(await left(5, true)).toEqual([3, 2, 1]);
+  });
+
   it("rejects cursor paging combined with autosave rows", async () => {
     // Autosave rows carry a NULL versionNo, so they can never satisfy
     // `versionNo < cursor`. Returning a quietly short page would be worse than

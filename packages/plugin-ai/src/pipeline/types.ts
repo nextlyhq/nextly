@@ -108,6 +108,18 @@ export type AnswerCheck =
   | { readonly verdict: "refused" }
   | { readonly verdict: "unavailable" };
 
+/** The provider and model a run's answer came from; the role's own for a kept answer. */
+export interface AnsweredBy {
+  readonly provider: string;
+  readonly model: string;
+}
+
+/** What a run kept its result as: the id its ledger row is to have, which what was kept names, and the suggestion that waits, null for a draft. */
+export interface KeptResult {
+  readonly runId: string;
+  readonly suggestionId: string | null;
+}
+
 /**
  * How a run ended, as the pipeline saw it: `answered` when it handed an
  * answer back (core then checks its shape, and fails the run if it doesn't
@@ -139,6 +151,8 @@ export interface RunRecord {
   readonly leftOutFields: number;
   readonly personId: string | null;
   readonly agentId: string | null;
+  /** What the run kept its result as, for a task whose result goes to a draft or a suggestion. */
+  readonly kept?: KeptResult;
 }
 
 /**
@@ -197,8 +211,17 @@ export interface PipelineSteps {
     handed: HandedAnswer,
     answer: ModelAnswer
   ): Promise<void>;
-  /** Hands the result where the task says; answers what goes back to core. */
-  result(run: PipelineRun, handed: HandedAnswer): Promise<unknown>;
+  /**
+   * Hands the result where the task says; answers the suggestion it kept, for
+   * a task whose result goes to one. `checked` is the answer as core's check
+   * was handed it.
+   */
+  result(
+    run: PipelineRun,
+    handed: HandedAnswer,
+    checked: unknown,
+    answeredBy: AnsweredBy
+  ): Promise<KeptResult | undefined>;
   /** Records the run, however it ended; answers what the record made of it. */
   usage(record: RunRecord): Promise<RecordedRun>;
 }

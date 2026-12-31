@@ -648,6 +648,10 @@ succeeded: an `afterChange` hook cannot un-save the document, so the operation
 reports success and the failed side effect is reported beside it rather than
 being turned into an error that would invite a retry.
 
+A single nobody has opened has no version yet. Pass `_rev: "new"` to make its
+first document: where somebody has made one in the meantime, the save is refused
+with `STALE_VERSION` and nothing is written.
+
 ### findSingles
 
 List the actual content for every registered single. Returns the legacy list shape `{ docs, totalDocs, limit, offset }` (this method has not yet been migrated to the canonical `{ items, meta }` envelope).

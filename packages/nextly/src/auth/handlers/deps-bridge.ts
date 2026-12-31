@@ -33,7 +33,7 @@ import {
 } from "../../middleware/rate-limit";
 import {
   bootNameOf,
-  NO_PLUGIN_GRANTS,
+  readPluginGrants,
   type PluginGrants,
 } from "../../plugins/plugin-consent";
 import {
@@ -833,21 +833,6 @@ async function deleteRefreshTokens(
   await serializeOnSqlite(adapter, () =>
     adapter.getDrizzle().delete(refreshTokens).where(condition)
   );
-}
-
-/**
- * The grants the boot registered, or none when the container holds no boot:
- * a context built without one is granted nothing.
- */
-function readPluginGrants(getService: (name: string) => unknown): PluginGrants {
-  try {
-    return (
-      (getService("pluginGrants") as PluginGrants | undefined) ??
-      NO_PLUGIN_GRANTS
-    );
-  } catch {
-    return NO_PLUGIN_GRANTS;
-  }
 }
 
 /**

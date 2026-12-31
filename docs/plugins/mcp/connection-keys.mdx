@@ -1,0 +1,78 @@
+---
+title: Connect with a key
+description: Make an API key for an agent, give it only what the agent needs, and connect it to your site's MCP endpoint.
+---
+
+An agent reaches your site's [MCP endpoint](/docs/plugins/mcp) with an API key. The key decides what the agent may read and submit, so give it no more than the work needs.
+
+For a coding tool that works in your project on your own machine, you need no key and no endpoint: see [`nextly mcp`](/docs/cli/mcp).
+
+## Before you start
+
+- The endpoint is on: `mcpPlugin({ enabled: true })` in `nextly.config.ts`, as [Installation](/docs/plugins/mcp#installation) shows.
+- You may create API keys on the site.
+- **Settings › AI › Access** isn't at Off. A new site starts at Off, and an agent's key is refused there. At Read only it can read, and not submit for review. See [the levels](/docs/ai/settings).
+
+## Make the key
+
+1. Open **Settings › API Keys** and create a key. Name it after the agent and where it runs, so you know later which one to revoke.
+2. Choose a duration of 7, 30 or 90 days. A key for an agent has to end.
+3. Choose what it may do:
+
+| Token type      | The agent may                                                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
+| **Read-only**   | Read what you may read, and see where documents stand in review. It can't submit.                        |
+| **Role-based**  | Do what one role may do. Best for an agent that submits: make a role with only the permissions it needs. |
+| **Full access** | Do all that your own roles may do. Rarely the right choice for an agent.                                 |
+
+4. Turn on **Agent's key**. The Activity log then records its calls as an agent's, and turning AI access Off shuts it out.
+5. Copy the key. It is shown once.
+
+Whatever the key holds, an agent can't approve or publish with it: see [what an agent cannot do](/docs/plugins/mcp#what-an-agent-cannot-do).
+
+## Connect the agent
+
+An agent needs two things:
+
+- **The address:** `https://<your site>/admin/api/mcp` in a scaffolded project. The transport is Streamable HTTP.
+- **A header:** `Authorization: Bearer <the key>`.
+
+[Connect an AI app](/docs/plugins/mcp/connect) says where these go in each app, with an example to copy. An app that has no place for a key or a header can't connect.
+
+## Keep the key out of files
+
+Most coding tools can read the key from an environment variable, so their files hold only its name. Set it in the terminal you start the tool from. This asks for the key and doesn't show it.
+
+On macOS and Linux:
+
+```bash
+read -rs NEXTLY_API_KEY && export NEXTLY_API_KEY
+```
+
+In PowerShell on Windows:
+
+```powershell
+$env:NEXTLY_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Key' -AsSecureString)).Password
+```
+
+Paste the key and press Enter. The variable is there until you close that terminal. An app you open from an icon doesn't see it.
+
+Where a tool can only keep the key in a file, use a file in your home folder or one that git ignores. Whoever has the key can do what it may do.
+
+## Check that it works
+
+Ask the endpoint who it is, with the key in your environment:
+
+```bash
+curl https://cms.example.com/admin/api/mcp \
+  -H "Authorization: Bearer $NEXTLY_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+```
+
+An answer that names the server means that the address, the host and the key are right. Anything else is in [Troubleshooting](/docs/plugins/mcp/troubleshooting). To see and try the tools, use the [MCP Inspector](/docs/plugins/mcp/inspector).
+
+## When you're done with it
+
+Revoke the key under **Settings › API Keys**. It is refused from its next call. A key also stops working when it ends, and while the person who made it is deactivated.

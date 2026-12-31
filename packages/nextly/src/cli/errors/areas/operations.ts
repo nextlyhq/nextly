@@ -54,6 +54,34 @@ export const OPERATION_CODES = defineCodes({
       },
     ],
   },
+  AGENT_CHANGE_LIMIT_REACHED: {
+    cause:
+      "An agent asked to change more items on a live site than one agent may in 10 minutes, so its run was refused before anything was changed.",
+    from: [
+      {
+        code: "AGENT_CHANGE_LIMIT_REACHED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.",
+          next: "Wait as long as the message says, or change fewer items at once.",
+        }),
+      },
+    ],
+  },
+  AGENT_CHANGES_NOT_COUNTED: {
+    cause:
+      "A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed.",
+    from: [
+      {
+        code: "AGENT_CHANGES_NOT_COUNTED",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.",
+          next: "Run it again in a minute or two. If it goes on, whoever runs the site should check its database.",
+        }),
+      },
+    ],
+  },
   RUN_REFUSED_AI_ACCESS_OFF: {
     cause:
       "The approval rules refused a run through the site's command door or the AI apps' door while the site's AI access is Off, or held there by the AI lock, so nothing was changed.",
@@ -142,6 +170,10 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
   },
+  OPERATION_NOT_CONFIRMED: {
+    cause:
+      "A run that asks a person at the terminal before it goes ahead was not answered yes, so nothing was changed.",
+  },
   OPERATION_PAGE_ONLY: {
     cause:
       "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.",
@@ -177,6 +209,21 @@ export const OPERATION_CODES = defineCodes({
   BACKGROUND_RUN_NOT_FOUND: {
     cause:
       "No background run has the ID given, or the person asking may not follow the one that has it, so nothing was read or changed.",
+    from: [
+      {
+        code: "NOT_FOUND",
+        reason: "plugin-run-not-found",
+        describe: () => ({
+          what: "The plugin has no background run by that ID. Nothing was read or changed.",
+          why: "A plugin sees only the runs of its own kinds; another's run and one that isn't there are answered alike.",
+          next: "Run `nextly jobs list` for the runs you may follow, and check the ID.",
+        }),
+      },
+    ],
+  },
+  BACKGROUND_RUN_STEER_REFUSED: {
+    cause:
+      "The person asking may follow the background run but may not cancel or resume it: the kind of run it is lets only some people steer it, so nothing was changed.",
   },
   BACKGROUND_RUN_FAILED: {
     cause:
@@ -302,6 +349,18 @@ export function operationKeptForPerson(command: readonly string[]): CliError {
     what: `Only a person signed in with their own sign-in can run \`${commandLine(command)}\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.`,
     why: "Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.",
     next: "Ask the person to do it themselves, in the admin or from their own terminal with no agent running.",
+  });
+}
+
+/**
+ * A run of `command` whose plan asks a person at the terminal (`OperationPlanDraft.asks`), and that
+ * they did not answer yes to, or that had no terminal to ask at.
+ */
+export function operationNotConfirmed(command: readonly string[]): CliError {
+  return new CliError("OPERATION_NOT_CONFIRMED", {
+    what: `\`${commandLine(command)}\` was not answered yes, so nothing was changed.`,
+    why: "What this run would do can't be undone, so it goes ahead only once it was shown at the terminal and answered y there. Enter and the end of input are no, and --yes never answers it.",
+    next: "Run the command again and answer y, or add --dry-run to see what it would do without being asked.",
   });
 }
 
@@ -503,14 +562,14 @@ export function productionDatabaseOnSite(
 
 /**
  * `command` was given `--yes` with no saved site to run on: `--yes` answers only the question a
- * live site's run asks before it is sent, and a run on this machine asks none, so the flag would
- * be taken and change nothing. Nothing was run.
+ * live site's run asks before it is sent. A run on this machine asks none such, and what one does
+ * ask, before a text is written over for good, is a person's to answer. Nothing was run.
  */
 export function yesWithoutSite(command: readonly string[]): CliError {
   return new CliError("INPUT_REFUSED", {
     what: `\`${commandLine(command)}\` was given --yes with no site to run on, and --yes answers only a live site's question. Nothing was run.`,
-    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question, so the flag would change nothing.",
-    next: `Run it on this machine without --yes, or on a saved site with --site <name> --yes.`,
+    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question. The one it may ask, before it writes over something for good, is answered at the terminal alone, never by --yes.",
+    next: `Run it on this machine without --yes, and answer what it asks, or on a saved site with --site <name> --yes.`,
   });
 }
 
@@ -582,6 +641,23 @@ export function backgroundRunNotFound(
     what: `\`${commandLine(command)}\` found no background run ${id} that you may follow. Nothing was read or changed.`,
     why: "A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.",
     next: "Run `nextly jobs list` for the runs you may follow, and check the ID.",
+    context: { id },
+  });
+}
+
+/**
+ * The person may follow the background run `id` but its kind's own steer check refuses them
+ * cancelling or resuming it: a run of a plugin's kind may let only its starter, or those who
+ * manage what it does, steer it.
+ */
+export function backgroundRunSteerRefused(
+  command: readonly string[],
+  id: string
+): CliError {
+  return new CliError("BACKGROUND_RUN_STEER_REFUSED", {
+    what: `\`${commandLine(command)}\` may not steer background run ${id}. Nothing was changed.`,
+    why: "You may follow this run, but the kind of run it is lets only some people cancel or resume it, such as the person who started it.",
+    next: "Ask the person who started the run, or someone who manages what it does, to steer it.",
     context: { id },
   });
 }

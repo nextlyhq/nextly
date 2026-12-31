@@ -12,6 +12,11 @@
  * `--reveal`) go into the input under their own names, so every command reads them one way. The
  * run's own controls (`--json`, `--dry-run`, `--no-wait`, `--site`) never do.
  *
+ * A command that saves the fields of one collection or Single takes a flag for each plain one of
+ * them besides (`valueFlags`): `--title Spring`, and `--body-file spring.md` for a rich text, whose
+ * file holds its Markdown. Their values go into the input's own `fields`, beside those `--data`
+ * gives there.
+ *
  * A command whose input schema publishes no fields takes none of this: given anyway, a flag would
  * be refused as unknown rather than taken and ignored. One whose schema publishes nothing to read
  * its fields from takes `--data` alone, its keys left for the schema to judge.
@@ -30,16 +35,36 @@ import {
   type OperationSecretInput,
 } from "../../operations/definition";
 
+import { readMarkdownFile } from "./markdown-file";
+import { printable } from "./printable";
+
 /** The help line of `--data`, and of each field flag, by its field. */
 export const INPUT_FLAG_HELP = Object.freeze({
   data: "The input, as JSON: an object of its fields",
   field: (name: string): string => `Set "${name}" in the input`,
+  value: (name: string): string => `Give the field "${name}"`,
+  file: (name: string): string =>
+    `Give the field "${name}" as Markdown, read from this file`,
   secret: (name: string, env: string): string =>
     `Read "${name}" from standard input (it is secret: never a flag or in --data; ${env} works too)`,
 });
 
 /** The kinds of value a field flag takes. */
 type FieldKind = "string" | "number" | "boolean";
+
+/**
+ * A field of a collection or a Single whose value its command takes as a flag: as it is typed, or
+ * for `file`, as the text of the file that `--<field>-file` names.
+ *
+ * @experimental
+ */
+export interface ValueFlag {
+  readonly field: string;
+  readonly kind: FieldKind | "file";
+}
+
+/** The input field that the values of `ValueFlag`s go into. */
+const VALUES_FIELD = "fields";
 
 /** What a command knows of its operation's input, from the schema's JSON Schema. */
 type InputShape =
@@ -77,6 +102,7 @@ const RESERVED_FLAGS: ReadonlySet<string> = new Set([
   "--wait",
   "--data",
   "--site",
+  "--production-database",
   "--help",
   "--version",
 ]);
@@ -86,6 +112,8 @@ interface CommandInput {
   readonly shape: InputShape;
   /** Each field flag's option attribute, by the field it sets. */
   readonly fieldFlags: ReadonlyMap<string, string>;
+  /** Each value flag's option attribute, with the field it gives and how its value is read. */
+  readonly valueFlags: ReadonlyMap<string, ValueFlag>;
   /** The fields the command takes as words after its own, in order. */
   readonly positional: readonly string[];
   /** The secret fields, each with its `--<field>-stdin` flag's attribute and its variable. */
@@ -271,10 +299,10 @@ function numberValue(value: string): number {
   return parsed;
 }
 
-/** The option for the field `name`'s flag, typed as its kind of value. */
-function fieldOption(flag: string, name: string, kind: FieldKind): Option {
-  if (kind === "boolean") return new Option(flag, INPUT_FLAG_HELP.field(name));
-  const option = new Option(`${flag} <value>`, INPUT_FLAG_HELP.field(name));
+/** The option `flag`, with the help line `help`, typed as its kind of value. */
+function fieldOption(flag: string, help: string, kind: FieldKind): Option {
+  if (kind === "boolean") return new Option(flag, help);
+  const option = new Option(`${flag} <value>`, help);
   if (kind === "number") option.argParser(numberValue);
   return option;
 }
@@ -297,7 +325,7 @@ function addFieldFlags(
     if (words.has(name) || secret.has(name)) continue;
     const flag = flagFor(name);
     if (kind === undefined || flag === undefined || taken.has(flag)) continue;
-    const option = fieldOption(flag, name, kind);
+    const option = fieldOption(flag, INPUT_FLAG_HELP.field(name), kind);
     command.addOption(option);
     taken.add(flag);
     fieldFlags.set(name, option.attributeName());
@@ -306,15 +334,50 @@ function addFieldFlags(
 }
 
 /**
- * Adds to `command` the flags that carry `operation`'s own input: `--data`, and a field flag for
- * each field a flag can carry. Called once the command's other flags are declared, so a field
- * never takes a flag one of them answers to. An input with no fields takes no input flags.
+ * Adds to `command` a flag for each of `values` that one can carry, answering the field of each by
+ * its option attribute. One whose flag means something else on the command is given in `--data`.
+ */
+function addValueFlags(
+  command: Command,
+  values: readonly ValueFlag[]
+): Map<string, ValueFlag> {
+  const added = new Map<string, ValueFlag>();
+  // A shared flag's name is never a field's, on a command that has the flag or on another.
+  const taken = new Set([
+    ...flagsTaken(command),
+    ...Object.values(SHARED_INPUT_FLAGS),
+  ]);
+  for (const value of values) {
+    const { field, kind } = value;
+    const own = flagFor(field);
+    if (own === undefined) continue;
+    const flag = kind === "file" ? `${own}-file` : own;
+    if (taken.has(flag)) continue;
+    const option =
+      kind === "file"
+        ? new Option(`${flag} <path>`, INPUT_FLAG_HELP.file(field))
+        : fieldOption(flag, INPUT_FLAG_HELP.value(field), kind);
+    command.addOption(option);
+    taken.add(flag);
+    added.set(option.attributeName(), value);
+  }
+  return added;
+}
+
+/**
+ * Adds to `command` the flags that carry `operation`'s own input: `--data`, a field flag for each
+ * field a flag can carry, and last a flag for each of its `valueFlags`. Called once the command's
+ * other flags are declared, so a field never takes a flag one of them answers to. An input with no
+ * fields takes no input flags.
  */
 export function addInputFlags(
   command: Command,
   operation: Partial<
     Pick<OperationDefinition, "input" | "positional" | "secretInputs">
-  > & { readonly preset?: Readonly<Record<string, string>> }
+  > & {
+    readonly preset?: Readonly<Record<string, string>>;
+    readonly valueFlags?: readonly ValueFlag[];
+  }
 ): void {
   if (operation.input === undefined) return;
   const shape = inputShapeOf(operation.input);
@@ -354,6 +417,7 @@ export function addInputFlags(
   inputOfCommand.set(command, {
     shape,
     fieldFlags,
+    valueFlags: addValueFlags(command, operation.valueFlags ?? []),
     positional,
     secrets,
     preset: operation.preset ?? {},
@@ -485,6 +549,69 @@ function typed(command: Command, attribute: string): unknown {
     : undefined;
 }
 
+/** The text of the Markdown file `path` that `flag` names, refused naming the path alone. */
+function textOfFile(command: Command, flag: string, path: string): string {
+  const { cwd } = command.optsWithGlobals<{ cwd?: string }>();
+  const file = readMarkdownFile(path, cwd ?? process.cwd());
+  if ("text" in file) return file.text;
+  throw inputRefused(
+    command,
+    `${flag} names ${printable(path)}, which ${file.problem}. Give the path of a Markdown file in the project.`
+  );
+}
+
+/** The values the flags for a collection's or Single's own fields give, by field. */
+function givenValues(
+  command: Command,
+  recorded: CommandInput | undefined
+): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const [attribute, { field, kind }] of recorded?.valueFlags ?? []) {
+    const value = typed(command, attribute);
+    if (value === undefined) continue;
+    values[field] =
+      kind === "file" && typeof value === "string"
+        ? textOfFile(command, `${flagFor(field)}-file`, value)
+        : value;
+  }
+  return values;
+}
+
+/**
+ * The input's `fields` with the values of `values` beside those `data` gives there, or undefined
+ * where no flag gave one. Refused where a field is given both ways.
+ */
+function withValues(
+  command: Command,
+  data: Record<string, unknown> | undefined,
+  values: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  const names = Object.keys(values);
+  if (names.length === 0) return undefined;
+  const { [VALUES_FIELD]: inData = {} } = data ?? {};
+  if (!isRecord(inData)) {
+    throw inputRefused(
+      command,
+      `"${VALUES_FIELD}" in --data must be an object of the fields' values, such as '{"fields":{"title":"Spring"}}'.`
+    );
+  }
+  refuseTwice(
+    command,
+    names.filter(name => Object.hasOwn(inData, name))
+  );
+  return { [VALUES_FIELD]: { ...inData, ...values } };
+}
+
+/** Refuses the fields `twice` that a flag gives and `--data` too. */
+function refuseTwice(command: Command, twice: readonly string[]): void {
+  if (twice.length === 0) return;
+  throw inputRefused(
+    command,
+    `${twice.map(key => `"${key}"`).join(", ")} ${twice.length === 1 ? "is" : "are"} given both in --data and as a flag. Give each once.`,
+    { twice: [...twice] }
+  );
+}
+
 /** Each shared input flag typed, by the input field it sets. */
 function sharedInput(command: Command): Record<string, unknown> {
   const input: Record<string, unknown> = {};
@@ -543,18 +670,19 @@ export function commandInput(
     return data;
   }
   if (data !== undefined) refuseUntakenFields(command, data, recorded?.shape);
-  const twice = Object.keys(flagged).filter(
-    key => data !== undefined && Object.hasOwn(data, key)
+  refuseTwice(
+    command,
+    Object.keys(flagged).filter(
+      key => data !== undefined && Object.hasOwn(data, key)
+    )
   );
-  if (twice.length > 0) {
-    throw inputRefused(
-      command,
-      `${twice.map(key => `"${key}"`).join(", ")} ${twice.length === 1 ? "is" : "are"} given both in --data and as a flag. Give each once.`,
-      { twice }
-    );
-  }
-  // Last, so what the command is of is never what was typed.
-  return { ...data, ...flagged, ...recorded?.preset };
+  return {
+    ...data,
+    ...flagged,
+    ...withValues(command, data, givenValues(command, recorded)),
+    // Last, so what the command is of is never what was typed.
+    ...recorded?.preset,
+  };
 }
 
 /**

@@ -50,6 +50,7 @@ import { isWriteIntegrityFailure } from "../../shared/write-integrity";
 
 import { keepDeclaredFacts, reportDroppedFacts } from "./activity-types";
 import type { ActorAttribution } from "./attribution";
+import { failureCode } from "./failure-code";
 import type { SafeValueChanges } from "./safe-values";
 import {
   isSettingsActivityNamespace,
@@ -59,7 +60,6 @@ import {
 import {
   countRunWrite,
   currentSystemRun,
-  failureCode,
   isSystemActor,
   recordSystemWriteOnce,
   type RunWriteVerb,

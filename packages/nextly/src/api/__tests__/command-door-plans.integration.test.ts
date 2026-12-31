@@ -94,7 +94,12 @@ import { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import { JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { runJobsPass } from "../../domains/jobs/jobs-runner";
+import { createAgentChangeLimit } from "../../domains/agent-access/limits/agent-changes";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
+import {
+  createDatabaseLimitStore,
+  type DatabaseLimitStore,
+} from "../../domains/limits/database-limit-store";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { NextlyError } from "../../errors/nextly-error";
@@ -279,6 +284,56 @@ const peek: OperationDefinition = writeOperation({
   run: vi.fn(() => Promise.resolve({})),
 });
 
+/** A run of `id` that changes as many posts as its input says, and touches none. */
+const countedRun = (verb: string, level: RiskLevel) =>
+  writeOperation({
+    id: `${FIXTURE_POSTS}.${verb}`,
+    command: [FIXTURE_POSTS, verb],
+    level,
+    input: z.object({ items: z.number(), mark: z.string() }),
+    output: z.object({}),
+    examples: [{ summary: verb, input: { items: 2, mark: "a" } }],
+    permission: { kind: "permission", name: `update-${FIXTURE_POSTS}` },
+    plan: (_context: OperationContext, input: unknown) => {
+      const { items, mark } = input as { items: number; mark: string };
+      return Promise.resolve({
+        steps: [verb],
+        triggers: [],
+        // Told apart by its mark, so two asked for alike are one request.
+        target: { mark },
+        removesForGood: false,
+        summary: {
+          action: verb,
+          count: items,
+          unit: { one: "post", other: "posts" },
+        },
+      });
+    },
+    run: vi.fn(() => Promise.resolve({})),
+  });
+
+/** Runs at Full. */
+const sweep = countedRun("sweep", "change");
+/**
+ * Runs at Full, on what is found changed each time it is planned: one bound to
+ * an earlier plan of it is refused before it begins.
+ */
+const sway: OperationDefinition = (() => {
+  const steady = countedRun("sway", "change");
+  let planned = 0;
+  return {
+    ...steady,
+    plan: async (context, input) => {
+      const plan = await steady.plan?.(context, input);
+      if (plan === undefined) throw new Error("sway makes a plan");
+      planned += 1;
+      return { ...plan, target: { planned } };
+    },
+  };
+})();
+/** Waits for the approval page. */
+const launch = countedRun("launch", "critical");
+
 /** Core's own: takes back one of the caller's approval requests, at the draft level. */
 const withdraw = (() => {
   const found = APPROVALS_OPERATIONS.find(op => op.id === "approvals.reject");
@@ -294,6 +349,7 @@ const item = (op: { id: string }, input?: unknown) => ({
 
 for (const dialect of getConfiguredTestDialects()) {
   describe(`plans through the command door — ${dialect}`, () => {
+    let changesStore: DatabaseLimitStore | undefined;
     let t: TestNextly;
     let meta: MetaService;
     let credentials: CliCredentialService;
@@ -402,7 +458,18 @@ for (const dialect of getConfiguredTestDialects()) {
       await signIn("ada", "limits");
 
       const list = await assembleOperationList({
-        core: [star, pin, note, unstar, jam, peek, withdraw],
+        core: [
+          star,
+          pin,
+          note,
+          unstar,
+          jam,
+          peek,
+          withdraw,
+          sweep,
+          sway,
+          launch,
+        ],
       });
       const kinds = new RunKindRegistry();
       const dataRuns = new DataRuns({
@@ -448,12 +515,27 @@ for (const dialect of getConfiguredTestDialects()) {
         clientAddress: () => "203.0.113.9",
         clientOf: rateLimitClient,
       });
+      // What agents change is counted in the site's own database, as a site counts it.
+      changesStore = createDatabaseLimitStore({
+        adapter: t.adapter,
+        generation: "gen-plans",
+        sweepIntervalMs: false,
+      });
+      const changes = createAgentChangeLimit({
+        store: changesStore,
+        secret: SECRET,
+        singleInstance: false,
+        transactions: t.adapter,
+        clientAddress: () => null,
+        clientOf: rateLimitClient,
+      });
       door = createCommandDoor(() =>
         Promise.resolve({
           meta,
           credentials,
           apiKeys: requireApiKeyAuth,
           limits,
+          changes,
           phoneSignInAllowed: () => true,
           operations: () => Promise.resolve(list),
           actorFor: siteActorFor(t.adapter),
@@ -465,6 +547,7 @@ for (const dialect of getConfiguredTestDialects()) {
     }, 180_000);
 
     afterAll(async () => {
+      await changesStore?.close();
       await t?.destroy();
       forgetAILock();
     });
@@ -563,7 +646,7 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(answer.status).toBe(403);
       const error = errorOf(answer);
       expect(error?.code).toBe("AI_ACCESS_LEVEL_EXCEEDED");
-      expect(error?.data).toEqual({ planItems: [1] });
+      expect(error?.data).toEqual({ runRefused: true, planItems: [1] });
       expect(error?.message).not.toMatch(/\[1\]|item 1|operation 2|index/i);
       // The draft that alone would run at Drafts was never run.
       expect(note.run).not.toHaveBeenCalled();
@@ -917,6 +1000,103 @@ for (const dialect of getConfiguredTestDialects()) {
       );
       expect(next.status).toBe(429);
       expect(errorOf(next)?.code).toBe("RATE_LIMITED");
+    });
+
+    it("gives a plan's count back when it stops before any operation begins, and keeps all of it once one did", async () => {
+      const [first, second] = [
+        item(sweep, { items: 25, mark: "a" }),
+        item(sway, { items: 25, mark: "b" }),
+      ];
+      /** How many runs of 25 the agent of `pass` still has. */
+      const runsLeft = async (pass: string): Promise<number> => {
+        for (let ran = 0; ran < 5; ran += 1) {
+          const next = item(sweep, { items: 25, mark: `left-${ran}` });
+          const answer = await send(next, pass);
+          if (answer.status !== 200) {
+            expect(errorOf(answer)?.code).toBe("AGENT_CHANGE_LIMIT_REACHED");
+            return ran;
+          }
+        }
+        return 5;
+      };
+      for (const [as, plan, statuses, left] of [
+        ["none-began", [second, first], ["refused"], 4],
+        ["one-began", [first, second], ["done", "refused"], 2],
+      ] as const) {
+        await signIn("ada", as);
+        const pass = tokens[`${as}-pass`] ?? "";
+        const stopped = await send({ plan }, pass);
+        expect(stopped.body).toMatchObject({
+          status: "stopped",
+          results: statuses.map(status => ({ status })),
+        });
+        expect(await runsLeft(pass)).toBe(left);
+      }
+      expect(sway.run).not.toHaveBeenCalled();
+    });
+
+    it("counts what waits for a person when it is asked for: once, and not again when it runs", async () => {
+      await signIn("ada", "counted");
+      const pass = tokens["counted-pass"] ?? "";
+      const held = item(launch, { items: 20, mark: "one" });
+      const asked = await send(held, pass);
+      expect(asked.status).toBe(202);
+      const { id } = asked.body.approval as { id: string };
+      // Asking again finds the request that waits, and takes nothing more.
+      const again = await send(held, pass);
+      expect((again.body.approval as { id: string }).id).toBe(id);
+      // A plan that waits is counted as the sum of its items: 20 and 25 more.
+      const plan = {
+        plan: [
+          item(launch, { items: 20, mark: "two" }),
+          item(sweep, { items: 5, mark: "three" }),
+        ],
+      };
+      const planAsked = await send(plan, pass);
+      expect(planAsked.status).toBe(202);
+      const { id: planHeld } = planAsked.body.approval as { id: string };
+      expect((await send(plan, pass)).status).toBe(202);
+
+      // 45 are taken, so 55 are left.
+      const sweeps = (items: number) =>
+        send(item(sweep, { items, mark: "s" }), pass);
+      expect((await sweeps(25)).status).toBe(200);
+      expect((await sweeps(25)).status).toBe(200);
+      const requestsBefore = await requestCount();
+      const rowsBefore = await runRows();
+      const refused = await send(item(launch, { items: 6, mark: "x" }), pass);
+      expect(refused.status).toBe(429);
+      expect(errorOf(refused)).toMatchObject({
+        code: "AGENT_CHANGE_LIMIT_REACHED",
+        data: { asked: 6, left: 5 },
+      });
+      // Refused before it was held: its person is asked nothing.
+      expect(await requestCount()).toBe(requestsBefore);
+      // The refusal is in the Activity log, under the operation asked for.
+      const refusals = (await rowsSince(rowsBefore)).map(factsOf);
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toMatchObject({
+        operation: launch.id,
+        outcome: "refused",
+        reason: "AGENT_CHANGE_LIMIT_REACHED",
+      });
+      expect((await sweeps(5)).status).toBe(200);
+      expect((await sweeps(1)).status).toBe(429);
+
+      // At its limit, the agent still takes back what it asked for.
+      const taken = await send(item(withdraw, { id: planHeld }), pass);
+      expect(taken.status).toBe(200);
+      expect((await requests.get(planHeld))?.state).toBe("withdrawn");
+      // Its person's own sign-in goes on.
+      const own = item(sweep, { items: 25, mark: "own" });
+      expect((await send(own, tokens.counted)).status).toBe(200);
+
+      // A person's yes runs it, though its agent has nothing left.
+      await approve(id);
+      const run = vi.mocked(launch.run);
+      run.mockClear();
+      expect((await runApproved(deps, id))?.state).toBe("ran");
+      expect(run).toHaveBeenCalledTimes(1);
     });
   });
 }

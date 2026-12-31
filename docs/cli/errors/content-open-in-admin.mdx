@@ -1,0 +1,24 @@
+---
+title: CONTENT_OPEN_IN_ADMIN
+description: "Somebody has the entry or the Single open in the admin, so nothing was saved."
+---
+
+## Cause
+
+Somebody has the entry or the Single open in the admin, so nothing was saved.
+
+While somebody has an entry open in the admin, it is kept for them. A change saved from the command line beside it would be lost, or would write over their work.
+
+## Fix
+
+- Ask the person named to save and close it, or run the command again later. Where a browser was closed without leaving the entry, it is free again within three minutes.
+- If it is you who has it open, close it in the admin first.
+
+## Example
+
+```text
+✗ Sara has it open in the admin since 2026-12-28 09:14 UTC. Try later, or ask them to close it.
+  Why:  Whoever has it open would lose their work, or write over this change, if both were saved.
+  Next: Run the command again once it is closed in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-open-in-admin  (CONTENT_OPEN_IN_ADMIN)
+```

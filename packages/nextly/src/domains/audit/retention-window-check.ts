@@ -23,7 +23,7 @@ import type { MetaService } from "../meta/services/meta-service";
 
 import type { AuditLogWriter } from "./audit-log-writer";
 import {
-  DEFAULT_AGENT_READ_MAX_AGE_MS,
+  agentReadsMaxAgeMs,
   resolveAuditRetentionConfig,
   type ResolvedAuditRetentionConfig,
 } from "./retention-config";
@@ -46,7 +46,7 @@ interface RetentionWindows {
   activity: RecordedWindow;
   /** Sign-ins and security (`audit_log`). */
   auth: RecordedWindow;
-  /** Agents' read rows, built in rather than configured. */
+  /** Agents' read rows, whose own window is built in (`agentReadsMaxAgeMs`). */
   agentReads: RecordedWindow;
 }
 
@@ -61,7 +61,7 @@ function retentionWindowsOf(
   return {
     activity: recordedWindow(policy.activityMaxAgeMs),
     auth: recordedWindow(policy.authMaxAgeMs),
-    agentReads: recordedWindow(DEFAULT_AGENT_READ_MAX_AGE_MS),
+    agentReads: recordedWindow(agentReadsMaxAgeMs(policy)),
   };
 }
 

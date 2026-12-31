@@ -39,6 +39,8 @@ export interface DocumentLockHolder {
    * different facts and only one of them is zero.
    */
   readonly expiresInSeconds: number;
+  /** Seconds since the claim was taken; a renewal doesn't start them again. */
+  readonly heldForSeconds: number;
 }
 
 /**

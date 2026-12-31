@@ -402,7 +402,8 @@ above it. When a write expires something the shell read, such as your site code,
 database seeded after `next build` on a fresh deploy, Next.js draws the shell again on
 the next visit and refuses an empty one unless the route says it may wait for its page,
 so every page it draws again answers 500. The
-[routing guide](/docs/guides/routing-and-seo) says why the root layout's `<body>` isn't
+[routing guide](/docs/guides/routing-and-seo#let-a-route-wait-for-its-address) covers routes
+of your own, and says why the root layout's `<body>` isn't
 held in a `<Suspense>` for this instead: an address that doesn't exist would then answer
 200 to crawlers too.
 

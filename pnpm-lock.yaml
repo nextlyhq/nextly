@@ -1747,6 +1747,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
+      '@opentelemetry/api':
+        specifier: ^1.9.1
+        version: 1.9.1
       tldts:
         specifier: ^7.6.10
         version: 7.6.10

@@ -1,0 +1,23 @@
+---
+title: STALE_VERSION
+description: "A change of an entry or a Single was made from another revision than it has now, so nothing was saved."
+---
+
+## Cause
+
+A change of an entry or a Single was made from another revision than it has now, so nothing was saved.
+
+Each save gives an entry a new revision, `_rev`. Somebody saved it since the one named in `--rev`, and the message says who and when where you may know.
+
+## Fix
+
+- Read it again with `nextly content get` and `--draft`, make your change on that, and give its `_rev` as `--rev`.
+
+## Example
+
+```text
+✗ This change was made from revision 12. Sara changed it at 2026-12-28 09:14 UTC, and its revision is 13 now.
+  Why:  A change is saved only over the revision it was made from, so that nobody's later work is overwritten.
+  Next: Read it again with `nextly content get` and `--draft`, make your change on that, and give its `_rev` as `--rev`.
+  Docs: https://nextlyhq.com/docs/cli/errors/stale-version  (STALE_VERSION)
+```

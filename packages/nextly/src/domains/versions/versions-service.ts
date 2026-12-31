@@ -27,6 +27,8 @@ import { refuseHistoryWriteIfRemovedFromCode } from "../dynamic-collections/serv
 import type { PartVersion } from "./comparison-baselines";
 import type { VersionsDbApi } from "./db-api";
 import { lockDocument } from "./history-locks";
+import { selectVersionsToPrune, type PrunableVersion } from "./retention";
+import { versionPins } from "./version-pins";
 import {
   VersionsRepository,
   type AutosaveSupersession,
@@ -212,6 +214,50 @@ export class VersionsService {
     versionNo: number
   ): Promise<string | null | undefined> {
     return this.repo.findPartOfVersion(ref, versionNo);
+  }
+
+  /**
+   * The numbers of the versions that stay once the next save of a draft is recorded, newest first:
+   * those the save's own retention leaves (`selectVersionsToPrune`), without the save's own.
+   *
+   * A change that waits beside what is live may be recorded after a version of the live document
+   * (`recordSharedBase`). With `besideLive` both are counted, and a version that would stay only as
+   * the latest published one is not, since the live document's takes its place. Whether the save
+   * records it is known only as it is made, so this may leave out a version that stays, and never
+   * names one that goes.
+   */
+  async leftByNextSave(
+    ref: VersionRef,
+    maxPerDoc: number | false,
+    { besideLive = false }: { besideLive?: boolean } = {}
+  ): Promise<number[]> {
+    const rows = await this.repo.listDurableForPrune(ref);
+    const newest = rows[0]?.versionNo ?? 0;
+    const added = (besideLive ? [2, 1] : [1]).map(
+      (after): PrunableVersion => ({
+        id: "",
+        versionNo: newest + after,
+        status: "draft",
+        locale: null,
+        label: null,
+        sourceVersionNo: null,
+      })
+    );
+    const judged = besideLive
+      ? rows.map((row): PrunableVersion => ({ ...row, status: "draft" }))
+      : rows;
+    const pinned = await versionPins.list(this.db, ref);
+    const pruned = new Set(
+      selectVersionsToPrune(
+        [...added, ...judged],
+        maxPerDoc,
+        [],
+        pinned.map(pin => pin.versionNo)
+      )
+    );
+    return rows.flatMap(({ id, versionNo }) =>
+      versionNo === null || pruned.has(id) ? [] : [versionNo]
+    );
   }
 
   /** One full version, including its snapshot. */
