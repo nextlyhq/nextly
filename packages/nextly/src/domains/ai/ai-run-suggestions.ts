@@ -15,7 +15,8 @@
  * And for each field the task read: where it holds another value than it did then, a proposal may
  * tell of one that no read can be asked about any more, so only the person it was made for, who was
  * shown that value, is told of it. A keyed mark of the value is kept for this, never the value. The
- * same holds of what a run was given beside those fields, its input: no read can be asked who may see it.
+ * same holds of what a run was given beside those fields, its input, and of any content read while it
+ * ran (`readsOfItsPerson`): no field's read answers who may see it.
  *
  * @module domains/ai/ai-run-suggestions
  */
@@ -47,7 +48,11 @@ import {
 type Fields = Readonly<Record<string, unknown>>;
 
 /** A run's place for its suggestion, once admitted. */
-export type AdmittedSuggestion = Omit<AIRunSuggestionPlace, "propose">;
+export interface AdmittedSuggestion
+  extends Omit<AIRunSuggestionPlace, "propose"> {
+  /** What it is made from where content was read while it ran: told to its person alone. */
+  readonly readsOfItsPerson: readonly AISuggestionRead[];
+}
 
 /** What a run makes its suggestion from: the fields its task reads, and what it was given. */
 export interface SuggestedFrom {
@@ -92,8 +97,15 @@ export async function admitRunSuggestion(
     })
   );
   // What no field's read answers for goes under a mark no value has: it is told to its person alone.
-  const given = isGiven(input) ? [Object.freeze({ field, mark: "" })] : [];
-  return Object.freeze({ entry, reads: Object.freeze([...marked, ...given]) });
+  const readsOfItsPerson = Object.freeze([
+    ...marked,
+    Object.freeze({ field, mark: "" }),
+  ]);
+  return Object.freeze({
+    entry,
+    reads: isGiven(input) ? readsOfItsPerson : Object.freeze(marked),
+    readsOfItsPerson,
+  });
 }
 
 /** Whether a run was given anything as its input. */
@@ -118,7 +130,7 @@ export interface AISuggestionAsked {
  * field as it stands now, any waiting draft in place, or null for a suggestion they aren't to be
  * told of. They are shown one where they may change its field, and are shown the whole of that field
  * and of each field it was made from; and where one of those holds another value by now, or its run
- * was given an input of its own, only as the person it was made for, signed in themselves. Null says no more than that: the answer is the same for an
+ * was given an input of its own or read other content, only as the person it was made for, signed in themselves. Null says no more than that: the answer is the same for an
  * entry that isn't there, one they may not read, and a rule that leaves one part of it out. Nor does
  * the time it takes say that something waits which they aren't told of: an entry they may read is
  * read and one place in it judged, by every rule, whether or not anything was asked about it.

@@ -52,12 +52,14 @@ export async function keepRunSuggestion(
   const site = suggestionSiteOf(runtime);
   const field = request.target?.field ?? "";
   const runId = newRunId();
+  // Made first: what it was made from is known only then.
+  const value = await place.propose(checked);
   const suggestion = {
     collection: request.target?.collection ?? "",
     entryId: place.entry.id,
     field,
     // Inside an object, so any value reads back alike on every database.
-    proposedValue: { value: await place.propose(checked) },
+    proposedValue: { value },
     contentHash: contentHashOf(place.entry[field]),
     readFields: [...place.reads],
     taskOwner: task.owner,

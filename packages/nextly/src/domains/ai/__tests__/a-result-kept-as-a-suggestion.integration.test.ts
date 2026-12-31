@@ -36,6 +36,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { registerFieldFunctions } from "../../../shared/lib/field-level-registry";
+import type { AITaskContentReader } from "../../../plugins/ai-tasks/types";
 import type { AIProvider, AIProviderRunRequest } from "../ai-contract";
 import {
   aiSuggestionsShownTo,
@@ -68,7 +69,12 @@ const DECLARED = {
 let answer: unknown;
 let asked: AIProviderRunRequest | undefined;
 let proposed: unknown;
+/** What a run says its suggestion was made from, before and after its value was made. */
+let readsBefore: unknown;
 let keeps = true;
+/** What `from-elsewhere` reads as it makes its result. */
+let readElsewhere: (content: AITaskContentReader) => Promise<unknown> = () =>
+  Promise.resolve();
 let ruleAsked = 0;
 
 const provider: AIProvider = {
@@ -78,6 +84,7 @@ const provider: AIProvider = {
     asked = request;
     const output = { value: answer };
     if (request.suggestion !== undefined && keeps) {
+      readsBefore = request.suggestion.reads;
       proposed = await request.suggestion.propose(output);
     }
     return {
@@ -95,7 +102,15 @@ const provider: AIProvider = {
   embed: () => Promise.reject(new Error("not used here")),
 };
 
-const task = (name: string, reads: string[]) => ({
+const valueOf = (output: unknown) => (output as { value: unknown }).value;
+const task = (
+  name: string,
+  reads: string[],
+  toResult: (
+    output: unknown,
+    ctx: { content: AITaskContentReader }
+  ) => unknown = valueOf
+) => ({
   name,
   version: 1,
   title: name,
@@ -106,7 +121,7 @@ const task = (name: string, reads: string[]) => ({
   instructions: "Write it.",
   resultGoesTo: "suggestion" as const,
   reads,
-  toResult: (output: unknown) => (output as { value: unknown }).value,
+  toResult,
 });
 
 const plugin = definePlugin({
@@ -122,6 +137,11 @@ const plugin = definePlugin({
       task("from-notes", ["title", "notes"]),
       task("from-masked", ["masked"]),
       task("from-group", ["openGroup"]),
+      task("from-elsewhere", ["title"], async (output, { content }) => {
+        // One that fails says something of the content too.
+        await readElsewhere(content).catch(() => undefined);
+        return valueOf(output);
+      }),
     ],
   },
 });
@@ -249,6 +269,8 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
     answer = undefined;
     asked = undefined;
     proposed = undefined;
+    readsBefore = undefined;
+    readElsewhere = () => Promise.resolve();
     keeps = true;
   });
   afterAll(async () => {
@@ -542,6 +564,44 @@ describeEachDialect("an AI result kept as a suggestion", dialect => {
         [EDITOR]: { current: "Now" },
       });
       expect(JSON.stringify(given)).not.toContain("the secret");
+    });
+
+    describe("whose task reads content as it makes its result", () => {
+      const toldAfter = async (
+        read: (content: AITaskContentReader, id: string) => Promise<unknown>
+      ) => {
+        const id = await make({ summary: "Now" });
+        readElsewhere = content => read(content, id);
+        const reads = await readsOf(id, "from-elsewhere");
+        return toldOf(id, "summary", "It says: the secret", reads);
+      };
+
+      it.each<
+        [string, (content: AITaskContentReader, id: string) => Promise<unknown>]
+      >([
+        ["other entries", content => content.listEntries(WORDS)],
+        ["the entry itself", (content, id) => content.findEntryById(POSTS, id)],
+        ["a count", content => content.count(WORDS)],
+        ["a Single that isn't there", content => content.findSingle("none")],
+      ])(
+        "is told only to the person it was made for, where it reads %s",
+        async (_what, read) => {
+          expect(await toldAfter(read)).toEqual({
+            ...NOBODY,
+            [EDITOR]: { current: "Now" },
+          });
+        }
+      );
+
+      it("is told to the rest too where it reads none, which is said only once its value is made", async () => {
+        const told = await toldAfter(() => Promise.resolve());
+        expect(told[NARROW]).toEqual({ current: "Now" });
+        expect(readsBefore).toContainEqual({ field: "summary", mark: "" });
+        expect(asked?.suggestion?.reads).not.toContainEqual({
+          field: "summary",
+          mark: "",
+        });
+      });
     });
 
     it("is judged by the same rules whether or not one waits, so an answer's work doesn't tell", async () => {
