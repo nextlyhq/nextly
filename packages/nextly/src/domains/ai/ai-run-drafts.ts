@@ -85,14 +85,11 @@ export async function admitRunDraft(
     },
     { ...place }
   );
-  const entry = detachedSnapshot(
-    { ...read, id: String(read.id ?? place.id) },
-    () => {
-      throw NextlyError.internal({
-        logContext: { reason: "ai-draft-entry-uncopyable", ...place },
-      });
-    }
-  ) as AIRunDocument;
+  const entry = detachedSnapshot({ ...read, id: place.id }, () => {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-draft-entry-uncopyable", ...place },
+    });
+  }) as AIRunDocument;
   return Object.freeze({
     entry,
     save: (value: unknown) =>
