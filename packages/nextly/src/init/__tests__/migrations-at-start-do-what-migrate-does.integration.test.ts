@@ -33,6 +33,8 @@
  * - An older build, against a database a newer build migrated: the step
  *   writes nothing, a warning names the migration the build lacks, and the
  *   start goes on and serves what the database holds.
+ * - Migrations of two branches with no migration recording their merge: the
+ *   step applies neither, as the command does, and the start stops.
  */
 
 // Set before anything reads it (env validation reads it once).
@@ -45,6 +47,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -157,6 +160,13 @@ const POSTS = defineCollection({
 /** Declared by the newer configuration only. */
 const ADDED = defineCollection({
   slug: "mas-added",
+  access: { read: () => true },
+  fields: [text({ name: "title" })],
+});
+
+/** Declared by another branch's configuration. */
+const OTHER = defineCollection({
+  slug: "mas-other",
   access: { read: () => true },
   fields: [text({ name: "title" })],
 });
@@ -1031,6 +1041,57 @@ describe.each(getConfiguredTestDialects())(
       const code = (started.refusal as { code?: string } | undefined)?.code;
       expect(code, started.logged.join("\n")).toBeDefined();
       expect(command.said).toContain(String(code));
+    }, 600_000);
+
+    it("stops, changing nothing, on a merge of two branches' migrations that nothing records", async () => {
+      const database = await emptyDatabase();
+      use(database);
+      await migrateCreate("initial", migratedAtStart(POSTS));
+      await migrate(database, migratedByCommand(POSTS));
+      // Each branch writes its migration from the same one, and the merge brings both.
+      const migrations = join(state.dir, "migrations");
+      await migrateCreate("added", migratedAtStart(POSTS, ADDED));
+      const aside = join(state.dir, "aside");
+      mkdirSync(join(aside, "meta"), { recursive: true });
+      const added = ["", "meta"].flatMap(folder =>
+        readdirSync(join(migrations, folder))
+          .filter(name => name.includes("_added"))
+          .map(name => join(folder, name))
+      );
+      for (const name of added) {
+        renameSync(join(migrations, name), join(aside, name));
+      }
+      await migrateCreate("other", migratedAtStart(POSTS, OTHER));
+      for (const name of added) {
+        renameSync(join(aside, name), join(migrations, name));
+      }
+      const before = await contents(database);
+
+      const command = await migrateRun(
+        database,
+        migratedByCommand(POSTS, ADDED, OTHER)
+      );
+      const started = await productionStart(
+        database,
+        migratedAtStart(POSTS, ADDED, OTHER)
+      );
+
+      // CONTROL: the command refuses the same history.
+      expect(command.said).toContain("MIGRATION_HISTORY_FORKED");
+      expect(started.refusal, started.logged.join("\n")).toMatchObject({
+        code: "CONFLICT",
+        logContext: { reason: "migration history forked" },
+      });
+      const said = String(
+        (started.refusal as { publicMessage?: string }).publicMessage
+      );
+      for (const name of added.filter(each => each.endsWith(".sql"))) {
+        expect(said).toContain(name);
+      }
+      const logged = started.logged.join("\n");
+      expect(logged).toContain("nextly migrate:create --name record_merge");
+      expect(logged).toContain("/docs/cli/errors/migration-history-forked");
+      expect(await contents(database)).toEqual(before);
     }, 600_000);
 
     it("writes nothing for an older build, names the migration it lacks, and starts", async () => {

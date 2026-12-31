@@ -1,0 +1,571 @@
+/**
+ * Migrations written from one migration on different branches, once merged: the migration that
+ * records the merge captures none of their changes again, and `nextly migrate` checks each file
+ * against everything applied before it, whichever branch wrote it.
+ *
+ * Two branches that each add a field leave a folder with two migrations from one parent. The
+ * record (`migrate:create --name record_merge`) is worked out from what both make together, so it
+ * holds no statement for either and says so (`-- Records the merge.`). A branch's file is not read
+ * as drift because another branch's changes are there already, also where a branch applied first
+ * is named after it. And where the merged configuration keeps one branch's change alone, the
+ * migration written drops the other's, behind the data-loss consent.
+ *
+ * A record an earlier release wrote does repeat the other branch's change, and carries no such
+ * line. One already committed goes on being accepted.
+ *
+ * Shared by the suite on the earlier storage layout and the one on per-language storage. A number
+ * is kept once for every language, so its column is on the main table on both. A text's is there
+ * on the earlier layout alone: on per-language storage it is in the translations table, which
+ * migrations of its own make and change. Each case owns its database, reached by the commands
+ * through `DATABASE_URL` as an app's would.
+ */
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createScratchDatabase } from "../../../../__tests__/helpers/fresh-database";
+import {
+  defineCollection,
+  defineConfig,
+  number,
+  text,
+} from "../../../../config";
+import { createAdapter } from "../../../../database/factory";
+import { setNonInteractive } from "../../../../domains/schema/migrate/can-prompt";
+import { introspectLiveSnapshot } from "../../../../domains/schema/pipeline/diff/introspect-live";
+import {
+  getConfiguredTestDialects,
+  type TestDialect,
+} from "../../../../plugins/test-nextly";
+import { _resetEnvCache } from "../../../../shared/lib/env";
+import type { CommandContext } from "../../../program";
+import { createLogger } from "../../../utils/logger";
+import { runMigrate } from "../../migrate";
+import { runMigrateCheck } from "../../migrate-check";
+import { runMigrateCreate } from "../../migrate-create";
+
+/**
+ * A merge as an earlier release recorded it, by storage layout and dialect: every migration it
+ * wrote, the record that repeats a branch's change among them.
+ */
+const EARLIER_RECORD = join(
+  __dirname,
+  "..",
+  "__fixtures__",
+  "dev-generator-captures",
+  "merge-record"
+);
+
+/** The line a migration that records a merge says so with. */
+const RECORDS_THE_MERGE = "-- Records the merge.";
+
+const POSTS = "bm_posts";
+const TAGS = "bm_tags";
+const POSTS_TABLE = `dc_${POSTS}`;
+const TAGS_TABLE = `dc_${TAGS}`;
+
+/** What a project declares: the posts' own fields beside their title, and what else it has. */
+interface Project {
+  numbers?: string[];
+  texts?: string[];
+  /** A second collection, with a text field. */
+  tags?: boolean;
+  /** Permissions the app declares on the posts, by action. */
+  permissions?: string[];
+}
+
+const configOf = (project: Project) =>
+  defineConfig({
+    collections: [
+      defineCollection({
+        slug: POSTS,
+        fields: [
+          text({ name: "title" }),
+          ...(project.numbers ?? []).map(name => number({ name })),
+          ...(project.texts ?? []).map(name => text({ name })),
+        ],
+      }),
+      ...(project.tags === true
+        ? [defineCollection({ slug: TAGS, fields: [text({ name: "label" })] })]
+        : []),
+    ],
+    permissions: (project.permissions ?? []).map(action => ({
+      action,
+      resource: POSTS,
+    })),
+    localization: { locales: ["en", "es"], defaultLocale: "en" },
+    db: { migrationsDir: "./migrations" },
+  });
+
+/** How a command ended: its exit code, none where it returned, and all it said. */
+interface Ended {
+  code: number | undefined;
+  said: string;
+}
+
+/** Ended well: returned, or left with 0, as a run with nothing to do does. */
+const well = [undefined, 0];
+
+/**
+ * The cases for `layout`. `loaded` is the configuration the commands load: the suite file mocks
+ * the config loader to return it, since a mock is registered by the file that declares it.
+ */
+export function branchMergeCases(args: {
+  layout: "earlier" | "per-language";
+  loaded: { config: unknown };
+}): void {
+  const { layout, loaded } = args;
+  let dir: string;
+  let closers: Array<() => Promise<void>> = [];
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "nextly-branch-merge-"));
+    mkdirSync(join(dir, "migrations", "meta"), { recursive: true });
+    mkdirSync(join(dir, "aside", "meta"), { recursive: true });
+    setNonInteractive(true);
+  });
+
+  afterEach(async () => {
+    for (const close of closers.splice(0)) await close();
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+    setNonInteractive(false);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** An empty database of this case's own, which the commands reach through `DATABASE_URL`. */
+  async function openDatabase(dialect: TestDialect): Promise<DrizzleAdapter> {
+    let url = `file:${join(dir, "app.db")}`;
+    if (dialect !== "sqlite") {
+      const scratch = await createScratchDatabase(dialect, "nextly_bm");
+      url = scratch.url;
+      closers.push(() => scratch.drop());
+    }
+    vi.stubEnv("DB_DIALECT", dialect);
+    vi.stubEnv("DATABASE_URL", url);
+    _resetEnvCache();
+    const adapter = (await createAdapter({ type: dialect, url } as Parameters<
+      typeof createAdapter
+    >[0])) as unknown as DrizzleAdapter;
+    // Before the database it is connected to is dropped.
+    closers.unshift(() => adapter.disconnect().catch(() => undefined));
+    return adapter;
+  }
+
+  /** Runs a command over `project`: its exit code, and all it said, its refusal included. */
+  async function run(
+    project: Project,
+    work: (context: CommandContext) => Promise<void>
+  ): Promise<Ended> {
+    loaded.config = configOf(project);
+    const said: string[] = [];
+    const capture = (...parts: unknown[]) => {
+      said.push(parts.map(String).join(" "));
+    };
+    const context = {
+      logger: {
+        ...createLogger({ quiet: true }),
+        info: capture,
+        warn: capture,
+        success: capture,
+        error: capture,
+        item: capture,
+      },
+      options: {},
+      cwd: dir,
+    } as CommandContext;
+    const exit = vi.spyOn(process, "exit").mockImplementation(code => {
+      throw new Error(`exit ${String(code)}`);
+    });
+    const printed = vi.spyOn(console, "error").mockImplementation(capture);
+    try {
+      await work(context);
+      return { code: undefined, said: said.join("\n") };
+    } catch (error) {
+      const left = /^exit (\d+)$/.exec((error as Error).message);
+      if (left === null) said.push(String(error));
+      return {
+        code: left === null ? -1 : Number(left[1]),
+        said: said.join("\n"),
+      };
+    } finally {
+      exit.mockRestore();
+      printed.mockRestore();
+    }
+  }
+
+  const sqlFiles = () =>
+    readdirSync(join(dir, "migrations"))
+      .filter(file => file.endsWith(".sql"))
+      .sort();
+  const textOf = (file: string) =>
+    readFileSync(join(dir, "migrations", file), "utf-8");
+  /** The statements a migration file runs, without its header and its DOWN. */
+  const upOf = (file: string) =>
+    (/^-- UP$([\s\S]*?)^-- DOWN$/m.exec(textOf(file))?.[1] ?? "no UP").trim();
+  const metaOf = (file: string) =>
+    join("meta", file.replace(/\.sql$/, ".snapshot.json"));
+
+  /** `migrate:create` over `project`: how it ended, and the migration files it wrote. */
+  async function create(
+    name: string,
+    project: Project,
+    consent: { acceptDataLoss?: true } = {}
+  ): Promise<Ended & { files: string[] }> {
+    const before = new Set(sqlFiles());
+    // A later file is named for a later millisecond.
+    await new Promise(done => setTimeout(done, 5));
+    const ended = await run(project, context =>
+      runMigrateCreate(name, { cwd: dir, ...consent }, context)
+    );
+    return { ...ended, files: sqlFiles().filter(file => !before.has(file)) };
+  }
+
+  /** `migrate:create` over `project`, which must write; the files it wrote. */
+  async function written(
+    name: string,
+    project: Project,
+    consent: { acceptDataLoss?: true } = {}
+  ): Promise<string[]> {
+    const { code, said, files } = await create(name, project, consent);
+    expect(well, said).toContain(code);
+    expect(files.length, said).toBeGreaterThan(0);
+    return files;
+  }
+
+  /** Moves migration files, each with its snapshot where it has one, out of the folder or back. */
+  function move(files: readonly string[], to: "aside" | "migrations"): void {
+    const from = to === "aside" ? "migrations" : "aside";
+    for (const file of files) {
+      renameSync(join(dir, from, file), join(dir, to, file));
+      const meta = metaOf(file);
+      if (readdirSync(join(dir, from, "meta")).includes(meta.slice(5))) {
+        renameSync(join(dir, from, meta), join(dir, to, meta));
+      }
+    }
+  }
+
+  /**
+   * Writes each branch's migration from the folder as it stands, none knowing of the others, and
+   * leaves them all in it, as merging the branches does. The files of each, in the order written.
+   */
+  async function branches(
+    ...changes: {
+      name: string;
+      project: Project;
+      consent?: { acceptDataLoss?: true };
+    }[]
+  ): Promise<string[][]> {
+    const files: string[][] = [];
+    for (const { name, project, consent } of changes) {
+      files.push(await written(name, project, consent));
+      move(files.at(-1) ?? [], "aside");
+    }
+    for (const each of files) move(each, "migrations");
+    return files;
+  }
+
+  /** `nextly migrate` over `project`, which must succeed; what it said. */
+  async function migrated(
+    project: Project,
+    options: { acceptDataLoss?: true; dryRun?: true } = {}
+  ): Promise<string> {
+    const { code, said } = await run(project, context =>
+      runMigrate({ cwd: dir, ...options }, context)
+    );
+    expect(well, said).toContain(code);
+    return said;
+  }
+
+  const checked = (project: Project) =>
+    run(project, context => runMigrateCheck({ cwd: dir }, context));
+
+  /** `project` as its first migration leaves it, applied. */
+  async function begin(
+    dialect: TestDialect,
+    project: Project = {}
+  ): Promise<DrizzleAdapter> {
+    const adapter = await openDatabase(dialect);
+    await written("base", project);
+    await migrated(project);
+    return adapter;
+  }
+
+  /** The column names of `table`, none where it is not there. */
+  async function columnsOf(
+    adapter: DrizzleAdapter,
+    dialect: TestDialect,
+    table: string
+  ): Promise<string[]> {
+    const { tables } = await introspectLiveSnapshot(
+      adapter.getDrizzle(),
+      dialect,
+      [table]
+    );
+    return (tables[0]?.columns ?? []).map(column => column.name);
+  }
+
+  /** The migration written to record a merge in `project`: one file. */
+  async function recorded(project: Project): Promise<string> {
+    const files = await written("record_merge", project);
+    expect(files, files.map(upOf).join("\n--\n")).toHaveLength(1);
+    return files[0];
+  }
+
+  /** The lines of a migration file. */
+  const linesOf = (file: string) => textOf(file).split("\n");
+
+  describe.each(getConfiguredTestDialects())(
+    `migrations of merged branches are one history (${layout} layout, %s)`,
+    dialect => {
+      // Broken by comparing the record with the newest snapshot alone: it added the other
+      // branch's field a second time.
+      it.each([
+        {
+          of: "a number",
+          one: { numbers: ["color"] },
+          other: { numbers: ["size"] },
+          both: { numbers: ["color", "size"] },
+        },
+        {
+          of: "a text",
+          one: { texts: ["color"] },
+          other: { texts: ["size"] },
+          both: { texts: ["color", "size"] },
+        },
+      ])(
+        "the record captures neither branch's change again, where each adds $of",
+        async ({ one, other, both }) => {
+          await begin(dialect);
+          await branches(
+            { name: "add_color", project: one },
+            { name: "add_size", project: other }
+          );
+
+          const record = await recorded(both);
+
+          expect(upOf(record)).toBe("");
+          expect(linesOf(record)).toContain(RECORDS_THE_MERGE);
+          const check = await checked(both);
+          expect(check.code, check.said).toBeUndefined();
+          const again = await create("nothing_more", both);
+          expect(well, again.said).toContain(again.code);
+          expect(again.files).toEqual([]);
+        },
+        180_000
+      );
+
+      it("the record holds what the merged configuration adds beyond both branches, and nothing else", async () => {
+        await begin(dialect);
+        await branches(
+          { name: "add_color", project: { numbers: ["color"] } },
+          { name: "add_size", project: { numbers: ["size"] } }
+        );
+        const merged = { numbers: ["color", "size", "weight"] };
+
+        const record = await recorded(merged);
+
+        const up = upOf(record);
+        expect(up).toMatch(/\bADD\b[^;]*weight/i);
+        expect(up).not.toMatch(/\bADD\b[^;]*(?:color|size)/i);
+        expect(linesOf(record)).toContain(RECORDS_THE_MERGE);
+        const check = await checked(merged);
+        expect(check.code, check.said).toBeUndefined();
+      }, 180_000);
+
+      it("the record names no setting or permission a branch already recorded", async () => {
+        await begin(dialect);
+        await branches(
+          { name: "add_export", project: { permissions: ["export"] } },
+          { name: "add_size", project: { numbers: ["size"] } }
+        );
+
+        const record = await recorded({
+          numbers: ["size"],
+          permissions: ["export"],
+        });
+
+        expect(upOf(record)).toBe("");
+        // The header line a generated migration names each changed permission or setting on.
+        expect(textOf(record)).not.toMatch(/^-- (?:Permissions|Settings):/m);
+      }, 180_000);
+
+      // The other branch's file is named after it, so its snapshot, which knows nothing of the
+      // collection, was read as saying that the collection was dropped.
+      it("the record does not make the tables of a collection one branch added again", async () => {
+        const adapter = await begin(dialect);
+        await branches(
+          { name: "add_tags", project: { tags: true } },
+          { name: "add_size", project: { numbers: ["size"] } }
+        );
+        const both = { tags: true, numbers: ["size"] };
+
+        const record = await recorded(both);
+
+        expect(upOf(record)).toBe("");
+        await migrated(both);
+        expect(await adapter.tableExists(TAGS_TABLE)).toBe(true);
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toContain(
+          "size"
+        );
+      }, 180_000);
+
+      // Broken by taking the schema before each file from the file named before it: the third
+      // branch's file found the first one's column, which neither it nor the second records.
+      it("nextly migrate applies three branches that change one table, their record, and a migration after it", async () => {
+        const adapter = await begin(dialect);
+        const first = sqlFiles().length;
+        await branches(
+          { name: "add_color", project: { numbers: ["color"] } },
+          { name: "add_size", project: { numbers: ["size"] } },
+          { name: "add_weight", project: { numbers: ["weight"] } }
+        );
+        const merged = { numbers: ["color", "size", "weight"] };
+        await written("record_merge", merged);
+        const later = { numbers: [...merged.numbers, "height"] };
+        await written("add_height", later);
+
+        // A dry run judges each file as the run does, and names each it would apply.
+        const planned = await migrated(later, { dryRun: true });
+        for (const file of sqlFiles().slice(first)) {
+          expect(planned).toContain(file);
+        }
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).not.toContain(
+          "color"
+        );
+        await migrated(later);
+
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toEqual(
+          expect.arrayContaining(later.numbers)
+        );
+        expect(await migrated(later)).toContain("Nothing to migrate");
+      }, 240_000);
+
+      it("nextly migrate applies a branch named before one the database already has", async () => {
+        const adapter = await begin(dialect);
+        const [color] = await branches(
+          { name: "add_color", project: { numbers: ["color"] } },
+          { name: "add_size", project: { numbers: ["size"] } }
+        );
+        // The database of the developer whose branch had the later-named file.
+        move(color, "aside");
+        await migrated({ numbers: ["size"] });
+        move(color, "migrations");
+        const both = { numbers: ["color", "size"] };
+        await written("record_merge", both);
+
+        await migrated(both);
+
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toEqual(
+          expect.arrayContaining(both.numbers)
+        );
+        expect(await migrated(both)).toContain("Nothing to migrate");
+      }, 240_000);
+
+      // A guard: it holds before the change too. The folder is one that release wrote whole: the
+      // first migration, a branch's each, and its record. Checked against everything applied
+      // before it, the record's own ADD would run over a column that is there, and fail.
+      it("nextly migrate accepts a record that repeats a branch's change, as an earlier release wrote it", async () => {
+        const adapter = await openDatabase(dialect);
+        cpSync(join(EARLIER_RECORD, layout, dialect), join(dir, "migrations"), {
+          recursive: true,
+        });
+        const both = { numbers: ["color", "size"] };
+        const record = sqlFiles().find(file => file.includes("_record_merge"));
+        // CONTROL: it does repeat the change, and does not say that it records a merge.
+        expect(upOf(record ?? "")).toMatch(/\bADD\b[^;]*color/i);
+        expect(textOf(record ?? "")).not.toContain(RECORDS_THE_MERGE);
+
+        await migrated(both);
+
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toEqual(
+          expect.arrayContaining(both.numbers)
+        );
+        expect(await migrated(both)).toContain("Nothing to migrate");
+        // And the project goes on from it.
+        const later = { numbers: [...both.numbers, "height"] };
+        await written("add_height", later);
+        await migrated(later);
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toContain(
+          "height"
+        );
+      }, 240_000);
+
+      // Broken on per-language storage by the record dropping the collection again: its statement
+      // for the translations table proves nothing, so the record was refused. And for the reading
+      // that one branch's collection is not dropped by another's file, the other side: one that a
+      // branch does drop is, with its translations, and is made whole when it is declared again.
+      it("a collection one branch drops is dropped, and is made again where it is declared again", async () => {
+        const adapter = await begin(dialect, { tags: true });
+        await branches(
+          { name: "drop_tags", project: {}, consent: { acceptDataLoss: true } },
+          { name: "add_size", project: { tags: true, numbers: ["size"] } }
+        );
+        const merged = { numbers: ["size"] };
+        await written("record_merge", merged, { acceptDataLoss: true });
+        const said = await migrated(merged, { acceptDataLoss: true });
+        // Its permissions are no longer declared once it is dropped, and not again after that.
+        expect(said).not.toContain("is declared again");
+        const tables = [
+          TAGS_TABLE,
+          ...(layout === "per-language" ? [`${TAGS_TABLE}_locales`] : []),
+        ];
+        for (const table of tables) {
+          expect(await adapter.tableExists(table), table).toBe(false);
+        }
+
+        const again = { ...merged, tags: true };
+        await written("tags_again", again);
+        await migrated(again);
+
+        for (const table of tables) {
+          expect(await adapter.tableExists(table), table).toBe(true);
+        }
+      }, 240_000);
+
+      it.each([
+        { kept: "size", dropped: "color", end: "the newest" },
+        { kept: "color", dropped: "size", end: "an older" },
+      ])(
+        "a merged configuration that keeps only $end branch's change drops the other's, with consent",
+        async ({ kept, dropped }) => {
+          const adapter = await begin(dialect);
+          await branches(
+            { name: "add_color", project: { numbers: ["color"] } },
+            { name: "add_size", project: { numbers: ["size"] } }
+          );
+          const merged = { numbers: [kept] };
+
+          const refused = await create("record_merge", merged);
+          expect(refused.code, refused.said).toBe(1);
+          expect(refused.said).toContain(dropped);
+          expect(refused.files).toEqual([]);
+
+          const files = await written("record_merge", merged, {
+            acceptDataLoss: true,
+          });
+          expect(files).toHaveLength(1);
+          expect(upOf(files[0])).not.toMatch(
+            new RegExp(`\\bADD\\b[^;]*${kept}`, "i")
+          );
+          await migrated(merged, { acceptDataLoss: true });
+          const columns = await columnsOf(adapter, dialect, POSTS_TABLE);
+          expect(columns).toContain(kept);
+          expect(columns).not.toContain(dropped);
+        },
+        240_000
+      );
+    }
+  );
+}

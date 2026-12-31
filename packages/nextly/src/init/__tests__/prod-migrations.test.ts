@@ -1,5 +1,6 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { CliError } from "../../cli/errors";
+import { forkedHistoryError } from "../../domains/schema/migrate/history-line";
 import { NextlyError } from "../../errors";
 import {
   _resetBootMigrationsGateForTest,
@@ -442,6 +443,45 @@ describe("runProdMigrationsIfEnabled", () => {
       await expect(runProdMigrationsIfEnabled(a as never)).resolves.toBe(false);
     }
     expect(onDataLossRefusal).not.toHaveBeenCalled();
+  });
+
+  // Migrations written without each other, on two branches merged since: the newest snapshot
+  // lacks one branch's change, so what the site would serve cannot be told.
+  it("refuses to start on a merge of migrations nothing records, naming them", async () => {
+    process.env.NODE_ENV = "production";
+    const migrations = [
+      "20261021_090000_add_tags",
+      "20261021_090500_add_price",
+    ];
+    const refusal = forkedHistoryError([
+      {
+        parent: "20261020_120000_add_posts",
+        migrations,
+        members: migrations,
+        newest: [migrations[1]],
+        overlap: [],
+        blank: false,
+      },
+    ]);
+    const a = args({
+      migrateCore: vi.fn(async () => {
+        throw refusal;
+      }),
+    });
+
+    await expect(runProdMigrationsIfEnabled(a as never)).rejects.toMatchObject({
+      code: "CONFLICT",
+      logContext: { reason: "migration history forked" },
+    });
+    // What the operator reads: both files, what records the merge, and where it is explained.
+    const said = a.logger.error.mock.calls.flat().join("\n");
+    for (const migration of migrations) expect(said).toContain(migration);
+    expect(said).toContain("nextly migrate:create --name record_merge");
+    expect(said).toContain("/docs/cli/errors/migration-history-forked");
+    // Every later attempt in this process refuses as well.
+    await expect(awaitBootMigrations()).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
   });
 
   it("still starts when an applied file was edited, logging the refusal", async () => {
