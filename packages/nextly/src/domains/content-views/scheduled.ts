@@ -77,6 +77,13 @@ const MAX_RELEASES_READ = 200;
 /** Members read in one window of a release. */
 const MEMBER_WINDOW = 100;
 
+/**
+ * Releases whose members are read together, in one read. A schedule of many
+ * releases holding nothing the reader may open costs one read per run of
+ * them, not one per release.
+ */
+const RELEASES_PER_MEMBER_READ = 25;
+
 /** An instant as a position writes it: an ISO string, nothing longer. */
 const positionInstant = z.string().max(40).datetime({ offset: true });
 
@@ -243,14 +250,18 @@ async function* releaseWindows(
 }
 
 /**
- * The scheduled members after `after`, soonest release first, a bounded
- * window of one release's members at a time.
+ * The scheduled members after `after`, soonest release first, in bounded
+ * windows.
  *
  * The releases are read from `after`'s scheduled instant on, so a later page
  * starts its reading where the page before stopped; releases sharing that
  * instant and coming before `after` are passed over by their place. At most
  * {@link MAX_RELEASES_READ} releases are read into, and `reach` says when that
  * bound, or the runs of releases, stopped the walk before the releases ended.
+ *
+ * The release a walk resumes inside, past one of its members, is read on its
+ * own from that member. Every other release's members are read with up to
+ * {@link RELEASES_PER_MEMBER_READ} releases at a time (`runWindows`).
  */
 async function* scheduledWindows(
   after: ScheduledPosition | undefined,
@@ -258,17 +269,75 @@ async function* scheduledWindows(
 ): AsyncGenerator<Scheduled[]> {
   const repository = releases();
   let visited = 0;
+  let run: ReleaseRow[] = [];
   for await (const release of scheduledReleases(repository, after, reach)) {
     const order =
       after === undefined ? 1 : comparePlaces(placeOf(release), after);
     if (order < 0) continue;
     if (visited >= MAX_RELEASES_READ) {
       reach.exhausted = true;
-      return;
+      break;
     }
     visited += 1;
-    reach.lastRelease = release;
-    yield* releaseWindows(repository, release, order === 0 ? after : undefined);
+    if (order === 0 && after !== undefined && "member" in after) {
+      // The release resumed inside comes first of all those read, so no run
+      // is held back behind it.
+      reach.lastRelease = release;
+      yield* releaseWindows(repository, release, after);
+      continue;
+    }
+    run.push(release);
+    if (run.length === RELEASES_PER_MEMBER_READ) {
+      yield* runWindows(repository, run, reach);
+      run = [];
+    }
+  }
+  if (run.length > 0) yield* runWindows(repository, run, reach);
+}
+
+/**
+ * The members of a run of releases, each from its first, in the View's order:
+ * release by release, each release's members as they were added. One read
+ * asks for every member of the run, bounded at one more than a walk reads
+ * ({@link SCHEDULED_SCAN}). An answer under that bound holds every member of
+ * the run, each release's in the order the read returned them, and is handed
+ * on {@link MEMBER_WINDOW} at a time, as a release's windows are, so a walk
+ * that has its rows reads no heading past the window that filled them. An
+ * answer at the bound may hold only part of a release,
+ * so the run is read again release by release, in bounded windows, as the
+ * release a walk resumes inside is.
+ */
+async function* runWindows(
+  repository: ReleasesRepository,
+  run: readonly ReleaseRow[],
+  reach: Reach
+): AsyncGenerator<Scheduled[]> {
+  const bound = SCHEDULED_SCAN + 1;
+  const members = await repository.listMembersOfReleases(
+    run.map(release => release.id),
+    bound
+  );
+  if (members.length >= bound) {
+    for (const release of run) {
+      reach.lastRelease = release;
+      yield* releaseWindows(repository, release, undefined);
+    }
+    return;
+  }
+  // Each release's members kept in the read's own order, which is the order
+  // a release's windows read them in.
+  const byRelease = new Map<string, ReleaseMemberRow[]>();
+  for (const member of members) {
+    const held = byRelease.get(member.releaseId);
+    if (held === undefined) byRelease.set(member.releaseId, [member]);
+    else held.push(member);
+  }
+  reach.lastRelease = run[run.length - 1];
+  const ordered = run.flatMap(release =>
+    (byRelease.get(release.id) ?? []).map(member => ({ release, member }))
+  );
+  for (let at = 0; at < ordered.length; at += MEMBER_WINDOW) {
+    yield ordered.slice(at, at + MEMBER_WINDOW);
   }
 }
 

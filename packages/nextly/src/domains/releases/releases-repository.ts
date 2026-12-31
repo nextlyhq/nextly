@@ -3444,6 +3444,30 @@ export class ReleasesRepository {
   }
 
   /**
+   * At most `limit` members of several releases in one read, each release's
+   * in the order {@link listMembers} reads them (added instant, then id), the
+   * releases interleaved by that order. A reader walking many releases asks
+   * once for a run of them rather than once per release; `limit` bounds the
+   * read, and a result that fills it may hold only part of some release.
+   * None are read for no ids.
+   */
+  async listMembersOfReleases(
+    releaseIds: readonly string[],
+    limit: number
+  ): Promise<ReleaseMemberRow[]> {
+    if (releaseIds.length === 0) return [];
+    return this.db.select<ReleaseMemberRow>(MEMBERS, {
+      columns: [...MEMBER_COLUMNS],
+      where: membersOf(releaseIds),
+      orderBy: [
+        { column: "createdAt", direction: "asc" },
+        { column: "id", direction: "asc" },
+      ],
+      limit,
+    });
+  }
+
+  /**
    * At most `limit` scheduled releases, soonest first: those after `after`
    * (a release's scheduled instant, creation and id) when it is given,
    * otherwise from the first, and none scheduled before `from`. The bounded

@@ -1055,9 +1055,27 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     const hiddenIds = hidden.map(member => member.id);
 
     // A page of one, filled: it continues past the member it showed, by
-    // that member's own values.
-    const first = await onePage("scheduled", admin, 1);
+    // that member's own values. Its run of releases (Crowded and Later)
+    // holds more members than one read of a run takes, so after that read
+    // comes back full the run is read again release by release, in bounded
+    // windows, from Crowded's first member.
+    let first: { items: ViewRow[]; nextBefore?: string } = { items: [] };
+    const firstStatements = await statementsOf(dialect, async () => {
+      first = await onePage("scheduled", admin, 1);
+    });
     expect(first.items.map(row => row.entryId)).toEqual([ids.published]);
+    const firstMemberReads = firstStatements.filter(
+      statement =>
+        /^\s*select/i.test(statement) &&
+        statement.includes(RELEASE_MEMBERS_TABLE)
+    );
+    // 🔴 The run's one read, of both releases' ids at once, then windows of
+    // a single release.
+    expect(firstMemberReads[0]).toMatch(/\bin\s*\(/i);
+    expect(firstMemberReads.length).toBeGreaterThanOrEqual(2);
+    for (const read of firstMemberReads.slice(1)) {
+      expect(read).not.toMatch(/\bin\s*\(/i);
+    }
     expect(decoded(first.nextBefore!)).toMatchObject({ member: shown!.id });
 
     // The next page shows the second member, then reads to its bound among
@@ -1138,24 +1156,37 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       members: [{ slug: POSTS, entryId: ids.teamDraft, action: "publish" }],
     });
     // While the walk reads the first batch's members, one release of that
-    // batch publishes, leaving the scheduled releases one fewer.
-    const read = ReleasesRepository.prototype.listMembersWindow;
+    // batch publishes, leaving the scheduled releases one fewer. The first
+    // read of members does it, whether one release's window or a run's.
     let published = false;
-    const spy = vi
+    const publishOnce = async () => {
+      if (published) return;
+      published = true;
+      await t.adapter.update(
+        RELEASES_TABLE,
+        { state: "published" },
+        { and: [{ column: "id", op: "=", value: crowd[1]! }] }
+      );
+    };
+    const readWindow = ReleasesRepository.prototype.listMembersWindow;
+    const readRun = ReleasesRepository.prototype.listMembersOfReleases;
+    const windowSpy = vi
       .spyOn(ReleasesRepository.prototype, "listMembersWindow")
       .mockImplementation(async function (
         this: ReleasesRepository,
         ...args: Parameters<ReleasesRepository["listMembersWindow"]>
       ) {
-        if (!published) {
-          published = true;
-          await t.adapter.update(
-            RELEASES_TABLE,
-            { state: "published" },
-            { and: [{ column: "id", op: "=", value: crowd[1]! }] }
-          );
-        }
-        return read.apply(this, args);
+        await publishOnce();
+        return readWindow.apply(this, args);
+      });
+    const runSpy = vi
+      .spyOn(ReleasesRepository.prototype, "listMembersOfReleases")
+      .mockImplementation(async function (
+        this: ReleasesRepository,
+        ...args: Parameters<ReleasesRepository["listMembersOfReleases"]>
+      ) {
+        await publishOnce();
+        return readRun.apply(this, args);
       });
     try {
       // 🔴 The second batch starts past the last release the first read, so
@@ -1164,8 +1195,48 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       expect(published).toBe(true);
       expect(page.items.map(row => row.entryId)).toEqual([ids.teamDraft]);
     } finally {
-      spy.mockRestore();
+      windowSpy.mockRestore();
+      runSpy.mockRestore();
     }
+  }, 120_000);
+
+  it("reads the members of many releases holding nothing the reader may open a run of releases at a time, not one read per release", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const ids = await seedDrafts(t);
+    const now = Date.now();
+    // Sixty releases, each scheduling only a document no one may open, then
+    // one the reader may open after them.
+    for (let i = 0; i < 60; i++) {
+      await release(t, {
+        title: `Hidden ${i}`,
+        kind: "release",
+        when: new Date(now + DAY + i * 60_000),
+        members: [{ slug: POSTS, entryId: `gone-${i}`, action: "publish" }],
+      });
+    }
+    await release(t, {
+      title: "Last",
+      kind: "release",
+      when: new Date(now + DAY + 60 * 60_000),
+      members: [{ slug: POSTS, entryId: ids.teamDraft, action: "publish" }],
+    });
+    let page: { items: ViewRow[]; nextBefore?: string } = { items: [] };
+    const statements = await statementsOf(dialect, async () => {
+      page = await onePage("scheduled", admin, 1);
+    });
+    expect(page.items.map(row => row.entryId)).toEqual([ids.teamDraft]);
+    // 🔴 The 61 releases' members are read in runs of 25: three reads, each
+    // bounded, where a read per release would be 61.
+    const memberReads = statements.filter(
+      statement =>
+        /^\s*select/i.test(statement) &&
+        statement.includes(RELEASE_MEMBERS_TABLE)
+    );
+    expect(memberReads.length).toBeGreaterThan(0);
+    expect(memberReads.length).toBeLessThanOrEqual(Math.ceil(61 / 25));
+    for (const read of memberReads) expect(read).toMatch(/\blimit\b/i);
   }, 120_000);
 
   it("answers a forged Scheduled position with nothing the reader's own walk does not list, and refuses one of another shape", async () => {
