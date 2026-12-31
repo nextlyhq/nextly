@@ -714,9 +714,7 @@ describe.each(getConfiguredTestDialects())(
         await sendAll(install, credential, [
           callOf(1, "submit_for_review", submit),
           // Its input is checked as the first one's is, so it waits behind it.
-          callOf(2, "get_review_state", {
-            document: { collection: "posts", id: install.post },
-          }),
+          callOf(2, "get_review_state", { document: install.post }),
         ])
       );
       expect(ends).toBe(1);
