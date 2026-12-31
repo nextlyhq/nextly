@@ -36,7 +36,7 @@ import { ruleCouldNotRunIn } from "../../errors/rule-could-not-run";
  *   `{ kind, slug }`, as the write guard answers a write, which the admin's
  *   write hooks read.
  *
- * Anything else the gate throws is rethrown as before.
+ * Anything else the gate throws is rethrown.
  */
 export function gateRuleCouldNotRun(req: Request, error: unknown): Response {
   const answer = ruleCouldNotRunIn(error) ?? removedWithPluginIn(error);

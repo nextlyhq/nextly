@@ -46,19 +46,22 @@ export async function withDepartedPlugin(
  * (`registered`) names the collection first. So the kind decides:
  *
  * - A way in that reads one kind (`kind`, with `fallback` off: a Single's
- *   service, a collection's, a relationship's target) always reads the
- *   departure of that kind, even where `registered` is the other kind's live
- *   entity: a live entity of one kind never lends its standing to a departed
- *   one of the other. Where the kind asked did not depart, the registered
- *   target is judged, as it was.
+ *   service, a collection's, a relationship's target) reads the departure of
+ *   that kind, even where `registered` is the other kind's live entity: a
+ *   live entity of one kind never lends its standing to a departed one of
+ *   the other. Where the kind asked did not depart, the registered target is
+ *   judged.
  * - A way in that cannot tell the kind (`fallback` on, the default: a route's
  *   permission, which one slug's `read-<slug>` names for both) judges the
- *   registered target, since a live one is what the slug means there; where
- *   nothing is registered, it reads the kind asked (a collection where
- *   unsaid), and the other kind only where the registry holds none of the
- *   kind asked. A departed plugin registers no rules, so a way in that took
- *   every unregistered slug for a collection would pass a departed plugin's
- *   Single.
+ *   registered target, since a live one is what the slug means there.
+ *
+ * Where nothing is registered under the slug, the kind asked is read (a
+ * collection where unsaid), and where the registry holds none of that kind,
+ * the other kind's departure too, whichever way in asks: no live entity of
+ * the kind asked exists to be misjudged, and a departed plugin registers no
+ * rules, so a way in that stopped at the kind it named would pass the
+ * departed entity of the other kind, and answer that kind differently from
+ * the other.
  */
 export async function withDepartedPluginOfSlug(
   slug: string,
@@ -85,7 +88,7 @@ export async function withDepartedPluginOfSlug(
   if (typeof asked === "object") {
     return { kind, slug, departedPlugin: asked.plugin };
   }
-  if (asked === "absent" && fallback) {
+  if (asked === "absent") {
     const otherKind = kind === "collection" ? "single" : "collection";
     const other = await departureOf(otherKind, slug, { executor, lookup });
     if (typeof other === "object") {

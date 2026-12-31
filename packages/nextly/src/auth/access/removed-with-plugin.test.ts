@@ -2,7 +2,8 @@
  * A collection or Single whose plugin left the configuration, its data kept,
  * as the access decision reads and judges it: which entities are departed,
  * that only super-admin authority reads one, that a plugin added back is read
- * as before, and that no way in can judge a target it never looked up.
+ * as any declared one is, and that no way in can judge a target it never
+ * looked up.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -182,9 +183,24 @@ describe("a slug a collection and a Single share", () => {
     ).toEqual({ kind: "single", slug: "about", departedPlugin: null });
   });
 
-  it("reads only the kind asked where the read is of one kind", async () => {
+  it("finds a departed Single for a read of a collection the registry holds none of", async () => {
     publishDeclaredEntities({ collections: [], singles: [] });
     const lookup = byKind({ single: "plugin:@acme/shop" });
+    expect(
+      await withDepartedPluginOfSlug("about", undefined, {
+        lookup,
+        kind: "collection",
+        fallback: false,
+      })
+    ).toEqual({ kind: "single", slug: "about", departedPlugin: "@acme/shop" });
+  });
+
+  it("reads only the kind asked where the registry holds one of that kind", async () => {
+    publishDeclaredEntities({ collections: [], singles: [] });
+    const lookup = byKind({
+      collection: "builder",
+      single: "plugin:@acme/shop",
+    });
     expect(
       await withDepartedPluginOfSlug("about", undefined, {
         lookup,
@@ -239,7 +255,7 @@ describe("the decision about a departed plugin's entity", () => {
     expect(targetRefusal(admin, departed)).toBeNull();
   });
 
-  it("judges the same role as before where the plugin is declared", async () => {
+  it("judges a role holding the read by its rules where the plugin is declared", async () => {
     expect(await decide(reader, "read", kept)).toEqual({ allowed: true });
   });
 });

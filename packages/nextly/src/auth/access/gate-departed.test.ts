@@ -135,6 +135,18 @@ describe("the gates about a departed plugin's Single", () => {
   });
 });
 
+describe("a kind the registry holds none of", () => {
+  it("refuses a Single's read of a slug only a departed collection holds", async () => {
+    callerMay("read");
+    registry.byKind = { single: "absent" };
+    const verdict = await singleGateVerdict(asked({ user: { id: "u1" } }));
+    expect(verdict).toMatchObject({
+      refusal: "removed-with-plugin",
+      error: { publicData: { kind: "collection", slug: "posts" } },
+    });
+  });
+});
+
 describe("a slug a live entity of the other kind holds", () => {
   const liveCollection: AccessTarget = {
     kind: "collection",
