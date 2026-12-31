@@ -424,6 +424,7 @@ import {
   saveRewrittenDraft,
   sharedRewriteJudgedIn,
 } from "../../versions/field-rewrite-copies";
+import { containerNamesOf } from "../../versions/first-version-values";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { leftOverAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
@@ -8416,6 +8417,32 @@ export class SingleMutationService extends BaseService {
                 if (!writtenFieldNames.has(name)) {
                   parentRow[name] = value;
                   seededDefaultsOverlaid = true;
+                }
+              }
+            }
+            // The Single's first document: its translations as stored, seeded
+            // defaults included, so its first version holds a value in the form
+            // the next one reads it back in. Its groups and lists stay as they
+            // were written (`first-version-values`).
+            if (
+              insertedHere &&
+              companion &&
+              companionPhysicallyExists &&
+              writeLocale !== undefined
+            ) {
+              const stored = await readCompanionLocaleValues(
+                this.adapter,
+                tx,
+                companion,
+                existingDoc.id,
+                writeLocale,
+                rows[0]
+              );
+              const containers = containerNamesOf(fieldConfigs);
+              for (const f of companion.localizedFields) {
+                if (containers.has(f.name)) continue;
+                if (Object.hasOwn(stored, f.column)) {
+                  parentRow[f.name] = stored[f.column];
                 }
               }
             }
