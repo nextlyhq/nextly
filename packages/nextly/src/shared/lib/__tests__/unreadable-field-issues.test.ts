@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FieldConfig } from "../../../collections/fields/types";
+import type { SanitizedLocalizationConfig } from "../../../domains/i18n/config/types";
 import { consoleLogger } from "../../types";
 import {
   clearFieldTypes,
@@ -14,6 +15,7 @@ import {
 } from "../../../domains/schema/field-types/field-type-registry";
 import {
   NOT_AN_ENTRY_WRITE,
+  validateDroppedFields,
   validateEntryData,
   type ValidationIssue,
 } from "../entry-validation";
@@ -26,6 +28,22 @@ import {
   issuesTheReaderMaySee,
   UNREADABLE_FIELD_ISSUE,
 } from "../unreadable-field-issues";
+
+// The site's active languages, where a test sets them; the container's
+// answer otherwise.
+const site = vi.hoisted(() => ({
+  localization: undefined as SanitizedLocalizationConfig | undefined,
+}));
+vi.mock("../../../domains/i18n/configured-locales", async importOriginal => {
+  const original =
+    await importOriginal<
+      typeof import("../../../domains/i18n/configured-locales")
+    >();
+  return {
+    ...original,
+    appLocalization: () => site.localization ?? original.appLocalization(),
+  };
+});
 
 const SLUG = "reports";
 const hidden = { read: () => false };
@@ -87,6 +105,7 @@ function told(
 }
 
 afterEach(() => {
+  site.localization = undefined;
   clearFieldFunctions();
   clearFieldTypes();
   vi.restoreAllMocks();
@@ -404,5 +423,69 @@ describe("issuesTheReaderMaySee", () => {
     expect(await told(issues, document, withDocument)).toEqual([
       UNREADABLE_FIELD_ISSUE,
     ]);
+  });
+});
+
+describe("an issue found in a language removed in Settings and kept inactive", () => {
+  it("is judged by that language's read rules, never the default's", async () => {
+    // English and German active; French removed, its content kept.
+    site.localization = {
+      locales: ["en", "de"].map(code => ({
+        code,
+        label: code,
+        rtl: false,
+        fallbackLocale: [],
+      })),
+      defaultLocale: "en",
+      fallback: false,
+    };
+    registerFieldType({
+      type: "page",
+      storage: "json",
+      component: "@acme/page/admin#Page",
+      validateEmpty: true,
+      validate: (_value, args) =>
+        args.dropped?.readable === true
+          ? `Locked block ${JSON.stringify(args.dropped.stored)} may not be removed`
+          : true,
+    });
+    // Its text readable in every language but French.
+    const body = {
+      name: "body",
+      type: "page",
+      localized: true,
+      access: { read: ({ locale }: { locale?: string }) => locale !== "fr" },
+    };
+    const fields = [
+      { name: "sections", type: "repeater", fields: [body] },
+    ] as unknown as FieldConfig[];
+    registerFieldFunctions("collection", SLUG, fields);
+    const stored = { sections: [{ id: "r1", body: "French hero" }] };
+    const dropped = (language: string) =>
+      validateDroppedFields(
+        [
+          {
+            field: body as never,
+            path: "sections[0].body",
+            origin: "sections[0].body",
+            structural: true,
+            dropped: { readable: true, stored: "French hero" },
+          },
+        ],
+        { mode: "update", write: NOT_AN_ENTRY_WRITE },
+        {},
+        stored,
+        language
+      );
+
+    // Found in German, an active language this reader may read: told.
+    const german = await told(await dropped("de"), { sections: [] }, fields);
+    expect(german.map(each => each.message)).toEqual([
+      'Locked block "French hero" may not be removed.',
+    ]);
+    // Found in French: withheld, nothing of the block named.
+    const french = await told(await dropped("fr"), { sections: [] }, fields);
+    expect(french).toEqual([UNREADABLE_FIELD_ISSUE]);
+    expect(JSON.stringify(french)).not.toContain("French hero");
   });
 });

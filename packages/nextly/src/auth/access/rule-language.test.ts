@@ -44,6 +44,7 @@ import {
   everyLanguage,
   languagesOfContent,
   readLanguagesFor,
+  storedLanguageFor,
   withRuleLanguage,
   writeAsNamedLanguagesFor,
   writeLanguagesFor,
@@ -435,5 +436,21 @@ describe("askEachLanguage", () => {
       })
     );
     expect(asked).toEqual([{ locales: ["en", "fr", "de"] }]);
+  });
+});
+
+describe("the language a stored value was found in", () => {
+  it("is that language itself, one the site no longer lists included", () => {
+    expect(storedLanguageFor(LOCALISED, "fr")).toEqual(
+      writeLanguagesFor(LOCALISED, "fr")
+    );
+    // Removed in Settings and kept inactive: never read as the default,
+    // whose rules a write naming it would be told.
+    expect(writeLanguagesFor(LOCALISED, "it").locale).toBe("en");
+    expect(storedLanguageFor(LOCALISED, "it")).toEqual({
+      locale: "it",
+      locales: ["it"],
+    });
+    expect(storedLanguageFor(undefined, "it")).toEqual({ locales: [] });
   });
 });

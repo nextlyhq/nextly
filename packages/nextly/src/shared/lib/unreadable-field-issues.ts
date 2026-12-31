@@ -24,6 +24,7 @@
  * @module shared/lib/unreadable-field-issues
  */
 import {
+  storedLanguageFor,
   withRuleLanguage,
   type RuleLanguage,
 } from "../../auth/access/rule-language";
@@ -33,9 +34,11 @@ import {
   liveFieldGroupReadPass,
   type FieldGroupFieldsSource,
 } from "../../domains/field-groups/live-read-access";
+import { appLocalization } from "../../domains/i18n/configured-locales";
 import { resolveComponentFieldMap } from "../../domains/versions/tag-component-types";
 import { consoleLogger } from "../types";
 
+import { droppedContextOf, type DroppedContext } from "./dropped-issue-context";
 import { issueOrigin, type ValidationIssue } from "./entry-validation";
 import {
   applyFieldReadAccess,
@@ -183,6 +186,89 @@ export async function issuesTheReaderMaySee(
   if (issues.length === 0 || args.reader.overrideAccess === true) {
     return issues;
   }
+  // An issue about a dropped field is judged against the stored containers
+  // it was found in, laid over the document, not the row that now holds its
+  // place (`dropped-issue-context`).
+  const { plain, dropped } = byDroppedContext(issues);
+  if (dropped.size === 0) return judgedIssues(issues, args);
+  const told = plain.length === 0 ? [] : await judgedIssues(plain, args);
+  for (const [context, found] of dropped) {
+    told.push(...(await droppedIssuesTold(found, context, args)));
+  }
+  // One word of the fields withheld, however many judgements withheld some.
+  return told.filter(
+    (issue, at) =>
+      issue !== UNREADABLE_FIELD_ISSUE || told.indexOf(issue) === at
+  );
+}
+
+/** `issues` split into those about a dropped field, by where each was found, and the rest. */
+function byDroppedContext(issues: ValidationIssue[]): {
+  plain: ValidationIssue[];
+  dropped: Map<DroppedContext, ValidationIssue[]>;
+} {
+  const plain: ValidationIssue[] = [];
+  const dropped = new Map<DroppedContext, ValidationIssue[]>();
+  for (const issue of issues) {
+    const context = droppedContextOf(issue);
+    if (context === undefined) plain.push(issue);
+    else dropped.set(context, [...(dropped.get(context) ?? []), issue]);
+  }
+  return { plain, dropped };
+}
+
+/**
+ * The read rules of `language`, where an issue was found in another
+ * language's stored value: that language as it is stored, an inactive one
+ * included (`storedLanguageFor`).
+ */
+function inLanguage(
+  language: string | undefined
+): Pick<IssueJudgement, "readLanguage"> {
+  return language === undefined
+    ? {}
+    : { readLanguage: storedLanguageFor(appLocalization(), language) };
+}
+
+/**
+ * The issues about dropped fields found in one place, as the reader may be
+ * told them: judged against the stored containers laid over the document.
+ *
+ * A judged document that mixes the write's values with the stored containers
+ * lets a rule reading a sibling decide on a value the writer sent. Where a
+ * NEVER-SHOWN STORED VALUE could decide the outcome — the same issues judged
+ * against the stored containers alone come back withheld — nothing of what
+ * they name is told: the one unreadable-field issue, with no details. Where
+ * the stored containers alone name the issues, the writer was shown what they
+ * held, and the mixed judgment stands.
+ */
+async function droppedIssuesTold(
+  found: ValidationIssue[],
+  { stored, language, mixed }: DroppedContext,
+  args: IssueJudgement
+): Promise<ValidationIssue[]> {
+  if (mixed === true) {
+    const fromStored = await judgedIssues(found, {
+      ...args,
+      document: stored,
+      ...inLanguage(language),
+    });
+    if (fromStored.some(issue => issue.code === UNREADABLE_FIELD_ISSUE.code)) {
+      return [UNREADABLE_FIELD_ISSUE];
+    }
+  }
+  return judgedIssues(found, {
+    ...args,
+    document: { ...args.document, ...stored },
+    ...inLanguage(language),
+  });
+}
+
+/** {@link issuesTheReaderMaySee} for issues judged against one document. */
+async function judgedIssues(
+  issues: ValidationIssue[],
+  args: IssueJudgement
+): Promise<ValidationIssue[]> {
   // Judged by the field that found each issue, which a plugin type's
   // validator may tell somewhere else.
   const located = issues.map(issue => ({

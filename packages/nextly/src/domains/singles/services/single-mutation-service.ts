@@ -3727,6 +3727,59 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
+   * The field-group values of the pending change a publish of the Single
+   * would put live, by field and as a write sends them, read before the
+   * save's transaction (`readBeforeTransaction`): the language's pending
+   * change, and the shared part's beside it where changes are kept by part.
+   * A clear the change holds takes what the field holds, as one the save sent
+   * would, and that removal is judged inside the transaction, where a
+   * companion's readiness can only be read: the preflight discovers it from
+   * these values. Nothing where no change is pending.
+   */
+  private async pendingFieldGroupValues(args: {
+    singleMeta: DynamicSingleRecord;
+    documentId: string;
+    locale: string | undefined;
+    schemas: ComponentSchemas | null;
+  }): Promise<Record<string, unknown>> {
+    const { singleMeta, schemas } = args;
+    const ref = {
+      scopeKind: "single" as const,
+      scopeSlug: singleMeta.slug,
+      entryId: args.documentId,
+    };
+    const locale = workingDraftLocale({
+      documentLocalized: singleMeta.localized === true,
+      requestLocale: args.locale ?? null,
+      defaultLocale: this.localization?.defaultLocale ?? null,
+    });
+    const slots =
+      draftsKeptByPart() && typeof locale === "string"
+        ? [SHARED_DRAFT_SLOT, locale]
+        : [locale];
+    const values: Record<string, unknown> = {};
+    await this.readBeforeTransaction(async tx => {
+      const repo = new VersionsRepository(tx ?? this.adapter);
+      for (const slot of slots) {
+        const draft = await repo.findWorkingDraft(ref, slot);
+        if (draft === undefined) continue;
+        Object.assign(
+          values,
+          draftComponentValues(
+            snapshotRecord(draft.snapshot),
+            singleMeta.fields
+          )
+        );
+      }
+    });
+    return stripSingleComponentTags(
+      values,
+      singleMeta.fields,
+      componentSlug => schemas?.get(componentSlug)?.fields
+    );
+  }
+
+  /**
    * Updates the Single, its hooks told whether the update moves the shared
    * part (`writeMovesSharedPart`, from the Single's own fields), as they are
    * told its languages.
@@ -5270,12 +5323,39 @@ export class SingleMutationService extends BaseService {
       // waiting for a connection that cannot be released until it finishes. It also
       // keeps the refusal exactly as raised: errors leaving a transaction callback
       // pass through the adapter's error classification, which rewraps anything that
-      // is not already a `DatabaseError`.
-      await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
-        fields: fieldConfigs,
-        data: componentFieldData,
-        locale: options.locale,
-      });
+      // is not already a `DatabaseError`. The document the save writes is named
+      // besides, so the removals the payload would make are discovered here too,
+      // on the pool, with the companions of everything they take resolved beside
+      // the payload's own — the write inside the transaction can only read their
+      // verdicts, never settle them. A first write holds no stored document, so
+      // the discovery reads nothing there. A companion found not there yet is
+      // answered, since that verdict is never remembered: the write is handed it.
+      // A publish puts the pending change live with what it sends, so what that
+      // change takes is discovered beside the payload's own: the payload laid
+      // over it as the promotion lays it (`mergeComponentPatches`), a nested
+      // clear the change holds kept beside a sibling the payload sends.
+      const pendingFieldGroups =
+        singleHoldsWorkingDrafts && finalStatus === "published"
+          ? await this.pendingFieldGroupValues({
+              singleMeta,
+              documentId: String(documentId),
+              locale: options.locale,
+              schemas: singleComponentSchemas,
+            })
+          : {};
+      const preMigrationCompanions =
+        await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
+          fields: fieldConfigs,
+          data: mergeComponentPatches(
+            pendingFieldGroups,
+            componentFieldData,
+            fieldConfigs,
+            singleComponentSchemas ?? null
+          ),
+          locale: options.locale,
+          parentId: String(documentId),
+          parentTable: singleMeta.tableName,
+        });
 
       // The in-transaction handlers, asked once for this save: the same set
       // decides whether the documents are assembled and which handlers run,
@@ -7295,6 +7375,7 @@ export class SingleMutationService extends BaseService {
             // Single's own rows: never refused for one (`restorePolicyOf`).
             malformedIds: restorePolicyOf(options.sourceVersionNo),
             heldRowIds,
+            preMigrationCompanions,
             // The Single's write, on its transaction, so a field inside an
             // instance that reads the library judges it as the Single's own.
             // Its language and top-level payload go with it, so such a field

@@ -466,6 +466,7 @@ export type {
   PluginFieldValidateArgs,
   PluginFieldWrite,
   PluginFieldWriteCaller,
+  PluginDroppedValue,
   PluginStoredValue,
   PluginStoredValueTarget,
   PluginFieldInstance,

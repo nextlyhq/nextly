@@ -55,6 +55,17 @@ export { isVerifiedNextlyPackage } from "./plugins/plugin-label";
  * API: only the test entries export it.
  */
 export { presetGrantsContentAction } from "./auth/role-presets";
+
+/**
+ * A field group's or an entity's companion readiness verdict as this process holds it, read and
+ * forgotten: for a test that makes a worker cold for one companion, as a process that never
+ * resolved it is, rather than one a boot's warm-up already answered. @internal Not a runtime
+ * API: only the test entries export it.
+ */
+export {
+  cachedCompanionReadiness,
+  forgetCompanionReadiness,
+} from "./domains/i18n/runtime/companion-readiness";
 // The answer's states, declared beside the card helpers that draw them.
 export type { WidgetLoadResult } from "./plugins/test-widget-card";
 

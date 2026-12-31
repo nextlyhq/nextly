@@ -37,11 +37,16 @@ import {
   openRemovalFor,
   type OpenRemovalReader,
 } from "../breakpoint-removal/lock-acceptance";
+import { asDocument } from "../component-store-source";
 
 import { storedFormsOnce } from "./added-undefined-ids";
 import { documentOf, type LayersLockUnjudged } from "./blocks-composition";
 import { isForest } from "./blocks-document";
-import { LAYERS_LOCK_CHANGED, pageLockMessage } from "./layers-lock-wording";
+import {
+  LAYERS_LOCK_CHANGED,
+  pageLockMessage,
+  unreadableDropLockMessage,
+} from "./layers-lock-wording";
 
 /**
  * Whether a field path names a top-level field. A stored value can be read
@@ -111,7 +116,9 @@ function layersLockIssuesFor(
  * inside a group or a repeater, and a translated field whose language store is
  * not ready. The write is kept, and `onUnjudged` is told so the server log says
  * which document went unprotected and why. Any other failure to read
- * propagates and fails the write, rather than passing a write unjudged.
+ * propagates and fails the write, rather than passing a write unjudged. A
+ * field dropped with its row or group whose stored value can't be read is
+ * refused instead, since the drop takes whatever it held.
  */
 export async function layersLockIssues(
   value: unknown,
@@ -128,6 +135,10 @@ export async function layersLockIssues(
   migration?: MigrationSource
 ): Promise<PluginFieldIssue[]> {
   if (!judgesLayersLocks(args) || args.write === undefined) return [];
+  // Dropped with its row or group: judged against what core read it held.
+  if (args.dropped !== undefined) {
+    return droppedLockIssues(args, label, args.dropped, migration);
+  }
   if (!isTopLevel(args.path)) {
     onUnjudged?.({
       field: args.path,
@@ -171,6 +182,35 @@ export async function layersLockIssues(
     return [];
   }
   return layersLockIssuesFor(changes, args.path, label);
+}
+
+/**
+ * A field dropped with its row or group, judged by the locks the stored
+ * value held: a locked block dropped that way is refused, as one removed
+ * from the field itself is. A stored value that can't be read is refused
+ * too: what it held may be locked, and the drop would take it unchecked.
+ */
+function droppedLockIssues(
+  args: PluginFieldValidateArgs,
+  label: string,
+  dropped: NonNullable<PluginFieldValidateArgs["dropped"]>,
+  migration: MigrationSource | undefined
+): PluginFieldIssue[] {
+  if (!dropped.readable) {
+    return [
+      {
+        path: args.path,
+        code: LAYERS_LOCK_CHANGED,
+        message: `${label}: ${unreadableDropLockMessage()}`,
+      },
+    ];
+  }
+  const held = asDocument(dropped.stored);
+  if (held === null) return [];
+  const changes = layersLockChanges(null, upgradedBy(migration)(held));
+  return changes.length === 0
+    ? []
+    : layersLockIssuesFor(changes, args.path, label);
 }
 
 /**

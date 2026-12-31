@@ -18328,6 +18328,8 @@ export class CollectionMutationService extends BaseService {
       malformedIds?: "refuse" | "keep";
       /** See `SaveComponentDataParams.heldRowIds`: a publish of a held change. */
       heldRowIds?: () => ReadonlySet<string>;
+      /** See `SaveComponentDataParams.preMigrationCompanions`: an update's preflight's answer. */
+      preMigrationCompanions?: ReadonlySet<string>;
       /** See `SaveComponentDataParams.givenIds`: a publish's writes alone. */
       givenIds?: Map<string, string>;
       manyToManyData: Record<string, string[]>;
@@ -18359,6 +18361,7 @@ export class CollectionMutationService extends BaseService {
         ...(args.sharedPartAlone ? { sharedPartAlone: true } : {}),
         malformedIds: args.malformedIds,
         heldRowIds: args.heldRowIds,
+        preMigrationCompanions: args.preMigrationCompanions,
         ...(args.givenIds === undefined ? {} : { givenIds: args.givenIds }),
         // A component instance is validated by its own pass inside the
         // field-group service, so the request has to travel with it for a
@@ -19601,6 +19604,11 @@ export class CollectionMutationService extends BaseService {
       // A version restore is held as a draft: its instances keep the row ids the version holds,
       // as the entry's own rows do (`restorePolicyOf`).
       malformedIds: restorePolicyOf(params.sourceVersionNo),
+      // What the update's preflight found not there yet: a removal is judged from the field
+      // group's own table, as the live write judges it.
+      ...(ctx.preMigrationCompanions === undefined
+        ? {}
+        : { preMigrationCompanions: ctx.preMigrationCompanions }),
       req: params.user ? { user: params.user } : {},
       // Who the write is made as, for each instance's own field rules: the
       // caller and trust the entry's own fields are judged with.
@@ -22128,6 +22136,23 @@ export class CollectionMutationService extends BaseService {
           })
         : null;
 
+      // The pending change a promotion would put live, read on the pool once
+      // for both checks made of it before the transaction opens: what goes
+      // live, and what it removes (the preflight below).
+      let pendingRead: Promise<{ snapshot: unknown } | undefined> | undefined;
+      const pendingChange = () =>
+        (pendingRead ??= this.pendingChangesToPromote({
+          collectionName: params.collectionName,
+          tableName,
+          fields,
+          manyToManyFields,
+          draftLocale: draftLocaleKey,
+          publishes: transitionNextStatus === "published",
+          rows: new Map([
+            [params.entryId, existingEntry as Record<string, unknown>],
+          ]),
+        }).then(pending => pending.get(params.entryId)));
+
       // What goes live is judged before the transaction opens: a promoted
       // working draft against the CURRENT schema, and otherwise each language
       // as it goes live. See `goingLiveIssues`.
@@ -22152,20 +22177,7 @@ export class CollectionMutationService extends BaseService {
         sweepAllLocales,
         existingEntry: existingEntry as Record<string, unknown>,
         localizedUpdate,
-        pendingChange: async () =>
-          (
-            await this.pendingChangesToPromote({
-              collectionName: params.collectionName,
-              tableName,
-              fields,
-              manyToManyFields,
-              draftLocale: draftLocaleKey,
-              publishes: transitionNextStatus === "published",
-              rows: new Map([
-                [params.entryId, existingEntry as Record<string, unknown>],
-              ]),
-            })
-          ).get(params.entryId),
+        pendingChange,
       });
       if (goingLive.length > 0) {
         throw NextlyError.validation({ errors: goingLive });
@@ -22217,12 +22229,42 @@ export class CollectionMutationService extends BaseService {
       // BEFORE the transaction opens. Inside it the probes would borrow a second
       // connection and deadlock a single-connection pool, and a NextlyError raised in
       // the callback is reclassified by the adapter into an opaque database error —
-      // so the actionable 409 would never reach the caller.
-      await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
-        fields: fields as unknown as FieldConfig[],
-        data: componentFieldData,
-        locale: params.locale,
-      });
+      // so the actionable 409 would never reach the caller. This update names its
+      // entry besides, so the removals the payload would make are discovered here
+      // too, on the pool, with the companions of everything they take resolved
+      // beside the payload's own — the write inside the transaction can only read
+      // their verdicts, never settle them. A companion found not there yet is
+      // answered, since that verdict is never remembered: the write is handed it.
+      // A promotion puts the pending change live with what the update sends, so
+      // what that change takes is discovered beside the payload's own: the
+      // payload laid over it as the fold lays it (`mergeComponentPatches`), a
+      // nested clear the change holds kept beside a sibling the payload sends.
+      const pending =
+        promoteRestoreCtx === null ? undefined : await pendingChange();
+      const pendingFieldGroups =
+        pending === undefined
+          ? {}
+          : stripSingleComponentTags(
+              draftComponentValues(
+                snapshotRecord(pending.snapshot),
+                fields as unknown as FieldConfig[]
+              ),
+              fields as unknown as FieldConfig[],
+              componentSlug => splitComponentSchemas?.get(componentSlug)?.fields
+            );
+      const preMigrationCompanions =
+        await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
+          fields: fields as unknown as FieldConfig[],
+          data: mergeComponentPatches(
+            pendingFieldGroups,
+            componentFieldData,
+            fields as unknown as FieldConfig[],
+            splitComponentSchemas ?? null
+          ),
+          locale: params.locale,
+          parentId: params.entryId,
+          parentTable: tableName,
+        });
       // The version-conflict retry re-runs the closure on a version_no conflict,
       // and the promote fold inside it rebinds these payloads (and sets the
       // pending-draft document). Capture the caller's own shaped input so each
@@ -23553,6 +23595,7 @@ export class CollectionMutationService extends BaseService {
               // A version restore writes the row ids the version holds, in instances too.
               malformedIds: restorePolicyOf(params.sourceVersionNo),
               heldRowIds,
+              preMigrationCompanions,
               // A held change published in one language: a new instance keeps
               // the id the change gave it where it is free, so a language
               // published later finds its held text under it.
@@ -23956,6 +23999,7 @@ export class CollectionMutationService extends BaseService {
                     check => check.params.operation === "update"
                   ),
                   deferredRowIds,
+                  preMigrationCompanions,
                 });
                 // Refused as a write moving the entry out of its filter is,
                 // before anything of the edit is held.

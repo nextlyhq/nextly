@@ -404,6 +404,12 @@ interface PublishPlan {
    * are promoted, their statuses written and their rules asked. Absent, every part moves.
    */
   parts?: LifecycleParts;
+  /**
+   * The companions of what the pending changes remove that are not there yet, their values still
+   * on their field groups' own tables, found before the transaction (`pendingRemovalsWarmed`) and
+   * handed to each component save in it (`SaveComponentDataParams.preMigrationCompanions`).
+   */
+  preMigrationCompanions?: ReadonlySet<string>;
 }
 
 /**
@@ -664,15 +670,11 @@ export class SinglePublishAllService extends BaseService {
           ? undefined
           : await this.readsSingle(plan.slug, options);
 
-      // Every component type's readiness, resolved before the transaction:
-      // the drafts' component values are written inside it, where a verdict
-      // can only be read, and an unknown one reads as unavailable. The payload
-      // is empty, so this warms and refuses nothing.
-      await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
-        fields: plan.fieldConfigs,
-        data: {},
-        locale: undefined,
-      });
+      // Every component type's readiness, and what the pending changes
+      // remove, resolved before the transaction: the drafts' component values
+      // are written inside it, where a verdict can only be read, and an
+      // unknown one reads as unavailable.
+      plan.preMigrationCompanions = await this.pendingRemovalsWarmed(plan);
 
       const outcome = await this.adapter.transaction(
         tx =>
@@ -3023,6 +3025,53 @@ export class SinglePublishAllService extends BaseService {
     return componentSlug => schemas.get(componentSlug);
   }
 
+  /**
+   * Every component type's readiness resolved before the publish's transaction, and what each
+   * pending change it promotes removes discovered on the pool, with the companions of everything
+   * it takes resolved, as an update's preflight discovers them
+   * (`assertLocalizedFieldGroupsWritable`): inside the transaction a verdict can only be read.
+   * Answers the companions found not there yet, their values still on their field groups' own
+   * tables, which the component saves are handed.
+   */
+  private async pendingRemovalsWarmed(
+    plan: PublishPlan
+  ): Promise<ReadonlySet<string>> {
+    const service = this.fieldGroupDataService;
+    const found = new Set<string>();
+    if (!service) return found;
+    await service.assertLocalizedFieldGroupsWritable({
+      fields: plan.fieldConfigs,
+      data: {},
+      locale: undefined,
+    });
+    const pending = await this.pendingChanges(this.adapter, plan);
+    if (pending.length === 0) return found;
+    const schemas = await resolveComponentFieldMap(plan.fieldConfigs, slug =>
+      service.getComponentFields(slug)
+    );
+    for (const draft of pending) {
+      // The component values the promotion writes of this change (`promotePendingChanges`).
+      const { components } = splitPendingChange(
+        draft.snapshot,
+        plan.singleMeta.tableName,
+        plan.singleMeta.fields,
+        plan.companion,
+        undefined,
+        slug => schemas.get(slug)
+      );
+      if (Object.keys(components).length === 0) continue;
+      const unmigrated = await service.assertLocalizedFieldGroupsWritable({
+        fields: plan.fieldConfigs,
+        data: components,
+        locale: draft.locale ?? undefined,
+        parentId: String(plan.existingDoc.id),
+        parentTable: plan.singleMeta.tableName,
+      });
+      for (const table of unmigrated) found.add(table);
+    }
+    return found;
+  }
+
   /** What the provenance recording of this service's writes needs. */
   private provenanceDeps(): SingleProvenanceDeps {
     return {
@@ -3312,6 +3361,10 @@ export class SinglePublishAllService extends BaseService {
       sharedPartAlone: draftsKeptByPart() && locale === SHARED_DRAFT_SLOT,
       givenIds,
       languageGoesWith: part.languageGoesWith,
+      // What the pending changes remove found on the pool, with the companions not there yet.
+      ...(plan.preMigrationCompanions === undefined
+        ? {}
+        : { preMigrationCompanions: plan.preMigrationCompanions }),
       req: access.user ? { user: access.user } : {},
       access,
       // The Single's write, on its transaction, so a field inside an instance
