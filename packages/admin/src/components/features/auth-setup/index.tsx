@@ -117,10 +117,9 @@ export function Setup(): JSX.Element {
                 className="h-11 rounded-md border-input font-mono"
               />
               <p className="text-xs text-muted-foreground">
-                Printed in the server&apos;s output when it started, on a line
-                beginning <code>[nextly] SETUP TOKEN</code>, or the value of{" "}
-                <code>NEXTLY_SETUP_TOKEN</code>. Run{" "}
-                <code>nextly setup-token</code> for a new one.
+                Run <code>nextly setup token --reveal</code> with the production
+                environment to get one, or use the value of{" "}
+                <code>NEXTLY_SETUP_TOKEN</code> if it is set.
               </p>
             </div>
           ) : null}
