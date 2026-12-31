@@ -30,6 +30,7 @@ import { clearPluginDependencies } from "../../plugins/plugin-dependencies";
 import { clearProxyHandlers } from "../../plugins/proxy/proxy-registry";
 import { clearPluginSubscriptions } from "../../plugins/subscription-tracker";
 import { withdrawTagExpiryLedger } from "../../runtime/cache/ledger-wiring";
+import { publishFillWaitMs } from "../../runtime/cache/use-cache-handler";
 import { consoleLogger } from "../../services/shared";
 import { container } from "../container";
 import { forgetRegisteredLocalization } from "../registered-localization";
@@ -185,6 +186,9 @@ function resetRegistrationGlobals(): void {
   // registration sets its own, and until then the default stands rather than
   // this instance's.
   resetPasswordPolicy();
+  // So is the bound on a `use cache` read's wait for a fill: the default
+  // stands until the next registration publishes its own.
+  publishFillWaitMs(undefined);
   // Hooks live in a registry that outlives the container. Registration runs
   // from config on every init, so leaving it populated means a second
   // instance in the same process appends a fresh copy of every handler and

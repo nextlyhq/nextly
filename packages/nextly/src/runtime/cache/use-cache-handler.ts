@@ -13,6 +13,7 @@
  */
 
 import { sharedEntries } from "./bounded-entries";
+import { DEFAULT_FILL_WAIT_MS } from "./cache-config";
 import { retryFailedRecordsAtRead } from "./record-retry";
 import {
   expireOrMarkStale,
@@ -51,6 +52,53 @@ const entries = () => sharedEntries<StoredEntry>("use-cache");
  */
 const writing = new Map<string, Promise<void>>();
 
+/**
+ * The bound the site set, on `globalThis` so every copy of this module that a
+ * bundler loads reads the one Nextly published at registration.
+ */
+const globalForFillWait = globalThis as {
+  __nextly_cache_fill_wait_ms?: number;
+};
+
+/** Publishes the site's bound on a read's wait for a fill; undefined restores the default. */
+export function publishFillWaitMs(ms: number | undefined): void {
+  globalForFillWait.__nextly_cache_fill_wait_ms = ms;
+}
+
+/** The bound a read waits for a fill under way: the site's, or the default. */
+function fillWaitMs(): number {
+  const ms = globalForFillWait.__nextly_cache_fill_wait_ms;
+  return typeof ms === "number" && Number.isFinite(ms) && ms >= 0
+    ? ms
+    : DEFAULT_FILL_WAIT_MS;
+}
+
+/**
+ * Waits for the write under way for `cacheKey`, if any, for at most the bound.
+ * Answers false when the bound passed first: the write then stops counting as
+ * under way, so a later read does not wait on it too. A render that never
+ * settles, or an instance frozen mid-fill, would otherwise hold every read of
+ * the key for as long as the write lasts. The write itself carries on, and
+ * stores its value if it does finish.
+ */
+async function waitForWrite(cacheKey: string): Promise<boolean> {
+  const pending = writing.get(cacheKey);
+  if (pending === undefined) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const boundPassed = new Promise<false>(resolve => {
+    timer = setTimeout(() => resolve(false), fillWaitMs());
+  });
+  const settledInTime = await Promise.race([
+    pending.then(() => true as const),
+    boundPassed,
+  ]);
+  clearTimeout(timer);
+  if (!settledInTime && writing.get(cacheKey) === pending) {
+    writing.delete(cacheKey);
+  }
+  return settledInTime;
+}
+
 /** A new stream over stored chunks, for one reader. */
 function replay(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream({
@@ -70,7 +118,9 @@ const useCacheHandler = {
     cacheKey: string,
     softTags: string[]
   ): Promise<CacheEntry | undefined> {
-    await writing.get(cacheKey);
+    // A fill still under way past the bound is answered as a miss, so the
+    // caller renders the value itself rather than wait on it any longer.
+    if (!(await waitForWrite(cacheKey))) return undefined;
     const stored = entries().get(cacheKey);
     if (stored === undefined) return undefined;
     const tags = [...stored.entry.tags, ...softTags];

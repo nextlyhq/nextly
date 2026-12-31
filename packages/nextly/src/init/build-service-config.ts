@@ -201,6 +201,13 @@ export function buildServiceConfig(
       serviceConfig.rateLimit = nextlyConfig.rateLimit;
     }
 
+    // The `use cache` handler's settings, carried so registration publishes
+    // the site's bound on a read's wait for a fill: dropped here, the
+    // default would hold whatever the config said.
+    if (!serviceConfig.cache && nextlyConfig?.cache) {
+      serviceConfig.cache = nextlyConfig.cache;
+    }
+
     // If security config not explicitly provided, use from nextly.config.ts
     if (!serviceConfig.security && nextlyConfig?.security) {
       serviceConfig.security = nextlyConfig.security;
