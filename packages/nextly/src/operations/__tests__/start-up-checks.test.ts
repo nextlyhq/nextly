@@ -730,13 +730,13 @@ describe("a long operation", () => {
 
   const long = { long: true, dryRun: true } as const;
 
-  it("is refused on an agents' door that can't hold its run to the credential that started it", async () => {
+  it("is refused on the AI apps' door, where no background run starts", async () => {
     expect(
       await refusal({
         core: [readOperation({ ...long, doors: ["site", "chat"] })],
       })
     ).toEqual([
-      'Operation "posts.list" from core: it is long-running and runs on the chat door, which can\'t hold its background run to the credential that started it',
+      'Operation "posts.list" from core: it is long-running and runs on the chat door, where AI apps only look and read and no background run starts',
     ]);
   });
 

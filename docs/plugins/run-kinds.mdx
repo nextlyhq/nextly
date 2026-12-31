@@ -3,7 +3,7 @@ title: Long-running work
 description: Declare kinds of run that do long work in steps on the jobs runner, pause and wait, run as the person who started them, and are steered only by those allowed.
 ---
 
-> **Alpha (`0.x`) — `@experimental`.** `defineRunKind`, `contributes.runKinds`, `ctx.services.runs` and the `Run*` types are new and may change once a first-party plugin uses them.
+> **Alpha (`0.x`) — `@experimental`.** `defineRunKind`, `contributes.runKinds`, `ctx.services.runs` and the `Run*` types are new and may change between alpha releases.
 
 Some work takes longer than one request, or one pass of the jobs runner, can: writing alt text for a thousand images, importing a large file, syncing with another system. A **run kind** is how a plugin declares such work. Nextly keeps each run as one record, takes its steps on the site's jobs runner a few at a time, and keeps its place between passes, so a run of any length finishes across many short passes, and a pass cut off part-way loses nothing.
 
@@ -13,6 +13,11 @@ Every run of your kinds shows up wherever runs are followed: `nextly jobs list`,
 
 ```ts
 import { defineRunKind, definePlugin } from "@nextlyhq/plugin-sdk";
+
+/** Your own work, for one entry. */
+async function reindexOne(id: string): Promise<void> {
+  // ...
+}
 
 const reindex = defineRunKind<{ ids: string[] }, { next: number }>({
   kind: "acme-search.reindex",
@@ -55,14 +60,14 @@ Each step starts from the position the last saved step returned, does a bounded 
 
 `ctx.services.runs` sees only your plugin's own kinds:
 
-| Method                            | Does                                                                                                                         |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `start({ kind, input, as })`      | Records a run queued for the jobs runner. `as` is [who starts it](#a-run-stops-with-whoever-started-it).                      |
-| `get(id)`                         | One of your runs, or `null`.                                                                                                 |
-| `list({ kind, states })`          | Your runs, newest first, 20 at a time unless told (at most 100).                                                             |
-| `cancel(id)`                      | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.              |
-| `resume(id)`                      | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped.                                     |
-| `driveNow(id, { maxDurationMs })` | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due. |
+| Method                             | Does                                                                                                                                                                              |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start({ kind, input, as, once })` | Records a run queued for the jobs runner. `as` is [who starts it](#a-run-stops-with-whoever-started-it), and `once` keeps a repeated start from making two (below).               |
+| `get(id)`                          | One of your runs, or `null`.                                                                                                                                                      |
+| `list({ kind, states })`           | Your runs, newest first, 20 at a time unless told (at most 100).                                                                                                                  |
+| `cancel(id)`                       | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.                                                                   |
+| `resume(id, { step })`             | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped. With the `step` of the run as you read it, refused as `CONFLICT` where it went on since. |
+| `driveNow(id, { maxDurationMs })`  | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due.                                       |
 
 A run of another plugin's kind, or of Nextly's own, reads as not there: `get` answers `null`, `list` leaves it out, and `cancel`, `resume` and `driveNow` refuse it as `NOT_FOUND`. Starting a kind that isn't yours is refused as `FORBIDDEN`.
 
@@ -96,36 +101,58 @@ A check that can't be made, on a database too busy to answer, is neither answer:
 
 Leave `as` out for a run nobody asked for, such as one your sweep or an event handler starts. It is held to nobody, and goes on until it ends.
 
+An AI app a person connected only looks and reads, so no run starts with its pass: such a start is refused (`FORBIDDEN`), whatever your plugin declares.
+
+Where a start may be asked for twice, as by a second press of a button, give it `once`: a token of your own, 1 to 200 characters, such as one your form was given. The same person's start with the same token answers the run it began the first time, at the same instant too, and however far that run has got. That holds on another API key or a new sign-in as well, and the run stays held to what it was first started with: if that was revoked, the run has stopped, and starting the work again takes a new token.
+
 ### Long operations
 
 A [long operation](/docs/cli/errors/background-run-failed)'s run is held the same way, to the person, to the operation's own permission, and to what they asked with: a command-line sign-in, an agent pass or an API key. Signing out, revoking the pass or its end stops the run at its next pass, and so does turning AI access off for one an agent started. Started on the person's own machine, against its own database, it is held to the person and the permission alone.
 
-So Nextly starts only when every long operation agents can reach names one stored permission and runs on doors that say what its caller came with: `site`, and not `chat`. Any other is refused as the site's operations are listed, naming the operation.
+So Nextly starts only when every long operation agents can reach names one stored permission and doesn't run on the `chat` door: AI apps start no background work. Any other is refused as the site's operations are listed, naming the operation.
 
 ## Run as the person who started it
 
 A kind that declares `runAs` runs every step as the person who started the run, or the API key they started it on:
 
 ```ts
+import { defineRunKind } from "@nextlyhq/plugin-sdk";
+
 const altText = defineRunKind<{ ids: string[] }, { next: number }>({
   kind: "acme-media.alt-text",
   runAs: { permissions: ["use-ai", "run-bulk-ai-jobs"] },
-  // ...
-  async step({ input, position, runAs }) {
-    // `runAs` is the caller, as an enforced read takes it.
-    // ...
+  async start() {
+    return { position: { next: 0 }, stage: "writing", counts: {} };
   },
-});
-
-// In your route: start it as the caller.
-await ctx.services.runs.start({
-  kind: "acme-media.alt-text",
-  input: { ids },
-  as: await ctx.caller.identity(),
+  async step({ input, position, runAs }) {
+    // Do the work for `input.ids[position.next]` here. `runAs` is the caller,
+    // as an enforced read takes it.
+    const next = position.next + 1;
+    return {
+      position: { next },
+      stage: "writing",
+      counts: {},
+      ...(next >= input.ids.length ? { finished: { result: {} } } : {}),
+    };
+  },
 });
 ```
 
-Such a kind can't be started without `as`. An AI app a person connected acts within what they allowed it, which a step's caller can't be held to, so an AI app can't start one.
+In your route, start it as the caller:
+
+```ts
+handler: async (req, ctx) => {
+  const { ids } = await req.json();
+  const run = await ctx.services.runs.start({
+    kind: "acme-media.alt-text",
+    input: { ids },
+    as: await ctx.caller.identity(),
+  });
+  return Response.json({ id: run.id }, { status: 202 });
+},
+```
+
+Such a kind can't be started without `as`.
 
 The run never keeps the person's permissions or the claims their sign-in carried. Before every step, not only every pass, Nextly rebuilds the caller as it would judge them now, and the step runs only while they still stand, as [above](#a-run-stops-with-whoever-started-it), and:
 
@@ -157,6 +184,8 @@ defineRunKind({
   },
 });
 ```
+
+`steerer.apiKeyId` is the API key they ask on, and absent for somebody who asks themselves, so a kind whose runs are started on a key can hold each run to its own.
 
 `maySteer` can only restrict: someone who may not follow the run still can't steer it, and a check that throws, or answers anything but `true`, refuses the steer with [`BACKGROUND_RUN_STEER_REFUSED`](/docs/cli/errors/background-run-steer-refused). A kind that declares none is steered by whoever may follow it. Your own routes, which steer through `ctx.services.runs`, make their own checks.
 

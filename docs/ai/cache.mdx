@@ -22,6 +22,7 @@ The key is made from the very request the model would be sent, after Nextly has 
 
 - an answer is **only reused for the person it was made for**. Another person running the same task on the same entry gets an answer of their own, even when they can read exactly the same;
 - a person who can't read the entry is refused before any answer is looked up;
+- a budget is asked only once no kept answer was found, so a used-up budget, or a model with no price, doesn't stop a repeat;
 - a field added to the never-send list changes the request, so an answer that included it is never reused;
 - any change to the entry's fields the task reads, to the task's instructions or version, to the site's instructions, or to the model a role is mapped to, means a new request, and the model is asked again.
 
@@ -89,7 +90,6 @@ The cache holds the model's answer only, never the request or the content it was
 
 ## Known limits
 
-- **A used-up budget also refuses a repeat.** Budgets are checked before anything is read or looked up, so when a budget is used up, a run is refused even if its answer is kept and would cost nothing.
 - **A removed person's answers stay until they age out.** Answers kept for a person are removed 90 days after they were last used, unless the cache is cleared sooner. No one else can be answered with them in the meantime.
 - **A fallback model's answer is never kept.** When a role's own model fails and its fallback answers, the answer is handed back but not kept, so a reused answer always comes from the model its key names.
 - **Large answers aren't kept.** An answer that takes more than 64 KiB as JSON (about 16,000 tokens of text, more than a task's answer usually is) is handed back but not kept, and the next run asks the model again.

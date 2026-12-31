@@ -37,12 +37,14 @@ import {
   applyFieldReadAccess,
   applyFieldWriteAccess,
   callerAccessGrants,
+  fieldWritesRefused,
   getFieldFunctions,
   hasFieldAccessRule,
   hidesInsideContainer,
   storedAtThisLevel,
   type EntityKind,
   type FieldFunctions,
+  type FieldPlace,
 } from "../../shared/lib/field-level-registry";
 import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
 import {
@@ -622,7 +624,14 @@ export async function unreadBy(params: {
  * exist or not, so it is created with the document and updated with it.
  * Nothing is looked up unless some field group declares a rule for it.
  */
-export async function applyInlineFieldGroupWriteAccess(params: {
+export async function applyInlineFieldGroupWriteAccess(
+  params: InstancesWritten
+): Promise<void> {
+  await judgeInstancesWritten(params);
+}
+
+/** What a write's field-group instances are judged with. */
+interface InstancesWritten {
   data: Record<string, unknown>;
   fields: readonly FieldConfig[];
   source: FieldGroupFieldsSource | undefined;
@@ -643,7 +652,55 @@ export async function applyInlineFieldGroupWriteAccess(params: {
    * would refuse asks them too, and says so.
    */
   inlineOnly?: boolean;
-}): Promise<void> {
+}
+
+/**
+ * What the field groups' own rules refuse of `data`, an update of `stored`, or a new document where
+ * none is given: each field an instance it holds sends, stored in its own table or inline, at any
+ * depth, as the save of it would ask them, by its place in `data` (`["zone", 2, "price"]`). A value
+ * sent as the writer is shown it is none, nor is one left out. An instance put in place of a stored
+ * one that holds what the writer may not change is refused whole, by its own place: the save puts
+ * the stored one back. `shown` is the document as the writer reads it, null where they may not;
+ * asked at most once, and only where a refused field is sent. `data` is left as it is.
+ */
+export async function fieldGroupWritesRefused(
+  params: Pick<InstancesWritten, "data" | "fields" | "source" | "access"> & {
+    stored?: Record<string, unknown>;
+    /** The stored document in each of its languages, for what a removal takes from all of them. */
+    storedIn?: StoredFieldGroupsInLanguages;
+  },
+  shown: () => Promise<Record<string, unknown> | null>
+): Promise<readonly FieldPlace[]> {
+  const told: InstancesTold = {
+    shown,
+    storedIn: params.storedIn,
+    refused: [],
+  };
+  await judgeInstancesWritten(
+    {
+      ...params,
+      // The walk empties a block of a kind its zone doesn't take.
+      data: detachData(params.data),
+      operation: params.stored === undefined ? "create" : "update",
+      inlineOnly: false,
+    },
+    told
+  );
+  return told.refused;
+}
+
+/** Told what a write's instances send and their rules refuse, with what its writer is shown. */
+interface InstancesTold {
+  readonly shown: () => Promise<Record<string, unknown> | null>;
+  readonly storedIn: StoredFieldGroupsInLanguages | undefined;
+  readonly refused: FieldPlace[];
+}
+
+/** The judgment both make, in place, or telling `told` of it and leaving `data` as it is. */
+async function judgeInstancesWritten(
+  params: InstancesWritten,
+  told?: InstancesTold
+): Promise<void> {
   const { access, operation } = params;
   if (access.overrideAccess) return;
   // An update creates the inline instances its stored document does not hold, so their create
@@ -660,12 +717,20 @@ export async function applyInlineFieldGroupWriteAccess(params: {
   const against = params.stored
     ? againstStored(params.data, params.stored, params.fields, fieldGroupFields)
     : undefined;
+  const judgedAs = withGrants(access, params.executor);
+  const tell = told && toldByPlace(params.data, told.refused);
+  if (tell && params.stored) {
+    await tellReplaced(
+      { ...params, stored: params.stored, access: judgedAs },
+      { fieldGroupFields, storedIn: told.storedIn, tell }
+    );
+  }
   await judgeFieldGroupInstances({
     data: params.data,
     fields: params.fields,
     fieldGroupFields,
     operation,
-    access: withGrants(access, params.executor),
+    access: judgedAs,
     // One stored in its own table is judged by the save that writes it there.
     inlineOnly,
     existing: params.stored
@@ -687,7 +752,140 @@ export async function applyInlineFieldGroupWriteAccess(params: {
     // place of another is read as it is sent.
     against,
     storedInline: against?.same,
+    ...(told &&
+      tell && {
+        told: {
+          refused: tell,
+          shown: shownInstances(params, told.shown, fieldGroupFields),
+        },
+      }),
   });
+}
+
+/**
+ * Tells of each instance `data` puts in place of a stored one that holds a value its writer may not
+ * change (`holdsProtectedValue`): the save puts the stored one back and writes nothing of the other.
+ */
+async function tellReplaced(
+  params: Pick<InstancesWritten, "data" | "fields" | "access"> & {
+    stored: Record<string, unknown>;
+  },
+  asked: {
+    fieldGroupFields: FieldGroupFieldsBySlug;
+    storedIn: StoredFieldGroupsInLanguages | undefined;
+    tell: ReturnType<typeof toldByPlace>;
+  }
+): Promise<void> {
+  const { fields, access } = params;
+  const { fieldGroupFields, storedIn, tell } = asked;
+  const { stored, taken } = instancesTakenAway(
+    params.data,
+    params.stored,
+    shapeDefinitionsIn(fields, slug => fieldGroupFields.get(slug))
+  );
+  // A field that is cleared takes its instance away too, and the save keeps what isn't theirs.
+  const replaced = taken.flatMap(({ key, value, other }) => {
+    const instance = instanceHeld(value);
+    const one = instanceHeld(other);
+    return isRecord(instance) && isRecord(one) ? [{ key, instance, one }] : [];
+  });
+  if (replaced.length === 0) return;
+  const reachedAs = new WeakMap<object, FieldGroupInstanceVisit>();
+  await forEachFieldGroupInstance(
+    stored,
+    fields,
+    fieldGroupFields,
+    reached => {
+      reachedAs.set(reached.instance, reached);
+      return Promise.resolve();
+    },
+    { declaredComponentDecides: true }
+  );
+  const translations =
+    storedIn && translationsOf(storedIn, fields, fieldGroupFields);
+  for (const { key, instance, one } of replaced) {
+    const at = reachedAs.get(one);
+    if (at === undefined) continue;
+    const { slug, inline } = at;
+    if (
+      await holdsProtectedValue(one, slug, {
+        fieldGroupFields,
+        access,
+        translations: inline ? undefined : translations,
+        inline,
+      })
+    ) {
+      tell({ instance, field: key }, [[]]);
+    }
+  }
+}
+
+/**
+ * Adds to `refused` each field refused of an instance `data` holds, by its place in `data`: the
+ * instance's own, found once for them all where the first is refused, and the field's in it. One
+ * judged by two rules is told once.
+ */
+function toldByPlace(
+  data: Record<string, unknown>,
+  refused: FieldPlace[]
+): (
+  at: Pick<FieldGroupInstanceVisit, "instance" | "field">,
+  places: readonly FieldPlace[]
+) => void {
+  const standing = new Map<object, FieldPlace>();
+  const known = new Set<string>();
+  const find = (value: unknown, at: FieldPlace): void => {
+    if (typeof value !== "object" || value === null) return;
+    standing.set(value, at);
+    if (Array.isArray(value)) {
+      value.forEach((entry, index) => find(entry, [...at, index]));
+    } else {
+      for (const [name, inner] of Object.entries(value)) {
+        find(inner, [...at, name]);
+      }
+    }
+  };
+  return ({ instance, field }, places) => {
+    if (standing.size === 0) find(data, []);
+    for (const place of places) {
+      // One in a container given as JSON text stands nowhere in `data`.
+      const whole = [...(standing.get(instance) ?? [field]), ...place];
+      const key = JSON.stringify(whole);
+      if (known.has(key)) continue;
+      known.add(key);
+      refused.push(whole);
+    }
+  };
+}
+
+/** An instance a write holds, as the walk reaches it, and the stored one it updates, by its id. */
+type ReachedInstance = Pick<
+  FieldGroupInstanceVisit,
+  "instance" | "inline" | "slug"
+> & { readonly storedId: string | undefined };
+
+/**
+ * What a write's writer is shown of an instance it holds: that instance in the document as they
+ * read it, paired as the write pairs it with the stored one, null where they aren't shown it. The
+ * document is read, and its instances paired, once for them all.
+ */
+function shownInstances(
+  { data, fields }: Pick<InstancesWritten, "data" | "fields">,
+  shown: InstancesTold["shown"],
+  fieldGroupFields: FieldGroupFieldsBySlug
+): (at: ReachedInstance) => Promise<Record<string, unknown> | null> {
+  const pair = async () => {
+    const document = await shown();
+    if (document === null) return () => null;
+    const inline = againstStored(data, document, fields, fieldGroupFields).same;
+    const own = await storedInstancesById(document, fields, fieldGroupFields);
+    return (at: ReachedInstance) =>
+      (at.inline
+        ? inline.get(at.instance)
+        : own.get(kindAndId(at.slug, at.storedId ?? ""))) ?? null;
+  };
+  let paired: ReturnType<typeof pair> | undefined;
+  return async at => (await (paired ??= pair()))(at);
 }
 
 /**
@@ -2298,8 +2496,16 @@ async function judgeFieldGroupInstances(params: {
    * created with its outer instance takes `operation`, the document's.
    */
   against?: InlineStanding;
+  /**
+   * Given, each instance is judged as it was sent and left so, and it is told where one sends a
+   * field its rules refuse, otherwise than its writer is shown it, by the field's place in it.
+   */
+  told?: {
+    refused: ReturnType<typeof toldByPlace>;
+    shown: (at: ReachedInstance) => Promise<Record<string, unknown> | null>;
+  };
 }): Promise<void> {
-  const { access, existing, against } = params;
+  const { access, existing, against, told } = params;
   const seen = {
     created: new WeakSet<object>(),
     replaced: new WeakSet<object>(),
@@ -2325,11 +2531,11 @@ async function judgeFieldGroupInstances(params: {
         storedId === undefined
           ? undefined
           : params.storedInstances?.get(kindAndId(slug, storedId));
-      const judge = (operation: "create" | "update") =>
-        applyFieldWriteAccess({
-          kind: "fieldGroup",
+      const judge = async (operation: "create" | "update") => {
+        const write = {
+          kind: "fieldGroup" as const,
           slug,
-          data: instance,
+          data: told ? detachData(instance) : instance,
           operation,
           user: access.user,
           authenticatedScope: access.authenticatedScope,
@@ -2347,7 +2553,15 @@ async function judgeFieldGroupInstances(params: {
           ...(operation === "update" && heldInline !== undefined
             ? { entry: heldInline, entryWrittenWhole: true }
             : {}),
-        });
+        };
+        if (!told) return applyFieldWriteAccess(write);
+        const refused = await fieldWritesRefused(write, async () =>
+          isNew || operation === "create"
+            ? "none"
+            : told.shown({ instance, inline, slug, storedId })
+        );
+        if (refused.length > 0) told.refused(reached, refused);
+      };
       await judge(isNew ? "create" : params.operation);
       if (asUpdateToo) await judge("update");
     },

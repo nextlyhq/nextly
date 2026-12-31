@@ -221,16 +221,24 @@ export function callerNoLongerStands(task: string): NextlyError {
   );
 }
 
-/** The task saves its result somewhere this version can't write yet. */
+/** The task keeps its result where this site can't: its Nextly hands the run no place for it. */
 export function resultTargetUnavailable(
   task: string,
   target: string
 ): NextlyError {
   return aiRunError(
     "AI_RESULT_TARGET_UNAVAILABLE",
-    `The AI task "${task}" saves its result as a ${target}, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.`,
+    `The AI task "${task}" keeps its result as a ${target}, and this version of Nextly gives it no place to. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model, and nothing was written.`,
     { task, target }
   );
+}
+
+/** The task's result is for a field the site never shows AI, or shows it in part. */
+export function resultFieldHeldBack(task: string, field: string): NextlyError {
+  return NextlyError.invalidInput({
+    message: `The AI task "${task}" can't make a result for "${field}": this site holds that field, or something in it, back from AI. Nothing was sent to a model, and nothing was written.`,
+    logContext: { reason: "ai-result-field-held-back", task },
+  });
 }
 
 /**
@@ -265,6 +273,11 @@ export interface BudgetUse {
   readonly startsAgain: string;
   /** Seconds until then, which a REST answer gives as `Retry-After`. */
   readonly retryAfterSeconds: number;
+  /**
+   * Whether the run was refused at the size it was measured at, having fit at
+   * its task's estimate: a shorter one may still go. For the log.
+   */
+  readonly measured?: boolean;
 }
 
 /**
@@ -288,7 +301,13 @@ export function budgetUsedUp(task: string, use: BudgetUse): NextlyError {
   return aiRunError(
     "AI_BUDGET_USED_UP",
     `The AI task "${task}" wasn't run: ${why} Nothing was sent to a model.`,
-    { task, budget: use.budget, used: use.used, limit: use.limit },
+    {
+      task,
+      budget: use.budget,
+      used: use.used,
+      limit: use.limit,
+      measured: use.measured === true,
+    },
     // Core answers a refusal carrying this with `Retry-After` over REST.
     { retryAfterSeconds: use.retryAfterSeconds }
   );
@@ -297,7 +316,7 @@ export function budgetUsedUp(task: string, use: BudgetUse): NextlyError {
 /**
  * A monthly budget applies to the run, and a model it may call has no price,
  * so its cost can't be estimated against the budget. Refused before anything
- * is read or sent; a price of zero is a price, for a model run locally.
+ * is sent; a price of zero is a price, for a model run locally.
  */
 export function modelNotPriced(
   task: string,
@@ -306,7 +325,7 @@ export function modelNotPriced(
 ): NextlyError {
   return aiRunError(
     "AI_MODEL_NOT_PRICED",
-    `The AI task "${task}" wasn't run: a monthly AI budget applies to it, and the model "${model}" on the AI provider "${provider}" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was read or sent to a model.`,
+    `The AI task "${task}" wasn't run: a monthly AI budget applies to it, and the model "${model}" on the AI provider "${provider}" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was sent to a model.`,
     { task, provider, model }
   );
 }

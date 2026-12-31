@@ -26,6 +26,9 @@
  *   sends to the approval page is held as an approval request on the site
  *   (`domains/agent-access/approvals`), holding the operation, the input as
  *   sent and the plan, and nothing else changes;
+ * - what an agent's run changes on a live site is counted against what one
+ *   agent may (`./count-changes`), once the rules let it go ahead or are about
+ *   to hold it, and before either; past the limit it is refused;
  * - an operation on the caller's own approval requests is handed only the
  *   requests of the CLI credential's sign-in family, which the door read
  *   from the credential it resolved; an API key's call is handed none, and
@@ -45,13 +48,21 @@
 import { z } from "zod";
 
 import { approvalsNotAvailable } from "../../cli/errors/areas/operations";
+import type { CliError } from "../../cli/errors/cli-error";
 import type { JsonValue } from "../../direct-api/types/jobs";
 import {
   approvalRequestRef,
   type ApprovalRequests,
   type HoldRequest,
 } from "../../domains/agent-access/approvals/approval-requests";
-import type { ApprovalItem } from "../../domains/agent-access/approvals/types";
+import type {
+  ApprovalItem,
+  ApprovalRequestRow,
+} from "../../domains/agent-access/approvals/types";
+import type {
+  AgentChangeLimit,
+  CountedRun,
+} from "../../domains/agent-access/limits/agent-changes";
 import { approvalAnswerOf } from "../../domains/agent-access/policy/approval-answer";
 import {
   approvalGroupOf,
@@ -92,6 +103,13 @@ import type {
 import { respondAccepted, respondAction } from "../response-shapes";
 
 import type { CommandDoorCaller } from "./authenticate";
+import {
+  changesTakenFor,
+  countingRuns,
+  oneRowPerLimit,
+  runAsked,
+  type TakeChanges,
+} from "./count-changes";
 import { PLAN_OPERATIONS } from "./discovery/document";
 import type { CommandDoorSiteReads } from "./site-state";
 
@@ -355,7 +373,8 @@ export function approvedRunApprovals(
  * never reaches the page, and is refused naming it should one. Nor is the
  * run of an operation that takes a secret input (a provider's key): the
  * request would keep the secret in the site's records until it is decided,
- * so such a run is refused naming the page instead, and nothing is kept.
+ * so such a run is refused naming the page instead, and nothing is kept. What
+ * the run changes is counted (`take`) before it is held.
  */
 function holdAtPage(
   caller: CommandDoorCaller,
@@ -363,13 +382,14 @@ function holdAtPage(
   environment: PolicyEnvironment,
   origin: string,
   approvals: () => ApprovalRequests,
-  takesSecret: boolean
+  op: ListedOperation,
+  take: TakeChanges
 ): OnPage {
   return async (question, answer) => {
     if (question.dryRun) return { kind: "run" };
-    if (takesSecret) return null;
+    if ((op.secretInputs ?? []).length > 0) return null;
     if (caller.kind !== "cli" || question.heldPlan === null) return null;
-    const request = await approvals().hold({
+    const asked: HoldRequest = {
       caller: heldCallerOf(caller.credential),
       door: DOOR,
       environment,
@@ -382,9 +402,50 @@ function holdAtPage(
           answer
         ),
       ],
-    });
-    return { kind: "hold", approval: approvalRequestRef(request, origin) };
+    };
+    const held = await holdCounted(approvals(), asked, take, [
+      runAsked(op, question),
+    ]);
+    return "uncounted" in held
+      ? { kind: "refuse", error: held.uncounted }
+      : { kind: "hold", approval: approvalRequestRef(held.request, origin) };
   };
+}
+
+/**
+ * Holds `asked`, what `runs` change counted right before a new request is
+ * made: the request, or why they may not be counted, with nothing held. Asking
+ * again for what waits already is not counted, since it makes no new request;
+ * and where an identical request is made at the same moment, the one answered
+ * with the other's gives its count back.
+ *
+ * @experimental
+ */
+export async function holdCounted(
+  approvals: ApprovalRequests,
+  asked: HoldRequest,
+  take: TakeChanges,
+  runs: readonly CountedRun[]
+): Promise<
+  { readonly request: ApprovalRequestRow } | { readonly uncounted: CliError }
+> {
+  const refused: { by: CliError | null } = { by: null };
+  try {
+    const request = await approvals.hold(asked, async () => {
+      const taken = await take(runs, "once-approved");
+      if (taken.error !== null) {
+        refused.by = taken.error;
+        throw taken.error;
+      }
+      return taken.giveBack;
+    });
+    return { request };
+  } catch (error) {
+    if (refused.by !== null && error === refused.by) {
+      return { uncounted: refused.by };
+    }
+    throw error;
+  }
 }
 
 /**
@@ -537,6 +598,10 @@ export async function commandDoorCallOf(
  */
 export function refusalOf(error: unknown): NextlyError {
   if (!NextlyError.is(error)) return NextlyError.forbidden();
+  // The command line's reading of one of Nextly's own errors: that error goes
+  // out, with what it says for a program, such as when to try again.
+  const { cause } = error;
+  if (NextlyError.is(cause) && cause.code === error.code) return cause;
   if (Object.hasOwn(NEXTLY_ERROR_STATUS, error.code)) return error;
   return new NextlyError({
     code: error.code,
@@ -674,6 +739,8 @@ export interface CommandDoorCallContext {
   readonly access: CommandDoorAccess;
   readonly origin: string;
   readonly deps: CommandDoorRunDeps & CommandDoorEnvironmentRead;
+  /** What agents may change, counted before a run goes ahead or is held. */
+  readonly changes: AgentChangeLimit;
 }
 
 /**
@@ -686,7 +753,7 @@ export async function runAtCommandDoor(
   call: CommandDoorCall,
   context: CommandDoorCallContext
 ): Promise<Response> {
-  const { caller, access, origin, deps } = context;
+  const { caller, access, origin, deps, changes } = context;
   const list = await deps.operations();
   const op = list.byId(call.operation);
   if (op === undefined || !op.doors.includes(DOOR)) {
@@ -694,6 +761,12 @@ export async function runAtCommandDoor(
   }
   const actor = await deps.actorFor(caller);
   const environment = await environmentOf(deps);
+  const take = changesTakenFor({
+    caller,
+    credential: actor.credential,
+    environment,
+    changes,
+  });
   const outcome = await list.run(
     {
       operation: op.id,
@@ -703,22 +776,28 @@ export async function runAtCommandDoor(
       ...(call.dryRun === true ? { dryRun: true } : {}),
     },
     {
-      approval: siteApprovals(
-        actor.credential,
-        access,
-        environment,
-        deps.approvals === undefined
-          ? null
-          : holdAtPage(
-              caller,
-              call.input,
-              environment,
-              origin,
-              deps.approvals,
-              (op.secretInputs ?? []).length > 0
-            )
+      approval: countingRuns(
+        siteApprovals(
+          actor.credential,
+          access,
+          environment,
+          deps.approvals === undefined
+            ? null
+            : holdAtPage(
+                caller,
+                call.input,
+                environment,
+                origin,
+                deps.approvals,
+                op,
+                take
+              )
+        ),
+        op,
+        take
       ),
       ...runDependenciesOf(actor, list, caller, origin, deps),
+      activity: oneRowPerLimit(actor.activity, { caller, changes }),
     }
   );
   return answerOf(op, outcome);

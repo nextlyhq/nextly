@@ -29,12 +29,13 @@ export interface UsersReadDb {
 }
 
 /**
- * The executor a role lookup should run on, when the handle exposes one.
+ * The executor a role or permission lookup should run on, when the handle
+ * exposes one.
  *
  * `undefined` lets the lookup fall back to the global executor, which is
  * correct for the single-instance case and is what a plain adapter gives.
  */
-function executorOf(db: UsersReadDb): unknown {
+export function executorOf(db: UsersReadDb): unknown {
   const candidate = db as { getDrizzle?: () => unknown };
   return typeof candidate.getDrizzle === "function"
     ? candidate.getDrizzle()

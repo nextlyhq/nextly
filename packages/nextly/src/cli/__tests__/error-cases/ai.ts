@@ -73,7 +73,7 @@ export const AI_CASES = {
   AI_RESULT_TARGET_UNAVAILABLE: () =>
     runError(
       "AI_RESULT_TARGET_UNAVAILABLE",
-      `The AI task "${TASK}" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.`
+      `The AI task "${TASK}" keeps its result as a suggestion, and this version of Nextly gives it no place to. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model, and nothing was written.`
     ),
   AI_IMAGE_INPUT_UNAVAILABLE: () =>
     runError(
@@ -88,7 +88,7 @@ export const AI_CASES = {
   AI_MODEL_NOT_PRICED: () =>
     runError(
       "AI_MODEL_NOT_PRICED",
-      `The AI task "${TASK}" wasn't run: a monthly AI budget applies to it, and the model "llama3.2" on the AI provider "ollama" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was read or sent to a model.`
+      `The AI task "${TASK}" wasn't run: a monthly AI budget applies to it, and the model "llama3.2" on the AI provider "ollama" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was sent to a model.`
     ),
   AI_PROVIDER_REFUSED: () =>
     runError(

@@ -1250,6 +1250,23 @@ export { mayWriteEntry } from "./plugins/entry-write-access";
 // that check does not judge. Here for `@nextlyhq/plugin-sdk` to publish.
 export { fieldPartsHaveEditRules } from "./plugins/field-parts-rules";
 export type { FieldPartsCheck } from "./plugins/field-parts-rules";
+// What somebody is shown of the suggestions AI made for an entry: only one for a field they may
+// change, and are shown the whole of, as of each field it was made from. Here for
+// `@nextlyhq/plugin-sdk` to publish.
+export {
+  // And whom the record of what AI put in an entry's fields is for.
+  aiFieldsShownTo,
+  aiSuggestionsShownTo,
+  aiSuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+// Which waiting suggestions have nothing left to wait beside, for the clean-up of whoever keeps them.
+export { aiSuggestionsLeftBehind } from "./domains/ai/ai-suggestions-left-behind";
+export type { AISuggestionPlace } from "./domains/ai/ai-suggestions-left-behind";
 // The person a plugin's notice kind reads as, asked about by id: core's own
 // notices' reader, so a plugin's notice and core's are read as one person.
 // Here for `@nextlyhq/plugin-sdk` to publish.
@@ -1476,6 +1493,20 @@ export type {
   AITaskResultTarget,
   AITaskShape,
 } from "./plugins/ai-tasks/types";
+// @experimental Running an AI task from a plugin's code as a route's caller or
+// a run's starter, judged as `nextly.ai.run` judges them. Here for
+// `@nextlyhq/plugin-sdk` to publish. See `plugins/ai-tasks/run-as`.
+export {
+  aiTaskStatusAs,
+  checkBulkAIJobAs,
+  describeAITask,
+  runAITaskAs,
+} from "./plugins/ai-tasks/run-as";
+export type {
+  AITaskDescribed,
+  AITaskRunAsked,
+} from "./plugins/ai-tasks/run-as";
+export type { AIRunOutput } from "./domains/ai/ai-service";
 // @experimental What a plugin declares in `contributes.operations`, and the
 // facts each states: its risk level, its effects and the doors it runs on,
 // with the schema interface its input and output meet. Types only; the

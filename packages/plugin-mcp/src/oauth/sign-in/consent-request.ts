@@ -29,6 +29,10 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
+import type { ToolsDo } from "../../admin/contract";
+import { declaredInputs } from "../../tools/served";
+import { toolsDo } from "../../tools/what-they-do";
+
 import { returnToApp } from "./answers";
 import { beginAgain } from "./authorize-request";
 import {
@@ -57,6 +61,8 @@ export interface AskAnswer {
   readonly levels: readonly AccessLevel[];
   readonly aboveAsked: readonly AccessLevel[];
   readonly draftsWithheld: Offer["draftsWithheld"];
+  /** What the endpoint's tools do, which the levels are said by. */
+  readonly tools: ToolsDo;
   readonly content: readonly (Offer["content"][number] & {
     readonly label: string;
   })[];
@@ -144,6 +150,7 @@ export async function consentRequest(
     levels,
     aboveAsked: levels.filter(level => !isWithinLevel(level, asked.level)),
     draftsWithheld,
+    tools: toolsDo(declaredInputs(ctx)),
     content: await labelled(ctx, content),
     mostContent: MAX_CEILING_COLLECTIONS,
     startAgain: beginAgain(held.request, address),

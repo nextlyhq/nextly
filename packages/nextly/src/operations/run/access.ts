@@ -379,6 +379,7 @@ async function maySteerRun(
   if (runs?.maySteer === undefined) return true;
   return runs.maySteer(id, {
     id: caller.person.id,
+    ...(caller.apiKeyId === undefined ? {} : { apiKeyId: caller.apiKeyId }),
     holds: permission => caller.holds(permission),
   });
 }

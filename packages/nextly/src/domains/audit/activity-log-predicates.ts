@@ -47,7 +47,7 @@ import {
   type ActivitySource,
   type ActorKind,
 } from "./actor-kinds";
-import { AGENT_READ_ROWS } from "./agent-read-rows";
+import { AGENT_READ_ROWS, NOT_AGENT_READ_ROWS } from "./agent-read-rows";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
 import { AGENT_READ_KIND_READING } from "./kind-readings";
 import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
@@ -154,14 +154,6 @@ function securityTypeCondition(types: readonly ActivityType[]): Condition {
   );
 }
 
-/** An activity row that is not an agent's read. `action` is never NULL. */
-const notAgentRead: Part = {
-  or: [
-    { column: "action", op: "!=", value: "read" },
-    { and: [absent("agentName"), absent("agentSessionId")] },
-  ],
-};
-
 /** The content subject kinds, `collection` and `single`, with their Types. */
 const CONTENT_SUBJECTS = Object.entries(CONTENT_ACTIVITY_KINDS) as [
   "collection" | "single",
@@ -207,7 +199,7 @@ function activityTypeCondition(types: readonly ActivityType[]): Condition {
   );
   return anyOf(
     types.includes(AGENT_READ_KIND_READING.type) ? AGENT_READ_ROWS : null,
-    byKind === null ? null : allOf(notAgentRead, byKind ?? undefined)
+    byKind === null ? null : allOf(NOT_AGENT_READ_ROWS, byKind ?? undefined)
   );
 }
 

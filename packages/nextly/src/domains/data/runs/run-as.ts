@@ -37,7 +37,7 @@
 
 import { withLookupsThatFail } from "../../../auth/access/lookup-failures";
 import { holdsPermissionAnswer } from "../../../auth/access/route-gate-adapters";
-import { sessionEpochOfCaller } from "../../../auth/authenticated-caller";
+import { credentialOfCaller } from "../../../auth/authenticated-caller";
 import { apiKeyScopeFrom, scopeKeyId } from "../../../auth/authenticated-scope";
 import type { CliCredentialPurpose } from "../../../auth/cli-credentials/purposes";
 import type {
@@ -62,7 +62,12 @@ import type {
   ApiKeyService,
   ApiKeyStanding,
 } from "../../auth/services/api-key-service";
-import { databaseRunAs, type UsersReadDb } from "../../jobs/job-run-as";
+import type { RBACAccessControlService } from "../../auth/services/rbac-access-control-service";
+import {
+  databaseRunAs,
+  executorOf,
+  type UsersReadDb,
+} from "../../jobs/job-run-as";
 import type { MetaService } from "../../meta/services/meta-service";
 
 import type { RunCredential, RunStarter } from "./run-credential";
@@ -309,27 +314,35 @@ async function standingKey(
   };
 }
 
-/** The services a site hands its runs' checks, so each is asked on the run's own database. */
-export interface RunAsServices {
-  keys?: Pick<ApiKeyService, "keyStandingById">;
+/**
+ * The services of the installation a run belongs to that judge its starter and
+ * what they started it with. Each is named, so an installation that hands in
+ * its own leaves none to the process.
+ */
+export interface RunAsSite {
+  /** Looks up the key a run was started on. */
+  keys: Pick<ApiKeyService, "keyStandingById">;
   /** Where the command line's, agents' and AI apps' credentials are kept. */
-  credentials?: CredentialStandingStore;
-  meta?: Pick<MetaService, "getEntry">;
+  credentials: CredentialStandingStore;
+  /** Where the AI access setting is kept. */
+  meta: Pick<MetaService, "getEntry">;
+  /** The access rules the installation's collections and Singles declare. */
+  rules: Pick<RBACAccessControlService, "getRegisteredTarget">;
 }
 
 /**
  * The reads the site itself answers: the users table and the person's roles
  * on `db` (the jobs runner's run-as reads), the key service's lookup by id,
  * the credential store's rows by the rule their door asks, the AI access
- * setting, and the one access decision for a permission. A site hands in its
- * own services; left out, as the command line leaves them, they are the
- * process's. A permission whose lookup fails throws rather than reading as
- * one not held.
+ * setting, and the one access decision for a permission, which reads the
+ * person's roles and permissions on `db` too. An installation hands in its own
+ * services, so its runs are judged by its own keys, credentials, AI access,
+ * grants and rules, also while another installation is the one registered in
+ * the process; left out, as the command line leaves them, they are the
+ * process's. A lookup that fails throws rather than reading as something not
+ * held.
  */
-export function liveRunAsReads(
-  db: UsersReadDb,
-  services: RunAsServices = {}
-): RunAsReads {
+export function liveRunAsReads(db: UsersReadDb, site?: RunAsSite): RunAsReads {
   const people = databaseRunAs(db);
   return {
     person: async userId => {
@@ -350,7 +363,13 @@ export function liveRunAsReads(
       return answer.ok ? { ...answer, sessionEpoch } : answer;
     },
     keyStanding: keyId =>
-      (services.keys ?? getService("apiKeyService")).keyStandingById(keyId),
+      // A key's grants rest on its maker's roles: roles that can't be read
+      // leave the key unjudged, not a key that holds less.
+      withLookupsThatFail(() =>
+        site === undefined
+          ? getService("apiKeyService").keyStandingById(keyId)
+          : site.keys.keyStandingById(keyId, { meta: site.meta })
+      ),
     credentialRefusal: async (credential, userId) => {
       // Loaded where a run was started with one: most never are, and the
       // credential service brings the signing of tokens with it.
@@ -358,7 +377,7 @@ export function liveRunAsReads(
         "../../../auth/cli-credentials/service"
       );
       return credentialRefusal(
-        services.credentials ?? (await processCredentials()),
+        site?.credentials ?? (await processCredentials()),
         { id: credential.id, purpose: credential.kind, userId },
         Date.now()
       );
@@ -368,14 +387,13 @@ export function liveRunAsReads(
         "../../agent-access/caller/agent-key-access"
       );
       return (
-        (await agentKeyRefusalNow(
-          services.meta ?? getService("metaService")
-        )) !== null
+        (await agentKeyRefusalNow(site?.meta ?? getService("metaService"))) !==
+        null
       );
     },
     holds: (caller, permission) =>
       withLookupsThatFail(async () => {
-        const rules = getRBACService();
+        const rules = site === undefined ? getRBACService() : site.rules;
         // Asked without it, the decision refuses everybody: no answer about
         // this person, so it is none here.
         if (rules === undefined) {
@@ -386,7 +404,9 @@ export function liveRunAsReads(
         return holdsPermissionAnswer(
           permission,
           readAccessCaller(caller),
-          rules
+          rules,
+          // Asked for on each check: a schema change replaces the handle.
+          executorOf(db)
         );
       }),
   };
@@ -401,9 +421,9 @@ async function processCredentials(): Promise<CredentialStandingStore> {
 }
 
 /**
- * Who a run is started by, and with what, from the caller a plugin route
- * hands: the person's id, and the key they came on or the session epoch they
- * were signed in at. A key's scope that names no key (one assembled by hand),
+ * Who a run is started by, and with what, from the caller a plugin route or
+ * an operation's run hands: the person's id, and the key, the session or the
+ * command-line credential they came with. A key's scope that names no key (one assembled by hand),
  * and a person authentication didn't make a caller of, can't be judged again
  * at each pass, so each is refused rather than run as somebody assumed.
  */
@@ -425,26 +445,13 @@ export function starterOf(caller: ReadCaller): RunStarter {
     }
     return { startedBy, credential: { kind: "api-key", id } };
   }
-  const sessionEpoch = sessionEpochOfCaller(caller);
-  if (sessionEpoch === undefined) {
+  const credential = credentialOfCaller(caller);
+  if (credential === undefined) {
     throw NextlyError.invalidInput({
       message:
         "A run is started by somebody signed in to ask for it, as their request's own caller says.",
       logContext: { reason: "run-starter-not-signed-in" },
     });
   }
-  return { startedBy, credential: { kind: "session", sessionEpoch } };
-}
-
-/** The fields core itself gives a caller's `user` (`buildUserContext`). */
-const OWN_USER_FIELDS = new Set(["id", "name", "email", "roles", "role"]);
-
-/**
- * Whether `caller`'s sign-in carried claims of its own, which a rule may
- * decide on: anything on its user beyond what core itself gives one.
- */
-export function carriesClaims(caller: ReadCaller): boolean {
-  return Object.entries(caller.user).some(
-    ([field, value]) => value !== undefined && !OWN_USER_FIELDS.has(field)
-  );
+  return { startedBy, credential };
 }

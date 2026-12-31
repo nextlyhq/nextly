@@ -1540,6 +1540,48 @@ export { fieldPartsHaveEditRules } from "nextly";
 export type { FieldPartsCheck } from "nextly";
 
 /**
+ * @experimental What a route's caller is shown of the suggestions AI made for
+ *   one entry (`AISuggestionAsked`: the field, the value proposed, the
+ *   fields it was made from and the person it was made for): the field's value
+ *   now and whether an accept is live at once (`AISuggestionShown`), or null for one they aren't to be told of. They are shown one where
+ *   they may change its field, and are shown the whole of that field and of
+ *   every field it was made from, by today's rules; and where one of those has
+ *   changed since, or its run was given an input, only as the person it was
+ *   made for. Null is the one answer
+ *   for every reason, an entry that isn't there included, so a route passes it
+ *   on as "not found" and never counts it. `aiSuggestionToAccept` answers one of them for its person to
+ *   accept (`AISuggestionToAccept`): the same of it, and a `save` that puts
+ *   the value proposed in the field as their own draft, or as their own live
+ *   save where the entry keeps none (`goesLive`), with what the plugin
+ *   writes of its own in the same transaction. Tell the person before a save that goes live. An API key is
+ *   refused; whether anybody else acts for the person is the route's to ask
+ *   first.
+ */
+export { aiSuggestionsShownTo, aiSuggestionToAccept } from "nextly";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "nextly";
+
+/**
+ * @experimental The fields of one entry that a route's caller is shown there
+ *   and may change, any waiting draft in place: whom to tell of what AI put in
+ *   them. None for an entry that isn't there or that they may not read.
+ */
+export { aiFieldsShownTo } from "nextly";
+
+/**
+ * @experimental Which waiting AI suggestions have nothing left to wait beside
+ *   (`AISuggestionPlace`: a collection, an entry id and a field): the field is
+ *   no longer the collection's, or the entry was deleted for good. An entry in
+ *   the trash is still there. For the clean-up of a plugin that keeps
+ *   suggestions; it asks nobody's permission.
+ */
+export { aiSuggestionsLeftBehind } from "nextly";
+export type { AISuggestionPlace } from "nextly";
+
+/**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
  * The component-registration runtime lives on `@nextlyhq/plugin-sdk/admin`.
  *
@@ -2300,6 +2342,25 @@ export function defineAITask<
 >(task: AITaskDeclaration<Input, Output>): AITaskDeclaration<Input, Output> {
   return task;
 }
+
+/**
+ * @experimental Run an AI task from a plugin's own code, as somebody.
+ *
+ * `runAITaskAs` runs it as a route's `await ctx.caller.identity()`, or as the
+ * `runAs` a run kind's step is handed, judged as any caller of
+ * `nextly.ai.run`: never as trusted code. `aiTaskStatusAs` says whether
+ * they may run it on a collection, `checkBulkAIJobAs` refuses a caller who may
+ * not run bulk AI jobs, and `describeAITask` says what a registered task is,
+ * or undefined where there is none by that name. Held experimental
+ * until a feature runs its tasks through them.
+ */
+export {
+  aiTaskStatusAs,
+  checkBulkAIJobAs,
+  describeAITask,
+  runAITaskAs,
+} from "nextly";
+export type { AIRunOutput, AITaskDescribed, AITaskRunAsked } from "nextly";
 
 /**
  * @experimental Operations: what a plugin adds to Nextly's one operation list,

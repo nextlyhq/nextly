@@ -40,6 +40,15 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
         .filter(row => row.connectionId === connectionId)
         .map(row => ({ ...row }));
     },
+    async findForConnections(connectionIds) {
+      return [...rows.values()]
+        .filter(
+          row =>
+            row.connectionId !== null &&
+            connectionIds.includes(row.connectionId)
+        )
+        .map(row => ({ ...row }));
+    },
     async standingOf(userId) {
       return accounts.has(userId)
         ? (accounts.get(userId) ?? null)

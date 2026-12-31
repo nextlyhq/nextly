@@ -140,7 +140,8 @@ describe("a decimal as text", () => {
     const shared = withDecimalsByValue(
       new Map(),
       fields as unknown as FieldConfig[],
-      new Map()
+      new Map(),
+      "sqlite"
     ).get("rate");
     expect(shared).toBeDefined();
     const doc = (value: unknown, at: unknown) => ({

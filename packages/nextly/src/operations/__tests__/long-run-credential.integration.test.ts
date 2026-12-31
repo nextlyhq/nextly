@@ -13,6 +13,8 @@
  *   run goes on a minute later, once it can.
  * - A run a person started that keeps no credential, as an earlier version recorded one, stops and
  *   says to start it again; one nobody started goes on.
+ * - An AI app's pass starts none, since an app only looks and reads. A run recorded as started
+ *   with one is held to it all the same.
  * - A database without the column is named as behind, and reading or starting a run says to run
  *   `nextly migrate`.
  *
@@ -53,7 +55,10 @@ import {
   runAsResolver,
   type RunAsReads,
 } from "../../domains/data/runs/run-as";
-import type { RunCredential } from "../../domains/data/runs/run-credential";
+import type {
+  RunCredential,
+  RunStartedWith,
+} from "../../domains/data/runs/run-credential";
 import { NO_HELD_EFFECTS } from "../../domains/data/runs/run-held-effects";
 import {
   STARTED_WITH_UNKNOWN_ERROR,
@@ -222,9 +227,24 @@ async function install(dialect: TestDialect) {
     }),
     /** A run of the stub export, started by Ed with `credential`. */
     start: async (credential: RunCredential, items = 5): Promise<string> => {
-      const outcome = await ask(STUB_EXPORT, { items }, credential);
+      // An AI app's pass starts none, so a run of one is recorded as another's is.
+      const recorded = credential.kind === "ai-app-pass";
+      const outcome = await ask(
+        STUB_EXPORT,
+        { items },
+        recorded ? { kind: "local-owner" } : credential
+      );
       expect(outcome).toMatchObject({ status: "started" });
-      return outcome.job?.id ?? "";
+      const id = outcome.job?.id ?? "";
+      if (recorded) {
+        const kept = (await record.get(id))?.startedWith as RunStartedWith;
+        await adapter.updateCount(
+          DATA_RUNS_TABLE,
+          { started_with: { ...kept, credential } },
+          byId(id)
+        );
+      }
+      return id;
     },
     passOf: async (id: string) => {
       expect(await runPass(await nextPass(id))).toBe(true);
@@ -619,6 +639,21 @@ describe.each(getConfiguredTestDialects())(
       expect(nobodys.startedWith).toBeNull();
       await site.passOf(nobodys.id);
       expect((await site.record.get(nobodys.id))?.state).toBe("done");
+    });
+
+    it("isn't started on an AI app's pass, which stands and whose person holds the permission", async () => {
+      const site = await install(dialect);
+      const { credentialId } = await aiAppPass(site);
+      const refused = await site.ask(
+        STUB_EXPORT,
+        { items: 1 },
+        { kind: "ai-app-pass", id: credentialId }
+      );
+      expect(refused).toMatchObject({
+        status: "failed",
+        error: { code: "FORBIDDEN" },
+      });
+      expect(await site.record.list({ limit: 10 })).toEqual([]);
     });
 
     it("isn't recorded for a person without what they started it with", async () => {

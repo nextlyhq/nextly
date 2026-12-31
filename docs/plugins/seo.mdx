@@ -2536,6 +2536,10 @@ import { notFoundLogged } from "@nextlyhq/plugin-seo/next";
 
 declare function getPost(slug: string): Promise<{ title: string } | null>;
 
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
+
 export default async function Post({
   params,
 }: {
@@ -2552,14 +2556,23 @@ And log the addresses no route matches with a catch-all at the root of `app`, wh
 
 ```tsx
 // src/app/[...missing]/page.tsx
+import { Suspense } from "react";
 import { notFoundLogged } from "@nextlyhq/plugin-seo/next";
 
-export default async function Missing(): Promise<never> {
+async function Missing(): Promise<never> {
   return notFoundLogged();
+}
+
+export default function MissingPage() {
+  return (
+    <Suspense>
+      <Missing />
+    </Suspense>
+  );
 }
 ```
 
-`notFoundLogged` reads the request before it answers, so the answer is made for each request and never kept from a build. With Cache Components on, Next.js then refuses to build the catch-all unless `Missing` renders inside `<Suspense>` from the page, as any part of a page that reads the request must. A not-found answered while the page renders is sent with status 200 and a `noindex` tag rather than a 404, as Next.js answers every request-time not-found under Cache Components; it is logged either way. A site with an optional catch-all at its root (`app/[[...slug]]`) has no addresses left for this one: pass the helper to that route instead.
+`notFoundLogged` reads the request before it answers, so the answer is made for each request and never kept from a build. With Cache Components on, as in a new project, any part of a page that reads the request must render inside `<Suspense>`, or Next.js refuses to build the catch-all. Without Cache Components, export `Missing` itself as the page. A not-found answered while the page renders is sent with status 200 and a `noindex` tag rather than a 404, as Next.js answers every request-time not-found under Cache Components; it is logged either way. A site with an optional catch-all at its root (`app/[[...slug]]`) has no addresses left for this one: pass the helper to that route instead.
 
 #### With Next.js's `global-not-found` page
 
@@ -3014,8 +3027,17 @@ export async function generateMetadata({
   return seoMetadata(`/integrations/${name}`);
 }
 
-export default function IntegrationPage() {
-  return <h1>Integration</h1>;
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
+
+export default async function IntegrationPage({
+  params,
+}: {
+  params: Promise<{ name: string }>;
+}) {
+  const { name } = await params;
+  return <h1>{name}</h1>;
 }
 ```
 

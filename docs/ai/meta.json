@@ -8,6 +8,9 @@
     "providers",
     "test",
     "runs",
+    "suggestions",
+    "versions",
+    "jobs",
     "instructions",
     "cache",
     "usage"

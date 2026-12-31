@@ -27,6 +27,8 @@ export interface RunView {
    */
   stage: string | null;
   counts: RunCounts | null;
+  /** How many steps it has saved, a pause among them. */
+  step: number;
   /** Where its next step starts. */
   position: RunJson | null;
   /** The input it was started with. */
@@ -57,6 +59,7 @@ export function runViewOf(run: DataRunView): RunView {
     state: run.state,
     stage: run.stage,
     counts: run.counts,
+    step: run.step,
     position: run.position,
     input: run.input,
     result: run.result,

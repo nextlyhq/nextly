@@ -1,5 +1,9 @@
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import type { CheckedAiAppPass } from "../../auth/cli-credentials/ai-app-passes";
 import type { AuthLimitAnswer } from "../../auth/pipeline/types";
+import type { AiAppAgent } from "../../domains/agent-access/caller/ai-app-agent";
+import type { AIAccessLevel } from "../../domains/ai/ai-contract";
+import type { PluginToolCall } from "../../operations/run/tool-call";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 import type { AuthUser } from "../../types/auth";
 import type { PermissionSlug } from "../contributions";
@@ -66,6 +70,23 @@ export interface PluginRouteContext extends PluginContext {
    * `principal` is not `required` when nobody of that kind is signed in.
    */
   principal: Principal | null;
+  /**
+   * @experimental The AI app whose pass the request came with, on a route that
+   * takes them (`acceptsPass`); absent for every other caller. `user` and
+   * `caller` are then null: what the handler does for the app it does inside
+   * `agent.asPerson`, once for each thing the app asks.
+   */
+  agent?: AiAppAgent;
+  /**
+   * @experimental Record one call of a tool this route serves to AI agents in
+   * the activity log, once it has ended: refused calls and reads too. Core names
+   * who called and through which app or key; the route says which tool, the
+   * names of the inputs it declares, the document, how it ended and the request
+   * ID it answered with, and never what an input held. It never throws, and
+   * answers within two seconds whatever becomes of the row, so wait for it
+   * before answering. Absent where the request names nobody a row could.
+   */
+  recordToolCall?: (call: PluginToolCall) => Promise<void>;
   /** Path parameters captured from `:param` segments in the route's path. */
   params: Record<string, string>;
 }
@@ -112,6 +133,13 @@ export interface PluginRouteCaller {
    * to the user that owns it.
    */
   apiKeyId?: string;
+  /**
+   * @experimental The site's AI access level now, present only for an API key
+   * marked as an agent's. Core shuts such a key out while the level is Off, and
+   * above that holds it to its own permissions alone: a route that lets agents
+   * change something asks this, and takes no change at Read only.
+   */
+  agentLevel?(): Promise<AIAccessLevel>;
   /**
    * Verified non-canonical claims from the caller's token — a tenant, a plan,
    * an entitlement. Present when the token carried any.
@@ -212,6 +240,47 @@ export interface PluginRouteRateLimit {
 }
 
 /**
+ * @experimental What a route that takes AI apps' passes declares
+ * (`PluginRoute.acceptsPass`).
+ */
+export interface PluginRoutePassDoor {
+  /**
+   * The author's word that the handler does what an app asks only inside
+   * `ctx.agent.asPerson`, with the person it is handed. A route that doesn't
+   * give it stops the app from starting.
+   *
+   * With it the author says that, for a request with a pass, the handler:
+   * - reaches content through services and the Direct API alone, as the person
+   *   it is handed, never `as: "system"`, with `overrideAccess: true` or
+   *   through `ctx.db`;
+   * - does all of it within the request, and queues nothing that acts for the
+   *   person later;
+   * - hands neither the agent nor the person on to anything that outlives it.
+   *
+   * It is a word, and a plugin is trusted code: core holds the agent to the
+   * pass and to its request, and leaves the rest to who gives it.
+   */
+  readonly actsOnlyThroughAgent: true;
+  /**
+   * The door's address as `ctx.auth.aiAppPasses.registerAudience` answered it
+   * in `init`, or null where the site has none: the route then takes no pass.
+   */
+  audience(): string | null;
+  /**
+   * Whether the plugin's own record of the connection still lets it be used.
+   * Asked with the pass, before the route runs and again before each thing
+   * the app does.
+   */
+  stands(ctx: PluginContext, pass: CheckedAiAppPass): Promise<boolean>;
+  /**
+   * The `WWW-Authenticate` of a 401 at this route, for a request that presented
+   * nothing (`none`) or a credential that isn't good (`invalid`). The same for
+   * every such request: it says where to sign in, never what was wrong.
+   */
+  challenge(credential: "none" | "invalid"): string;
+}
+
+/**
  * @public A single HTTP route contributed by a plugin. Answers at
  * `/plugins/<plugin-name><path>` under the existing catch-all, so its full URL
  * depends on where the app mounts that handler: a scaffolded project serves it
@@ -289,6 +358,13 @@ export interface PluginRoute {
    * a kind no plugin registers, stops the app from starting.
    */
   principal?: PluginRoutePrincipal;
+  /**
+   * @experimental Take AI apps' passes at this route, beside the credentials it
+   * takes already. In force only where the app lists the plugin in
+   * `auth.aiAppPassPlugins`; without that the route is as if it weren't here.
+   * Needs `checksAccess: true`.
+   */
+  acceptsPass?: PluginRoutePassDoor;
   /**
    * @experimental Apply a per-IP rate limit, counted for THIS route alone.
    *

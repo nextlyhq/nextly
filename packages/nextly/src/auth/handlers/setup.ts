@@ -294,7 +294,7 @@ export async function handleSetupStatus(
 function tokenRequiredResponse(request: Request): Response {
   return setupTokenError(
     request,
-    "A valid setup token is required. Find it in the server's output, or set NEXTLY_SETUP_TOKEN."
+    "A valid setup token is required. Run nextly setup token --reveal against this install's database for one, or set NEXTLY_SETUP_TOKEN."
   );
 }
 

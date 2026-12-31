@@ -28,7 +28,7 @@ export function startedByOf(
 /**
  * How each run in flight started, by the object its steps share for that run
  * alone (the pipeline's step dependencies, made afresh for every run). The
- * budget step sees the run's request and notes it here; the usage step,
+ * permissions step sees the run's request and notes it here; the usage step,
  * handed only the run's record, reads it back. Held weakly, so a run's entry
  * goes with the run.
  */
@@ -45,7 +45,7 @@ export function noteRunStart(
 /**
  * How the run sharing `perRun` started, as {@link noteRunStart} noted it.
  * Every run the ledger records was admitted, and every admitted run passed
- * the budget step that notes it, so a run with no note is refused as a fault
+ * the permissions step that notes it, so a run with no note is refused as a fault
  * rather than recorded under a guess.
  */
 export function runStartOf(perRun: object): RunStart {

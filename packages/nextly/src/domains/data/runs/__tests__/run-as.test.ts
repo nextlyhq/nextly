@@ -11,7 +11,10 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { madeByAuthentication } from "../../../../auth/authenticated-caller";
+import {
+  carriesClaims,
+  madeByAuthentication,
+} from "../../../../auth/authenticated-caller";
 import {
   apiKeyScopeFrom,
   keyOfScope,
@@ -21,12 +24,7 @@ import type { CliCredentialRefusal } from "../../../../auth/cli-credentials/serv
 import { buildUserContext } from "../../../../auth/user-context";
 import { agentKeyAttribution } from "../../../agent-access/caller/agent-key";
 import type { ApiKeyStanding } from "../../../auth/services/api-key-service";
-import {
-  carriesClaims,
-  runAsResolver,
-  starterOf,
-  type RunAsReads,
-} from "../run-as";
+import { runAsResolver, starterOf, type RunAsReads } from "../run-as";
 import {
   startedWithOf,
   type RunCredential,
@@ -406,7 +404,7 @@ describe("what a run keeps of its start", () => {
 
   it("takes the person with the key they came on or the epoch they were signed in at, and refuses anybody it can't hold a run to", () => {
     const user = { id: "u1" };
-    expect(starterOf(madeByAuthentication({ user }, EPOCH))).toEqual(
+    expect(starterOf(madeByAuthentication({ user }, SESSION))).toEqual(
       startedWith(SESSION)
     );
     const authenticatedScope = apiKeyScopeFrom({
@@ -429,8 +427,13 @@ describe("what a run keeps of its start", () => {
       })
     ).toThrow(/names no key/);
     expect(() => starterOf({ user: { id: "" } })).toThrow(/with a person/);
-    // Known, and not signed in: by hand, a copy, or with no epoch said.
-    const made = madeByAuthentication({ user }, EPOCH);
+    // The command line's own, as the door that took it says.
+    const pass: RunCredential = { kind: "agent-pass", id: "pass-1" };
+    expect(
+      starterOf(madeByAuthentication({ user: { id: "u1" } }, pass))
+    ).toEqual(startedWith(pass));
+    // Known, and not signed in: by hand, a copy, or with nothing said of it.
+    const made = madeByAuthentication({ user }, SESSION);
     for (const caller of [
       { user },
       { ...made },

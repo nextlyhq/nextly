@@ -1,11 +1,11 @@
 /**
- * `nextly setup token` — give an operator a usable setup token without
- * reading the server's output.
+ * `nextly setup token` — make the token that opens first-administrator setup
+ * in production.
  *
- * In production, until an install has an administrator, setup needs the
- * token a server start prints once. On a platform whose output is hard to
- * reach, this replaces it against the install's own database; the previous
- * token stops working. With `--generate`, it makes a value suitable for
+ * In production, until an install has an administrator, setup needs a token.
+ * A server start never makes one, so that none reaches a host's logs: this
+ * command does, against the install's own database, in place of any earlier
+ * one, which stops working. With `--generate`, it makes a value suitable for
  * `NEXTLY_SETUP_TOKEN` instead and touches nothing.
  *
  * The token is printed only with `--reveal`, in text and in the `--json`
@@ -175,9 +175,9 @@ function setupTokenLines(made: MadeToken, reveal: boolean): string[] {
         `To make one and print it, run \`${revealCommand(made.made)}\`.`,
       ]
     : [
-        "Replaced this install's setup token in its database; the one before no longer works.",
+        "Made a new setup token in this install's database; any earlier one no longer works.",
         "The new token is not printed, so terminal logs and transcripts don't keep it.",
-        `To replace it again and print the new one, run \`${revealCommand(made.made)}\`.`,
+        `To make another and print it, run \`${revealCommand(made.made)}\`.`,
       ];
 }
 

@@ -1,4 +1,4 @@
-import type { PluginContext } from "@nextlyhq/plugin-sdk";
+import type { PluginContext, PluginTransaction } from "@nextlyhq/plugin-sdk";
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import type { PluginInsert } from "@nextlyhq/plugin-sdk/schema";
 
@@ -59,7 +59,13 @@ export function ledgerRowOf(
     agentId: record.agentId,
     startedBy: start.startedBy,
     jobId: start.jobId,
-    result: RESULT_OF[record.result],
+    // An answer kept as a suggestion waits for a person; a reused one cost
+    // nothing and stays what it was.
+    result:
+      record.result === "answered" &&
+      (record.kept?.suggestionId ?? null) !== null
+        ? "waiting"
+        : RESULT_OF[record.result],
   };
 }
 
@@ -147,7 +153,7 @@ export async function writeLedgerRow(
  * discarded, so a decision changes neither the month's spend nor its runs.
  */
 export async function updateRunResult(
-  db: PluginContext["db"],
+  db: PluginContext["db"] | PluginTransaction,
   runId: string,
   result: Extract<LedgerResult, "kept" | "discarded">
 ): Promise<boolean> {

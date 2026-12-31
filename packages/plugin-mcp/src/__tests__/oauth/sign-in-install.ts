@@ -40,6 +40,7 @@ import type {
 } from "../../oauth/sign-in/parts";
 import { buildMcpPlugin } from "../../plugin";
 import { ownerOf, permissionId, type Handlers } from "../helpers";
+import type { KeptSite } from "../scratch-database";
 
 export const HOST = "cms.example.com";
 export const ISSUER: string = `https://${HOST}`;
@@ -201,22 +202,28 @@ export async function endInstall(): Promise<void> {
   vi.unstubAllEnvs();
 }
 
-/** A database that outlives a start, and where the start writes its files. */
-export type KeptSite = Required<
-  Pick<CreateTestNextlyOptions, "adapter" | "basePath">
->;
-
 /**
  * Boot an install with every sign-in part, `parts` in place of the usual
  * ones, on a site configured at `address`, or with no address when null. On a
  * database of its own, or on `kept`: as it was left by a start whose owner
- * `ownerId` names, or empty.
+ * `ownerId` names, or empty. With {@link CONTENT}, or `content` in its place.
  */
 export async function bootSignIn(
   dialect: TestDialect,
   parts: Partial<SignInParts> = {},
   address: string | null = ISSUER,
-  { kept, ownerId: known }: { kept?: KeptSite; ownerId?: string } = {}
+  {
+    kept,
+    ownerId: known,
+    content = CONTENT,
+  }: {
+    kept?: KeptSite;
+    ownerId?: string;
+    content?: Pick<
+      CreateTestNextlyOptions,
+      "collections" | "singles" | "localization"
+    >;
+  } = {}
 ): Promise<SignInInstall> {
   vi.stubEnv("NEXT_PUBLIC_APP_URL", address ?? undefined);
   const recorder = new WatchedRecorder();
@@ -243,10 +250,6 @@ export async function bootSignIn(
       consentPage: CONSENT_PAGE,
       fetchDocument,
       storageHosts: () => ["media.example.org"],
-      doorTakesPasses: true,
-      holdToCeiling: async () => {
-        throw new Error("no door here takes a pass");
-      },
       ...parts,
     }
   );
@@ -254,7 +257,7 @@ export async function bootSignIn(
   const handle = await createTestNextly({
     dialect,
     ...kept,
-    ...CONTENT,
+    ...content,
     pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
     plugins: [
       {

@@ -160,10 +160,9 @@ const MAX_PERMISSION_NAME_LENGTH = 100;
  * The doors agents reach that hand a background run the credential its caller
  * came with, so each pass of the run can ask after it again. Only these may
  * serve a long operation: a run started through any other would go on after
- * the pass that asked for it was taken away. A door joins them in the change
- * that hands its caller's credential to the run path
- * (`OperationRunDependencies.startedWith`), which refuses one that doesn't.
- * Frozen, so nothing that imports it can widen it.
+ * the pass that asked for it was taken away. The chat door isn't one, and is
+ * no candidate: AI apps look and read there, and the run path refuses them a
+ * long operation too. Frozen, so nothing that imports it can widen it.
  */
 export const DOORS_THAT_BIND_RUNS: readonly Door[] = Object.freeze([
   "site",
@@ -767,7 +766,7 @@ const longProblems: DefinitionCheck = op => {
       .filter(door => !DOORS_THAT_BIND_RUNS.includes(door))
       .map(
         door =>
-          `it is long-running and runs on the ${door} door, which can't hold its background run to the credential that started it`
+          `it is long-running and runs on the ${door} door, where AI apps only look and read and no background run starts`
       ),
     ...(op.permission?.kind === "permission"
       ? []
