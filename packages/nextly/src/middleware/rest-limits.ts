@@ -9,6 +9,9 @@
  * - an API key that resolves spends that key's own budget (`apiKeys.rateLimit`),
  *   once;
  * - a request carrying neither spends its address's budget, as before;
+ * - a session on a plugin route whose handler counts its own callers
+ *   (`rateLimit: "handler"`) spends nothing here; a key there still spends its
+ *   own budget, which is its owner's setting for the key wherever it is used;
  * - one carrying neither from an address the server cannot resolve spends a
  *   ceiling shared by all of them, except on an auth route, which its own
  *   limits judge.
@@ -201,6 +204,9 @@ class RestLimits implements RestLimitDecider {
     const operation = operationOf(request.method);
     const user = await this.readers.sessionUser(request);
     if (user !== null) {
+      // Counted by the route's handler, by the rules its plugin declares, so
+      // its calls leave the budget the admin's own requests spend alone.
+      if (target === "handler") return null;
       return this.count(request, {
         key: `ratelimit:session:${user}:${operation}`,
         limit: this.settings.sessions[operation],

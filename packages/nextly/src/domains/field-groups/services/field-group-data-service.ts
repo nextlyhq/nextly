@@ -83,7 +83,11 @@ export class FieldGroupDataService {
     return (await this.getComponentDefinition(slug, executor))?.fields ?? null;
   }
 
-  /** See `FieldGroupRegistryService.getColumnsNamedApart`. */
+  /**
+   * The columns of every stored field group whose names are not their fields' own, or undefined
+   * where they are not known without a read of their own; see
+   * `FieldGroupRegistryService.getColumnsNamedApart`.
+   */
   getColumnsNamedApart(): Promise<readonly string[] | undefined> {
     return this.registryService.getColumnsNamedApart();
   }

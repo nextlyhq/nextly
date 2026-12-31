@@ -20,7 +20,7 @@ import type { DocumentPanelProps } from "@admin/components/features/entries/Entr
 import { useHistoryAddress } from "@admin/components/features/versions/history-address";
 import { historyEnabledFrom } from "@admin/components/features/versions/history-enabled";
 import { useHistoryOffered } from "@admin/components/features/versions/history-offered";
-import { documentApiAddress } from "@admin/hooks/useEntryJSON";
+import { documentApiAddress } from "@admin/lib/document-api-address";
 import type { SingleAdminOptions } from "@admin/types/entities";
 
 /** The panel's props that are about the Single itself. */

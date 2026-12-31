@@ -379,6 +379,24 @@ describe("Direct API - Media Operations", () => {
         expect.any(Object)
       );
     });
+
+    it("finds folders by their IDs, or by an ID or a name, and never under a parent as well", async () => {
+      const found = [{ id: "f1", name: "Photos" }];
+      mocks.mediaService.findFolders.mockResolvedValue(found);
+
+      for (const search of [{ ids: ["f1", "f2"] }, { idOrName: "Photos" }]) {
+        expect(await nextly.media.folders.list(search)).toEqual(found);
+        expect(mocks.mediaService.findFolders).toHaveBeenLastCalledWith(
+          { ids: undefined, idOrName: undefined, ...search },
+          expect.any(Object)
+        );
+      }
+      await expect(
+        nextly.media.folders.list({ parent: "f1", idOrName: "Photos" })
+      ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+      expect(mocks.mediaService.findFolders).toHaveBeenCalledTimes(2);
+      expect(mocks.mediaService.listSubfolders).not.toHaveBeenCalled();
+    });
   });
 
   describe("media.folders.create()", () => {

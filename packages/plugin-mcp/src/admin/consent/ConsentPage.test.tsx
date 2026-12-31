@@ -879,6 +879,12 @@ describe("a request that can't go on", () => {
       "This site doesn’t let anyone connect this app. Nothing was shared.",
     ],
     [
+      "MCP_SIGN_IN_OFF",
+      {},
+      "Sign-in is off",
+      "No AI app can connect to this site yet.",
+    ],
+    [
       CLOSED,
       { reason: "off", mayChange: false },
       "AI apps can’t connect to Harbor Café",
