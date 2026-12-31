@@ -74,11 +74,11 @@ import {
   type PolicyEnvironment,
 } from "../../domains/agent-access/policy/policy";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
-import type { RunCredential } from "../../domains/data/runs/run-credential";
 import {
   personOnlyRefusal,
   type CommandDoorCredentialKind,
 } from "../../domains/command-door/door-level";
+import type { RunCredential } from "../../domains/data/runs/run-credential";
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import type {

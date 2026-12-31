@@ -41,8 +41,8 @@ import type {
   DataRunState,
 } from "../../../schemas/data-runs/types";
 
-import { holdUntil } from "./run-hold";
 import type { RunStartedWith } from "./run-credential";
+import { holdUntil } from "./run-hold";
 import type { RunCounts, RunJson } from "./run-kinds";
 
 /** The database surface the repository needs; the adapter satisfies it. */
