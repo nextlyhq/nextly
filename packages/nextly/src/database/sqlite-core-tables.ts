@@ -1042,6 +1042,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "step" INTEGER NOT NULL DEFAULT 0,
       "plan_digest" TEXT,
       "started_by" TEXT,
+      "started_with" TEXT,
       "on_behalf_of" TEXT,
       "site_role" TEXT,
       "backup_id" TEXT,
