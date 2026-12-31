@@ -19,7 +19,7 @@
  * @module domains/schema/migrate/core-delete-rules
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { sql, type Table } from "drizzle-orm";
+import { getTableName, isTable, sql, type Table } from "drizzle-orm";
 import { getTableConfig as mysqlTableConfig } from "drizzle-orm/mysql-core";
 import { getTableConfig as pgTableConfig } from "drizzle-orm/pg-core";
 import { getTableConfig as sqliteTableConfig } from "drizzle-orm/sqlite-core";
@@ -139,10 +139,26 @@ function deleteRuleChangesIn(
   );
 }
 
+/** What the core upgrade does before its push, and what the push then meets. */
+export interface BeforeCorePush {
+  /** The statements run first, in order, in one transaction. Often none. */
+  readonly statements: readonly string[];
+  /**
+   * The push's tables as a plan made before those statements have run must
+   * declare them, so that it plans what the push will: each changed key under
+   * the rule the database still holds. Declared with its new rule, the key
+   * would read as a change the push has left to make.
+   */
+  readonly plannedOver: (
+    bundle: Record<string, unknown>
+  ) => Record<string, unknown>;
+}
+
 /**
- * On PostgreSQL, the delete rules among `ops` changed before the core push,
- * with nextly's own statements: each key dropped and declared again under the
- * name it holds, all in one transaction, so no key is ever left out.
+ * On PostgreSQL, the delete rules among `ops` go before the core push, with
+ * nextly's own statements: each key dropped and declared again under the name
+ * it holds, all in one transaction, so no key is ever left out. The upgrade
+ * and its preview both read this one answer.
  *
  * drizzle-kit names a PostgreSQL key `…_fkey`, where a database an earlier
  * release made holds `…_fk`. It takes such a key for its own while the two
@@ -151,13 +167,74 @@ function deleteRuleChangesIn(
  * the key it reads agrees with its own, as every unchanged key does. MySQL's
  * and SQLite's pushes carry the change themselves.
  */
-export async function changeDeleteRulesBeforePush(
-  db: unknown,
+export function beforeCorePush(
   dialect: SupportedDialect,
   ops: readonly Operation[]
+): BeforeCorePush {
+  const changes = dialect === "postgresql" ? deleteRuleChangesIn(ops) : [];
+  return {
+    statements: changes.flatMap(change => [
+      ...changeForeignKeyActionStatements(change, "postgresql"),
+    ]),
+    plannedOver: bundle =>
+      changes.length === 0 ? bundle : withRulesStillHeld(bundle, changes),
+  };
+}
+
+/** Where a PostgreSQL table keeps the keys its columns declare. */
+const PG_INLINE_KEYS = Symbol.for("drizzle:PgInlineForeignKeys");
+
+/**
+ * `bundle` with each changed key declared under the rule it has now. The
+ * tables are copies: the core definitions themselves are never changed.
+ */
+function withRulesStillHeld(
+  bundle: Record<string, unknown>,
+  changes: readonly ChangeForeignKeyActionOp[]
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(bundle).map(([key, table]) => {
+      if (!isTable(table)) return [key, table];
+      const own = changes.filter(
+        change => change.tableName === getTableName(table)
+      );
+      return [key, own.length === 0 ? table : withKeysAsHeld(table, own)];
+    })
+  );
+}
+
+/** A copy of `table` whose keys on `changes`' columns have the rule changed from. */
+function withKeysAsHeld(
+  table: Table,
+  changes: readonly ChangeForeignKeyActionOp[]
+): object {
+  const keys = pgTableConfig(table as never).foreignKeys.map(key => {
+    const columns = key.reference().columns.map(column => column.name);
+    const change = changes.find(
+      each => columns.length === 1 && columns[0] === each.columnName
+    );
+    if (change === undefined) return key;
+    return Object.assign(
+      Object.create(Object.getPrototypeOf(key) as object) as object,
+      key,
+      { onDelete: change.fromOnDelete.toLowerCase() }
+    );
+  });
+  return Object.assign(
+    Object.create(Object.getPrototypeOf(table) as object) as object,
+    table,
+    { [PG_INLINE_KEYS]: keys }
+  );
+}
+
+/**
+ * Runs `statements` in one transaction of `db`'s, for a caller that sets no
+ * bound on a wait for a busy table (`ReconcileCoreDeps.runBeforePush`).
+ */
+export async function runInOneTransaction(
+  db: unknown,
+  statements: readonly string[]
 ): Promise<void> {
-  const changes = deleteRuleChangesIn(ops);
-  if (dialect !== "postgresql" || changes.length === 0) return;
   await assertSchemaLockHeld();
   const database = db as {
     transaction: <T>(
@@ -167,13 +244,8 @@ export async function changeDeleteRulesBeforePush(
     ) => Promise<T>;
   };
   await database.transaction(async tx => {
-    for (const change of changes) {
-      for (const statement of changeForeignKeyActionStatements(
-        change,
-        "postgresql"
-      )) {
-        await tx.execute(sql.raw(markedForSchemaLock(statement)));
-      }
+    for (const statement of statements) {
+      await tx.execute(sql.raw(markedForSchemaLock(statement)));
     }
   });
 }

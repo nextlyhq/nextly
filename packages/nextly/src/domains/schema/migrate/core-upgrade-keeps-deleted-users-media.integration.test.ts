@@ -19,7 +19,9 @@
  *
  * On PostgreSQL the two keys change in one transaction before the push: a
  * failure between a key's drop and its add rolls it all back, leaving both
- * old rules in force, and the next run finishes it.
+ * old rules in force, and the next run finishes it. The step waits for a
+ * table another session holds no longer than the rest of the upgrade does,
+ * and a dry run or a status names it among what the upgrade would run.
  *
  * And on SQLite, an upgrade stopped after its first statement changes
  * nothing (it runs in one transaction), and the next run finishes it. The
@@ -47,11 +49,13 @@ import {
 } from "../../../__tests__/helpers/fresh-database";
 import { migrateCore } from "../../../cli/commands/migrate";
 import { createLogger } from "../../../cli/utils/logger";
+import { busyTableBounds } from "../busy-table/bounds";
 import { ensureSchemaEventsTable } from "../events/schema-events-ddl";
 import { lockWorld } from "../pipeline/__tests__/helpers/schema-lock-world";
 import { introspectLiveSnapshot } from "../pipeline/diff/introspect-live";
 
-import { reconcileCore } from "./core-reconcile";
+import { boundedReconcileCore } from "./core-in-development";
+import { planCoreReconcile, reconcileCore } from "./core-reconcile";
 import { resolveDataLossConsent } from "./data-loss-consent";
 
 /** What runs when the push checks the lock before a statement; set per test. */
@@ -400,7 +404,12 @@ async function withMigrated045Site(
   dialect: SupportedDialect,
   body: (site: {
     connection: Connection;
-    migrate: () => ReturnType<typeof migrateCore>;
+    migrate: (
+      given?: Partial<Parameters<typeof migrateCore>[0]>
+    ) => ReturnType<typeof migrateCore>;
+    adapter: DrizzleAdapter;
+    /** Another session on the same database. */
+    beside: () => Promise<DrizzleAdapter>;
   }) => Promise<void>
 ): Promise<void> {
   const world = await lockWorld(dialect, { fresh: true });
@@ -414,7 +423,9 @@ async function withMigrated045Site(
     await storeTwoUsersLibraries(connection, dialect);
     await body({
       connection,
-      migrate: () =>
+      adapter,
+      beside: () => world.connect(),
+      migrate: given =>
         migrateCore({
           extensionSchema: undefined,
           dialect,
@@ -426,6 +437,7 @@ async function withMigrated045Site(
           lockWaitMs: 30_000,
           ensureLedger: () => ensureSchemaEventsTable(adapter),
           consent: CONSENT,
+          ...given,
         }),
     });
   } finally {
@@ -502,6 +514,121 @@ describe.each(availableDialects().filter(dialect => dialect === "postgresql"))(
         const next = await migrate();
         expect(next.coreChanged).toBe(true);
         expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+      });
+    });
+  }
+);
+
+/** Short enough for a test, long enough for a second try after the pause. */
+const BRIEF = busyTableBounds({
+  env: { NEXTLY_LOCK_TIMEOUT: "1", NEXTLY_LOCK_TIMEOUT_TOTAL: "8" },
+});
+
+describe.each(availableDialects().filter(dialect => dialect === "postgresql"))(
+  "the upgrade's delete-rule step while another session holds a table (%s)",
+  dialect => {
+    it.each(["nextly migrate", "a development start"])(
+      "gives up within its bound through %s, with both old rules in place, and finishes later",
+      async road => {
+        await withMigrated045Site(
+          dialect,
+          async ({ connection, migrate, adapter, beside }) => {
+            const notices: string[] = [];
+            const notify = (line: string) => void notices.push(line);
+            const run = () =>
+              migrate(
+                road === "nextly migrate"
+                  ? { busyTable: { bounds: BRIEF, notify } }
+                  : {
+                      reconcileCoreFn: boundedReconcileCore(
+                        adapter,
+                        BRIEF,
+                        notify
+                      ),
+                    }
+              );
+            // A transaction that only read the second table, so the step has
+            // changed the first key by the time it waits.
+            const other = await beside();
+            let release = () => {};
+            const released = new Promise<void>(resolve => (release = resolve));
+            let holding = () => {};
+            const held = new Promise<void>(resolve => (holding = resolve));
+            const holder = other.transaction(async tx => {
+              await tx.execute("SELECT id FROM media_folders");
+              holding();
+              await released;
+            });
+            let ended: unknown;
+            const first = run().then(
+              () => "finished",
+              (error: unknown) => error
+            );
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              await held;
+              ended = await Promise.race([
+                first,
+                new Promise(resolve => {
+                  timer = setTimeout(() => resolve("still waiting"), 15_000);
+                }),
+              ]);
+            } finally {
+              clearTimeout(timer);
+              release();
+              await holder;
+              await first;
+              await other.disconnect();
+            }
+            expect(ended).toMatchObject({ code: "NEXTLY_TABLE_BUSY" });
+            expect(textOf(ended)).toContain("media_folders");
+            // Each try that ended said so while it waited.
+            expect(notices.join("\n")).toContain("media_folders");
+            expect(await rulesOf(connection, dialect)).toEqual(RULES_BEFORE);
+
+            await run();
+            expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+          }
+        );
+      }
+    );
+  }
+);
+
+describe.each(availableDialects())(
+  "the plan a dry run and a status read of the same upgrade (%s)",
+  dialect => {
+    it("is one a run carries out, never an upgrade called unsupported", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        const plan = () =>
+          planCoreReconcile({
+            db: connection.db,
+            dialect,
+            planWithoutDiff: true,
+          });
+        const planned = await plan();
+        expect(planned.unsupported).toBeUndefined();
+        expect(planned.statements.length).toBeGreaterThan(0);
+        // Read-only.
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_BEFORE);
+
+        if (dialect === "postgresql") {
+          // Run by hand in the order it lists them, the statements reach what
+          // this version declares, with nothing listed twice or left out.
+          expect(planned.statements.slice(0, 4)).toEqual([
+            expect.stringMatching(/"media" DROP CONSTRAINT/),
+            expect.stringMatching(/"media" ADD CONSTRAINT.*SET NULL/i),
+            expect.stringMatching(/"media_folders" DROP CONSTRAINT/),
+            expect.stringMatching(/"media_folders" ADD CONSTRAINT.*SET NULL/i),
+          ]);
+          for (const statement of planned.statements) {
+            await connection.run(statement);
+          }
+        } else {
+          await migrate();
+        }
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+        expect((await plan()).statements).toEqual([]);
       });
     });
   }

@@ -62,9 +62,10 @@ import { coreTableWithLiveContributions } from "../services/core-table-contribut
 
 import { fillCoreData } from "./core-data-steps";
 import {
-  changeDeleteRulesBeforePush,
+  beforeCorePush,
   deleteRuleChanges,
   describeDeleteRuleLeft,
+  runInOneTransaction,
 } from "./core-delete-rules";
 import {
   bundleCarryingRetiredColumns,
@@ -223,6 +224,12 @@ export interface ReconcileCoreDeps {
     schema: Record<string, unknown>
   ) => Promise<{ statementsExecuted: string[] }>;
   /**
+   * Runs what goes before the push (`beforeCorePush`) as one transaction, for a
+   * caller that bounds how long a statement waits for a table another session
+   * holds. Absent, they run in a transaction of `db`'s with no bound.
+   */
+  runBeforePush?: (statements: readonly string[]) => Promise<unknown>;
+  /**
    * Injectable for tests. Default: `planFreshPush` over the same bundle: the
    * statements the push would run, which a dry run names.
    */
@@ -352,20 +359,27 @@ export async function reconcileCore(
       // yet live stays out; adding it is the app migration stream's.
       // A changed delete rule goes first on PostgreSQL, where the push
       // cannot carry it on a database an earlier release made.
-      await changeDeleteRulesBeforePush(db, dialect, pushOps);
+      const { statements: first } = beforeCorePush(dialect, pushOps);
+      if (first.length > 0) {
+        await (deps.runBeforePush ?? (all => runInOneTransaction(db, all)))(
+          first
+        );
+      }
       const result = await applyCore(dialect, db, bundle);
+      const executed = first.length + result.statementsExecuted.length;
 
       // 2. Bootstrap the ledger out-of-band, after applyCore and before
       //    recording, so the record has a table to go to, and record the
       //    core_apply event.
-      await recordCoreApply(deps, result.statementsExecuted.length);
-      logger?.info?.(
-        `Core schema reconciled (${result.statementsExecuted.length} statements).`
-      );
+      await recordCoreApply(deps, executed);
+      logger?.info?.(`Core schema reconciled (${executed} statements).`);
     } catch (err) {
       if (err instanceof UnplannablePushError) {
         throw coreUpgradeUnsupported(pushOps, err);
       }
+      // A table another session holds is reported as that, with its holder
+      // and what to do, not as an upgrade that failed.
+      if (NextlyError.isCode(err, "NEXTLY_TABLE_BUSY")) throw err;
       // applyCore/bootstrap may have failed before the ledger exists, so we
       // can't reliably record a failed event — surface the error instead.
       const message = err instanceof Error ? err.message : String(err);
@@ -944,7 +958,10 @@ function leftInPlaceMessage(leftInPlace: readonly Operation[]): string {
 
 /** What a core reconcile would do, worked out without changing anything. */
 export interface CoreReconcilePlan {
-  /** The statements its push would run, in order. */
+  /**
+   * The statements it would run, in order: what goes before the push
+   * (`beforeCorePush`), then the push's.
+   */
   statements: string[];
   /**
    * Whether the push would degrade and take a second pass once the first has
@@ -993,9 +1010,16 @@ export async function planCoreReconcile(
   ) {
     return { statements: [], degraded: false, deletions, retiredDrops, drops };
   }
+  // What the run does first, and the push planned as it will meet the database
+  // then: planned against the database as it stands, it would read as refused.
+  const first = beforeCorePush(deps.dialect, ops);
   let push: Awaited<ReturnType<typeof planFreshPush>>;
   try {
-    push = await (deps.planPush ?? planCorePush)(deps.dialect, deps.db, bundle);
+    push = await (deps.planPush ?? planCorePush)(
+      deps.dialect,
+      deps.db,
+      first.plannedOver(bundle)
+    );
   } catch (err) {
     if (!(err instanceof UnplannablePushError)) throw err;
     // What the run would refuse with, as it refuses: the same named error.
@@ -1012,7 +1036,7 @@ export async function planCoreReconcile(
     };
   }
   return {
-    statements: push.runnable,
+    statements: [...first.statements, ...push.runnable],
     degraded: push.degraded,
     deletions,
     retiredDrops,

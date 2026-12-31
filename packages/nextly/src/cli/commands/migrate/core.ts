@@ -8,6 +8,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { container } from "../../../di/container";
 import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
 import { reconcileCore } from "../../../domains/schema/migrate/core-reconcile";
+import { runCoreStatementsInTries } from "../../../domains/schema/migrate/core-statements-in-tries";
 import type { Deletion } from "../../../domains/schema/migrate/data-loss-consent";
 import {
   configurationRowsMessage,
@@ -497,6 +498,7 @@ export async function migrateCore(
       const canDropRetired =
         typeof retiredOps.tableExists === "function" &&
         typeof retiredOps.executeQuery === "function";
+      const { busyTable } = deps;
       const r = await reconcile({
         db: deps.db,
         dialect: deps.dialect,
@@ -563,6 +565,17 @@ export async function migrateCore(
             }
           : {}),
         ensureLedger: deps.ensureLedger,
+        // What goes before the core push waits for a busy table as this run's
+        // files do, within the same bounds.
+        ...(busyTable === undefined
+          ? {}
+          : {
+              runBeforePush: (statements: readonly string[]) =>
+                runCoreStatementsInTries(dz, statements, {
+                  resume: "Run `nextly migrate` again once the table is free.",
+                  ...busyTable,
+                }),
+            }),
       });
       coreChanged = r.changed;
       await recordNewDatabaseNaming(deps, newSiteNaming);

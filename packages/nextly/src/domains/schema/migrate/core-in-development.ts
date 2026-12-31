@@ -30,7 +30,6 @@ import {
   resolveRegistryNameFromCatalog,
 } from "../../field-groups/storage/resolve-storage-names";
 import { busyTableBounds, type BusyTableBounds } from "../busy-table/bounds";
-import { runUnitInTries } from "../busy-table/run-unit";
 import { ensureSchemaEventsTable } from "../events/schema-events-ddl";
 import {
   getActiveConfiguredPlugins,
@@ -57,6 +56,7 @@ import {
   reconcileCore,
   riskyChangesBetween,
 } from "./core-reconcile";
+import { runCoreStatementsInTries } from "./core-statements-in-tries";
 
 /** What bringing the tables up to date did. */
 export interface CoreUpdate {
@@ -117,13 +117,12 @@ export function boundedReconcileCore(
           inPlanRead: read =>
             readWithin(adapter, bounds.totalMs, "what its tables hold", read),
           runStatements: (statements, passOver) =>
-            runUnitInTries(
-              adapter,
-              statements,
-              { source: "Nextly's own tables", transaction: true },
-              () => Promise.resolve(),
-              { bounds, notify, appliedBefore: () => [], passOver, resume }
-            ),
+            runCoreStatementsInTries(adapter, statements, {
+              bounds,
+              notify,
+              passOver,
+              resume,
+            }),
         });
       } catch (error) {
         refused = error;
@@ -134,6 +133,12 @@ export function boundedReconcileCore(
       return await reconcileCore({
         ...deps,
         applyCore,
+        runBeforePush: statements =>
+          runCoreStatementsInTries(adapter, statements, {
+            bounds,
+            notify,
+            resume,
+          }),
         ...(because === undefined
           ? {}
           : {
