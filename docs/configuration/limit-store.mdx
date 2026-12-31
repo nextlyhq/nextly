@@ -105,7 +105,7 @@ export default defineConfig({
 });
 ```
 
-`nextly.rateLimit.sweep()` sweeps whatever the setting says, and answers how many entries it removed. A sweep that fails because the database was away (a connection cut, a busy pool, a call over its time) is logged once, at `info`, until a sweep succeeds again, and the next sweep tries again. Any other failure is logged as a warning.
+`nextly.rateLimit.sweep()` sweeps whatever the setting says, and answers how many entries it removed. A failure rejects the call and is not logged, so catch it and report it your own way; the next call tries again. The sweeps Nextly runs itself, the timer's and the jobs pass's, log theirs: one that fails because the database was away (a connection cut, a busy pool, a call over its time) is logged once, at `info`, until a sweep succeeds, and any other failure is logged as a warning.
 
 ## When a store does not answer
 

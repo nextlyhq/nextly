@@ -1898,9 +1898,17 @@ export class PostgresAdapter extends DrizzleAdapter {
     // Determine error kind from PostgreSQL error code, or, for a connection
     // that broke under the statement, from the network's code or the driver's
     // own words for it.
+    // The driver's words are read on whichever link says them: node-postgres
+    // rejects with "Connection terminated …" and no code when the socket
+    // closes without an OS error, and Drizzle's wrapper, whose message is the
+    // statement, carries that as its cause, so no link has a code to find it by.
+    const ended = this.driverErrorIn<{ message?: string; cause?: unknown }>(
+      error,
+      candidate => CONNECTION_ENDED.test(candidate.message ?? "")
+    );
     const brokenConnection =
       (pgError.code !== undefined && NETWORK_ERROR_CODES.has(pgError.code)) ||
-      CONNECTION_ENDED.test(pgError.message ?? "");
+      CONNECTION_ENDED.test(ended.message ?? "");
     const kind: DatabaseErrorKind =
       (pgError.code && PG_ERROR_CODES[pgError.code]) ||
       (brokenConnection ? "connection" : "unknown");

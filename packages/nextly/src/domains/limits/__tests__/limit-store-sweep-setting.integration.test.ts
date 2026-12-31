@@ -34,8 +34,6 @@ import { limitStoreGeneration } from "../store-generation";
 /** The secret the job trigger's bearer token is checked against. */
 const TRIGGER_SECRET = "s".repeat(32);
 
-const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
 describeEachDialect("who sweeps the database limit store", dialect => {
   let booted: TestNextly | undefined;
   let interval: ReturnType<typeof vi.spyOn>;
@@ -67,19 +65,41 @@ describeEachDialect("who sweeps the database limit store", dialect => {
   }
 
   /**
-   * Two entries that expire a second after they are written, counted in the
-   * site's store, and the wait until they have. A second, so the sweep the
-   * default timer makes as the store first opens is over before they expire.
+   * Two entries counted in the site's store, then expired explicitly, once any
+   * sweep the store started as it opened has settled: so only the entry point
+   * a case calls can remove them, whatever that first sweep's timing.
    */
-  async function writeExpiring(): Promise<void> {
+  async function writeExpired(site: TestNextly): Promise<void> {
     const store = container.get<LimitStore>("limitStore");
+    // Joins the sweep the default timer starts as the store opens, if one is
+    // still running, and returns once it has settled.
+    await store.sweep();
     for (const key of ["sweep-setting-a", "sweep-setting-b"]) {
       await store.update([key], (_current, now) => ({
-        write: new Map([[key, { value: { n: 1 }, expiresAt: now + 1000 }]]),
+        write: new Map([[key, { value: { n: 1 }, expiresAt: now + 60_000 }]]),
         result: undefined,
       }));
     }
-    await pause(1300);
+    await expireEntries(site);
+  }
+
+  /** Set the site's entry rows to have ended at the epoch's first millisecond. */
+  async function expireEntries(site: TestNextly): Promise<void> {
+    const table = limitStoreTables(dialect).nextlyLimitStore;
+    const db = site.adapter.getDrizzle<{
+      update(table: unknown): {
+        set(values: object): { where(c: unknown): Promise<unknown> };
+      };
+    }>();
+    await db
+      .update(table)
+      .set({ expiresAt: 1 })
+      .where(
+        and(
+          eq(table.generation, limitStoreGeneration(env.NEXTLY_SECRET)),
+          notLike(table.id, `${LIMIT_STORE_COUNTER_PREFIX}%`)
+        )
+      );
   }
 
   /** Entry rows of the site's own generation, expired or not. */
@@ -113,7 +133,7 @@ describeEachDialect("who sweeps the database limit store", dialect => {
 
   it('with "app", starts no timer, and nextly.rateLimit.sweep() removes the expired entries', async () => {
     const site = await boot("app");
-    await writeExpiring();
+    await writeExpired(site);
     expect(await entryRows(site)).toBe(2);
 
     const removed = await site.nextly.rateLimit.sweep();
@@ -126,7 +146,7 @@ describeEachDialect("who sweeps the database limit store", dialect => {
 
   it('with "jobs", starts no timer, and a pass of the job runner removes the expired entries', async () => {
     const site = await boot("jobs");
-    await writeExpiring();
+    await writeExpired(site);
     expect(await entryRows(site)).toBe(2);
 
     const response = await runJobsRoute(
@@ -145,7 +165,7 @@ describeEachDialect("who sweeps the database limit store", dialect => {
     // The control: the default is today's timer, and a pass leaves the
     // entries for it, so the two cases above are the setting's doing.
     const site = await boot();
-    await writeExpiring();
+    await writeExpired(site);
 
     await runJobsRoute(
       new Request("https://example.com/api/jobs/run", {
