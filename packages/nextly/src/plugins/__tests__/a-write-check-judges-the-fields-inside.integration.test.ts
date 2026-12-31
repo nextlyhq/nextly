@@ -2,12 +2,14 @@
  * A plugin's check of a write (`mayWriteEntry`) judges the fields inside a group and a list too: it
  * answers no where the body sends one its person may not set, at any depth, and yes where the body
  * sends such a field as they are shown it, or leaves it out. The write it checked does what it said. And a field that holds a field group whose own fields have edit rules says so
- * (`fieldPartsHaveEditRules`).
+ * (`fieldPartsHaveEditRules`). A collection or a Single the site hasn't got holds no document, so the
+ * check of one answers no.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   grantTo,
+  superAdminUser,
   userWhoMay,
 } from "../../__tests__/fixtures/permission-holders";
 import {
@@ -20,6 +22,9 @@ import {
   repeater,
   text,
 } from "../../config";
+import { getService } from "../../di";
+import { dispatchCollections } from "../../dispatcher/handlers/collection-dispatcher";
+import type { ServiceContainer } from "../../services";
 import { mayWriteEntry } from "../entry-write-access";
 import { fieldPartsHaveEditRules } from "../field-parts-rules";
 import {
@@ -33,6 +38,8 @@ type Doc = Record<string, unknown>;
 
 const PAGES = "inside_pages";
 const HOME = "inside_home";
+/** Made in the visual builder, once the site has started. */
+const BUILT = "inside_built";
 const EDITOR = "inside-editor";
 /** May update the documents, and read none. */
 const WRITER = "inside-writer";
@@ -336,6 +343,79 @@ describe.each(getConfiguredTestDialects())(
         }, 60_000);
       }
     );
+
+    describe("of a document in what the site may not have", () => {
+      afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+      });
+
+      it("answers no for a collection and a Single the site hasn't got, and for one asked as the other", async () => {
+        const t = await boot(dialect);
+        const { item } = await t.nextly.create({
+          collection: PAGES,
+          data: VALUES,
+        });
+        const id = String(item.id);
+        const editor = identityOf(EDITOR);
+        for (const check of [
+          { collection: "no_such_collection", id },
+          { collection: "no_such_collection", id, status: "published" },
+          { collection: HOME, id },
+          { single: "no_such_single" },
+          { single: PAGES },
+        ]) {
+          expect(await mayWriteEntry(editor, check)).toBe(false);
+        }
+        expect(await mayWriteEntry(editor, { collection: PAGES, id })).toBe(
+          true
+        );
+      }, 60_000);
+
+      it("judges an entry of a collection made in the visual builder since the start", async () => {
+        vi.stubEnv("NODE_ENV", "development");
+        const t = await boot(dialect);
+        const asked = { collection: BUILT, id: "no-such-entry" };
+        const owner = identityOf(await superAdminUser(t, "inside-owner"));
+        expect(await mayWriteEntry(owner, asked)).toBe(false);
+        await dispatchCollections(
+          {} as ServiceContainer,
+          "createCollection",
+          {},
+          {
+            name: BUILT,
+            label: BUILT,
+            fields: [{ name: "title", type: "text" }],
+          }
+        );
+        const { item } = await t.nextly.create({
+          collection: BUILT,
+          data: { title: "stored" },
+        });
+        expect(await mayWriteEntry(owner, asked)).toBe(false);
+        expect(
+          await mayWriteEntry(owner, { ...asked, id: String(item.id) })
+        ).toBe(true);
+      }, 60_000);
+
+      it("doesn't answer no because the site couldn't say what it has", async () => {
+        const t = await boot(dialect);
+        const { item } = await t.nextly.create({
+          collection: PAGES,
+          data: VALUES,
+        });
+        vi.spyOn(
+          getService("collectionRegistryService"),
+          "getAllSlugs"
+        ).mockRejectedValue(new Error("unreachable"));
+        expect(
+          await mayWriteEntry(identityOf(EDITOR), {
+            collection: PAGES,
+            id: String(item.id),
+          })
+        ).toBe(true);
+      }, 60_000);
+    });
 
     it.each([
       ["a field group with an edit rule on a field of its own", "ruled", true],

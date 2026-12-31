@@ -38,8 +38,9 @@
  *   it will judge on the write when the check gives the write's values, a
  *   field the body leaves out read at its stored value.
  *
- * No hook runs, nothing is written, and a document that does not exist
- * answers `false`, as one the person may not write. A `beforeChange` hook
+ * No hook runs, nothing is written, and a document that does not exist, nor
+ * one in a collection or a Single the site hasn't got, answers `false`, as one
+ * the person may not write. A `beforeChange` hook
  * that changes the body runs only on the write, so a rule is judged on the
  * body as the plugin sends it.
  *
@@ -68,6 +69,7 @@ import {
   withoutHidden,
 } from "../runtime/routing/declared-fields";
 import type { CollectionsHandler } from "../services/collections-handler";
+import { registeredContentSnapshot } from "../services/lib/registered-content-slugs";
 import {
   fieldWritesRefused,
   type FieldPlace,
@@ -132,7 +134,8 @@ const CHECK = z.union([
  * @experimental Whether `identity` may make this write of this document,
  * judged by the gates the write asks, as the module docblock lists them, with
  * no hook run and nothing written. `false` for a document that does not
- * exist. Refused for anything but a route's caller as
+ * exist, one in a collection or a Single the site hasn't got among them.
+ * Refused for anything but a route's caller as
  * `ctx.caller.identity()` resolved them.
  */
 export async function mayWriteEntry(
@@ -196,6 +199,19 @@ export async function mayChangeField(
   });
 }
 
+/**
+ * Whether the site has no such collection, or no such Single, by its own list of its content: one made
+ * in the visual builder since the start is in it. A list that couldn't be read whole says nothing of a
+ * name it lacks, so the gates are asked then.
+ */
+async function siteLacks(
+  kind: "collection" | "single",
+  slug: string
+): Promise<boolean> {
+  const { kinds, degraded } = await registeredContentSnapshot();
+  return !degraded && kinds.get(slug) !== kind;
+}
+
 /** An entry's update gate, and its lifecycle gate where the status moves. */
 async function entryGates(
   identity: PluginRouteIdentity,
@@ -203,6 +219,7 @@ async function entryGates(
   status: string | undefined,
   locale: string | undefined
 ): Promise<boolean> {
+  if (await siteLacks("collection", entry.collection)) return false;
   const handler: CollectionsHandler = getService("collectionsHandler");
   const asked = {
     collectionName: entry.collection,
@@ -227,6 +244,7 @@ async function singleGates(
   status: string | undefined,
   locale: string | undefined
 ): Promise<boolean> {
+  if (await siteLacks("single", slug)) return false;
   const subject = {
     user: identity.user,
     routeAuthorized: false,
