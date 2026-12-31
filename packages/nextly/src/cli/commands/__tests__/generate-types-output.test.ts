@@ -15,7 +15,10 @@ import { isAbsolute, join, relative } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_TYPESCRIPT_CONFIG } from "../../../shared/types/config";
+import {
+  DEFAULT_DB_CONFIG,
+  DEFAULT_TYPESCRIPT_CONFIG,
+} from "../../../shared/types/config";
 
 const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
@@ -53,7 +56,10 @@ async function app(): Promise<string> {
       users: { fields: [] },
       plugins: [],
       typescript: { ...DEFAULT_TYPESCRIPT_CONFIG },
-      db: { schemasDir: "./src/db/schemas/collections" },
+      db: {
+        ...DEFAULT_DB_CONFIG,
+        schemasDir: "./src/db/schemas/collections",
+      },
     },
   });
   return cwd;

@@ -272,7 +272,9 @@ const snapshotOf = (slugs: string[]) => ({
   migrationHash: "0".repeat(64),
   snapshot: { tables: [] },
   entities: {
-    collections: Object.fromEntries(slugs.map(slug => [slug, {}])),
+    collections: Object.fromEntries(
+      slugs.map(slug => [slug, { source: "code", settings: {} }])
+    ),
     singles: {},
     fieldGroups: {},
   },
@@ -281,12 +283,19 @@ const snapshotOf = (slugs: string[]) => ({
 describe.each(["generate:types", "build"])(
   "%s with two addresses that share one snake_case form",
   command => {
-    /** A snapshot of the history recording the collections `slugs`. */
+    /**
+     * A migration of the history, its snapshot recording the collections `slugs`. The SQL file is
+     * what says it was written: a snapshot without one is not read.
+     */
     function recorded(slugs: string[]): void {
       mkdirSync(join(dir, "migrations/meta"), { recursive: true });
       writeFileSync(
         join(dir, "migrations/meta/20260101_000000_000_base.snapshot.json"),
         JSON.stringify(snapshotOf(slugs))
+      );
+      writeFileSync(
+        join(dir, "migrations/20260101_000000_000_base.sql"),
+        "-- UP\nSELECT 1;\n"
       );
       exported.config = {
         ...(exported.config as object),
@@ -344,6 +353,8 @@ describe.each(["generate:types", "build"])(
       const ran = await generate(command);
 
       expect(ran.status, ran.output).toBe(0);
+      // Judged against the history and let through, not left unjudged.
+      expect(ran.output).not.toContain("were not checked");
       expect(outsideHistory().length).toBeGreaterThan(0);
     });
   }
