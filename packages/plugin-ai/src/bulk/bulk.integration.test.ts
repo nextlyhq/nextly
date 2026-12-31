@@ -25,8 +25,6 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { ServiceContainer } from "nextly";
-import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import {
   afterAll,
@@ -42,13 +40,14 @@ import { spendTable, usageTable } from "../ledger/tables";
 import { pipelineSiteOf } from "../pipeline/register";
 import { pipelineRunner } from "../pipeline/runner";
 import { aiPlugin } from "../plugin";
-import { cache, suggestions } from "../schema/tables";
+import { cache, keys, suggestions } from "../schema/tables";
 import {
   startScriptedModelServer,
   type ScriptedReply,
   type StubModelServer,
 } from "../test-support/stub-model-server";
 
+import { bulkPeople, RUNS_BULK, type Person } from "./__tests__/people";
 import { OWNER, task } from "./__tests__/tasks";
 import { BULK_KIND } from "./job";
 import { FAILURES_IN_A_ROW } from "./progress";
@@ -57,8 +56,13 @@ const SLOW = 180_000;
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const PREFIX = "plugins/@nextlyhq/plugin-ai/bulk";
+/** The cases change the settings more often in a minute than a site lets one caller. */
+const NO_LIMIT = { config: { rateLimit: { enabled: false } } } as never;
 /** What only some may read, which no run for the others may send. */
 const NOTES = "for-the-owner-alone";
+/** The providers' key on the server, and one an owner saves beside it. */
+const SERVER_KEY = "sk-on-the-server-in-plain-words-lynx";
+const SAVED_KEY = "sk-saved-here-in-plain-words-wren";
 
 /** The stub model's price, in dollars per million tokens. */
 const PRICE = { inUsdPerMillion: 1_000, outUsdPerMillion: 2_000 };
@@ -72,20 +76,8 @@ const ANSWER = {
 } as const;
 const COST = 200_005_000;
 
-const RUNS_BULK = [
-  "use-ai",
-  "run-bulk-ai-jobs",
-  "read-posts",
-  "update-posts",
-] as const;
-
 type Doc = Record<string, unknown>;
 type Who = { cookie: string } | { bearer: string } | null;
-interface Person {
-  readonly id: string;
-  readonly roleId: string;
-  readonly as: { cookie: string };
-}
 
 describe.each(getConfiguredTestDialects())(
   "AI jobs over many entries on %s",
@@ -106,13 +98,13 @@ describe.each(getConfiguredTestDialects())(
     /** The one person shown the notes; read by their rule, so set apart from {@link owner}. */
     let ownerId = "";
     let runner: Person;
-    let made = 0;
 
     const plugin = (): PluginContext => {
       if (ctx === undefined) throw new Error("the AI plugin never started");
       return ctx;
     };
     const asked = () => server.requests.length - before;
+    const { keyOf, permissionIds, person, roleOf } = bulkPeople(() => site);
 
     const call = async (
       method: "GET" | "POST" | "PUT",
@@ -128,7 +120,7 @@ describe.each(getConfiguredTestDialects())(
       } else if (as !== null) headers["authorization"] = `Bearer ${as.bearer}`;
       const at = `${PREFIX}/${path}`.replace("bulk/../", "");
       const [pathname = ""] = at.split("?");
-      const response = await createDynamicHandlers()[method](
+      const response = await createDynamicHandlers(NO_LIMIT)[method](
         new Request(`${ORIGIN}/api/${at}`, {
           method,
           headers,
@@ -202,17 +194,6 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(status).toBe(200);
     };
-    /** An API key of `who`'s that may run bulk jobs: how a request carries it. */
-    const keyOf = async (who: Person, name: string) => {
-      const key = await site.nextly.apiKeys.create({
-        userId: who.id,
-        name,
-        tokenType: "role-based",
-        roleId: who.roleId,
-        expiresIn: "30d",
-      });
-      return { bearer: key.key };
-    };
     const drive = (id: string) => plugin().services.runs.driveNow(id);
     /** Runs the job's passes until none is due. */
     const driveOn = async (id: string) => {
@@ -229,58 +210,6 @@ describe.each(getConfiguredTestDialects())(
         { and: [{ column: "runAt", op: "IS NOT NULL", value: null }] }
       );
 
-    const permissionIds = async (slugs: readonly string[]) => {
-      const { items } = await site.nextly.permissions.find({
-        overrideAccess: true,
-        limit: 1000,
-      });
-      return slugs.map(slug => {
-        const found = items.find(each => each.slug === slug);
-        if (found === undefined) throw new Error(`no permission ${slug}`);
-        return String(found.id);
-      });
-    };
-    const roleOf = async (name: string, slugs: readonly string[]) => {
-      const role = await site.nextly.roles.create({
-        data: {
-          name: `holds ${name}`,
-          slug: `holds-${name}`,
-          permissionIds: await permissionIds(slugs),
-        },
-      });
-      return String(role.item.id);
-    };
-    const person = async (slugs?: readonly string[]): Promise<Person> => {
-      made += 1;
-      const name = `person-${made}`;
-      const email = `${name}@bulk.test`;
-      const created = await site.nextly.users.create({
-        email,
-        password: "Password123!",
-        data: { name, isActive: true },
-      });
-      const id = String((created.item as { id: string | number }).id);
-      let roleId = "";
-      if (slugs !== undefined) {
-        roleId = await roleOf(name, slugs);
-        const given = await new ServiceContainer(
-          site.adapter
-        ).userRoles.assignRoleToUser(id, roleId);
-        if (!given.success) throw new Error(given.message);
-      }
-      const token = await signAccessToken(
-        buildClaims({
-          userId: id,
-          email,
-          name,
-          image: null,
-          roleIds: [],
-          sessionEpoch: 0,
-        }),
-        process.env["NEXTLY_SECRET"] ?? ""
-      );
-      return { id, roleId, as: { cookie: `nextly_session=${token}` } };
-    };
     const posts = async (count: number, body = "") => {
       const ids: string[] = [];
       for (let at = 0; at < count; at += 1) {
@@ -325,7 +254,7 @@ describe.each(getConfiguredTestDialects())(
     };
 
     beforeAll(async () => {
-      vi.stubEnv("AI_STUB_KEY", "sk-stub-bulk");
+      vi.stubEnv("AI_STUB_KEY", SERVER_KEY);
       server = await startScriptedModelServer(count => reply(count - before));
       const ai = aiPlugin(
         {
@@ -432,7 +361,7 @@ describe.each(getConfiguredTestDialects())(
         await runs.cancel(run.id);
       }
       const { db } = plugin();
-      for (const table of [suggestions, usageTable, spendTable, cache]) {
+      for (const table of [suggestions, usageTable, spendTable, cache, keys]) {
         await db.delete(table).where(isNotNull(db.table(table).id));
       }
       await budget(null);
@@ -1356,6 +1285,75 @@ describe.each(getConfiguredTestDialects())(
         expect((await steer(onKey, "advance", mine)).status).toBe(200);
         const second = await start(mine, await posts(1));
         expect((await steer(second, "cancel", runner.as)).status).toBe(200);
+      },
+      SLOW
+    );
+
+    it(
+      "says neither the server's key nor a saved one in an estimate or a job's detail, though the model echoes one",
+      async () => {
+        const key = { key: SAVED_KEY };
+        const saved = await call("PUT", "../keys/stub", owner.as, key);
+        expect(saved.status).toBe(200);
+        // Of its two entries, one gets an answer of the wrong shape that holds the key.
+        reply = count =>
+          count === 1 ? { ...ANSWER, answer: { told: SERVER_KEY } } : ANSWER;
+        const entries = await posts(2);
+        const estimated = await estimate(owner.as, entries);
+        expect(estimated.body).toMatchObject({ provider: "stub", toSend: 2 });
+        const id = await start(owner.as, entries);
+        const queued = await job(id);
+        await driveOn(id);
+        const ended = await job(id);
+        expect(ended).toMatchObject({ state: "done", done: 1, failed: 1 });
+        // The controls: both keys are in place, and the model was sent one.
+        const shown = JSON.stringify(
+          await call("GET", "../settings", owner.as)
+        );
+        expect(shown).toContain('"lastFour":"lynx"');
+        expect(shown).toContain('"lastFour":"wren"');
+        expect(server.requests.at(-1)?.authorization).toContain(SERVER_KEY);
+        const told = JSON.stringify([estimated.body, queued, ended]);
+        expect(told).not.toContain(SERVER_KEY);
+        expect(told).not.toContain(SAVED_KEY);
+      },
+      SLOW
+    );
+
+    it(
+      "is resumed by a signed-in person alone: a key's own paused job stays paused for the key, which may still cancel it",
+      async () => {
+        const mine = await keyOf(runner, "resumes nothing");
+        const manages = await person([...RUNS_BULK, "manage-ai-settings"]);
+        const managing = await keyOf(manages, "manages, and resumes nothing");
+        await budget(1);
+        const id = await start(mine, await posts(1));
+        await driveOn(id);
+        expect(await job(id, mine)).toMatchObject({ state: "paused" });
+        await budget(null);
+        for (const key of [mine, managing]) {
+          const { status, body } = await steer(id, "resume", key);
+          expect(status).toBe(403);
+          expect(body["error"]).toMatchObject({
+            code: "FORBIDDEN",
+            message: "Only a signed-in person can resume an AI job.",
+          });
+          // Nor does moving it along start it again.
+          expect((await steer(id, "advance", key)).status).toBe(200);
+          expect(await job(id)).toMatchObject({ state: "paused" });
+        }
+        expect(asked()).toBe(0);
+        expect((await steer(id, "resume", runner.as)).status).toBe(200);
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({ state: "done", done: 1 });
+        expect(asked()).toBe(1);
+
+        await budget(1);
+        const other = await start(mine, await posts(1));
+        await driveOn(other);
+        expect(await job(other)).toMatchObject({ state: "paused" });
+        expect((await steer(other, "cancel", mine)).status).toBe(200);
+        expect(await job(other)).toMatchObject({ state: "cancelled" });
       },
       SLOW
     );

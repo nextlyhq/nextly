@@ -21,6 +21,7 @@ import {
   managesSettings,
   mayReadJob,
   maySteerJob,
+  onlyPersonResumes,
   readerOf,
   shownJob,
 } from "./access";
@@ -214,7 +215,8 @@ const RESUME_BODY = z.strictObject({
 });
 
 /**
- * Resumes a job for its starter, whoever asks. One that paused because the
+ * Resumes a job for its starter, whichever signed-in person asks; an API key is
+ * refused before anything is looked up. One that paused because the
  * price changed is resumed only by a request that says the new price back, so
  * nobody agrees to a price they weren't shown. Refused with the budget's own
  * refusal while a budget it uses has no room for one more entry, so a resume
@@ -225,6 +227,7 @@ async function resumeJob(
   ctx: PluginRouteContext,
   runtime: AIRuntime
 ): Promise<JobDetail> {
+  onlyPersonResumes(ctx);
   const job = await jobToSteer(ctx, readerOf(ctx));
   const { run, input } = job;
   const said = RESUME_BODY.safeParse(await jsonBody(req));
@@ -322,7 +325,8 @@ async function viewsOf(
  * - `GET /bulk/jobs?owner=&name=`: the newest the caller is shown;
  * - `GET /bulk/jobs/:id`: one, with what waits for review and its cost now;
  * - `POST /bulk/jobs/:id/cancel` and `/resume`: stop it, or go on from where it
- *   stopped, by its starter or whoever manages the AI settings;
+ *   stopped, by its starter or whoever manages the AI settings. A resume is a
+ *   signed-in person's alone;
  * - `POST /bulk/jobs/:id/advance`: move it along now, as a page that watches it
  *   does, so it goes on where nothing drains the site's jobs queue.
  */

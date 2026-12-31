@@ -680,7 +680,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         // Refused for its task, so nothing is estimated and no job starts.
         "POST /bulk/estimate": () => Promise.resolve(),
         "POST /bulk/jobs": () => Promise.resolve(),
-        // This site has no job to stop, to go on with or to move along.
+        // This site has no job to stop or to move along, and a key resumes none.
         "POST /bulk/jobs/:id/cancel": () => Promise.resolve(),
         "POST /bulk/jobs/:id/resume": () => Promise.resolve(),
         "POST /bulk/jobs/:id/advance": () => Promise.resolve(),
