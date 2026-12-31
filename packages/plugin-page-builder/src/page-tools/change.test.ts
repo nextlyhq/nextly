@@ -35,7 +35,10 @@ const definition = (
 const blocks = createBlockRegistry();
 blocks.register(
   [
-    definition("acme/text", { version: 3 }),
+    definition("acme/text", {
+      version: 3,
+      migrate: { 1: props => props, 2: props => props },
+    }),
     definition("acme/box", { slots: { inside: {} }, props: {} }),
   ],
   { source: "acme" }
@@ -319,6 +322,46 @@ describe("a whole page", () => {
       ].toSorted()
     );
     expect(refused.document.settings).toEqual(settings);
+  });
+
+  it("gives a block no other type where a person locked it or wrote it CSS", () => {
+    const kept = [
+      { locked: true },
+      { customCss: "selector {}" },
+      { locked: true, customCss: "selector {}" },
+    ];
+    for (const more of kept) {
+      const before = page([text("a", "One", more)]);
+      const nodes = [{ id: "a", type: "acme/box", props: {} }];
+      const made = make({ page: { nodes } }, before);
+      expect(codes(made), JSON.stringify(more)).toEqual([
+        ["a", "TYPE_OF_A_KEPT_BLOCK"],
+      ]);
+      expect(made.document.nodes[0]).toMatchObject(more);
+    }
+    // The control: a block with neither may become another.
+    const plain = make(
+      { page: { nodes: [{ id: "a", type: "acme/box", props: {} }] } },
+      page([text("a", "One")])
+    );
+    expect(plain.problems).toEqual([]);
+    expect(plain.document.nodes[0]?.type).toBe("acme/box");
+  });
+
+  it("changes the parts of the settings that are given, and takes away what is given as null", () => {
+    const before = page([text("a", "One")], {
+      seo: { title: ["Menu"] },
+      styles: {},
+    });
+    const nodes = [{ ...text("a", "One") }];
+    const settings = (given: Record<string, unknown>) =>
+      make({ page: { nodes, settings: given } }, before).document.settings;
+    expect(settings({ seo: { title: ["New"] } })).toEqual({
+      seo: { title: ["New"] },
+      styles: {},
+    });
+    expect(settings({ seo: null })).toEqual({ styles: {} });
+    expect(settings({ seo: null, styles: null })).toBeUndefined();
   });
 
   it("is refused where a text comes back as a read cut it", () => {

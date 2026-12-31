@@ -106,6 +106,13 @@ const KEPT_OF_A_BLOCK = {
   },
 } as const;
 
+/** Whether a person locked `block` or wrote it CSS, which are for this block as it is. */
+const isKept = ({ locked, customCss }: BlockNode): boolean =>
+  locked === true || (typeof customCss === "string" && customCss !== "");
+
+const TYPE_KEPT =
+  "A person locked this block or wrote it custom CSS, so it stays the type it is. Add a new block beside it, or have a person change it in the editor.";
+
 /** The same of what a page states as a whole. */
 const KEPT_OF_THE_PAGE = {
   customCss: KEPT_OF_A_BLOCK.customCss,
@@ -186,6 +193,7 @@ function wholeBlock(
     const id = value.id === undefined ? newId() : value.id;
     const { type, slots } = value;
     const known = typeof id === "string" ? stored.get(id) : undefined;
+    // The props of another type are no older form of these.
     const before = known?.type === type ? known : undefined;
     const block = typeof id === "string" ? id : null;
     const tell = (name: string, code: string, message: string) =>
@@ -197,6 +205,9 @@ function wholeBlock(
           message
         )
       );
+    if (known !== undefined && before === undefined && isKept(known)) {
+      tell("type", "TYPE_OF_A_KEPT_BLOCK", TYPE_KEPT);
+    }
     const props = value.props ?? {};
     const cut =
       before === undefined
@@ -206,7 +217,7 @@ function wholeBlock(
           : cutIn(props, before.props, "props");
     if (cut !== undefined) tell(cut, "CUT_TEXT", CUT_TEXT);
     const whole: Record<string, unknown> = {
-      ...withKept(value, { ...before }, KEPT_OF_A_BLOCK, tell),
+      ...withKept(value, { ...known }, KEPT_OF_A_BLOCK, tell),
       id,
       version:
         value.version ??
@@ -265,6 +276,25 @@ function goneUnsaid(
   return problems;
 }
 
+/** The page's settings with the parts that are `given`: null takes one away, and the others stay. */
+function changedSettings(
+  before: BlockDocument["settings"],
+  given: Readonly<Record<string, unknown>> | undefined,
+  problems: PageProblem[]
+): BlockDocument["settings"] {
+  if (given === undefined) return before;
+  const made = withKept(
+    { ...before, ...given },
+    { ...before },
+    KEPT_OF_THE_PAGE,
+    (name, code, message) =>
+      problems.push(problemOf(null, `settings.${name}`, code, message))
+  );
+  return Object.fromEntries(
+    Object.entries(made).filter(([, value]) => value !== null)
+  );
+}
+
 function wholePage(
   before: BlockDocument,
   page: NonNullable<ChangeAsked["page"]>,
@@ -277,16 +307,7 @@ function wholePage(
     wholeBlock(node, stored, using, problems)
   ) as BlockNode[];
   const { settings: _settings, ...envelope } = before;
-  const settings =
-    page.settings === undefined
-      ? before.settings
-      : withKept(
-          page.settings,
-          { ...before.settings },
-          KEPT_OF_THE_PAGE,
-          (name, code, message) =>
-            problems.push(problemOf(null, `settings.${name}`, code, message))
-        );
+  const settings = changedSettings(before.settings, page.settings, problems);
   const document: BlockDocument = {
     ...envelope,
     nodes,

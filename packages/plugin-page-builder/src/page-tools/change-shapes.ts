@@ -116,7 +116,7 @@ const ASKED = {
         .array(NAMED_VALUES)
         .describe("Every block of the page, one it has by its id"),
       settings: NAMED_VALUES.optional().describe(
-        "What the page states as a whole; stays as it is where left out"
+        "What the page states as a whole: a part given takes the place of the one it has, null takes it away, and one left out stays"
       ),
     })
     .optional()
