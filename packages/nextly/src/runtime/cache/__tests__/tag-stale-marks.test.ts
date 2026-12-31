@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadDialectTables } from "../../../database/dialect-tables";
 import {
   createTagStaleMarks,
+  joinOwnMark,
   mergeStaleMark,
   STALE_WINDOW_CAP_MS,
   staleVerdict,
@@ -67,6 +68,49 @@ describe("a new stale mark joining a tag's row", () => {
   it("never moves the stale point back, nor the end, for a mark stamped by a clock that stepped back", () => {
     expect(mergeStaleMark(mark(500, 1000), 400, 100)).toEqual(mark(500, 1000));
     expect(mergeStaleMark(mark(500, 1000), 400, 5000)).toEqual(mark(500, 1000));
+  });
+});
+
+describe("a process's own mark joining the shared one it was made beside", () => {
+  // The database's clock is at least this far ahead of the process's.
+  const offset = 50;
+  const shared = mark(1000, 2000);
+
+  it("joins at the database's time it was written at, though the offset would place it before the shared mark", () => {
+    // By the offset it was made at 950, where its longer end would be dropped.
+    expect(joinOwnMark(shared, mark(900, 6900), offset, 1001)).toEqual(
+      mark(1001, 7001)
+    );
+  });
+
+  it("leaves the later shared mark's end as it is when it was written before it", () => {
+    // Known to be the earlier, so its shorter window decides nothing.
+    expect(joinOwnMark(shared, mark(900, 1000), offset, 990)).toEqual(shared);
+  });
+
+  it("sets the end when not known to have landed but surely the later", () => {
+    expect(joinOwnMark(shared, mark(1100, 7100), offset, undefined)).toEqual(
+      mark(1150, 7150)
+    );
+  });
+
+  it("keeps the earlier end when not known to have landed and maybe the earlier", () => {
+    expect(joinOwnMark(shared, mark(900, 1000), offset, undefined)).toEqual(
+      mark(1000, 1050)
+    );
+    expect(joinOwnMark(shared, mark(900, 6900), offset, undefined)).toEqual(
+      shared
+    );
+  });
+
+  it("carries what its own ended windows made gone, on the database's clock", () => {
+    const own = mark(1100, 7100, 500);
+    expect(joinOwnMark(shared, own, offset, undefined).goneBefore).toBe(550);
+    expect(joinOwnMark(shared, own, offset, 1160).goneBefore).toBe(550);
+    // The shared row's own is kept where it is the later.
+    expect(
+      joinOwnMark(mark(1000, 2000, 700), own, offset, undefined).goneBefore
+    ).toBe(700);
   });
 });
 

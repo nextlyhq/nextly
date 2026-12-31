@@ -30,6 +30,7 @@ import {
   type TagExpiryLedger,
 } from "./tag-expiry-ledger";
 import {
+  joinOwnMark,
   markGoneBefore,
   mergeStaleMark,
   staleVerdict,
@@ -995,33 +996,9 @@ function staleMarksOf(view: ViewState, tag: string): MarkToJudge[] {
     return [{ mark: shared, onDatabaseClock: true }];
   }
   if (startedAt !== undefined && own.staleAt > startedAt) {
-    // Joined by the merge rule, on the database's clock. A mark that landed
-    // as a first record carries the database's time it was written at, so it
-    // joins exactly where the database joined it, in either order. Otherwise
-    // its time there is a lower bound: past the shared mark it is surely the
-    // later and sets the end; before it, the order is not known, so it joins
-    // as a retried mark does, keeping or shortening the end (fail closed).
-    const offset = offsetOf(view);
     const writtenAt = view.ownStaleLandedAt?.get(tag);
-    const at = writtenAt ?? own.staleAt + offset;
-    const merged = mergeStaleMark(
-      shared,
-      at,
-      own.staleExpiresAt - own.staleAt,
-      { retried: writtenAt === undefined && at < shared.staleAt }
-    );
-    return [
-      {
-        mark: {
-          ...merged,
-          goneBefore: Math.max(
-            merged.goneBefore,
-            own.goneBefore > 0 ? own.goneBefore + offset : 0
-          ),
-        },
-        onDatabaseClock: true,
-      },
-    ];
+    const mark = joinOwnMark(shared, own, offsetOf(view), writtenAt);
+    return [{ mark, onDatabaseClock: true }];
   }
   return [
     { mark: shared, onDatabaseClock: true },

@@ -133,6 +133,38 @@ export function mergeStaleMark(
 }
 
 /**
+ * A process's `own` mark, on its own clock, joined to the `shared` mark read
+ * from the stale marks, on the database's: what the row holds once both are
+ * in it. `offset` is a lower bound of how far the database's clock is ahead
+ * of the process's. `writtenAt` is the database's time the own mark was
+ * written at, where it landed as a first record rather than a retry.
+ */
+export function joinOwnMark(
+  shared: StaleMark,
+  own: StaleMark,
+  offset: number,
+  writtenAt: number | undefined
+): StaleMark {
+  // Joined by the merge rule, on the database's clock. A mark that landed
+  // as a first record carries the database's time it was written at, so it
+  // joins exactly where the database joined it, in either order. Otherwise
+  // its time there is a lower bound: past the shared mark it is surely the
+  // later and sets the end; before it, the order is not known, so it joins
+  // as a retried mark does, keeping or shortening the end (fail closed).
+  const at = writtenAt ?? own.staleAt + offset;
+  const merged = mergeStaleMark(shared, at, own.staleExpiresAt - own.staleAt, {
+    retried: writtenAt === undefined && at < shared.staleAt,
+  });
+  return {
+    ...merged,
+    goneBefore: Math.max(
+      merged.goneBefore,
+      own.goneBefore > 0 ? own.goneBefore + offset : 0
+    ),
+  };
+}
+
+/**
  * Before when `mark` has made entries gone, at `now`, on the mark's clock: an
  * entry begun at or before it is not served. Its ended windows, and the
  * latest mark's own once its window has ended; 0 for none. The one answer to
