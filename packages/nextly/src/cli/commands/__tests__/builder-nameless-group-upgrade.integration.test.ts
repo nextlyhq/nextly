@@ -180,6 +180,16 @@ describe.each(getConfiguredTestDialects())(
       run.dialect = dialect;
       project = await mkdtemp(join(tmpdir(), "nameless-upgrade-"));
       database = await emptyDatabase(dialect);
+    }, 120_000);
+
+    /**
+     * The site, in development: `upnotes` made in the Builder, with `title`, and given `fields` by a
+     * Builder save, and one entry written in English with `values`.
+     */
+    async function builderSite(
+      fields: Record<string, unknown>[],
+      values: Record<string, unknown>
+    ): Promise<void> {
       vi.stubEnv("NODE_ENV", "development");
       current = await createTestNextly({
         adapter: kept(),
@@ -204,25 +214,28 @@ describe.each(getConfiguredTestDialects())(
         {} as ServiceContainer,
         "applySchemaChanges",
         { collectionName: "upnotes" },
-        {
-          fields: [
-            { name: "title", type: "text" },
-            { type: "group", fields: [{ name: "subtitle", type: "text" }] },
-          ],
-          confirmed: true,
-          schemaVersion: 1,
-        }
+        { fields, confirmed: true, schemaVersion: 1 }
       );
       const created = await current.nextly.create({
         collection: "upnotes",
         locale: "en",
-        data: { title: "Note", subtitle: "Kept" },
+        data: values,
       });
       entry = (created.item as { id: string }).id;
       await current.destroy();
       current = undefined;
       clearServices();
-    }, 180_000);
+    }
+
+    /** The collection with `subtitle` inside a group with no name. */
+    const withNamelessGroup = () =>
+      builderSite(
+        [
+          { name: "title", type: "text" },
+          { type: "group", fields: [{ name: "subtitle", type: "text" }] },
+        ],
+        { title: "Note", subtitle: "Kept" }
+      );
 
     afterEach(async () => {
       process.chdir(WORKING_DIRECTORY);
@@ -277,19 +290,24 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
-    /** A production start on the migrated database, and the entry read in English. */
-    async function startAndRead(): Promise<unknown> {
+    /** A production start on the migrated database. */
+    async function startedOn(): Promise<TestNextly> {
       vi.stubEnv("NODE_ENV", "production");
       vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
       _resetEnvCache();
       process.chdir(project);
-      current = await createTestNextly({
+      return createTestNextly({
         adapter: kept(),
         basePath: project,
         collections: [],
         localization: LOCALIZATION,
         db: { migrationsDir: MIGRATIONS, uiSchemaFile: DEFINITION_FILE },
       });
+    }
+
+    /** A production start on the migrated database, and the entry read in English. */
+    async function startAndRead(): Promise<unknown> {
+      current = await startedOn();
       const read = (await current.nextly.findByID({
         collection: "upnotes",
         id: entry,
@@ -306,6 +324,7 @@ describe.each(getConfiguredTestDialects())(
       )[0]?.subtitle;
 
     it("moves the value into the default language's row, and the site starts", async () => {
+      await withNamelessGroup();
       await asAnEarlierReleaseLeftIt();
 
       expect(await migrate()).toBe("applied");
@@ -314,6 +333,7 @@ describe.each(getConfiguredTestDialects())(
     }, 240_000);
 
     it("finishes a copy a run stopped after making the translations table", async () => {
+      await withNamelessGroup();
       await asAnEarlierReleaseLeftIt();
       // The run made the table and recorded the copy as begun, then stopped: no default-language
       // row has the value, and the record says `enabling`.
@@ -336,6 +356,47 @@ describe.each(getConfiguredTestDialects())(
       expect(await migrate()).toBe("applied");
       expect(await english()).toBe("Kept");
       expect(await startAndRead()).toEqual({ title: "Note", subtitle: "Kept" });
+    }, 240_000);
+
+    // An ordinary site, with no group with no name: the run and the start notice nothing, and
+    // change neither table.
+    it("leaves an ordinary site without such a group as it is", async () => {
+      await builderSite(
+        [
+          { name: "title", type: "text" },
+          { name: "body", type: "text" },
+        ],
+        { title: "Note", body: "Text" }
+      );
+      const tables = async () => {
+        const main = await sql(`SELECT * FROM ${q(TABLE)}`);
+        const translations = await sql(
+          `SELECT * FROM ${q(`${TABLE}_locales`)}`
+        );
+        return {
+          main: main.map(row => Object.keys(row).sort()),
+          translations: translations.map(row => ({
+            columns: Object.keys(row).sort(),
+            title: row.title,
+            body: row.body,
+          })),
+        };
+      };
+      const before = await tables();
+
+      expect(await migrate()).toBe("applied");
+      expect(await tables()).toEqual(before);
+      current = await startedOn();
+      const read = (await current.nextly.findByID({
+        collection: "upnotes",
+        id: entry,
+        locale: "en",
+      })) as { title?: unknown; body?: unknown };
+      expect({ title: read.title, body: read.body }).toEqual({
+        title: "Note",
+        body: "Text",
+      });
+      expect(await tables()).toEqual(before);
     }, 240_000);
   }
 );
