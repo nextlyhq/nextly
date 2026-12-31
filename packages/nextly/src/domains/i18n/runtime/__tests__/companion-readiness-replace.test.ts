@@ -262,9 +262,9 @@ describe("a translation table remembered missing in production", () => {
   it("is not listed for by a read inside a transaction, which could wait for its own connection", async () => {
     const adapter = startedWithout();
     vi.advanceTimersByTime(INTERVAL_MS);
-    const inTransaction = Object.assign(adapter as object, {
+    const inTransaction: Adapter = Object.assign(adapter, {
       transactionOpenInFlow: () => true,
-    }) as Adapter;
+    });
 
     expect(await isCompanionReady(inTransaction, COMPANION)).toBe(false);
     expect(catalogue.listed).not.toHaveBeenCalled();
