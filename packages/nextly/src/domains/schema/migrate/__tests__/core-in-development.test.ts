@@ -6,8 +6,9 @@
  * covered by its spelling: one that stores JSON as `longtext` and says so holds what is declared,
  * and must not read as behind at every start.
  */
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
+import { loadDialectTables } from "../../../../database/dialect-tables";
 import type { DeclaredUnique } from "../../../../schemas/_internal/drizzle-to-tablespec";
 import { getCoreSchema } from "../../../../schemas/core-schema";
 import type {
@@ -204,7 +205,12 @@ describe("riskyChangesBetween", () => {
 });
 
 describe("deleteRulesBehind", () => {
-  const desired = getCoreSchema("mysql", {});
+  let desired: NextlySchemaSnapshot;
+  // The declarations are read for one dialect at a time, once loaded.
+  beforeAll(async () => {
+    await loadDialectTables("mysql");
+    desired = getCoreSchema("mysql", {});
+  });
   /** The folders table as declared, its creator's key under `onDelete` and the creator as given. */
   const live = (onDelete: string, nullable: boolean): NextlySchemaSnapshot => ({
     tables: desired.tables
