@@ -17,7 +17,8 @@ type Row = Record<string, unknown>;
 export function containerNamesOf(fields: readonly unknown[]): Set<string> {
   return new Set(
     addressableFields(fields).flatMap(({ name, type }) =>
-      type === "group" || type === "repeater" || isFieldGroupFieldType(type)
+      name !== undefined &&
+      (type === "group" || type === "repeater" || isFieldGroupFieldType(type))
         ? [name]
         : []
     )

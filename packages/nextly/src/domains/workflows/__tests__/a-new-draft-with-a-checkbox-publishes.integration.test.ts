@@ -169,13 +169,7 @@ describe.each(getConfiguredTestDialects())(
     /** An entry made in a batch of its own. */
     async function made(collection: string, data: Data): Promise<Entry> {
       const { ids, errors } = await t
-        .getService<{
-          createMany: (
-            slug: string,
-            data: Data[],
-            as: object
-          ) => Promise<{ ids: string[]; errors: unknown[] }>;
-        }>("collectionService")
+        .getService("collectionService")
         .createMany(collection, [{ title: "New", status: "draft", ...data }], {
           overrideAccess: true,
         });
