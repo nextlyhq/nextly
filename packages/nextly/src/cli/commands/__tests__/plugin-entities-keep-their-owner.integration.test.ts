@@ -897,6 +897,42 @@ for (const dialect of getConfiguredTestDialects()) {
         );
         await staysTheBuilders();
       }, 240_000);
+
+      it.each([
+        ["the plugin's", PLUGIN],
+        ["the app's own", undefined],
+      ])(
+        "is left to the Builder by a rollback's registry write, where the snapshot records it as %s",
+        async (_whose, plugin) => {
+          await dbSync(defineConfig({ collections: [NOTES, EVENTS] }));
+          await demote();
+          await builderAddsAField();
+          const entities = configurationRegistryRows({ collections: [EVENTS] });
+          const recorded = entities.collections[EVENTS.slug];
+
+          await writeRegistryFromSource(
+            {
+              kind: "snapshot",
+              file: "0001_the_point.snapshot.json",
+              entities: {
+                ...entities,
+                collections: {
+                  [EVENTS.slug]:
+                    plugin === undefined ? recorded : { ...recorded, plugin },
+                },
+              },
+              ownersFromRecord: true,
+            },
+            {
+              adapter,
+              logger: quiet as never,
+              entitySources: pluginEntitySources([legacy] as never),
+            }
+          );
+          await staysTheBuilders();
+        },
+        240_000
+      );
     });
   });
 }

@@ -23,6 +23,10 @@
  * - Rolling back a migration that renamed a plugin's collection (`renameMap`) writes the row of the
  *   slug the plugin declares back as the plugin's, though the configuration still renames it, and
  *   where the point records the app's own collection on the new slug too.
+ * - Where the point records the app's own entity on the slug a plugin declares and the plugin's under
+ *   the slug the host gave it, each row a rollback creates takes the owner the point's snapshot
+ *   records, for collections, Singles and field groups. A snapshot that does not say it records
+ *   owners is read as before: by what the configured plugins declare.
  * - Before the registry record exists, a rollback between two migrations
  *   whose snapshots predate the registry metadata changes no orphan mark.
  */
@@ -168,14 +172,26 @@ function shopPlugin(renameMap?: Record<string, string>): PluginDefinition {
   });
 }
 
+/** A plugin declaring `mdp-events` under its legacy top-level `collections` key. */
+const LEGACY = {
+  name: "@test/mdp-legacy",
+  version: "1.0.0",
+  nextly: "*",
+  collections: [
+    defineCollection({ slug: "mdp-events", fields: [text({ name: "body" })] }),
+  ],
+} as unknown as PluginDefinition;
+
 /** A plugin installed after the newest snapshot. */
 const LATE = plugin("@test/mdp-late", "1.0.0", ["sync", "mdp-late"]);
 
-/** A config of the posts collection described as `description`, `extra` collections, the app's `permissions` and `plugins`. */
+/** A config of the posts collection described as `description`, the app's `extra` collections, `singles`, `fieldGroups` and `permissions`, and `plugins`. */
 function config(
   parts: {
     description?: string;
     extra?: string[];
+    singles?: string[];
+    fieldGroups?: string[];
     permissions?: [action: string, resource: string][];
     plugins?: PluginDefinition[];
   } = {}
@@ -191,6 +207,12 @@ function config(
         defineCollection({ slug, fields: [text({ name: "body" })] })
       ),
     ],
+    singles: (parts.singles ?? []).map(slug =>
+      defineSingle({ slug, fields: [text({ name: "brand" })] })
+    ),
+    fieldGroups: (parts.fieldGroups ?? []).map(slug =>
+      defineFieldGroup({ slug, fields: [text({ name: "heading" })] })
+    ),
     permissions: (parts.permissions ?? []).map(([action, resource]) => ({
       action,
       resource,
@@ -464,6 +486,158 @@ describe.each(getConfiguredTestDialects())(
         "plugin:@test/mdp-shop"
       );
     }, 120_000);
+
+    /**
+     * Sets the word every snapshot in the folder has for recording owners: removed, as a file
+     * written before snapshots said so, or replaced by one no release writes.
+     */
+    function sayOfOwners(word: unknown): void {
+      const meta = join(state.dir, "migrations", "meta");
+      for (const name of readdirSync(meta)) {
+        const file = JSON.parse(
+          readFileSync(join(meta, name), "utf-8")
+        ) as Record<string, unknown>;
+        delete file.entityOwnersRecorded;
+        if (word !== undefined) file.entityOwnersRecorded = word;
+        writeFileSync(join(meta, name), JSON.stringify(file));
+      }
+    }
+
+    /** Whether the folder's newest snapshot says it records owners. */
+    function newestSaysOwners(): boolean {
+      const meta = join(state.dir, "migrations", "meta");
+      const newest = readdirSync(meta).sort().at(-1) ?? "";
+      const file = JSON.parse(readFileSync(join(meta, newest), "utf-8")) as {
+        entityOwnersRecorded?: unknown;
+      };
+      return file.entityOwnersRecorded === true;
+    }
+
+    describe("where the point holds the app's own entity on the slug a plugin declares", () => {
+      /** The app's `mdp-events` beside the plugin's, which the host renamed to `mdp-shows`. */
+      const both = () =>
+        config({
+          extra: ["mdp-events"],
+          plugins: [eventsPlugin({ "mdp-events": "mdp-shows" })],
+        });
+      /** Neither slug held: the app's collection is gone, and the plugin's renamed again. */
+      const neither = () =>
+        config({ plugins: [eventsPlugin({ "mdp-events": "mdp-gigs" })] });
+
+      /** Applies `both`, then `neither`, so a rollback of the last creates both rows again. */
+      async function leaveBothSlugs(): Promise<void> {
+        await migrateCreate(both());
+        await migrate(both());
+        expect(await owners()).toMatchObject({
+          "mdp-events": "code",
+          "mdp-shows": `plugin:${EVENTS}`,
+        });
+        await migrateCreate(neither());
+        await migrate(neither());
+        const left = await owners();
+        expect(left).not.toHaveProperty("mdp-events");
+        expect(left).not.toHaveProperty("mdp-shows");
+      }
+
+      it("writes each collection back with the owner the point's snapshot records", async () => {
+        await leaveBothSlugs();
+
+        await migrateDown(neither());
+
+        expect(await owners()).toMatchObject({
+          "mdp-events": "code",
+          "mdp-shows": `plugin:${EVENTS}`,
+        });
+      }, 120_000);
+
+      it.each([
+        ["does not say it records owners", undefined],
+        ["says so with a word no release writes", "yes"],
+      ])(
+        "reads the owner from the configuration first, as before, where the snapshot %s",
+        async (_case, word) => {
+          await leaveBothSlugs();
+          sayOfOwners(word);
+
+          await migrateDown(neither());
+
+          expect(await owners()).toMatchObject({
+            "mdp-events": `plugin:${EVENTS}`,
+            "mdp-shows": `plugin:${EVENTS}`,
+          });
+        },
+        120_000
+      );
+
+      it.each([
+        ["Single", "mdp-settings", "mdp-prefs", () => "dynamic_singles"],
+        [
+          "field group",
+          "mdp-hero",
+          "mdp-banner",
+          () => MIGRATION_TARGET.registryTable,
+        ],
+      ])(
+        "writes each %s back with the owner the point's snapshot records",
+        async (_kind, own, plugins, table) => {
+          const point = config({
+            singles: ["mdp-settings"],
+            fieldGroups: ["mdp-hero"],
+            plugins: [
+              shopPlugin({
+                "mdp-settings": "mdp-prefs",
+                "mdp-hero": "mdp-banner",
+              }),
+            ],
+          });
+          const after = config({
+            plugins: [
+              shopPlugin({
+                "mdp-settings": "mdp-choices",
+                "mdp-hero": "mdp-poster",
+              }),
+            ],
+          });
+          await migrateCreate(point);
+          await migrate(point);
+          await migrateCreate(after);
+          await migrate(after);
+          expect(await owners(table())).not.toHaveProperty(own);
+
+          await migrateDown(after);
+
+          expect(await owners(table())).toMatchObject({
+            [own]: "code",
+            [plugins]: "plugin:@test/mdp-shop",
+          });
+        },
+        120_000
+      );
+
+      it("writes the app's own collection back as the app's where a configured plugin declares its slug under the legacy `collections` key", async () => {
+        const point = config({ extra: ["mdp-events"] });
+        const after = config();
+        await migrateCreate(point);
+        await migrate(point);
+        await migrateCreate(after);
+        await migrate(after);
+        expect(await owners()).not.toHaveProperty("mdp-events");
+
+        await migrateDown(config({ plugins: [LEGACY] }));
+
+        expect((await owners())["mdp-events"]).toBe("code");
+      }, 120_000);
+
+      it("leaves `nextly migrate` asking the configuration first, over a snapshot that records owners", async () => {
+        await migrateCreate(config({ extra: ["mdp-events"] }));
+        expect(newestSaysOwners()).toBe(true);
+
+        // Under the legacy key the collection stays in the site's own list; the key says whose it is.
+        await migrate(config({ extra: ["mdp-events"], plugins: [LEGACY] }));
+
+        expect((await owners())["mdp-events"]).toBe("plugin:@test/mdp-legacy");
+      }, 120_000);
+    });
 
     /** The lines that say a permission's orphan mark changed. */
     const markLines = (said: readonly string[]) =>

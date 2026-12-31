@@ -167,6 +167,11 @@ export interface AppMigrationInputs {
   collections: MinimalConfigEntity[];
   singles: MinimalConfigEntity[];
   components: MinimalConfigEntity[];
+  /**
+   * That each entity above names its plugin where it is one's (`withPluginProvenance`, and a
+   * departed plugin's as carried). Passed on to `generateMigration`, whose snapshot records it.
+   */
+  entityOwnersMarked: true;
   metadataUpserts: { tableName: string; sql: string }[];
   previousMetadataUpserts: { tableName: string; sql: string }[];
   appStream: AppStreamTables;
@@ -437,6 +442,7 @@ export async function appMigrationInputs(
     collections,
     singles,
     components,
+    entityOwnersMarked: true,
     metadataUpserts,
     previousMetadataUpserts,
     appStream,

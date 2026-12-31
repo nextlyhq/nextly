@@ -93,9 +93,11 @@ export function pluginCollectionSources(
 /**
  * {@link pluginEntitySources} by the slug each plugin declares, whatever the
  * host renamed it to: what a rollback finds the owner of a row it re-creates
- * by. A migration's snapshot records no plugin, so a rollback cannot tell
- * whether a rename was made at the point it goes back to, and does not read
- * one.
+ * by where the snapshot it goes back to does not say whose each entity is
+ * (`recordsEntityOwners`). Such a snapshot can't tell the app's own entity on
+ * a slug a plugin declares from the plugin's before its rename, so the plugin
+ * that declares the slug is taken for its owner. A snapshot that says so is
+ * read instead.
  */
 export function declaredEntitySources(
   plugins: readonly ContributingPlugin[]

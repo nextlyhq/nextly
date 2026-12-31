@@ -24,6 +24,7 @@ import type {
   EntitySettingsRecord,
   SettingsEntityKind,
 } from "./entity-settings";
+import { recordsEntityOwners, type SnapshotFile } from "./snapshot-io";
 
 /** The one entity a migration is written for. */
 export interface GenerateScope {
@@ -157,6 +158,26 @@ export function scopedSettingsRecord(
   if (entry !== undefined) entries[scope.slug] = entry;
   record[key] = entries;
   return record;
+}
+
+/**
+ * Whether the settings record a run writes says whose each entity is
+ * (`SnapshotFile.entityOwnersRecorded`), for entities given with their plugins marked (`marked`). A
+ * scoped run copies every other entity's entry from the latest snapshot (`scopedSettingsRecord`), so
+ * it can say so only where that one does, or records no entity to copy: a copy of a plugin's entry
+ * that names no plugin would otherwise read as the app's own.
+ */
+export function ownersRecordedInScope(
+  scope: GenerateScope | undefined,
+  latest: Pick<SnapshotFile, "entities" | "entityOwnersRecorded"> | undefined,
+  marked: boolean
+): boolean {
+  if (!marked) return false;
+  return (
+    scope === undefined ||
+    latest?.entities === undefined ||
+    recordsEntityOwners(latest)
+  );
 }
 
 /** The settings changes of the scoped entity alone. */

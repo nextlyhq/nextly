@@ -349,9 +349,14 @@ describe("a collection made in the Schema Builder (sqlite)", () => {
       readFileSync(join(meta, newest ?? ""), "utf-8")
     ) as {
       permissions?: { plugins?: Record<string, Record<string, unknown>> };
+      entityOwnersRecorded?: unknown;
     };
     expect(Object.keys(file.permissions?.plugins?.[PLUGIN] ?? {})).toEqual([
       "export-dpk-reports",
     ]);
+    // The save's entries come from the file `migrate:create` wrote, which says it records which
+    // plugin each entity belongs to, so the save's file says so too.
+    expect(newest).not.toMatch(/with_plugin/);
+    expect(file.entityOwnersRecorded).toBe(true);
   }, 60_000);
 });

@@ -1159,6 +1159,7 @@ export async function runMigrateCreate(
         collections,
         singles,
         components,
+        entityOwnersMarked: inputs.entityOwnersMarked,
         // The starting point the inputs were checked against, read once.
         previous: inputs.latest,
         // The names the inputs resolved field groups under: the history's, or the current names

@@ -143,6 +143,19 @@ export interface SnapshotFile {
    */
   entities?: EntitySettingsRecord;
   /**
+   * That every code-first entity in `entities` names the plugin it belongs to where it is a
+   * plugin's (`RecordedEntitySettings.plugin`), so one that names none is the app's own. Without it
+   * the two read the same: a snapshot written before plugins were recorded names none at all.
+   *
+   * A rollback takes the owner of a row it creates from a snapshot that says so, and asks the
+   * configuration first otherwise (`recordsEntityOwners`). Written only where it holds for every
+   * entry: a run that copies entries from the newest snapshot says it only where that one does.
+   * Any other value reads as absent, and the file is not refused for it, unlike
+   * `translatedFieldsRecorded`: absent is what every older file says and is always safe to read, so
+   * a file edited by hand never stops a deploy over it. A reader that predates it ignores it.
+   */
+  entityOwnersRecorded?: true;
+  /**
    * Every permission the app and each collection, Single and installed plugin
    * declares at this point, by owner (`declared-permissions.ts`), and no grant.
    *
@@ -377,6 +390,17 @@ export function carriesRegistryMetadata(
   file: Pick<SnapshotFile, "entities">
 ): file is SnapshotFile & { entities: EntitySettingsRecord } {
   return file.entities !== undefined;
+}
+
+/**
+ * Whether a snapshot says whose each of its entities is (`SnapshotFile.entityOwnersRecorded`), so a
+ * code-first one that names no plugin is the app's own. The one reading of that word: `true` alone
+ * says so.
+ */
+export function recordsEntityOwners(
+  file: Pick<SnapshotFile, "entities" | "entityOwnersRecorded">
+): boolean {
+  return carriesRegistryMetadata(file) && file.entityOwnersRecorded === true;
 }
 
 /**
@@ -896,7 +920,9 @@ export async function prepareSnapshot(
   /** The indexes the file drops before their column (`SnapshotFile.goingIndexDrops`). */
   goingIndexDrops: readonly GoingIndexDrop[] = [],
   /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
-  leftoverUniqueDrops?: readonly LeftoverUniqueDrop[]
+  leftoverUniqueDrops?: readonly LeftoverUniqueDrop[],
+  /** Whether `entities` says whose each entity is (`SnapshotFile.entityOwnersRecorded`). */
+  entityOwnersRecorded = false
 ): Promise<PreparedFile> {
   await mkdir(metaDir, { recursive: true });
   // By code point, so the bytes are the same whatever locale the writer runs in.
@@ -938,6 +964,9 @@ export async function prepareSnapshot(
     // Key order is sorted by the replacer below, so the record is written the
     // same way whatever order the config declares its entities in.
     ...(entities !== undefined ? { entities } : {}),
+    ...(entities !== undefined && entityOwnersRecorded
+      ? { entityOwnersRecorded: true as const }
+      : {}),
     ...(permissions !== undefined ? { permissions } : {}),
     // The tables below carry the translated-field record as written here.
     translatedFieldsRecorded: true,

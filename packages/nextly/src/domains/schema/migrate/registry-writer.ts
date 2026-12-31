@@ -58,6 +58,7 @@ import type {
 } from "../migrate-create/entity-settings";
 import {
   carriesRegistryMetadata,
+  recordsEntityOwners,
   type SnapshotFile,
 } from "../migrate-create/snapshot-io";
 import { assertSchemaLockHeld } from "../pipeline/schema-lock";
@@ -446,6 +447,9 @@ async function recordedRows(
   const kept = ([slug]: [string, RecordedEntitySettings]) =>
     !isReservedResourceSlug(slug);
   const { entities } = source;
+  // The plugin a new row is given before the record's own word is asked (`originOf`).
+  const configured = (plugin: PluginSource | undefined) =>
+    source.ownersFromRecord === true ? undefined : plugin;
   // Kept rows stand in for the stored ones as the registry's own would: a
   // row a record kept is the row the service read, made JSON-safe.
   const keptRows = <TRecord>(rows: Readonly<Record<string, unknown>>) =>
@@ -522,17 +526,18 @@ async function recordedRows(
         slug,
         ...names(recorded, storedCollections, slug),
         write: () => {
-          const origin = originOf(
-            recorded,
-            deps.entitySources?.collections.get(slug)
-          );
+          const declaring = deps.entitySources?.collections.get(slug);
+          const origin = originOf(recorded, configured(declaring));
+          // A code-first collection yields to the Schema Builder as the legacy one of the plugin
+          // that declares the slug only where it is that plugin's.
+          const yieldsToBuilder =
+            deps.entitySources?.legacyCollections.has(slug) === true &&
+            (recorded.source !== "code" || origin.source === declaring);
           return collections.writeRecordedCollection(
             recordedCollection(slug, recorded, origin.source),
             {
               ...origin,
-              ...(deps.entitySources?.legacyCollections.has(slug) === true
-                ? { yieldsToBuilder: true }
-                : {}),
+              ...(yieldsToBuilder ? { yieldsToBuilder: true } : {}),
             },
             options("collection", recorded, storedCollections, slug)
           );
@@ -548,7 +553,7 @@ async function recordedRows(
         write: () => {
           const origin = originOf(
             recorded,
-            deps.entitySources?.singles.get(slug)
+            configured(deps.entitySources?.singles.get(slug))
           );
           return singles.writeRecordedSingle(
             recordedSingle(slug, recorded, origin.source),
@@ -569,7 +574,7 @@ async function recordedRows(
           // read costs that row alone.
           const origin = originOf(
             recorded,
-            deps.entitySources?.fieldGroups.get(slug)
+            configured(deps.entitySources?.fieldGroups.get(slug))
           );
           const { config, tableName } = recordedFieldGroup(
             slug,
@@ -638,7 +643,9 @@ function recordedOptions<TRecord>(
  * What a row the writer creates says about where it came from, as the start
  * would say it: a code-first entity a plugin contributes is that plugin's
  * (`plugin`), any other code-first one the app's, a Builder one the
- * Builder's. Used only for a row the writer creates.
+ * Builder's. Used only for a row the writer creates. Where the record alone
+ * says whose each entity is (`RegistrySource.ownersFromRecord`), no `plugin`
+ * is given.
  *
  * A plugin no longer in the configuration supplies no `plugin`, so the
  * plugin the migration recorded for the entity (`recorded.plugin`) names it
@@ -829,9 +836,11 @@ function declaration(
  */
 export function typeChangedRowsWriter(args: {
   from: Pick<SnapshotFile, "entities"> | null;
-  to: Pick<SnapshotFile, "entities"> | null;
+  to: Pick<SnapshotFile, "entities" | "entityOwnersRecorded"> | null;
   file: string;
   deps: RegistryWriteDeps;
+  /** Take a created row's owner from `to` where it says whose each entity is, as a rollback does. */
+  ownersFromRecord?: true;
 }): ((inFileTransaction: boolean) => Promise<void>) | undefined {
   const { from, to } = args;
   if (from === null || to === null) return undefined;
@@ -847,6 +856,7 @@ export function typeChangedRowsWriter(args: {
     // Judged against the record the file starts from, so a Builder setting
     // the file itself cleared is cleared with it.
     chain: [from.entities, to.entities],
+    ownersFromRecord: args.ownersFromRecord === true && recordsEntityOwners(to),
   };
   // Told whether the file runs in a transaction, which the rows must then
   // join (`writesInFileTransaction`); false for one marked to run outside.

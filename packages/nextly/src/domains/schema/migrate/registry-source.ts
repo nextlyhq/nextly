@@ -46,6 +46,14 @@ export type RegistrySource =
        * one written before permissions were recorded.
        */
       permissions?: readonly (PermissionRecord | undefined)[];
+      /**
+       * That a row the writer creates takes its owner from `entities` alone: the plugin an entry
+       * names, or the app where a code-first one names none. Set by a rollback, whose point can
+       * hold an entity under a slug the configuration gives a plugin now, and only for a snapshot
+       * that says whose each entity is (`recordsEntityOwners`). Absent, the plugin the
+       * configuration names for the slug comes first.
+       */
+      ownersFromRecord?: boolean;
     }
   | {
       kind: "none";

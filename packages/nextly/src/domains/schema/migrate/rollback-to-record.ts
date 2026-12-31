@@ -73,6 +73,7 @@ import type { SchemaEventRow } from "../events/schema-events-repository";
 import type { EntitySettingsRecord } from "../migrate-create/entity-settings";
 import {
   carriesRegistryMetadata,
+  recordsEntityOwners,
   type SnapshotFile,
 } from "../migrate-create/snapshot-io";
 import { appliedAppMigrations, writeRegistryRows } from "../schema-version";
@@ -646,6 +647,7 @@ async function typeChangedRowsPerDown(args: {
       to: to?.snapshot ?? null,
       file: filename,
       deps: args.deps,
+      ownersFromRecord: true,
     });
     if (write !== undefined) perFile.set(filename, write);
   }
@@ -725,6 +727,9 @@ async function undoToOwnSource(args: {
     kind: "snapshot" as const,
     file: `${newest.name}.snapshot.json`,
     entities: at.entities,
+    // The point's own word for whose each entity is, before the configuration's: the point can hold
+    // the app's own entity on a slug a plugin declares.
+    ownersFromRecord: recordsEntityOwners(at),
   };
   const plan = {
     // The rows the rolled-back migrations changed, and no other (D26).

@@ -242,6 +242,7 @@ import { refuseColumnRenamedTwice } from "./rename-pairing";
 import {
   scopedOwners,
   scopedSettingsChanges,
+  ownersRecordedInScope,
   scopedSettingsRecord,
   scopedStream,
   type GenerateScope,
@@ -255,6 +256,7 @@ import {
   loadLatestSnapshot,
   newestSnapshotName,
   prepareSnapshot,
+  recordsEntityOwners,
   snapshotPathOf,
   snapshotRecordsFieldGroups,
   type GoingIndexDrop,
@@ -371,6 +373,12 @@ export interface GenerateArgs {
   collections: MinimalConfigEntity[];
   singles: MinimalConfigEntity[];
   components: MinimalConfigEntity[];
+  /**
+   * Whether each entity above names its plugin where it is one's
+   * (`AppMigrationInputs.entityOwnersMarked`), so the snapshot can record that one naming none is
+   * the app's own (`ownersRecordedInScope`). Absent, the snapshot says nothing of it.
+   */
+  entityOwnersMarked?: boolean;
   /**
    * The latest snapshot as the caller already read it
    * (`AppMigrationInputs.latest`), null where the folder has none. Given, the
@@ -1454,6 +1462,11 @@ export async function generateMigration(
       ...retypesPlans.map(({ plan }) => plan),
     ].map(({ spec }) => spec.mainTable),
   ];
+  const entityOwnersRecorded = ownersRecordedInScope(
+    args.scope,
+    previous?.data,
+    args.entityOwnersMarked === true
+  );
   const record: Omit<MigrationPair, "sqlContent"> = {
     startedFrom: startOf(previous),
     // Without the collations the starting snapshot never recorded, so the
@@ -1462,6 +1475,7 @@ export async function generateMigration(
     contributions: stream.contributions,
     owners: pluginOwners,
     entities: settingsRecord,
+    entityOwnersRecorded,
     permissions: permissionRecord,
     metaDir,
     now,
@@ -2082,6 +2096,7 @@ export async function generateMigration(
     contributions: stream.contributions,
     owners: pluginOwners,
     entities: settingsRecord,
+    entityOwnersRecorded,
     permissions: permissionRecord,
     fieldGroupNaming,
     goingIndexDrops,
@@ -2611,6 +2626,7 @@ async function transitionFromHistory(
     contributions: history.contributions ?? {},
     owners: history.owners ?? {},
     entities: history.entities,
+    entityOwnersRecorded: recordsEntityOwners(history),
     permissions: history.permissions,
     fieldGroupNaming: "current",
     sqlContent: formatFieldGroupTransitionFile(
@@ -2636,6 +2652,8 @@ interface MigrationPair {
   /** Which plugin added each element of an entity's or a core table (`SnapshotFile.owners`). */
   owners?: Parameters<typeof prepareSnapshot>[9];
   entities: Parameters<typeof prepareSnapshot>[5];
+  /** Whether `entities` says whose each entity is (`SnapshotFile.entityOwnersRecorded`). */
+  entityOwnersRecorded: boolean;
   permissions: Parameters<typeof prepareSnapshot>[6];
   metaDir: string;
   now: Date;
@@ -2717,7 +2735,8 @@ async function writeMigrationPair(
               pair.fieldGroupNaming,
               pair.owners,
               pair.goingIndexDrops,
-              pair.leftoverUniqueDrops
+              pair.leftoverUniqueDrops,
+              pair.entityOwnersRecorded
             ),
           ...(pair.companions ?? []),
         ]);
