@@ -15,6 +15,8 @@
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import { readHistoryLine } from "../../schema/migrate/history-line";
+import { dropsTable, hasBranches } from "../../schema/migrate/line-states";
 import { readUnchanged } from "../../schema/migrate/read-unchanged";
 import { parseEntityHeaders } from "../../schema/migrate-create/format-file";
 import {
@@ -140,7 +142,8 @@ export async function readCompanionHistory(
  * where a snapshot written after its last companion file no longer holds its main table: the
  * migration of that snapshot dropped the entity, its companion with it. Snapshots run in the order
  * their files run, by name, as the companion files do. A snapshot that cannot be read says nothing
- * about the tables, so the companion is left as the files leave it.
+ * about the tables, so the companion is left as the files leave it. Neither does one a branch wrote
+ * without the migration that made the table: it never knew the entity (`dropsTable`).
  */
 async function droppedWithTheirTables(
   replay: Replay,
@@ -166,14 +169,35 @@ async function droppedWithTheirTables(
     }
     return tables;
   };
+  const line = await readHistoryLine(migrationsDir);
+  const order = snapshots.map(migrationOf);
+  const holdersOf = async (table: string): Promise<Set<string>> => {
+    const holders = new Set<string>();
+    for (const snapshot of snapshots) {
+      if ((await tablesIn(snapshot))?.has(table) === true) {
+        holders.add(migrationOf(snapshot));
+      }
+    }
+    return holders;
+  };
+  const branched = hasBranches(line);
   for (const { key, file, mainTable } of checked) {
-    const after = snapshots.filter(
-      snapshot => snapshot.slice(0, -SNAPSHOT_SUFFIX.length) > file
-    );
+    const after = snapshots.filter(snapshot => migrationOf(snapshot) > file);
+    // Read only beside a branch, where a snapshot may lack a table it never knew.
+    const holders = branched ? await holdersOf(mainTable) : undefined;
     for (const snapshot of after) {
       const tables = await tablesIn(snapshot);
       if (tables === null) break;
-      if (!tables.has(mainTable)) {
+      if (
+        !tables.has(mainTable) &&
+        (holders === undefined ||
+          dropsTable({
+            line,
+            migration: migrationOf(snapshot),
+            holders,
+            order,
+          }))
+      ) {
         // As a `disable` leaves it: no columns, and no table.
         replay.columns.get(key)?.clear();
         replay.present.delete(key);
@@ -184,6 +208,9 @@ async function droppedWithTheirTables(
 }
 
 const SNAPSHOT_SUFFIX = ".snapshot.json";
+
+/** The migration snapshot file `name` is beside. */
+const migrationOf = (name: string) => name.slice(0, -SNAPSHOT_SUFFIX.length);
 
 /** The tables snapshot `name` records, or null where it cannot be read. */
 async function snapshotTables(

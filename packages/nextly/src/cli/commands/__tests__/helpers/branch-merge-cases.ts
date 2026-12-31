@@ -54,6 +54,7 @@ import { createLogger } from "../../../utils/logger";
 import { runMigrate } from "../../migrate";
 import { runMigrateCheck } from "../../migrate-check";
 import { runMigrateCreate } from "../../migrate-create";
+import { runMigrateResolve } from "../../migrate-resolve";
 
 /**
  * A merge as an earlier release recorded it, by storage layout and dialect: every migration it
@@ -66,6 +67,9 @@ const EARLIER_RECORD = join(
   "dev-generator-captures",
   "merge-record"
 );
+
+/** The same of a merge where one branch drops a collection: the record drops it again. */
+const EARLIER_DROP_RECORD = `${EARLIER_RECORD}-drops`;
 
 /** The line a migration that records a merge says so with. */
 const RECORDS_THE_MERGE = "-- Records the merge.";
@@ -279,7 +283,7 @@ export function branchMergeCases(args: {
   /** `nextly migrate` over `project`, which must succeed; what it said. */
   async function migrated(
     project: Project,
-    options: { acceptDataLoss?: true; dryRun?: true } = {}
+    options: { acceptDataLoss?: true; dryRun?: true; step?: number } = {}
   ): Promise<string> {
     const { code, said } = await run(project, context =>
       runMigrate({ cwd: dir, ...options }, context)
@@ -495,6 +499,57 @@ export function branchMergeCases(args: {
         expect(await migrated(both)).toContain("Nothing to migrate");
         // And the project goes on from it.
         const later = { numbers: [...both.numbers, "height"] };
+        await written("add_height", later);
+        await migrated(later);
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toContain(
+          "height"
+        );
+      }, 240_000);
+
+      // The way out for a project an earlier release left stuck, as the docs give it. On
+      // per-language storage that record drops the translations table a second time, which its
+      // snapshot does not show, so it is refused rather than recorded as applied.
+      it("a record that drops a branch's collection again, as an earlier release wrote it, is settled by recording it applied", async () => {
+        const adapter = await openDatabase(dialect);
+        cpSync(
+          join(EARLIER_DROP_RECORD, layout, dialect),
+          join(dir, "migrations"),
+          { recursive: true }
+        );
+        const merged = { numbers: ["size"] };
+        const record =
+          sqlFiles().find(file => file.includes("_record_merge")) ?? "";
+        // CONTROL: it drops the collection the other branch's migration dropped.
+        expect(upOf(record)).toContain(`DROP TABLE`);
+        const migrate = () =>
+          run(merged, context =>
+            runMigrate({ cwd: dir, acceptDataLoss: true }, context)
+          );
+
+        const first = await migrate();
+        if (layout === "per-language") {
+          expect(first.code, first.said).toBe(2);
+          expect(first.said).toContain(
+            `nextly migrate:resolve --applied ${record.replace(/\.sql$/, "")}`
+          );
+          const resolved = await run(merged, context =>
+            runMigrateResolve(
+              { cwd: dir, applied: record.replace(/\.sql$/, "") },
+              context
+            )
+          );
+          expect(well, resolved.said).toContain(resolved.code);
+          await migrated(merged);
+        } else {
+          expect(well, first.said).toContain(first.code);
+        }
+
+        expect(await adapter.tableExists(TAGS_TABLE)).toBe(false);
+        expect(await adapter.tableExists(`${TAGS_TABLE}_locales`)).toBe(false);
+        expect(await migrated(merged)).toContain("Nothing to migrate");
+        const check = await checked(merged);
+        expect(check.code, check.said).toBeUndefined();
+        const later = { numbers: ["size", "height"] };
         await written("add_height", later);
         await migrated(later);
         expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toContain(

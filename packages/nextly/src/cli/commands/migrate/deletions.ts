@@ -82,6 +82,7 @@ import {
 import type { MigrateCommandOptions, ParsedMigration } from "./options";
 import {
   listMigrationFiles,
+  fileSidesOf,
   refuseUnsettledRetirements,
 } from "./pending-files";
 import { appStepAfter } from "./streams";
@@ -166,7 +167,11 @@ export async function judgeFileDeletions(
   await refuseUnsettledRetirements(
     listed.map(({ file }) => file),
     new Set(appFilesInStep(listed, appStepAfter(deps.step, modules.length))),
-    resolve(deps.migrationsDir, "meta"),
+    await fileSidesOf(
+      listed.map(({ file }) => file),
+      file => plan.done.has(file),
+      resolve(deps.migrationsDir, "meta")
+    ),
     deps.dialect
   );
   // A file turning translation on or off whose move would lose a column's comment, character set

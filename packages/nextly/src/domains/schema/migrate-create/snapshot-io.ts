@@ -504,6 +504,11 @@ export interface LatestSnapshot {
    * that record either.
    */
   template?: true;
+  /**
+   * Set where `data` is what more than one branch's migrations make together, which no snapshot
+   * holds alone (`loadHistoryEnd`): a migration written from it says that it records the merge.
+   */
+  merged?: true;
 }
 
 /**
@@ -617,7 +622,17 @@ export async function loadLatestSnapshot(
   templateStart?: TemplateStart
 ): Promise<LatestSnapshot | null> {
   const latest = await newestSnapshotName(metaDir);
-  if (latest === undefined) return null;
+  return latest === undefined
+    ? null
+    : loadRecordedSnapshot(metaDir, latest, templateStart);
+}
+
+/** The snapshot file `latest` of `metaDir`, read as `loadLatestSnapshot` reads the newest. */
+export async function loadRecordedSnapshot(
+  metaDir: string,
+  latest: string,
+  templateStart?: TemplateStart
+): Promise<LatestSnapshot> {
   const content = await readFile(resolve(metaDir, latest), "utf-8");
   if (templateStart !== undefined) {
     let parsed: unknown;

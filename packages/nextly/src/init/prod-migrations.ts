@@ -26,6 +26,7 @@ import {
 } from "../domains/schema/busy-table/bounds";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import type { DeployStepDeps } from "../domains/schema/migrate/deploy-step-deps";
+import { HISTORY_FORKED_REASON } from "../domains/schema/migrate/history-line-names";
 import {
   pluginMigrationArgs,
   type PluginMigrationSet,
@@ -584,6 +585,17 @@ const UNMIGRATED_SCHEMA_CODES: ReadonlySet<string> = new Set([
   "DATABASE_BEHIND_MIGRATIONS",
 ]);
 
+/**
+ * Whether the run stopped at migrations written without each other that no migration records
+ * together, refused as itself: none of them was applied, so the database lacks what one of the
+ * branches needs. Its message names each file and what records the merge.
+ */
+function isForkedHistory(err: NextlyError): boolean {
+  return (
+    err.code === "CONFLICT" && err.logContext?.reason === HISTORY_FORKED_REASON
+  );
+}
+
 function fatalBootMigrationError(err: unknown): NextlyError | undefined {
   if (!(err instanceof NextlyError)) return undefined;
   if (err.code === "NEXTLY_BOOT_MIGRATIONS_NOT_RUN") return err;
@@ -610,6 +622,7 @@ function fatalBootMigrationError(err: unknown): NextlyError | undefined {
   // itself: serving would answer from a schema the database does not hold. Each message names
   // every change and what to run.
   if (UNMIGRATED_SCHEMA_CODES.has(err.code)) return err;
+  if (isForkedHistory(err)) return err;
   if (
     err.code === "INVALID_INPUT" &&
     (err.logContext as { reason?: unknown } | undefined)?.reason ===
@@ -618,6 +631,12 @@ function fatalBootMigrationError(err: unknown): NextlyError | undefined {
     return err;
   }
   return undefined;
+}
+
+/** Where a forked history is explained, as `nextly migrate` prints it; read only for a refusal. */
+async function forkedHistoryDocs(): Promise<string> {
+  const { cliErrorDocsUrl } = await import("../cli/errors/registry");
+  return ` Docs: ${cliErrorDocsUrl("MIGRATION_HISTORY_FORKED")}`;
 }
 
 /**
@@ -694,7 +713,9 @@ async function settleFailedBootMigrations(
     // at once. The throw itself makes `registerServices` release the adapter
     // and container this boot acquired.
     refuseBootMigrations(fatal);
-    logger.error(`[Nextly] ${fatal.publicMessage}`);
+    logger.error(
+      `[Nextly] ${fatal.publicMessage}${isForkedHistory(fatal) ? await forkedHistoryDocs() : ""}`
+    );
     throw fatal;
   }
   // A refusal by the data-loss consent is served through as well, and told to

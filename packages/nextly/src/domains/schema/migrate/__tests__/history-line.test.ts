@@ -396,9 +396,6 @@ describe("the merges a migration history does not record", () => {
       members: ["0002_c", "0004_b", "0005_a"],
       newest: ["0002_c", "0005_a"],
     });
-    expect(await nothingToRecordNotice(dir)).toContain(
-      "The configuration is what 0005_a.sql records, so there is no merge to write. 0004_b.sql was written without it"
-    );
   });
 
   it("finds none once a migration written with both in the folder records the merge", async () => {
@@ -655,9 +652,9 @@ describe("what migrate:create refuses to record", () => {
 });
 
 describe("what migrate:create says where it finds nothing to record", () => {
-  it("names the migrations written without the newest, and when to delete them", async () => {
+  it("names the migrations written without the newest where one of them is blank, since nothing says what it changes", async () => {
     migration("0001_a", null);
-    migration("0002_b", "0001_a");
+    blank("0002_b", "0001_a");
     migration("0003_c", "0001_a");
 
     expect(await nothingToRecordNotice(dir)).toBe(
@@ -665,8 +662,17 @@ describe("what migrate:create says where it finds nothing to record", () => {
         "The configuration is what 0003_c.sql records, so there is no merge to write. " +
         "0002_b.sql was written without it: if its change is the same, or no longer wanted, " +
         "delete it and its snapshot; if it is wanted, make the change in the configuration " +
-        "and run `nextly migrate:create` again."
+        "and run `nextly migrate:create` again. To record that the blank migrations among " +
+        "them apply in this order, run `nextly migrate:create --blank --name record_merge`."
     );
+  });
+
+  it("says nothing where every migration of the merge has a snapshot: the run records it", async () => {
+    migration("0001_a", null);
+    migration("0002_b", "0001_a");
+    migration("0003_c", "0001_a");
+
+    expect(await nothingToRecordNotice(dir)).toBeUndefined();
   });
 
   it("says nothing where the history is one line", async () => {

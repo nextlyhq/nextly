@@ -1,0 +1,286 @@
+/**
+ * The schema migrations make together where branches wrote some of them without each other: what
+ * the next migration is written from (`loadHistoryEnd`), and what each file of a run finds and
+ * leaves (`sidesOfFiles`). On a history with no branches both are the snapshots as filed.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { SnapshotFile } from "../../migrate-create/snapshot-io";
+import { RECORDS_MERGE_LINE } from "../history-line-names";
+import { loadHistoryEnd, sidesOfFiles, withChange } from "../line-states";
+
+let dir: string;
+let files: { name: string; content: string }[];
+let snapshots: Map<string, SnapshotFile>;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "nextly-line-states-"));
+  mkdirSync(join(dir, "meta"));
+  files = [];
+  snapshots = new Map();
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A migration whose snapshot records `tables`, each with its columns. */
+function migration(
+  name: string,
+  tables: Record<string, string[]>,
+  place: { parent?: string | null; merges?: string[]; marked?: true } = {},
+  parts: Partial<SnapshotFile> = {}
+): void {
+  const content = `-- Migration: ${name}\n${place.marked === true ? `${RECORDS_MERGE_LINE}\n` : ""}\n-- UP\n\n-- DOWN\n`;
+  const snapshot = {
+    version: 1,
+    migrationHash: name,
+    snapshot: {
+      tables: Object.entries(tables).map(([table, columns]) => ({
+        name: table,
+        columns: columns.map(column => ({
+          name: column,
+          type: "text",
+          nullable: true,
+        })),
+      })),
+    },
+    ...(place.parent === undefined
+      ? {}
+      : { parent: place.parent, migration: name }),
+    ...(place.merges === undefined ? {} : { merges: place.merges }),
+    ...parts,
+  } as SnapshotFile;
+  writeFileSync(join(dir, `${name}.sql`), content);
+  writeFileSync(
+    join(dir, "meta", `${name}.snapshot.json`),
+    JSON.stringify(snapshot)
+  );
+  files.push({ name, content });
+  snapshots.set(name, snapshot);
+}
+
+/** Each table a snapshot records, with its columns. */
+const schemaOf = (file: SnapshotFile | null) =>
+  file === null
+    ? null
+    : Object.fromEntries(
+        file.snapshot.tables.map(table => [
+          table.name,
+          table.columns.map(column => column.name),
+        ])
+      );
+
+const sides = (applied: string[] = []) =>
+  sidesOfFiles({
+    files,
+    applied: new Set(applied),
+    metaDir: join(dir, "meta"),
+    snapshotOf: name => Promise.resolve(snapshots.get(name) ?? null),
+  });
+
+/** What file `name` finds and leaves, as tables and columns. */
+async function schemaBeside(name: string, applied: string[] = []) {
+  const { before, target } = await (await sides(applied))(name);
+  return { before: schemaOf(before), target: schemaOf(target) };
+}
+
+const end = () => loadHistoryEnd(join(dir, "meta"));
+
+describe("a history with no branches", () => {
+  it("gives each file the newest snapshot before it and its own, as filed", async () => {
+    migration("0001_a", { posts: ["title"] }, { parent: null });
+    files.push({ name: "0002_blank", content: "" });
+    migration("0003_c", { posts: ["title", "size"] }, { parent: "0001_a" });
+
+    const of = await sides();
+
+    expect(await of("0001_a")).toEqual({
+      before: null,
+      target: snapshots.get("0001_a"),
+    });
+    expect((await of("0002_blank")).target).toBeNull();
+    const third = await of("0003_c");
+    expect(third.before).toBe(snapshots.get("0001_a"));
+    expect(third.target).toBe(snapshots.get("0003_c"));
+    expect(await end()).toEqual({
+      filename: "0003_c.snapshot.json",
+      data: snapshots.get("0003_c"),
+    });
+  });
+
+  // Written before parents were recorded, or copied by hand: each is trusted in its file order.
+  it("reads snapshots that name no parent in their file order", async () => {
+    migration("0001_a", { posts: ["title"] });
+    migration("0002_b", { posts: ["title", "size"] });
+    migration("0003_c", { posts: ["title"] });
+
+    expect(await schemaBeside("0003_c")).toEqual({
+      before: { posts: ["title", "size"] },
+      target: { posts: ["title"] },
+    });
+    expect((await end())?.merged).toBeUndefined();
+  });
+});
+
+describe("two branches written from one migration", () => {
+  beforeEach(() => {
+    migration("0001_a", { posts: ["title"] }, { parent: null });
+    migration("0002_b", { posts: ["title", "color"] }, { parent: "0001_a" });
+    migration(
+      "0003_c",
+      { posts: ["title", "size"], tags: ["label"] },
+      { parent: "0001_a" }
+    );
+  });
+
+  const both = { posts: ["title", "color", "size"], tags: ["label"] };
+
+  it("the next migration is written from both, after the newest", async () => {
+    const latest = await end();
+
+    expect(latest).toMatchObject({
+      filename: "0003_c.snapshot.json",
+      merged: true,
+    });
+    expect(schemaOf(latest?.data ?? null)).toEqual(both);
+  });
+
+  it("each file finds what every file before it made, whichever branch wrote it", async () => {
+    expect(await schemaBeside("0002_b")).toEqual({
+      before: { posts: ["title"] },
+      target: { posts: ["title", "color"] },
+    });
+    expect(await schemaBeside("0003_c")).toEqual({
+      before: { posts: ["title", "color"] },
+      target: both,
+    });
+    // A file says of itself what its own snapshot says.
+    const { target } = await (await sides())("0003_c");
+    expect(target?.migrationHash).toBe("0003_c");
+  });
+
+  it("a file named before one the database already has finds that one's change too", async () => {
+    expect(await schemaBeside("0002_b", ["0001_a", "0003_c"])).toEqual({
+      before: { posts: ["title", "size"], tags: ["label"] },
+      target: { posts: ["title", "size", "color"], tags: ["label"] },
+    });
+  });
+
+  it("a record that says so is judged from both, and the migration after it from the record", async () => {
+    const place = { parent: "0003_c", merges: ["0002_b"] };
+    migration("0004_record", both, { ...place, marked: true });
+    migration(
+      "0005_d",
+      { ...both, notes: ["body"] },
+      { parent: "0004_record" }
+    );
+
+    expect(await schemaBeside("0004_record")).toEqual({
+      before: both,
+      target: both,
+    });
+    expect((await schemaBeside("0005_d")).before).toEqual(both);
+    expect((await end())?.merged).toBeUndefined();
+  });
+
+  it("a record an earlier release wrote is judged from the newest snapshot, as it was written", async () => {
+    migration("0004_record", both, { parent: "0003_c", merges: ["0002_b"] });
+
+    expect((await schemaBeside("0004_record")).before).toEqual({
+      posts: ["title", "size"],
+      tags: ["label"],
+    });
+  });
+});
+
+it("three branches are taken together, and what one drops is gone", async () => {
+  migration("0001_a", { posts: ["title"], tags: ["label"] }, { parent: null });
+  for (const [name, tables] of [
+    ["0002_b", { posts: ["title", "color"], tags: ["label"] }],
+    ["0003_c", { posts: ["title"] }],
+    ["0004_d", { posts: ["title", "weight"], tags: ["label"] }],
+  ] as const) {
+    migration(name, tables as unknown as Record<string, string[]>, {
+      parent: "0001_a",
+    });
+  }
+
+  expect(schemaOf((await end())?.data ?? null)).toEqual({
+    posts: ["title", "color", "weight"],
+  });
+});
+
+it("settings, permissions and contributions are taken from every branch", async () => {
+  const permission = (action: string) => ({
+    action,
+    resource: "posts",
+    name: action,
+  });
+  const parts = (label: string, actions: string[], columns: string[]) =>
+    ({
+      entities: {
+        collections: {
+          posts: {
+            source: "code",
+            settings: {
+              label,
+              fields: columns.map(name => ({ name, type: "text" })),
+            },
+          },
+        },
+        singles: {},
+        fieldGroups: {},
+      },
+      permissions: {
+        app: { permissions: actions.map(permission) },
+        plugins: {},
+        collections: {},
+        singles: {},
+      },
+      contributions: {
+        orders: { columns, indexes: [], foreignKeys: [], checks: [] },
+      },
+    }) as unknown as Partial<SnapshotFile>;
+  migration("0001_a", {}, { parent: null }, parts("Posts", ["export"], ["x"]));
+  migration(
+    "0002_b",
+    {},
+    { parent: "0001_a" },
+    parts("Articles", ["export", "import"], ["x", "y"])
+  );
+  migration(
+    "0003_c",
+    {},
+    { parent: "0001_a" },
+    parts("Posts", ["export", "archive"], ["x", "z"])
+  );
+
+  expect((await end())?.data).toMatchObject(
+    parts("Articles", ["export", "import", "archive"], ["x", "y", "z"])
+  );
+});
+
+describe("withChange", () => {
+  it("leaves what the change does not touch", () => {
+    expect(withChange({ a: 1, b: 2 }, { a: 1 }, { a: 3 })).toEqual({
+      a: 3,
+      b: 2,
+    });
+  });
+
+  it("takes the later value where both changed one", () => {
+    expect(withChange({ a: 2 }, { a: 1 }, { a: 3 })).toEqual({ a: 3 });
+    expect(withChange([1, 2], [1], [1, 3])).toEqual([1, 3]);
+  });
+
+  it("keeps a key named __proto__ as data", () => {
+    const value = JSON.parse('{"__proto__":{"x":1},"a":2}') as unknown;
+    const changed = withChange({ b: 1 }, {}, value) as object;
+    expect(Object.keys(changed).sort()).toEqual(["__proto__", "a", "b"]);
+  });
+});

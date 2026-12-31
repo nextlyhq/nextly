@@ -29,6 +29,7 @@ import {
 } from "../../field-groups/services/field-group-storage-names";
 import { configuredPluginNames } from "../extension/active-schema";
 import { refuseForkedHistory } from "../migrate/history-line";
+import { loadHistoryEnd } from "../migrate/line-states";
 import {
   definitionsWithUnsaidSettings,
   judgeBuilderDefinitions,
@@ -70,7 +71,6 @@ import {
 import { assertMigrationSiblingFields } from "./sibling-fields";
 import {
   EMPTY_SNAPSHOT,
-  loadLatestSnapshot,
   snapshotFieldGroupNaming,
   type LatestSnapshot,
   type SnapshotFile,
@@ -237,7 +237,7 @@ export async function appMigrationInputs(
   // A project made from a template starts from the template's older-format
   // snapshot, read as the tables its listed entities were made with. Field
   // groups play no part in that start, so it is read before their names are.
-  const latest = await loadLatestSnapshot(
+  const latest = await loadHistoryEnd(
     resolve(input.migrationsDir, "meta"),
     templateStartFor({
       collections: read.merged.collections,

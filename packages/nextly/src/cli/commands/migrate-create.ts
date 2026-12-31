@@ -1242,8 +1242,8 @@ export async function runMigrateCreate(
       logger.info(
         "No changes detected. Your config matches the latest snapshot."
       );
-      // Run to record a merge of migrations written without each other, it
-      // found none to record: they make the same change, and one of them goes.
+      // Run to record a merge with a blank migration, it found nothing to write, and only the
+      // developer can say what a blank migration changes.
       const sameChange = await nothingToRecordNotice(migrationsDir);
       if (sameChange !== undefined) logger.warn(sameChange);
       // Nothing to do is not a failure: 0, as every command ends a run with
@@ -1288,6 +1288,11 @@ export async function runMigrateCreate(
     }
     logger.newline();
     logger.success(`Created migration → ${projectPath(cwd, result.sqlPath)}`);
+    if (result.recordsMergeAlone === true) {
+      logger.info(
+        "It records the merge and changes nothing: the merged branches' migrations already make what the configuration declares."
+      );
+    }
     // Every file the run wrote, by its path from the project, and under each migration the
     // entities it captures with what changed in each, in the words `migrate:check` uses.
     logger.info(

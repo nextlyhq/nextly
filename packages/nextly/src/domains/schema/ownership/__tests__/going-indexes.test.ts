@@ -191,6 +191,9 @@ describe("refuseUnhandledGoingIndexes", () => {
 
 describe("runFileHistories: what the history says of each file of a run", () => {
   type File = { name: string; content: string };
+  type Snapshot = NonNullable<
+    Awaited<ReturnType<Parameters<typeof runFileHistories>[2]>>["target"]
+  >;
   const file = (name: string, content = `-- ${name}`): File => ({
     name,
     content,
@@ -199,10 +202,22 @@ describe("runFileHistories: what the history says of each file of a run", () => 
   const histories = <F extends File>(
     files: readonly F[],
     runs: ReadonlySet<F>,
-    snapshotOf: Parameters<typeof runFileHistories<F>>[2]
+    snapshotOf: (name: string) => Promise<Snapshot | null>
   ) =>
-    runFileHistories(files, runs, snapshotOf, "sqlite", each =>
-      splitSqlStatements(each.content, "sqlite")
+    runFileHistories(
+      files,
+      runs,
+      // Each file's sides on a history with no branches: the newest snapshot before it, and its own.
+      async name => {
+        let before: Snapshot | null = null;
+        for (const each of files) {
+          if (each.name === name) break;
+          before = (await snapshotOf(each.name)) ?? before;
+        }
+        return { before, target: await snapshotOf(name) };
+      },
+      "sqlite",
+      each => splitSqlStatements(each.content, "sqlite")
     );
 
   it("gives each pending file the newest snapshot before it, an applied one's or a pending one's, and whether it is the generator's text", async () => {

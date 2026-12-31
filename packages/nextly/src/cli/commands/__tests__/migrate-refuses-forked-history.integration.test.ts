@@ -386,6 +386,10 @@ describe.each(getConfiguredTestDialects())(
       const record = fileOf("record_merge");
       expect(sqlFiles().at(-1)).toBe(record);
       expect(parentOf(record)).toBe(size.replace(/\.sql$/, ""));
+      // It adds neither branch's column a second time.
+      expect(
+        readFileSync(join(dir, "migrations", record), "utf-8")
+      ).not.toMatch(/\bADD\b/i);
 
       const applied = await migrate(both);
       expect(applied.refused, applied.said).toBe(false);
@@ -411,9 +415,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await adapter.tableExists(table(TAGS))).toBe(false);
       expect(await adapter.tableExists(table(PRICES))).toBe(false);
 
-      // The record creates the table the newest snapshot lacks, which the
-      // other branch's migration has made by the time the record is reached:
-      // it is recorded as applied, its table and indexes being there already.
+      // The record makes neither table again: each branch's migration makes its own.
       await pause(5);
       const recorded = await migrateCreate(both, "record_merge");
       expect(recorded.refused, recorded.said).toBe(false);
@@ -500,18 +502,19 @@ describe.each(getConfiguredTestDialects())(
       expect(await adapter.tableExists(table(TAGS))).toBe(true);
     }, 120_000);
 
-    it("where the merged configuration keeps only the newest branch's change, migrate:create names the other to delete", async () => {
-      const [color, size] = await eachFromTheSameStart([
+    it("where the merged configuration keeps only the newest branch's change, migrate:create asks for consent to drop the other's", async () => {
+      await eachFromTheSameStart([
         { name: "add_color", config: postsWith(["color"]) },
         { name: "add_size", config: postsWith(["size"]) },
       ]);
 
-      const nothing = await migrateCreate(postsWith(["size"]), "record_merge");
+      // Both branches' migrations stay in the folder, so what the configuration no longer has is
+      // a column to drop, and nothing is written without consent.
+      const refused = await migrateCreate(postsWith(["size"]), "record_merge");
 
-      expect(nothing.refused, nothing.said).toBe(false);
-      expect(nothing.said).toContain(
-        `The configuration is what ${size} records, so there is no merge to write. ${color} was written without it`
-      );
+      expect(refused.refused, refused.said).toBe(true);
+      expect(refused.said).toContain(`${table(POSTS)}.color`);
+      expect(refused.said).not.toContain(`${table(POSTS)}.size`);
       expect(sqlFiles()).toHaveLength(3);
     }, 120_000);
 
@@ -538,6 +541,11 @@ describe.each(getConfiguredTestDialects())(
       );
 
       await pause(5);
+      // A generated one has nothing to compare hand-written SQL with, so it says so.
+      const nothing = await migrateCreate(BASE, "record_merge");
+      expect(nothing.refused, nothing.said).toBe(false);
+      expect(nothing.said).toContain("so there is no merge to write");
+      expect(sqlFiles()).toHaveLength(3);
       const recorded = await migrateCreateBlank(BASE, "record_merge");
       expect(recorded.refused, recorded.said).toBe(false);
       const applied = await migrate(BASE);

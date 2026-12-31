@@ -87,6 +87,7 @@ import {
   forkedHistoryError,
   unrecordedMerges,
 } from "../../domains/schema/migrate/history-line";
+import { loadHistoryEnd } from "../../domains/schema/migrate/line-states";
 import { offlineDeletionFacts } from "../../domains/schema/migrate/offline-deletion-facts";
 import {
   declaredNamesOf,
@@ -121,7 +122,6 @@ import { reportMigrationSiblingFields } from "../../domains/schema/migrate-creat
 import {
   EMPTY_SNAPSHOT,
   isOlderFormatSnapshot,
-  loadLatestSnapshot,
   newestSnapshotName,
   parseSnapshotFile,
   SnapshotFileError,
@@ -708,7 +708,7 @@ export async function runChecks(args: {
     new Set(snapshotFiles.map(name => name.replace(/\.snapshot\.json$/, "")))
   );
   // The migration the newest recorded snapshot belongs to, which the pending changes are planned
-  // against (`loadLatestSnapshot` reads the same one).
+  // against (`loadHistoryEnd` names the same one).
   const newestRecorded = (await newestSnapshotName(metaDir))?.replace(
     /\.snapshot\.json$/,
     ""
@@ -777,9 +777,9 @@ export async function runChecks(args: {
   // of the definitions and the addresses; the changes themselves are `migrate:create`'s own plan
   // (`unwritten`), so a change it has written is never reported here as pending.
   // Null where there is no snapshot yet; left undefined where the newest could not be read.
-  let latest: Awaited<ReturnType<typeof loadLatestSnapshot>> | undefined;
+  let latest: Awaited<ReturnType<typeof loadHistoryEnd>> | undefined;
   try {
-    latest = await loadLatestSnapshot(metaDir, args.templateStart);
+    latest = await loadHistoryEnd(metaDir, args.templateStart);
   } catch (err) {
     // An unreadable newest snapshot is a finding (INVALID_SNAPSHOT, above). The checks below
     // compare against the newest snapshot, so with none readable they have nothing to compare with.
@@ -837,7 +837,7 @@ async function againstLatest(
     Parameters<typeof runChecks>[0],
     "definitions" | "entities" | "configuredPlugins" | "dialect"
   >,
-  latest: Awaited<ReturnType<typeof loadLatestSnapshot>>,
+  latest: Awaited<ReturnType<typeof loadHistoryEnd>>,
   logger: CommandContext["logger"]
 ): Promise<CheckFinding[]> {
   const findings: CheckFinding[] = [];

@@ -24,6 +24,7 @@ import {
   describeDeletion,
   type Deletion,
 } from "../../../domains/schema/migrate/data-loss-consent";
+import type { SidesOf } from "../../../domains/schema/migrate/line-states";
 import {
   markedFileChange,
   readOldBuilderLedger,
@@ -74,18 +75,14 @@ import {
   pendingRunDeletions,
   pluginModuleUnits,
 } from "./deletions";
-import { newestSnapshotBefore } from "./file-migrations";
-import {
-  discoverMigrations,
-  loadTargetSnapshot,
-  safeListTables,
-} from "./files-and-history";
+import { discoverMigrations, safeListTables } from "./files-and-history";
 import type { ParsedMigration } from "./options";
 import { reportPartsOff } from "./parts-off";
 import {
   changeFilesFrom,
   listMigrationFiles,
   migrateExitCode,
+  fileSidesOf,
   refusePendingFilesTheServerCannotHold,
 } from "./pending-files";
 import { assertPluginPrefixesHold } from "./plugin-phase";
@@ -170,11 +167,21 @@ export async function previewMigrate(args: {
   const pendingFiles =
     appStep === 0 ? [] : filesWithinStep(listed, appStep, "up").run;
 
+  // The schema each file finds and leaves, as the run reads it.
+  const recordedDone = new Set(
+    listed.filter(each => each.done).map(each => each.file)
+  );
+  const sidesOf = await fileSidesOf(
+    listed.map(({ file }) => file),
+    file => recordedDone.has(file),
+    resolve(args.migrationsDir, "meta")
+  );
+
   if (args.serverConstructs !== undefined) {
     await refusePendingFilesTheServerCannotHold({
       files: listed,
       pending: new Set(pendingFiles),
-      metaDir: resolve(args.migrationsDir, "meta"),
+      sidesOf,
       dialect,
       server: args.serverConstructs,
     });
@@ -221,7 +228,7 @@ export async function previewMigrate(args: {
   await previewIndexDrops(
     listed.map(({ file }) => file),
     pendingFiles,
-    { db, dialect, metaDir: resolve(args.migrationsDir, "meta") },
+    { db, dialect, sidesOf },
     logger
   );
   // The field type changes of the first change a real run applies, judged as the run judges them:
@@ -235,7 +242,7 @@ export async function previewMigrate(args: {
       {
         db,
         dialect,
-        metaDir: resolve(args.migrationsDir, "meta"),
+        sidesOf,
         behindModules: pendingModules.length > 0,
       },
       logger
@@ -287,8 +294,7 @@ export async function previewMigrate(args: {
     applied: listed.filter(each => each.done).map(each => each.file),
     pending: listed.filter(each => !each.done).map(each => each.file),
     runs: new Set(pendingFiles.map(file => file.name)),
-    snapshotOf: name =>
-      loadTargetSnapshot(resolve(args.migrationsDir, "meta"), name),
+    snapshotOf: async name => (await sidesOf(name)).target,
   });
   if (companionRefusal !== undefined) {
     logger.info(
@@ -581,14 +587,14 @@ function previewPendingFile(
 async function previewIndexDrops(
   files: readonly ParsedMigration[],
   pending: readonly ParsedMigration[],
-  args: { db: unknown; dialect: SupportedDialect; metaDir: string },
+  args: { db: unknown; dialect: SupportedDialect; sidesOf: SidesOf },
   logger: Pick<CommandContext["logger"], "info">
 ): Promise<void> {
   const { db, dialect } = args;
   const histories = await runFileHistories(
     files,
     new Set(pending),
-    name => loadTargetSnapshot(args.metaDir, name),
+    args.sidesOf,
     dialect,
     m => splitSqlStatements(m.upSql, dialect, m)
   );
@@ -621,7 +627,7 @@ async function previewFileTypeChanges(
   args: {
     db: unknown;
     dialect: SupportedDialect;
-    metaDir: string;
+    sidesOf: SidesOf;
     /** Plugin modules run first: no change is judged, each is named as not checked. */
     behindModules: boolean;
   },
@@ -630,10 +636,9 @@ async function previewFileTypeChanges(
   const runs = new Set(pending);
   let at = files.indexOf(pending[0]);
   if (at < 0) return;
-  let before = await newestSnapshotBefore(files, at, args.metaDir);
   let first = !args.behindModules;
   while (at < files.length && runs.has(files[at])) {
-    const change = await changeFilesFrom(files, at, args.metaDir, file =>
+    const change = await changeFilesFrom(files, at, args.sidesOf, file =>
       runs.has(file)
     );
     if (change === null) {
@@ -642,6 +647,7 @@ async function previewFileTypeChanges(
       at += 1;
       continue;
     }
+    const { before } = await args.sidesOf(files[at].name);
     const source = change.source(before, args.dialect);
     if (first) {
       for (const refusal of await fileTypeChangeRefusals(args.db, source)) {
@@ -654,7 +660,6 @@ async function previewFileTypeChanges(
           : `  ⚠ field type changes in ${source.filename} are judged when the run reaches it: a dry run does not run the files before it`
       );
     }
-    before = change.target;
     first = false;
     at += change.files.length;
   }

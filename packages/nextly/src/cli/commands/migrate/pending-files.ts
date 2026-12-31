@@ -7,6 +7,10 @@ import { SchemaEventsRepository } from "../../../domains/schema/events/schema-ev
 import type { ServerConstructCapabilities } from "../../../domains/schema/extension/build-extension-schema";
 import { readCoveredEntities } from "../../../domains/schema/migrate/entity-coverage";
 import { tablesLeftDropped } from "../../../domains/schema/migrate/file-deletions";
+import {
+  sidesOfFiles,
+  type SidesOf,
+} from "../../../domains/schema/migrate/line-states";
 import { pluginModuleStatements } from "../../../domains/schema/migrate/plugin/plugin-migration";
 import {
   pendingPluginModules,
@@ -34,7 +38,6 @@ import {
   type SnapshotFile,
 } from "../../../domains/schema/migrate-create/snapshot-io";
 import { tablesDroppedIn } from "../../../domains/schema/ownership/drop-guard";
-import type { NextlySchemaSnapshot } from "../../../domains/schema/pipeline/diff/types";
 import type { refuseFileTypeChanges } from "../../../domains/schema/value-conversion/type-change/file-type-changes";
 import { NextlyError } from "../../../errors";
 import type { CommandContext } from "../../context";
@@ -257,30 +260,44 @@ export async function withApplied(
 export async function refusePendingFilesTheServerCannotHold(args: {
   files: readonly { file: ParsedMigration; done: boolean }[];
   pending: ReadonlySet<ParsedMigration>;
-  metaDir: string;
+  sidesOf: SidesOf;
   dialect: SupportedDialect;
   server: ServerConstructCapabilities;
 }): Promise<void> {
-  let before: NextlySchemaSnapshot = EMPTY_SNAPSHOT;
   for (const { file } of args.files) {
-    const targetFile = await loadTargetSnapshot(args.metaDir, file.name);
-    if (args.pending.has(file)) {
-      refuseUnitTheServerCannotHold({
-        source: `${file.name}.sql`,
-        dialect: args.dialect,
-        server: args.server,
-        statements: splitSqlStatements(file.upSql, args.dialect, file),
-        added: targetFile
-          ? constructsAdded(
-              before.tables,
-              targetFile.snapshot.tables,
-              targetFile.contributions ?? {}
-            )
-          : [],
-      });
-    }
-    if (targetFile) before = targetFile.snapshot;
+    if (!args.pending.has(file)) continue;
+    const { before, target } = await args.sidesOf(file.name);
+    refuseUnitTheServerCannotHold({
+      source: `${file.name}.sql`,
+      dialect: args.dialect,
+      server: args.server,
+      statements: splitSqlStatements(file.upSql, args.dialect, file),
+      added: target
+        ? constructsAdded(
+            (before?.snapshot ?? EMPTY_SNAPSHOT).tables,
+            target.snapshot.tables,
+            target.contributions ?? {}
+          )
+        : [],
+    });
   }
+}
+
+/**
+ * The schema each app file of a run finds and leaves (`sidesOfFiles`), for every check that
+ * compares the two. `files` are every app file in run order, and `done` those the database has.
+ */
+export function fileSidesOf(
+  files: readonly ParsedMigration[],
+  done: (file: ParsedMigration) => boolean,
+  metaDir: string
+): Promise<SidesOf> {
+  return sidesOfFiles({
+    files,
+    applied: new Set(files.filter(done).map(file => file.name)),
+    metaDir,
+    snapshotOf: name => loadTargetSnapshot(metaDir, name),
+  });
 }
 
 /**
@@ -320,7 +337,7 @@ function writtenAhead(file: ParsedMigration): boolean {
 export async function changeFilesFrom(
   files: readonly ParsedMigration[],
   at: number,
-  metaDir: string,
+  sidesOf: SidesOf,
   within: (file: ParsedMigration) => boolean = () => true
 ): Promise<{
   /** The change's own file's snapshot: what the next change is judged after. */
@@ -334,7 +351,7 @@ export async function changeFilesFrom(
 } | null> {
   for (let end = at; end < files.length; end += 1) {
     if (!within(files[end])) return null;
-    const target = await loadTargetSnapshot(metaDir, files[end].name);
+    const { target } = await sidesOf(files[end].name);
     if (target === null) {
       // Only a companion `migrate:create` writes ahead of its change's own file heads that change
       // (`writtenAhead`). Any other (one written after its own change's file, as a field leaving
@@ -441,18 +458,15 @@ export async function retirementContextOf(
 export async function refuseUnsettledRetirements(
   files: readonly ParsedMigration[],
   runs: ReadonlySet<ParsedMigration>,
-  metaDir: string,
+  sidesOf: SidesOf,
   dialect: SupportedDialect
 ): Promise<void> {
-  let before: SnapshotFile | null = null;
   for (const file of files) {
-    const target = await loadTargetSnapshot(metaDir, file.name);
-    if (runs.has(file)) {
-      const judged = retirementsOfFile(file, before, target, dialect);
-      const refusal = unsettledRetirement(`${file.name}.sql`, judged);
-      if (refusal !== undefined) throw refusal;
-    }
-    before = target ?? before;
+    if (!runs.has(file)) continue;
+    const { before, target } = await sidesOf(file.name);
+    const judged = retirementsOfFile(file, before, target, dialect);
+    const refusal = unsettledRetirement(`${file.name}.sql`, judged);
+    if (refusal !== undefined) throw refusal;
   }
 }
 

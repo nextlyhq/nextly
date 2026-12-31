@@ -507,6 +507,23 @@ interface Line {
   known(base: string): ReadonlySet<string>;
 }
 
+/** The folder's line, for a reader of the schema its migrations make (`line-states.ts`). */
+export interface HistoryLine {
+  /** Each migration in file order, with where it says it stands. */
+  placed: readonly Pick<Placed, "base" | "parent" | "merges">[];
+  known(base: string): ReadonlySet<string>;
+  /** The ends of the line's branches: one, or none, where it is one line. */
+  heads(): string[];
+}
+
+/** Reads the line of the migrations in `migrationsDir`. */
+export async function readHistoryLine(
+  migrationsDir: string
+): Promise<HistoryLine> {
+  const line = lineOf(await placedIn(migrationsDir));
+  return { ...line, heads: () => headsOf(line) };
+}
+
 /**
  * What each migration accounts for: its parent and the branch ends it
  * merges, and all they account for in turn. One that names no parent of its
@@ -832,16 +849,17 @@ export async function refuseUnrecordableMerge(
 
 /**
  * What `nextly migrate:create` says where it found nothing to write and the
- * history holds a merge nothing records: the configuration is what the
- * newest migration's snapshot records, so there is no merge to write, and
- * the migrations written without it either repeat its change or make one
- * the configuration no longer has. Undefined where the history is one line.
+ * history holds a merge with a blank migration that nothing records. A blank
+ * migration has no snapshot, so nothing says what it changes: the migrations
+ * written without the newest may repeat its change, and the merge is recorded
+ * by another blank one. Undefined where the history is one line, and where
+ * every migration of the merge has a snapshot, since the run records that.
  */
 export async function nothingToRecordNotice(
   migrationsDir: string
 ): Promise<string | undefined> {
   const [merge] = await unrecordedMerges(migrationsDir);
-  if (merge === undefined) return undefined;
+  if (merge?.blank !== true) return undefined;
   const others = merge.members.filter(base => !merge.newest.includes(base));
   const one = others.length === 1;
   return (
@@ -850,8 +868,6 @@ export async function nothingToRecordNotice(
     `without it: if ${one ? "its change is" : "their changes are"} the same, or no longer wanted, ` +
     `delete ${one ? "it and its snapshot" : "them and their snapshots"}; if ${one ? "it is" : "they are"} ` +
     "wanted, make the change in the configuration and run `nextly migrate:create` again." +
-    (merge.blank
-      ? " To record that the blank migrations among them apply in this order, run `nextly migrate:create --blank --name record_merge`."
-      : "")
+    " To record that the blank migrations among them apply in this order, run `nextly migrate:create --blank --name record_merge`."
   );
 }

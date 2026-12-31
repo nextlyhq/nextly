@@ -112,7 +112,8 @@ import {
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import type { Deletion } from "../migrate/data-loss-consent";
 import { coveredEntity, type CoveredEntity } from "../migrate/entity-coverage";
-import { mergedBy } from "../migrate/history-line";
+import { mergedBy, unrecordedMerges } from "../migrate/history-line";
+import { loadHistoryEnd } from "../migrate/line-states";
 import { compareMigrationBaseNames } from "../migrate/migration-order";
 import { storedNamesDroppedIn } from "../migrate/stored-names";
 import type { GoingWithColumn } from "../ownership/going-indexes";
@@ -214,7 +215,9 @@ import {
   formatFieldGroupTransitionFile,
   formatMigrationFile,
   formatAccountingFile,
+  formatMergeRecordFile,
   formatSnapshotRecordFile,
+  withMergeLine,
   migrationBaseName,
   slugify,
 } from "./format-file";
@@ -253,7 +256,6 @@ import {
 } from "./snapshot-collations";
 import {
   EMPTY_SNAPSHOT,
-  loadLatestSnapshot,
   newestSnapshotName,
   prepareSnapshot,
   snapshotPathOf,
@@ -379,7 +381,7 @@ export interface GenerateArgs {
    * one starting point: for a project made from a template, the tables the
    * template's entities were taken as made with. Absent, the folder is read.
    */
-  previous?: { data: SnapshotFile; filename?: string } | null;
+  previous?: { data: SnapshotFile; filename?: string; merged?: true } | null;
   /**
    * UI-built metadata-row upserts (spec §4.12.7), keyed by data-table name.
    * Each is appended to the generated SQL when an operation touches its table
@@ -664,6 +666,8 @@ export interface GenerateResult {
    * its snapshot, then the files that run after it. On a dry run, the ones it would write.
    */
   written: WrittenFile[];
+  /** Set where the migration only records a merge: the branches make everything declared. */
+  recordsMergeAlone?: true;
 }
 
 /** The table an operation acts on (for correlating metadata upserts). */
@@ -1120,7 +1124,7 @@ export async function planRun(requested: GenerateArgs) {
   // 1. Load previous state.
   const previous =
     scoped.previous === undefined
-      ? await loadLatestSnapshot(metaDir)
+      ? await loadHistoryEnd(metaDir)
       : scoped.previous;
   // The history's field-group naming holds for every file but the transition, which moves it;
   // null when the transition has nothing to move.
@@ -1474,6 +1478,7 @@ export async function generateMigration(
     metaDir,
     now,
     fieldGroupNaming,
+    recordsMerge: previous?.merged === true,
   };
   const recorded = await recordedUnlessChanged(args, {
     pendingTables,
@@ -1484,7 +1489,9 @@ export async function generateMigration(
   if (recorded !== undefined) return recorded;
   // Nothing to write: the same answer every report of the changes not yet in a migration reads.
   const pending = pendingChangesOf(planned);
-  if (nothingToWrite(pending)) return null;
+  if (nothingToWrite(pending)) {
+    return previous?.merged === true ? mergeRecord(args, record) : null;
+  }
   // Settings an earlier snapshot never recorded are recorded now, as `migrate:check` says.
   if (recordsForTheFirstTime(pending)) {
     args.onWarning?.(SETTINGS_NOT_RECORDED_NOTICE);
@@ -2076,8 +2083,13 @@ export async function generateMigration(
     now,
   });
 
-  const { sqlPath, snapshotPath } = await writeMigrationPair(args, {
+  const {
+    sqlPath,
+    snapshotPath,
+    sqlContent: writtenContent,
+  } = await writeMigrationPair(args, {
     startedFrom: startOf(previous),
+    recordsMerge: previous?.merged === true,
     companions: companionFiles.map(
       ({ spec, opts }) =>
         () =>
@@ -2119,7 +2131,7 @@ export async function generateMigration(
   return {
     sqlPath,
     snapshotPath,
-    sqlContent,
+    sqlContent: writtenContent,
     companionFiles: writtenCompanions,
     operationCount: operations.length,
     renamesAccepted: renamesApplied(
@@ -2552,19 +2564,41 @@ async function accountingSnapshot(
 }
 
 /**
- * Writes a migration that changes nothing in the database, and its snapshot: the record of
- * translated fields, or the move to the current field-group names. It changes nothing, so it
+ * The record of a merge whose branches together already make what the configuration declares: a
+ * migration that changes nothing, whose snapshot is that schema and names each branch's end. Null
+ * where the merge is recorded already, by a blank migration.
+ */
+async function mergeRecord(
+  args: GenerateArgs,
+  record: Omit<MigrationPair, "sqlContent">
+): Promise<GenerateResult | null> {
+  if ((await unrecordedMerges(args.migrationsDir)).length === 0) return null;
+  return {
+    ...(await writeUnchangedMigration(args, {
+      ...record,
+      sqlContent: formatMergeRecordFile(args.name, args.dialect, record.now),
+    })),
+    recordsMergeAlone: true,
+  };
+}
+
+/**
+ * Writes a migration that changes nothing in the database, and its snapshot: the record of a
+ * merge, the record of translated fields, or the move to the current field-group names. It changes nothing, so it
  * deletes nothing.
  */
 async function writeUnchangedMigration(
   args: GenerateArgs,
   run: MigrationPair
 ): Promise<GenerateResult> {
-  const { sqlPath, snapshotPath } = await writeMigrationPair(args, run);
+  const { sqlPath, snapshotPath, sqlContent } = await writeMigrationPair(
+    args,
+    run
+  );
   return {
     sqlPath,
     snapshotPath,
-    sqlContent: run.sqlContent,
+    sqlContent,
     companionFiles: [],
     operationCount: 0,
     renamesAccepted: 0,
@@ -2683,6 +2717,8 @@ interface MigrationPair {
   leftoverUniqueDrops?: Parameters<typeof prepareSnapshot>[11];
   /** The hand-written migrations the snapshot accounts for (`SnapshotFile.accountsFor`). */
   accountsFor?: readonly string[];
+  /** Whether it was written from several branches' ends (`LatestSnapshot.merged`), as its file says. */
+  recordsMerge?: boolean;
 }
 
 /**
@@ -2720,13 +2756,17 @@ function inRunOrder(
 async function writeMigrationPair(
   args: Pick<GenerateArgs, "migrationsDir" | "name" | "dryRun">,
   pair: MigrationPair
-): Promise<{ sqlPath: string; snapshotPath: string }> {
+): Promise<{ sqlPath: string; snapshotPath: string; sqlContent: string }> {
+  const sqlContent =
+    pair.recordsMerge === true
+      ? withMergeLine(pair.sqlContent)
+      : pair.sqlContent;
   // Named as every migration file is (`migrationBaseName`).
   const baseName = migrationBaseName(pair.now, args.name);
   const sqlPath = resolve(args.migrationsDir, `${baseName}.sql`);
   // Where `writeSnapshot` puts it, by the writer's own rule.
   const snapshotPath = snapshotPathOf(pair.metaDir, baseName);
-  if (args.dryRun === true) return { sqlPath, snapshotPath };
+  if (args.dryRun === true) return { sqlPath, snapshotPath, sqlContent };
   // As the folder's holder (`publishHeld`): every file written in full
   // aside, the companions with the pair, so one that cannot be written leaves
   // no migration without it. The last checks are made, then each is put in
@@ -2741,13 +2781,13 @@ async function writeMigrationPair(
       async () => {
         await mkdir(args.migrationsDir, { recursive: true });
         const files = await prepareAll([
-          () => prepareWhole(sqlPath, pair.sqlContent),
+          () => prepareWhole(sqlPath, sqlContent),
           async () =>
             prepareSnapshot(
               pair.metaDir,
               baseName,
               pair.written,
-              pair.sqlContent,
+              sqlContent,
               pair.contributions,
               pair.entities,
               pair.permissions,
@@ -2772,7 +2812,7 @@ async function writeMigrationPair(
   // Under the hold the running writer has, or one taken here for a caller
   // with none, whose starting snapshot the last check then judges.
   await underWriterHold(args.migrationsDir, "migrate:create", publish);
-  return { sqlPath, snapshotPath };
+  return { sqlPath, snapshotPath, sqlContent };
 }
 
 /**

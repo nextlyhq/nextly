@@ -324,17 +324,21 @@ export async function runFileHistories<
 >(
   files: readonly F[],
   runs: ReadonlySet<F>,
-  snapshotOf: (name: string) => Promise<RecordedSnapshot | null>,
+  sidesOf: (name: string) => Promise<{
+    before: RecordedSnapshot | null;
+    target: RecordedSnapshot | null;
+  }>,
   dialect: SupportedDialect,
   statementsOf: (file: F) => readonly string[]
 ): Promise<Map<F, FileHistory>> {
   const histories = new Map<F, FileHistory>();
-  let before: NextlySchemaSnapshot | null = null;
   // The drops the pending generated files so far record and make, which run before the next file.
   const earlier: GoingIndexDrop[] = [];
   for (const file of files) {
-    const target = await snapshotOf(file.name);
     if (runs.has(file)) {
+      const sides = await sidesOf(file.name);
+      const { target } = sides;
+      const before = sides.before?.snapshot ?? null;
       const generated = isGeneratedText(file.content, target?.migrationHash);
       const statements = statementsOf(file);
       histories.set(file, {
@@ -362,7 +366,6 @@ export async function runFileHistories<
         );
       }
     }
-    before = target?.snapshot ?? before;
   }
   return histories;
 }

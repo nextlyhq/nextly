@@ -32,3 +32,11 @@ export const BLANK_FILE_LINE =
  * followed by the time. A file without it was written by hand, which no snapshot is owed for.
  */
 export const GENERATED_FILE_LINE = "-- Generated at:";
+
+/**
+ * The header line `migrate:create` writes where it wrote the migration from more than one branch's
+ * end (`loadHistoryEnd`): its statements are what the merged configuration adds to all of them. A
+ * migration that records a merge without this line was compared with the newest snapshot alone,
+ * as an earlier release did, and repeats the other branches' changes.
+ */
+export const RECORDS_MERGE_LINE = "-- Records the merge.";

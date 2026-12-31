@@ -34,7 +34,10 @@ import {
   type Deletion,
 } from "../migrate/data-loss-consent";
 import { BLANK_FILE_LINE } from "../migrate/history-line";
-import { GENERATED_FILE_LINE } from "../migrate/history-line-names";
+import {
+  GENERATED_FILE_LINE,
+  RECORDS_MERGE_LINE,
+} from "../migrate/history-line-names";
 import { NO_TRANSACTION_MARKER } from "../migrate/split-sql";
 
 import { getDialectDisplayName } from "./dialect-name";
@@ -326,6 +329,41 @@ ${GENERATED_FILE_LINE} ${now.toISOString()}
 -- Nothing to undo. A rollback needs a statement to run, so this one reads nothing.
 SELECT 1;
 `;
+}
+
+/**
+ * The file that records a merge and changes nothing: the branches together already make what the
+ * configuration declares. `withMergeLine` adds the line it is read by.
+ */
+export function formatMergeRecordFile(
+  name: string,
+  dialect: SupportedDialect,
+  now: Date
+): string {
+  return `-- Migration: ${name}
+-- Generated: snapshot record
+${SCOPED_ENTITIES_MARKER}
+${GENERATED_FILE_LINE} ${now.toISOString()}
+-- Dialect: ${getDialectDisplayName(dialect)}
+--
+-- It changes nothing in the database: the migrations of the merged branches
+-- already make what the configuration declares.
+
+-- UP
+
+
+-- DOWN
+-- Nothing to undo. A rollback needs a statement to run, so this one reads nothing.
+SELECT 1;
+`;
+}
+
+/** `content` with the header line that says it was written from several branches' ends. */
+export function withMergeLine(content: string): string {
+  return content.replace(
+    /^-- Migration: .*$/m,
+    line => `${line}\n${RECORDS_MERGE_LINE}`
+  );
 }
 
 /**

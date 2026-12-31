@@ -1,0 +1,381 @@
+/**
+ * The schema a set of a project's migrations makes together, where branches wrote some of them
+ * without each other (`history-line.ts`).
+ *
+ * A snapshot records everything its own migration accounts for, and nothing a branch beside it
+ * changed. So the schema two branches make together is in neither snapshot: it is what they share
+ * with each branch's own change to that, one after the other. `migrate:create` plans from it, and
+ * `nextly migrate` judges each file by it, so both read the merged history the same way.
+ *
+ * Where no migration was written without another, every answer is a snapshot as its file holds it.
+ *
+ * @module domains/schema/migrate/line-states
+ */
+import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import {
+  loadRecordedSnapshot,
+  newestSnapshotName,
+  recordedSnapshotNames,
+  type LatestSnapshot,
+  type SnapshotFile,
+  type TemplateStart,
+} from "../migrate-create/snapshot-io";
+
+import {
+  headerLinesOf,
+  readHistoryLine,
+  type HistoryLine,
+} from "./history-line";
+import { RECORDS_MERGE_LINE } from "./history-line-names";
+
+const SNAPSHOT_SUFFIX = ".snapshot.json";
+
+/** The migration the snapshot file `name` is beside. */
+const migrationOf = (name: string) => name.slice(0, -SNAPSHOT_SUFFIX.length);
+
+/** A migration's snapshot by the migration's name, or null where it has none. */
+type SnapshotOf = (name: string) => Promise<SnapshotFile | null>;
+
+/** What a snapshot records of the schema, apart from what it says of its own file. */
+const RECORDED_PARTS = [
+  "snapshot",
+  "contributions",
+  "owners",
+  "entities",
+  "permissions",
+] as const;
+
+type Plain = Record<string, unknown>;
+
+function isPlain(value: unknown): value is Plain {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** What tells an entry of a list from the others: itself where it is a word, else its name. */
+function entryKey(entry: unknown): string | undefined {
+  if (typeof entry === "string") return entry;
+  if (!isPlain(entry)) return undefined;
+  for (const key of ["name", "slug", "column", "value"]) {
+    if (typeof entry[key] === "string") return entry[key];
+  }
+  return typeof entry.action === "string" && typeof entry.resource === "string"
+    ? `${entry.action} ${entry.resource}`
+    : undefined;
+}
+
+/** `list` by each entry's key, or undefined where one has none or two share one. */
+function byEntryKey(
+  list: readonly unknown[]
+): Map<string, unknown> | undefined {
+  const keyed = new Map<string, unknown>();
+  for (const entry of list) {
+    const key = entryKey(entry);
+    if (key === undefined || keyed.has(key)) return undefined;
+    keyed.set(key, entry);
+  }
+  return keyed;
+}
+
+/** The change `from` to `to` made to `onto`, entry by entry: what it leaves alone stays. */
+function changedEntries(
+  onto: ReadonlyMap<string, unknown>,
+  from: ReadonlyMap<string, unknown>,
+  to: ReadonlyMap<string, unknown>
+): Map<string, unknown> {
+  const result = new Map(onto);
+  for (const key of from.keys()) if (!to.has(key)) result.delete(key);
+  for (const [key, value] of to) {
+    const changed = withChange(onto.get(key), from.get(key), value);
+    if (changed !== undefined) result.set(key, changed);
+  }
+  return result;
+}
+
+/**
+ * `onto` with the change from `from` to `to` made to it. An object is changed key by key and a
+ * list of named entries entry by entry, so two changes to different columns of one table both
+ * stand; any other value both sides changed is the later change's.
+ */
+export function withChange(onto: unknown, from: unknown, to: unknown): unknown {
+  if (isDeepStrictEqual(from, to) || isDeepStrictEqual(onto, to)) return onto;
+  if (isDeepStrictEqual(onto, from)) return to;
+  if (isPlain(onto) && isPlain(to)) {
+    return Object.fromEntries(
+      changedEntries(
+        new Map(Object.entries(onto)),
+        new Map(Object.entries(isPlain(from) ? from : {})),
+        new Map(Object.entries(to))
+      )
+    );
+  }
+  if (Array.isArray(onto) && Array.isArray(to)) {
+    const lists = [onto, Array.isArray(from) ? from : [], to].map(byEntryKey);
+    const [a, b, c] = lists;
+    if (a !== undefined && b !== undefined && c !== undefined) {
+      return [...changedEntries(a, b, c).values()];
+    }
+  }
+  return to;
+}
+
+/** The migrations among `names` that no other of them accounts for: the ends they lead to. */
+function endsAmong(line: HistoryLine, names: readonly string[]): string[] {
+  const parents = new Map(line.placed.map(each => [each.base, each.parent]));
+  const ends = names.filter(
+    name =>
+      // One that records no parent is trusted in its file order, and is no branch's end.
+      parents.get(name) !== undefined &&
+      !names.some(other => other !== name && line.known(other).has(name))
+  );
+  return ends.length > 0 ? ends : names.slice(-1);
+}
+
+/**
+ * The schema migrations make together, by name. `order` is every migration with a snapshot, in
+ * the order they run, and `snapshotOf` reads one.
+ */
+function statesOf(
+  line: HistoryLine,
+  order: readonly string[],
+  snapshotOf: SnapshotOf
+): (names: ReadonlySet<string>) => Promise<SnapshotFile | null> {
+  const states = new Map<string, Promise<SnapshotFile | null>>();
+  const upTo = (name: string) => new Set([...line.known(name), name]);
+
+  const together = async (
+    ends: readonly string[]
+  ): Promise<SnapshotFile | null> => {
+    const [first, ...others] = ends;
+    if (first === undefined) return null;
+    let state = await snapshotOf(first);
+    let covered = upTo(first);
+    for (const end of others) {
+      const own = upTo(end);
+      const shared = await stateOf(
+        new Set([...own].filter(name => covered.has(name)))
+      );
+      const next = await snapshotOf(end);
+      covered = new Set([...covered, ...own]);
+      if (next === null) continue;
+      state = state === null ? next : withBranch(state, shared, next);
+    }
+    return state;
+  };
+
+  const stateOf = (
+    names: ReadonlySet<string>
+  ): Promise<SnapshotFile | null> => {
+    const ends = endsAmong(
+      line,
+      order.filter(name => names.has(name))
+    );
+    const key = ends.join("\n");
+    let state = states.get(key);
+    if (state === undefined) {
+      state = together(ends);
+      states.set(key, state);
+    }
+    return state;
+  };
+  return stateOf;
+}
+
+/** `state` with what a branch changed: from `shared`, which both have, to `end`, its snapshot. */
+function withBranch(
+  state: SnapshotFile,
+  shared: SnapshotFile | null,
+  end: SnapshotFile
+): SnapshotFile {
+  // What the later file says of itself is its own; what it records of the schema is both's.
+  const merged: Plain = { ...end };
+  for (const part of RECORDED_PARTS) {
+    const value = withChange(state[part], shared?.[part], end[part]);
+    if (value === undefined) delete merged[part];
+    else merged[part] = value;
+  }
+  // Said of every translated table in the snapshot, so only where both sides say it.
+  if (state.translatedFieldsRecorded !== true) {
+    delete merged.translatedFieldsRecorded;
+  }
+  // A branch that moved the history to the current field-group names moved it for both.
+  if (state.fieldGroupStorage === "current") {
+    merged.version = state.version;
+    merged.fieldGroupStorage = "current";
+  }
+  return merged as unknown as SnapshotFile;
+}
+
+/** Whether any migration of the line was written without another, recorded as merged or not. */
+export function hasBranches(line: HistoryLine): boolean {
+  const parents = new Set<string | null>();
+  for (const { parent, merges } of line.placed) {
+    if (merges.length > 0) return true;
+    if (parent === undefined) continue;
+    if (parents.has(parent)) return true;
+    parents.add(parent);
+  }
+  return line.heads().length > 1;
+}
+
+/**
+ * The schema the folder's migrations make, which the next one is written from: the newest
+ * snapshot, or, where that knows nothing of another branch's end, the branches together
+ * (`merged`). It keeps the newest file's name, the one the next migration names its parent.
+ */
+export async function loadHistoryEnd(
+  metaDir: string,
+  templateStart?: TemplateStart
+): Promise<LatestSnapshot | null> {
+  const newest = await newestSnapshotName(metaDir);
+  if (newest === undefined) return null;
+  const read = (file: string) =>
+    loadRecordedSnapshot(metaDir, file, templateStart);
+  const latest = await read(newest);
+  const line = await readHistoryLine(dirname(metaDir));
+  if (!hasBranches(line)) return latest;
+  const order = (await recordedSnapshotNames(metaDir)).map(migrationOf);
+  if (endsAmong(line, order).length < 2) return latest;
+  const state = await statesOf(
+    line,
+    order,
+    async name => (await read(`${name}${SNAPSHOT_SUFFIX}`)).data
+  )(new Set(order));
+  return state === null
+    ? latest
+    : { filename: newest, data: state, merged: true };
+}
+
+/** The schema on either side of a migration file: null where no snapshot says. */
+export interface FileSides {
+  before: SnapshotFile | null;
+  /** Null for a file with no snapshot of its own, which runs as it is written. */
+  target: SnapshotFile | null;
+}
+
+/** The sides of a migration of the run, by its name. */
+export type SidesOf = (name: string) => Promise<FileSides>;
+
+/**
+ * The schema each of `files` finds and leaves, `files` in the order they run and `applied` those
+ * the database already has.
+ *
+ * On a history with no branches that is the newest snapshot named before the file, and its own.
+ * Beside a branch it is what every migration the database has by then makes together, a branch
+ * named after the file but applied before it included.
+ *
+ * A record of a merge that does not say it is one (`RECORDS_MERGE_LINE`) was compared with the
+ * newest snapshot alone when an earlier release wrote it, and repeats the other branch's change,
+ * so it is judged from that snapshot still.
+ */
+export async function sidesOfFiles(args: {
+  files: readonly { name: string; content: string }[];
+  applied: ReadonlySet<string>;
+  metaDir: string;
+  snapshotOf: SnapshotOf;
+}): Promise<SidesOf> {
+  const { files, applied } = args;
+  const at = new Map(files.map((file, index) => [file.name, index]));
+  const snapshotOf = readLately(args.snapshotOf);
+  const newestBefore = async (name: string): Promise<SnapshotFile | null> => {
+    for (let i = (at.get(name) ?? 0) - 1; i >= 0; i -= 1) {
+      const snapshot = await snapshotOf(files[i].name);
+      if (snapshot !== null) return snapshot;
+    }
+    return null;
+  };
+  const asFiled: SidesOf = async name => ({
+    before: await newestBefore(name),
+    target: await snapshotOf(name),
+  });
+
+  const line = await readHistoryLine(dirname(args.metaDir));
+  if (!hasBranches(line)) return asFiled;
+
+  const recorded = new Set(
+    (await recordedSnapshotNames(args.metaDir)).map(migrationOf)
+  );
+  const order = files.map(file => file.name).filter(name => recorded.has(name));
+  const stateOf = statesOf(line, order, args.snapshotOf);
+  return async name => {
+    const index = at.get(name) ?? 0;
+    const target = await snapshotOf(name);
+    const there = order.filter(
+      other =>
+        other !== name &&
+        ((at.get(other) ?? 0) < index || applied.has(other)) &&
+        !line.known(other).has(name)
+    );
+    const known = line.known(name);
+    const comparedWithNewest =
+      target !== null &&
+      endsAmong(
+        line,
+        order.filter(other => known.has(other))
+      ).length > 1 &&
+      !headerLinesOf(files[index].content).includes(RECORDS_MERGE_LINE);
+    return {
+      before: comparedWithNewest
+        ? await newestBefore(name)
+        : await stateOf(new Set(there)),
+      target:
+        target === null
+          ? null
+          : ofFile(target, await stateOf(new Set([...there, name]))),
+    };
+  };
+}
+
+/** `target` with the schema `state` records, still saying what it says of its own file. */
+function ofFile(
+  target: SnapshotFile,
+  state: SnapshotFile | null
+): SnapshotFile {
+  if (state === null || state === target) return target;
+  const merged: Plain = { ...target };
+  for (const part of RECORDED_PARTS) {
+    if (state[part] === undefined) delete merged[part];
+    else merged[part] = state[part];
+  }
+  return merged as unknown as SnapshotFile;
+}
+
+/** `snapshotOf`, keeping the last few read: a file's snapshot is the next file's side before. */
+function readLately(snapshotOf: SnapshotOf): SnapshotOf {
+  const kept = new Map<string, Promise<SnapshotFile | null>>();
+  return name => {
+    const found = kept.get(name) ?? snapshotOf(name);
+    kept.delete(name);
+    kept.set(name, found);
+    const [oldest] = kept.keys();
+    if (kept.size > 4 && oldest !== undefined) kept.delete(oldest);
+    return found;
+  };
+}
+
+/**
+ * Whether `migration`'s snapshot, which does not hold `table`, says that it was dropped. A branch
+ * beside the one that made the table does not hold it either, and never knew it: there the table
+ * is dropped only where the snapshot the migration was written from held it.
+ */
+export function dropsTable(args: {
+  line: HistoryLine;
+  migration: string;
+  /** Every migration whose snapshot holds the table. */
+  holders: ReadonlySet<string>;
+  /** Every migration with a snapshot, in the order they run. */
+  order: readonly string[];
+}): boolean {
+  const { line, migration, holders } = args;
+  const known = line.known(migration);
+  const beside = [...holders].some(
+    holder => !known.has(holder) && !line.known(holder).has(migration)
+  );
+  if (!beside) return true;
+  const from = endsAmong(
+    line,
+    args.order.filter(name => known.has(name))
+  );
+  return from.some(name => holders.has(name));
+}

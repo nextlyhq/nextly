@@ -80,10 +80,7 @@ import {
   removedElementsSourcesOn,
 } from "../../../domains/schema/ownership/removed-elements";
 import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
-import type {
-  ContributedElements,
-  NextlySchemaSnapshot,
-} from "../../../domains/schema/pipeline/diff/types";
+import type { NextlySchemaSnapshot } from "../../../domains/schema/pipeline/diff/types";
 import { snapshotComparableTables } from "../../../domains/schema/pipeline/managed-tables";
 import {
   isSchemaLockLost,
@@ -105,29 +102,16 @@ import { buildSqlExecutor } from "./element-owners";
 import {
   discoverMigrations,
   fileRunPlan,
-  loadTargetSnapshot,
   safeListTables,
   withAppliedBefore,
 } from "./files-and-history";
 import type { ParsedMigration } from "./options";
 import {
   changeFilesFrom,
+  fileSidesOf,
   retirementContextOf,
   withApplied,
 } from "./pending-files";
-
-/** The newest snapshot of a file before `files[at]`, or null where none before it has one. */
-export async function newestSnapshotBefore(
-  files: readonly ParsedMigration[],
-  at: number,
-  metaDir: string
-): Promise<SnapshotFile | null> {
-  for (let i = at - 1; i >= 0; i -= 1) {
-    const snapshot = await loadTargetSnapshot(metaDir, files[i].name);
-    if (snapshot !== null) return snapshot;
-  }
-  return null;
-}
 
 /**
  * Refuses a `unique` companion file whose per-language unique index cannot hold
@@ -452,11 +436,7 @@ export async function runFileMigrations(args: {
   );
   const fileOwners = tableOwnersByName(fileOwnerRows);
 
-  let before: NextlySchemaSnapshot = EMPTY_SNAPSHOT;
-  let beforeContributions: Record<string, ContributedElements> = {};
-  // The newest snapshot file ordered before the file in hand, and the file just before it: the
-  // point before each migration, as `afterApply` is told it.
-  let beforeFile: SnapshotFile | null = null;
+  // The file just before the one in hand, as `afterApply` is told it.
   let previous: string | null = null;
   let applied = 0;
   const plan = fileRunPlan(await withApplied(all, repo), args.step);
@@ -464,6 +444,9 @@ export async function runFileMigrations(args: {
     all.filter(m => plan.runs.has(m)),
     args.judged
   );
+  // The schema each file finds and leaves, which every check below compares: beside a branch, what
+  // the migrations the database has by then make together (`line-states.ts`).
+  const sidesOf = await fileSidesOf(all, m => plan.done.has(m), metaDir);
   // The translations tables the pending companion files are about, compared with what the
   // migrations around this point record of them, before any file applies: a table or column
   // both the last applied and the newest pending snapshot name, and the database lacks, is
@@ -475,7 +458,7 @@ export async function runFileMigrations(args: {
     applied: all.filter(m => plan.done.has(m)),
     pending: all.filter(m => !plan.done.has(m)),
     runs: new Set(all.filter(m => plan.runs.has(m)).map(m => m.name)),
-    snapshotOf: name => loadTargetSnapshot(metaDir, name),
+    snapshotOf: async name => (await sidesOf(name)).target,
   });
 
   // What the run's files remove takes no element another owner built on the app's tables: an
@@ -487,7 +470,7 @@ export async function runFileMigrations(args: {
   const histories = await runFileHistories(
     all,
     plan.runs,
-    name => loadTargetSnapshot(metaDir, name),
+    sidesOf,
     dialect,
     m => splitSqlStatements(m.upSql, dialect, m)
   );
@@ -536,20 +519,15 @@ export async function runFileMigrations(args: {
     for (const [index, m] of all.entries()) {
       const filename = `${m.name}.sql`;
       running = undefined;
-      const targetFile = await loadTargetSnapshot(metaDir, m.name);
-      const target = targetFile?.snapshot ?? null;
-
       if (plan.done.has(m)) {
-        // Advance the baseline past applied files.
-        if (targetFile) {
-          before = targetFile.snapshot;
-          beforeContributions = targetFile.contributions ?? {};
-          beforeFile = targetFile;
-        }
         previous = m.name;
         continue;
       }
       if (!plan.runs.has(m)) break;
+      const { before: beforeFile, target: targetFile } = await sidesOf(m.name);
+      const before = beforeFile?.snapshot ?? EMPTY_SNAPSHOT;
+      const beforeContributions = beforeFile?.contributions ?? {};
+      const target = targetFile?.snapshot ?? null;
       if (m === plan.continuesAt) logger.info(plan.notice);
       // The file that moves the history to the current field-group names applies only to a
       // database whose storage already moved; on any other it is refused before it is recorded.
@@ -614,7 +592,7 @@ export async function runFileMigrations(args: {
       // It is taken here, with the files as written, and asked once the database is read below.
       let typeChanges: Parameters<typeof refuseFileTypeChanges>[1] | undefined;
       if (index > judgedThrough) {
-        const change = await changeFilesFrom(all, index, metaDir, file =>
+        const change = await changeFilesFrom(all, index, sidesOf, file =>
           plan.runs.has(file)
         );
         if (change !== null) {
@@ -880,9 +858,6 @@ export async function runFileMigrations(args: {
           previous,
         });
       }
-      before = target;
-      beforeContributions = targetFile?.contributions ?? {};
-      beforeFile = targetFile;
       previous = m.name;
     }
   } catch (error) {
