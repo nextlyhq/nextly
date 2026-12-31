@@ -3,8 +3,12 @@
  * plugins at the save that is the first.
  *
  * A row alone does not say so: a Single's first read stores its defaults. So
- * that read marks the row it stores with when it was stored and leaves who
- * changed it empty, which no save does: a save names its changer, always.
+ * that read marks the row it stores: when it was stored, and nobody as who
+ * changed it. No save leaves a row so. One that moves the row's counter names
+ * its changer beside the time, and any other takes the mark off.
+ *
+ * Nothing shows the mark: every reader of the two takes who and when together,
+ * and answers neither where nobody is named.
  *
  * Every other row stays unknown, and is never told of: one stored before the
  * columns existed holds neither, and so does one a script inserted. Its times
@@ -15,11 +19,9 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
-import type { RequestActor } from "../../../auth/request-actor";
 import type { AfterCommitAdapter } from "../../../shared/lib/run-adapter-transaction";
 import {
   CHANGED_AT_COLUMN,
-  changerColumns,
   DOCUMENT_REVISION_COLUMN,
   revisionOf,
 } from "../../versions/document-revision";
@@ -50,16 +52,15 @@ export function neverSaved(row: Record<string, unknown> | undefined): boolean {
 }
 
 /**
- * What the first save over a read's defaults adds to its UPDATE: who saved it,
- * and when. A save of translated values alone leaves the row's counter and
- * changer as they are, and the row would read as never saved at the next one.
- * The counter is not among them: the row's own content did not change.
+ * What the first save over a read's defaults adds to its UPDATE: the read's
+ * mark, taken off. A save that moves the row's counter writes over it with who
+ * saved it and when; one of translated values alone leaves the counter and the
+ * changer as they are, and without this the row would read as never saved at
+ * the next. It names nobody: such a save is recorded on its language's row, and
+ * the document's own did not change.
  */
-export function firstSaveColumns(
-  actor: RequestActor,
-  at: Date
-): Record<string, unknown> {
-  return { ...changerColumns(actor), [CHANGED_AT_COLUMN]: at };
+export function savedColumns(): Record<string, unknown> {
+  return { [CHANGED_AT_COLUMN]: null };
 }
 
 /** Tell plugins of a Single's first save, from inside the transaction that makes it. */

@@ -33,6 +33,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { documentChangers } from "../../versions/document-changers";
 import type { SingleEntryService } from "../services/single-entry-service";
 
 /** One status and one language. */
@@ -204,6 +205,11 @@ describeEachDialect("a plugin hears a Single's first save", dialect => {
 
     await save(t, PREFS, { siteName: "Sitio" }, "es");
     expect(told).toHaveLength(1);
+    // The document's own row did not change, so it names nobody and its
+    // counter stands: a version read before this save is still current.
+    const [row] = await rowsOf(t, PREFS);
+    expect(row).toMatchObject({ _changed_by_kind: null, _changed_at: null });
+    expect(Number(row?._revision)).toBe(1);
 
     await save(t, PREFS, { siteName: "Mi sitio" }, "es");
     await save(t, PREFS, { siteName: "Site" }, "en");
@@ -274,6 +280,31 @@ describeEachDialect("a plugin hears a Single's first save", dialect => {
     await settle();
     expect(told).toHaveLength(1);
     expect(heard).toHaveLength(1);
+  });
+
+  it("shows nobody as who changed the Single after a read, and a translation's saver in its language alone", async () => {
+    const t = await boot(dialect);
+    await read(t, PREFS);
+    const [row] = await rowsOf(t, PREFS);
+    const changed = (locale: string) =>
+      documentChangers({
+        scopeKind: "single",
+        slug: PREFS,
+        entryId: String(row?.id),
+        locale,
+      });
+
+    expect(await changed("en")).toMatchObject({
+      updatedBy: null,
+      updatedAt: null,
+    });
+
+    await save(t, PREFS, { siteName: "Sitio" }, "es");
+    expect(await changed("en")).toMatchObject({
+      updatedBy: null,
+      updatedAt: null,
+    });
+    expect((await changed("es")).updatedBy).toMatchObject({ kind: "person" });
   });
 
   it.each([

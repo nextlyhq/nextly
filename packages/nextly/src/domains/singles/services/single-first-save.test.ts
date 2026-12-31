@@ -8,8 +8,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  firstSaveColumns,
   neverSaved,
+  savedColumns,
   storedByReadColumns,
 } from "./single-first-save";
 
@@ -28,13 +28,13 @@ describe("neverSaved", () => {
     expect(neverSaved({ ...byRead, _revision: "1" })).toBe(true);
   });
 
-  it("is false once the first save has written who made it", () => {
-    for (const type of ["system", "user"] as const) {
-      const actor = type === "user" ? { type, id: "editor" } : { type };
-      expect(
-        neverSaved({ ...byRead, ...firstSaveColumns(actor as never, AT) })
-      ).toBe(false);
+  it("is false once a save has named its changer, or taken the read's mark off", () => {
+    // Any save that moves the counter names one, the system included.
+    for (const kind of ["person", "system"]) {
+      expect(neverSaved({ ...byRead, _changed_by_kind: kind })).toBe(false);
     }
+    // One of translated values alone moves no counter and names nobody.
+    expect(neverSaved({ ...byRead, ...savedColumns() })).toBe(false);
   });
 
   it("is false of a row whose counter has moved, though nothing names its changer", () => {

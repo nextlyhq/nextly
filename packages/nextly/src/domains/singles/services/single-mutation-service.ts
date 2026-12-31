@@ -571,11 +571,7 @@ import {
   type SingleBeforeHookCall,
 } from "./single-before-update";
 import { readSingleForCreation } from "./single-first-row";
-import {
-  firstSaveColumns,
-  neverSaved,
-  tellFirstSave,
-} from "./single-first-save";
+import { neverSaved, savedColumns, tellFirstSave } from "./single-first-save";
 import type { SingleMediaUsageDeps } from "./single-media-usage";
 import {
   dropRemovedRowsText,
@@ -6833,14 +6829,9 @@ export class SingleMutationService extends BaseService {
                 singleMeta.tableName,
                 {
                   ...livePayload,
-                  ...(overReadDefaults
-                    ? firstSaveColumns(
-                        savedBy,
-                        updateTimeOf(
-                          (mainPayload as { updated_at?: unknown }).updated_at
-                        )
-                      )
-                    : {}),
+                  // Before the counter's columns, which say who and when
+                  // where this save moves it.
+                  ...(overReadDefaults ? savedColumns() : {}),
                   // The document's counter moves unless this save changed
                   // translated fields alone, which move only that
                   // language's row.

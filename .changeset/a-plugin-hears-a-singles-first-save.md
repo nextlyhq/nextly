@@ -35,4 +35,6 @@ Reading a Single stores its defaults, and is not a save: it tells nothing, and t
 
 **On an existing site:** where an earlier release stored a Single's document, or a script wrote it straight into the database, nothing says whether someone saved it before, so no plugin is told of it.
 
+**Stored data:** the row a read stores a Single's defaults in now also records when it was stored, in a system column no answer returns. Who changed a document, its version and the check for conflicting saves are unchanged.
+
 **Compatibility:** Additive. No column or migration is added. A handler for `afterCreate` still hears collection entries alone.
