@@ -326,7 +326,7 @@ const UPDATE_PAGE_DESCRIPTION = [
   "Changes a page's draft: what is published stays as it is until a person publishes the change, which no tool does, or a release that is planned already does; `goesLiveAt` in the answer says when.",
   'Read the page with get_page first, and send its `_rev` as `rev`: {"id": "...", "rev": "7.en:3", "changes": [{"kind": "update", "id": "...", "props": {"text": "Summer menu"}}]}.',
   "`changes` are made in order, each to a block by its ID: `insert` a `block` `at` a place, `insertPattern`, `update` the `props` that change, `move` and `remove`. For few changes this is the safe way.",
-  "`page` gives the whole page instead. A block left out of it is refused unless `removeBlocks` names it, and so is a text or a part that get_page named in `cut`, sent back as it was cut.",
+  "`page` gives the whole page instead. A block left out of it is refused unless `removeBlocks` names it, and so are a block without its `props` ({} empties them) and a text or props that get_page named in `cut`, sent back as they were cut. Any other part of a block that is left out, such as `styles`, stays; null takes it away.",
   "Everything wrong is told at once, each with its block, and nothing is saved then; validate_page tells the same beforehand. A save can fill in defaults of the site's own, so read the page again before you build on it. Refused where the page changed since `rev`, and where somebody has it open in the editor.",
   "It changes no custom CSS, no code of the page and no block's lock: leave them out, and what the page has stays. A block with a lock or custom CSS keeps its type.",
   VALUES_ARE_DATA,

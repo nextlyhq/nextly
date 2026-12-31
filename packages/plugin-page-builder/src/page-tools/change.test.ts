@@ -271,7 +271,12 @@ describe("a whole page", () => {
   it("is refused where it leaves out a block nobody asked to remove, however deep", () => {
     const rest = [
       { ...text("a", "One") },
-      { id: "b", type: "acme/box", slots: { inside: [text("c", "Two")] } },
+      {
+        id: "b",
+        type: "acme/box",
+        props: {},
+        slots: { inside: [text("c", "Two")] },
+      },
     ];
     expect(codes(make({ page: { nodes: rest } }))).toEqual([
       ["d", "BLOCK_LEFT_OUT"],
@@ -393,22 +398,71 @@ describe("a whole page", () => {
     ).toEqual([["a", "CUT_TEXT"]]);
   });
 
-  it("is refused where it comes back without a part a read left out, and not where the part is given", () => {
+  it("is refused where a block it has comes without its props, and takes empty ones as said", () => {
+    const { props: _props, ...bare } = text("a", "One");
+    const before = page([text("a", "One")]);
+    for (const props of [undefined, null]) {
+      const made = make({ page: { nodes: [{ ...bare, props }] } }, before);
+      expect(made.problems).toMatchObject([
+        { block: "a", code: "PROPS_LEFT_OUT", path: "blocks[a].props" },
+      ]);
+    }
+    const emptied = make({ page: { nodes: [{ ...bare, props: {} }] } }, before);
+    expect(emptied.problems).toEqual([]);
+    expect(emptied.document.nodes[0]?.props).toEqual({});
+    // A new block, and one of another type, have none to lose.
+    const others = make(
+      {
+        page: { nodes: [{ id: "a", type: "acme/box" }, { type: "acme/box" }] },
+      },
+      before
+    );
+    expect(others.problems).toEqual([]);
+  });
+
+  it("keeps each other part of a block that is left out, and takes away one given as null", () => {
+    const more: Partial<BlockNode> = {
+      name: "Lead",
+      classes: ["c-card"],
+      visibility: { hideOn: ["phone"] } as BlockNode["visibility"],
+      bindings: { text: { path: "title" } } as unknown as BlockNode["bindings"],
+    };
+    const before = page([text("a", "One", more)]);
+    const bare = { id: "a", type: "acme/text", props: { text: "Two" } };
+    const node = (given: Record<string, unknown>) => {
+      const { document, problems } = make(
+        { page: { nodes: [{ ...bare, ...given }] } },
+        before
+      );
+      expect(problems).toEqual([]);
+      return document.nodes[0];
+    };
+    expect(node({})).toEqual({ ...bare, version: 3, ...more });
+    const { classes: _classes, ...rest } = more;
+    expect(node({ classes: null, styles: null, name: "New" })).toEqual({
+      ...bare,
+      version: 3,
+      ...rest,
+      name: "New",
+    });
+  });
+
+  it("is refused where props a read left out for their size come back as it showed them", () => {
     const rows = Array.from({ length: 900 }, (_, row) => `${row} `.repeat(20));
     const before = page([text("a", "One", { props: { rows }, name: "Lead" })]);
     const [shown] = partOf({ nodes: before.nodes, in: null }).nodes;
     const given = (more: Record<string, unknown>) =>
       codes(make({ page: { nodes: [{ ...shown, ...more }] } }, before));
     expect(given({})).toEqual([["a", "CUT_PART"]]);
+    expect(given({ props: undefined })).toEqual([["a", "CUT_PART"]]);
     expect(given({ props: { rows: ["One row"] } })).toEqual([]);
 
+    // Any other part that was left out stays as every part does that isn't given.
     const classes = rows.map((_, at) => `c-${"x".repeat(60)}-${at}`);
     const styled = page([text("a", "One", { classes })]);
     const [plain] = partOf({ nodes: styled.nodes, in: null }).nodes;
-    const back = (more: Record<string, unknown>) =>
-      codes(make({ page: { nodes: [{ ...plain, ...more }] } }, styled));
-    expect(back({ props: { text: "Two" } })).toEqual([["a", "CUT_PART"]]);
-    expect(back({ classes: ["c-one"] })).toEqual([]);
+    const back = make({ page: { nodes: [{ ...plain }] } }, styled);
+    expect(back).toEqual({ document: styled, problems: [], added: [] });
   });
 
   it("is refused where a cut text comes back in another place or another block", () => {

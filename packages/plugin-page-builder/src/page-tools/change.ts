@@ -5,7 +5,8 @@
  * Three things are kept, and refused where one is given another way: custom CSS, a page's own code,
  * and the lock a person puts on a block. And nothing goes unsaid: a block missing from a whole page
  * is refused until its removal is asked for, since who sends the page may have read only a part of
- * it, and so is a text sent back as a read cut it.
+ * it, and so are a block sent without its props and a text sent back as a read cut it. Any other part
+ * of a block that is left out stays.
  *
  * A change is made to the page as it is stored, and who asks for it read the page as it is shown,
  * which a read hook of the site's may make another: what comes back as it was shown changes nothing,
@@ -200,11 +201,25 @@ function blockAsStored(
   stored: BlockNode | undefined
 ): Named {
   if (shown === undefined || stored === undefined) return given;
-  const [was, is] = [{ ...shown }, { ...stored }];
+  const [was, is]: Named[] = [{ ...shown }, { ...stored }];
   const parts = [...namesOf(was, is)].filter(name => !NOT_PARTS.has(name));
   const props = given.props ?? {};
+  // What is left out stays, and null takes a part away.
+  const kept = parts.filter(
+    name => given[name] === undefined && is[name] !== undefined
+  );
+  const said = Object.entries(given).filter(
+    ([name, part]) =>
+      part !== undefined && (part !== null || NOT_PARTS.has(name))
+  );
   return {
-    ...asStored(given, was, is, parts),
+    ...Object.fromEntries(kept.map(name => [name, is[name]])),
+    ...asStored(
+      Object.fromEntries(said),
+      was,
+      is,
+      parts.filter(name => given[name] !== undefined && given[name] !== null)
+    ),
     props: isPlainRecord(props)
       ? asStored(
           props,
@@ -258,24 +273,29 @@ function cutIn(
   return undefined;
 }
 
-/** The parts of `stored` that a read leaves out for their size and `given` doesn't have either. */
-const partsLost = (
-  given: Readonly<Record<string, unknown>>,
-  stored: BlockNode
-): string[] =>
-  partsLeftOut(stored).filter(name => {
-    const part = given[name];
-    return (
-      part === undefined ||
-      // Shown as empty, since a block has props.
-      (name === "props" &&
-        isPlainRecord(part) &&
-        Object.keys(part).length === 0)
-    );
-  });
-
-const CUT_PART =
-  "The block has this, which a read left out for its size, and saving the block without it would lose it. Give it, or change the block with changes, where what isn't named stays.";
+/**
+ * Why `props`, given for a block that a read shows as `shown`, may not be what they were meant to be:
+ * none are given, or the empty ones a read shows where they are too large for it.
+ */
+function propsUnsaid(
+  props: unknown,
+  shown: BlockNode
+): readonly [code: string, message: string] | undefined {
+  const isNone = props === undefined || props === null;
+  const isEmpty = isPlainRecord(props) && Object.keys(props).length === 0;
+  if ((isNone || isEmpty) && partsLeftOut(shown).includes("props")) {
+    return [
+      "CUT_PART",
+      "The block has props, which a read left out for their size, and saving the block without them would lose them. Give them, or change the block with changes, where what isn't named stays.",
+    ];
+  }
+  return isNone
+    ? [
+        "PROPS_LEFT_OUT",
+        "The block has props, and saving it without them would lose them. Give them all, or {} to empty them, or change the block with changes, where what isn't named stays.",
+      ]
+    : undefined;
+}
 
 const CUT_TEXT =
   "This is only the start of what stands here, as a read cut it, and saving it would lose the rest. Leave it out of a change of this block, or give the whole of it.";
@@ -317,9 +337,8 @@ function wholeBlock(
       tell("type", "TYPE_OF_A_KEPT_BLOCK", TYPE_KEPT);
     }
     const shown = before === undefined ? undefined : shownBlocks.get(before.id);
-    for (const name of shown === undefined ? [] : partsLost(sent, shown)) {
-      tell(name, "CUT_PART", CUT_PART);
-    }
+    const unsaid = shown && propsUnsaid(sent.props, shown);
+    if (unsaid !== undefined) tell("props", ...unsaid);
     const cut = cutIn(sent.props, cuts, "props");
     if (cut !== undefined) tell(cut, "CUT_TEXT", CUT_TEXT);
     const value = blockAsStored(sent, shown, before);
