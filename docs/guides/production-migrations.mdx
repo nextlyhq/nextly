@@ -988,6 +988,11 @@ where a translations table holds a column the upgraded configuration no longer d
 lists those columns by table, and writes neither files nor history. Go back to the release you came
 from, take the baseline there, and upgrade again.
 
+One case is not refused. Where the upgraded configuration leaves a collection, Single or field group
+with nothing translated, or no longer has it, the baseline leaves its translations table out and says
+nothing. Your database keeps the table, but one built from the files doesn't get it. Take the baseline
+before the upgrade there.
+
 ### The schema version a production start checks
 
 The database stores one schema version: the newest app migration whose registry rows
