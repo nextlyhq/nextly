@@ -394,7 +394,9 @@ describe("the plugin's face in the admin", () => {
 
   it("gives its page in Settings an icon the admin can draw", () => {
     const plugin = buildMcpPlugin({ enabled: true }, EVERY_PART);
-    expect(plugin.contributes?.admin?.settingsPages?.[0]?.icon).toBe("Plug");
+    expect(plugin.contributes?.admin?.settingsPages?.[0]?.icon).toBe(
+      "LayoutGrid"
+    );
     expect(iconsTheAdminCannotDraw(plugin)).toEqual([]);
   });
 });

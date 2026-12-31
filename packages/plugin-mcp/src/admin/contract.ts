@@ -36,7 +36,7 @@ export const AI_GROUP = { id: "ai", label: "AI", after: "people" } as const;
 export const AI_APPS_PAGE = {
   path: "apps",
   label: "AI apps",
-  icon: "Plug",
+  icon: "LayoutGrid",
   // After the AI package's pages (10 to 30) and any that names no order (100).
   order: 1000,
   component: "@nextlyhq/plugin-mcp/admin#AiAppsPage",
