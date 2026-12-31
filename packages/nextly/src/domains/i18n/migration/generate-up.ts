@@ -629,7 +629,7 @@ export function buildOverlaySeedStatements(
  * statement, so the caller runs them on one connection. SQLite supports neither and never reaches
  * this.
  */
-function relaxNotNull(
+export function relaxNotNull(
   mainTable: string,
   column: string,
   dialect: CompanionMigrationSpec["dialect"]
