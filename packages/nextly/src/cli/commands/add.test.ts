@@ -25,12 +25,7 @@ import { createContext } from "../context";
 import { exitWithError } from "../errors";
 
 import { fixtureRegistry } from "./__tests__/fixtures/plugins/registry";
-import {
-  runAdd,
-  shellWord,
-  type AddCommandOptions,
-  type AddOutcome,
-} from "./add";
+import { runAdd, type AddCommandOptions, type AddOutcome } from "./add";
 
 // The code the package manager ends with, and every step the command took.
 const install = vi.hoisted(() => ({
@@ -807,7 +802,7 @@ export default defineConfig({ plugins });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes\` to apply it.`,
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes\` to apply it.`,
       });
       expect(install.runs).toEqual([]);
       expect(install.steps).toEqual([]);
@@ -830,7 +825,7 @@ export default defineConfig({ plugins });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --config ./site.config.ts --option 'a=b c' --json --yes\` to apply it.`,
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${project} --config ./site.config.ts --option 'a=b c' --json --yes\` to apply it.`,
       });
       expect(install.confirmed).toEqual([]);
       expect(install.runs).toEqual([]);
@@ -908,10 +903,10 @@ export default defineConfig({ plugins });
     it("names the package at the exact version the plan shows", async () => {
       const { plan } = await run("@acme/p", { plan: true });
       expect(plan.applyCommand).toBe(
-        `nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes`
+        `nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes`
       );
       expect(printed.join("")).toContain(
-        `Agents: nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes applies exactly this plan.`
+        `Agents: nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes applies exactly this plan.`
       );
     });
 

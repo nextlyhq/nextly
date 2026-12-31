@@ -21,7 +21,6 @@ import { createContext } from "../context";
 import { CliError } from "../errors/cli-error";
 
 import { fixtureRegistry } from "./__tests__/fixtures/plugins/registry";
-import { shellWord } from "./add/options";
 import type { RegistryAnswer } from "./plugins-add/registry-read";
 import type { DeclaredAccess } from "./plugins-add/access";
 import { accessRecordOf, writeAccessRecord } from "./plugins-add/access-record";
@@ -501,7 +500,7 @@ describe("the plan of what changes", () => {
     // The document reads as the schema says, its update section included.
     expect(PLUGIN_UPDATE_PLAN_SCHEMA.parse(plan)).toEqual(plan);
     expect(plan.applyCommand).toBe(
-      `nextly plugins update @acme/notes@2.0.0 --cwd ${shellWord(cwd)} --yes`
+      `nextly plugins update @acme/notes@2.0.0 --cwd ${cwd} --yes`
     );
     const text = pluginUpdatePlanText(plan);
     expect(text).toContain("Updating @acme/notes 1.0.0 → @acme/notes 2.0.0");
@@ -609,7 +608,7 @@ describe("the plan of what changes", () => {
     expect(outcome.error).toBeInstanceOf(CliError);
     expect(outcome.error).toMatchObject({
       code: "PLUGIN_UPDATE_NEEDS_APPROVAL",
-      next: `Read the plan, then run \`nextly plugins update @acme/same@1.1.0 --cwd ${shellWord(cwd)} --yes\` to apply it.`,
+      next: `Read the plan, then run \`nextly plugins update @acme/same@1.1.0 --cwd ${cwd} --yes\` to apply it.`,
     });
     expect(await files()).toEqual(before);
   });
@@ -993,7 +992,7 @@ describe("a Labs plugin that graduated", () => {
       ],
     });
     expect(plan.applyCommand).toBe(
-      `nextly plugins update @nextly-labs/notes --cwd ${shellWord(cwd)} --yes`
+      `nextly plugins update @nextly-labs/notes --cwd ${cwd} --yes`
     );
     const text = pluginUpdatePlanText(plan);
     expect(text).toContain(

@@ -17,7 +17,7 @@ import { readPluginCatalogue } from "../../../plugins/catalogue/catalogue";
 import type { PluginSiteFacts } from "../../../plugins/declaration/fits-site";
 import { pluginConsentFromConfig } from "../../../plugins/plugin-consent";
 import { createContext } from "../../context";
-import { runAdd, shellWord } from "../add";
+import { runAdd } from "../add";
 import { fixtureRegistry } from "../__tests__/fixtures/plugins/registry";
 
 import {
@@ -77,8 +77,7 @@ async function planFor(
   // The project's folder is a new one each run; the snapshots name it so.
   return {
     ...plan,
-    applyCommand:
-      plan.applyCommand?.replace(shellWord(project), "<project>") ?? null,
+    applyCommand: plan.applyCommand?.replace(project, "<project>") ?? null,
   };
 }
 
