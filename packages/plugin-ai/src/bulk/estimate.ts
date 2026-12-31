@@ -111,6 +111,26 @@ export function confirmedOf(body: unknown): JobConfirmed {
 export const mayRunInJob = ({ declaration }: AITaskDescribed): boolean =>
   declaration.bulk === true && declaration.resultGoesTo === "suggestion";
 
+/** Digits of a confirm's time: milliseconds in hexadecimal, enough for any date. */
+const TIME_DIGITS = 12;
+
+/**
+ * What an estimate made at `now` is confirmed by: the digest of what it showed,
+ * then what is its alone, so that sent twice, by a second press of the button,
+ * it starts one job. That begins with when it was made ({@link estimatedAt}).
+ */
+const confirmOf = (shown: string, now: Date): string =>
+  `${shown}.${now.getTime().toString(16).padStart(TIME_DIGITS, "0")}${randomBytes(10).toString("hex")}`;
+
+/** When the estimate that `confirm` confirms was made. */
+export const estimatedAt = (confirm: string): Date =>
+  new Date(
+    Number.parseInt(
+      confirm.slice(confirm.indexOf(".") + 1).slice(0, TIME_DIGITS),
+      16
+    )
+  );
+
 /** The task `name` names, refused where it isn't one a job may run. */
 export function bulkTask(name: JobTask): AITaskDescribed {
   const task = describeAITask(name);
@@ -329,8 +349,6 @@ export async function estimateJob(
     costMicroUsd,
     budgets: budgetsTold(budgets, managesSettings),
     overBudget: budgets.find(each => each.over)?.budget ?? null,
-    // The digest, and what is this estimate's alone: sent twice, by a second
-    // press of the button, it starts one job.
-    confirm: `${shown}.${randomBytes(16).toString("hex")}`,
+    confirm: confirmOf(shown, now),
   };
 }

@@ -828,7 +828,17 @@ describe.each(getConfiguredTestDialects())(
         expect(await site.runs.driveNow(run.id)).toEqual({ ran: false });
         expect(site.taken).toHaveLength(1);
 
-        expect((await site.runs.resume(run.id)).state).toBe("queued");
+        // Asked for the run as it stood before it paused, it isn't resumed.
+        expect(await codeOf(site.runs.resume(run.id, { step: run.step }))).toBe(
+          "CONFLICT"
+        );
+        const paused = await site.runs.get(run.id);
+        expect(paused?.state).toBe("paused");
+
+        const { state } = await site.runs.resume(run.id, {
+          step: paused?.step,
+        });
+        expect(state).toBe("queued");
         expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
         expect(await site.runs.get(run.id)).toMatchObject({
           state: "done",

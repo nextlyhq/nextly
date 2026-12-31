@@ -1,12 +1,13 @@
 /**
  * AI jobs that outlive what was so when they started: a list too short for
- * them all, a deployment that changes their task, and a server whose clock is
- * behind the one that began them.
+ * them all, a deployment that changes their task, a server whose clock is
+ * behind the one that began them, and requests that come late or twice.
  *
  * What separates a right job from a plausible wrong one: a queue whose first
  * job nobody is shown, so that nothing in it moves again; an entry sent to a
- * model whose answer would be saved as a draft, or thrown away; and an entry
- * paid for twice since its run sorts before one made earlier.
+ * model whose answer would be saved as a draft, or thrown away; an entry paid
+ * for twice, since its run sorts before one made earlier or its job's confirm
+ * came again; and a price gone on at that nobody agreed to.
  */
 process.env["NEXTLY_SECRET"] =
   process.env["NEXTLY_SECRET"] ??
@@ -30,6 +31,21 @@ vi.mock(import("../ledger/run-id"), async original => {
   };
 });
 
+/** Called as a request is about to ask whether a budget has room. */
+const room = vi.hoisted(() => ({
+  asking: (): Promise<void> => Promise.resolve(),
+}));
+vi.mock(import("./budgets"), async original => {
+  const budgets = await original();
+  return {
+    ...budgets,
+    assertRoom: async (...asked) => {
+      await room.asking();
+      return budgets.assertRoom(...asked);
+    },
+  };
+});
+
 const TEN_MINUTES = 10 * 60_000;
 /** The most jobs a list answers. */
 const LISTED = 20;
@@ -48,6 +64,9 @@ describe.each(getConfiguredTestDialects())(
       asked,
       call,
       ask,
+      estimate,
+      price,
+      keyOf,
       start,
       job,
       steer,
@@ -58,6 +77,7 @@ describe.each(getConfiguredTestDialects())(
 
     beforeEach(() => {
       clock.behind = 0;
+      room.asking = () => Promise.resolve();
     });
 
     it(
@@ -173,7 +193,7 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "tell a saved answer and a cost nobody knows by the run that had them, though its server's clock is behind",
+      "count a saved answer by the run that had it, though its server's clock is behind",
       async () => {
         const { runner } = started();
         const [paid = "", saved = ""] = await posts(2);
@@ -189,6 +209,94 @@ describe.each(getConfiguredTestDialects())(
         expect(await job(id)).toMatchObject({ done: 2, saved: 1 });
         const run = await plugin().services.runs.get(id);
         expect(run?.result).toMatchObject({ done: 2, saved: 1 });
+      },
+      SLOW
+    );
+
+    it(
+      "answer a confirm that comes again once they are done, and start anew for an estimate made since",
+      async () => {
+        const { runner } = started();
+        const entries = await posts(1);
+        const confirmed = async () => ({
+          ...ask(entries),
+          confirm: (await estimate(runner.as, entries)).body["confirm"],
+        });
+        const press = (body: unknown) => call("POST", "jobs", runner.as, body);
+        const idOf = ({ body }: { body: Doc }) => (body["item"] as Doc)["id"];
+        const [one, other] = [await confirmed(), await confirmed()];
+        const first = await press(one);
+        expect(first.status).toBe(201);
+        const id = String(idOf(first));
+        expect(idOf(await press(other))).toBe(id);
+        // SQLite keeps the end of a run in whole seconds.
+        await new Promise(done => setTimeout(done, 1_100));
+        await driveOn(id);
+        expect(await job(id)).toMatchObject({ state: "done" });
+        for (const again of [one, other]) {
+          const answered = await press(again);
+          expect(answered.status).toBe(200);
+          expect(idOf(answered)).toBe(id);
+        }
+        const anew = await press(await confirmed());
+        expect(anew.status).toBe(201);
+        expect(idOf(anew)).not.toBe(id);
+        expect(asked()).toBe(1);
+      },
+      SLOW
+    );
+
+    it(
+      "are a person's own and their key's own, though both send one confirm",
+      async () => {
+        const { runner } = started();
+        const key = await keyOf(runner, "sends the same confirm");
+        const entries = await posts(1);
+        const { body } = await estimate(runner.as, entries);
+        const sent = { ...ask(entries), confirm: body["confirm"] };
+        const ids = new Set<unknown>();
+        for (const as of [runner.as, key]) {
+          const begun = await call("POST", "jobs", as, sent);
+          expect(begun.status).toBe(201);
+          const item = begun.body["item"] as Doc;
+          expect(item).toMatchObject({ maySteer: true });
+          const again = await call("POST", "jobs", as, sent);
+          expect(again.status).toBe(200);
+          expect((again.body["item"] as Doc)["id"]).toBe(item["id"]);
+          ids.add(item["id"]);
+        }
+        expect(ids.size).toBe(2);
+      },
+      SLOW
+    );
+
+    it(
+      "aren't resumed by a request that agreed to a price asked about before the one they ask about now",
+      async () => {
+        const { runner } = started();
+        const id = await start(runner.as, await posts(3));
+        on.stepping = async position => {
+          if (atSecond(position)) await price(2);
+        };
+        await driveOn(id);
+        const asks = async () =>
+          ((await job(id))["newPrice"] as Doc)["entryMicroUsd"];
+        const agreed = { entryMicroUsd: Number(await asks()) };
+        on.stepping = () => Promise.resolve();
+        // While the first request asks about the budgets, a second resumes the
+        // job, which goes on until the price has risen once more.
+        room.asking = async () => {
+          room.asking = () => Promise.resolve();
+          const second = await steer(id, "resume", runner.as, agreed);
+          expect(second.status).toBe(200);
+          await price(3);
+          await driveOn(id);
+        };
+        const late = await steer(id, "resume", runner.as, agreed);
+        expect(late.status).toBe(409);
+        expect(await job(id)).toMatchObject({ state: "paused", done: 1 });
+        expect(await asks()).toBe((3 * agreed.entryMicroUsd) / 2);
+        expect(asked()).toBe(1);
       },
       SLOW
     );

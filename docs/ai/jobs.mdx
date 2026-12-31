@@ -41,7 +41,7 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/jobs
 { "task": …, "target": …, "entries": […], "confirm": "<confirm>" }
 ```
 
-Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started. Another estimate of the same job answers the one you have going, unless that one was asked to stop. A job you started on an API key and one you started signed in are two.
+Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started. Another estimate of the same job answers the one you have going, unless that one was asked to stop, and an estimate made before that job was done still answers it afterwards. A job you started on an API key and one you started signed in are two, though both send one `confirm`.
 
 ## Follow and steer a job
 

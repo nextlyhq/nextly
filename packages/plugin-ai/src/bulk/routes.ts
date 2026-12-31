@@ -31,6 +31,7 @@ import {
   askedOf,
   bulkTask,
   confirmedOf,
+  estimatedAt,
   estimateJob,
   planOf,
 } from "./estimate";
@@ -106,10 +107,25 @@ async function detailOf(
 }
 
 /**
- * The jobs `person` has going for the same estimate as `asked`, on the same API
- * key or signed in alike, the first started first. One asked to stop isn't
- * among them: it does no more than the entry under way.
+ * Whether `run` is the job `asked` asks for: `person`'s own, of the same
+ * estimate, on the same API key or signed in alike. One asked to stop isn't: it
+ * does no more than the entry under way.
  */
+function isSameJob(
+  run: RunView,
+  person: string | null,
+  asked: JobInput
+): boolean {
+  const input = jobInputOf(run.input);
+  return (
+    run.startedBy === person &&
+    !run.cancelRequested &&
+    input?.confirm === asked.confirm &&
+    input.startedOn === asked.startedOn
+  );
+}
+
+/** The {@link isSameJob} jobs `person` has going, the first started first. */
 async function sameJobs(
   ctx: PluginRouteContext,
   person: string | null,
@@ -120,17 +136,54 @@ async function sameJobs(
     startedAt: position.startedAt,
   });
   return (await liveJobs(ctx.services.runs, asked.task))
-    .filter(({ run }) => {
-      const input = jobInputOf(run.input);
-      return (
-        run.startedBy === person &&
-        !run.cancelRequested &&
-        input?.confirm === asked.confirm &&
-        input.startedOn === asked.startedOn
-      );
-    })
+    .filter(({ run }) => isSameJob(run, person, asked))
     .sort((a, b) => (startedBefore(place(a), place(b)) ? -1 : 1))
     .map(({ run }) => run);
+}
+
+/** The newest runs of jobs that are over in one of `states`, as many as are looked among. */
+async function* endedRuns(
+  ctx: PluginRouteContext,
+  states: readonly RunView["state"][]
+): AsyncGenerator<RunView> {
+  let last: RunView | undefined;
+  for (let page = 0; page < PAGES; page += 1) {
+    const runs = await ctx.services.runs.list({
+      kind: BULK_KIND,
+      states,
+      limit: PAGE,
+      ...(last === undefined
+        ? {}
+        : { after: { queuedAt: last.queuedAt, id: last.id } }),
+    });
+    yield* runs;
+    last = runs.at(-1);
+    if (runs.length < PAGE) return;
+  }
+}
+
+/**
+ * The {@link isSameJob} job that was done to its end after `since`, when the
+ * estimate now confirmed was made: that estimate was of what this job has done,
+ * and its confirm may have been answered with it before. An estimate made once
+ * the job was done is another matter, and starts a job.
+ */
+async function doneSince(
+  ctx: PluginRouteContext,
+  person: string | null,
+  asked: JobInput,
+  since: Date
+): Promise<RunView | undefined> {
+  for await (const run of endedRuns(ctx, ["done"])) {
+    if (
+      run.endedAt !== null &&
+      run.endedAt > since &&
+      isSameJob(run, person, asked)
+    ) {
+      return run;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -158,8 +211,9 @@ async function onlyOne(
  * Starts the job a person confirmed. Refused where it is no longer the one
  * they were shown, and where a budget applies to a model with no price, since
  * its first entry would be. The same job asked for twice is started once: by
- * one estimate for good, at the same instant too, and by another while the
- * first job goes on.
+ * one estimate for good, at the same instant too, and by another made before
+ * the first job was done. A person's sign-in and each of their API keys start
+ * their own.
  */
 async function startJob(
   req: Request,
@@ -195,7 +249,9 @@ async function startJob(
     startedOn: ctx.caller?.apiKeyId ?? null,
     entryCost: costKept(plan.entryCost),
   };
-  const [same] = await sameJobs(ctx, caller.user.id, input);
+  const same =
+    (await sameJobs(ctx, caller.user.id, input))[0] ??
+    (await doneSince(ctx, caller.user.id, input, estimatedAt(confirm)));
   if (same !== undefined) {
     return { detail: await detailOf(ctx, same), started: false };
   }
@@ -203,7 +259,8 @@ async function startJob(
     kind: BULK_KIND,
     input,
     as: caller,
-    once: confirm,
+    // Core knows a start by its person alone, and a job is its key's too.
+    once: JSON.stringify([input.startedOn, confirm]),
   });
   // One found under this estimate may be well on its way, or over. Its own,
   // which a runner may have taken up already, is held to the others.
@@ -254,7 +311,9 @@ async function resumeJob(
   }
   bulkTask(input.task);
   await assertRoom(ctx.db, runtime, input.task, run.startedBy);
-  return detailOf(ctx, await ctx.services.runs.resume(run.id));
+  // The job as it was judged above: one that paused anew since asks again.
+  const { step } = run;
+  return detailOf(ctx, await ctx.services.runs.resume(run.id, { step }));
 }
 
 /** The task a list is asked for, by both of its names, or undefined for every task. */
@@ -287,30 +346,19 @@ async function endedJobs(
   most: number
 ): Promise<readonly Job[]> {
   const jobs: Job[] = [];
-  let last: RunView | undefined;
-  for (let page = 0; page < PAGES && jobs.length < most; page += 1) {
-    const runs = await ctx.services.runs.list({
-      kind: BULK_KIND,
-      states: ["done", "failed", "cancelled"],
-      limit: PAGE,
-      ...(last === undefined
-        ? {}
-        : { after: { queuedAt: last.queuedAt, id: last.id } }),
-    });
-    for (const run of runs) {
-      const job = (await mayReadJob(reader, run)) ? jobOf(run) : null;
-      if (
-        job !== null &&
-        !listed.has(run.id) &&
-        (task === undefined || sameTask(job.input.task, task))
-      ) {
-        jobs.push(job);
-      }
+  if (most === 0) return jobs;
+  for await (const run of endedRuns(ctx, ["done", "failed", "cancelled"])) {
+    const job = (await mayReadJob(reader, run)) ? jobOf(run) : null;
+    if (
+      job !== null &&
+      !listed.has(run.id) &&
+      (task === undefined || sameTask(job.input.task, task))
+    ) {
+      jobs.push(job);
+      if (jobs.length === most) break;
     }
-    last = runs.at(-1);
-    if (runs.length < PAGE) break;
   }
-  return jobs.slice(0, most);
+  return jobs;
 }
 
 /**

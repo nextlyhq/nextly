@@ -93,8 +93,11 @@ export function useBulkJob(id: string, moves: boolean): WatchedJob {
     mayMove.current = moves;
   });
 
+  /** Ends the looks under way, whose answers are then dropped. */
+  const watching = useRef<AbortController | null>(null);
   useEffect(() => {
     const over = new AbortController();
+    watching.current = over;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const later = (last: JobDetail | null): void => {
       const ms = untilNext(last);
@@ -132,9 +135,14 @@ export function useBulkJob(id: string, moves: boolean): WatchedJob {
             ? { entryMicroUsd: newPrice.entryMicroUsd }
             : {};
         const last = (await write(BULK_ROUTES[verb](id), { body })) ?? null;
-        // What was being looked at meanwhile is dropped: it is older.
+        // What was being looked at meanwhile is dropped at once: it is older,
+        // and may be answered before this job is drawn.
+        watching.current?.abort();
         setFrom({ last });
-        if (last !== null) setJob(last);
+        if (last !== null) {
+          setJob(last);
+          setUnread(null);
+        }
         return null;
       } catch (error) {
         return refusalOf(error);
