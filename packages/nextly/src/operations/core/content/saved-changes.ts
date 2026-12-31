@@ -20,7 +20,9 @@ import type { ContentItem, SavedOutput } from "./input";
 type Fields = readonly SensitiveFieldSource[];
 
 /** A text that was changed, as far as what became of it goes. */
-type TextOfChange = Pick<ChangedText, "field" | "change">;
+type TextOfChange = Pick<ChangedText, "field"> & {
+  readonly change: Pick<ChangedText["change"], "lost" | "removed">;
+};
 
 /** A look that was in a stored text and is not in the new one. */
 export type LostFormatting = { readonly field: string } & Extract<
@@ -36,6 +38,10 @@ export type RemovedBlock = { readonly field: string } & Extract<
 
 const isRecord = (value: unknown): value is ContentItem =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Whether `value` is none: a field left empty is kept as an empty text or as nothing at all. */
+const isNothing = (value: unknown): boolean =>
+  value === undefined || value === null || value === "";
 
 /** The name `field` keeps its value under; none for a group that keeps its fields where it sits. */
 const nameOf = ({ name }: SensitiveFieldSource): string | undefined =>
@@ -56,7 +62,7 @@ function heldOf(item: ContentItem, fields: Fields): ContentItem {
       // One of the field groups a value here may be of: its fields are the value's own.
       if (readFieldGroupType(item) !== name.slice(1)) continue;
       Object.assign(held, heldOf(item, inner), { [name]: true });
-    } else if (item[name] !== undefined && item[name] !== null) {
+    } else if (!isNothing(item[name])) {
       held[name] = valueOf(item[name], field);
     }
   }

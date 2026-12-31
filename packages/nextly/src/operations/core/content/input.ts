@@ -407,7 +407,9 @@ export const SAVED_OUTPUT = z.object({
   changed: z.array(z.string()).describe("The fields that are different now"),
   missing: z
     .array(z.string())
-    .describe("Required fields with no value yet, needed before publishing"),
+    .describe(
+      "Paths of the required values still empty (`seo.title`, `rows[0].word`), needed before publishing"
+    ),
   lost: z
     .array(
       z.object({

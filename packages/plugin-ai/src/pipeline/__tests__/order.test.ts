@@ -77,7 +77,7 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
     check: () =>
       Promise.resolve({ verdict: "passed", output: { alt: "A red bicycle." } }),
     cacheKeep: () => Promise.resolve(),
-    result: (_run, handed) => Promise.resolve(handed.answer),
+    result: () => Promise.resolve(undefined),
     usage: record => {
       records.push(record);
       return Promise.resolve(NOTHING_RECORDED);

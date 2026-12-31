@@ -109,6 +109,16 @@ describe("the fields a save changed", () => {
     expect(changedFields(FIELDS, ENTRY, { ...ENTRY, ...change })).toEqual([]);
   });
 
+  it("takes an empty text for no value, as a field left empty is kept as either", () => {
+    expect(
+      changedFields(FIELDS, {}, { title: "", seo: { intro: "" } })
+    ).toEqual(["seo"]);
+    expect(changedFields(FIELDS, { title: null }, { title: "" })).toEqual([]);
+    expect(changedFields(FIELDS, { title: "Spring" }, { title: "" })).toEqual([
+      "title",
+    ]);
+  });
+
   it("take an empty value for none, however it is told", () => {
     const { title: _title, ...untitled } = ENTRY;
     expect(
@@ -123,7 +133,9 @@ describe("the fields a save changed", () => {
   });
 });
 
-const TEXTS: Pick<ChangedText, "field" | "change">[] = [
+const TEXTS: (Pick<ChangedText, "field"> & {
+  change: Pick<ChangedText["change"], "lost" | "removed">;
+})[] = [
   {
     field: "body",
     change: {

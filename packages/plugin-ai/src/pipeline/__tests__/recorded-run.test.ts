@@ -57,7 +57,7 @@ function steps(
     check: () =>
       Promise.resolve({ verdict: "passed", output: { alt: "A red bicycle." } }),
     cacheKeep: () => Promise.resolve(),
-    result: (_run, handed) => Promise.resolve(handed.answer),
+    result: () => Promise.resolve(undefined),
     usage: () =>
       typeof recorded === "function" ? recorded() : Promise.resolve(recorded),
   };

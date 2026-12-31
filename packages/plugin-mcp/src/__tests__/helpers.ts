@@ -172,7 +172,7 @@ export function dataOf<S>(body: RpcBody<S>): S {
 export interface ToolRefusal {
   code: string;
   message: string;
-  /** The id of the request the refusal answered, a new one for every refusal. */
+  /** The id of the request the refusal answered, a new one for every request. */
   requestId: string;
   data?: Record<string, unknown>;
 }
@@ -257,10 +257,13 @@ export async function ownerOf(handle: TestNextly): Promise<string> {
   return owner.item.id;
 }
 
+/** The resources of two words these suites name a permission on. */
+const TWO_WORDS = ["ai-access", "activity-log"];
+
 /**
  * The id of the permission spelled `slug` (`read-posts`, `sign-off-posts`), created when the
  * install has not seeded it: a workflow's named action, such as `sign-off`, has no seeded row.
- * The resource is the part after the last `-`, or `ai-access`, the one of two words used here.
+ * The resource is the part after the last `-`, or one of the {@link TWO_WORDS} used here.
  */
 export async function permissionId(
   handle: TestNextly,
@@ -271,9 +274,11 @@ export async function permissionId(
     permission => permission.slug === slug
   );
   if (found) return found.id;
-  const cut = slug.endsWith("-ai-access")
-    ? slug.length - "-ai-access".length
-    : slug.lastIndexOf("-");
+  const ending = TWO_WORDS.find(resource => slug.endsWith(`-${resource}`));
+  const cut =
+    ending === undefined
+      ? slug.lastIndexOf("-")
+      : slug.length - ending.length - 1;
   expect(cut, `${slug} must read <action>-<resource>`).toBeGreaterThan(0);
   const action = slug.slice(0, cut);
   const resource = slug.slice(cut + 1);

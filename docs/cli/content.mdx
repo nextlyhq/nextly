@@ -145,7 +145,7 @@ Read it with `--draft` first and give the `_rev` of that read as `--rev`: where 
 
 Each `find` is Markdown that stands in the text exactly once, and the edits are made in their order, all or none. What they don't touch stays as it is stored, with formatting that Markdown can't write. `markdown` in place of `edits` gives the whole new text, and `removeBlocks` the numbers of blocks to take out, as the text's Markdown gives them. The answer says what a rewritten text lost: `lost` names each kind of formatting with the text's path and how often, and `removed` the blocks that were taken out.
 
-`--dry-run` checks a change and saves nothing. With `--json`, its `result` is what the run would answer: `changed`, `missing`, `lost`, `removed` and `forGood`, with `saved` as `not yet`.
+`--dry-run` checks a change and saves nothing. With `--json`, its `result` is what the run would answer: `changed`, `missing`, `lost`, `removed` and `forGood`, with `saved` as `not yet`. `missing` holds the path of each required value that is still empty and is needed before publishing, inside groups and rows too: `seo.title`, `rows[0].word`.
 
 ### A planned release
 
