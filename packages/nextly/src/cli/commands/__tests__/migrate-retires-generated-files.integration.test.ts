@@ -370,7 +370,7 @@ describeEachDialect("what generated migrations retire", dialect => {
     expect(await deletions()).toEqual({});
   });
 
-  it("applies a drop with no snapshot of a collection another still names, as it did before", async () => {
+  it("refuses a drop with no snapshot of a collection another still names, removing nothing", async () => {
     await started(dialect);
     const quoted = dialect === "mysql" ? `\`${POSTS}\`` : `"${POSTS}"`;
     writeFileSync(
@@ -382,9 +382,12 @@ describeEachDialect("what generated migrations retire", dialect => {
       `-- Migration: dropped_by_hand\n\n-- UP\nDROP TABLE ${quoted}${dialect === "postgresql" ? " CASCADE" : ""};\n\n-- DOWN\n`
     );
 
-    expect(await migrate(appConfig(WITH_POSTS))).toBeUndefined();
+    const refused = await migrate(appConfig(WITH_POSTS));
 
-    expect(await stands(POSTS)).toBe(false);
+    expect(refused, "applied").toContain(
+      `"gt_posts" cannot be deleted while other schema depends on it. Fields that point at it: gt_pages.lead.`
+    );
+    expect(await stands(POSTS)).toBe(true);
     expect(await deletions()).toEqual({});
     const rows = await project.adapter.select<{ slug: string }>(
       "dynamic_collections",
