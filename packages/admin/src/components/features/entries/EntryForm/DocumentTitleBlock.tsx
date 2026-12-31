@@ -91,7 +91,7 @@ export function DocumentTitleBlock({
   // is not known.
   const address = useEntryDetails(detailsOf)?.address;
   const entryLocale = useEntryLocale();
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // A past version on screen rather than the live document.
   const { viewing } = useDocumentHistory();
 
@@ -121,7 +121,7 @@ export function DocumentTitleBlock({
           }
           submitting={isSubmitting}
           rtl={title.rtl}
-          inputRef={(element: HTMLInputElement | null) => {
+          inputRef={(element: HTMLTextAreaElement | null) => {
             inputRef.current = element;
           }}
         />

@@ -26,6 +26,7 @@ import type { FieldConfig } from "nextly/config";
 import type * as React from "react";
 
 import { computeFieldsBeside } from "@admin/lib/builder/takeoverLayout";
+import { isComposingKey } from "@admin/lib/composing-key";
 
 import { effectiveFieldGate } from "../fields/field-admin-gates";
 import { FieldIdScopeContext } from "../fields/field-id-scope";
@@ -165,12 +166,7 @@ export interface EntryFieldsPanelProps {
  */
 function blockImplicitSubmit(event: React.KeyboardEvent<HTMLDivElement>): void {
   if (event.key !== "Enter") return;
-  // Read from the native event: React's synthetic keyboard event does not
-  // carry `isComposing`, and `keyCode === 229` is how the same state reaches
-  // engines that report the composition rather than the flag.
-  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-    return;
-  }
+  if (isComposingKey(event.nativeEvent)) return;
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
   if (target.tagName !== "INPUT") return;

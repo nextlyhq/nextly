@@ -370,6 +370,10 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` could not read the plugin from the package registry, so it could not check that the plugin fits before installing it.",
   },
+  PLUGIN_REGISTRY_NOT_HTTPS: {
+    cause:
+      "The package registry's address is plain http to another machine, and your settings hold credentials for it, which are sent only over https or to a registry on this machine. It was not asked.",
+  },
   PLUGIN_ADD_ON_SITE: {
     cause:
       "`nextly plugins add` was aimed at a saved site with `--site`. Plugins are added in code, on your machine, and reach a site when it is deployed.",
@@ -1201,6 +1205,18 @@ export function pluginRegistryUnreachable(
     what: `"${pkg}" could not be read from the package registry.`,
     why: `${closed(`The registry at ${registry} could not be reached: ${reason}`)} A plugin is checked before it is installed, and nothing was installed or changed.`,
     next: `Run the command again once the registry can be reached. To add a package you have installed yourself, run \`nextly plugins add ${pkg} --skip-install\`.`,
+  });
+}
+
+/** The registry's credentials would travel over plain http, so it was not asked. */
+export function pluginRegistryNotHttps(
+  pkg: string,
+  registry: string
+): CliError {
+  return new CliError("PLUGIN_REGISTRY_NOT_HTTPS", {
+    what: `"${pkg}" was not read from the package registry, whose address is not https.`,
+    why: `Your settings hold credentials for ${registry}, and they are sent only over https, or over http to a registry on this machine (localhost, 127.0.0.1 or [::1]). The registry was not asked, and nothing was installed or changed.`,
+    next: "Give the registry's address with `https://` where it is set (`.npmrc`, or `npm_config_registry` in the environment), or, if the registry needs no credentials, take its credentials out of those settings. Then run the command again.",
   });
 }
 

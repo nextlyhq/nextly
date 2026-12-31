@@ -110,7 +110,7 @@ describe("the review of each start", () => {
         "    Features                         Page Builder, SEO, Forms            Change",
         "    Where are uploaded images kept?  This project’s folder               Change",
         "  Coding tools",
-        "    Set up coding tools?             Claude Code, Cursor, Codex          Change",
+        "    Set up coding tools?             Claude Code, Grok Build, Codex      Change",
         "    Add their permission rules?      Yes                                 Change",
         "  Later, in the admin",
         "    Email                            Settings → Email, with a test send",

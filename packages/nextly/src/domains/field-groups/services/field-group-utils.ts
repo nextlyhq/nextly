@@ -1,9 +1,13 @@
 import type { FieldConfig } from "../../../collections/fields/types";
 import { isVirtualField } from "../../../collections/fields/virtual";
+import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
-import { storageTypeToken } from "../../../shared/lib/plugin-storage";
+import { parsedValue } from "../../../shared/lib/json-column-value";
+import { parsePgTextArray } from "../../../shared/lib/pg-text-array";
 import {
+  classifyFieldKind,
   componentRelationshipStoresJson,
+  type SupportedDialect,
   usesJunctionTable,
 } from "../../schema/services/field-column-descriptor";
 import { isFieldGroupFieldType } from "../storage/field-group-field-type";
@@ -115,27 +119,36 @@ export function toCamelCase(name: string): string {
   return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 }
 
-const ALWAYS_JSON_TYPES: ReadonlySet<string> = new Set([
-  "json",
-  "repeater",
-  "group",
+/**
+ * The field types whose value is JSON although no JSON column says so: rich text is a document in a
+ * long text column, `component` is an earlier name of a field group held inline, and a blocks field
+ * (one page document) is known here before the plugin that declares its storage is loaded.
+ */
+const JSON_BY_TYPE: ReadonlySet<string> = new Set([
   "richText",
   "component",
-  // A blocks field stores one page document as JSON.
   "blocks",
 ]);
 
+/**
+ * Whether a component field's value is written as JSON text and parsed when it is read.
+ *
+ * Asked of the column descriptor, which decides the column the table has: whatever it stores as
+ * JSON is written as JSON, a contributed type by the storage it declares. A list kept beside it (the
+ * types, spelled out a second time) once left out chips and a number of several values, and a save
+ * handed the database a list it can't take.
+ */
 export function shouldTreatAsJson(field: FieldConfig): boolean {
-  // A plugin type is decided on what it stores, not on its own token, or a
-  // `json`-backed field would get a JSON column and a raw object written into
-  // it. None of the primitives is `select`, `relationship` or `upload`, so the
-  // branches below still read the declared type.
-  const storageToken = storageTypeToken(field);
-  if (storageToken !== undefined && ALWAYS_JSON_TYPES.has(storageToken)) {
-    return true;
-  }
+  const asStored = field as unknown as FieldDefinition;
+  if (JSON_BY_TYPE.has(field.type)) return true;
+  if (classifyFieldKind(asStored, "fieldGroup") === "json") return true;
 
-  if (field.type === "select" && "hasMany" in field && field.hasMany) {
+  // A select and a text of several values hold a JSON list in a text column.
+  if (
+    (field.type === "select" || field.type === "text") &&
+    "hasMany" in field &&
+    field.hasMany
+  ) {
     return true;
   }
 
@@ -165,6 +178,75 @@ export function asComponentReferenceList(
     return [value];
   }
   return value;
+}
+
+/** Whether a component field holds a list of plain values, which its column keeps as one JSON list. */
+export function holdsListOfValues(field: FieldConfig): boolean {
+  return (
+    field.type === "chips" ||
+    ((field.type === "number" || field.type === "text") &&
+      "hasMany" in field &&
+      field.hasMany === true)
+  );
+}
+
+/**
+ * A list of plain values as the list it is, in every form a column or a document's history holds it.
+ *
+ * It is written as one JSON list. An earlier save handed the database the bare list instead, and
+ * what stands there since depends on the driver: PostgreSQL kept its own array literal in a text
+ * column (`{"a","b"}`), and an empty object in a JSON column for an empty list; the others kept a
+ * list of one as that one item. A single text also stands bare, on every database, where the field
+ * held one value before it was set to hold several.
+ *
+ * A bare item is a list of one. Texts and chips are lists of texts, so it is the text it was typed
+ * as (`5`, `true`), never what it would parse to; a number is its number. An empty text and `null`
+ * hold no item. A bare text can't be told from a list where it is written as one, and reads as the
+ * list: a JSON list (`["a"]`) and an empty JSON text (`""`), and on PostgreSQL an array literal
+ * (`{a}`).
+ *
+ * A number is left as it is on PostgreSQL and MySQL: there it stands only in the scalar column a
+ * field group's table had for these numbers before 0.0.2-alpha.77, which takes no list back.
+ */
+export function asListOfValues(
+  field: FieldConfig,
+  value: unknown,
+  dialect: SupportedDialect
+): unknown {
+  if (!holdsListOfValues(field) || Array.isArray(value)) return value;
+  if (value === undefined || value === null || value === "") return value;
+  if (typeof value === "object") {
+    const empty = Object.keys(value).length === 0;
+    return empty && dialect === "postgresql" ? [] : value;
+  }
+  const read = typeof value === "string" ? parsedValue(value) : value;
+  // An empty text is written as JSON too, so it comes back as `""`.
+  if (Array.isArray(read) || read === "") return read;
+  if (field.type !== "number") return bareTextAsList(value, dialect);
+  return typeof read === "number" && dialect === "sqlite" ? [read] : value;
+}
+
+/** The texts of a bare value: PostgreSQL's own literal taken apart, any other the one item it is. */
+function bareTextAsList(value: unknown, dialect: SupportedDialect): string[] {
+  if (typeof value !== "string") return [JSON.stringify(value)];
+  const items = dialect === "postgresql" ? parsePgTextArray(value) : null;
+  return items ?? [value];
+}
+
+/**
+ * The value a JSON-backed component field holds, from what its column gives: the text parsed, where
+ * the database keeps JSON as text, and a list of plain values as `asListOfValues` reads it.
+ */
+export function storedJsonValue(
+  field: FieldConfig,
+  value: unknown,
+  dialect: SupportedDialect
+): unknown {
+  if (holdsListOfValues(field)) return asListOfValues(field, value, dialect);
+  if (typeof value !== "string") return value;
+  const read = parsedValue(value);
+  // Text that is no JSON is what the field holds.
+  return read === undefined ? value : read;
 }
 
 /**

@@ -188,6 +188,10 @@ export interface CliCredentialStore {
   find(ids: readonly string[]): Promise<CliCredentialRow[]>;
   /** Every credential issued for an AI-app connection, revoked or not. */
   findForConnection(connectionId: string): Promise<CliCredentialRow[]>;
+  /** The same for each of these connections, at most 500, in no particular order. */
+  findForConnections(
+    connectionIds: readonly string[]
+  ): Promise<CliCredentialRow[]>;
   /** A person's credentials not revoked yet, in no particular order. */
   findUnrevokedFor(userId: string): Promise<CliCredentialRow[]>;
   /**
@@ -829,6 +833,17 @@ export function cliCredentialStore(
     return rows.flatMap(raw => rowFrom(raw, live) ?? []);
   }
 
+  /** The credentials issued for the connections `named` names. */
+  async function forConnections(
+    named: WhereCondition
+  ): Promise<CliCredentialRow[]> {
+    // Read as the table is now: a kept read from before `nextly migrate`
+    // would find none of a connection's passes, and leave them standing.
+    const live = await liveColumns(["connectionId"]);
+    if (!live.has("connectionId")) return [];
+    return selectRows({ where: { and: [named] } }, live);
+  }
+
   return {
     async insert(row) {
       const written = writtenRow(row);
@@ -864,19 +879,22 @@ export function cliCredentialStore(
       });
     },
 
-    async findForConnection(connectionId) {
-      // Read as the table is now: a kept read from before `nextly migrate`
-      // would find none of the connection's passes, and leave them standing.
-      const live = await liveColumns(["connectionId"]);
-      if (!live.has("connectionId")) return [];
-      return selectRows(
-        {
-          where: {
-            and: [{ column: "connectionId", op: "=", value: connectionId }],
-          },
-        },
-        live
-      );
+    findForConnection(connectionId) {
+      return forConnections({
+        column: "connectionId",
+        op: "=",
+        value: connectionId,
+      });
+    },
+
+    async findForConnections(connectionIds) {
+      // None asked for: an empty list isn't valid SQL on every database.
+      if (connectionIds.length === 0) return [];
+      return forConnections({
+        column: "connectionId",
+        op: "IN",
+        value: [...connectionIds],
+      });
     },
 
     async findUnrevokedFor(userId) {

@@ -221,16 +221,24 @@ export function callerNoLongerStands(task: string): NextlyError {
   );
 }
 
-/** The task saves its result somewhere this version can't write yet. */
+/** The task keeps its result where this site can't: its Nextly hands the run no place for it. */
 export function resultTargetUnavailable(
   task: string,
   target: string
 ): NextlyError {
   return aiRunError(
     "AI_RESULT_TARGET_UNAVAILABLE",
-    `The AI task "${task}" saves its result as a ${target}, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.`,
+    `The AI task "${task}" keeps its result as a ${target}, and this version of Nextly gives it no place to. Upgrade Nextly and @nextlyhq/plugin-ai together. Nothing was sent to a model, and nothing was written.`,
     { task, target }
   );
+}
+
+/** The task's result is for a field the site never shows AI, or shows it in part. */
+export function resultFieldHeldBack(task: string, field: string): NextlyError {
+  return NextlyError.invalidInput({
+    message: `The AI task "${task}" can't make a result for "${field}": this site holds that field, or something in it, back from AI. Nothing was sent to a model, and nothing was written.`,
+    logContext: { reason: "ai-result-field-held-back", task },
+  });
 }
 
 /**
