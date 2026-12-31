@@ -108,6 +108,8 @@ const NAMED_READS: ReadonlySet<string> = new Set([
   "media.copiesOf",
   "versions.compare",
   "fields.describe",
+  // Judges what would be saved, and saves none of it.
+  "fields.check",
   "translations.sourceChange",
   "translations.units",
   "workflows.reviewState",

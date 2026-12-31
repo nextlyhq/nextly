@@ -54,6 +54,7 @@ const CONTRIBUTES_KEYS: Readonly<Record<string, ReadonlySet<string> | null>> = {
   routes: null,
   jobs: null,
   schedules: null,
+  runKinds: null,
   services: null,
   limits: null,
   connections: null,

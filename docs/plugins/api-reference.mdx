@@ -136,6 +136,7 @@ interface PluginContext {
     versions: PluginVersionsService;
     singles: PluginSinglesService; // @experimental
     jobs: JobsNamespace; // @experimental
+    runs: PluginRunsService; // @experimental; runs of the plugin's own kinds, see Long-running work
     plugins: Record<string, Record<string, unknown>>; // @experimental
   };
   db: PluginDatabase & { raw: PluginRawDatabase }; // typed, owner-checked; .raw = Drizzle builder + transaction, the live instance only with capabilities.db.rawSql AND db.rawSqlPlugins
