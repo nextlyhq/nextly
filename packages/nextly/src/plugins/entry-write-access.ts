@@ -69,7 +69,7 @@ import {
   withoutHidden,
 } from "../runtime/routing/declared-fields";
 import type { CollectionsHandler } from "../services/collections-handler";
-import { registeredContentSnapshot } from "../services/lib/registered-content-slugs";
+import { siteLacks } from "../services/lib/registered-content-slugs";
 import {
   callerAccessGrants,
   fieldWritesRefused,
@@ -218,19 +218,6 @@ export async function fieldsMayChange(
     }
   });
   return may;
-}
-
-/**
- * Whether the site has no such collection, or no such Single, by its own list of its content: one made
- * in the visual builder since the start is in it. A list that couldn't be read whole says nothing of a
- * name it lacks, so the gates are asked then.
- */
-async function siteLacks(
-  kind: "collection" | "single",
-  slug: string
-): Promise<boolean> {
-  const { kinds, degraded } = await registeredContentSnapshot();
-  return !degraded && kinds.get(slug) !== kind;
 }
 
 /** An entry's update gate, and its lifecycle gate where the status moves. */
