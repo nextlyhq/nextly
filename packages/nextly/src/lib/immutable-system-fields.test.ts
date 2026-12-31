@@ -21,6 +21,7 @@ import {
   rowByColumn,
   settleColumnNames,
   stripImmutableSystemFields,
+  writableBodyOf,
 } from "./immutable-system-fields";
 
 /** A collection's fields: a column, a virtual field, a field group, a many-to-many. */
@@ -301,6 +302,36 @@ describe("a create's names", () => {
         )
       )
     ).toEqual(["Same:UNKNOWN_FIELD"]);
+  });
+
+  it("takes a column's name as the field `Status` that is stored there", () => {
+    const fields = [...FIELDS, { name: "Status", type: "text" }];
+    const of = (data: Record<string, unknown>, declared: object[] = fields) =>
+      declaredBodyOf(data, "collection", declared, "dc_cards");
+    expect(of({ status: "a" })).toEqual({ Status: "a" });
+    expect(of({ Status: "a" })).toEqual({ Status: "a" });
+    expect(refusedKeys(() => of({ status: "a", Status: "b" }))).toEqual([
+      "status:UNKNOWN_FIELD",
+    ]);
+    expect(
+      refusedKeys(() =>
+        writableBodyOf({ status: "a" }, "collection", fields, "dc_cards")
+      )
+    ).toEqual(["status:UNKNOWN_FIELD"]);
+    const left: Record<string, unknown> = { status: "a" };
+    settleColumnNames(left, "collection", fields, "dc_cards", new Set());
+    expect(left).toEqual({ Status: "a" });
+    expect(
+      copyableBodyOf({ Status: "a", title: "b" }, "collection", fields)
+    ).toEqual({ Status: "a", title: "b" });
+    // Declared by the column's own name, or with no column of its own, `status` is `status`.
+    for (const other of [
+      { name: "status", type: "text" },
+      { name: "Status", type: "text", virtual: true },
+      { name: "statUs", type: "text" },
+    ]) {
+      expect(of({ status: "a" }, [...FIELDS, other])).toEqual({ status: "a" });
+    }
   });
 
   it("keeps what a body holds under a symbol", () => {

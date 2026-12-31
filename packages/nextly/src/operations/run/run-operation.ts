@@ -46,7 +46,7 @@ import {
 } from "../../cli/errors/areas/operations";
 import { CliError } from "../../cli/errors/cli-error";
 import { approvalRequestView } from "../../domains/agent-access/approvals/request-view";
-import { failureCode } from "../../domains/audit/system-run";
+import { failureCode } from "../../domains/audit/failure-code";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
 import type {

@@ -152,7 +152,8 @@ function withoutField(
 
 export function useAccountPassword(): AccountPassword {
   const t = useT();
-  const change = useChangePassword();
+  const passwordChanged = t("nextly.account.passwordChanged");
+  const change = useChangePassword(passwordChanged);
   const logout = useLogout();
   const queryClient = useQueryClient();
   const [values, setValues] = useState<PasswordValues>(EMPTY);
@@ -209,7 +210,7 @@ export function useAccountPassword(): AccountPassword {
           // first, so a sign-out that cannot reach the server still leaves
           // nothing acting on it.
           endSessionView(queryClient);
-          void logout({ message: t("nextly.account.passwordChanged") });
+          void logout({ message: passwordChanged });
         },
         onError: error => {
           const onField = refusedField(error, t);

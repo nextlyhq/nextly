@@ -17,6 +17,7 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import {
   and,
   eq,
@@ -31,6 +32,7 @@ import {
 
 import type { FieldConfig } from "../../collections/fields/types";
 import { publicStateNames } from "../../lib/content-states";
+import { statusIs } from "../../lib/exact-status";
 import type { VersionScopeKind } from "../../schemas/versions/types";
 import { buildCompanionSchema } from "../i18n/runtime/companion-io";
 import { resolveCompanionReadiness } from "../i18n/runtime/companion-readiness";
@@ -94,11 +96,13 @@ export function partLiveCondition(args: {
   perLanguageStatus: boolean;
   languages: PartLiveLanguageRows | null;
   decisions: ReleaseDecisions;
+  /** The database read, which decides how a status is compared exactly. */
+  dialect: SupportedDialect;
 }): SQL {
   if (!args.lifecycle) return sql`(1 = 1)`;
   const states = publicStateNames();
   const isPublic = (status: SQLWrapper): SQL =>
-    states.length === 0 ? sql`1 = 0` : inArray(status, [...states]);
+    statusIs(status, states, args.dialect);
   const { id, part, languages } = args;
   const { reveal, hide } = args.decisions;
   const mainLive =
@@ -143,6 +147,7 @@ export interface PartLivenessInputs {
   decisions: ReleaseDecisions;
   perLanguageStatus: boolean;
   languages: PartLiveLanguageRows | null;
+  dialect: SupportedDialect;
 }
 
 /**
@@ -173,6 +178,7 @@ export async function partLivenessInputs(args: {
       decisions: NO_DECISIONS,
       perLanguageStatus: false,
       languages: null,
+      dialect: adapter.dialect,
     };
   }
   const decisions = await (
@@ -205,6 +211,7 @@ export async function partLivenessInputs(args: {
     sql`${sql.identifier(table)}.${sql.identifier(name)}`;
   return {
     lifecycle: true,
+    dialect: adapter.dialect,
     decisions,
     perLanguageStatus,
     languages:

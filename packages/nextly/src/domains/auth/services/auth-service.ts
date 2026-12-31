@@ -11,6 +11,7 @@ import type { MinimalUser } from "@nextly/types/auth";
 // shapes to throw-based NextlyError. Successful methods now return their data
 // directly (or void); failures throw a NextlyError instance the consumer
 // catches via try/catch or lets the unified error handler convert to JSON.
+import { isSameAccountEmail } from "../../../auth/credentials/account-email";
 import type { PasswordDigester } from "../../../auth/password/digester";
 import { toDbError } from "../../../database/errors";
 import { appPasswordDigester } from "../../../di/password-digester";
@@ -672,9 +673,10 @@ export class AuthService extends BaseService {
           // The result matters as much as the absence of a throw: a provider
           // failure is converted to `{ success: false }` rather than raised, so
           // awaiting alone would read a failed send as a delivered one and take
-          // the branch below that deliberately withholds the token.
+          // the branch below that deliberately withholds the token. It goes to
+          // the address on the account.
           const result = await this.emailService.sendPasswordResetEmail(
-            normalizedEmail,
+            user.email,
             { name: user.name, email: user.email },
             rawToken,
             // Names the staff user on the delivery records.
@@ -916,8 +918,13 @@ export class AuthService extends BaseService {
     try {
       const user = await queryService.findByEmail(email);
 
-      // Silent success either way, so neither case reveals the account.
-      if (!user || !(await this.awaitsVerificationLink(user))) {
+      // Silent success either way, so neither case reveals the account. Only the
+      // account's own address counts.
+      if (
+        !user ||
+        !isSameAccountEmail(user.email, email) ||
+        !(await this.awaitsVerificationLink(user))
+      ) {
         return {};
       }
 
@@ -951,7 +958,6 @@ export class AuthService extends BaseService {
       }
 
       return await this.deliverVerificationEmail(
-        email,
         { id: String(user.id), name: user.name, email: user.email },
         rawToken,
         options?.redirectPath
@@ -993,7 +999,6 @@ export class AuthService extends BaseService {
    * delivery and its fallback.
    */
   private async deliverVerificationEmail(
-    email: string,
     recipient: { id: string; name: string | null; email: string },
     rawToken: string,
     redirectPath: string | undefined
@@ -1010,9 +1015,10 @@ export class AuthService extends BaseService {
     try {
       // Same reasoning as the password-reset path: a provider failure
       // arrives as `{ success: false }`, not as a throw, so the result is
-      // the only evidence that nothing reached the user.
+      // the only evidence that nothing reached the user. It goes to the
+      // address on the account.
       const result = await this.emailService.sendEmailVerificationEmail(
-        email,
+        recipient.email,
         { name: recipient.name, email: recipient.email },
         rawToken,
         // Names the staff user on the delivery records.

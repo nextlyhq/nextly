@@ -44,6 +44,13 @@ export async function expectNoAxeViolations(
     // (a table and its narrow-screen cards), which axe rightly skips.
     const shown = page.locator(scope.include).filter({ visible: true }).first();
     await expect(shown).toBeVisible();
+    // On the screen, as for a person looking at it. "Visible" says it is drawn,
+    // wherever the page is scrolled to, and axe judges no text the admin's shell
+    // cuts off: a list's actions, scrolled away by its rows, would measure
+    // nothing. Only this part is scrolled to, since the scan judges how it
+    // reads. That it was out of sight is no pass for where it sits: a spec that
+    // cares asks for that itself, before the scan (`toBeInViewport`).
+    await shown.scrollIntoViewIfNeeded();
     // Its opening animation finished first: a popover fades in from
     // transparent, and axe skips text it reads as transparent, so a scan
     // taken as it appears, on a busy machine, measures nothing. An endless

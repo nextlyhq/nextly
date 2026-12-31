@@ -190,7 +190,8 @@ export function rateLimitKey(
   ip: string
 ): string | null {
   const declared = route.rateLimit;
-  if (declared === undefined) return null;
+  // A handler that counts its callers keeps its own keys, in `ctx.limits`.
+  if (declared === undefined || declared === "handler") return null;
   // The PATH, not the method: an auth bucket guards the sign-in step the path
   // names, whichever method reaches it — a form-post callback and its GET
   // twin are one step.
@@ -408,11 +409,31 @@ export function validateRouteOptions(route: PluginRoute): string | null {
     route.rateLimit !== undefined &&
     route.rateLimit !== "auth" &&
     route.rateLimit !== "general" &&
+    route.rateLimit !== "handler" &&
     !isRouteAllowance(route.rateLimit)
   ) {
-    return `rateLimit must be "auth", "general" or { max, windowMs } with positive integers, not ${JSON.stringify(route.rateLimit)}`;
+    return `rateLimit must be "auth", "general", "handler" or { max, windowMs } with positive integers, not ${JSON.stringify(route.rateLimit)}`;
   }
-  return null;
+  return handlerLimitProblem(route);
+}
+
+/**
+ * Why a route can't leave the counting to its handler, or null. `"handler"`
+ * takes a signed-in session out of the REST limit, so the handler must be told
+ * which session that is: a public route's handler isn't, and a route for a
+ * plugin's kind of person never reads one.
+ */
+function handlerLimitProblem(route: PluginRoute): string | null {
+  if (route.rateLimit !== "handler") return null;
+  const other =
+    route.public === true
+      ? "public: true"
+      : route.principal !== undefined
+        ? "principal"
+        : null;
+  return other === null
+    ? null
+    : `rateLimit: "handler" cannot be combined with ${other}: the handler counts the staff session or API key it is called with`;
 }
 
 /**
@@ -434,8 +455,11 @@ export function rateLimitProxyWarning(
   if (trustProxy) return null;
   const limited = routes
     .filter(
-      entry =>
-        entry.route.rateLimit !== undefined && entry.route.rateLimit !== "auth"
+      ({ route: { rateLimit } }) =>
+        rateLimit !== undefined &&
+        rateLimit !== "auth" &&
+        // Counted by its handler, by who is calling and not by address.
+        rateLimit !== "handler"
     )
     .map(entry => `${entry.route.method} ${entry.fullPath}`);
   if (limited.length === 0) return null;

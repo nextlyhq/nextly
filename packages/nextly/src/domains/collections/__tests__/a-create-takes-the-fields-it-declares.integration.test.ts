@@ -26,6 +26,7 @@ import {
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { verifyPassword } from "../../../auth/password";
 import {
   defineCollection,
   defineFieldGroup,
@@ -1342,95 +1343,165 @@ describeEachDialect("a create takes the fields it declares", dialect => {
       Object.keys(PLACES).map(place => [write, place] as const)
     );
 
+    /** One write into one place: what it answers, and the instance stored there. */
+    type Put = (
+      instance: Doc,
+      as: object
+    ) => Promise<{ answer: Answer; held: Doc | undefined; text: string }>;
+    const putIn = (write: string, place: string): Put => {
+      const run = writes[write] as (typeof writes)[string];
+      const { put, get } = PLACES[place] as (typeof PLACES)[string];
+      return async (instance, as) => {
+        const { answer, doc } = await run(put(instance), as);
+        return {
+          answer,
+          held: doc && get(doc),
+          text: JSON.stringify(doc ?? {}),
+        };
+      };
+    };
+    /** Values anyone may set are stored once, under the declared name. */
+    const storesOpenValues = async (put: Put) => {
+      const { answer, held } = await put(
+        {
+          note: "n",
+          open_word: "said",
+          text_word: "told",
+          hidden_word: "kept back",
+        },
+        person
+      );
+      expect(answer.status, answer.keys.join()).toBeLessThan(300);
+      expect(held).toMatchObject({
+        note: "n",
+        openWord: "said",
+        textWord: "told",
+        hiddenWord: "kept back",
+      });
+      expect(held).not.toHaveProperty("open_word");
+    };
+    /** A value the person may not set is judged alike under either name; trusted code's is stored. */
+    const judgesByTheRule = async (put: Put) => {
+      const answers: Answer[] = [];
+      for (const name of ["keptWord", "kept_word"]) {
+        const sealed = await put({ note: "n", [name]: "x" }, person);
+        // Left out of what is stored, or refused where the save tells instances by their ids.
+        const { status, keys } = sealed.answer;
+        answers.push({ status, keys });
+        if (status < 300) expect(sealed.held?.note).toBe("n");
+        expect(sealed.text).not.toMatch(/kept_?word":"x"/i);
+        const own = await put({ note: "n", [name]: "x" }, trusted);
+        expect(own.held).toMatchObject({ keptWord: "x" });
+      }
+      expect(answers[1]).toEqual(answers[0]);
+    };
+    /** With both names the declared one's value stands, an empty one too; the other is no field. */
+    const letsTheDeclaredStand = async (put: Put) => {
+      for (const given of ["a", null]) {
+        const twice = await put(
+          { note: "n", openWord: given, open_word: "b" },
+          person
+        );
+        expect(twice.answer.status).toBeLessThan(300);
+        expect(twice.held?.openWord ?? null).toBe(given);
+        expect(twice.held).not.toHaveProperty("open_word");
+      }
+    };
+
     it.each(each)(
       "%s in %s stores a column's name as the field's, by the field's own rules",
       async (write, place) => {
-        const run = writes[write] as (typeof writes)[string];
-        const { put, get } = PLACES[place] as (typeof PLACES)[string];
-        // Values anyone may set: stored once, under the declared name.
-        const open = await run(
-          put({
-            note: "n",
-            open_word: "said",
-            text_word: "told",
-            hidden_word: "kept back",
-          }),
-          person
-        );
-        expect(open.answer.status, open.answer.keys.join()).toBeLessThan(300);
-        const card = get(open.doc ?? {});
-        expect(card).toMatchObject({
-          note: "n",
-          openWord: "said",
-          textWord: "told",
-          hiddenWord: "kept back",
-        });
-        expect(card).not.toHaveProperty("open_word");
-
-        // A value the person may not set, under either name; trusted code's is stored.
-        const answers: Answer[] = [];
-        for (const name of ["keptWord", "kept_word"]) {
-          const sealed = await run(put({ note: "n", [name]: "x" }), person);
-          // Left out of what is stored, or refused where the save tells instances by their ids.
-          const { status, keys } = sealed.answer;
-          answers.push({ status, keys });
-          if (status < 300) expect(get(sealed.doc ?? {})?.note).toBe("n");
-          expect(JSON.stringify(sealed.doc ?? {})).not.toMatch(
-            /kept_?word":"x"/i
-          );
-          const own = await run(put({ note: "n", [name]: "x" }), trusted);
-          expect(get(own.doc ?? {})).toMatchObject({ keptWord: "x" });
-        }
-        expect(answers[1]).toEqual(answers[0]);
-
+        const put = putIn(write, place);
+        await storesOpenValues(put);
+        await judgesByTheRule(put);
         for (const name of ["tinyWord", "tiny_word"]) {
-          const long = await run(put({ [name]: "far too long" }), person);
+          const long = await put({ [name]: "far too long" }, person);
           expect(long.answer.status).toBe(400);
         }
-        // Both names: the declared one's value stands, an empty one too, and the other is no field.
-        for (const given of ["a", null]) {
-          const twice = await run(
-            put({ note: "n", openWord: given, open_word: "b" }),
-            person
-          );
-          expect(twice.answer.status).toBeLessThan(300);
-          const kept = get(twice.doc ?? {});
-          expect(kept?.openWord ?? null).toBe(given);
-          expect(kept).not.toHaveProperty("open_word");
-        }
+        await letsTheDeclaredStand(put);
         // A key that is neither is left out where the instance has columns, and does not fail.
-        const other = await run(put({ note: "n", nonsense: "x" }), person);
+        const other = await put({ note: "n", nonsense: "x" }, person);
         expect(other.answer.status).toBeLessThan(300);
       }
     );
 
-    it.each(["innerPin", "inner_pin"])(
-      "a password sent as %s is stored hashed",
-      async name => {
+    /** A value that is no instance, or list of them, for its field: whether the save refuses it. */
+    const SHAPES: [string, (card: Doc) => Doc, "refused" | "ignored"][] = [
+      ["an instance as text", c => ({ card: JSON.stringify(c) }), "refused"],
+      ["a list where one is held", c => ({ card: [c] }), "refused"],
+      ["a list as text", c => ({ cards: JSON.stringify([c]) }), "ignored"],
+      ["one where a list is held", c => ({ cards: c }), "ignored"],
+      ["a list of texts", c => ({ cards: [JSON.stringify(c)] }), "refused"],
+      ["a mixed list as text", c => ({ zone: JSON.stringify([c]) }), "ignored"],
+      [
+        "a mixed list of texts",
+        c => ({ zone: [JSON.stringify(c)] }),
+        "ignored",
+      ],
+    ];
+    it.each(SHAPES)("%s stores nothing", async (_name, shaped, answered) => {
+      const secret = `s-${randomUUID()}`;
+      const card = {
+        _componentType: CARD,
+        open_word: secret,
+        kept_word: secret,
+      };
+      for (const write of Object.values(writes)) {
+        const { answer } = await write(shaped(card), person);
+        // Ignored means saved without it: a save that fails some other way stores nothing either.
+        if (answered === "refused") expect(answer.status).toBe(400);
+        else expect(answer.status).toBeLessThan(300);
+      }
+      for (const table of [`fg_${CARD}`, `fg_${CARD}_locales`]) {
+        const rows = await t.adapter.select(table, {});
+        expect(JSON.stringify(rows)).not.toContain(secret);
+      }
+    });
+
+    /** Every password hash the tables hold, none of which may hold `secret` itself. */
+    const hashesWithout = async (secret: string): Promise<Set<string>> => {
+      const found = new Set<string>();
+      for (const table of [
+        `fg_${CARD}`,
+        `fg_${INNER}`,
+        `dc_${NOTES}`,
+        `dc_${WORDS}`,
+        `single_${HOME}`,
+      ]) {
+        const rows = JSON.stringify(await t.adapter.select(table, {}));
+        expect(rows).not.toContain(secret);
+        for (const [hash] of rows.matchAll(
+          /\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}/g
+        )) {
+          found.add(hash);
+        }
+      }
+      return found;
+    };
+
+    it.each(
+      ["innerPin", "inner_pin"].flatMap(name =>
+        each.map(([write, place]) => [name, write, place] as const)
+      )
+    )(
+      "a password sent as %s by %s in %s is stored as its hash",
+      async (name, write, place) => {
         const secret = `pw-${randomUUID()}`;
-        for (const run of Object.values(writes)) {
-          for (const { put } of Object.values(PLACES)) {
-            const { answer } = await run(
-              put({ note: "n", [name]: secret }),
-              person
-            );
-            expect(answer.status).toBeLessThan(300);
-          }
-        }
-        const tables = [
-          `fg_${CARD}`,
-          `fg_${INNER}`,
-          `dc_${NOTES}`,
-          `dc_${WORDS}`,
-          `single_${HOME}`,
-        ];
-        let hashes = 0;
-        for (const table of tables) {
-          const rows = JSON.stringify(await t.adapter.select(table, {}));
-          expect(rows).not.toContain(secret);
-          hashes += rows.split("$2").length - 1;
-        }
-        expect(hashes).toBeGreaterThan(0);
+        const before = await hashesWithout(secret);
+        const run = writes[write] as (typeof writes)[string];
+        const { put } = PLACES[place] as (typeof PLACES)[string];
+        const { answer } = await run(
+          put({ note: "n", [name]: secret }),
+          person
+        );
+        expect(answer.status).toBeLessThan(300);
+        const added = [...(await hashesWithout(secret))].filter(
+          hash => !before.has(hash)
+        );
+        const matches = await Promise.all(
+          added.map(hash => verifyPassword(secret, hash))
+        );
+        expect(matches).toContain(true);
       }
     );
 
@@ -1440,16 +1511,21 @@ describeEachDialect("a create takes the fields it declares", dialect => {
         box: { box_note: "said" },
         list: [{ rowCard: inList, row_note: "said" }],
       };
+      const expectAsSent = (doc: Doc) => {
+        const [row] = doc.list as Doc[];
+        const { openWord, keptWord } = row?.rowCard as Doc;
+        const { boxNote } = doc.box as Doc;
+        expect(doc.box).toMatchObject({ box_note: "said" });
+        expect(row).toMatchObject({ row_note: "said", rowCard: inList });
+        for (const declared of [boxNote, openWord, keptWord]) {
+          expect(declared ?? null).toBeNull();
+        }
+      };
       for (const as of [person, trusted]) {
         for (const write of Object.values(writes)) {
           const { answer, doc } = await write(sent, as);
           expect(answer.status, answer.keys.join()).toBeLessThan(300);
-          expect(doc?.box).toMatchObject({ box_note: "said" });
-          expect((doc?.box as Doc).boxNote ?? null).toBeNull();
-          const [row] = doc?.list as Doc[];
-          expect(row).toMatchObject({ row_note: "said", rowCard: inList });
-          const { openWord, keptWord } = row?.rowCard as Doc;
-          expect([openWord ?? null, keptWord ?? null]).toEqual([null, null]);
+          expectAsSent(doc ?? {});
         }
       }
     });
