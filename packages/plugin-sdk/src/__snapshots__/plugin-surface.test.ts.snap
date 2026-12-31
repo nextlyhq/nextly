@@ -673,6 +673,8 @@ exports[`plugin-sdk public export surface > \`./widgets\` surface is unchanged 1
 exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1`] = `
 [
   "AIAccessLevel (type)",
+  "AISuggestionAsked (type)",
+  "AISuggestionPlace (type)",
   "AITaskAbilities (type)",
   "AITaskContentReader (type)",
   "AITaskContext (type)",
@@ -1205,6 +1207,8 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "WidgetView (type)",
   "addressOfRequest (value)",
   "addressableFields (value)",
+  "aiSuggestionsLeftBehind (value)",
+  "aiSuggestionsShownTo (value)",
   "callerReadOptions (value)",
   "checkPluginPackageDeclaration (value)",
   "checkbox (value)",

@@ -71,6 +71,7 @@ import {
   withoutDocument,
 } from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
+import { publishedPluginAuditKinds } from "./plugin-audit-kinds";
 import { SECURITY_KINDS, type SecurityKind } from "./security-kinds";
 import { SETTINGS_ACTIVITY_NAMESPACES } from "./settings-activity-namespaces";
 import { readableSettingsAreas } from "./settings-area-readers";
@@ -333,7 +334,8 @@ type RowNeed =
    * The read of this settings area AND the read rule of the document the
    * row names: a change to one of a release's documents, shown to a reader
    * of releases who may also read that document, as the release's own
-   * history is shown (`historyVisibleTo`). `ref` is `null` for a document
+   * history is shown (`historyVisibleTo`), or a plugin's row held to its
+   * entry. `ref` is `null` for a document
    * that can no longer be judged. An owner is shown a row whose document is
    * refused or unjudgeable without the document's id (`settingsRowAsShown`).
    */
@@ -616,13 +618,42 @@ function auditNeed(
     }
   }
   // A plugin's kind (`<plugin>.<name>`): plugins declare no permission for
-  // their kinds, so the site settings read decides.
+  // their kinds, so the site settings read decides, and the entry's own read
+  // too where the kind is declared so. A kind no running plugin declares (its
+  // plugin removed or disabled) doesn't say, so its row is held to the entry
+  // where it names one.
   if (kind.includes(".") && !CORE_DOTTED_AUDIT_KINDS.has(kind)) {
-    return { kind: "area", area: "settings" };
+    const declared = publishedPluginAuditKinds().get(kind);
+    const held =
+      declared === undefined
+        ? auditDocumentOf(activityMetadataOf(row.metadata)) !== undefined
+        : declared.heldToEntry === true;
+    return held
+      ? pluginEntryNeed(row, documents)
+      : { kind: "area", area: "settings" };
   }
   // Every other kind, a failed request's CSRF check included, and any kind
   // this list does not know yet: an owner's alone.
   return { kind: "owner" };
+}
+
+/**
+ * What a plugin's row held to its entry (`heldToEntry`, or a kind nothing
+ * declares now) needs of its reader: the settings read, and the read rule of the entry it names. A row
+ * naming none, or one that can no longer be judged, is an owner's.
+ */
+function pluginEntryNeed(
+  row: Record<string, unknown>,
+  documents: DocumentVisibilityScope
+): RowNeed {
+  const ref = auditDocumentOf(activityMetadataOf(row.metadata));
+  const judged =
+    ref !== undefined && documentNeed(ref, documents).kind === "document";
+  return {
+    kind: "areaDocument",
+    area: "settings",
+    ref: judged ? ref : null,
+  };
 }
 
 /**
@@ -1415,8 +1446,8 @@ function shownForEntity<T extends ActivityLogRow>(
 }
 
 /**
- * A settings area's row naming a document, as `viewer` is shown it
- * (`settingsRowAsShown`): whole to a reader of the area, owner or not, who
+ * A settings area's row naming a document, or a plugin's held to its entry, as
+ * `viewer` is shown it (`settingsRowAsShown`): whole to a reader of the area, owner or not, who
  * may read the document; to an owner who may not, without the document's id;
  * to no one else.
  */
@@ -1431,6 +1462,11 @@ function shownForAreaDocument<T extends ActivityLogRow>(
     need.ref !== null &&
     !documentCheckFailed(need.ref, content) &&
     content.shown.has(entry);
+  // A plugin's row names its entry as any security row does.
+  if (entry.source === "audit") {
+    if (readable) return [entry];
+    return viewer.owner ? [withoutDocumentFor(entry)] : [];
+  }
   const row = settingsRowAsShown(entry.row, {
     readable,
     owner: viewer.owner,
