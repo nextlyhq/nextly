@@ -6,16 +6,19 @@
  * @module __tests__/page-tools-harness
  */
 import type { BlockNode } from "@nextlyhq/blocks-engine";
+import type { PluginDefinition } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
   type CreateTestNextlyOptions,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import type { CollectionConfig } from "nextly/config";
 import { createDynamicHandlers } from "nextly/runtime";
 import { expect } from "vitest";
 
-import { PAGES_SLUG } from "../collections/pages";
+import { PAGES_CONTENT_FIELD, PAGES_SLUG } from "../collections/pages";
 import type { PageOutput } from "../page-tools/reading-shapes";
+import { pageBuilder } from "../plugin";
 
 import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
 import { created, holding, unique } from "./transfer-harness";
@@ -95,11 +98,16 @@ export async function someone(
   return { id, cookie, key: made.key };
 }
 
-/** A site whose command door takes calls. */
+/**
+ * A site whose command door takes calls, with the permissions a start seeds, core's own among them.
+ *
+ * Whoever opens it is the site's first person, whom a seeded site makes its owner, granted everything:
+ * so everybody made after them holds only what a test gives them.
+ */
 export async function openSite(
   options: CreateTestNextlyOptions
 ): Promise<TestNextly> {
-  const t = await createTestNextly(options);
+  const t = await createTestNextly({ ...options, seedPublic: true });
   const owner = await holding(t, ["manage-ai-access"]);
   const opened = await asked("PATCH", ["ai-access"], owner, {
     from: "off",
@@ -155,6 +163,37 @@ export const heading = (
   props: { text, level: "h2" },
   ...more,
 });
+
+/**
+ * The page builder with pages whose blocks have a value for each language, and nothing else of them.
+ *
+ * Its own pages are the same in every language, and no other plugin may change that: core refuses a
+ * transform that changes the tables another plugin keeps its data in. So this is the page builder's own
+ * declaration, changed before the site starts.
+ */
+export function pageBuilderInLanguages(): PluginDefinition {
+  const own = pageBuilder();
+  const translated = (pages: CollectionConfig): CollectionConfig => ({
+    ...pages,
+    localized: true,
+    fields: pages.fields.map(
+      field =>
+        ({
+          ...field,
+          localized: "name" in field && field.name === PAGES_CONTENT_FIELD,
+        }) as typeof field
+    ),
+  });
+  return {
+    ...own,
+    contributes: {
+      ...own.contributes,
+      collections: (own.contributes?.collections ?? []).map(collection =>
+        collection.slug === PAGES_SLUG ? translated(collection) : collection
+      ),
+    },
+  };
+}
 
 /** A page with these blocks, live unless told. */
 export const pageWith = (

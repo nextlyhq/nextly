@@ -36,6 +36,7 @@ import {
   EDITS_PAGES,
   heading,
   openSite,
+  pageBuilderInLanguages,
   pageWith,
   readPage,
   refusal,
@@ -52,7 +53,7 @@ const words = (nodes: readonly BlockNode[]) =>
   nodes.map(({ id, props }) => [id, props.text]);
 
 /** The site's own plugin, which changes how the pages are kept as a site's code may. */
-const pagesKept = (more: Record<string, unknown>, translated = false) =>
+const pagesKept = (more: Record<string, unknown>) =>
   definePlugin({
     name: "@test/pages-kept",
     version: "1.0.0",
@@ -63,20 +64,7 @@ const pagesKept = (more: Record<string, unknown>, translated = false) =>
         {
           target: PAGES_SLUG,
           kind: "collection",
-          transform: pages => ({
-            ...pages,
-            ...more,
-            ...(translated
-              ? {
-                  localized: true,
-                  fields: (pages.fields as { name?: string }[]).map(field =>
-                    field.name === "content"
-                      ? { ...field, localized: true }
-                      : field
-                  ),
-                }
-              : {}),
-          }),
+          transform: pages => ({ ...pages, ...more }),
         },
       ],
     },
@@ -451,7 +439,7 @@ describe.each(getConfiguredTestDialects())(
           ],
           defaultLocale: "en",
         },
-        plugins: [pageBuilder(), pagesKept({}, true)],
+        plugins: [pageBuilderInLanguages()],
       });
       try {
         const author = await someone(t, EDITS_PAGES);

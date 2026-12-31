@@ -46,6 +46,7 @@ import {
   EDITS_PAGES,
   heading,
   openSite,
+  pageBuilderInLanguages,
   pageWith,
   readPage,
   refusal,
@@ -653,10 +654,7 @@ describe.each(getConfiguredTestDialects())(
       it("leaves the other language, the shared part and every status as they are", async () => {
         const t = await site({
           localization: LANGUAGES,
-          plugins: [
-            pageBuilder(),
-            pagesKept({ localized: true }, { localized: true }),
-          ],
+          plugins: [pageBuilderInLanguages()],
         });
         try {
           const author = await someone(t, EDITS_PAGES);
