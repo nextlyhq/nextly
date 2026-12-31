@@ -1,4 +1,5 @@
 import type { PluginArchiveTable } from "@nextlyhq/plugin-sdk";
+import { eq } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
 import { pageById, parsedRows, runtimeLabels } from "../ledger/archive";
@@ -26,8 +27,14 @@ const ARCHIVED_SUGGESTION = z.object({
   updatedAt: z.coerce.date(),
 });
 
+/** Whether a row says it is in another state than waiting: one decided on, which nothing puts back. */
+function isDecided(row: unknown): boolean {
+  const { state } = (row ?? {}) as { state?: unknown };
+  return typeof state === "string" && state !== WAITING;
+}
+
 /**
- * The waiting suggestions, in this site's own backups as the usage ledger is,
+ * The waiting suggestions and no other, in this site's own backups as the usage ledger is,
  * and never in an export to another site: they hold this site's content. A
  * page at a time by id. Each one's open key travels with it and is made again
  * from the row on the way in, as it is the row's own identity and not outside
@@ -36,10 +43,20 @@ const ARCHIVED_SUGGESTION = z.object({
 export const suggestionsArchiveTable: PluginArchiveTable = {
   labels: runtimeLabels([...Object.keys(ARCHIVED_SUGGESTION.shape), "openKey"]),
   keptInBackups: true,
-  export: (ctx, page) => pageById(ctx, suggestions, page),
+  export: (ctx, page) =>
+    pageById(
+      ctx,
+      suggestions,
+      page,
+      eq(ctx.db.table(suggestions).state, WAITING)
+    ),
   import: (ctx, batch) =>
     restoreWaiting(
       ctx.db,
-      parsedRows("suggestions", ARCHIVED_SUGGESTION, batch.rows)
+      parsedRows(
+        "suggestions",
+        ARCHIVED_SUGGESTION,
+        batch.rows.filter(row => !isDecided(row))
+      )
     ),
 };
