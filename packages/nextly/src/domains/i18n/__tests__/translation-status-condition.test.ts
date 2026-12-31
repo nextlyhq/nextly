@@ -61,6 +61,7 @@ describe("buildTranslationStatusCondition", () => {
   ): Promise<boolean> {
     const condition = buildTranslationStatusCondition({
       companionTableName: COMPANION,
+      dialect: "sqlite",
       mainIdColumn: sql`${entryId}`,
       localizedColumns: LOCALIZED,
       hasStatus: true,
@@ -357,6 +358,7 @@ describe("buildTranslationStatusCondition", () => {
     ): Promise<boolean> {
       const condition = buildTranslationStatusCondition({
         companionTableName: COMPANION,
+        dialect: "sqlite",
         mainIdColumn: sql`${entryId}`,
         localizedColumns: LOCALIZED,
         hasStatus: true,

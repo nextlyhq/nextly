@@ -5,7 +5,9 @@
  *
  * @module admin/consent/words
  */
+import type { AccessLevel } from "../../oauth/sign-in/ceiling";
 import type { AskAnswer } from "../../oauth/sign-in/consent-request";
+import { levelWords } from "../level-words";
 
 /** The docs on what a site that writes its own headers has to send. */
 export const FRAMING_DOCS =
@@ -26,6 +28,8 @@ export const PUBLISHED_BY = "App details published by";
 export const SENDS_BACK = "Sends you back to";
 export const SENDS_BACK_HERE = "Sends you back to an app on this computer";
 export const NOT_VERIFIED = "Name given by the app, not verified";
+/** Of an app added by hand, which gives no name of its own. */
+export const NAMED_HERE = "Added by hand on this site, under this name";
 
 export const actsAs = (person: string | null): string =>
   person === null
@@ -62,25 +66,8 @@ export const LOCAL_WARNING =
 
 export const mayDo = (app: string): string => `What ${app} may do`;
 
-export const LEVEL_WORDS = {
-  read: {
-    name: "Read only",
-    does: "Find and read your content and media. Change nothing.",
-  },
-  draft: {
-    name: "Read and write drafts",
-    does: "Also create and edit drafts and upload media. It can’t publish or delete.",
-  },
-} as const;
-
 export const askedOnlyToRead = (app: string): string =>
   `${app} asked only to read.`;
-
-/** Why an app that asked for drafts can't have them here. */
-export const draftsWithheldFor = (app: string, by: "site" | "role"): string =>
-  by === "site"
-    ? `${app} asked to write drafts too. On this site AI apps can only read for now; an owner can change that in Settings › AI › Access.`
-    : `${app} asked to write drafts too. Your role can’t create drafts, so it can only read.`;
 
 export const CAN_SEE = "What it can see";
 export const LATER_NOT_INCLUDED = "Collections added later aren’t included.";
@@ -141,20 +128,21 @@ export const NEW_TAB = "(opens in a new tab)";
 
 /** What a person allowed an app. */
 export interface Granted {
-  readonly level: keyof typeof LEVEL_WORDS;
+  readonly level: AccessLevel;
+  /** What the endpoint's tools do, as the person was told when they chose. */
+  readonly tools: AskAnswer["tools"];
   /** How many collections and Singles, of how many they can read. */
   readonly chosen: number;
   readonly all: number;
 }
 
 export function whatItCan(
-  { level, chosen, all }: Granted,
+  { level, tools, chosen, all }: Granted,
   site: string
 ): string {
-  const does = level === "draft" ? "read and write drafts in" : "read";
   const what =
     all === 1
       ? "the one thing you can read"
       : `${chosen === all ? `all ${all}` : `${chosen} of ${all}`} collections and Singles`;
-  return `It can ${does} ${what} on ${site}, as you.`;
+  return `It can ${levelWords(level, tools).can} ${what} on ${site}, as you.`;
 }

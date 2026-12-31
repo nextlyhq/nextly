@@ -44,7 +44,7 @@ function runOver(
     steps: {
       result: (_run, answer) => {
         handed.push(answer);
-        return Promise.resolve(answer.answer);
+        return Promise.resolve(undefined);
       },
       usage: record => {
         records.push(record);
