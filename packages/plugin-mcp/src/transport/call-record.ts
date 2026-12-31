@@ -161,6 +161,24 @@ function documentIn(input: Record<string, unknown>): Row["document"] {
   return { collection, ...(typeof id === "string" ? { id } : {}) };
 }
 
+/** The longest an answer waits for what is told of its calls. */
+const LONGEST_WAIT_MS = 2_000;
+
+/** Waits for `telling` for as long as an answer may; it goes on behind the answer after that. */
+async function waitedFor(telling: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const longest = new Promise<void>(resolve => {
+    timer = setTimeout(resolve, LONGEST_WAIT_MS);
+  });
+  // Heard by nobody once the answer has gone.
+  telling.catch(() => undefined);
+  try {
+    await Promise.race([telling, longest]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The record of one request's calls. */
 export function callRecordOf({
   ctx,
@@ -273,7 +291,7 @@ export function callRecordOf({
           traceEnd(end);
           const durationMs = performance.now() - began;
           return end.outcome === "refused"
-            ? tellRefused([[call]], end, durationMs)
+            ? waitedFor(tellRefused([[call]], end, durationMs))
             : tell([call], end, durationMs);
         };
         let answer: CallToolResult;
@@ -296,6 +314,25 @@ export function callRecordOf({
     );
   }
 
+  /** Every call of a request refused whole, the first of each tool in a minute by itself. */
+  async function tellWhole(answer: CallToolResult): Promise<void> {
+    const byTool = [...theRest()];
+    const first = await firstRefusedOf(
+      byTool.map(([tool]) => tool),
+      ctx
+    );
+    if (first === undefined) return;
+    const groups = (told: boolean) =>
+      byTool
+        .filter(([tool]) => first.has(tool) === told)
+        .map(([, same]) => same);
+    count(groups(false).flat().length);
+    await tellRefused(groups(true), {
+      ...endOf(answer, false),
+      outcome: "refused",
+    });
+  }
+
   return {
     requestId,
     around: handler => async (request, context) => {
@@ -306,25 +343,11 @@ export function callRecordOf({
         handler(request, context)
       );
     },
-    async refusedWhole(answer) {
+    refusedWhole(answer) {
       whole = true;
-      const byTool = [...theRest()];
-      const first = await firstRefusedOf(
-        byTool.map(([tool]) => tool),
-        ctx
-      );
-      if (first === undefined) return;
-      const groups = (told: boolean) =>
-        byTool
-          .filter(([tool]) => first.has(tool) === told)
-          .map(([, same]) => same);
-      count(groups(false).flat().length);
-      await tellRefused(groups(true), {
-        ...endOf(answer, false),
-        outcome: "refused",
-      });
+      return waitedFor(tellWhole(answer));
     },
-    finish: () => tellRefused([...theRest().values()], INVALID),
+    finish: () => waitedFor(tellRefused([...theRest().values()], INVALID)),
   };
 }
 

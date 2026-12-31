@@ -135,6 +135,39 @@ const callOf = (id: number, params: Record<string, unknown>) => ({
 const posts = { name: "get_workflow", arguments: { collection: "posts" } };
 
 describe("the record of a request's tool calls", () => {
+  it.each(["room", "none"] as const)(
+    "holds a refused answer two seconds at most while its refusals can't be counted yet, and is told once they are (%s)",
+    async room => {
+      const { ctx, recorded } = aCaller(room);
+      const { limits } = ctx;
+      let counted: () => void = () => undefined;
+      const mayCount = new Promise<void>(resolve => (counted = resolve));
+      const reserve = limits.reserve.bind(limits);
+      limits.reserve = async entries => {
+        if (entries.some(({ rule }) => rule.startsWith("endpoint-refus"))) {
+          await mayCount;
+        }
+        return reserve(entries);
+      };
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        let answered = false;
+        const sent = send(ctx, callOf(1, { name: "no_such_tool" })).then(
+          () => (answered = true)
+        );
+        await vi.advanceTimersByTimeAsync(1_900);
+        expect(answered).toBe(false);
+        await vi.advanceTimersByTimeAsync(200);
+        await sent;
+        expect(recorded).toEqual([]);
+        counted();
+        await vi.waitFor(() => expect(recorded).toHaveLength(1));
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it("has one call for each, with the ID the answer carries, and none for what is no call", async () => {
     const { ctx, recorded } = aCaller();
     const { response } = await send(ctx, callOf(1, posts));
