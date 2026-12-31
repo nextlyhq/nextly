@@ -45,8 +45,13 @@ import {
   type StubModelServer,
 } from "../test-support/stub-model-server";
 
-import { SUGGESTION_KEEP_DAYS, suggestionsPass } from "./cleanup";
+import {
+  ACCEPTED_KEEP_DAYS,
+  SUGGESTION_KEEP_DAYS,
+  suggestionsPass,
+} from "./cleanup";
 import { suggestionsOf, type SuggestionSite } from "./started";
+import { settleRun } from "./store";
 
 const SLOW = 180_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -82,6 +87,9 @@ describe.each(getConfiguredTestDialects())(
     const ids: Record<string, string> = {};
     const who: Record<string, Exclude<Who, null>> = {};
     let post = "";
+    /** Who the slogan's own rule keeps from changing it, by name. */
+    let lockedFor: string | undefined;
+    let hookPublishes = false;
 
     const db = (): SuggestionSite["db"] => {
       const started =
@@ -93,15 +101,25 @@ describe.each(getConfiguredTestDialects())(
     const results = async () =>
       (await db().select(usageTable).all()).map(row => row.result).sort();
 
-    const call = async (method: "GET" | "DELETE", path: string, as: Who) => {
+    const call = async (
+      method: "GET" | "DELETE" | "POST",
+      path: string,
+      as: Who,
+      sent?: Doc
+    ) => {
       const headers: Record<string, string> = { origin: ORIGIN };
+      if (sent !== undefined) headers["content-type"] = "application/json";
       if (as !== null && "cookie" in as) {
         headers["cookie"] = `${as.cookie}; nextly_csrf=${CSRF}`;
         headers["x-csrf-token"] = CSRF;
       } else if (as !== null) headers["authorization"] = `Bearer ${as.bearer}`;
       const [pathname = ""] = `${PREFIX}${path}`.split("?");
       const response = await createDynamicHandlers()[method](
-        new Request(`${ORIGIN}/api/${PREFIX}${path}`, { method, headers }),
+        new Request(`${ORIGIN}/api/${PREFIX}${path}`, {
+          method,
+          headers,
+          ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
+        }),
         { params: Promise.resolve({ params: pathname.split("/") }) }
       );
       const body = (await response.json()) as Doc;
@@ -135,6 +153,17 @@ describe.each(getConfiguredTestDialects())(
           : metadata) as Doc,
       };
     };
+    /** `work` while one of the package's tables isn't there, so a write to it fails. */
+    const whileMissing = async (table: string, work: () => Promise<void>) => {
+      const rename = (from: string, to: string) =>
+        site.adapter.executeQuery(`ALTER TABLE ${from} RENAME TO ${to}`);
+      await rename(table, `${table}_away`);
+      try {
+        await work();
+      } finally {
+        await rename(`${table}_away`, table);
+      }
+    };
     const edit = (data: Doc) =>
       site.nextly.update({
         collection: "posts",
@@ -153,9 +182,24 @@ describe.each(getConfiguredTestDialects())(
           {
             slug: "posts",
             status: true,
+            hooks: {
+              beforeChange: [
+                ({ data }: { data?: Doc }) =>
+                  hookPublishes ? { ...data, status: "published" } : data,
+              ],
+            },
             fields: [
               { name: "title", type: "text" as const },
               { name: "summary", type: "text" as const },
+              // What only the owner may change.
+              {
+                name: "slogan",
+                type: "text" as const,
+                access: {
+                  update: ({ user }: { user?: { id?: string } | null }) =>
+                    lockedFor === undefined || user?.id !== ids[lockedFor],
+                },
+              },
               {
                 name: "notes",
                 type: "text" as const,
@@ -265,6 +309,8 @@ describe.each(getConfiguredTestDialects())(
     }, SLOW);
 
     beforeEach(async () => {
+      lockedFor = undefined;
+      hookPublishes = false;
       const { item } = await site.nextly.create({
         collection: "posts",
         data: { title: "A heron", summary: "Before", notes: "for editors" },
@@ -308,6 +354,7 @@ describe.each(getConfiguredTestDialects())(
             current: "Before",
             currentHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
             state: "waiting",
+            goesLive: false,
             madeBy: {
               task: { owner: "@test/words", name: "suggest", version: 2 },
               provider: "stub",
@@ -490,6 +537,201 @@ describe.each(getConfiguredTestDialects())(
       },
       SLOW
     );
+
+    describe("a person's accept", () => {
+      const stored = async (): Promise<Doc> =>
+        (await site.nextly.findByID({
+          collection: "posts",
+          id: post,
+          status: "all",
+          draft: true,
+          overrideAccess: true,
+        } as never)) as Doc;
+      /** The suggestion as the editor is shown it, and an accept of it. */
+      const waiting = async (field = "summary") => {
+        const id = (await run("suggest", {}, field)).suggestion?.id ?? "";
+        const shown = await call("GET", `/${id}`, who["editor"] ?? null);
+        const seenHash = String(shown.body["currentHash"]);
+        const accept = (as: Who, sent: Doc = { seenHash }) =>
+          call("POST", `/${id}/accept`, as, sent);
+        return { id, seenHash, accept };
+      };
+
+      it(
+        "puts the value in its field as their draft, once, and says who accepted it and when",
+        async () => {
+          const { id, accept } = await waiting();
+          const answers = await Promise.all([
+            accept(who["narrow"] ?? null),
+            accept(who["narrow"] ?? null),
+          ]);
+          expect(answers.map(({ status }) => status).sort()).toEqual([
+            200, 404,
+          ]);
+          expect(
+            answers.find(({ status }) => status === 200)?.body
+          ).toMatchObject({ item: { id, keptBack: [], live: false } });
+          expect(await stored()).toMatchObject({
+            summary: "From AI",
+            status: "draft",
+          });
+          const [row] = await kept();
+          expect(row).toMatchObject({
+            state: "accepted",
+            reviewerId: ids["narrow"],
+            openKey: null,
+          });
+          expect(row?.reviewedAt).toBeInstanceOf(Date);
+          // The record says who and when. What was proposed is in the entry now.
+          expect(row?.proposedValue).toEqual({ value: null });
+          expect(await results()).toEqual(["kept"]);
+          expect(await listed(who["editor"] ?? null)).toEqual([]);
+          const line = await lineOf("suggestion-accepted");
+          expect(line).toMatchObject({ actorUserId: ids["narrow"] });
+          expect(line.metadata).toMatchObject({ suggestionId: id });
+          // Its field is free for another.
+          await run();
+          expect(await kept()).toHaveLength(2);
+        },
+        SLOW
+      );
+
+      it(
+        "leaves its run kept, where the run's own line is written after it too",
+        async () => {
+          const { id, accept } = await waiting();
+          const runId = (await kept())[0]?.runId ?? "";
+          expect((await accept(who["editor"] ?? null)).status).toBe(200);
+          // As it stands where the accept came first: written since, as waiting.
+          const table = db().table(usageTable);
+          await db()
+            .update(usageTable, { result: "waiting" })
+            .where(isNotNull(table.id));
+          await settleRun(db(), { id, runId });
+          expect(await results()).toEqual(["kept"]);
+        },
+        SLOW
+      );
+
+      it(
+        "stands or falls with its run's line: where that can't be written the field stays as it was and the suggestion waits",
+        async () => {
+          const { accept } = await waiting();
+          await whileMissing("ai__usage", async () => {
+            const answer = await accept(who["editor"] ?? null);
+            expect(answer.status).toBeGreaterThanOrEqual(500);
+          });
+          expect(await stored()).toMatchObject({ summary: "Before" });
+          expect((await kept()).map(row => row.state)).toEqual(["waiting"]);
+          expect((await accept(who["editor"] ?? null)).status).toBe(200);
+          expect(await results()).toEqual(["kept"]);
+        },
+        SLOW
+      );
+
+      it(
+        "is refused to an API key, though it may change the field as its owner may, before the suggestion or what it sent is looked at",
+        async () => {
+          const { accept } = await waiting();
+          const key = who["editorKey"] ?? null;
+          const missing = "/0198f000-0000-7000-8000-000000000000/accept";
+          expect((await call("POST", missing, key, {})).status).toBe(403);
+          const answer = await accept(key);
+          expect(answer.status).toBe(403);
+          expect(JSON.stringify(answer.body)).toContain(
+            "Only a signed-in person can accept an AI suggestion."
+          );
+          expect(await stored()).toMatchObject({ summary: "Before" });
+          expect((await kept())[0]?.state).toBe("waiting");
+          expect((await accept(who["editor"] ?? null)).status).toBe(200);
+        },
+        SLOW
+      );
+
+      it(
+        "says the value they were shown: another now, or none, is refused, and the answer doesn't say it",
+        async () => {
+          const { accept } = await waiting();
+          await edit({ summary: "By a person" });
+          const now = await listed(who["editor"] ?? null);
+          const currentHash = String(now[0]?.["currentHash"]);
+          const stale = await accept(who["editor"] ?? null);
+          expect(stale.status).toBe(409);
+          expect(JSON.stringify(stale.body)).not.toContain(currentHash);
+          const silent = await accept(who["editor"] ?? null, {});
+          expect(silent.status).toBe(400);
+          expect(await stored()).toMatchObject({ summary: "By a person" });
+          const seen = await accept(who["editor"] ?? null, {
+            seenHash: currentHash,
+          });
+          expect(seen.status).toBe(200);
+          expect(await stored()).toMatchObject({ summary: "From AI" });
+        },
+        SLOW
+      );
+
+      it(
+        "is refused, and the suggestion still waits, where they may no longer change the field, or a hook would publish the draft",
+        async () => {
+          const { accept } = await waiting("slogan");
+          lockedFor = "editor";
+          expect((await accept(who["editor"] ?? null)).status).toBe(404);
+          lockedFor = undefined;
+          hookPublishes = true;
+          expect((await accept(who["editor"] ?? null)).status).toBe(409);
+          expect((await stored())["slogan"] ?? null).toBeNull();
+          expect((await kept()).map(row => row.state)).toEqual(["waiting"]);
+          expect(await results()).toEqual(["waiting"]);
+        },
+        SLOW
+      );
+
+      it(
+        "is live at once on a live entry that keeps no drafts, once it says they were told so, and never for an API key",
+        async () => {
+          await edit({ status: "published" });
+          const { id, seenHash, accept } = await waiting();
+          const [shown] = await listed(who["editor"] ?? null);
+          expect(shown).toMatchObject({ id, goesLive: true });
+
+          const unsaid = await accept(who["editor"] ?? null);
+          expect(unsaid.status).toBe(409);
+          const said = { seenHash, goesLive: true };
+          const byKey = await accept(who["editorKey"] ?? null, said);
+          expect(byKey.status).toBe(403);
+          expect(await stored()).toMatchObject({ summary: "Before" });
+          expect(await results()).toEqual(["waiting"]);
+
+          const accepted = await accept(who["editor"] ?? null, said);
+          expect(accepted.status).toBe(200);
+          expect(accepted.body).toMatchObject({ item: { id, live: true } });
+          expect(await stored()).toMatchObject({
+            summary: "From AI",
+            status: "published",
+          });
+          expect(await results()).toEqual(["kept"]);
+        },
+        SLOW
+      );
+
+      it(
+        "is kept thirteen months as the record of it, then goes",
+        async () => {
+          const { accept } = await waiting();
+          await accept(who["editor"] ?? null);
+          const pass = (days: number) => {
+            const now = new Date(Date.now() + days * DAY_MS);
+            return suggestionsPass(db(), now, new Date(now.getTime() + 60_000));
+          };
+          await pass(ACCEPTED_KEEP_DAYS - 1);
+          expect(await kept()).toHaveLength(1);
+          await pass(ACCEPTED_KEEP_DAYS + 1);
+          expect(await kept()).toEqual([]);
+          expect(await results()).toEqual(["kept"]);
+        },
+        SLOW
+      );
+    });
 
     it(
       "is taken away once it has waited its days, with its run discarded, and not before",

@@ -1253,8 +1253,15 @@ export type { FieldPartsCheck } from "./plugins/field-parts-rules";
 // What somebody is shown of the suggestions AI made for an entry: only one for a field they may
 // change, and are shown the whole of, as of each field it was made from. Here for
 // `@nextlyhq/plugin-sdk` to publish.
-export { aiSuggestionsShownTo } from "./domains/ai/ai-run-suggestions";
-export type { AISuggestionAsked } from "./domains/ai/ai-run-suggestions";
+export {
+  aiSuggestionsShownTo,
+  aiSuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
 // Which waiting suggestions have nothing left to wait beside, for the clean-up of whoever keeps them.
 export { aiSuggestionsLeftBehind } from "./domains/ai/ai-suggestions-left-behind";
 export type { AISuggestionPlace } from "./domains/ai/ai-suggestions-left-behind";

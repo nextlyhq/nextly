@@ -417,6 +417,21 @@ export interface AIRunDraftSaved {
 }
 
 /**
+ * @experimental What a plugin writes with a save core makes for it: its own rows, in that save's
+ * transaction, so both stand or neither does.
+ */
+export interface AISaveWithin {
+  /** The plugin's own `ctx.db`, whose tables it writes. */
+  readonly db: object;
+  /**
+   * Runs last in the save's transaction, and again on each try the save is made in, so it writes
+   * through `tx` alone: the plugin's database (`PluginTransaction`) bound to that transaction. What it
+   * throws undoes the save.
+   */
+  write(tx: object): Promise<void>;
+}
+
+/**
  * @experimental Where the run of a task whose result is a draft keeps it: one field of one entry,
  * judged before the provider was asked.
  */

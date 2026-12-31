@@ -1,11 +1,11 @@
 ---
 title: AI suggestions
-description: A task's result kept beside one field of an entry for a person to decide on, who is shown it, when it is outdated, how it is dismissed, and how long it waits.
+description: A task's result kept beside one field of an entry until a person accepts or dismisses it, who is shown it, when it is outdated, what an accept saves, and how long each is kept.
 ---
 
 > **Alpha (`0.x`) — `@experimental`.** The routes and their answers may change between alpha releases.
 
-A task that declares `resultGoesTo: "suggestion"` proposes its result for one field of one entry. The suggestion waits beside that field and writes nothing to the entry: what visitors see, the entry's draft and its history stay as they are. To use one, a person saves its value into the field as any other edit, under their own permissions and the field's own rules, and dismisses it.
+A task that declares `resultGoesTo: "suggestion"` proposes its result for one field of one entry. The suggestion waits beside that field and writes nothing to the entry: what visitors see, the entry's draft and its history stay as they are until a person accepts it.
 
 ```ts
 const { suggestion } = await nextly.ai.run({
@@ -41,6 +41,38 @@ A task's `toResult` can read other content as the person the run is for. Nextly 
 
 A suggestion keeps a hash of the value its field had when the run began. While the field still holds that value, the suggestion is `waiting`; once it holds another, by an edit made while the model answered too, it is `outdated`, and `waiting` again if the field changes back. An edit to another field changes nothing.
 
+## Accept one
+
+A signed-in person accepts a suggestion they are shown. Its value is saved in the field by their own ordinary save: their permissions, the field's rules, the site's hooks and the entry's history apply. What they may not change inside the field stays as it is, and `keptBack` names it, never its value.
+
+```http
+POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
+{ "seenHash": "<currentHash>" }
+```
+
+`seenHash` is the `currentHash` the suggestion was answered with: it says which value the person had before them. Where the field holds another by now, the accept is refused with `409` and nothing is saved, so an edit nobody looked at is never written over.
+
+The save, the suggestion's end and its run's line stand or fall together: the package writes the last two in the save's own database transaction. An accept that is refused leaves the suggestion waiting.
+
+Only a signed-in person accepts. An API key, an agent's key or an agent's pass can't, whatever it may otherwise do for that person.
+
+### Draft, or live at once
+
+| The entry                                                                           | What an accept makes                                     | `goesLive` |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------- | ---------- |
+| It is a draft, or it is published and its collection [keeps drafts](/docs/versions) | Their draft. Nothing of it is live until a publish.      | `false`    |
+| It is published and its collection keeps no drafts, or has Draft/Published off      | Their own live save. Visitors see the new value at once. | `true`     |
+
+Each suggestion is answered with `goesLive`. Where it is `true`, tell the person before they accept, and say in the request that you did:
+
+```json
+{ "seenHash": "<currentHash>", "goesLive": true }
+```
+
+Without it, such an accept is refused with `409` and nothing is saved. A live accept is allowed to whoever may save a change to that live entry themselves, and is judged as that save is. The answer's `live` says which of the two it was.
+
+Where the accept is a draft, it stays one: a hook that would publish the entry has it refused.
+
 ## The routes
 
 Under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project, for a signed-in person or an API key:
@@ -49,6 +81,7 @@ Under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project, for a si
 | ------------------------------------- | ----------------------------------------------------------------------- |
 | `GET /suggestions?collection=&entry=` | The suggestions waiting for one entry that you are shown, newest first. |
 | `GET /suggestions/:id`                | One of them.                                                            |
+| `POST /suggestions/:id/accept`        | Accepts it, as the signed-in person. `{ "seenHash", "goesLive" }`.      |
 | `DELETE /suggestions/:id`             | Dismisses it. It is taken away at once.                                 |
 
 Each suggestion is answered beside its field as it stands now, any waiting draft in place:
@@ -58,14 +91,15 @@ Each suggestion is answered beside its field as it stands now, any waiting draft
 | `proposed`               | The value proposed.                                                                                                                  |
 | `current`, `currentHash` | The field's value now, and its hash.                                                                                                 |
 | `state`                  | `waiting` or `outdated`.                                                                                                             |
+| `goesLive`               | Whether a person's accept is [live at once](#draft-or-live-at-once).                                                                 |
 | `madeBy`                 | The task and its version, the provider and model, the person the run was for by id, the agent where one acted for them, and the run. |
 
 An API key is shown a suggestion as its own access allows, and dismisses only those made for its owner.
 
 ## What is recorded
 
-The activity log has a line for each suggestion made, each one dismissed and each one a newer run replaced, under the person it was made for, who dismissed it, or whose run replaced it. It names the task, the entry and the field, and what made the suggestion: `AI (summary, gpt-5-mini)`, or `Docs Agent, using the site's AI` where an agent acted. It never holds the value proposed, and is shown to whoever may [read the log's settings records](/docs/audit-log#who-reads-what) and that entry.
+The activity log has a line for each suggestion made, accepted, dismissed and replaced by a newer run's, under the person it was made for, who decided on it, or whose run replaced it. It names the task, the entry and the field, and what made the suggestion: `AI (summary, gpt-5-mini)`, or `Docs Agent, using the site's AI` where an agent acted. It never holds the value proposed, and is shown to whoever may [read the log's settings records](/docs/audit-log#who-reads-what) and that entry.
 
-The run's line in the [usage ledger](/docs/ai/usage) says `waiting` until the suggestion goes, then `discarded`.
+The run's line in the [usage ledger](/docs/ai/usage) says `waiting` until somebody decides, then `kept` for an accepted suggestion and `discarded` for one that was dismissed, replaced or not decided on.
 
-A suggestion waits 30 days. A nightly job (`ai:suggestions-cleanup`) then takes it away, and sooner where its field is no longer the collection's or its entry was deleted for good. While the entry is in the trash, the suggestion waits with it.
+A suggestion waits 30 days. A nightly job (`ai:suggestions-cleanup`) then takes it away, and sooner where its field is no longer the collection's or its entry was deleted for good. While the entry is in the trash, the suggestion waits with it. An accepted one is kept 13 months, with who accepted it and when, and without the value it proposed.
