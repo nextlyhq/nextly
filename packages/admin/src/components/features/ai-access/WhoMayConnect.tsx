@@ -18,13 +18,17 @@
  * @module components/features/ai-access/WhoMayConnect
  */
 import { Button, Checkbox, FieldRow } from "@nextlyhq/ui";
-import { AI_APP_CONNECTORS_LABELS } from "nextly/ai-contract";
+import {
+  AI_APP_CONNECTORS_DEFAULT,
+  AI_APP_CONNECTORS_LABELS,
+} from "nextly/ai-contract";
 import { useId, useRef, useState, type JSX } from "react";
 
 import { toast } from "@admin/components/ui/toaster";
 import {
   useChangeWhoMayConnect,
   useWhoMayConnect,
+  useWhoMayConnectVersion,
 } from "@admin/hooks/queries/useAIAccess";
 import { apiErrorMessage, isApiError } from "@admin/lib/api/parseApiError";
 import type {
@@ -84,6 +88,13 @@ export function WhoMayConnect(): JSX.Element {
 }
 
 /**
+ * Whether what the page says of a failed change names what is in force: one
+ * overtaken by somebody else's, or one whose answer was lost.
+ */
+const tellsWhatIsInForce = (error: Error): boolean =>
+  !isApiError(error) || error.status === 409 || error.status >= 500;
+
+/**
  * What became of the last change, once the setting has been read again. One
  * whose answer was lost may have been made, which only the version tells, so
  * the page then names what is in force and claims neither.
@@ -98,18 +109,27 @@ function refusalOf(
       ? WHO_MAY_CONNECT_WORDS.overtakenUnread
       : WHO_MAY_CONNECT_WORDS.overtaken(choice.who);
   }
-  const wasRefused = isApiError(error) && error.status < 500;
-  if (!wasRefused && version !== seen && choice !== null) {
+  if (tellsWhatIsInForce(error) && version !== seen && choice !== null) {
     return WHO_MAY_CONNECT_WORDS.unconfirmed(choice.who);
   }
   return `${AI_ACCESS_WORDS.notSaved} ${apiErrorMessage(error, "Try again in a moment.")}`;
+}
+
+/** Ticks not saved yet, and the version of the setting they were made from. */
+interface Ticked {
+  readonly roleIds: ReadonlySet<string>;
+  readonly from: string | null;
 }
 
 /** The roles whose people may connect now: what the ticks start with. */
 function rolesInForce({ choice, roles }: WhoMayConnectView): string[] {
   if (choice?.who === "chosen") return choice.roleIds;
   if (choice?.who !== "default") return [];
-  return roles.filter(role => role.builtIn).map(role => role.id);
+  return roles
+    .filter(role =>
+      AI_APP_CONNECTORS_DEFAULT.letsIn({ isSystem: role.builtIn })
+    )
+    .map(role => role.id);
 }
 
 /** The choices, saved as they are made, and the ticks, saved together. */
@@ -123,8 +143,11 @@ function Control({
   const { choice, version, roles } = view;
   const change = useChangeWhoMayConnect();
   // The ticks as the person has set them, until they are saved or given up:
-  // kept through a refused change and a new read.
-  const [ticked, setTicked] = useState<ReadonlySet<string> | null>(null);
+  // kept through a refused change and a new read. They keep the version they
+  // were made from too, so a change somebody else made since is refused by the
+  // server, whatever has been read meanwhile, until the page has told of it.
+  const [ticked, setTicked] = useState<Ticked | null>(null);
+  const versionNow = useWhoMayConnectVersion();
   const [asksForOne, setAsksForOne] = useState(false);
   // Held from the choice itself: the mutation says it is pending only on the
   // next render, by when a second click could have sent a second change.
@@ -134,7 +157,7 @@ function Control({
   const footId = useId();
 
   const saved = choice?.who === "chosen" ? choice.roleIds : null;
-  const ticks = ticked ?? (saved === null ? null : new Set(saved));
+  const ticks = ticked?.roleIds ?? (saved === null ? null : new Set(saved));
   // Only roles the site still has: one deleted since is nobody's.
   const chosen = roles.filter(role => ticks?.has(role.id)).map(role => role.id);
   const isUnsaved =
@@ -147,8 +170,13 @@ function Control({
     if (saving.current) return;
     saving.current = true;
     change.mutate(
-      { version, to },
+      { version: ticked === null ? version : ticked.from, to },
       {
+        onError: error => {
+          const from = versionNow();
+          if (from === undefined || !tellsWhatIsInForce(error)) return;
+          setTicked(held => held && { ...held, from });
+        },
         onSuccess: () => {
           setTicked(null);
           // The button goes once its ticks are saved, so what it belongs to
@@ -170,7 +198,7 @@ function Control({
     setAsksForOne(false);
     change.reset();
     if (who === "chosen") {
-      setTicked(new Set(rolesInForce(view)));
+      setTicked({ roleIds: new Set(rolesInForce(view)), from: version });
     } else if (who === choice?.who) {
       // Back to what is in force: the ticks are given up, and nothing is sent.
       setTicked(null);
@@ -180,10 +208,12 @@ function Control({
   }
 
   function tick(id: string): void {
+    // Not part of what is being saved, it would be lost once that is.
+    if (saving.current) return;
     const next = new Set(chosen);
     if (!next.delete(id)) next.add(id);
     setAsksForOne(false);
-    setTicked(next);
+    setTicked({ roleIds: next, from: ticked === null ? version : ticked.from });
   }
 
   function saveRoles(): void {
@@ -211,6 +241,7 @@ function Control({
                       roles={roles}
                       chosen={chosen}
                       onTick={tick}
+                      saving={change.isPending}
                       wasAskedForOne={asksForOne}
                       onSave={isUnsaved ? saveRoles : null}
                     />
@@ -274,12 +305,15 @@ function Roles({
   roles,
   chosen,
   onTick,
+  saving,
   wasAskedForOne,
   onSave,
 }: {
   roles: WhoMayConnectView["roles"];
   chosen: readonly string[];
   onTick: (id: string) => void;
+  /** Whether the ticks are on their way: they stay as they were sent. */
+  saving: boolean;
   /** Whether it was to be saved with nothing ticked. */
   wasAskedForOne: boolean;
   /** Null while there is nothing to save. */
@@ -298,6 +332,7 @@ function Roles({
           roles={builtIn}
           chosen={chosen}
           onTick={onTick}
+          saving={saving}
         />
       )}
       {own.length === 0 ? null : (
@@ -306,6 +341,7 @@ function Roles({
           roles={own}
           chosen={chosen}
           onTick={onTick}
+          saving={saving}
           describedBy={customersId}
         >
           <p id={customersId} className={QUIET}>
@@ -348,6 +384,7 @@ function RoleTicks({
   roles,
   chosen,
   onTick,
+  saving,
   describedBy,
   children,
 }: {
@@ -355,6 +392,7 @@ function RoleTicks({
   roles: readonly ConnectingRole[];
   chosen: readonly string[];
   onTick: (id: string) => void;
+  saving: boolean;
   describedBy?: string;
   children?: JSX.Element;
 }): JSX.Element {
@@ -373,6 +411,7 @@ function RoleTicks({
         >
           <Checkbox
             checked={chosen.includes(role.id)}
+            disabled={saving}
             onCheckedChange={() => onTick(role.id)}
           />
           <span className="min-w-0 [overflow-wrap:anywhere]">{role.name}</span>

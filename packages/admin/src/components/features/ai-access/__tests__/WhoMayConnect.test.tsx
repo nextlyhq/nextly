@@ -378,6 +378,36 @@ describe("a role for customers", () => {
   });
 });
 
+describe("ticks while they are being saved", () => {
+  it("stay as they were sent, so none is lost when the answer comes", async () => {
+    await openAt(viewOf({ who: "default" }));
+    let answer: (view: WhoMayConnectView) => void = () => {};
+    change.mockReturnValue(
+      new Promise<WhoMayConnectView>(resolve => {
+        answer = resolve;
+      })
+    );
+    fireEvent.click(radio("Chosen roles"));
+    fireEvent.click(tickOf("Parts manager"));
+    fireEvent.click(saveRoles());
+    await waitFor(() =>
+      expect((tickOf("Admin") as HTMLButtonElement).disabled).toBe(true)
+    );
+    fireEvent.click(tickOf("Admin"));
+    expect(ticked()).toContain("Admin");
+
+    await act(async () => {
+      answer(viewOf(chosenRoles(...BUILT_IN, PARTS), { version: "two" }));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect((tickOf("Admin") as HTMLButtonElement).disabled).toBe(false)
+    );
+    fireEvent.click(tickOf("Admin"));
+    expect(ticked()).not.toContain("Admin");
+  });
+});
+
 describe("somebody else's change in between", () => {
   it("is told and not overwritten, and the person's own ticks stay to be saved again", async () => {
     read
@@ -408,6 +438,59 @@ describe("somebody else's change in between", () => {
     fireEvent.click(saveRoles());
     await waitFor(() => expect(change).toHaveBeenCalledTimes(2));
     expect(change.mock.calls[1]?.[0].version).toBe("theirs");
+  });
+
+  it("is refused though the page has read it silently since the ticks were made", async () => {
+    const queryClient = createTestQueryClient();
+    read
+      .mockResolvedValueOnce(viewOf({ who: "default" }))
+      .mockResolvedValue(
+        viewOf({ who: "super-admins" }, { version: "theirs" })
+      );
+    render(<WhoMayConnect />, { queryClient });
+    await screen.findByRole("radiogroup");
+    fireEvent.click(radio("Chosen roles"));
+    fireEvent.click(tickOf("Parts manager"));
+    // Read again by itself, as when the connection comes back.
+    await act(() => queryClient.refetchQueries());
+    expect(read).toHaveBeenCalledTimes(2);
+    fireEvent.click(tickOf("Customer"));
+
+    change.mockRejectedValueOnce(refusal(409, "Changed by someone else."));
+    fireEvent.click(saveRoles());
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      WORDS.overtaken("super-admins")
+    );
+    expect(change.mock.calls[0]?.[0].version).toBe("change-1");
+  });
+
+  it("is refused after another refusal, which said nothing of it", async () => {
+    read
+      .mockResolvedValueOnce(viewOf({ who: "default" }))
+      .mockResolvedValue(
+        viewOf({ who: "super-admins" }, { version: "theirs" })
+      );
+    change
+      .mockRejectedValueOnce(refusal(400, "A role isn't there any more."))
+      .mockRejectedValueOnce(refusal(409, "Changed by someone else."));
+    render(<WhoMayConnect />);
+    await screen.findByRole("radiogroup");
+    fireEvent.click(radio("Chosen roles"));
+    fireEvent.click(tickOf("Parts manager"));
+    fireEvent.click(saveRoles());
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "A role isn't there any more."
+    );
+    fireEvent.click(saveRoles());
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        WORDS.overtaken("super-admins")
+      )
+    );
+    expect(change.mock.calls.map(([asked]) => asked.version)).toEqual([
+      "change-1",
+      "change-1",
+    ]);
   });
 
   it("shows their choice after a simple one was refused", async () => {

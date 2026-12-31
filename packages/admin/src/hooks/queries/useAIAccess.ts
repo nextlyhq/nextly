@@ -92,6 +92,13 @@ export const useChangeAIAccess = (): UseMutationResult<
 export const useWhoMayConnect = (): UseQueryResult<WhoMayConnectView, Error> =>
   useSetting(WHO_MAY_CONNECT, getWhoMayConnect);
 
+/** Reads the version of who may connect AI apps as it was last read, when asked. */
+export function useWhoMayConnectVersion(): () => string | null | undefined {
+  const queryClient = useQueryClient();
+  return () =>
+    queryClient.getQueryData<WhoMayConnectView>(WHO_MAY_CONNECT)?.version;
+}
+
 /** Change who may connect AI apps. */
 export const useChangeWhoMayConnect = (): UseMutationResult<
   WhoMayConnectView,
