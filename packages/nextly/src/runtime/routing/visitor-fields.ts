@@ -93,6 +93,16 @@ async function visitorReads(slug: string): Promise<boolean> {
   return verdict.refusal === "only-matching-entries";
 }
 
+/** Whether the anonymous visitor may do `action` on `slug`; a rule that answers a filter says no. */
+export async function visitorMay(
+  action: string,
+  slug: string
+): Promise<boolean> {
+  const verdict = await routeVisitorVerdict(action, slug, getRBACService());
+  if (!verdict.allowed && verdict.refusal === "failed") throw verdict.error;
+  return verdict.allowed;
+}
+
 /**
  * Who reads, where it is not the visitor: a signed-in person, or the API key
  * that acts for one, held to the key's own scope and never its owner's rights.

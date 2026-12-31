@@ -36,6 +36,9 @@
  * - Who may connect AI apps is read and changed under the same path by a
  *   person who manages AI access alone, who gets the site's role names; a
  *   person who may only read settings gets nothing of it.
+ * - A person who manages AI access is told whether AI apps can connect to the
+ *   site at all, which is whether the boot granted a plugin their passes, and
+ *   that they can't where the boot's grants aren't there to read.
  *
  * Every refusal is also checked against the stored record, the rows and the
  * emails, so a refusal that came after the write fails here rather than
@@ -59,6 +62,7 @@ import {
 import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
 import { seedRolePresets } from "../../database/seeders/role-presets";
+import { container } from "../../di/container";
 import { AI_APP_CONNECTORS_DEFAULT } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import type {
@@ -82,6 +86,10 @@ import type { EmailService } from "../../domains/email/services/email-service";
 import type { EmailProviderAdapter } from "../../domains/email/types";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { seedAllPermissions } from "../../init/seed-permissions";
+import {
+  NO_PLUGIN_GRANTS,
+  type PluginGrants,
+} from "../../plugins/plugin-consent";
 import { definePlugin } from "../../plugins/plugin-context";
 import {
   createTestNextly,
@@ -133,6 +141,9 @@ const capturing = defineEmailProvider<Record<string, never>>({
     },
   }),
 });
+
+/** The plugin of this install that may issue passes to AI apps. */
+const AI_APPS_PLUGIN = "ai-access-apps";
 
 interface ActivityRow {
   id: string;
@@ -360,7 +371,15 @@ for (const dialect of getConfiguredTestDialects()) {
             nextly: ">=0.0.0",
             contributes: { emailProviders: [capturing] },
           } as never),
+          // One the app lets issue passes to AI apps.
+          definePlugin({
+            name: AI_APPS_PLUGIN,
+            version: "1.0.0",
+            nextly: ">=0.0.0",
+            capabilities: { auth: { aiAppPasses: true } },
+          }),
         ],
+        pluginConsent: { rawSql: [], aiAppPasses: [AI_APPS_PLUGIN] },
       });
       await t.nextly.emailProviders.create({
         data: {
@@ -490,6 +509,7 @@ for (const dialect of getConfiguredTestDialects()) {
         lockedBy: null,
         changedAt: null,
         turnedOff: false,
+        aiAppsCanConnect: true,
       });
     });
 
@@ -506,8 +526,45 @@ for (const dialect of getConfiguredTestDialects()) {
         lockedBy: null,
         changedAt: expect.any(String),
         turnedOff: false,
+        aiAppsCanConnect: true,
       });
     });
+
+    it.each<[string, () => PluginGrants | undefined]>([
+      ["no plugin was granted their passes", () => NO_PLUGIN_GRANTS],
+      [
+        "the boot's grants were recorded without them",
+        () => ({ rawSql: [], login: [] }),
+      ],
+      ["there are no grants", () => undefined],
+      [
+        "the grants aren't registered",
+        () => {
+          throw new Error('Service "pluginGrants" is not registered');
+        },
+      ],
+    ])(
+      "says AI apps can't connect where %s, and still answers the rest",
+      async (_name, grants) => {
+        await setTo("drafts");
+        const get = container.get.bind(container);
+        const reads = vi
+          .spyOn(container, "get")
+          .mockImplementation(((name: string) =>
+            name === "pluginGrants" ? grants() : get(name)) as typeof get);
+        try {
+          const answer = await rest("GET", steward.headers);
+          expect(answer.status, answer.text).toBe(200);
+          expect(answer.body).toMatchObject({
+            level: "drafts",
+            storedLevel: "drafts",
+            aiAppsCanConnect: false,
+          });
+        } finally {
+          reads.mockRestore();
+        }
+      }
+    );
 
     it.each([
       ["the Admin preset role", () => admin.headers],
@@ -597,6 +654,8 @@ for (const dialect of getConfiguredTestDialects()) {
         level: "drafts",
         storedLevel: "drafts",
         lockedBy: null,
+        // The admin puts this answer in place of its read.
+        aiAppsCanConnect: true,
       });
       expect(await stored()).toMatchObject({
         level: "drafts",

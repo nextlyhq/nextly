@@ -376,6 +376,25 @@ describe("a start refuses a task whose declaration is malformed", () => {
       )
     ).toEqual({ reason, plugin: "@test/media", task: "alt-text" });
   });
+
+  // A result only ever waits for a person, as a draft or a suggestion, or goes back to its caller.
+  it.each(["publish", "unpublish", "delete", "email", "settings"])(
+    "with a result that goes to %s, naming it",
+    target => {
+      const declared = task({ resultGoesTo: target as never });
+      let refused: unknown;
+      try {
+        collectAITasks([plugin("@test/media", [declared])]);
+      } catch (error) {
+        refused = error;
+      }
+      expect(refused).toMatchObject({
+        logMessage: expect.stringContaining(
+          `with a result that goes to "${target}"`
+        ) as unknown,
+      });
+    }
+  );
 });
 
 describe("what a start tells a provider of each task", () => {

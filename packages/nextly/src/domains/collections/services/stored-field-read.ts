@@ -102,6 +102,7 @@ import {
 } from "../../versions/versions-repository";
 
 import { collectionFields, collectionTableName } from "./collection-utils";
+import { tellingKeptBack } from "./kept-back";
 
 /** What one stored-field read is pointed at. */
 export type StoredFieldTarget = PluginStoredValueTarget;
@@ -1848,7 +1849,7 @@ export async function fieldAccessPass<T>(
 ): Promise<T> {
   const whole = wholeWriteFor(context, document);
   if (whole === undefined) {
-    return await pass();
+    return tellingKeptBack(context, data, pass);
   }
   const before = new Map(
     Object.entries(data).map(([name, value]) => [name, JSON.stringify(value)])

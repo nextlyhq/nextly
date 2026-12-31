@@ -237,6 +237,7 @@ describe("the AI contract against a stub provider", () => {
         startedBy: "agent",
         jobId: null,
         recheckCaller: expect.any(Function),
+        used: expect.any(Function),
       },
     ]);
   });
@@ -1311,6 +1312,32 @@ describe("one usage event per run", () => {
     expect(events.map(e => e.result)).toEqual(["failed"]);
   });
 
+  it("records what a failed run's provider says it had used, and passes its error on unchanged", async () => {
+    const refused = NextlyError.forbidden();
+    const provider = stubProvider();
+    provider.run.mockImplementationOnce(request => {
+      request.used?.(USAGE);
+      return Promise.reject(refused);
+    });
+    const { service, events } = setup({ provider });
+    await expect(service.run(person(), summary)).rejects.toBe(refused);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ result: "failed", ...USAGE });
+  });
+
+  it("records nothing used where a failed run's provider says something unreadable, its error unchanged", async () => {
+    const refused = NextlyError.forbidden();
+    const provider = stubProvider();
+    provider.run.mockImplementationOnce(request => {
+      request.used?.({ ...USAGE, tokensIn: -1 });
+      return Promise.reject(refused);
+    });
+    const { service, events } = setup({ provider });
+    await expect(service.run(person(), summary)).rejects.toBe(refused);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ result: "failed", tokensIn: 0 });
+  });
+
   it("records a stream read to its end as succeeded with its usage", async () => {
     const { service, events } = setup({ provider: stubProvider() });
     for await (const _chunk of await service.stream(person(), summary)) {
@@ -1630,7 +1657,7 @@ describe("the declaration a provider is handed", () => {
     abilities: { imageInput: true },
     instructions: "Describe the image in one plain sentence.",
     reads: ["image", "caption"],
-    resultGoesTo: "suggestion",
+    resultGoesTo: "caller",
     cacheable: true,
     bulk: true,
     costHint: { inputTokens: 800, outputTokens: 40 },
@@ -1673,7 +1700,7 @@ describe("the declaration a provider is handed", () => {
       required: ["alt"],
     },
     reads: ["image", "caption"],
-    resultGoesTo: "suggestion",
+    resultGoesTo: "caller",
     cacheable: true,
     bulk: true,
     costHint: { inputTokens: 800, outputTokens: 40 },
@@ -1888,13 +1915,14 @@ describe("the declaration a provider is handed", () => {
       "startedBy",
       "target",
       "task",
+      "used",
     ]);
     // The task itself is the plain ref, as every reader of the list sees it.
     expect(request?.task).toEqual({
       owner: "@test/media",
       name: "alt-text",
       role: "vision",
-      writesToTarget: true,
+      writesToTarget: false,
     });
     const handed = reachable(request);
     // The running task's own declaration is there...

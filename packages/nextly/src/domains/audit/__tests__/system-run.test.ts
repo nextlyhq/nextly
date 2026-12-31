@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
 import { MetaService } from "../../meta/services/meta-service";
+import { failureCode } from "../failure-code";
 import {
   currentSystemRun,
-  failureCode,
   finishSystemRun,
   forgetRecordedSystemWrites,
   openSystemRun,

@@ -36,6 +36,7 @@ function compare(
     Promise.resolve(translatedComponents.has(slug))
 ) {
   return sharedComparison({
+    dialect: "sqlite",
     fields: fields(
       { name: "title", type: "text" },
       { name: "banner", type: "component", component: "banner" },
@@ -176,6 +177,7 @@ describe("sharedComparison", () => {
     });
     const base = { panel: panel("w", "c", "warm") };
     const { shared, views } = await sharedComparison({
+      dialect: "sqlite",
       fields: fields({ name: "panel", type: "component", component: "card" }),
       translated: new Set(),
       document: base,
@@ -225,6 +227,7 @@ describe("sharedComparison", () => {
     });
     const base = { note: note("b", "c", 1) };
     const { shared, views } = await sharedComparison({
+      dialect: "sqlite",
       fields: fields({
         name: "note",
         type: "component",
@@ -267,6 +270,7 @@ describe("sharedComparison", () => {
     });
     const base = { panel: panel("w", "c") };
     const { shared, views } = await sharedComparison({
+      dialect: "sqlite",
       fields: fields({
         name: "panel",
         type: "component",
@@ -348,6 +352,7 @@ describe("sharedComparison", () => {
     ]);
     const differing = async (other: Record<string, unknown>) => {
       const { shared, views } = await sharedComparison({
+        dialect: "sqlite",
         fields: fields({
           name: "guide",
           type: "component",
