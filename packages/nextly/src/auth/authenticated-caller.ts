@@ -8,11 +8,10 @@
  * person's id alone would say nothing of what they allowed the app, or that they ended it since.
  *
  * So whoever makes a caller from an authenticated call records it here, by the object itself, as the
- * key of a scope is (`scopeKeyId`), with the credential it came with, by its id: a request's own
- * caller (`readCaller`), and the person an operation's run acts as (`operations/run/ai-caller`). A
- * copy, or a caller that names another person or key since, is not one they made. Whether the sign-in
- * carried claims is recorded too, so taking them off the caller afterwards does not hide that it had
- * them.
+ * key of a scope is (`scopeKeyId`), with the credential it came with, by its id: `readCaller`, for a
+ * request's own caller. A copy, or a caller that names another person or key since, is not one they
+ * made. Whether the sign-in carried claims is recorded too, so taking them off the caller afterwards
+ * does not hide that it had them.
  *
  * @module auth/authenticated-caller
  */
