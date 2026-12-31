@@ -174,9 +174,64 @@ const withoutCode = (error: string): string =>
 const IN_BACKGROUND =
   "It runs in the background. You can leave this page; the job goes on.";
 
+/** Why a job paused, and how it goes on. */
+function pausedSaid({ pause }: JobDetail): JobSaid {
+  const [why, next] = firstSentence(pause?.text ?? "Resume it to go on.");
+  return { look: "attention", title: `Paused: ${why}`, note: next };
+}
+
+/** What came of a job that is through: nothing, all decided on, or some to review. */
+function doneSaid(job: JobDetail, words: AIBulkWords): JobSaid {
+  if (job.done === 0) {
+    return {
+      look: "over",
+      title: `No ${small(words.made)} could be made`,
+      note: null,
+    };
+  }
+  if (job.waitingForReview === 0) {
+    return {
+      look: "over",
+      title: `${words.made} is done`,
+      note: "Nothing of it waits for review any more.",
+    };
+  }
+  return {
+    look: "over",
+    title: `${words.made} is ready for review`,
+    note: null,
+  };
+}
+
+/** What a job under way does now: stops, waits for its turn, or works. */
+function goingSaid(job: JobDetail, words: AIBulkWords): JobSaid {
+  if (job.stopping) {
+    return {
+      look: "going",
+      title: "Stopping",
+      note: `It stops once the ${words.one} under way is finished.`,
+    };
+  }
+  const doing = `${words.doing} for ${things(words, job.entries)}`;
+  if (job.waitsForTurn) {
+    return {
+      look: "going",
+      title: `Waiting: ${small(doing)}`,
+      note: job.behindPaused
+        ? "The job in front of it is paused. This one starts once that one is resumed and finished, or cancelled."
+        : "Another job of this kind is first. This one starts once that one is finished or cancelled.",
+    };
+  }
+  return {
+    look: "going",
+    title: doing,
+    // Not so on a site that runs no background work, which the card says.
+    note: job.noRunner === null ? IN_BACKGROUND : null,
+  };
+}
+
 /** What a job's card says at its top, for the state it is in. */
 export function jobSaid(job: JobDetail, words: AIBulkWords): JobSaid {
-  const doing = `${words.doing} for ${things(words, job.entries)}`;
   const unfinished = `Stopped: ${small(words.made)} isn’t finished`;
   if (isStalled(job)) {
     return {
@@ -186,12 +241,8 @@ export function jobSaid(job: JobDetail, words: AIBulkWords): JobSaid {
     };
   }
   switch (job.state) {
-    case "paused": {
-      const [why, next] = firstSentence(
-        job.pause?.text ?? "Resume it to go on."
-      );
-      return { look: "attention", title: `Paused: ${why}`, note: next };
-    }
+    case "paused":
+      return pausedSaid(job);
     case "failed":
       return {
         look: "attention",
@@ -206,41 +257,9 @@ export function jobSaid(job: JobDetail, words: AIBulkWords): JobSaid {
           job.done === 0 ? "Nothing was done." : "What was finished is kept.",
       };
     case "done":
-      return {
-        look: "over",
-        title:
-          job.done === 0
-            ? `No ${small(words.made)} could be made`
-            : job.waitingForReview === 0
-              ? `${words.made} is done`
-              : `${words.made} is ready for review`,
-        note:
-          job.done > 0 && job.waitingForReview === 0
-            ? "Nothing of it waits for review any more."
-            : null,
-      };
+      return doneSaid(job, words);
     default:
-      if (job.stopping) {
-        return {
-          look: "going",
-          title: "Stopping",
-          note: `It stops once the ${words.one} under way is finished.`,
-        };
-      }
-      return job.waitsForTurn
-        ? {
-            look: "going",
-            title: `Waiting: ${small(doing)}`,
-            note: job.behindPaused
-              ? "The job in front of it is paused. This one starts once that one is resumed and finished, or cancelled."
-              : "Another job of this kind is first. This one starts once that one is finished or cancelled.",
-          }
-        : {
-            look: "going",
-            title: doing,
-            // Not so on a site that runs no background work, which the card says.
-            note: job.noRunner === null ? IN_BACKGROUND : null,
-          };
+      return goingSaid(job, words);
   }
 }
 

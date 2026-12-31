@@ -200,6 +200,86 @@ export interface JobCardProps {
   readonly onDismiss?: () => void;
 }
 
+/** Whether the job stands until somebody resumes it, and the reader may. */
+function mayResume(job: JobDetail): boolean {
+  return (
+    job.maySteer &&
+    (isStalled(job) || job.state === "paused" || job.state === "failed")
+  );
+}
+
+/**
+ * Whether there is something left to cancel, and the reader may: no second
+ * time while the job stops, unless what ran it is gone.
+ */
+function mayCancel(job: JobDetail): boolean {
+  return (
+    job.maySteer &&
+    (isStalled(job) || !job.stopping) &&
+    (isLive(job) || job.state === "paused")
+  );
+}
+
+/** Whether the job came to an end, a failure too, so that its card may be put away. */
+function mayPutAway(job: JobDetail): boolean {
+  return !isLive(job) && job.state !== "paused";
+}
+
+/** A press of the resume button, and whether one is under way. */
+interface Resuming {
+  readonly saving: boolean;
+  readonly run: () => void;
+}
+
+/** Resumes the job, naming a new price where that is what it agrees to. */
+function ResumeButton({
+  newPrice,
+  resume,
+}: Pick<JobDetail, "newPrice"> & { resume: Resuming }): JSX.Element {
+  const goOn = newPrice === null ? "Resume" : "Resume at the new price";
+  return (
+    <Button
+      type="button"
+      size="sm"
+      aria-disabled={resume.saving || undefined}
+      onClick={resume.run}
+    >
+      {resume.saving ? "Resuming…" : goOn}
+    </Button>
+  );
+}
+
+/** Leads to where the budget a job paused on is raised. */
+function RaiseBudgetButton(): JSX.Element {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => navigateTo(`/admin/settings/ai/${USAGE_PAGE.path}`)}
+    >
+      Raise budget
+    </Button>
+  );
+}
+
+/** Opens the review of what the job made, once it stands and some of it waits. */
+function ReviewButton({
+  job,
+  onReview,
+}: {
+  job: JobDetail;
+  onReview: () => void;
+}): JSX.Element | null {
+  if (isLive(job) || job.waitingForReview === 0) return null;
+  return (
+    <Button type="button" variant="outline" size="sm" onClick={onReview}>
+      Review {count(job.waitingForReview)}{" "}
+      {job.waitingForReview === 1 ? "result" : "results"}
+    </Button>
+  );
+}
+
 /** The card's buttons: those the job's state and the reader's rights leave. */
 function Actions({
   job,
@@ -208,52 +288,26 @@ function Actions({
   onReview,
   onDismiss,
 }: Omit<JobCardProps, "words" | "onSteer"> & {
-  resume: { saving: boolean; run: () => void };
+  resume: Resuming;
   onAskCancel: () => void;
 }): JSX.Element {
-  const stalled = isStalled(job);
-  const stands = stalled || job.state === "paused" || job.state === "failed";
-  const over = !isLive(job) && !stands;
-  const goOn = job.newPrice === null ? "Resume" : "Resume at the new price";
-  const cancellable =
-    job.maySteer &&
-    (stalled || !job.stopping) &&
-    (isLive(job) || job.state === "paused");
-  const raise = job.managesSettings && pausedOnBudget(job);
   return (
     <div className="flex flex-wrap gap-2">
-      {job.maySteer && stands ? (
-        <Button
-          type="button"
-          size="sm"
-          aria-disabled={resume.saving || undefined}
-          onClick={resume.run}
-        >
-          {resume.saving ? "Resuming…" : goOn}
-        </Button>
+      {mayResume(job) ? (
+        <ResumeButton newPrice={job.newPrice} resume={resume} />
       ) : null}
-      {raise ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => navigateTo(`/admin/settings/ai/${USAGE_PAGE.path}`)}
-        >
-          Raise budget
-        </Button>
+      {job.managesSettings && pausedOnBudget(job) ? (
+        <RaiseBudgetButton />
       ) : null}
-      {cancellable ? (
+      {mayCancel(job) ? (
         <Button type="button" variant="outline" size="sm" onClick={onAskCancel}>
           Cancel
         </Button>
       ) : null}
-      {onReview !== undefined && !isLive(job) && job.waitingForReview > 0 ? (
-        <Button type="button" variant="outline" size="sm" onClick={onReview}>
-          Review {count(job.waitingForReview)}{" "}
-          {job.waitingForReview === 1 ? "result" : "results"}
-        </Button>
-      ) : null}
-      {onDismiss !== undefined && (over || job.state === "failed") ? (
+      {onReview === undefined ? null : (
+        <ReviewButton job={job} onReview={onReview} />
+      )}
+      {onDismiss !== undefined && mayPutAway(job) ? (
         <Button type="button" variant="ghost" size="sm" onClick={onDismiss}>
           Dismiss
         </Button>

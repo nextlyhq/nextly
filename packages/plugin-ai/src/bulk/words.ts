@@ -32,9 +32,6 @@ export function tooLongPause(budget: BudgetNamed, now: Date): RunPauseReason {
   };
 }
 
-/** What a pause over a changed price is known by. */
-export const PRICE_CHANGED = "price_changed";
-
 /**
  * Why a job paused where an entry costs more now than was agreed to: what it
  * costs now, in full, as whoever resumes it agrees to that.
@@ -43,7 +40,7 @@ export function pricePause(
   agreed: number | null,
   now: number | null
 ): RunPauseReason {
-  return { code: PRICE_CHANGED, text: priceText(agreed, now) };
+  return { code: "price_changed", text: priceText(agreed, now) };
 }
 
 function priceText(agreed: number | null, now: number | null): string {

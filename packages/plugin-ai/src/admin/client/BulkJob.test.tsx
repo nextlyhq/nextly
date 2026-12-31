@@ -210,9 +210,11 @@ describe("a job's card", () => {
     props.onSteer.mockResolvedValueOnce("The budget is still used up.");
     const resume = screen.getByRole("button", { name: "Resume" });
     fireEvent.click(resume);
+    expect(resume.textContent).toBe("Resuming…");
     expect((await screen.findByRole("alert")).textContent).toContain(
       "still used up"
     );
+    expect(resume.textContent).toBe("Resume");
     fireEvent.click(resume);
     await waitFor(() =>
       expect(document.activeElement).toBe(
