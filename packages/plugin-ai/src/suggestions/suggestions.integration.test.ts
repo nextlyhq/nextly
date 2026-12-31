@@ -13,8 +13,9 @@ process.env["NEXTLY_SECRET"] =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { definePlugin } from "@nextlyhq/plugin-sdk";
-import { isNotNull } from "@nextlyhq/plugin-sdk/db";
+import { eq, isNotNull } from "@nextlyhq/plugin-sdk/db";
 import {
+  archiveTestKit,
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
@@ -35,21 +36,18 @@ import {
 import { z } from "zod";
 
 import { usageTable } from "../ledger/tables";
+import { AI_PLUGIN_NAME } from "../name";
 import { pipelineSiteOf } from "../pipeline/register";
 import { pipelineRunner } from "../pipeline/runner";
 import { aiPlugin } from "../plugin";
 import type { AIRuntime } from "../runtime";
-import { cache, suggestions } from "../schema/tables";
+import { cache, suggestions, versionOrigins } from "../schema/tables";
 import {
   startStubModelServer,
   type StubModelServer,
 } from "../test-support/stub-model-server";
 
-import {
-  ACCEPTED_KEEP_DAYS,
-  SUGGESTION_KEEP_DAYS,
-  suggestionsPass,
-} from "./cleanup";
+import { SUGGESTION_KEEP_DAYS, suggestionsPass } from "./cleanup";
 import { suggestionsOf, type SuggestionSite } from "./started";
 import { settleRun } from "./store";
 
@@ -57,13 +55,17 @@ const SLOW = 180_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
-const PREFIX = "plugins/@nextlyhq/plugin-ai/suggestions";
+const PREFIX = "plugins/@nextlyhq/plugin-ai";
 
 type Doc = Record<string, unknown>;
 /** Who asks: a session's cookie, an API key, or nobody. */
 type Who = { cookie: string } | { bearer: string } | null;
 
-const task = (name: string, reads: string[]) => ({
+const task = (
+  name: string,
+  reads: string[],
+  resultGoesTo: "suggestion" | "draft" = "suggestion"
+) => ({
   name,
   version: 2,
   title: name,
@@ -73,7 +75,7 @@ const task = (name: string, reads: string[]) => ({
   role: "fast" as const,
   instructions: "Describe the entry in one sentence.",
   reads,
-  resultGoesTo: "suggestion" as const,
+  resultGoesTo,
   cacheable: name === "kept",
   toResult: (output: unknown) => (output as { alt: string }).alt,
 });
@@ -98,6 +100,9 @@ describe.each(getConfiguredTestDialects())(
       return started.db;
     };
     const kept = () => db().select(suggestions).all();
+    /** What AI made the entry's versions with, as `as` is answered. */
+    const versions = async (as: Who, asked = "", entry = post) =>
+      call("GET", `versions?collection=posts&entry=${entry}${asked}`, as);
     const results = async () =>
       (await db().select(usageTable).all()).map(row => row.result).sort();
 
@@ -113,9 +118,10 @@ describe.each(getConfiguredTestDialects())(
         headers["cookie"] = `${as.cookie}; nextly_csrf=${CSRF}`;
         headers["x-csrf-token"] = CSRF;
       } else if (as !== null) headers["authorization"] = `Bearer ${as.bearer}`;
-      const [pathname = ""] = `${PREFIX}${path}`.split("?");
+      const at = `${PREFIX}/${path.startsWith("versions") ? "" : "suggestions"}${path}`;
+      const [pathname = ""] = at.split("?");
       const response = await createDynamicHandlers()[method](
-        new Request(`${ORIGIN}/api/${PREFIX}${path}`, {
+        new Request(`${ORIGIN}/api/${at}`, {
           method,
           headers,
           ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
@@ -139,19 +145,26 @@ describe.each(getConfiguredTestDialects())(
         target: { collection: "posts", id: post, field },
         ...over,
       } as never) as Promise<{ suggestion?: { id: string } }>;
-    /** The newest activity line of a kind of the package's, its facts read. */
-    const lineOf = async (kind: string) => {
-      const rows = await site.adapter.select<Doc>("audit_log", {});
-      const line = rows.findLast(
-        row => row["kind"] === `nextlyhq-plugin-ai.${kind}`
+    /** The activity lines of a kind of the package's, their facts read. */
+    const linesOf = async (kind: string) =>
+      (await site.adapter.select<Doc>("audit_log", {}))
+        .filter(row => row["kind"] === `nextlyhq-plugin-ai.${kind}`)
+        .map(line => {
+          const metadata = line["metadata"];
+          return {
+            ...line,
+            metadata: (typeof metadata === "string"
+              ? JSON.parse(metadata)
+              : metadata) as Doc,
+          } as Doc & { metadata: Doc };
+        });
+    /** The one activity line of a kind about a suggestion. */
+    const lineOf = async (kind: string, id: string | undefined) => {
+      const lines = (await linesOf(kind)).filter(
+        ({ metadata }) => metadata["suggestionId"] === id
       );
-      const metadata = line?.["metadata"];
-      return {
-        ...line,
-        metadata: (typeof metadata === "string"
-          ? JSON.parse(metadata)
-          : metadata) as Doc,
-      };
+      expect(lines).toHaveLength(1);
+      return lines[0] as (typeof lines)[number];
     };
     /** `work` while one of the package's tables isn't there, so a write to it fails. */
     const whileMissing = async (table: string, work: () => Promise<void>) => {
@@ -221,6 +234,7 @@ describe.each(getConfiguredTestDialects())(
                 task("suggest", ["title"]),
                 task("from-notes", ["title", "notes"]),
                 task("kept", ["title"]),
+                task("fill", ["title"], "draft"),
               ],
             },
           }),
@@ -295,6 +309,7 @@ describe.each(getConfiguredTestDialects())(
       const edits = ["use-ai", "read-posts", "update-posts"];
       await account("editor", edits);
       await account("narrow", edits);
+      await account("leaver", edits);
       await account("reader", ["use-ai", "read-posts"]);
       for (const name of ["editor", "owner"]) {
         const { key } = await site.nextly.apiKeys.create({
@@ -325,6 +340,9 @@ describe.each(getConfiguredTestDialects())(
         .where(isNotNull(kept.table(suggestions).id));
       await kept.delete(usageTable).where(isNotNull(kept.table(usageTable).id));
       await kept.delete(cache).where(isNotNull(kept.table(cache).id));
+      await kept
+        .delete(versionOrigins)
+        .where(isNotNull(kept.table(versionOrigins).id));
     }, SLOW);
 
     afterAll(async () => {
@@ -386,7 +404,7 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
         } as never);
         expect(entry).toMatchObject({ summary: "Before" });
-        const line = await lineOf("suggestion-made");
+        const line = await lineOf("suggestion-made", suggestion?.id);
         expect(line).toMatchObject({ actorUserId: ids["editor"] });
         expect(line.metadata).toMatchObject({
           madeBy: "Docs Agent, using the site's AI",
@@ -427,9 +445,8 @@ describe.each(getConfiguredTestDialects())(
         expect((await kept()).map(row => row.id)).toEqual([suggestion?.id]);
         expect(await results()).toEqual(["discarded", "waiting"]);
         // Told in the log, as whose run took its place.
-        const line = await lineOf("suggestion-replaced");
+        const line = await lineOf("suggestion-replaced", first);
         expect(line).toMatchObject({ actorUserId: ids["owner"] });
-        expect(line.metadata).toMatchObject({ suggestionId: first });
         await Promise.all([run(), run(), run()]);
         expect(await kept()).toHaveLength(1);
         expect(
@@ -512,7 +529,7 @@ describe.each(getConfiguredTestDialects())(
         expect(first.status).toBe(200);
         expect(await kept()).toEqual([]);
         expect(await results()).toEqual(["discarded"]);
-        const line = await lineOf("suggestion-dismissed");
+        const line = await lineOf("suggestion-dismissed", id);
         expect(line).toMatchObject({ actorUserId: ids["narrow"] });
         expect(line.metadata).toMatchObject({
           madeBy: "AI (suggest, small)",
@@ -575,49 +592,45 @@ describe.each(getConfiguredTestDialects())(
             summary: "From AI",
             status: "draft",
           });
-          const [row] = await kept();
-          expect(row).toMatchObject({
-            state: "accepted",
-            reviewerId: ids["narrow"],
-            openKey: null,
-          });
-          expect(row?.reviewedAt).toBeInstanceOf(Date);
-          // The record says who and when. What was proposed is in the entry now.
-          expect(row?.proposedValue).toEqual({ value: null });
+          // The record of it takes the suggestion's place, what it proposed gone with it.
+          expect(await kept()).toEqual([]);
+          const { body } = await versions(who["editor"] ?? null);
+          expect(body["items"]).toEqual([
+            {
+              versionNo: 2,
+              field: "summary",
+              via: "accepted",
+              acceptedBy: ids["narrow"],
+              suggestionId: id,
+              madeBy: {
+                task: { owner: "@test/words", name: "suggest", version: 2 },
+                provider: "stub",
+                model: "small",
+                personId: ids["editor"],
+                agent: null,
+                runId: expect.any(String) as unknown,
+              },
+              at: expect.any(String) as unknown,
+            },
+          ]);
+          expect(JSON.stringify(body)).not.toContain("From AI");
           expect(await results()).toEqual(["kept"]);
           expect(await listed(who["editor"] ?? null)).toEqual([]);
-          const line = await lineOf("suggestion-accepted");
+          const line = await lineOf("suggestion-accepted", id);
           expect(line).toMatchObject({ actorUserId: ids["narrow"] });
           expect(line.metadata).toMatchObject({ suggestionId: id });
           // Its field is free for another.
           await run();
-          expect(await kept()).toHaveLength(2);
+          expect(await kept()).toHaveLength(1);
         },
         SLOW
       );
 
-      it(
-        "leaves its run kept, where the run's own line is written after it too",
-        async () => {
-          const { id, accept } = await waiting();
-          const runId = (await kept())[0]?.runId ?? "";
-          expect((await accept(who["editor"] ?? null)).status).toBe(200);
-          // As it stands where the accept came first: written since, as waiting.
-          const table = db().table(usageTable);
-          await db()
-            .update(usageTable, { result: "waiting" })
-            .where(isNotNull(table.id));
-          await settleRun(db(), { id, runId });
-          expect(await results()).toEqual(["kept"]);
-        },
-        SLOW
-      );
-
-      it(
-        "stands or falls with its run's line: where that can't be written the field stays as it was and the suggestion waits",
-        async () => {
+      it.each(["ai__usage", "ai__version_origins"])(
+        "stands or falls with the record of it: where %s can't be written the field stays as it was and the suggestion waits",
+        async table => {
           const { accept } = await waiting();
-          await whileMissing("ai__usage", async () => {
+          await whileMissing(table, async () => {
             const answer = await accept(who["editor"] ?? null);
             expect(answer.status).toBeGreaterThanOrEqual(500);
           });
@@ -710,28 +723,245 @@ describe.each(getConfiguredTestDialects())(
             status: "published",
           });
           expect(await results()).toEqual(["kept"]);
+          const { body } = await versions(who["editor"] ?? null);
+          expect(body["items"]).toMatchObject([
+            { versionNo: 3, via: "accepted", acceptedBy: ids["editor"] },
+          ]);
         },
         SLOW
       );
 
       it(
-        "is kept thirteen months as the record of it, then goes",
+        "leaves its run kept, also where the run's own line is written after it",
         async () => {
-          const { accept } = await waiting();
-          await accept(who["editor"] ?? null);
-          const pass = (days: number) => {
-            const now = new Date(Date.now() + days * DAY_MS);
-            return suggestionsPass(db(), now, new Date(now.getTime() + 60_000));
-          };
-          await pass(ACCEPTED_KEEP_DAYS - 1);
-          expect(await kept()).toHaveLength(1);
-          await pass(ACCEPTED_KEEP_DAYS + 1);
-          expect(await kept()).toEqual([]);
+          const { id, accept } = await waiting();
+          const runId = (await kept())[0]?.runId ?? "";
+          expect((await accept(who["editor"] ?? null)).status).toBe(200);
+          const table = db().table(usageTable);
+          await db()
+            .update(usageTable, { result: "waiting" })
+            .where(isNotNull(table.id));
+          await settleRun(db(), { runId, suggestionId: id });
           expect(await results()).toEqual(["kept"]);
         },
         SLOW
       );
     });
+
+    describe("what AI made a version with", () => {
+      it(
+        "is recorded for a run's own draft, under the version it saved, a page at a time and the newest first",
+        async () => {
+          await run("fill", { agent: { id: "agent-1", name: "Docs Agent" } });
+          await edit({ summary: "By a person" });
+          await run("fill");
+          const lines = (await linesOf("draft-saved")).filter(
+            ({ metadata }) => metadata["entryId"] === post
+          );
+          const makers = lines.map(({ metadata }) => metadata["madeBy"]);
+          expect(makers.sort()).toEqual([
+            "AI (fill, small)",
+            "Docs Agent, using the site's AI",
+          ]);
+          for (const line of lines) {
+            expect(line["actorUserId"]).toBe(ids["editor"]);
+          }
+          const as = who["editor"] ?? null;
+          const { body } = await versions(as);
+          expect(body["meta"]).toMatchObject({ total: 2, totalPages: 1 });
+          expect(body["items"]).toMatchObject([
+            { versionNo: 4, via: "draft", madeBy: { agent: null } },
+            {
+              versionNo: 2,
+              field: "summary",
+              acceptedBy: null,
+              suggestionId: null,
+              madeBy: { agent: { id: "agent-1", name: "Docs Agent" } },
+            },
+          ]);
+          const second = (await versions(as, "&limit=1&page=2")).body;
+          expect(second["items"]).toMatchObject([{ versionNo: 2 }]);
+          expect(second["meta"]).toMatchObject({ total: 2, hasNext: false });
+          // Each names its run's line in the ledger.
+          const spent = (await db().select(usageTable).all()).map(
+            ({ id }) => id
+          );
+          const named = (body["items"] as { madeBy: Doc }[]).map(
+            ({ madeBy }) => madeBy["runId"]
+          );
+          expect(named.sort()).toEqual(spent.sort());
+        },
+        SLOW
+      );
+
+      it(
+        "is told only to whoever may change the field, and a list says nothing of the rest",
+        async () => {
+          await run("fill", {}, "slogan");
+          await run("fill");
+          lockedFor = "narrow";
+          const fields = async (as: Who, asked = "") => {
+            const { body } = await versions(as, asked);
+            const { total } = body["meta"] as { total: number };
+            const items = body["items"] as Doc[];
+            return { total, fields: items.map(({ field }) => field) };
+          };
+          expect(await fields(who["editor"] ?? null)).toEqual({
+            total: 2,
+            fields: ["summary", "slogan"],
+          });
+          expect(await fields(who["narrow"] ?? null)).toEqual({
+            total: 1,
+            fields: ["summary"],
+          });
+          // One the collection no longer has, under a name nobody is asked about any more.
+          await db()
+            .update(versionOrigins, { field: "gone" })
+            .where(eq(db().table(versionOrigins).field, "slogan"));
+          expect(await fields(who["editor"] ?? null)).toEqual({
+            total: 1,
+            fields: ["summary"],
+          });
+          const reader = who["reader"] ?? null;
+          expect((await versions(reader)).body).toEqual(
+            (await versions(reader, "", "no-such-entry")).body
+          );
+          expect((await versions(null)).status).toBe(401);
+        },
+        SLOW
+      );
+
+      it(
+        "is kept for good: no clean-up takes it away, nor the end of the account that accepted it",
+        async () => {
+          const id = (await run()).suggestion?.id ?? "";
+          const leaver = who["leaver"] ?? null;
+          const shown = await call("GET", `/${id}`, leaver);
+          const accepted = await call("POST", `/${id}/accept`, leaver, {
+            seenHash: shown.body["currentHash"],
+          });
+          expect(accepted.status).toBe(200);
+          await site.nextly.users.delete({ id: ids["leaver"] ?? "" });
+          const inTenYears = new Date(Date.now() + 3650 * DAY_MS);
+          const deadline = new Date(inTenYears.getTime() + 60_000);
+          expect(await suggestionsPass(db(), inTenYears, deadline)).toBe(
+            "done"
+          );
+          const { body } = await versions(who["editor"] ?? null);
+          expect(body["items"]).toMatchObject([
+            { via: "accepted", acceptedBy: ids["leaver"], suggestionId: id },
+          ]);
+        },
+        SLOW
+      );
+
+      it(
+        "keeps a run's draft from standing where it can't be written",
+        async () => {
+          await whileMissing("ai__version_origins", async () => {
+            await expect(run("fill")).rejects.toThrow();
+          });
+          const entry = await site.nextly.findByID({
+            collection: "posts",
+            id: post,
+            status: "all",
+            overrideAccess: true,
+          } as never);
+          expect(entry).toMatchObject({ summary: "Before" });
+          await run("fill");
+          expect(await db().select(versionOrigins).all()).toHaveLength(1);
+        },
+        SLOW
+      );
+
+      it(
+        "is looked up for nobody who may not change the entry, nor for a collection the site hasn't got",
+        async () => {
+          await run("fill");
+          const reader = who["reader"] ?? null;
+          const nothing = (await versions(reader, "", "no-such-entry")).body;
+          // The table isn't there to be read, and nobody it isn't for notices.
+          await whileMissing("ai__version_origins", async () => {
+            const answer = await versions(reader);
+            expect(answer.status).toBe(200);
+            expect(answer.body).toEqual(nothing);
+          });
+          const unknown = await call(
+            "GET",
+            `versions?collection=no-such-collection&entry=${post}`,
+            who["editor"] ?? null
+          );
+          expect(unknown.status).toBe(200);
+          expect(unknown.body).toEqual(nothing);
+        },
+        SLOW
+      );
+
+      it(
+        "isn't recorded where the draft is refused",
+        async () => {
+          hookPublishes = true;
+          await expect(run("fill")).rejects.toThrow();
+          expect(await db().select(versionOrigins).all()).toEqual([]);
+        },
+        SLOW
+      );
+    });
+
+    it(
+      "goes into this site's backup with the record of versions, never into an export, and a restore puts it back in place of the one that waits now, twice over to no other effect",
+      async () => {
+        await run("fill", {}, "title");
+        const first = (await run()).suggestion?.id;
+        const kit = archiveTestKit(site);
+        const partsOf = async (plan: Parameters<typeof kit.export>[0]) =>
+          (await kit.export(plan)).parts.filter(
+            ({ plugin, name }) =>
+              plugin === AI_PLUGIN_NAME &&
+              ["suggestions", "version_origins"].includes(name)
+          );
+        const exported = await partsOf({
+          kind: "export",
+          includePersonal: true,
+        });
+        expect(exported.flatMap(({ rows }) => rows)).toEqual([]);
+        const carried = JSON.parse(
+          JSON.stringify(await partsOf({ kind: "backup" }))
+        ) as Awaited<ReturnType<typeof partsOf>>;
+        const recorded = () => db().select(versionOrigins).all();
+        const before = { kept: await kept(), recorded: await recorded() };
+        expect(before.recorded).toHaveLength(1);
+
+        const second = (await run()).suggestion?.id;
+        expect((await kept()).map(({ id }) => id)).toEqual([second]);
+        // One decided on, held from before a decision took its row away.
+        const decided = { ...before.kept[0], id: "decided", openKey: null };
+        await db().insert(suggestions, {
+          ...decided,
+          state: "accepted",
+        } as never);
+        const carriesNow = await partsOf({ kind: "backup" });
+        expect(
+          carriesNow
+            .filter(({ name }) => name === "suggestions")
+            .flatMap(({ rows }) => rows)
+            .map(({ id }) => id)
+        ).toEqual([second]);
+        await db()
+          .delete(versionOrigins)
+          .where(isNotNull(db().table(versionOrigins).id));
+        for (const _time of ["once", "again"]) {
+          await kit.importTables(carried, { sameSite: true });
+          const waits = (await kept()).filter(({ id }) => id !== "decided");
+          expect(waits).toEqual(before.kept);
+          expect(await recorded()).toEqual(before.recorded);
+        }
+        expect(before.kept.map(({ id }) => id)).toEqual([first]);
+        // The draft's run is kept, and nobody decides on the others any more.
+        expect(await results()).toEqual(["discarded", "discarded", "kept"]);
+      },
+      SLOW
+    );
 
     it(
       "is taken away once it has waited its days, with its run discarded, and not before",

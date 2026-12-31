@@ -39,9 +39,19 @@ A task's `toResult` can read other content as the person the run is for. Nextly 
 
 ## When the field changes
 
-A suggestion keeps a hash of the value its field had when the run began. While the field still holds that value, the suggestion is `waiting`; once it holds another, by an edit made while the model answered too, it is `outdated`, and `waiting` again if the field changes back. An edit to another field changes nothing.
+A suggestion keeps a hash of the value its field had when the run began. While the field still holds that value, the suggestion is `waiting`; once it holds another, by an edit made while the model answered too, it is `outdated`, and `waiting` again if the field changes back. An edit to another field leaves its state as it is.
 
-## Accept one
+## Decide on one
+
+A person deciding on a suggestion has the field's value now and the value proposed side by side, with what made it and for whom:
+
+1. **Read it.** `GET /suggestions?collection=&entry=` answers the entry's suggestions you are shown. Where one is `outdated`, somebody changed the field since: compare it with what stands there now.
+2. **Accept or dismiss it.** An accept saves the value as your draft, or live at once where the suggestion says `goesLive`. A dismissal takes the suggestion away and changes nothing in the entry.
+3. **Publish the entry** when you are ready, as after any edit of yours, where the accept is a draft. Until then visitors see what they saw before.
+
+**To take an accept back** where your draft waits beside a live entry, discard the draft, which drops every change waiting in it, or put an earlier version back from the entry's [history](/docs/versions#restoring). Where the entry's collection keeps no drafts, as after a live accept, change the field back yourself: the history, where the entry has one, holds the earlier value. The suggestion itself doesn't return; run the task again for another.
+
+## What an accept saves
 
 A signed-in person accepts a suggestion they are shown. Its value is saved in the field by their own ordinary save: their permissions, the field's rules, the site's hooks and the entry's history apply. What they may not change inside the field stays as it is, and `keptBack` names it, never its value.
 
@@ -52,7 +62,7 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
 
 `seenHash` is the `currentHash` the suggestion was answered with: it says which value the person had before them. Where the field holds another by now, the accept is refused with `409` and nothing is saved, so an edit nobody looked at is never written over.
 
-The save, the suggestion's end and its run's line stand or fall together: the package writes the last two in the save's own database transaction. An accept that is refused leaves the suggestion waiting.
+The save, the suggestion's end, its run's line and [the record of the version](/docs/ai/versions) stand or fall together: the package writes them in the save's own database transaction. An accept that is refused leaves the suggestion waiting.
 
 Only a signed-in person accepts. An API key, an agent's key or an agent's pass can't, whatever it may otherwise do for that person.
 
@@ -72,6 +82,8 @@ Each suggestion is answered with `goesLive`. Where it is `true`, tell the person
 Without it, such an accept is refused with `409` and nothing is saved. A live accept is allowed to whoever may save a change to that live entry themselves, and is judged as that save is. The answer's `live` says which of the two it was.
 
 Where the accept is a draft, it stays one: a hook that would publish the entry has it refused.
+
+A field that is the same in every language can't be changed by itself in a published entry whose collection keeps no drafts, by an accept or by any other save. Where the entry was published after the suggestion was made, the accept is refused with `409` and says what to do instead.
 
 ## The routes
 
@@ -102,4 +114,4 @@ The activity log has a line for each suggestion made, accepted, dismissed and re
 
 The run's line in the [usage ledger](/docs/ai/usage) says `waiting` until somebody decides, then `kept` for an accepted suggestion and `discarded` for one that was dismissed, replaced or not decided on.
 
-A suggestion waits 30 days. A nightly job (`ai:suggestions-cleanup`) then takes it away, and sooner where its field is no longer the collection's or its entry was deleted for good. While the entry is in the trash, the suggestion waits with it. An accepted one is kept 13 months, with who accepted it and when, and without the value it proposed.
+A suggestion waits 30 days. A nightly job (`ai:suggestions-cleanup`) then takes it away, and sooner where its field is no longer the collection's or its entry was deleted for good. While the entry is in the trash, the suggestion waits with it. An accepted one goes at once: [the record of the version it made](/docs/ai/versions) says who accepted it and when.

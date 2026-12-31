@@ -21,10 +21,14 @@
  * @module domains/ai/ai-run-suggestions
  */
 import { NextlyError } from "../../errors/nextly-error";
-import { mayChangeField } from "../../plugins/entry-write-access";
+import {
+  fieldsMayChange,
+  mayChangeField,
+} from "../../plugins/entry-write-access";
 import { fieldMayKeepPartsBack } from "../../plugins/field-parts-rules";
 import type { PluginRouteIdentity } from "../../plugins/routes/route-types";
 import type { ServiceOpts } from "../../plugins/service-opts";
+import { addressableFields } from "../../shared/addressable-fields";
 import { canonicalJson } from "../../shared/lib/canonical-json";
 import { env } from "../../shared/lib/env";
 import { keyedDigest } from "../../shared/lib/keyed-digest";
@@ -41,6 +45,7 @@ import type {
   AISuggestionRead,
 } from "./ai-contract";
 import {
+  collectionAt,
   entryAt,
   fieldAt,
   noPlace,
@@ -159,12 +164,7 @@ export async function aiSuggestionsShownTo(
   asked: readonly AISuggestionAsked[]
 ): Promise<readonly (AISuggestionShown | null)[]> {
   const { user, authenticatedScope } = identity;
-  const shown = await readDocumentIn(
-    { kind: "collection", slug: collection, id },
-    { user, authenticatedScope },
-    undefined,
-    { draft: true }
-  );
+  const shown = await entryShownTo(identity, { collection, id });
   if (shown === null) return asked.map(() => null);
   const stored = await storedEntry(collection, id);
   // The entry's own answer, the same for each of its suggestions, and asked where none waits too.
@@ -198,6 +198,43 @@ export async function aiSuggestionsShownTo(
     )
   );
   return asked.length > 0 ? answers : [];
+}
+
+/**
+ * @experimental The fields of one entry that `identity` is shown there and may change: whom the
+ * record of what AI put in a field is for. None for an entry that isn't there or that they may not
+ * read or change, and never one the collection no longer has. Told by as many reads however many
+ * fields the collection has.
+ */
+export async function aiFieldsShownTo(
+  identity: PluginRouteIdentity,
+  entry: { readonly collection: string; readonly id: string }
+): Promise<readonly string[]> {
+  const shown = await entryShownTo(identity, entry);
+  if (shown === null) return [];
+  const { fields } = await collectionAt(entry.collection);
+  const values = new Map(
+    addressableFields(fields).flatMap(each => {
+      const { name } = each as { name?: string };
+      return name !== undefined && Object.hasOwn(shown, name)
+        ? [[name, shown[name]] as const]
+        : [];
+    })
+  );
+  return [...(await fieldsMayChange(identity, entry, values))];
+}
+
+/** The entry as `identity` would edit it, any waiting draft in place, or null where they may not read it. */
+function entryShownTo(
+  { user, authenticatedScope }: PluginRouteIdentity,
+  { collection, id }: { readonly collection: string; readonly id: string }
+): Promise<Fields | null> {
+  return readDocumentIn(
+    { kind: "collection", slug: collection, id },
+    { user, authenticatedScope },
+    undefined,
+    { draft: true }
+  );
 }
 
 /** Judged where nothing was asked about, and never answered. */

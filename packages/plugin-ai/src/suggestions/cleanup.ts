@@ -9,13 +9,10 @@ import { z } from "zod";
 import type { AIRuntime } from "../runtime";
 
 import { suggestionSiteOf } from "./keep";
-import { discardLeftBehind, discardOlder, forgetAccepted } from "./store";
+import { discardLeftBehind, discardOlder } from "./store";
 
 /** How many days a suggestion waits for a person before it is taken away. */
 export const SUGGESTION_KEEP_DAYS = 30;
-
-/** How many days an accepted one is kept, as the record of who accepted it: thirteen months. */
-export const ACCEPTED_KEEP_DAYS = 396;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Suggestions taken away in one batch of the clean-up. */
@@ -40,9 +37,8 @@ const STOPPED: z.ZodType<Stopped> = z.object({
 
 /**
  * One pass of the clean-up: suggestions that have waited
- * {@link SUGGESTION_KEEP_DAYS} days, and those accepted
- * {@link ACCEPTED_KEEP_DAYS} days ago, taken away, a batch at a time, then
- * those whose field, or whose entry for good, is gone, looked at from the id
+ * {@link SUGGESTION_KEEP_DAYS} days taken away, a batch at a time, then those
+ * whose field, or whose entry for good, is gone, looked at from the id
  * `from` on. Ends once none is left or `deadline` comes, and answers where it
  * stopped then, for the next pass to go on from. At least one batch is done,
  * however late the pass starts.
@@ -55,11 +51,8 @@ export async function suggestionsPass(
   batch: number = BATCH
 ): Promise<"done" | Stopped> {
   const outOfTime = () => Date.now() >= deadline.getTime();
-  const ago = (days: number) => new Date(now.getTime() - days * DAY_MS);
-  for (;;) {
-    const waited = await discardOlder(db, ago(SUGGESTION_KEEP_DAYS), batch);
-    const kept = await forgetAccepted(db, ago(ACCEPTED_KEEP_DAYS), batch);
-    if (waited < batch && kept < batch) break;
+  const before = new Date(now.getTime() - SUGGESTION_KEEP_DAYS * DAY_MS);
+  while ((await discardOlder(db, before, batch)) === batch) {
     if (outOfTime()) return { after: from };
   }
   let after = from;

@@ -6,8 +6,9 @@
  * One routine for both, because the rule is one rule. A write that decides
  * from a lock is only worth anything inside a transaction; on SQLite the
  * adapter's transaction is what queues it behind another request's open one;
- * and a write made where a plugin's own transaction holds the deleted-people
- * lock has to join that transaction, or each waits on the other.
+ * and a write naming a person made in a plugin transaction's flow joins that
+ * transaction contained, taking turns with a deletion report made there, so
+ * neither waits on the other's lock and neither writes beside the other.
  *
  * @module domains/audit/person-write
  */
@@ -30,22 +31,31 @@ interface TransactionalDb<Db> {
 /**
  * Run `write` in the transaction its decision needs.
  *
+ * - **A write naming a person in a plugin transaction's flow**: contained in
+ *   that transaction (`runContained`) on every dialect, whether or not it
+ *   holds the deleted-people lock yet. A person's deletion report made there
+ *   takes its turn on the same queue (`reportPrincipalDeleted`), so whichever
+ *   starts first finishes before the other writes: a record that goes first
+ *   is erased by the report, and one that goes second reads the person as
+ *   deleted. Left to the adapter, the write would join the plugin's
+ *   transaction on its connection untracked, and could read the list before
+ *   the report and insert after it. Contained, a failure is rolled back to
+ *   its own savepoint: both writers record fail-safe and carry on past one,
+ *   and on PostgreSQL a failed statement left in the plugin's transaction
+ *   would abort it under the report. A row joined to a caller's transaction
+ *   is contained only once the plugin's transaction holds the lock, and
+ *   stays in its caller's transaction otherwise (`flowTransactionFor`).
  * - **SQLite**: through the adapter's transaction, which queues it behind
  *   another request's open transaction rather than letting it run inside one,
  *   whose rollback would undo it, and whose `BEGIN IMMEDIATE` holds the write
  *   lock across the decision and the write. Inside the caller's own
  *   transaction it nests there.
- * - **A plugin transaction holding the deleted-people lock** in the calling
- *   flow: inside that transaction, since one of its own would wait for the
- *   plugin's commit while the plugin waits for the write. Contained there
- *   (`runContained`): both writers record fail-safe and carry on past a
- *   failure, and on PostgreSQL a failed statement left in the plugin's
- *   transaction would abort it, so its commit would roll back the plugin's
- *   deletion and its report while the plugin was told they committed.
  * - **A write naming a person, or one taking another lock**: in a transaction
  *   of its own, which holds the lock until it commits.
  * - Otherwise directly.
  *
+ * @param needs.joinsCaller - `db` is a transaction the caller handed over,
+ *   rather than the adapter's pool.
  * @param operation - What a refused linked transaction names.
  */
 export async function runLockedWrite<Db, R>(
@@ -53,17 +63,19 @@ export async function runLockedWrite<Db, R>(
   db: unknown,
   dialect: SupportedDialect,
   write: (executor: Db) => Promise<R>,
-  needs: { namesPerson: boolean; needsLock: boolean },
+  needs: { namesPerson: boolean; needsLock: boolean; joinsCaller?: boolean },
   operation: string
 ): Promise<R> {
-  if (dialect === "sqlite") {
-    return serializeOnSqlite(adapter, () => write(db as Db));
-  }
-  const reporting = needs.namesPerson ? reportingTransaction() : undefined;
-  if (reporting) {
-    return linkedTransaction(reporting, operation).runContained(tx =>
+  const plugin = needs.namesPerson
+    ? flowTransactionFor(dialect, needs.joinsCaller === true)
+    : undefined;
+  if (plugin) {
+    return linkedTransaction(plugin, operation).runContained(tx =>
       write(tx.getDrizzle<Db>())
     );
+  }
+  if (dialect === "sqlite") {
+    return serializeOnSqlite(adapter, () => write(db as Db));
   }
   if (needs.namesPerson || needs.needsLock) {
     return (db as TransactionalDb<Db>).transaction(tx => write(tx));
@@ -72,10 +84,21 @@ export async function runLockedWrite<Db, R>(
 }
 
 /**
- * The plugin transaction the calling flow is inside, when it holds the
- * deleted-people lock; undefined otherwise.
+ * The plugin transaction a write naming a person runs contained in, if any:
+ * the one the calling flow is inside. A write joined to a caller's own
+ * transaction keeps the rule it had before every such write was contained:
+ * in the plugin's transaction only once that holds the deleted-people lock,
+ * never on SQLite, and a row whose transaction is not the plugin's is
+ * refused first where the lock is held (`refuseRowLeavingItsTransaction`).
+ * Nothing in Nextly joins a row naming a person to a caller's transaction,
+ * and a plugin's audit rows are written unjoined.
  */
-function reportingTransaction(): object | undefined {
+function flowTransactionFor(
+  dialect: SupportedDialect,
+  joinsCaller: boolean
+): object | undefined {
   const handle = pluginTransactionInFlow();
-  return handle !== undefined && holdsDeletionLock(handle) ? handle : undefined;
+  if (handle === undefined || !joinsCaller) return handle;
+  if (dialect === "sqlite") return undefined;
+  return holdsDeletionLock(handle) ? handle : undefined;
 }

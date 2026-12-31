@@ -114,10 +114,10 @@ export interface AnsweredBy {
   readonly model: string;
 }
 
-/** The suggestion a run kept, and the id its ledger row is to have, which the suggestion names. */
-export interface KeptSuggestion {
-  readonly id: string;
+/** What a run kept its result as: the id its ledger row is to have, which what was kept names, and the suggestion that waits, null for a draft. */
+export interface KeptResult {
   readonly runId: string;
+  readonly suggestionId: string | null;
 }
 
 /**
@@ -151,8 +151,8 @@ export interface RunRecord {
   readonly leftOutFields: number;
   readonly personId: string | null;
   readonly agentId: string | null;
-  /** The suggestion that waits for a person's review of this run's answer. */
-  readonly suggestion?: KeptSuggestion;
+  /** What the run kept its result as, for a task whose result goes to a draft or a suggestion. */
+  readonly kept?: KeptResult;
 }
 
 /**
@@ -221,7 +221,7 @@ export interface PipelineSteps {
     handed: HandedAnswer,
     checked: unknown,
     answeredBy: AnsweredBy
-  ): Promise<KeptSuggestion | undefined>;
+  ): Promise<KeptResult | undefined>;
   /** Records the run, however it ended; answers what the record made of it. */
   usage(record: RunRecord): Promise<RecordedRun>;
 }

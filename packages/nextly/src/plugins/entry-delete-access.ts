@@ -13,8 +13,9 @@
  * collection delete asks before its hooks run (`deleteGateOf` in the mutation
  * service): the person's grant, and a rule's row filter matched against this
  * entry, in every language it holds. No hook runs, nothing is written, and no
- * transaction is opened. An entry that does not exist answers as one the
- * person may not delete, so the answer says nothing about which ids exist.
+ * transaction is opened. An entry that does not exist, one of a collection the
+ * site hasn't got among them, answers as one the person may not delete, so the
+ * answer says nothing about which ids exist.
  *
  * @module plugins/entry-delete-access
  * @experimental
@@ -24,6 +25,7 @@ import { z } from "zod";
 import { getService } from "../di";
 import { NextlyError } from "../errors";
 import type { CollectionsHandler } from "../services/collections-handler";
+import { siteLacks } from "../services/lib/registered-content-slugs";
 
 import type { PluginRouteIdentity } from "./routes/route-types";
 
@@ -65,6 +67,7 @@ export async function mayDeleteEntry(
   if (!named.success) {
     throw NextlyError.invalidInput({ message: ENTRY_REFUSAL });
   }
+  if (await siteLacks("collection", named.data.collection)) return false;
   const handler: CollectionsHandler = getService("collectionsHandler");
   return handler.canDeleteEntry({
     collectionName: named.data.collection,
