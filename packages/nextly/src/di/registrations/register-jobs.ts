@@ -29,7 +29,11 @@ import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
 import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
 import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
 import { DataRuns } from "../../domains/data/runs/data-runs";
-import { liveRunAsReads, runAsResolver } from "../../domains/data/runs/run-as";
+import {
+  liveRunAsReads,
+  runAsResolver,
+  type RunAsSite,
+} from "../../domains/data/runs/run-as";
 import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   createDocumentLockSweepJob,
@@ -52,6 +56,7 @@ import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
 import { createMediaHashBackfillJob } from "../../domains/media/hash-backfill/backfill-job";
+import { MetaService } from "../../domains/meta";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { createNoticeSummaryEmailJob } from "../../domains/notices/notice-summary-email";
 import type { NoticesService } from "../../domains/notices/notices-service";
@@ -259,24 +264,21 @@ export function registerJobServices(ctx: RegistrationContext): void {
     "dataRunKinds",
     () => dataRunKinds
   );
-  // A run's starter is judged by this registration: its key service, on the
-  // database the run is kept in, and the rules its collections declare. Bound
-  // here rather than read from the container when the run record is built,
-  // which a plugin's context left from this registration may first ask for
-  // once the container holds another's services.
-  const rules = container.get<RBACAccessControlService>(
-    "rbacAccessControlService"
-  );
-  const runAs = () =>
-    runAsResolver(
-      liveRunAsReads(adapter, {
-        keys: {
-          keyStandingById: keyId =>
-            new ApiKeyService(adapter, logger).keyStandingById(keyId),
-        },
-        rules,
-      })
-    );
+  // A run's starter, and the key they started it on, are judged by this
+  // registration: its key service and its AI access setting, on the database
+  // the run is kept in, and the rules its collections declare. Bound here
+  // rather than read from the container when the run record is built, which a
+  // plugin's context left from this registration may first ask for once the
+  // container holds another's services.
+  const runAsSite: RunAsSite = {
+    keys: {
+      keyStandingById: (keyId, own) =>
+        new ApiKeyService(adapter, logger).keyStandingById(keyId, own),
+    },
+    meta: new MetaService(adapter, logger),
+    rules: container.get<RBACAccessControlService>("rbacAccessControlService"),
+  };
+  const runAs = () => runAsResolver(liveRunAsReads(adapter, runAsSite));
   container.registerSingleton<DataRuns>(
     "dataRuns",
     () =>

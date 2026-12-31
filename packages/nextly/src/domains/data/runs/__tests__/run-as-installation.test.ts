@@ -1,5 +1,5 @@
 /**
- * Whose grants judge a run's starter where one process holds two
+ * Whose grants and keys judge a run's starter where one process holds two
  * installations, each on its own database: the run's own, never those of the
  * one registered in the process.
  *
@@ -7,8 +7,10 @@
  * admitted on what the other installation grants the same id, or stopped for
  * what it doesn't; a rule the other installation declares read for this one's
  * collection; a key taken for a super-admin's because its maker is one
- * elsewhere; and a run record first asked for after the process moved on,
- * built on whatever is registered by then.
+ * elsewhere; a key that ended here let go on because it stands there, or
+ * stopped here because its maker is deactivated there; an agent held to the
+ * other installation's AI access; and a run record first asked for after the
+ * process moved on, built on whatever is registered by then.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +20,7 @@ import {
   type TestDb,
 } from "../../../../__tests__/fixtures/db";
 import { madeByAuthentication } from "../../../../auth/authenticated-caller";
+import { apiKeyScopeFrom } from "../../../../auth/authenticated-scope";
 import { resetSessionStandingForTests } from "../../../../auth/session/session-standing";
 import { container, type Container } from "../../../../di/container";
 import { registerJobServices } from "../../../../di/registrations/register-jobs";
@@ -25,18 +28,22 @@ import type { RegistrationContext } from "../../../../di/registrations/types";
 import { NextlyError } from "../../../../errors";
 import { definePlugin } from "../../../../plugins/plugin-context";
 import { clearInMemoryPermissionTiersForTests } from "../../../../services/lib/permissions";
+import { forgetAILock, recordAILock } from "../../../ai/ai-switch";
 import { ApiKeyService } from "../../../auth/services/api-key-service";
 import { RBACAccessControlService } from "../../../auth/services/rbac-access-control-service";
-import type { DataRuns } from "../data-runs";
+import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
+import { MetaService } from "../../../meta";
+import type { DataRuns, StartDataRun } from "../data-runs";
 import { liveRunAsReads, runAsResolver } from "../run-as";
 import { defineRunKind } from "../run-kinds";
 
 const NEEDS = { permissions: ["read-posts"] };
 
-/** One installation: its database, its key service and its access rules. */
+/** One installation: its database, its services and its access rules. */
 interface Installation {
   db: TestDb;
   keys: ApiKeyService;
+  meta: MetaService;
   rules: RBACAccessControlService;
 }
 
@@ -73,6 +80,7 @@ async function installation(
   return {
     db,
     keys: new ApiKeyService(db.adapter, testLogger),
+    meta: new MetaService(db.adapter, testLogger),
     rules: new RBACAccessControlService(),
   };
 }
@@ -81,21 +89,66 @@ async function installation(
 function register(site: Installation): void {
   container.registerSingleton("adapter", () => site.db.adapter);
   container.registerSingleton("apiKeyService", () => site.keys);
+  container.registerSingleton("metaService", () => site.meta);
   container.registerSingleton("rbacAccessControlService", () => site.rules);
 }
 
 /** Judges `u1`, on a key or none, for a run `site` holds. */
 async function judged(site: Installation, keyId: string | null = null) {
   const answer = await runAsResolver(
-    liveRunAsReads(site.db.adapter, { keys: site.keys, rules: site.rules })
+    liveRunAsReads(site.db.adapter, {
+      keys: site.keys,
+      meta: site.meta,
+      rules: site.rules,
+    })
   ).resolve({ startedBy: "u1", keyId }, NEEDS);
   return answer.stands ? "stands" : answer.cause;
 }
 
+/** Keeps in `site` the key `id` of `u1`'s, acting with all they hold. */
+async function keyIn(
+  site: Installation,
+  id: string,
+  mark: { isActive?: boolean; forAgent?: boolean } = {}
+): Promise<string> {
+  await site.db.db.insert(site.db.schema.apiKeys).values({
+    id,
+    name: id,
+    keyHash: id,
+    keyPrefix: id,
+    tokenType: "full-access",
+    userId: "u1",
+    isActive: true,
+    expiresAt: new Date(Date.now() + 3_600_000),
+    ...mark,
+  });
+  return id;
+}
+
+/** Sets `site`'s AI access, as Settings stores it. */
+function aiAccess(site: Installation, level: "off" | "full"): Promise<void> {
+  return site.meta.upsert(AI_ACCESS_META_KEY, {
+    changeId: `level-${level}`,
+    level,
+    changedAt: new Date().toISOString(),
+    changedBy: null,
+    via: "settings",
+  });
+}
+
+/** Two installations where `u1` may do what the run needs, the other one registered. */
+async function bothGranting(): Promise<void> {
+  own = await installation("reader");
+  other = await installation("reader");
+  register(other);
+}
+
 beforeEach(() => {
   setAside = container.detach();
-  // As a finished start leaves the process: the key's maker is looked up there.
+  // As a finished start leaves the process, so a check asked of the process
+  // answers for the installation registered there.
   vi.stubGlobal("__nextly_isRegistered", true);
+  recordAILock({ environment: {} });
   clearInMemoryPermissionTiersForTests();
   resetSessionStandingForTests();
 });
@@ -104,6 +157,7 @@ afterEach(async () => {
   container.clear();
   container.restore(setAside);
   vi.unstubAllGlobals();
+  forgetAILock();
   clearInMemoryPermissionTiersForTests();
   resetSessionStandingForTests();
   await own.db.close();
@@ -141,21 +195,98 @@ describe("a starter judged while another installation is registered", () => {
     own = await installation("nothing");
     other = await installation("super-admin");
     register(other);
-    const keyIn = async (site: Installation) => {
-      const id = `key-${site === own ? "own" : "other"}`;
-      await site.db.db.insert(site.db.schema.apiKeys).values({
-        id,
-        name: id,
-        keyHash: id,
-        keyPrefix: id,
-        tokenType: "full-access",
-        userId: "u1",
-        isActive: true,
-      });
-      return id;
+    expect(await judged(own, await keyIn(own, "key-own"))).toBe(
+      "missing-permission"
+    );
+    expect(await judged(other, await keyIn(other, "key-other"))).toBe("stands");
+  });
+});
+
+describe("the key a run was started on, judged while another installation is registered", () => {
+  it("judges a key by its row in the run's installation", async () => {
+    await bothGranting();
+    const key = await keyIn(own, "one-key", { isActive: false });
+    await keyIn(other, "one-key");
+    expect(await judged(own, key)).toBe("key-revoked");
+    expect(await judged(other, key)).toBe("stands");
+    register(own);
+    expect(await judged(other, key)).toBe("stands");
+  });
+
+  it("goes on with a key whose maker is deactivated only in the other installation", async () => {
+    await bothGranting();
+    const key = await keyIn(own, "one-key");
+    await keyIn(other, "one-key");
+    await other.db.db.update(other.db.schema.users).set({ isActive: false });
+    expect(await judged(own, key)).toBe("stands");
+    expect(await judged(other, key)).toBe("account-inactive");
+  });
+
+  it("holds an agent's key to the AI access of the run's installation", async () => {
+    await bothGranting();
+    const key = await keyIn(own, "one-key", { forAgent: true });
+    await keyIn(other, "one-key", { forAgent: true });
+    await aiAccess(own, "off");
+    await aiAccess(other, "full");
+    expect(await judged(own, key)).toBe("ai-access-off");
+    expect(await judged(other, key)).toBe("stands");
+    register(own);
+    expect(await judged(other, key)).toBe("stands");
+  });
+});
+
+describe("a starter whose roles can't be read in the run's installation", () => {
+  /** `value`, with what `changed` names read from there instead. */
+  function withChanged<T extends object>(
+    value: T,
+    changed: Record<string, unknown>
+  ): T {
+    return new Proxy(value, {
+      get(target, name) {
+        if (typeof name === "string" && name in changed) return changed[name];
+        const held: unknown = Reflect.get(target, name, target);
+        return typeof held === "function" ? held.bind(target) : held;
+      },
+    });
+  }
+
+  /** `site`'s database, where only the question whether a role is super-admin fails. */
+  function superAdminUnreadable(site: Installation): TestDb["adapter"] {
+    const { adapter } = site.db;
+    return withChanged(adapter, {
+      getDrizzle: (...asked: Parameters<typeof adapter.getDrizzle>) => {
+        const db = adapter.getDrizzle<{
+          select(columns?: Record<string, unknown>): unknown;
+        }>(...asked);
+        return withChanged(db, {
+          select: (columns?: Record<string, unknown>) => {
+            if (Object.keys(columns ?? {}).join() === "id") {
+              throw new Error("database is busy");
+            }
+            return db.select(columns);
+          },
+        });
+      },
+    });
+  }
+
+  it("is left unjudged, never found lacking what a super-admin holds", async () => {
+    own = await installation("super-admin");
+    other = await installation("super-admin");
+    register(other);
+    const key = await keyIn(own, "one-key");
+    expect([await judged(own), await judged(own, key)]).toEqual([
+      "stands",
+      "stands",
+    ]);
+    const adapter = superAdminUnreadable(own);
+    const busy: Installation = {
+      ...own,
+      db: { ...own.db, adapter },
+      keys: new ApiKeyService(adapter, testLogger),
     };
-    expect(await judged(own, await keyIn(own))).toBe("missing-permission");
-    expect(await judged(other, await keyIn(other))).toBe("stands");
+    await expect(judged(busy)).rejects.toThrow("database is busy");
+    await expect(judged(busy, key)).rejects.toThrow("database is busy");
   });
 });
 
@@ -188,14 +319,20 @@ describe("a run started from a registration the process has moved on from", () =
     } as unknown as RegistrationContext);
   }
 
-  /** Starts a run as `u1` on the run record `services` holds, asked for only now. */
-  async function started(services: Container): Promise<string> {
+  /**
+   * Starts a run as `u1`, signed in to the admin unless `as` says otherwise,
+   * on the run record `services` holds, asked for only now.
+   */
+  async function started(
+    services: Container,
+    as: StartDataRun["as"] = madeByAuthentication({ user: { id: "u1" } })
+  ): Promise<string> {
     const runs = services.get<DataRuns>("dataRuns");
     return runs
       .start({
         kind: "acme-billing.export",
         input: {},
-        as: madeByAuthentication({ user: { id: "u1" } }),
+        as,
       })
       .then(
         run => run.state,
@@ -221,5 +358,32 @@ describe("a run started from a registration the process has moved on from", () =
     registerRuns(other);
     expect(await started(earlier)).toBe("FORBIDDEN");
     expect(await started(container)).toBe("queued");
+  });
+
+  it("holds a starter on an agent's key to the AI access of the installation the run began on", async () => {
+    own = await installation("reader");
+    other = await installation("reader");
+    registerRuns(own);
+    const earlier = container.detach();
+    registerRuns(other);
+    const apiKeyId = await keyIn(own, "one-key", { forAgent: true });
+    await keyIn(other, "one-key", { forAgent: true });
+    const onKey = () =>
+      madeByAuthentication({
+        user: { id: "u1" },
+        authenticatedScope: apiKeyScopeFrom({
+          grants: [],
+          roles: [],
+          apiKeyId,
+        }),
+      });
+    await aiAccess(own, "full");
+    await aiAccess(other, "off");
+    expect(await started(earlier, onKey())).toBe("queued");
+    expect(await started(container, onKey())).toBe("FORBIDDEN");
+    await aiAccess(own, "off");
+    await aiAccess(other, "full");
+    expect(await started(earlier, onKey())).toBe("FORBIDDEN");
+    expect(await started(container, onKey())).toBe("queued");
   });
 });

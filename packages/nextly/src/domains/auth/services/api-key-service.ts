@@ -62,7 +62,10 @@ import {
   apiKeyScopeFrom,
   type GrantedPermission,
 } from "../../../auth/authenticated-scope";
-import { accountIsActive } from "../../../auth/session/session-standing";
+import {
+  accountIsActive,
+  readSessionStanding,
+} from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
 import { isMissingColumnError } from "../../../database/missing-column";
@@ -116,6 +119,7 @@ import {
   rowLockServer,
   type AuditEventKind,
 } from "../../audit/audit-log-writer";
+import type { MetaService } from "../../meta/services/meta-service";
 import type { LastSuperAdminTx } from "../../users/services/last-super-admin";
 import { isPublishWithoutReview } from "../../workflows/permissions";
 import { closeApiKeyExpiryAlert } from "../api-key-expiry-alerts";
@@ -1835,9 +1839,23 @@ export class ApiKeyService extends BaseService {
    * Reads the key's row every time, as authentication does, and the creator's
    * standing through the same account-standing cache. Records no use: nothing
    * was presented. A failed read throws.
+   *
+   * With `own`, for work that belongs to one installation while another may be
+   * the one registered in the process, nothing is asked of the process: the
+   * creator's account is read on this service's own database, past the cache,
+   * and the AI access setting through `own.meta`.
    */
-  async keyStandingById(keyId: string): Promise<ApiKeyStanding> {
-    const judged = await this.judgedKey(eq(this.apiKeysTable.id, keyId));
+  async keyStandingById(
+    keyId: string,
+    own?: { meta: Pick<MetaService, "getEntry"> }
+  ): Promise<ApiKeyStanding> {
+    const judged = await this.judgedKey(
+      eq(this.apiKeysTable.id, keyId),
+      own === undefined
+        ? accountIsActive
+        : async userId =>
+            (await readSessionStanding(userId, this.adapter))?.isActive === true
+    );
     if (judged.verdict !== "active") return { verdict: judged.verdict };
     const { row, expiresAt } = judged;
     // A marked key is refused while AI access is Off, as REST authentication
@@ -1846,7 +1864,8 @@ export class ApiKeyService extends BaseService {
     // setting that can't be read throws, and the run is refused.
     if (
       Boolean(row.forAgent) &&
-      (await agentKeyRefusalNow(getService("metaService"))) !== null
+      (await agentKeyRefusalNow(own?.meta ?? getService("metaService"))) !==
+        null
     ) {
       return { verdict: "ai-access-off" };
     }
@@ -1879,9 +1898,13 @@ export class ApiKeyService extends BaseService {
    *
    * Shared, so the key a raw-key authentication refuses is the key a lookup
    * by id refuses, for the same cause; two copies of these checks would agree
-   * on the day they were written and drift after.
+   * on the day they were written and drift after. `isActive` says how the
+   * creator's account is read.
    */
-  private async judgedKey(where: SQL): Promise<JudgedKey> {
+  private async judgedKey(
+    where: SQL,
+    isActive: (userId: string) => Promise<boolean> = accountIsActive
+  ): Promise<JudgedKey> {
     const rows = await this.keyStandingRows(where);
 
     if (rows.length === 0) return { verdict: "unknown" };
@@ -1905,7 +1928,7 @@ export class ApiKeyService extends BaseService {
     // refused at once on the instance that made it and within the cache's
     // lifetime elsewhere. A failed read throws rather than admitting the key.
     const standingAskedAt = performance.now();
-    if (!(await accountIsActive(row.userId))) {
+    if (!(await isActive(row.userId))) {
       return { verdict: "creator-inactive" };
     }
     return { verdict: "active", row, expiresAt, standingAskedAt };

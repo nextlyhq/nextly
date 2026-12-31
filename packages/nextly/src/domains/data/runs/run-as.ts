@@ -36,6 +36,7 @@
  * @module domains/data/runs/run-as
  */
 
+import { withLookupsThatFail } from "../../../auth/access/lookup-failures";
 import { holdsPermissionAnswer } from "../../../auth/access/route-gate-adapters";
 import { apiKeyScopeFrom, scopeKeyId } from "../../../auth/authenticated-scope";
 import { getRBACService } from "../../../auth/code-access";
@@ -62,6 +63,7 @@ import {
   executorOf,
   type UsersReadDb,
 } from "../../jobs/job-run-as";
+import type { MetaService } from "../../meta/services/meta-service";
 
 import type { RunAsCaller, RunAsNeeds, RunJson } from "./run-kinds";
 
@@ -219,10 +221,16 @@ async function standingStarter(
   };
 }
 
-/** The services of the installation a run belongs to that judge its starter. */
+/**
+ * The services of the installation a run belongs to that judge its starter and
+ * the key they started it on. Each is named, so an installation that hands in
+ * its own leaves none to the process.
+ */
 export interface RunAsSite {
   /** Looks up the key a run was started on. */
   keys: Pick<ApiKeyService, "keyStandingById">;
+  /** Where the AI access setting is kept. */
+  meta: Pick<MetaService, "getEntry">;
   /** The access rules the installation's collections and Singles declare. */
   rules: Pick<RBACAccessControlService, "getRegisteredTarget">;
 }
@@ -232,23 +240,32 @@ export interface RunAsSite {
  * on `db` (the jobs runner's run-as reads), the key service's lookup by id,
  * and the one access decision for a permission, which reads the person's
  * roles and permissions on `db` too. An installation hands in its own
- * services, so its runs are judged by its own keys, grants and rules, also
- * while another installation is the one registered in the process; left out,
- * as the command line leaves them, they are the process's.
+ * services, so its runs are judged by its own keys, AI access, grants and
+ * rules, also while another installation is the one registered in the process;
+ * left out, as the command line leaves them, they are the process's. A lookup
+ * that fails throws rather than reading as something not held.
  */
 export function liveRunAsReads(db: UsersReadDb, site?: RunAsSite): RunAsReads {
   const people = databaseRunAs(db);
   return {
     person: userId => resolveRunAs(people, userId),
     keyStanding: keyId =>
-      (site?.keys ?? getService("apiKeyService")).keyStandingById(keyId),
+      // A key's grants rest on its maker's roles: roles that can't be read
+      // leave the key unjudged, not a key that holds less.
+      withLookupsThatFail(() =>
+        site === undefined
+          ? getService("apiKeyService").keyStandingById(keyId)
+          : site.keys.keyStandingById(keyId, { meta: site.meta })
+      ),
     holds: (caller, permission) =>
-      holdsPermissionAnswer(
-        permission,
-        readAccessCaller(caller),
-        site === undefined ? getRBACService() : site.rules,
-        // Asked for on each check: a schema change replaces the handle.
-        executorOf(db)
+      withLookupsThatFail(() =>
+        holdsPermissionAnswer(
+          permission,
+          readAccessCaller(caller),
+          site === undefined ? getRBACService() : site.rules,
+          // Asked for on each check: a schema change replaces the handle.
+          executorOf(db)
+        )
       ),
   };
 }
