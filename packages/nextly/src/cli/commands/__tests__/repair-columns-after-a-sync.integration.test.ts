@@ -342,11 +342,13 @@ describe.each(getConfiguredTestDialects())(
       expect(await columns()).toEqual(before);
     }, 300_000);
 
+    // `author` alone: PostgreSQL and MySQL have no conversion Nextly runs for a float becoming an
+    // integer again, so `rating` goes back only on a person's answer, which the report says.
     it("leaves nothing to report once db:sync has taken the table back, as the report offers", async () => {
       await migrated(MIGRATED, "first");
       await entry();
       const asMigrated = await columns();
-      await synced(NEWER);
+      await synced({ ...MIGRATED, author: false });
       expect(await columns()).not.toEqual(asMigrated);
       await synced(MIGRATED);
       const run = await repair(MIGRATED, false);

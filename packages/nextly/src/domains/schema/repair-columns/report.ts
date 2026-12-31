@@ -490,7 +490,7 @@ function describePending(
         : `moves from ${pending.renamedFrom}, ${change}`;
   // Changed by a sync of a configuration that is not this one, which alone can write its migration.
   if (pending.registered !== null) {
-    return ` ${what}; it is ${describeState(pending.registered)}, as \`nextly db:sync\` or a \`next dev\` reload of another configuration left it. To keep that, run \`nextly migrate:create --name="<migration-name>"\`, then \`nextly migrate\`, from that configuration. To go back to this one, run \`nextly db:sync\`.`;
+    return ` ${what}; it is ${describeState(pending.registered)}, as \`nextly db:sync\` or a \`next dev\` reload of another configuration left it. To keep that, run \`nextly migrate:create --name="<migration-name>"\`, then \`nextly migrate\`, from that configuration. To go back to this one, run \`nextly db:sync\` at a terminal, which asks before a change that needs an answer.`;
   }
   // `migrate:create` refuses to write a migration with no name, so the step names one.
   return ` ${what}. Run \`nextly migrate:create --name="<migration-name>"\`, then \`nextly migrate\`.`;

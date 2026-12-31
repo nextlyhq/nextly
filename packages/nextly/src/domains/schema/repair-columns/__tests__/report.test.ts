@@ -495,7 +495,7 @@ describe("a fact an outcome does not have is null in the record and absent from 
     });
     expectNull(r, ["expected", "missing", ...UNCLASSED]);
     expect(formatRecord(r)).toBe(
-      'collection "posts", field "links" (dc_posts.links) [pending a migration]: int4 NOT NULL as applied, int4 NOT NULL as configured; it is float8 NULL, as `nextly db:sync` or a `next dev` reload of another configuration left it. To keep that, run `nextly migrate:create --name="<migration-name>"`, then `nextly migrate`, from that configuration. To go back to this one, run `nextly db:sync`.'
+      'collection "posts", field "links" (dc_posts.links) [pending a migration]: int4 NOT NULL as applied, int4 NOT NULL as configured; it is float8 NULL, as `nextly db:sync` or a `next dev` reload of another configuration left it. To keep that, run `nextly migrate:create --name="<migration-name>"`, then `nextly migrate`, from that configuration. To go back to this one, run `nextly db:sync` at a terminal, which asks before a change that needs an answer.'
     );
   });
 
