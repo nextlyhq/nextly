@@ -8,8 +8,8 @@
  *   secret, and keys sealed under a secret since retired (the plugin settings,
  *   the key naming deleted people and the plugins' digest keys in
  *   `nextly_meta`, and held messages in the email queue);
- * - the setup token, made where no administrator exists and cleared where one
- *   does;
+ * - the setup token's clearing, where an administrator exists (a start never
+ *   makes one);
  * - on SQLite, the database file's journal mode;
  * - after the start completes, the email templates' reconciliation (with the
  *   media usage and the meta rows it records) and, on SQLite, the one-time
@@ -23,8 +23,8 @@
  *
  * - With a plugin setting newly marked secret, a retired secret configured
  *   and no administrator: every write is one of the start's own, and the
- *   seals and the setup token are among them, so the classifier is shown to
- *   see them.
+ *   seals are among them, so the classifier is shown to see them. No setup
+ *   token is among them: a start with no administrator makes none.
  * - With none of these (an administrator, a setup token left stored, nothing
  *   sealed under a retired secret): no write at all but the setup token's
  *   clearing and the work after the start.
@@ -299,10 +299,11 @@ describe.each(getConfiguredTestDialects())(
 
       const { classes, unlisted } = classify(calls);
       expect(unlisted).toEqual([]);
-      // The classifier sees the writes it allows: the seals, and the token
-      // made for an install with no administrator.
+      // The classifier sees the writes it allows: the seals. It sees a setup
+      // token's write too (the case below), and a start with no administrator
+      // makes none.
       expect(classes).toContain("secret seal");
-      expect(classes).toContain("setup token");
+      expect(classes).not.toContain("setup token");
     }, 240_000);
 
     it("with none of these, writes nothing but the setup token's clearing and the work after the start", async () => {
