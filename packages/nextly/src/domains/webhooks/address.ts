@@ -158,8 +158,9 @@ export function withoutWebhookUrl(text: string, url: string): string {
  * request back quotes it, so what a delivery records and what a test send
  * reports would otherwise hand back what every read of the endpoint hides.
  *
- * Each value comes out as it was sent and as a JSON string spells it, since an
- * echo is usually JSON; the longest spelling first, so a shorter one never
+ * Each value comes out in every spelling a reply can quote it in
+ * (`headerValueSpellings`), each as it is and as a JSON string spells it, since
+ * an echo is usually JSON; the longest spelling first, so a shorter one never
  * leaves the tail of a longer one behind. A value shorter than
  * `KEY_PART_MIN_LENGTH` stays, as a short part of the address does: taking it
  * out would garble unrelated words in the text.
@@ -172,6 +173,7 @@ export function withoutHeaderValues(
   const spellings = [
     ...new Set(
       Object.values(headers)
+        .flatMap(headerValueSpellings)
         .filter(value => value.length >= KEY_PART_MIN_LENGTH)
         .flatMap(value => [value, JSON.stringify(value).slice(1, -1)])
     ),
@@ -180,6 +182,61 @@ export function withoutHeaderValues(
     (out, spelling) => out.split(spelling).join(REDACTED_HEADER_VALUE),
     text
   );
+}
+
+/** HTTP whitespace at either end of a header value, which fetch strips before sending it. */
+const EDGE_WHITESPACE = /^[\t\n\r ]+|[\t\n\r ]+$/g;
+
+/** A value with an authorization scheme: the scheme's one word, then its credentials. */
+const SCHEMED = /^(\S+)[\t ]+(\S.*)$/s;
+
+/**
+ * The authorization schemes whose credentials a receiver reads out of the header. Only these are
+ * split: a value such as a user agent's `My Agent 1.0` carries no credentials to take out.
+ */
+const AUTH_SCHEMES = new Set([
+  "basic",
+  "bearer",
+  "token",
+  "digest",
+  "apikey",
+  "key",
+]);
+
+/**
+ * The spellings of a stored header value a reply can quote: as stored; as fetch sends it, without
+ * leading and trailing spaces and tabs; and, where it carries an authorization scheme
+ * (`Bearer <token>`), its credentials alone, as a receiver that reads them echoes them, with a
+ * `Basic` value's decoded `user:password` and its password alone. Other changes a receiver might
+ * make (another case, inner whitespace folded, another encoding) are not followed.
+ */
+function headerValueSpellings(value: string): string[] {
+  const sent = value.replace(EDGE_WHITESPACE, "");
+  const schemed = SCHEMED.exec(sent);
+  const [, scheme = "", credentials = ""] = schemed ?? [];
+  if (!AUTH_SCHEMES.has(scheme.toLowerCase())) return [value, sent];
+  return [
+    value,
+    sent,
+    credentials,
+    ...(scheme.toLowerCase() === "basic" ? basicCredentials(credentials) : []),
+  ];
+}
+
+/**
+ * A `Basic` value's credentials decoded, `user:password`, and the password alone; none where the
+ * credentials are not base64 of text holding a colon.
+ */
+function basicCredentials(credentials: string): string[] {
+  const decoded = Buffer.from(credentials, "base64").toString("utf8");
+  // Compared without the `=` padding, which a receiver decodes the value with or without.
+  const unpadded = (base64: string) => base64.replace(/=+$/, "");
+  const exact =
+    unpadded(Buffer.from(decoded, "utf8").toString("base64")) ===
+    unpadded(credentials);
+  const colon = decoded.indexOf(":");
+  if (!exact || colon < 0) return [];
+  return [decoded, decoded.slice(colon + 1)];
 }
 
 /** A path segment percent-decoded, or as it is when it does not decode. */

@@ -257,7 +257,11 @@ describe("withoutHeaderValues", () => {
   });
 
   it("takes out a value stored with leading or trailing spaces or tabs, as it was sent: trimmed", () => {
-    for (const stored of [`${CREDENTIAL} `, `\t${CREDENTIAL}`, ` ${CREDENTIAL}\t `]) {
+    for (const stored of [
+      `${CREDENTIAL} `,
+      `\t${CREDENTIAL}`,
+      ` ${CREDENTIAL}\t `,
+    ]) {
       const out = withoutHeaderValues(`got authorization: ${CREDENTIAL}`, {
         Authorization: stored,
       });
@@ -276,22 +280,27 @@ describe("withoutHeaderValues", () => {
 
   // A receiver that reads the credential out of the header can echo it without its scheme.
   it("takes out the credentials of a value with an authorization scheme, echoed without it", () => {
-    const out = withoutHeaderValues(
-      "token: receiver-credential-0123456789",
-      { Authorization: CREDENTIAL }
-    );
+    const out = withoutHeaderValues("token: receiver-credential-0123456789", {
+      Authorization: CREDENTIAL,
+    });
     expect(out).toBe(`token: ${REDACTED_HEADER_VALUE}`);
   });
 
   it("takes out a Basic value's user and password, and the password alone, as a receiver decodes them", () => {
-    const basic = `Basic ${Buffer.from("hook-user:hook-password-0123").toString("base64")}`;
-    const out = withoutHeaderValues(
-      "pair hook-user:hook-password-0123, password hook-password-0123",
-      { Authorization: basic }
+    const padded = Buffer.from("hook-user:hook-password-0123").toString(
+      "base64"
     );
-    expect(out).toBe(
-      `pair ${REDACTED_HEADER_VALUE}, password ${REDACTED_HEADER_VALUE}`
-    );
+    expect(padded).toMatch(/=$/);
+    // Stored with its padding or without: a receiver decodes both alike.
+    for (const credentials of [padded, padded.replace(/=+$/, "")]) {
+      const out = withoutHeaderValues(
+        "pair hook-user:hook-password-0123, password hook-password-0123",
+        { Authorization: `Basic ${credentials}` }
+      );
+      expect(out, credentials).toBe(
+        `pair ${REDACTED_HEADER_VALUE}, password ${REDACTED_HEADER_VALUE}`
+      );
+    }
   });
 
   it("leaves a scheme's short credentials, and a Basic value that is not base64, where they are", () => {
