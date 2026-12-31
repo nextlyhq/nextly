@@ -48,6 +48,7 @@ import { signAccessTokenWithExpiry } from "../jwt/sign";
 import {
   readAccessToken,
   refused,
+  type AccessClaims,
   type CliCredentialRefusal,
 } from "./access-claims";
 import { aiAppCeilingFrom, type AiAppCeiling } from "./ai-app-ceiling";
