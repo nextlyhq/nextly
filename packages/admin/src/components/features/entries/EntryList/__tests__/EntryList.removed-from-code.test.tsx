@@ -233,6 +233,22 @@ describe("EntryList for a collection removed from code", () => {
     expect(screen.queryByPlaceholderText(/search pages/i)).toBeNull();
   });
 
+  it("does not ask for the entries of one whose table was lost, or that a stopped attempt dropped", () => {
+    const migration = "20261027_120000_drop_pages.sql";
+    for (const state of [
+      { state: "table-lost" },
+      { state: "retirement-unfinished", migration },
+      { state: "attempt-stopped", migration, mainTablePresent: false },
+    ] as const) {
+      collection = pages(state);
+      const { unmount } = renderWithProviders(
+        <EntryList collectionSlug="pages" />
+      );
+      expect(entriesAsked.at(-1)?.enabled).toBe(false);
+      unmount();
+    }
+  });
+
   it("still asks for the entries of one whose table exists", () => {
     collection = pages({ state: "not-dropped" });
     renderWithProviders(<EntryList collectionSlug="pages" />);

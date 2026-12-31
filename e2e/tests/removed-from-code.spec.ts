@@ -7,7 +7,13 @@
  *   then `nextly migrate`;
  * - a written drop not yet applied: `nextly migrate`, naming the file;
  * - half-retired (an applied migration dropped the main table, the registry
- *   row remains): an earlier release left it part-retired, and `nextly prune`.
+ *   row remains): an earlier release left it part-retired, and `nextly prune`;
+ * - an attempt to apply the drop that stopped part way: `nextly
+ *   migrate:resolve`, naming the file;
+ * - an applied drop whose retirement is not finished: `nextly migrate`, naming
+ *   the file;
+ * - the main table lost outside a migration, with no drop written and with one
+ *   not applied: `nextly migrate:status`, and no other step.
  *
  * Each state is checked on the navigation, the list screen and the edit
  * screen, for a collection and a Single, and the edit screens offer nothing
@@ -27,6 +33,8 @@ import { STORAGE_STATE } from "../global-setup";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import {
+  keepsTables,
+  REMOVED_STATES,
   stageRemovedEntities,
   stepFor,
   unstageRemovedEntities,
@@ -78,6 +86,11 @@ async function expectNotice(
   await expect(notice).toBeVisible({ timeout: 30_000 });
   await expect(notice).toContainText(`“${label}” ${NOT_IN_CONFIGURATION}`);
   await expect(notice).toContainText(stepFor(staged));
+  if (staged.state === "lost" || staged.state === "lostpending") {
+    // Applying a written drop would fail on the missing table, so the notice
+    // names neither it nor any other step.
+    await expect(notice.locator("code")).toHaveText(["nextly migrate:status"]);
+  }
 }
 
 /** Nothing on an editor that would write: no leading action, no save. */
@@ -87,7 +100,7 @@ async function expectNoWrites(page: Page): Promise<void> {
   await expect(page.getByRole("button", { name: /^publish/i })).toHaveCount(0);
 }
 
-for (const state of ["kept", "pending", "half"] as const) {
+for (const state of REMOVED_STATES) {
   test.describe(`removed from code, ${state}`, () => {
     test("the collection is marked in the navigation, with its step", async ({
       page,
@@ -116,7 +129,7 @@ for (const state of ["kept", "pending", "half"] as const) {
       await expectNotice(page, staged, staged.collection.label);
       await expect(page.getByRole("button", { name: /^new /i })).toHaveCount(0);
       await expect(page.getByRole("checkbox")).toHaveCount(0);
-      if (state !== "half") {
+      if (keepsTables(state)) {
         // Its entry is still listed: reads are served while the table exists.
         // Named exactly: the row's actions cell is named for the row too
         // ("Actions for Removed tag …").
@@ -136,7 +149,7 @@ for (const state of ["kept", "pending", "half"] as const) {
       );
       await expectNotice(page, staged, staged.collection.label);
       await expectNoWrites(page);
-      if (state !== "half") {
+      if (keepsTables(state)) {
         await expect(
           page.locator("main").getByRole("textbox").first()
         ).not.toBeEditable();

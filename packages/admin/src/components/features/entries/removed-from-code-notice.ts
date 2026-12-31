@@ -43,9 +43,22 @@ export function removedEntityHasNoTable(
   entity: RemovedFromCodeMark | null | undefined
 ): boolean {
   return (
-    isRemovedFromCode(entity) &&
-    entity?.removedFromCodeState?.state === "half-retired"
+    isRemovedFromCode(entity) && stateHasNoTable(entity?.removedFromCodeState)
   );
+}
+
+/** Whether `state` says the main table is gone. */
+function stateHasNoTable(state: RemovedFromCodeState | undefined): boolean {
+  switch (state?.state) {
+    case "half-retired":
+    case "retirement-unfinished":
+    case "table-lost":
+      return true;
+    case "attempt-stopped":
+      return !state.mainTablePresent;
+    default:
+      return false;
+  }
 }
 
 /** The step a state names. */
@@ -69,6 +82,28 @@ function stepFor(state: RemovedFromCodeState | undefined): NoticePart[] {
         { code: state.migration },
         ".",
       ];
+    case "attempt-stopped":
+      return [
+        "An attempt to apply ",
+        { code: state.migration },
+        ", which retires it, stopped, or is still running. If it stopped, finish or reverse by hand what it ran, then record which with ",
+        { code: "nextly migrate:resolve" },
+        ".",
+      ];
+    case "retirement-unfinished":
+      return [
+        "The migration ",
+        { code: state.migration },
+        " dropped its table, and its retirement is not finished. Run ",
+        { code: "nextly migrate" },
+        " to finish it.",
+      ];
+    case "table-lost":
+      return [
+        "Its table was lost outside a migration. Run ",
+        { code: "nextly migrate:status" },
+        ", which reports it.",
+      ];
     case "half-retired":
       return [
         "An earlier release left it part-retired: a migration dropped its table, and some of its records remain. Run ",
@@ -84,6 +119,23 @@ function stepFor(state: RemovedFromCodeState | undefined): NoticePart[] {
   }
 }
 
+/**
+ * What can still be done with the entity's content, as the summary's last
+ * sentence. Nothing where the main table is gone. After an attempt that
+ * stopped part way, only that it cannot be changed: the attempt may have
+ * dropped a table the read needs beside the main one.
+ */
+function access(
+  entity: RemovedEntity,
+  state: RemovedFromCodeState | undefined
+): string {
+  if (stateHasNoTable(state)) return "";
+  const what = entity.kind === "single" ? "It" : "Its entries";
+  return state?.state === "attempt-stopped"
+    ? ` ${what} cannot be changed.`
+    : ` ${what} can be read, but not changed.`;
+}
+
 /** The notice for `entity` in `state`. */
 export function removedFromCodeNotice(
   entity: RemovedEntity,
@@ -92,18 +144,10 @@ export function removedFromCodeNotice(
   if (state?.state === "plugin-removed")
     return pluginRemovedNotice(entity, state.plugin);
   const noun = entity.kind === "single" ? "Single" : "collection";
-  const readable = removedEntityHasNoTable({
-    removedFromCode: true,
-    ...(state === undefined ? {} : { removedFromCodeState: state }),
-  })
-    ? ""
-    : entity.kind === "single"
-      ? " It can be read, but not changed."
-      : " Its entries can be read, but not changed.";
   return {
     summary:
       `“${entity.label}” is no longer in the configuration: nextly.config.ts ` +
-      `does not declare the ${noun} “${entity.slug}”.${readable}`,
+      `does not declare the ${noun} “${entity.slug}”.${access(entity, state)}`,
     step: stepFor(state),
   };
 }

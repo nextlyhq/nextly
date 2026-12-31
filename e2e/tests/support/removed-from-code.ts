@@ -13,7 +13,12 @@
  * - `kept`: its tables exist and no migration drops it;
  * - `pending`: its tables exist and an unapplied migration file drops it;
  * - `half`: an applied migration dropped its main table (the ledger records
- *   the file as applied, the table is gone) and its registry row remains.
+ *   the file as applied, the table is gone) and its registry row remains;
+ * - `stopped`: an attempt to apply the migration that drops it failed outside
+ *   a transaction, before it dropped anything;
+ * - `unfinished`: as `half`, with the applied snapshots that record the drop;
+ * - `lost`: its main table is gone and no migration drops it;
+ * - `lostpending`: as `lost`, with an unapplied migration file that drops it.
  *
  * The guard rails, as in `release-states.ts`: it writes only to the suite's
  * throwaway `e2e.db` and to migration files named by this run, every write is
@@ -22,7 +27,7 @@
  *
  * @module e2e/tests/support/removed-from-code
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -45,13 +50,46 @@ const MIGRATIONS_DIR = path.resolve(
   "../../../apps/playground/src/db/migrations"
 );
 
-export type RemovedState = "kept" | "pending" | "half";
+/** Where a migration's snapshot stands, beside the migration files. */
+const META_DIR = path.join(MIGRATIONS_DIR, "meta");
 
-export const REMOVED_STATES: readonly RemovedState[] = [
+export const REMOVED_STATES = [
   "kept",
   "pending",
   "half",
-];
+  "stopped",
+  "unfinished",
+  "lost",
+  "lostpending",
+] as const;
+
+export type RemovedState = (typeof REMOVED_STATES)[number];
+
+/** What each state is staged with beside its registry rows. */
+const STAGED_WITH: Record<
+  RemovedState,
+  {
+    /** Whether its tables are there. */
+    tables: boolean;
+    /** What the ledger says of the file dropping them; absent where no file does. */
+    drop?: "pending" | "applied" | "failed";
+    /** Whether the applied snapshots record the drop. */
+    recorded?: true;
+  }
+> = {
+  kept: { tables: true },
+  pending: { tables: true, drop: "pending" },
+  half: { tables: false, drop: "applied" },
+  stopped: { tables: true, drop: "failed" },
+  unfinished: { tables: false, drop: "applied", recorded: true },
+  lost: { tables: false },
+  lostpending: { tables: false, drop: "pending" },
+};
+
+/** Whether `state` leaves the entity's tables, so its entries are listed. */
+export function keepsTables(state: RemovedState): boolean {
+  return STAGED_WITH[state].tables;
+}
 
 export interface StagedEntity {
   slug: string;
@@ -64,7 +102,7 @@ export interface StagedState {
   state: RemovedState;
   collection: StagedEntity & { entryId: string };
   single: StagedEntity;
-  /** The migration file dropping both, for `pending` and `half`. */
+  /** The migration file dropping both, where the state has one. */
   migration?: string;
 }
 
@@ -78,6 +116,8 @@ export interface StagedRun {
    * if any, to remove again with what it made inside it.
    */
   createdDir: string | undefined;
+  /** Whether staging created the snapshots' folder, to remove it again. */
+  createdMeta: boolean;
 }
 
 function open(): DatabaseSync {
@@ -257,6 +297,7 @@ export async function stageRemovedEntities(
     files: [],
     eventIds: [],
     createdDir: await mkdir(MIGRATIONS_DIR, { recursive: true }),
+    createdMeta: false,
   };
   try {
     await writeStaged(staged, run, entryId);
@@ -266,6 +307,74 @@ export async function stageRemovedEntities(
     throw error;
   }
   return staged;
+}
+
+/** Record how an attempt to apply `filename` ended, as `nextly migrate` does. */
+function recordAttempt(
+  db: DatabaseSync,
+  staged: StagedRun,
+  filename: string,
+  status: "applied" | "failed",
+  content: string
+): void {
+  const id = randomUUID();
+  const now = Date.now();
+  const { changes } = db
+    .prepare(
+      "INSERT INTO nextly_schema_events (id, event_type, status, source, filename, sha256, started_at, ended_at) " +
+        "VALUES (?, 'file_apply', ?, 'cli-migrate', ?, ?, ?, ?)"
+    )
+    .run(
+      id,
+      status,
+      filename,
+      createHash("sha256").update(content).digest("hex"),
+      now,
+      now
+    );
+  expect(changes, `recording ${filename} as ${status}`).toBe(1);
+  staged.eventIds.push(id);
+}
+
+/**
+ * The two applied snapshots `migration`'s drop is recorded by: one just before
+ * it that holds the staged entities, and its own, which no longer does.
+ */
+async function recordDropped(
+  db: DatabaseSync,
+  staged: StagedRun,
+  { collection, single }: StagedState,
+  migration: string
+): Promise<void> {
+  const base = migration.replace(/\.sql$/, "");
+  // The same time stamp and "before" ahead of "removed", so it sorts just before the drop.
+  const before = base.replace("_e2e_removed_", "_e2e_before_removed_");
+  // A snapshot is removed by its name alone, so both names are owed.
+  await oweMigrationsOf(before);
+  await oweMigrationsOf(base);
+  const made = await mkdir(META_DIR, { recursive: true });
+  if (made !== undefined) staged.createdMeta = true;
+  const declared = (slug: string) => ({
+    [slug]: { source: "code", settings: { slug, fields: [] } },
+  });
+  for (const [name, collections, singles] of [
+    [before, declared(collection.slug), declared(single.slug)],
+    [base, {}, {}],
+  ] as const) {
+    const file = path.join(META_DIR, `${name}.snapshot.json`);
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        migrationHash: "a".repeat(64),
+        snapshot: { tables: [] },
+        entities: { collections, singles, fieldGroups: {} },
+      }),
+      { flag: "wx" }
+    );
+    staged.files.push(file);
+  }
+  recordAttempt(db, staged, `${before}.sql`, "applied", "");
 }
 
 /** The rows, tables, files and ledger rows of every state, noted in `staged` as each is made. */
@@ -321,7 +430,8 @@ async function writeStaged(
 
       // The main tables, with the entry and the document, where the state has
       // them.
-      if (state !== "half") {
+      const { tables, drop, recorded } = STAGED_WITH[state];
+      if (tables) {
         db.prepare(
           `CREATE TABLE ${quote(collection.table)} AS SELECT * FROM ${quote(tagsTable)} WHERE id = ?`
         ).run(entryId);
@@ -336,43 +446,33 @@ async function writeStaged(
         );
       }
 
-      let migration: string | undefined;
-      if (state !== "kept") {
+      if (drop !== undefined) {
         // After every real migration, and unique to this run.
-        migration = `29991231_00000${index}_e2e_removed_${state}_${run}.sql`;
+        const migration = `29991231_00000${index}_e2e_removed_${state}_${run}.sql`;
         const file = path.join(MIGRATIONS_DIR, migration);
         // Owed to the run's cleanup before it exists, so a run stopped at any
         // point leaves it to the next reset rather than to a later start.
         await oweMigrationsOf(collection.table);
-        await writeFile(
-          file,
-          [
-            "-- UP",
-            `DROP TABLE IF EXISTS ${quote(localesOf(collection.table))};`,
-            `DROP TABLE ${quote(collection.table)};`,
-            `DROP TABLE ${quote(single.table)};`,
-            "",
-            "-- DOWN",
-            "SELECT 1;",
-            "",
-          ].join("\n"),
-          { flag: "wx" }
-        );
+        const content = [
+          // Outside a transaction, so its failed attempt may be partial.
+          ...(drop === "failed" ? ["-- nextly:no-transaction"] : []),
+          "-- UP",
+          `DROP TABLE IF EXISTS ${quote(localesOf(collection.table))};`,
+          `DROP TABLE ${quote(collection.table)};`,
+          `DROP TABLE ${quote(single.table)};`,
+          "",
+          "-- DOWN",
+          "SELECT 1;",
+          "",
+        ].join("\n");
+        await writeFile(file, content, { flag: "wx" });
         staged.files.push(file);
+        if (drop !== "pending") {
+          recordAttempt(db, staged, migration, drop, content);
+        }
+        if (recorded) await recordDropped(db, staged, staging, migration);
+        staging.migration = migration;
       }
-      if (state === "half" && migration !== undefined) {
-        const id = randomUUID();
-        const now = Date.now();
-        const { changes } = db
-          .prepare(
-            "INSERT INTO nextly_schema_events (id, event_type, status, source, filename, started_at, ended_at) " +
-              "VALUES (?, 'file_apply', 'applied', 'cli-migrate', ?, ?, ?)"
-          )
-          .run(id, migration, now, now);
-        expect(changes, "recording the drop as applied").toBe(1);
-        staged.eventIds.push(id);
-      }
-      if (migration !== undefined) staging.migration = migration;
     }
     // Once every row is written, so a server that reads the moved version
     // reads all of them.
@@ -388,6 +488,7 @@ export async function unstageRemovedEntities(
 ): Promise<void> {
   if (staged === undefined) return;
   for (const file of staged.files) await rm(file, { force: true });
+  if (staged.createdMeta) await rmdir(META_DIR).catch(() => undefined);
   // Only folders this run made, innermost first, and only while empty.
   if (staged.createdDir !== undefined) {
     for (
@@ -447,9 +548,10 @@ export async function leftoversOf(run: string): Promise<{
       tables: named(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ?"
       ),
-      files: (await readdir(MIGRATIONS_DIR).catch(() => [])).filter(name =>
-        name.includes(run)
-      ),
+      files: [
+        ...(await readdir(MIGRATIONS_DIR).catch(() => [])),
+        ...(await readdir(META_DIR).catch(() => [])),
+      ].filter(name => name.includes(run)),
     };
   } finally {
     db.close();
@@ -465,5 +567,12 @@ export function stepFor(staged: StagedState): string {
       return `Run nextly migrate to apply ${staged.migration}.`;
     case "half":
       return "Run nextly prune, which lists what remains.";
+    case "stopped":
+      return `An attempt to apply ${staged.migration}, which retires it, stopped, or is still running.`;
+    case "unfinished":
+      return `The migration ${staged.migration} dropped its table, and its retirement is not finished. Run nextly migrate to finish it.`;
+    case "lost":
+    case "lostpending":
+      return "Its table was lost outside a migration. Run nextly migrate:status, which reports it.";
   }
 }

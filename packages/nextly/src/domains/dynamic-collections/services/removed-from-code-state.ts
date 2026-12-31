@@ -5,25 +5,38 @@
  * Decided on the server from what the codebase already records, and nothing
  * else: whether the entity's main table exists, which of the app's migration
  * files drop that table (read from each file's UP statements, as `nextly
- * migrate` reads them), and what the migration ledger (`nextly_schema_events`)
- * says each of those files came to.
+ * migrate` reads them), what the migration ledger (`nextly_schema_events`)
+ * says each of those files came to, and which entities the applied migrations'
+ * snapshots record as dropped.
  *
  * The states named here:
  *
  * - `not-dropped`: its tables exist and no migration drops it. The step is
  *   `nextly migrate:create`, then `nextly migrate`.
  * - `drop-pending`: a written migration drops it, not yet applied and with no
- *   attempt to apply it stopped, and its main table exists. The step is
- *   `nextly migrate`, and the file is named.
- * - `half-retired`: an applied migration dropped its main table and its
- *   registry row is still there. Nothing in this release finishes such a
- *   retirement, so an earlier release left it part-retired, and `nextly prune`
- *   lists what remains.
- * - `other`: anything else (an attempt to apply a drop that stopped part way,
- *   a main table lost outside a migration, a table back after an applied
- *   drop), and every entity while the migrations folder cannot be read. The
- *   admin still marks the entity and says it left the configuration; it names
- *   no step it cannot vouch for.
+ *   attempt to apply it stopped part way, and its main table exists. The step
+ *   is `nextly migrate`, and the file is named.
+ * - `attempt-stopped`: an attempt to apply a migration that drops it may have
+ *   stopped part way, or is still running. The step is `nextly
+ *   migrate:resolve`, as the refusal every migrate command then makes says,
+ *   and the file is named. Its main table may be there or not, and the state
+ *   says which.
+ * - `retirement-unfinished`: an applied migration dropped its main table, and
+ *   the applied snapshots record the entity as dropped, so `nextly migrate`
+ *   removes the registry row still there. That is the step, and the file is
+ *   named.
+ * - `half-retired`: an applied migration dropped its main table, its registry
+ *   row is still there, and no snapshot records the drop, so `nextly migrate`
+ *   does not finish it. An earlier release left it part-retired, and `nextly
+ *   prune` lists what remains.
+ * - `table-lost`: its main table is gone, no applied migration dropped it and
+ *   no attempt to apply one stopped part way, whether or not an unapplied one
+ *   drops it. The table was lost outside a migration, and `nextly
+ *   migrate:status` reports it.
+ * - `other`: anything else (a table back after an applied drop, an applied
+ *   drop beside a snapshot that cannot be read), and every entity while the
+ *   migrations folder cannot be read. The admin still marks the entity and
+ *   says it left the configuration; it names no step it cannot vouch for.
  *
  * @module domains/dynamic-collections/services/removed-from-code-state
  */
@@ -45,10 +58,17 @@ import type { RemovableEntityKind } from "./removed-from-code-writes";
 export type RemovedFromCodeState =
   | { state: "not-dropped" }
   | { state: "drop-pending"; migration: string }
+  | { state: "attempt-stopped"; migration: string; mainTablePresent: boolean }
+  | { state: "retirement-unfinished"; migration: string }
   | { state: "half-retired" }
+  | { state: "table-lost" }
   | { state: "other" };
 
-/** What the ledger says of one migration file. */
+/**
+ * What the ledger says of one migration file. `stopped` is an attempt that may
+ * have left part of the file applied; one the database undid whole is
+ * `pending`, since `nextly migrate` runs the file again from its start.
+ */
 export type MigrationLedgerState = "applied" | "stopped" | "pending";
 
 /** One app migration file that drops the entity's main table. */
@@ -56,6 +76,12 @@ export interface DroppingMigration {
   /** The file's ledger name, `<base>.sql`. */
   file: string;
   ledger: MigrationLedgerState;
+  /**
+   * For an applied drop: whether the applied snapshots record this entity as
+   * dropped, which is what `nextly migrate` finishes a retirement from.
+   * `unread` where the newest one cannot be read. Absent means not recorded.
+   */
+  retires?: boolean | "unread";
 }
 
 /** Everything {@link removedFromCodeState} decides from. */
@@ -83,18 +109,35 @@ export function removedFromCodeState(
   // Unread files may hold a drop, applied or not: every step would be a guess,
   // and `migrate:create` beside an existing drop writes a second one.
   if (!migrationsRead) return { state: "other" };
-  // A stopped attempt is resolved with `migrate:resolve` before anything else
-  // can move, whatever the table says.
-  if (drops.some(drop => drop.ledger === "stopped")) return { state: "other" };
-  const applied = drops.some(drop => drop.ledger === "applied");
-  if (!mainTablePresent) {
-    return applied ? { state: "half-retired" } : { state: "other" };
+  // A stopped attempt is resolved before anything else can move, whatever it
+  // did to the main table.
+  const stopped = drops.find(drop => drop.ledger === "stopped");
+  if (stopped !== undefined) {
+    return {
+      state: "attempt-stopped",
+      migration: stopped.file,
+      mainTablePresent,
+    };
   }
-  if (applied) return { state: "other" };
+  // The newest: a table dropped, made again and dropped again went with it.
+  const applied = drops.filter(drop => drop.ledger === "applied").at(-1);
+  if (!mainTablePresent) return stateWithoutTable(applied);
+  if (applied !== undefined) return { state: "other" };
   const pending = drops.find(drop => drop.ledger === "pending");
   return pending === undefined
     ? { state: "not-dropped" }
     : { state: "drop-pending", migration: pending.file };
+}
+
+/** The state of an entity whose main table is gone, by the applied drop that took it, if one did. */
+function stateWithoutTable(
+  applied: DroppingMigration | undefined
+): RemovedFromCodeState {
+  if (applied === undefined) return { state: "table-lost" };
+  if (applied.retires === "unread") return { state: "other" };
+  return applied.retires === true
+    ? { state: "retirement-unfinished", migration: applied.file }
+    : { state: "half-retired" };
 }
 
 /** A removed entity whose state is asked for. */
@@ -119,9 +162,22 @@ export function removedEntityKey(
   return `${kind}:${slug}`;
 }
 
+/** One app migration file, as the state is decided from it. */
+interface MigrationFile {
+  /** The file's ledger name, `<base>.sql`. */
+  file: string;
+  /** The tables its UP statements drop for good, lower-cased. */
+  dropped: ReadonlySet<string>;
+  /** SHA-256 of its whole text, as a run records it on its attempt. */
+  checksum: string;
+  /** False for a file marked to run outside a transaction. */
+  transaction: boolean;
+}
+
 /**
  * Each app migration file, oldest first, with the tables its UP statements
- * drop, lower-cased.
+ * drop. A SQLite rebuild drops the table it renames its copy to, and the table
+ * is there after it, so that drop is not counted.
  *
  * Read with the code `nextly migrate` runs a file by: the same discovery and
  * dialect variant, the same UP section, the same statement splitter, and the
@@ -131,19 +187,21 @@ export function removedEntityKey(
 async function migrationDrops(
   migrationsDir: string,
   dialect: SupportedDialect
-): Promise<{ file: string; dropped: ReadonlySet<string> }[]> {
+): Promise<MigrationFile[]> {
   const groups = await discoverMigrationGroups(migrationsDir, dialect);
   if (groups.size === 0) return [];
   const [
     { parseSqlSections },
     { splitSqlStatements, marksNoTransaction },
-    { tablesDroppedIn },
+    { rebuildCopyStatements, tablesDroppedIn },
+    { checksumOf },
   ] = await Promise.all([
     import("../../schema/migrate/sql-sections"),
     import("../../schema/migrate/split-sql"),
     import("../../schema/ownership/drop-guard"),
+    import("../../schema/migrate/applied-checksums"),
   ]);
-  const files: { file: string; dropped: ReadonlySet<string> }[] = [];
+  const files: MigrationFile[] = [];
   for (const baseName of getSortedBaseNames(groups)) {
     const variant = selectVariant(
       groups.get(baseName)?.variants ?? [],
@@ -157,15 +215,25 @@ async function migrationDrops(
       // A file that cannot be read is not evidence of a drop either way.
       continue;
     }
+    const transaction = !marksNoTransaction(content);
     const statements = splitSqlStatements(
       parseSqlSections(content).upSql,
       dialect,
-      { transaction: !marksNoTransaction(content) }
+      { transaction }
     );
+    // A rebuild's block is its copy's CREATE, the copy, the drop, the rename.
+    const copies = rebuildCopyStatements(statements, dialect);
     const dropped = new Set(
-      statements.flatMap(statement => tablesDroppedIn(statement, dialect))
+      statements.flatMap((statement, index) =>
+        copies.has(index - 1) ? [] : tablesDroppedIn(statement, dialect)
+      )
     );
-    files.push({ file: `${baseName}.sql`, dropped });
+    files.push({
+      file: `${baseName}.sql`,
+      dropped,
+      checksum: checksumOf(content),
+      transaction,
+    });
   }
   return files;
 }
@@ -184,15 +252,22 @@ async function folderReadable(dir: string): Promise<boolean> {
   }
 }
 
+/** What the ledger records of one migration: applied, or its unresolved attempt. */
+interface LedgerRecord {
+  applied: boolean;
+  /** The checksum its newest unresolved attempt recorded, where it has one. */
+  attempt?: { sha256: string | null };
+}
+
 /**
- * The app's migrations' ledger state, by ledger filename, by the rule every
- * app reader of the ledger shares (`standingsByFilename`): applied by its
- * latest outcome alone, and stopped while an attempt is unresolved. A
- * database with no ledger yet has applied nothing.
+ * What the ledger records of each app migration, by ledger filename, by the
+ * rule every app reader of the ledger shares (`standingsByFilename`): applied
+ * by its latest outcome alone. A database with no ledger yet has applied
+ * nothing.
  */
-async function ledgerStates(
+async function ledgerRecords(
   adapter: RetirementAdapter
-): Promise<ReadonlyMap<string, MigrationLedgerState>> {
+): Promise<ReadonlyMap<string, LedgerRecord>> {
   if (!(await adapter.tableExists("nextly_schema_events"))) return new Map();
   const [
     { SchemaEventsRepository },
@@ -207,20 +282,73 @@ async function ledgerStates(
     adapter.getDrizzle(),
     adapter.dialect
   ).listFileApplies();
-  const states = new Map<string, MigrationLedgerState>();
+  const records = new Map<string, LedgerRecord>();
   for (const [filename, standing] of standingsByFilename(
     scopeLedgerRows(rows)
   )) {
-    states.set(
-      filename,
-      standing.state === "applied"
-        ? "applied"
-        : standing.unresolvedAttempt !== undefined
-          ? "stopped"
-          : "pending"
-    );
+    const attempt = standing.unresolvedAttempt;
+    records.set(filename, {
+      applied: standing.state === "applied",
+      ...(attempt === undefined ? {} : { attempt: { sha256: attempt.sha256 } }),
+    });
   }
-  return states;
+  return records;
+}
+
+/**
+ * Where `file` stands. An unresolved attempt stopped it only where part of the
+ * file may have stayed applied, which is where the migrate commands refuse and
+ * name `migrate:resolve` (`refuseUnresolvedAttempts`): on MySQL, in a file
+ * marked to run outside a transaction, and where the file is no longer the
+ * text the attempt ran. Otherwise the database undid the attempt whole.
+ *
+ * Decided here, not by that module's own predicate, because importing it
+ * brings the CLI's commands into the server; a test holds the two equal.
+ */
+function ledgerStateOf(
+  file: MigrationFile,
+  record: LedgerRecord | undefined,
+  dialect: SupportedDialect
+): MigrationLedgerState {
+  if (record === undefined) return "pending";
+  if (record.applied) return "applied";
+  if (record.attempt === undefined) return "pending";
+  const mayBePartial =
+    record.attempt.sha256 !== file.checksum ||
+    !file.transaction ||
+    dialect === "mysql";
+  return mayBePartial ? "stopped" : "pending";
+}
+
+/**
+ * The entities the applied migrations' snapshots record as dropped, by kind,
+ * read as the registry write of `nextly migrate` reads them; `unread` where
+ * the newest applied snapshot cannot be read, which that write writes nothing
+ * from.
+ */
+async function recordedDrops(
+  migrationsDir: string,
+  ledger: ReadonlyMap<string, LedgerRecord>
+): Promise<Record<RemovableEntityKind, ReadonlySet<string>> | "unread"> {
+  const [{ readRegistrySource }, { droppedEntities }] = await Promise.all([
+    import("../../schema/migrate/registry-source"),
+    import("../../schema/migrate/registry-history"),
+  ]);
+  try {
+    const source = await readRegistrySource({
+      migrationsDir,
+      isApplied: async name => ledger.get(name)?.applied === true,
+    });
+    if (source.kind === "none" && source.reason === "unreadable") {
+      return "unread";
+    }
+    return droppedEntities(
+      source.kind === "snapshot" ? (source.chain ?? []) : []
+    );
+  } catch {
+    // A `meta` folder this process may not list: a listing still answers.
+    return "unread";
+  }
 }
 
 /**
@@ -238,27 +366,37 @@ export async function readRemovedFromCodeStates(args: {
   const states = new Map<string, RemovedFromCodeState>();
   if (args.entities.length === 0) return states;
   const migrationsRead = await folderReadable(args.migrationsDir);
+  const { dialect } = args.adapter;
   const [files, ledger] = await Promise.all([
-    migrationsRead
-      ? migrationDrops(args.migrationsDir, args.adapter.dialect)
-      : [],
-    ledgerStates(args.adapter),
+    migrationsRead ? migrationDrops(args.migrationsDir, dialect) : [],
+    ledgerRecords(args.adapter),
   ]);
+  // Read once, and only for an entity an applied migration dropped.
+  let recorded: ReturnType<typeof recordedDrops> | undefined;
+  const retires = async (
+    entity: RemovedEntityRef
+  ): Promise<boolean | "unread"> => {
+    recorded ??= recordedDrops(args.migrationsDir, ledger);
+    const drops = await recorded;
+    return drops === "unread" ? drops : drops[entity.kind].has(entity.slug);
+  };
   for (const entity of args.entities) {
     const table = entity.tableName.toLowerCase();
-    const drops = files
-      .filter(file => file.dropped.has(table))
-      .map(file => ({
+    const mainTablePresent = await args.adapter.tableExists(entity.tableName);
+    const drops: DroppingMigration[] = [];
+    for (const file of files.filter(each => each.dropped.has(table))) {
+      const state = ledgerStateOf(file, ledger.get(file.file), dialect);
+      drops.push({
         file: file.file,
-        ledger: ledger.get(file.file) ?? "pending",
-      }));
+        ledger: state,
+        ...(state === "applied" && !mainTablePresent
+          ? { retires: await retires(entity) }
+          : {}),
+      });
+    }
     states.set(
       removedEntityKey(entity.kind, entity.slug),
-      removedFromCodeState({
-        migrationsRead,
-        mainTablePresent: await args.adapter.tableExists(entity.tableName),
-        drops,
-      })
+      removedFromCodeState({ migrationsRead, mainTablePresent, drops })
     );
   }
   return states;

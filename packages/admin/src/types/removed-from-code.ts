@@ -16,8 +16,20 @@ export type RemovedFromCodeState =
   | { state: "not-dropped" }
   /** A written migration drops it, not applied yet; its main table exists. */
   | { state: "drop-pending"; migration: string }
-  /** An applied migration dropped its main table; its registry row remains. */
+  /**
+   * An attempt to apply a migration that drops it stopped part way, or is
+   * still running. The attempt may have dropped its main table already.
+   */
+  | { state: "attempt-stopped"; migration: string; mainTablePresent: boolean }
+  /** An applied migration dropped its main table, and `nextly migrate` finishes the retirement. */
+  | { state: "retirement-unfinished"; migration: string }
+  /**
+   * An applied migration dropped its main table; its registry row remains, and
+   * `nextly migrate` does not remove it.
+   */
   | { state: "half-retired" }
+  /** Its main table is gone, and no migration took it. */
+  | { state: "table-lost" }
   /**
    * It came from a plugin no longer in the configuration: kept until someone
    * chooses to drop it, and changed again once the plugin is added back.

@@ -52,7 +52,9 @@ export async function removeOwedMigrations() {
 }
 
 /**
- * Deletes the SQL files whose name or text names `slug`'s table.
+ * Deletes the SQL files whose name or text names `slug`'s table, and the
+ * snapshots whose name does. A snapshot's text names every table there was, so
+ * it says nothing of whose it is.
  *
  * @param {string} slug
  * @returns {Promise<void>}
@@ -65,6 +67,13 @@ async function deleteMigrationsOf(slug) {
       const path = join(dir, name);
       const sql = await readFile(path, "utf8").catch(() => "");
       if (name.includes(table) || sql.includes(table)) await rm(path);
+    }
+  }
+  const meta = join(MIGRATIONS_DIR, "meta");
+  const snapshots = await readdir(meta).catch(() => []);
+  for (const name of snapshots) {
+    if (name.endsWith(".snapshot.json") && name.includes(table)) {
+      await rm(join(meta, name));
     }
   }
 }

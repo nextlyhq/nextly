@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   noticeAsText,
+  removedEntityHasNoTable,
   removedFromCodeNotice,
   type RemovedEntity,
 } from "../removed-from-code-notice";
@@ -89,14 +90,24 @@ describe("removedFromCodeNotice", () => {
   });
 
   it("names migrate:resolve and the file while an attempt to apply the drop stopped", () => {
-    const said = text(pages, {
-      state: "attempt-stopped",
-      migration: "20261027_drop_pages.sql",
-    });
-    expect(said).toContain("nextly migrate:resolve");
-    expect(said).toContain("20261027_drop_pages.sql");
-    expect(said).not.toContain("migrate:create");
-    expect(said).not.toContain("nextly prune");
+    for (const mainTablePresent of [true, false]) {
+      const said = text(pages, {
+        state: "attempt-stopped",
+        migration: "20261027_drop_pages.sql",
+        mainTablePresent,
+      });
+      expect(said).toContain("nextly migrate:resolve");
+      expect(said).toContain("20261027_drop_pages.sql");
+      // The ledger cannot tell a process that stopped from one still at work.
+      expect(said).toContain("stopped, or is still running");
+      expect(said).not.toContain("migrate:create");
+      expect(said).not.toContain("nextly prune");
+      // The attempt may have dropped a table the read needs.
+      expect(said).not.toContain("can be read");
+      expect(said.includes("Its entries cannot be changed.")).toBe(
+        mainTablePresent
+      );
+    }
   });
 
   it("names nextly migrate while an applied drop's retirement is not finished", () => {
@@ -119,6 +130,25 @@ describe("removedFromCodeNotice", () => {
     expect(said).not.toContain("migrate:create");
     expect(said).not.toMatch(/nextly migrate(?![:\w])/);
     expect(said).not.toContain("can be read");
+  });
+
+  it("knows which states leave no main table to read", () => {
+    const gone = (state: Parameters<typeof removedFromCodeNotice>[1]) =>
+      removedEntityHasNoTable({
+        removedFromCode: true,
+        ...(state === undefined ? {} : { removedFromCodeState: state }),
+      });
+    const migration = "20261027_drop_pages.sql";
+    expect(gone({ state: "half-retired" })).toBe(true);
+    expect(gone({ state: "retirement-unfinished", migration })).toBe(true);
+    expect(gone({ state: "table-lost" })).toBe(true);
+    const stopped = { state: "attempt-stopped", migration } as const;
+    expect(gone({ ...stopped, mainTablePresent: false })).toBe(true);
+    expect(gone({ ...stopped, mainTablePresent: true })).toBe(false);
+    expect(gone({ state: "not-dropped" })).toBe(false);
+    expect(gone({ state: "drop-pending", migration })).toBe(false);
+    expect(gone({ state: "other" })).toBe(false);
+    expect(gone(undefined)).toBe(false);
   });
 
   it("names no retirement step it cannot vouch for in any other state", () => {

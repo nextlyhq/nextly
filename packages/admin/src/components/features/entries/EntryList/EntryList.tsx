@@ -534,9 +534,9 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     asksTranslationStatus,
   ]);
 
-  // A collection removed from code whose main table an applied migration
-  // dropped has no entries to read: the read would only fail, after its
-  // retries, with the table's skeleton standing under the notice until then.
+  // A collection removed from code whose main table is gone, dropped by a
+  // migration or lost, has no entries to read: the read would only fail, after
+  // its retries, with the table's skeleton standing under the notice until then.
   const tableGone = removedEntityHasNoTable(collection);
 
   // Fetch entries with pagination and filters

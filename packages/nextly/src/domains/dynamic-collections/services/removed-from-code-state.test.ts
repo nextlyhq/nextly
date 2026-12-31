@@ -65,7 +65,11 @@ describe("removedFromCodeState", () => {
             { file: "b_stopped.sql", ledger: "stopped" },
           ],
         })
-      ).toEqual({ state: "attempt-stopped", migration: "b_stopped.sql" });
+      ).toEqual({
+        state: "attempt-stopped",
+        migration: "b_stopped.sql",
+        mainTablePresent,
+      });
     }
   });
 
@@ -90,6 +94,30 @@ describe("removedFromCodeState", () => {
         drops: [{ file: "a.sql", ledger: "applied", retires: true }],
       })
     ).toEqual({ state: "retirement-unfinished", migration: "a.sql" });
+  });
+
+  it("names the newest applied drop, where the table was made again and dropped again", () => {
+    expect(
+      removedFromCodeState({
+        migrationsRead: true,
+        mainTablePresent: false,
+        drops: [
+          { file: "a.sql", ledger: "applied", retires: true },
+          { file: "b.sql", ledger: "applied", retires: true },
+        ],
+      })
+    ).toEqual({ state: "retirement-unfinished", migration: "b.sql" });
+  });
+
+  it("names no step for an applied drop beside a snapshot that cannot be read", () => {
+    // Whether `nextly migrate` finishes it is unknown, so neither it nor prune is named.
+    expect(
+      removedFromCodeState({
+        migrationsRead: true,
+        mainTablePresent: false,
+        drops: [{ file: "a.sql", ledger: "applied", retires: "unread" }],
+      })
+    ).toEqual({ state: "other" });
   });
 
   it("names no step for a table back after an applied drop", () => {
@@ -174,6 +202,41 @@ describe("readRemovedFromCodeStates", () => {
       migration: "20261027_000000_drop_pages.sql",
     });
     expect(states.get("single:banner")).toEqual({ state: "not-dropped" });
+  });
+
+  it("does not count the drop inside a SQLite rebuild, which leaves the table there", async () => {
+    const rebuild = [
+      'CREATE TABLE "__new_dc_pages" ("id" text);',
+      'INSERT INTO "__new_dc_pages" ("id") SELECT "id" FROM "dc_pages";',
+      'DROP TABLE "dc_pages";',
+      'ALTER TABLE "__new_dc_pages" RENAME TO "dc_pages";',
+    ];
+    const file = "20261027_000000_rebuild_pages.sql";
+    const pages = [
+      { kind: "collection" as const, slug: "pages", tableName: "dc_pages" },
+    ];
+    const read = async (tables: string[]) =>
+      (
+        await readRemovedFromCodeStates({
+          adapter: adapterWith(tables),
+          migrationsDir: dir,
+          entities: pages,
+        })
+      ).get("collection:pages");
+
+    await writeFile(join(dir, file), ["-- UP", ...rebuild, ""].join("\n"));
+    expect(await read(["dc_pages"])).toEqual({ state: "not-dropped" });
+    expect(await read([])).toEqual({ state: "table-lost" });
+
+    // The control: a drop after the rebuild, in the same file, is one.
+    await writeFile(
+      join(dir, file),
+      ["-- UP", ...rebuild, 'DROP TABLE "dc_pages";', ""].join("\n")
+    );
+    expect(await read(["dc_pages"])).toEqual({
+      state: "drop-pending",
+      migration: file,
+    });
   });
 
   it("names no step when the migrations folder is missing or not a folder", async () => {
