@@ -51,6 +51,32 @@ describe("the blocks engine where require(esm) is turned off", () => {
     expect(out.same).toBe(true);
   }, 90_000);
 
+  it("answers in a second copy of the module once the first copy's boot has loaded it", () => {
+    // A server that bundles Nextly, or installs it twice, holds this module more
+    // than once. Only the copy that boots runs the boot's step: another finds the
+    // services registered and starts nothing.
+    const out = inChild(
+      `
+      const url = src("shared/lib/blocks-engine-on-demand.ts");
+      const booted = await import(url);
+      const other = await import(url + "?copy=2");
+      out.twoCopies = booted.blocksEngine !== other.blocksEngine;
+      await booted.loadBlocksEngineWhereRequireCannot();
+      try {
+        out.same = other.blocksEngine() === booted.blocksEngine();
+      } catch (error) {
+        out.refused = error.logMessage;
+      }
+    `,
+      { requireEsm: "off" }
+    );
+    expect(out.requireModule).toBe(false);
+    // The control: the two are copies, not one module imported twice.
+    expect(out.twoCopies).toBe(true);
+    expect(out.refused).toBeUndefined();
+    expect(out.same).toBe(true);
+  }, 90_000);
+
   it("renders rich text to the HTML it renders where require(esm) is on", () => {
     const out = inChild(
       `
