@@ -848,7 +848,11 @@ async function writeRow(
     // path, which is what joins it, as a savepoint on PostgreSQL and SQLite:
     // a row naming no account would otherwise go straight to the pool, on a
     // connection of its own, and outlive the change's rollback.
-    { namesPerson, needsLock: joinsCaller || erasureNeedsLock(input) },
+    {
+      namesPerson,
+      needsLock: joinsCaller || erasureNeedsLock(input),
+      joinsCaller,
+    },
     "audit write"
   );
 }
