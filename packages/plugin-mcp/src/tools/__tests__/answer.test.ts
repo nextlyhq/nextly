@@ -258,8 +258,8 @@ describe("how long a tool may work for an AI app", () => {
       } as unknown as NonNullable<ToolCaller["agent"]>;
     }
 
-    /** Two calls of one request: the first ends when it is told, the second at once. */
-    function twoCalls() {
+    /** Two calls of one request, the second asked `later`: the first ends when it is told, the second at once. */
+    async function twoCalls(later: number) {
       vi.useFakeTimers();
       const { caller } = callerFailingWith(new Error(RAW));
       const one = { ...caller, agent: inOrder() };
@@ -279,24 +279,27 @@ describe("how long a tool may work for an AI app", () => {
           () => new Promise(resolve => (end = () => resolve(said)))
         )
       );
+      await vi.advanceTimersByTimeAsync(later);
       heard("second", forCaller(one, "get_review_state", second));
       return { answers, second, endFirst: () => end() };
     }
 
     it("a call never overtakes one that outlasted its time, and is made once that has ended", async () => {
-      const { answers, second, endFirst } = twoCalls();
-      await vi.advanceTimersByTimeAsync(30_000);
+      const { answers, second, endFirst } = await twoCalls(30_000);
+      await vi.advanceTimersByTimeAsync(40_000);
+      // Its app has been answered; its work goes on.
+      expect(answers.first).toMatchObject({
+        error: { code: "TOOL_TIMED_OUT" },
+      });
+      expect(second).not.toHaveBeenCalled();
       endFirst();
       await vi.advanceTimersByTimeAsync(0);
-      expect(answers).toEqual({
-        first: { said: "done" },
-        second: { said: "done" },
-      });
       expect(second).toHaveBeenCalledOnce();
+      expect(answers.second).toEqual({ said: "done" });
     });
 
     it("a call that waited 55 seconds for its turn is told nothing was done, and is never begun", async () => {
-      const { answers, second, endFirst } = twoCalls();
+      const { answers, second, endFirst } = await twoCalls(0);
       await vi.advanceTimersByTimeAsync(55_000);
       expect(answers.first).toMatchObject({
         error: { message: expect.stringContaining("may still finish") },
