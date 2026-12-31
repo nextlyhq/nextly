@@ -987,7 +987,7 @@ describe.each(availableDialects().filter(dialect => dialect === "mysql"))(
     /** Gives the uploader another collation of the same character set than a user's id has. */
     async function collateApart(connection: Connection): Promise<void> {
       await connection.run(
-        "ALTER TABLE media MODIFY uploaded_by VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL"
+        "ALTER TABLE media MODIFY uploaded_by VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL"
       );
       await connection.run(
         "ALTER TABLE users MODIFY id VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL"

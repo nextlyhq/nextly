@@ -251,13 +251,7 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     beside = await world.connect();
     expect(await laterOnesMissing(beside)).toEqual([]);
     // A database just made is behind in nothing, a type or a required column included.
-    expect(await readMissingCore(beside)).toEqual({
-      tables: [],
-      columns: [],
-      changes: [],
-      rules: [],
-      keys: [],
-    });
+    expect(Object.values(await readMissingCore(beside)).flat()).toEqual([]);
     await setBack(beside);
     await writeEarlierRows(beside);
     expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
