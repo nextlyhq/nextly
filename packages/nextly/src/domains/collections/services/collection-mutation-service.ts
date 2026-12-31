@@ -451,6 +451,7 @@ import {
   companionFoundMissing,
   companionNotReadyMessage,
   isCompanionReady,
+  type ReadinessAsk,
   resolveCompanionSchemaReadiness,
   resolveCompanionWriteReadiness,
 } from "../../i18n/runtime/companion-readiness";
@@ -12653,7 +12654,9 @@ export class CollectionMutationService extends BaseService {
     );
     const companionReady =
       !!companion &&
-      (await isCompanionReady(this.adapter, companion.companionTableName));
+      (await isCompanionReady(this.adapter, companion.companionTableName, {
+        forWrite: true,
+      }));
     const companionPublishable =
       !!companion &&
       companion.hasStatus &&
@@ -16443,7 +16446,11 @@ export class CollectionMutationService extends BaseService {
     // Refused first when the collection is removed from code, before the
     // translation table's shape is read: whatever it holds, the write is refused.
     await refuseWriteIfRemovedFromCode("collection", params.collectionName);
-    if (await this.companionLacksStatus(params.collectionName)) {
+    // For a write: a table made since it was found missing holds a status of
+    // its own, which would stay published.
+    if (
+      await this.companionLacksStatus(params.collectionName, { forWrite: true })
+    ) {
       return {
         success: false,
         statusCode: 409,
@@ -16899,12 +16906,19 @@ export class CollectionMutationService extends BaseService {
    * Draft/Published was enabled (see {@link unpublishAllLocales}). Asked of the
    * physical table, never the declared shape, before any transaction opens.
    */
-  private async companionLacksStatus(collectionName: string): Promise<boolean> {
+  private async companionLacksStatus(
+    collectionName: string,
+    ask: ReadinessAsk = {}
+  ): Promise<boolean> {
     const companion =
       await this.fileManager.loadCompanionSchema(collectionName);
     return (
       companion?.hasStatus === true &&
-      (await isCompanionReady(this.adapter, companion.companionTableName)) &&
+      (await isCompanionReady(
+        this.adapter,
+        companion.companionTableName,
+        ask
+      )) &&
       !(await companionHasStatusColumn(
         this.adapter,
         companion.companionTableName

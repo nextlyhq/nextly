@@ -89,17 +89,28 @@ export async function tableExistsAtStart(
       ? startCatalogOf(adapter.getDrizzle())
       : undefined;
   if (catalog === undefined) return adapter.tableExists(name);
+  return (await reachableIn(catalog))(name);
+}
+
+/**
+ * Which tables an unqualified statement reaches, by `catalog`'s one reading, asked one name at a
+ * time: compared as the adapter's own `tableExists` compares (see {@link tableExistsAtStart}).
+ */
+export async function reachableIn(
+  catalog: StartCatalog
+): Promise<(name: string) => boolean> {
   const [relations, rules] = await Promise.all([
     catalog.relations,
     catalog.caseRules,
   ]);
-  const folds = rules.tables === "fold-unicode";
-  const wanted = folds ? name.toLowerCase() : name;
-  return relations.some(
-    relation =>
-      relation.reachable &&
-      (folds ? relation.name.toLowerCase() : relation.name) === wanted
+  const folded = (name: string) =>
+    rules.tables === "fold-unicode" ? name.toLowerCase() : name;
+  const reached = new Set(
+    relations
+      .filter(relation => relation.reachable)
+      .map(relation => folded(relation.name))
   );
+  return name => reached.has(folded(name));
 }
 
 /** `adapter.listTables()`, answered from the start's catalog while one is open. */
