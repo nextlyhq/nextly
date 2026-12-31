@@ -36,6 +36,7 @@ import {
 import {
   beginI18nTransition,
   type I18nTransitionKind,
+  recordI18nSeededFromMain,
   settleI18nTransition,
 } from "../../domains/i18n/migration/transition-state";
 import {
@@ -1383,6 +1384,7 @@ export async function ensureLocalizedCompanions(
   const dialect = adapter.getCapabilities().dialect;
   const {
     ensureCompanionTable,
+    localizedColumnsOnBothTables,
     reconcileCompanionColumns,
     versionScopeForEntityKind,
     mainTableExists,
@@ -1684,20 +1686,44 @@ export async function ensureLocalizedCompanions(
         status: publishesPerLanguage(entity),
       };
       let prepared = true;
-      await ensureCompanionTable(
+      const reportPrepare = (error: unknown) => {
+        logger.error(
+          `Could not prepare the translations table for "${entity.slug}" (${companionTableName}). ` +
+            `Writes in a non-default locale will be refused until it is: ` +
+            `${error instanceof Error ? error.message : String(error)}`
+        );
+        failures.push(entity.slug);
+        prepared = false;
+      };
+      const copiedFromMain = await ensureCompanionTable(
         adapter as unknown as DrizzleAdapter,
         { ...builderEntityArgs, ...seededCreation(kind, entity.slug, false) },
-        error => {
-          logger.error(
-            `Could not prepare the translations table for "${entity.slug}" (${companionTableName}). ` +
-              `Writes in a non-default locale will be refused until it is: ` +
-              `${error instanceof Error ? error.message : String(error)}`
-          );
-          failures.push(entity.slug);
-          prepared = false;
-        }
+        reportPrepare
       );
       if (!prepared) continue;
+      // Made, or finished, here from the main table's values, whose columns still stand: recorded
+      // copied, as a reconcile records its copies, so the Builder save that later drops those main
+      // columns leaves the default language's values to the translations table, an edit made
+      // since included, instead of copying the stale main values over them.
+      if (copiedFromMain && transitions) {
+        try {
+          const { columns } = await localizedColumnsOnBothTables(
+            adapter as unknown as DrizzleAdapter,
+            entity.tableName,
+            companionTableName,
+            builderEntityArgs.fields
+          );
+          await recordI18nSeededFromMain(
+            transitionStore,
+            kind,
+            entity.slug,
+            columns
+          );
+        } catch (error) {
+          reportPrepare(error);
+          continue;
+        }
+      }
       await reconcileCompanionColumns(
         adapter as unknown as DrizzleAdapter,
         {

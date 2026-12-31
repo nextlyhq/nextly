@@ -127,18 +127,22 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(parsedValue(english?.slides))).toContain("Hello");
     }, 120_000);
 
-    // An earlier release saw no translated field in a collection whose only one sits inside a
-    // group with no name, so it made no translations table at all, and kept the value on the main
-    // row. The pass makes the table, seeded with the default language's text from the main row.
-    it("makes the missing translations table of one whose only translated field is inside a group with no name, seeded from the main row", async () => {
-      const NOTES = "dc_bnotes";
+    // A Builder collection `bnotes` whose only translated field, `subtitle`, sits inside a group
+    // with no name, as an earlier release left it: the value "Kept" on the main row.
+    const NOTES = "dc_bnotes";
+    const run = (statement: string) => t!.adapter.executeQuery(statement);
+    const title = { name: "title", type: "text", localized: false };
+    const notesFields = [
+      title,
+      { type: "group", fields: [{ name: "subtitle", type: "text" }] },
+    ];
+    const legacyNotes = async (): Promise<string> => {
       t = await createTestNextly({
         dialect,
         basePath,
         db: DB,
         localization: LOCALIZATION,
       });
-      const title = { name: "title", type: "text", localized: false };
       await t.getService("collectionService").createCollection(
         {
           name: "bnotes",
@@ -148,20 +152,13 @@ describe.each(getConfiguredTestDialects())(
         } as Parameters<CollectionService["createCollection"]>[0],
         {}
       );
-      // The Builder's create refuses a group with no name; its change to the collection's fields
-      // takes one in, which is how a site comes to hold one.
+      // The Builder's change to the collection's fields, which is how a site comes to hold a
+      // group with no name: its create refuses one.
       await dispatchCollections(
         {} as unknown as Parameters<typeof dispatchCollections>[0],
         "applySchemaChanges",
         { collectionName: "bnotes" },
-        {
-          fields: [
-            title,
-            { type: "group", fields: [{ name: "subtitle", type: "text" }] },
-          ],
-          confirmed: true,
-          schemaVersion: 1,
-        }
+        { fields: notesFields, confirmed: true, schemaVersion: 1 }
       );
       const created = await t.nextly.create({
         collection: "bnotes",
@@ -169,109 +166,72 @@ describe.each(getConfiguredTestDialects())(
         data: { title: "Note", subtitle: "Kept" },
       });
       const id = (created.item as { id: string }).id;
-
-      // As an earlier release left it: no translations table, the value on the main row.
-      const run = (statement: string) => t!.adapter.executeQuery(statement);
-      await run(`DROP TABLE ${q(`${NOTES}_locales`)}`);
-      const [mainBefore] = await t.adapter.executeQuery<{ n: number }>(
+      const [onMain] = await t.adapter.executeQuery<{ n: number }>(
         dialect === "sqlite"
           ? `SELECT COUNT(*) AS n FROM pragma_table_info('${NOTES}') WHERE name = 'subtitle'`
           : `SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_name = '${NOTES}' AND column_name = 'subtitle'`
       );
-      if (Number(mainBefore?.n) === 0) {
+      if (Number(onMain?.n) === 0) {
         await run(`ALTER TABLE ${q(NOTES)} ADD COLUMN ${q("subtitle")} text`);
       }
       await run(
         `UPDATE ${q(NOTES)} SET ${q("subtitle")} = 'Kept' WHERE ${q("id")} = '${id}'`
       );
-
-      const logger = createLogger({ quiet: true });
-      await ensureLocalizedCompanions(
+      return id;
+    };
+    const migratePass = () =>
+      ensureLocalizedCompanions(
         defineConfig({ localization: LOCALIZATION, collections: [] }) as never,
-        t.adapter as never,
-        { logger, options: {} } as unknown as CommandContext,
+        t!.adapter as never,
+        {
+          logger: createLogger({ quiet: true }),
+          options: {},
+        } as unknown as CommandContext,
         "afterApply",
         { supervised: true }
       );
+    const englishRow = async (id: string) =>
+      (
+        (await run(
+          `SELECT ${q("subtitle")} AS subtitle FROM ${q(`${NOTES}_locales`)} WHERE ${q("_parent")} = '${id}' AND ${q("_locale")} = 'en'`
+        )) as { subtitle: unknown }[]
+      )[0]?.subtitle;
+    const read = async (id: string, locale: string) =>
+      (
+        (await t!.nextly.findByID({
+          collection: "bnotes",
+          id,
+          locale,
+        })) as { subtitle?: unknown }
+      ).subtitle;
 
-      const [english] = (await run(
-        `SELECT ${q("subtitle")} AS subtitle FROM ${q(`${NOTES}_locales`)} WHERE ${q("_parent")} = '${id}' AND ${q("_locale")} = 'en'`
-      )) as { subtitle: unknown }[];
-      expect(english?.subtitle).toBe("Kept");
+    // An earlier release saw no translated field in such a collection, so it made no translations
+    // table at all. The pass makes the table, seeded with the default language's text from main.
+    it("makes the missing translations table of one whose only translated field is inside a group with no name, seeded from the main row", async () => {
+      const id = await legacyNotes();
+      await run(`DROP TABLE ${q(`${NOTES}_locales`)}`);
+
+      await migratePass();
+
+      expect(await englishRow(id)).toBe("Kept");
       // Each language now keeps its own value.
-      await t.nextly.update({
+      await t!.nextly.update({
         collection: "bnotes",
         id,
         locale: "es",
         data: { subtitle: "Conservado", _overwrite: true },
       });
-      const read = async (locale: string) =>
-        (
-          (await t!.nextly.findByID({
-            collection: "bnotes",
-            id,
-            locale,
-          })) as { subtitle?: unknown }
-        ).subtitle;
-      expect(await read("en")).toBe("Kept");
-      expect(await read("es")).toBe("Conservado");
+      expect(await read(id, "en")).toBe("Kept");
+      expect(await read(id, "es")).toBe("Conservado");
     }, 120_000);
 
     // A run that made that table stopped before its copy: the table stands, the record says
     // `enabling`, and no default-language row was copied. The next pass finishes the copy.
     it("finishes the copy into the translations table an interrupted run made for one whose only translated field is inside a group with no name", async () => {
-      const NOTES = "dc_bnotes";
-      t = await createTestNextly({
-        dialect,
-        basePath,
-        db: DB,
-        localization: LOCALIZATION,
-      });
-      const title = { name: "title", type: "text", localized: false };
-      await t.getService("collectionService").createCollection(
-        {
-          name: "bnotes",
-          label: "Note",
-          localized: true,
-          fields: [title],
-        } as Parameters<CollectionService["createCollection"]>[0],
-        {}
-      );
-      await dispatchCollections(
-        {} as unknown as Parameters<typeof dispatchCollections>[0],
-        "applySchemaChanges",
-        { collectionName: "bnotes" },
-        {
-          fields: [
-            title,
-            { type: "group", fields: [{ name: "subtitle", type: "text" }] },
-          ],
-          confirmed: true,
-          schemaVersion: 1,
-        }
-      );
-      const created = await t.nextly.create({
-        collection: "bnotes",
-        locale: "en",
-        data: { title: "Note", subtitle: "Kept" },
-      });
-      const id = (created.item as { id: string }).id;
-
-      const run = (statement: string) => t!.adapter.executeQuery(statement);
-      const [mainBefore] = await t.adapter.executeQuery<{ n: number }>(
-        dialect === "sqlite"
-          ? `SELECT COUNT(*) AS n FROM pragma_table_info('${NOTES}') WHERE name = 'subtitle'`
-          : `SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_name = '${NOTES}' AND column_name = 'subtitle'`
-      );
-      if (Number(mainBefore?.n) === 0) {
-        await run(`ALTER TABLE ${q(NOTES)} ADD COLUMN ${q("subtitle")} text`);
-      }
-      await run(
-        `UPDATE ${q(NOTES)} SET ${q("subtitle")} = 'Kept' WHERE ${q("id")} = '${id}'`
-      );
+      const id = await legacyNotes();
       // The table made, its copy not run, and the record left at `enabling`.
       await run(`DELETE FROM ${q(`${NOTES}_locales`)}`);
-      const meta = new MetaService(t.adapter as never, {
+      const meta = new MetaService(t!.adapter as never, {
         info: () => {},
         warn: () => {},
         error: () => {},
@@ -291,24 +251,56 @@ describe.each(getConfiguredTestDialects())(
         sourceLocale: "en",
       });
 
-      await ensureLocalizedCompanions(
-        defineConfig({ localization: LOCALIZATION, collections: [] }) as never,
-        t.adapter as never,
-        {
-          logger: createLogger({ quiet: true }),
-          options: {},
-        } as unknown as CommandContext,
-        "afterApply",
-        { supervised: true }
-      );
+      await migratePass();
 
-      const [english] = (await run(
-        `SELECT ${q("subtitle")} AS subtitle FROM ${q(`${NOTES}_locales`)} WHERE ${q("_parent")} = '${id}' AND ${q("_locale")} = 'en'`
-      )) as { subtitle: unknown }[];
-      expect(english?.subtitle).toBe("Kept");
+      expect(await englishRow(id)).toBe("Kept");
       await expect(
         readI18nTransitionState(store, "collection", "bnotes")
       ).resolves.toMatchObject({ status: "seeded", sourceLocale: "en" });
+    }, 120_000);
+
+    // The table made from the main row while the main column still stands: the default
+    // language's value is the translations table's from then on. An edit made before the save
+    // that drops the main column survives the move that save runs (`planJoiningMovesForApply`).
+    it("keeps an edit to the default language's value through the move that drops the main column the table was made from", async () => {
+      const id = await legacyNotes();
+      await run(`DROP TABLE ${q(`${NOTES}_locales`)}`);
+      await migratePass();
+      await t!.nextly.update({
+        collection: "bnotes",
+        id,
+        locale: "en",
+        data: { subtitle: "Edited", _overwrite: true },
+      });
+
+      const { planJoiningMovesForApply } = await import(
+        "../migration/field-joins-translation"
+      );
+      type Desired = Parameters<typeof planJoiningMovesForApply>[0]["desired"];
+      const planned = await planJoiningMovesForApply({
+        desired: {
+          collections: {
+            bnotes: {
+              slug: "bnotes",
+              tableName: NOTES,
+              fields: notesFields as Desired["collections"][string]["fields"],
+              localized: true,
+              builderOwned: true,
+            },
+          },
+          singles: {},
+          components: {},
+        },
+        operations: [
+          { type: "drop_column", tableName: NOTES, columnName: "subtitle" },
+        ],
+        db: t!.adapter.getDrizzle(),
+        dialect,
+        defaultLocale: "en",
+      });
+      for (const statement of planned.statements) await run(statement);
+
+      expect(await englishRow(id)).toBe("Edited");
     }, 120_000);
   }
 );
