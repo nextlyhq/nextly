@@ -526,13 +526,16 @@ async function recordedRows(
         slug,
         ...names(recorded, storedCollections, slug),
         write: () => {
-          const declaring = deps.entitySources?.collections.get(slug);
-          const origin = originOf(recorded, configured(declaring));
-          // A code-first collection yields to the Schema Builder as the legacy one of the plugin
-          // that declares the slug only where it is that plugin's.
+          const origin = originOf(
+            recorded,
+            configured(deps.entitySources?.collections.get(slug))
+          );
+          // The app's own collection is not the legacy one of a plugin that declares its slug. One
+          // recorded as a plugin's is, whatever that plugin is called now: its package may have
+          // been renamed since.
           const yieldsToBuilder =
             deps.entitySources?.legacyCollections.has(slug) === true &&
-            (recorded.source !== "code" || origin.source === declaring);
+            origin.source !== "code";
           return collections.writeRecordedCollection(
             recordedCollection(slug, recorded, origin.source),
             {

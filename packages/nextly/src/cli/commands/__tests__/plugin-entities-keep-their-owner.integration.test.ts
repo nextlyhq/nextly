@@ -900,6 +900,7 @@ for (const dialect of getConfiguredTestDialects()) {
 
       it.each([
         ["the plugin's", PLUGIN],
+        ["a plugin's by the name it had before", `${PLUGIN}-before`],
         ["the app's own", undefined],
       ])(
         "is left to the Builder by a rollback's registry write, where the snapshot records it as %s",
