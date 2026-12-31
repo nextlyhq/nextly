@@ -30,6 +30,25 @@ export interface AuthenticatedIdentity {
   roles?: string[] | undefined;
 }
 
+/** The fields {@link buildUserContext} itself gives a user. */
+const OWN_USER_FIELDS: ReadonlySet<string> = new Set([
+  "id",
+  "name",
+  "email",
+  "roles",
+  "role",
+]);
+
+/**
+ * Whether `user` holds claims of its own, which a rule may decide on:
+ * anything beyond what {@link buildUserContext} itself gives one.
+ */
+export function holdsClaims(user: UserContext): boolean {
+  return Object.entries(user).some(
+    ([field, value]) => value !== undefined && !OWN_USER_FIELDS.has(field)
+  );
+}
+
 /**
  * Build the `UserContext` an access rule is evaluated against.
  *

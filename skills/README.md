@@ -1,6 +1,6 @@
 # Skills for building with Nextly
 
-Agent skills that teach a coding agent (Claude Code, Codex, Cursor, GitHub
+Agent skills that teach a coding agent (Claude Code, Codex, Grok Build (formerly Cursor), GitHub
 Copilot and others that read `SKILL.md`) how to set up and use Nextly in a
 Next.js app.
 

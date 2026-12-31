@@ -47,6 +47,8 @@ import {
 import { queuedStubRun } from "../../operations/__tests__/long-run-fixtures";
 import { jobOf } from "../../operations/long/job";
 import { runProgram } from "../../operations/core/__tests__/run-program";
+import { aiRefusalExitStatus } from "../commands/ai-status";
+import { CliError } from "../errors/cli-error";
 import { openSignInStore, type StoredSignIn } from "../keychain";
 import { settingsFolder } from "../local-settings";
 import { INTERRUPTED, type TerminalAnswer } from "../site-questions";
@@ -517,6 +519,30 @@ describe("a command run on a saved site", () => {
     expect(run.code).toBe(2);
     expect(run.stderr).toContain("AI_ACCESS_LEVEL_EXCEEDED");
     expect(run.stderr).toContain("This site's AI access is Read only");
+  });
+
+  it.each([
+    ["AGENT_CHANGE_LIMIT_REACHED", 429],
+    ["AGENT_CHANGES_NOT_COUNTED", 503],
+  ] as const)("reads %s as a refusal, with exit 2", async (code, status) => {
+    await signIn();
+    answersCaller("Sara Malik", "an agent");
+    const what = "Nothing was changed. Try again in 3 minutes.";
+    site.routes.set("POST /command", () => ({
+      status,
+      body: { error: { code, message: what } },
+    }));
+    const run = await nextly("posts", "list", "--site", "live");
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(code);
+    expect(run.stderr).toContain(what);
+    // `nextly ai` reads a site's refusals from a list of its own.
+    const refusal = new CliError(code, {
+      what,
+      why: "Counted.",
+      next: "Wait.",
+    });
+    expect(aiRefusalExitStatus(refusal)).toBe(2);
   });
 
   it("reads the approval policy's refusal as the command line's own code, with exit 2", async () => {

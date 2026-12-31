@@ -33,7 +33,7 @@ Run it inside a Next.js app to add Nextly to that app instead. It asks before ch
 3. **Where the site will run:** not sure yet, Vercel, or your own server or Docker.
 4. **Database:** SQLite (the default), PostgreSQL or MySQL, and its connection string.
 5. **Features:** page builder, SEO, forms, more languages, and where uploaded images are kept.
-6. **Coding tools:** Claude Code, Cursor and Codex get the project's agent guide and skills.
+6. **Coding tools:** Claude Code, Grok Build (formerly Cursor) and Codex get the project's agent guide and skills.
 
 ## Before you use it
 

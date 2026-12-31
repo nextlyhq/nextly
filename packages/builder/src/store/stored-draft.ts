@@ -32,9 +32,17 @@ export function useStoredDraft(
   stored: string
 ): [string, (next: string) => void] {
   const [draft, setDraftState] = React.useState(stored);
-  React.useEffect(() => {
+  // The stored value the draft last followed, compared while drawing rather
+  // than in an effect. An effect runs after the frame that drew the field,
+  // and on the field's first frame it would put back the value the field was
+  // drawn with over a keystroke that landed before it ran. Compared here, a
+  // new stored value replaces the draft in the frame it arrives in, and the
+  // value the field began with is never set again.
+  const [followed, setFollowed] = React.useState(stored);
+  if (followed !== stored) {
+    setFollowed(stored);
     setDraftState(stored);
-  }, [stored]);
+  }
   const setDraft = useFieldEdit(stored, setDraftState);
   return [draft, setDraft];
 }

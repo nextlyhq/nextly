@@ -36,8 +36,19 @@
 import crypto from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { caseFolded, foldCase } from "@nextlyhq/adapter-drizzle/text-match";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
-import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import { getMediaStorage } from "@nextly/storage";
 
@@ -74,7 +85,10 @@ import {
   storedFilesOf,
   type MediaFilesRecord,
 } from "../domains/media/stored-files";
-import type { ServiceErrorCode } from "../errors/error-codes";
+import {
+  NEXTLY_ERROR_STATUS,
+  type ServiceErrorCode,
+} from "../errors/error-codes";
 import { consoleLogger } from "../shared/types";
 import { mediaPageQuerySchema, type MediaPageQuery } from "../types/media";
 
@@ -107,6 +121,14 @@ export interface UpdateFolderInput {
   name?: string;
   description?: string;
   parentId?: string;
+}
+
+/** Which folders `findFolders` answers, wherever in the tree they are. */
+export interface FolderSearch {
+  /** The folders with these IDs. */
+  ids?: readonly string[];
+  /** The folder with this ID, and every folder of this name, in any case. */
+  idOrName?: string;
 }
 
 export interface FolderContents {
@@ -222,6 +244,21 @@ interface FolderStorageCleanup
     successful: string[];
     failed: Array<{ filePath: string; error: string }>;
   }>;
+}
+
+/** Which of two texts comes first: the same order on every dialect. */
+function compared(a: string, b: string): number {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+/**
+ * Whether `search` names `folder`. Asked of what a database found, since its collation can take
+ * two names for one ("Menu" and "Menü"), which are two names here on every dialect.
+ */
+function isSought(folder: MediaFolder, { ids, idOrName }: FolderSearch) {
+  if (ids?.includes(folder.id)) return true;
+  if (idOrName === undefined) return false;
+  return folder.id === idOrName || foldCase(folder.name) === foldCase(idOrName);
 }
 
 /** A refused folder update, in the service's answer shape. */
@@ -569,6 +606,61 @@ export class MediaFolderService extends BaseService {
         statusCode: 500,
         code: "INTERNAL_ERROR",
         message: "Failed to retrieve subfolders",
+        data: [],
+      };
+    }
+  }
+
+  /** The conditions that together find what `search` names, each in a statement of its own. */
+  private folderConditions({ ids = [], idOrName }: FolderSearch): SQL[] {
+    const { mediaFolders } = this.tables;
+    const conditions = this.idRuns([...new Set(ids)], 0).map(run =>
+      inArray(mediaFolders.id, run)
+    );
+    if (idOrName === undefined) return conditions;
+    const name = caseFolded(this.dialect, mediaFolders.name);
+    const wanted = caseFolded(this.dialect, sql`${idOrName}`);
+    return [
+      ...conditions,
+      sql`(${mediaFolders.id} = ${idOrName} or ${name} = ${wanted})`,
+    ];
+  }
+
+  /**
+   * The folders `search` names, wherever in the tree they are, by name: with both `ids` and
+   * `idOrName`, those either one names. An ID no folder has is left out.
+   */
+  async findFolders(search: FolderSearch): Promise<FolderListResponse> {
+    try {
+      const found = new Map<string, MediaFolder>();
+      if (this.hasFolderSchema()) {
+        const { mediaFolders } = this.tables;
+        for (const condition of this.folderConditions(search)) {
+          const rows: MediaFolder[] = await this.db
+            .select()
+            .from(mediaFolders)
+            .where(condition);
+          for (const row of rows) found.set(row.id, row);
+        }
+      }
+      return {
+        success: true,
+        statusCode: 200,
+        message: "Folders retrieved successfully",
+        data: [...found.values()]
+          .filter(folder => isSought(folder, search))
+          .sort((a, b) => compared(a.name, b.name) || compared(a.id, b.id)),
+      };
+    } catch (error) {
+      this.logger.error("[MediaFolderService] Find folders error", {
+        error: error,
+      });
+      return {
+        success: false,
+        // The canonical table's status for the code, never one of its own.
+        statusCode: NEXTLY_ERROR_STATUS.INTERNAL_ERROR,
+        code: "INTERNAL_ERROR",
+        message: "Failed to retrieve folders",
         data: [],
       };
     }

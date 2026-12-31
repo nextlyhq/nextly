@@ -312,6 +312,10 @@ a copy of the database file for SQLite, taken while the site is not writing to i
 Move `nextly` and every `@nextlyhq/*` package to the new release together, as
 [Upgrading Nextly](/docs/guides/production-migrations#upgrading-nextly) describes.
 
+From 0.0.2-alpha.93 or earlier, run `npx nextly upgrade` once more afterwards. The command that
+moved the packages was your old release's own, which left Next.js and React as they were. The new
+release's moves them into the range it supports. Add `--dry-run` to see first what it would move.
+
 ## 3. Write the upgrade's migration
 
 On your own machine, with `DATABASE_URL` pointing at a copy of the production database or at a

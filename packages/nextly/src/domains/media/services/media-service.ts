@@ -65,6 +65,7 @@ import type { MediaService as LegacyMediaService } from "../../../services/media
 import type {
   MediaFolderService as LegacyFolderService,
   MediaFolder as LegacyMediaFolder,
+  FolderSearch,
   CreateFolderInput as LegacyCreateFolderInput,
   UpdateFolderInput as LegacyUpdateFolderInput,
 } from "../../../services/media-folder";
@@ -1457,6 +1458,28 @@ export class MediaService {
         entity: "folder",
         parentId,
       });
+    }
+
+    return (result.data ?? []).map(f => this.mapToMediaFolder(f));
+  }
+
+  /**
+   * The folders a search names, wherever in the tree they are
+   *
+   * @param search - Their IDs, or one ID or name
+   * @param context - Request context
+   * @returns The folders there are, by name
+   */
+  async findFolders(
+    search: FolderSearch,
+    _context: RequestContext
+  ): Promise<MediaFolder[]> {
+    this.logger.debug("Finding folders");
+
+    const result = await this.legacyFolderService.findFolders(search);
+
+    if (!result.success) {
+      throw this.mapSimpleErrorToNextlyError(result, { entity: "folder" });
     }
 
     return (result.data ?? []).map(f => this.mapToMediaFolder(f));

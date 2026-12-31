@@ -1,0 +1,63 @@
+---
+title: Gemini CLI
+description: Connect Gemini CLI to your Nextly project on your own computer, and to your live site with an API key.
+---
+
+Gemini CLI is for organizations with Gemini Code Assist Standard or Enterprise, and for paid API keys. With a personal Google account, use [Antigravity](/docs/plugins/mcp/connect/antigravity) instead.
+
+## Your project, on your computer
+
+`nextly agents setup` doesn't write Gemini CLI's file, so add it by hand.
+
+1. In your project's folder, see which version of Nextly it has:
+
+   ```bash
+   npx --no nextly --version
+   ```
+
+2. Install the MCP package at exactly that version:
+
+   ```bash
+   npm install -D --save-exact @nextlyhq/plugin-mcp@<version>
+   ```
+
+3. Open `.gemini/settings.json` in the project, or make it, and add this with the same version:
+
+   ```json
+   {
+     "mcpServers": {
+       "nextly": {
+         "command": "npx",
+         "args": ["--no", "nextly@<version>", "mcp"]
+       }
+     }
+   }
+   ```
+
+4. Trust the folder with `gemini trust`, then run `gemini mcp list`: `nextly` is connected.
+
+Change the version in both places when you upgrade Nextly.
+
+## Your live site
+
+1. [Make a key](/docs/plugins/mcp/connection-keys).
+2. Open `~/.gemini/settings.json`, the `.gemini` folder in your home folder, and add your site:
+
+   ```json
+   {
+     "mcpServers": {
+       "my-site": {
+         "httpUrl": "https://cms.example.com/admin/api/mcp",
+         "headers": { "Authorization": "Bearer <the key>" }
+       }
+     }
+   }
+   ```
+
+3. Run `gemini mcp list`: `my-site` is connected.
+
+This file holds the key itself, so don't share it or put it in a project.
+
+## If it doesn't connect
+
+Look up what your site answers in [Troubleshooting](/docs/plugins/mcp/troubleshooting).

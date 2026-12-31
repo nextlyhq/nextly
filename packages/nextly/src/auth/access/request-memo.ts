@@ -13,9 +13,7 @@
  *
  * Only lookups on the pool are kept. A lookup handed a transaction reads that
  * transaction's own uncommitted rows, which may differ from the pool's and
- * from each other, so it is never kept or served. The same holds for every
- * answer asked while the flow's reads run on a transaction it holds (a
- * plugin's `ctx.db.transaction`): a rollback can undo what it was read from.
+ * from each other, so it is never kept or served.
  *
  * Outside a request nothing is kept: work with no request, such as a job or a
  * script, looks every answer up as it always has.
@@ -23,8 +21,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 
-import { registeredAdapter } from "../../di/registered-adapter";
-import { readsRoutedOn } from "../../shared/lib/read-transaction-scope";
 import type { AuthenticatedScope } from "../authenticated-scope";
 
 import type { RuleFilter } from "./rule-answer";
@@ -128,7 +124,16 @@ export const JUDGED_OTHERWISE = "judged-otherwise";
  * so a route reached inside another request's handling shares its lookups.
  */
 export function runWithAccessMemo<T>(operation: () => T): T {
-  if (lookups.getStore()) return operation();
+  return lookups.getStore() ? operation() : runWithFreshAccessMemo(operation);
+}
+
+/**
+ * Runs `operation` with a memo of its own, whatever memo is open: for one of
+ * several things a request does that are each judged by what holds when they
+ * begin, as an AI app's calls are. Nothing the request looked up or a rule
+ * answered before is given again inside it.
+ */
+export function runWithFreshAccessMemo<T>(operation: () => T): T {
   return lookups.run(new Map(), () =>
     ruleOutcomes.run(new Map(), () => routeVerdicts.run(new Map(), operation))
   );
@@ -191,28 +196,17 @@ export function routeVerdictFor(
 }
 
 /**
- * Whether the calling flow's reads run on a transaction it holds
- * (`readsRoutedOn`): what is asked then is neither served from the request's
- * memo nor kept in it, since that transaction may yet roll back what the
- * answer was read from, and the request goes on after it.
- */
-function readsRouted(): boolean {
-  return readsRoutedOn(registeredAdapter);
-}
-
-/**
  * A read rule's outcome for `question`, asked once per request. Outside a
- * request, or while reads are routed ({@link readsRouted}), it is asked every
- * time. An ask that fails is not kept, so the next one asks again.
- * `question` must name everything the rule is told: the target, the caller
- * and the language.
+ * request it is asked every time. An ask that fails is not kept, so the next
+ * one asks again. `question` must name everything the rule is told: the
+ * target, the caller and the language.
  */
 export function rememberRuleOutcome<T>(
   question: string,
   ask: () => Promise<T>
 ): Promise<T> {
   const kept = ruleOutcomes.getStore();
-  if (!kept || readsRouted()) return ask();
+  if (!kept) return ask();
   const known = kept.get(question) as Promise<T> | undefined;
   if (known) return known;
   const made = ask();
@@ -302,12 +296,11 @@ const keptAboutObjects = new WeakMap<
  * The answer `ask` gives about `subject`, asked once per request and given
  * again to every later question about it there, so the doors one operation
  * passes agree even when the answer would change partway through it. A later
- * request asks again. Outside a request, or while reads are routed
- * ({@link readsRouted}), it is asked every time.
+ * request asks again. Outside a request it is asked every time.
  */
 export function onceForRequest<T>(subject: object, ask: () => T): T {
   const memo = lookups.getStore();
-  if (!memo || readsRouted()) return ask();
+  if (!memo) return ask();
   let kept = keptAboutObjects.get(memo);
   if (!kept) {
     kept = new WeakMap();
@@ -332,12 +325,11 @@ const keptAboutNames = new WeakMap<
 /**
  * {@link onceForRequest} for a subject named by a string rather than held as
  * one object: the first answer about `name` in the request is the answer to
- * every later question about it there, but not while reads are routed
- * ({@link readsRouted}).
+ * every later question about it there.
  */
 export function onceForRequestAbout<T>(name: string, ask: () => T): T {
   const memo = lookups.getStore();
-  if (!memo || readsRouted()) return ask();
+  if (!memo) return ask();
   let kept = keptAboutNames.get(memo);
   if (!kept) {
     kept = new Map();

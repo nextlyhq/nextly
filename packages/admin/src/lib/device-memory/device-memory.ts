@@ -72,6 +72,14 @@ export const SIGNED_IN_HERE_KEY = "nextly:admin:signed-in-here";
  */
 const CONFIRMED_PERSON_KEY = "nextly:admin:confirmed-person";
 
+/**
+ * Where the user id is kept of the person whose choices the ones kept here
+ * with no name on them are, once someone else was confirmed with no sign-out
+ * before ({@link followPerson}). Like the records above, never an interface
+ * preference.
+ */
+const UNNAMED_CHOICES_KEY = "nextly:admin:unnamed-choices-of";
+
 /** The prefix every remembered entry is kept under. */
 export const DEVICE_MEMORY_PREFIX = "nextly:admin:memory:";
 
@@ -680,6 +688,7 @@ function isPreferenceKey(key: string): boolean {
     isAdminStorageKey(key) &&
     key !== SIGNED_IN_HERE_KEY &&
     key !== CONFIRMED_PERSON_KEY &&
+    key !== UNNAMED_CHOICES_KEY &&
     !key.startsWith(DEVICE_MEMORY_PREFIX)
   );
 }
@@ -856,14 +865,37 @@ export function confirmLabels(labels: ServerLabels): void {
   announceChange();
 }
 
-/** The user id the device's record names, or null where none is read. */
-function recordedPerson(): string | null {
+/** The user id kept under `key`, one of the records above, or null. */
+function personUnder(key: string): string | null {
   try {
-    const kept = storage()?.getItem(CONFIRMED_PERSON_KEY) ?? null;
+    const kept = storage()?.getItem(key) ?? null;
     return kept === "" ? null : kept;
   } catch {
     return null;
   }
+}
+
+/** The user id the device's record names, or null where none is read. */
+function recordedPerson(): string | null {
+  return personUnder(CONFIRMED_PERSON_KEY);
+}
+
+/**
+ * The person the server confirmed on this page, or null until it has: the one
+ * the page's requests are made as, which nothing kept on the device can say.
+ */
+export function confirmedPerson(): string | null {
+  return state.person;
+}
+
+/**
+ * Whether a choice kept here with no name on it may be `person`'s. It is not
+ * once they were confirmed after someone else with no sign-out in between:
+ * then it is the earlier person's, and waits for their return.
+ */
+export function mayHoldChoicesOf(person: string): boolean {
+  const kept = personUnder(UNNAMED_CHOICES_KEY);
+  return kept === null || kept === person;
 }
 
 /**
@@ -880,7 +912,8 @@ function recordedPerson(): string | null {
  * else stored is removed: what is labelled with the last person is discarded
  * with the labels, and what is kept under a person's own id (their copy of
  * the server's preferences, the Page Builder's settings per author) stays
- * theirs.
+ * theirs. What is kept with no name on it was the earlier person's, so whose
+ * it is is noted, the first time only ({@link mayHoldChoicesOf}).
  *
  * The person last confirmed is the one this page confirmed, or the one the
  * device's record names; either differing is a switch: another tab may have
@@ -891,10 +924,17 @@ function recordedPerson(): string | null {
  * signed out, and what was kept since may be this person's own choice.
  */
 function followPerson(user: string): boolean {
-  const switched = [state.person, recordedPerson()].some(
+  const earlier = [state.person, recordedPerson()].find(
     person => person !== null && person !== user
   );
+  const switched = earlier !== undefined && earlier !== null;
   if (switched) {
+    if (
+      state.remembering !== "off" &&
+      personUnder(UNNAMED_CHOICES_KEY) === null
+    ) {
+      writeRaw(UNNAMED_CHOICES_KEY, earlier);
+    }
     state.session += 1;
     state.pending.clear();
     state.personalPending.clear();

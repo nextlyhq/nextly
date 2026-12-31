@@ -33,6 +33,7 @@ import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
 import { currentSiteEnvironment } from "../../domains/environments/current";
 import { readHeldAnswer } from "../../domains/environments/held/answer";
 import { siteHeldGate } from "../../domains/environments/held/gate";
+import { memoryChangeLimit } from "../../domains/agent-access/limits/__tests__/helpers/memory-change-limit";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import { MetaService } from "../../domains/meta/services/meta-service";
@@ -114,6 +115,7 @@ for (const dialect of getConfiguredTestDialects()) {
           meta,
           credentials,
           apiKeys: requireApiKeyAuth,
+          changes: memoryChangeLimit(),
           limits: createCommandDoorLimits({
             store: createMemoryLimitStore(),
             secret: SECRET,

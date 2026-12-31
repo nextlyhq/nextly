@@ -15,7 +15,7 @@ import { TASK_NAME_MAX } from "../task-name";
 export const SCHEMA_PREFIX = "ai";
 
 /** Bumped with every migration, so a production start knows it is current. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** A person's or a role's id, as core stores them. */
 const PERSON_ID = 36;
@@ -27,8 +27,11 @@ const TASK_NAME = TASK_NAME_MAX;
 const PROVIDER_ID = 40;
 /** A model's name, as core's usage check allows it. */
 const MODEL = 200;
-/** A monthly total's group key: a SHA-256, as 64 hex digits. */
+/** A key made as a SHA-256: 64 hex digits. */
 const GROUP_KEY = 64;
+/** An agent's id, as the ledger keeps it, and the longest name kept of one. */
+const AGENT_ID = 64;
+const AGENT_NAME = 191;
 
 type Timestamps = {
   readonly createdAt: ColumnBuilder<Date, false, true>;
@@ -230,14 +233,24 @@ type SuggestionsColumns = Id &
     readonly state: ColumnBuilder<string, false, false>;
     readonly reviewerId: ColumnBuilder<string, true, false>;
     readonly reviewedAt: ColumnBuilder<Date, true, false>;
+    readonly readFields: ColumnBuilder<unknown, true, false>;
+    readonly taskVersion: ColumnBuilder<number, true, false>;
+    readonly provider: ColumnBuilder<string, true, false>;
+    readonly model: ColumnBuilder<string, true, false>;
+    readonly personId: ColumnBuilder<string, true, false>;
+    readonly agentId: ColumnBuilder<string, true, false>;
+    readonly agentName: ColumnBuilder<string, true, false>;
+    readonly openKey: ColumnBuilder<string, true, false>;
   };
 
 /**
  * AI suggestions for tasks whose owner keeps no suggestion store of its own:
  * where it goes (collection, entry, field, language), the proposed value, the
- * target's content hash when the task ran, the run, and its review.
+ * target's content hash when the task ran, the fields it was made from, what
+ * made it (the task, the model, the person and the agent), the run, and its
+ * review.
  */
-const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
+export const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
   defineTable<"suggestions", SuggestionsColumns>(
     "suggestions",
     {
@@ -254,12 +267,25 @@ const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
       state: col.varchar(20),
       reviewerId: col.varchar(PERSON_ID, { nullable: true }),
       reviewedAt: col.timestamp({ nullable: true }),
+      // The fields it was made from, by name: it is shown to nobody who isn't
+      // shown them whole, and to nobody where a row doesn't say.
+      readFields: col.json({ nullable: true }),
+      taskVersion: col.integer({ nullable: true }),
+      provider: col.varchar(PROVIDER_ID, { nullable: true }),
+      model: col.varchar(MODEL, { nullable: true }),
+      personId: col.varchar(PERSON_ID, { nullable: true }),
+      agentId: col.varchar(AGENT_ID, { nullable: true }),
+      agentName: col.varchar(AGENT_NAME, { nullable: true }),
+      // Its field's key while it waits, null once decided: unique, so the
+      // database holds one waiting suggestion per field.
+      openKey: col.char(GROUP_KEY, { nullable: true }),
       ...col.timestamps(),
     },
     {
       indexes: [
         { columns: ["collection", "entryId"] },
         { columns: ["state", "createdAt"] },
+        { columns: ["openKey"], unique: true },
       ],
     }
   );
