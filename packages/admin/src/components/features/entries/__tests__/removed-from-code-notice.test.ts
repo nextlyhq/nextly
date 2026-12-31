@@ -131,7 +131,9 @@ describe("removedFromCodeNotice", () => {
     const said = text(pages, { state: "table-lost" });
     expect(said).toContain("lost outside a migration");
     expect(said).toContain("Run npx nextly migrate:status, which reports it.");
-    expect(said).toContain("restore your database from a backup");
+    expect(said).toContain(
+      "If its content is still needed, restore the database from a backup. Otherwise it can stay: nothing is served from it."
+    );
     expect(said).not.toContain("nextly prune");
     expect(said).not.toContain("migrate:create");
     expect(said).not.toMatch(/nextly migrate(?![:\w])/);
@@ -170,6 +172,55 @@ describe("removedFromCodeNotice", () => {
       "npx nextly migrate:status",
       "npx nextly prune",
     ]);
+  });
+
+  it.each([
+    ["pages", "retire_pages"],
+    ["site-pages", "retire_site_pages"],
+    ["Site Pages", "retire_site_pages"],
+    ["-pages-", "retire_pages"],
+    ["pages'; rm -rf $HOME", "retire_pages_rm_rf_home"],
+    ["\u30da\u30fc\u30b8", "retire"],
+  ])(
+    "names the migration retiring %j as migrate:create names a file",
+    (slug, name) => {
+      const { step } = removedFromCodeNotice(
+        { ...pages, slug },
+        { state: "not-dropped" }
+      );
+      expect(step).toContainEqual({
+        command: `npx nextly migrate:create ${name}`,
+      });
+      expect(name).toMatch(/^[a-z0-9]+(_[a-z0-9]+)*$/);
+    }
+  );
+
+  it("keeps a file's name one word of the command, whatever a person called it", () => {
+    const { step, ways } = removedFromCodeNotice(pages, {
+      state: "attempt-stopped",
+      migration: "drop $pages now.sql",
+      mainTablePresent: true,
+    });
+    expect(ways?.[0]).toContainEqual({
+      command: 'npx nextly migrate:resolve --applied "drop \\$pages now.sql"',
+    });
+    // Named in the sentence as it is called.
+    expect(step).toContainEqual({ code: "drop $pages now.sql" });
+  });
+
+  it("speaks to nobody as you, since whoever reads it may not be the one with a terminal", () => {
+    const migration = "20261027_drop_pages.sql";
+    for (const state of [
+      { state: "not-dropped" },
+      { state: "drop-pending", migration },
+      { state: "attempt-stopped", migration, mainTablePresent: false },
+      { state: "retirement-unfinished", migration },
+      { state: "half-retired" },
+      { state: "table-lost" },
+      { state: "other" },
+    ] as const) {
+      expect(text(pages, state)).not.toMatch(/\byour?\b/i);
+    }
   });
 
   it("knows which states leave no main table to read", () => {

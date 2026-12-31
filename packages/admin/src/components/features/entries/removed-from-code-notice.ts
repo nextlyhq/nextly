@@ -75,25 +75,45 @@ const nextly = (args: string): NoticePart => ({
 /**
  * The command that writes the migration retiring `slug`, named for it:
  * `migrate:create` refuses to run without a name.
+ *
+ * The name is spelled as that command spells the file's: lower-case letters
+ * and digits, every other run of characters one underscore. So it is always one
+ * it takes, whatever the slug holds, and nothing in it means anything to a
+ * terminal.
  */
-const retireCommand = (slug: string): NoticePart =>
-  nextly(`migrate:create retire_${slug.replace(/[^A-Za-z0-9]+/g, "_")}`);
+function retireCommand(slug: string): NoticePart {
+  const name = `retire_${slug}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/_$/, "");
+  return nextly(`migrate:create ${name}`);
+}
+
+/**
+ * `file` as one word of a command. The names Nextly writes need nothing; one a
+ * person gave a file may hold a space or a character a terminal acts on.
+ */
+function asArgument(file: string): string {
+  return /^[A-Za-z0-9._-]+$/.test(file)
+    ? file
+    : `"${file.replace(/["\\$`]/g, "\\$&")}"`;
+}
 
 /** The ways on a state leaves to choose between, or none. */
 function waysFor(
   state: RemovedFromCodeState | undefined
 ): NoticePart[][] | undefined {
   if (state?.state !== "attempt-stopped") return undefined;
-  const { migration } = state;
+  const file = asArgument(state.migration);
   return [
     [
       "Finish its remaining statements by hand, then run ",
-      nextly(`migrate:resolve --applied ${migration}`),
+      nextly(`migrate:resolve --applied ${file}`),
       ".",
     ],
     [
       "Or reverse the statements that ran, then run ",
-      nextly(`migrate:resolve --failed-cleanup ${migration}`),
+      nextly(`migrate:resolve --failed-cleanup ${file}`),
       " and ",
       nextly("migrate"),
       ".",
@@ -143,7 +163,7 @@ function stepFor(
       return [
         "Its table was lost outside a migration. Run ",
         nextly("migrate:status"),
-        ", which reports it. If you still need its content, restore your database from a backup. Otherwise you can leave it: nothing is served from it.",
+        ", which reports it. If its content is still needed, restore the database from a backup. Otherwise it can stay: nothing is served from it.",
       ];
     case "half-retired":
       return [
