@@ -465,8 +465,8 @@ describe("withoutEndpointValues, any reply", () => {
 
   it("keeps no stored value of a reply: parts 3", () => {
     expect(
-      kept("token tok-0123-abcd, id client-4711.", {
-        Authorization: 'Token token="tok-0123-abcd", id=client-4711',
+      kept("token plain-words, id client-4711.", {
+        Authorization: 'Token token="plain-words", id=client-4711',
       })
     ).toBe(`token ${R}, id ${R}.`);
     expect(
