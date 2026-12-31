@@ -57,6 +57,7 @@ import {
   isProductionRuntime,
   showBuilderProductionNotice,
 } from "../../shared/builder-refusal";
+import { loadBlocksEngineWhereRequireCannot } from "../../shared/lib/blocks-engine-on-demand";
 import type { DatabaseInstance } from "../../types/database-operations";
 import { container } from "../container";
 import { withDevelopmentStartSchemaLock } from "../development-start-schema-lock";
@@ -142,6 +143,10 @@ export async function registerServicesOnce(
   config: NextlyServiceConfig,
   options: RegisterServicesOptions
 ): Promise<void> {
+  // Where this Node can't `require` an ES module, the blocks engine core loads
+  // on demand can only come through `import()`: loaded first, before any
+  // service can ask for it. Elsewhere this loads nothing.
+  await loadBlocksEngineWhereRequireCannot();
   const {
     transformedConfig,
     transformedPlugins,
@@ -541,6 +546,7 @@ export async function registerServicesOnce(
             secret: env.NEXTLY_SECRET,
             maxEntries: transformedConfig.rateLimit?.maxEntries,
             timeoutMs: transformedConfig.rateLimit?.storeTimeoutMs,
+            sweep: transformedConfig.rateLimit?.sweep,
           }
         );
         globalForReg.__nextly_closeLimitStore = selected.close;
@@ -814,6 +820,13 @@ export async function registerServicesOnce(
   // previous registration's names in place for a reload to believe.
   // A lifecycle command's boot initialises only its target: see
   // `pluginsToInitialize`. Every other boot initialises every configured plugin.
+  // What the start read of the registries and the catalogue, kept for the
+  // requests after it, under the count it read before those reads began, so
+  // none of them reads it again (`init/keep-start-reads`).
+  if (structure.productionStart) {
+    const { keepStartReads } = await import("../../init/keep-start-reads");
+    await keepStartReads(adapter, definitionsVersion.seq);
+  }
   // Plugins' own start-up code may change what the start read.
   endStartReads();
   const { pluginsToInitialize } = await import(

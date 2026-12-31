@@ -286,6 +286,9 @@ function buildNextlyInstance(
     files: directAPI.files,
     // A person's own notices, forwarded for the same reason.
     notices: directAPI.notices,
+    // The limit store's sweep (@experimental), forwarded for the same reason:
+    // a site that sweeps from a scheduled task calls it on this instance.
+    rateLimit: directAPI.rateLimit,
     // AI: run, stream, embed, status and the usage hook, forwarded for the
     // same reason.
     ai: directAPI.ai,

@@ -277,6 +277,7 @@ describe("init - Nextly API", () => {
       "principals",
       "publicSiteSettings",
       "publish",
+      "rateLimit",
       "register",
       "releases",
       "resetPassword",

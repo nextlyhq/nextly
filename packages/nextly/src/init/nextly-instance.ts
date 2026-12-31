@@ -22,6 +22,7 @@ import type { FilesNamespace } from "../direct-api/namespaces/files";
 import type { FieldGroupsNamespace } from "../direct-api/namespaces/index";
 import type { JobsNamespace } from "../direct-api/namespaces/jobs";
 import type { NoticesNamespace } from "../direct-api/namespaces/notices";
+import type { RateLimitNamespace } from "../direct-api/namespaces/rate-limit";
 import type {
   AccessNamespace,
   ApiKeysNamespace,
@@ -1207,6 +1208,19 @@ export interface Nextly {
    * ```
    */
   notices: NoticesNamespace;
+
+  /**
+   * The limit store's sweep, for a site that sets `rateLimit.sweep: "app"` and
+   * removes expired entries from a scheduled task of its own.
+   *
+   * @experimental
+   *
+   * @example
+   * ```typescript
+   * const removed = await nextly.rateLimit.sweep(); // how many entries went
+   * ```
+   */
+  rateLimit: RateLimitNamespace;
 
   /**
    * AI: run a task, stream its text, embed text, report what AI can do here

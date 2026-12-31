@@ -8,7 +8,10 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { withCallDeadline } from "./call-deadline";
 import { createDatabaseLimitStore } from "./database-limit-store";
 import type { LimitStore } from "./limit-store";
-import type { LimitStoreSelection } from "./limit-store-setting";
+import type {
+  LimitStoreSelection,
+  LimitStoreSweep,
+} from "./limit-store-setting";
 import { createMemoryLimitStore } from "./memory-limit-store";
 import { limitStoreGeneration } from "./store-generation";
 
@@ -21,6 +24,11 @@ export interface LimitStoreDeps {
   maxEntries?: number;
   /** How long a call may take, when the site set it (`rateLimit.storeTimeoutMs`). */
   timeoutMs?: number;
+  /**
+   * Who sweeps the database store's expired entries (`rateLimit.sweep`): its
+   * own timer unless the site said the job runner or the app does.
+   */
+  sweep?: LimitStoreSweep;
 }
 
 /** A selected store, and what stops what it runs on its own. */
@@ -49,6 +57,10 @@ export function selectLimitStore(
       adapter: deps.adapter,
       generation: limitStoreGeneration(deps.secret),
       maxEntries: deps.maxEntries,
+      // No timer where something else sweeps: the job runner's pass, or the
+      // app through `nextly.rateLimit.sweep()`.
+      sweepIntervalMs:
+        deps.sweep === undefined || deps.sweep === "timer" ? undefined : false,
     });
     return { store: held(store), close: () => store.close() };
   }
