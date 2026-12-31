@@ -16,8 +16,10 @@ vi.mock("../../auth/middleware", () => ({
 vi.mock("../../di/service-access", () => ({ getService: () => ({}) }));
 
 // The test's one token is told by its text, as a signed one is by its claims.
-vi.mock("../../auth/cli-credentials/service", async original => ({
-  ...(await original<typeof import("../../auth/cli-credentials/service")>()),
+vi.mock("../../auth/cli-credentials/access-claims", async original => ({
+  ...(await original<
+    typeof import("../../auth/cli-credentials/access-claims")
+  >()),
   aiAppPassIdOf: async (token: string) =>
     token === "head.body.signature" ? "pass-1" : null,
 }));

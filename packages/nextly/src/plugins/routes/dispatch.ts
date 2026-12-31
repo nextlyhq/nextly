@@ -1097,7 +1097,7 @@ async function limitRequest(
     target,
     identify: async () => {
       const [{ aiAppPassIdOf }, { env }] = await Promise.all([
-        import("../../auth/cli-credentials/service"),
+        import("../../auth/cli-credentials/access-claims"),
         import("../../lib/env"),
       ]);
       return aiAppPassIdOf(token, open.audience, env.NEXTLY_SECRET || "");
