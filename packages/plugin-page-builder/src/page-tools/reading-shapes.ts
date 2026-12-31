@@ -261,11 +261,13 @@ export const PAGE_OUTPUT: z.ZodType<PageOutput> = z.object({
     .describe("The blocks not shown here; none means that all of it is here"),
   cut: z
     .array(z.object({ block: z.string(), at: z.string() }))
-    .describe("What was too long to show whole, by its block and place"),
+    .describe(
+      "What was too long to show whole, by its block (page for the page itself) and place: a text, shown by its start, or a part that isn't shown"
+    ),
   customCss: z
     .array(z.string())
     .describe(
-      "What has custom CSS, which is not shown and stays as it is: blocks by ID, page for the page itself"
+      "What of this part has custom CSS, which is not shown and stays as it is: blocks by ID, page for the page itself"
     ),
   perLanguage: PER_LANGUAGE,
   pageCode: z

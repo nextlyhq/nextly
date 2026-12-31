@@ -9,7 +9,13 @@
 import type { BlockNode } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { isCutOf, partOf, siblingsFrom, startOf } from "./page-parts";
+import {
+  cutTexts,
+  partOf,
+  settingsShown,
+  siblingsFrom,
+  startOf,
+} from "./page-parts";
 
 const block = (
   id: string,
@@ -107,28 +113,75 @@ describe("a page in parts", () => {
     expect(readWhole(nodes, 3_000).seen.toSorted()).toEqual(["a", "b", "c"]);
   });
 
-  it("goes past a block that is large by how much it holds", () => {
-    const wide: BlockNode = {
-      ...block("a"),
-      props: { rows: Array.from({ length: 900 }, (_, row) => `row ${row}`) },
+  it("goes past a block that is large by how much it holds, and names each part it leaves out", () => {
+    const rows = Array.from({ length: 900 }, (_, row) => `row ${row}`);
+    const about = { name: "Lead", cssId: "lead", classes: ["c-card"] };
+    const wide: BlockNode = { ...block("a"), props: { rows }, ...about };
+    const shown = (node: BlockNode) => {
+      const { nodes, cut } = partOf(
+        { nodes: [node, block("b")], in: null },
+        3_000
+      );
+      return { node: nodes[0], cut };
     };
-    const { nodes, cut } = partOf(
-      { nodes: [wide, block("b")], in: null },
-      3_000
+    expect(shown(wide)).toEqual({
+      node: { id: "a", type: "core/box", version: 1, props: {}, ...about },
+      cut: [{ block: "a", at: "props" }],
+    });
+    // Large by another part than its props, and by more than one.
+    const classes = rows.map(row => `c-${row}`);
+    expect(shown({ ...wide, props: { text: "Kept" }, classes })).toEqual({
+      node: {
+        id: "a",
+        type: "core/box",
+        version: 1,
+        props: { text: "Kept" },
+        name: "Lead",
+        cssId: "lead",
+      },
+      cut: [{ block: "a", at: "classes" }],
+    });
+    expect(shown({ ...wide, classes }).cut.map(({ at }) => at).toSorted()).toEqual(
+      ["classes", "props"]
     );
-    expect(cut).toEqual([{ block: "a", at: "props" }]);
-    expect(nodes[0]).toEqual({
-      id: "a",
-      type: "core/box",
-      version: 1,
-      props: {},
+  });
+
+  it("counts the names of the blocks with custom CSS among what an answer holds", () => {
+    const nodes = Array.from({ length: 400 }, (_, at) =>
+      block(`${at}`.padStart(36, "0"))
+    );
+    const named = new Set(nodes.map(({ id }) => id));
+    const most = 10_000;
+    const lengthOf = (withNames: ReadonlySet<string>) => {
+      const { nodes: shown } = partOf({ nodes, in: null }, most, withNames);
+      const names = shown.map(({ id }) => id).filter(id => withNames.has(id));
+      return JSON.stringify(shown).length + JSON.stringify(names).length;
+    };
+    expect(lengthOf(named)).toBeLessThanOrEqual(most);
+    expect(lengthOf(named)).toBeGreaterThan(most * 0.9);
+  });
+
+  it("shows settings too large for an answer without their largest part, and names it", () => {
+    const seo = { title: ["Menu"] };
+    expect(settingsShown({ seo })).toEqual({ settings: { seo }, cut: [] });
+    const styles = { base: { base: { note: "x".repeat(9_000) } } };
+    expect(settingsShown({ seo, styles })).toEqual({
+      settings: { seo },
+      cut: [{ block: "page", at: "settings.styles" }],
     });
   });
 
-  it("knows a text it cut from one somebody wrote", () => {
-    const long = "y".repeat(5_000);
-    expect(isCutOf(startOf(long), long)).toBe(true);
-    expect(isCutOf("Read more…", "Read more…")).toBe(false);
-    expect(isCutOf(long, long)).toBe(false);
+  it("knows a text it cut from one somebody wrote, wherever in the page it stands", () => {
+    const long = "y".repeat(45_000);
+    const own = `${"z".repeat(1_000)}…`;
+    const starts = cutTexts([
+      block("a", "", [block("in", long)]),
+      block("b", own),
+      block("c", "w".repeat(5_000)),
+    ]);
+    expect(starts.has(startOf(long))).toBe(true);
+    expect(starts.has(own)).toBe(false);
+    // One in a block that is shown whole was never cut.
+    expect(starts.has(startOf("w".repeat(5_000)))).toBe(false);
   });
 });

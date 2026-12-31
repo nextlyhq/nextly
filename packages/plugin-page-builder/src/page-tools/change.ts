@@ -35,7 +35,7 @@ import type {
   PageProblem,
   PlaceInput,
 } from "./change-shapes";
-import { isCutOf, isCutWhole } from "./page-parts";
+import { cutTexts, partsLeftOut } from "./page-parts";
 
 /** What a change is made with. */
 export interface ChangingWith {
@@ -43,6 +43,11 @@ export interface ChangingWith {
   readonly limits: DocumentLimits;
   /** The patterns a change inserts, by ID, as the person may read them. */
   readonly patterns: ReadonlyMap<string, BlockDocument>;
+}
+
+/** The same, with the texts of the page as a read cuts them. */
+interface Changing extends ChangingWith {
+  readonly cuts: ReadonlySet<string>;
 }
 
 /** A page as a change leaves it. */
@@ -147,27 +152,47 @@ function withKept<T extends Record<string, unknown>>(
   return made as T;
 }
 
-/** Where in `given` a text stands that a read cut from `stored`, or undefined. */
+/** Where in `given` one of `cuts` stands, the texts of the page as a read cuts them, or undefined. */
 function cutIn(
   given: unknown,
-  stored: unknown,
+  cuts: ReadonlySet<string>,
   at: string
 ): string | undefined {
-  if (isCutOf(given, stored)) return at;
-  if (Array.isArray(given) && Array.isArray(stored)) {
+  if (cuts.size === 0) return undefined;
+  if (typeof given === "string") return cuts.has(given) ? at : undefined;
+  if (Array.isArray(given)) {
     for (const [index, each] of given.entries()) {
-      const found = cutIn(each, stored[index], `${at}[${index}]`);
+      const found = cutIn(each, cuts, `${at}[${index}]`);
       if (found !== undefined) return found;
     }
     return undefined;
   }
-  if (!isPlainRecord(given) || !isPlainRecord(stored)) return undefined;
+  if (!isPlainRecord(given)) return undefined;
   for (const [key, each] of Object.entries(given)) {
-    const found = cutIn(each, stored[key], `${at}.${key}`);
+    const found = cutIn(each, cuts, `${at}.${key}`);
     if (found !== undefined) return found;
   }
   return undefined;
 }
+
+/** The parts of `stored` that a read leaves out for their size and `given` doesn't have either. */
+const partsLost = (
+  given: Readonly<Record<string, unknown>>,
+  stored: BlockNode
+): string[] =>
+  partsLeftOut(stored).filter(name => {
+    const part = given[name];
+    return (
+      part === undefined ||
+      // Shown as empty, since a block has props.
+      (name === "props" &&
+        isPlainRecord(part) &&
+        Object.keys(part).length === 0)
+    );
+  });
+
+const CUT_PART =
+  "The block has this, which a read left out for its size, and saving the block without it would lose it. Give it, or change the block with changes, where what isn't named stays.";
 
 const CUT_TEXT =
   "This is only the start of what stands here, as a read cut it, and saving it would lose the rest. Leave it out of a change of this block, or give the whole of it.";
@@ -184,7 +209,7 @@ const CUT_TEXT =
 function wholeBlock(
   given: unknown,
   stored: ReadonlyMap<string, BlockNode>,
-  { blocks, limits }: ChangingWith,
+  { blocks, limits, cuts }: Changing,
   problems: PageProblem[]
 ): unknown {
   const made = (value: unknown, depth: number): unknown => {
@@ -209,12 +234,10 @@ function wholeBlock(
       tell("type", "TYPE_OF_A_KEPT_BLOCK", TYPE_KEPT);
     }
     const props = value.props ?? {};
-    const cut =
-      before === undefined
-        ? undefined
-        : isCutWhole(props, before.props)
-          ? "props"
-          : cutIn(props, before.props, "props");
+    for (const name of before === undefined ? [] : partsLost(value, before)) {
+      tell(name, "CUT_PART", CUT_PART);
+    }
+    const cut = cutIn(props, cuts, "props");
     if (cut !== undefined) tell(cut, "CUT_TEXT", CUT_TEXT);
     const whole: Record<string, unknown> = {
       ...withKept(value, { ...known }, KEPT_OF_A_BLOCK, tell),
@@ -299,7 +322,7 @@ function wholePage(
   before: BlockDocument,
   page: NonNullable<ChangeAsked["page"]>,
   removeBlocks: readonly string[],
-  using: ChangingWith
+  using: Changing
 ): ChangedPage {
   const problems: PageProblem[] = [];
   const stored = byId(before.nodes);
@@ -378,10 +401,11 @@ type UpdateChange = Extract<ChangeInput, { kind: "update" }>;
 /** The edit an update asks for, or undefined where the block says all of it already. */
 function updateOp(
   node: BlockNode,
-  change: UpdateChange
+  change: UpdateChange,
+  cuts: ReadonlySet<string>
 ): BuilderOp | undefined {
   const { props = {}, removeProps = [], set = {}, unset = [] } = change;
-  const cut = cutIn(props, node.props, "props");
+  const cut = cutIn(props, cuts, "props");
   if (cut !== undefined) throw new NotMade(node.id, "CUT_TEXT", CUT_TEXT);
   const next: Record<string, unknown> = { ...node.props, ...props };
   for (const name of removeProps) delete next[name];
@@ -408,7 +432,7 @@ function updateOp(
 function opsOf(
   document: BlockDocument,
   change: ChangeInput,
-  using: ChangingWith,
+  using: Changing,
   problems: PageProblem[]
 ): readonly BuilderOp[] {
   const { blocks } = using;
@@ -454,7 +478,7 @@ function opsOf(
     case "update": {
       const node = findNode(document.nodes, change.id);
       if (node === undefined) throw noSuchBlock(change.id);
-      const op = updateOp(node, change);
+      const op = updateOp(node, change, using.cuts);
       return op === undefined ? [] : [op];
     }
     case "move": {
@@ -480,7 +504,7 @@ function opsOf(
 function changedBlocks(
   before: BlockDocument,
   changes: readonly ChangeInput[],
-  using: ChangingWith
+  using: Changing
 ): ChangedPage {
   const problems: PageProblem[] = [];
   const inserted: string[] = [];
@@ -527,9 +551,10 @@ export function changedPage(
   asked: ChangeAsked,
   using: ChangingWith
 ): ChangedPage {
+  const changing = { ...using, cuts: cutTexts(before.nodes) };
   return asked.page === undefined
-    ? changedBlocks(before, asked.changes ?? [], using)
-    : wholePage(before, asked.page, asked.removeBlocks ?? [], using);
+    ? changedBlocks(before, asked.changes ?? [], changing)
+    : wholePage(before, asked.page, asked.removeBlocks ?? [], changing);
 }
 
 /** The IDs of the patterns `asked` inserts, each once. */

@@ -19,7 +19,13 @@ import { documentVersionOf } from "../document-version";
 import type { Definition } from "../plugin-definition/state";
 import { pageCodeOf } from "../site-code/page-code";
 
-import { partOf, siblingsFrom } from "./page-parts";
+import {
+  partOf,
+  settingsShown,
+  siblingsFrom,
+  THE_PAGE,
+  type CutText,
+} from "./page-parts";
 import type { GetPageInput, PageOutput } from "./reading-shapes";
 import {
   adminPathOf,
@@ -30,9 +36,6 @@ import {
   textIn,
   type RunContext,
 } from "./site";
-
-/** What stands for the page itself among what has custom CSS. */
-const THE_PAGE = "page";
 
 const hasText = (value: unknown): boolean =>
   typeof value === "string" && value !== "";
@@ -53,11 +56,16 @@ function withoutCss(node: BlockNode): BlockNode {
 }
 
 /** What a page states as a whole, less its custom CSS and its code; none where that is all. */
-function shownSettings({
-  settings,
-}: BlockDocument): Pick<PageOutput, "settings"> {
-  const { customCss: _css, code: _code, ...shown } = settings ?? {};
-  return Object.keys(shown).length === 0 ? {} : { settings: shown };
+function shownSettings({ settings }: BlockDocument): {
+  told: Pick<PageOutput, "settings">;
+  cut: CutText[];
+} {
+  const { customCss: _css, code: _code, ...rest } = settings ?? {};
+  const { settings: shown, cut } = settingsShown(rest);
+  return {
+    told: Object.keys(shown).length === 0 ? {} : { settings: shown },
+    cut,
+  };
 }
 
 const noSuchBlock = (): NextlyError =>
@@ -80,14 +88,11 @@ export async function getPage(
 ): Promise<PageOutput> {
   const row = await pageRow(context, def, { id, locale });
   const document = documentIn(row, def);
-  // Of the whole page, whichever part is shown.
-  const customCss: string[] = hasText(document.settings?.customCss)
-    ? [THE_PAGE]
-    : [];
+  const withCss = new Set<string>();
   walkNodes(
     document.nodes,
     node => {
-      if (hasText(node.customCss)) customCss.push(node.id);
+      if (hasText(node.customCss)) withCss.add(node.id);
     },
     { maxNodes: limitsOf(def).maxNodes }
   );
@@ -97,7 +102,13 @@ export async function getPage(
   };
   const asked = from === undefined ? page : siblingsFrom(page, from);
   if (asked === undefined) throw noSuchBlock();
-  const { nodes, leftOut, cut } = partOf(asked);
+  const { nodes, leftOut, cut } = partOf(asked, undefined, withCss);
+  const settings = from === undefined ? shownSettings(document) : undefined;
+  // The page's own is told with every part, and a block's with the part that shows it.
+  const customCss = hasText(document.settings?.customCss) ? [THE_PAGE] : [];
+  walkNodes(nodes, ({ id: block }) => {
+    if (withCss.has(block)) customCss.push(block);
+  });
   const rev = documentVersionOf(row);
   const [title, slug, status] = [row.title, row.slug, row.status].map(textIn);
   return {
@@ -109,9 +120,9 @@ export async function getPage(
     ...(rev === undefined ? {} : { _rev: rev }),
     blocks: countNodes(document.nodes),
     nodes: nodes as unknown as PageOutput["nodes"],
-    ...(from === undefined ? shownSettings(document) : {}),
+    ...settings?.told,
     leftOut,
-    cut,
+    cut: [...(settings?.cut ?? []), ...cut],
     customCss,
     perLanguage: await keptPerLanguage(context, def),
     pageCode: pageCodeOf(document) !== null,

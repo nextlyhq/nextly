@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import { changedPage, patternsAsked } from "./change";
 import type { ChangeAsked } from "./change-shapes";
-import { startOf } from "./page-parts";
+import { partOf, startOf } from "./page-parts";
 
 const definition = (
   name: string,
@@ -383,6 +383,48 @@ describe("a whole page", () => {
         )
       )
     ).toEqual([["a", "CUT_TEXT"]]);
+  });
+
+  it("is refused where it comes back without a part a read left out, and not where the part is given", () => {
+    const rows = Array.from({ length: 900 }, (_, row) => `${row} `.repeat(20));
+    const before = page([text("a", "One", { props: { rows }, name: "Lead" })]);
+    const [shown] = partOf({ nodes: before.nodes, in: null }).nodes;
+    const given = (more: Record<string, unknown>) =>
+      codes(make({ page: { nodes: [{ ...shown, ...more }] } }, before));
+    expect(given({})).toEqual([["a", "CUT_PART"]]);
+    expect(given({ props: { rows: ["One row"] } })).toEqual([]);
+
+    const classes = rows.map((_, at) => `c-${"x".repeat(60)}-${at}`);
+    const styled = page([text("a", "One", { classes })]);
+    const [plain] = partOf({ nodes: styled.nodes, in: null }).nodes;
+    const back = (more: Record<string, unknown>) =>
+      codes(make({ page: { nodes: [{ ...plain, ...more }] } }, styled));
+    expect(back({ props: { text: "Two" } })).toEqual([["a", "CUT_PART"]]);
+    expect(back({ classes: ["c-one"] })).toEqual([]);
+  });
+
+  it("is refused where a cut text comes back in another place or another block", () => {
+    const long = (of: string) => `${of} `.repeat(6_000);
+    const notes = [long("first"), long("second")];
+    const before = page([text("a", "One", { props: { notes } })]);
+    const cut = startOf(long("second"));
+    const asked: ChangeAsked[] = [
+      { changes: [{ kind: "update", id: "a", props: { notes: [cut] } }] },
+      { page: { nodes: [{ ...text("a", "One"), props: { notes: [cut] } }] } },
+      {
+        changes: [
+          {
+            kind: "insert",
+            block: { type: "acme/text", id: "a2", props: { text: cut } },
+          },
+        ],
+      },
+    ];
+    for (const each of asked) {
+      expect(codes(make(each, before)).map(([, code]) => code)).toEqual([
+        "CUT_TEXT",
+      ]);
+    }
   });
 
   it("keeps what is no block for the judgement to name", () => {

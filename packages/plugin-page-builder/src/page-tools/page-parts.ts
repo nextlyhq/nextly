@@ -4,11 +4,12 @@
  * for, and says for each place it stopped at which block comes next. Asked again from that block, the
  * answer goes on: every answer shows at least the block it starts from, so asking on always ends.
  *
- * A text longer than an answer is shown by its start and named, never left out unsaid.
+ * What of one block is longer than an answer is named, never left out unsaid: a text is shown by its
+ * start, and where that isn't enough the block's largest parts are left out.
  *
  * @module page-tools/page-parts
  */
-import type { BlockNode } from "@nextlyhq/blocks-engine";
+import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 
 /** The most characters, as JSON, the blocks of one answer take. */
 const ROOM_FOR_BLOCKS = 40_000;
@@ -27,7 +28,7 @@ export interface LeftOut {
   readonly blocks: number;
 }
 
-/** A text shown by its start alone. */
+/** A text shown by its start alone, or a part that isn't shown, by its block and place. */
 export interface CutText {
   readonly block: string;
   readonly at: string;
@@ -50,19 +51,109 @@ export interface Siblings {
 export const startOf = (text: string): string =>
   `${text.slice(0, START_SHOWN)}…`;
 
-/** Whether `given` is `stored` as an answer cut it, and no text somebody wrote. */
-export const isCutOf = (given: unknown, stored: unknown): boolean =>
-  typeof given === "string" &&
-  typeof stored === "string" &&
-  stored.length > START_SHOWN &&
-  given === startOf(stored);
+/** What stands for the page itself where a block is named. */
+export const THE_PAGE = "page";
 
-/** Whether `given` is all that is shown of props too many to show, and not somebody's own. */
-export const isCutWhole = (given: unknown, stored: unknown): boolean =>
-  typeof given === "object" &&
-  given !== null &&
-  Object.keys(given).length === 0 &&
-  JSON.stringify(stored).length > ROOM_FOR_BLOCKS / 2;
+/** Every text in `value`, at any depth. */
+function* textsIn(value: unknown): Generator<string> {
+  if (typeof value === "string") yield value;
+  else if (typeof value === "object" && value !== null) {
+    for (const each of Object.values(value)) yield* textsIn(each);
+  }
+}
+
+/** `block` as an answer shows it by itself: without the blocks in it, and without its custom CSS. */
+function aloneOf(block: BlockNode): Omit<BlockNode, "slots"> {
+  const { slots: _slots, customCss: _css, ...alone } = block;
+  return alone;
+}
+
+/**
+ * The texts of a page as a read cuts them, for a change to know one by wherever it comes back. A text
+ * somebody wrote that looks like one is none.
+ */
+export function cutTexts(nodes: readonly BlockNode[]): ReadonlySet<string> {
+  const starts = new Set<string>();
+  walkNodes([...nodes], block => {
+    if (JSON.stringify(aloneOf(block)).length <= ROOM_FOR_BLOCKS) return;
+    for (const text of textsIn(block.props)) {
+      if (text.length > START_SHOWN) starts.add(startOf(text));
+    }
+  });
+  if (starts.size > 0) {
+    walkNodes([...nodes], ({ props }) => {
+      for (const text of textsIn(props)) starts.delete(text);
+    });
+  }
+  return starts;
+}
+
+/** The parts of `block` that a read leaves out whole, being too large for an answer. */
+export const partsLeftOut = (block: BlockNode): string[] =>
+  shownAlone(aloneOf(block), ROOM_FOR_BLOCKS).cut.filter(
+    at => !/[.[]/.test(at)
+  );
+
+/** What every block is shown with, however large it is. */
+const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["id", "type", "version"]);
+
+/** `whole` without its largest parts, as few as leave it no longer than `most`, and their names. */
+function withoutLargest(
+  whole: Readonly<Record<string, unknown>>,
+  most: number
+): { shown: Record<string, unknown>; leftOut: string[] } {
+  const sizes = Object.entries(whole)
+    .filter(([name]) => !ALWAYS_SHOWN.has(name))
+    .map(([name, part]) => ({
+      name,
+      size: (JSON.stringify(part) ?? "").length,
+    }))
+    .sort((a, b) => b.size - a.size);
+  let over = JSON.stringify(whole).length - most;
+  const leftOut: string[] = [];
+  for (const { name, size } of sizes) {
+    if (over <= 0) break;
+    leftOut.push(name);
+    over -= size;
+  }
+  return {
+    shown: Object.fromEntries(
+      Object.entries(whole).filter(([name]) => !leftOut.includes(name))
+    ),
+    leftOut,
+  };
+}
+
+/** A block larger than an answer: its long texts cut, and then its largest parts left out. */
+function shownAlone(
+  alone: Omit<BlockNode, "slots">,
+  most: number
+): { shown: Omit<BlockNode, "slots">; cut: string[] } {
+  if (JSON.stringify(alone).length <= most) return { shown: alone, cut: [] };
+  const cut: string[] = [];
+  const props = shortened(alone.props, "props", at => cut.push(at));
+  const { shown, leftOut } = withoutLargest({ ...alone, props }, most);
+  return {
+    // A block without props is none, so those are shown as empty.
+    shown: { props: {}, ...shown } as Omit<BlockNode, "slots">,
+    cut: [...(leftOut.includes("props") ? [] : cut), ...leftOut],
+  };
+}
+
+/** The most characters, as JSON, the settings of a page take of an answer. */
+const ROOM_FOR_SETTINGS = 5_000;
+
+/** The settings of a page as an answer shows them, and which of them are too large for it. */
+export function settingsShown(settings: Readonly<Record<string, unknown>>): {
+  settings: Record<string, unknown>;
+  cut: CutText[];
+} {
+  const { shown, leftOut } = withoutLargest(settings, ROOM_FOR_SETTINGS);
+  return {
+    settings: shown,
+    cut: leftOut.map(name => ({ block: THE_PAGE, at: `settings.${name}` })),
+  };
+}
 
 /** The blocks from `id` on, among those beside it; none where the page has no such block. */
 export function siblingsFrom(page: Siblings, id: string): Siblings | undefined {
@@ -77,24 +168,30 @@ export function siblingsFrom(page: Siblings, id: string): Siblings | undefined {
   return undefined;
 }
 
-/** How large each block is: as JSON, with what is in it and without, and how many blocks that is. */
+/**
+ * How large each block is: as JSON, with what is in it and without, and how many blocks that is.
+ * `named` is what naming it among the blocks with custom CSS takes.
+ */
 interface Size {
   readonly whole: number;
   readonly own: number;
+  readonly named: number;
   readonly blocks: number;
 }
 
 function measured(
   nodes: readonly BlockNode[],
+  withCss: ReadonlySet<string>,
   sizes: Map<BlockNode, Size>
 ): void {
   for (const node of nodes) {
     const { slots, ...alone } = node;
     const own = JSON.stringify(alone).length;
-    let whole = own;
+    const named = withCss.has(node.id) ? JSON.stringify(node.id).length + 1 : 0;
+    let whole = own + named;
     let blocks = 1;
     for (const [slot, inside] of Object.entries(slots ?? {})) {
-      measured(inside, sizes);
+      measured(inside, withCss, sizes);
       whole += slot.length + 8;
       for (const each of inside) {
         const size = sizes.get(each);
@@ -102,7 +199,7 @@ function measured(
         blocks += size?.blocks ?? 0;
       }
     }
-    sizes.set(node, { whole, own, blocks });
+    sizes.set(node, { whole, own, named, blocks });
   }
 }
 
@@ -129,35 +226,26 @@ function shortened(
   );
 }
 
-/** As many of `siblings`, in order and each with what is in it, as `most` characters hold. */
+/**
+ * As many of `siblings`, in order and each with what is in it, as `most` characters hold, with the
+ * names of those of them that are among `withCss`.
+ */
 export function partOf(
   siblings: Siblings,
-  most: number = ROOM_FOR_BLOCKS
+  most: number = ROOM_FOR_BLOCKS,
+  withCss: ReadonlySet<string> = new Set()
 ): PagePart {
   const sizes = new Map<BlockNode, Size>();
-  measured(siblings.nodes, sizes);
+  measured(siblings.nodes, withCss, sizes);
   const leftOut: LeftOut[] = [];
   const cut: CutText[] = [];
   let room = most;
 
-  /** A block that has to be shown and is larger than the room by itself. */
+  /** A block that has to be shown, whether an answer holds all of it or not. */
   const cutBlock = (alone: Omit<BlockNode, "slots">): BlockNode => {
-    const cuts: CutText[] = [];
-    const props = shortened(alone.props, "props", at =>
-      cuts.push({ block: alone.id, at })
-    ) as BlockNode["props"];
-    if (JSON.stringify({ ...alone, props }).length <= most) {
-      cut.push(...cuts);
-      return { ...alone, props };
-    }
-    // Large by how much it holds, and not by one text: named as a whole.
-    cut.push({ block: alone.id, at: "props" });
-    return {
-      id: alone.id,
-      type: alone.type,
-      version: alone.version,
-      props: {},
-    };
+    const block = shownAlone(alone, most);
+    cut.push(...block.cut.map(at => ({ block: alone.id, at })));
+    return block.shown;
   };
 
   const shown = (
@@ -176,7 +264,8 @@ export function partOf(
       }
       const { slots, ...alone } = node;
       const isFirst = isStart && at === 0;
-      if (size.own > room && !isFirst) {
+      const own = size.own + size.named;
+      if (own > room && !isFirst) {
         room -= ROOM_FOR_A_PLACE;
         leftOut.push({
           from: node.id,
@@ -188,8 +277,8 @@ export function partOf(
         });
         break;
       }
-      const own: BlockNode = size.own > room ? cutBlock(alone) : alone;
-      room = Math.max(0, room - Math.min(size.own, room));
+      const itself: BlockNode = isFirst ? cutBlock(alone) : alone;
+      room = Math.max(0, room - own);
       const inside = Object.entries(slots ?? {}).flatMap(([name, held]) => {
         const some = shown({ nodes: held, in: node.id, slot: name }, false);
         // A slot none of whose blocks is shown isn't an empty one: `leftOut` names it.
@@ -199,8 +288,8 @@ export function partOf(
       });
       kept.push(
         inside.length === 0
-          ? own
-          : { ...own, slots: Object.fromEntries(inside) }
+          ? itself
+          : { ...itself, slots: Object.fromEntries(inside) }
       );
     }
     return kept;
