@@ -60,9 +60,7 @@ function entryKey(entry: unknown): string | undefined {
   for (const key of ["name", "slug", "column", "value"]) {
     if (typeof entry[key] === "string") return entry[key];
   }
-  return typeof entry.action === "string" && typeof entry.resource === "string"
-    ? `${entry.action} ${entry.resource}`
-    : undefined;
+  return undefined;
 }
 
 /** `list` by each entry's key, or undefined where one has none or two share one. */

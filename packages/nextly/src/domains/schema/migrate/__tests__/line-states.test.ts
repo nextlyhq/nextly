@@ -9,7 +9,11 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { SnapshotFile } from "../../migrate-create/snapshot-io";
+import type { PermissionRecord } from "../../migrate-create/declared-permissions";
+import {
+  computeMigrationHash,
+  type SnapshotFile,
+} from "../../migrate-create/snapshot-io";
 import {
   appOwnedTables,
   appliedSnapshotsOf,
@@ -44,7 +48,7 @@ function migration(
   const content = `-- Migration: ${name}\n${place.marked === true ? `${RECORDS_MERGE_LINE}\n` : ""}\n-- UP\n\n-- DOWN\n`;
   const snapshot = {
     version: 1,
-    migrationHash: name,
+    migrationHash: computeMigrationHash(content),
     snapshot: {
       tables: Object.entries(tables).map(([table, columns]) => ({
         name: table,
@@ -167,13 +171,14 @@ describe("two branches written from one migration", () => {
     });
     // A file says of itself what its own snapshot says.
     const { target } = await (await sides())("0003_c");
-    expect(target?.migrationHash).toBe("0003_c");
+    expect(target?.migrationHash).toBe(snapshots.get("0003_c")?.migrationHash);
   });
 
   it("a file named before one the database already has finds that one's change too", async () => {
     expect(await schemaBeside("0002_b", ["0001_a", "0003_c"])).toEqual({
       before: { posts: ["title", "size"], tags: ["label"] },
-      target: { posts: ["title", "size", "color"], tags: ["label"] },
+      // Merged in file order, whichever was applied first.
+      target: { posts: ["title", "color", "size"], tags: ["label"] },
     });
   });
 
@@ -222,10 +227,24 @@ it("three branches are taken together, and what one drops is gone", async () => 
 });
 
 it("settings, permissions and contributions are taken from every branch", async () => {
-  const permission = (action: string) => ({
-    action,
-    resource: "posts",
-    name: action,
+  // Typed as a snapshot file holds them, so a shape no snapshot has does not compile.
+  const permissionsOf = (actions: string[]): PermissionRecord => ({
+    app: Object.fromEntries(
+      actions.map(action => [
+        `${action}-posts`,
+        {
+          action,
+          resource: "posts",
+          name: action,
+          description: null,
+          group: null,
+          danger: false,
+        },
+      ])
+    ),
+    plugins: {},
+    collections: {},
+    singles: {},
   });
   const parts = (label: string, actions: string[], columns: string[]) =>
     ({
@@ -242,16 +261,11 @@ it("settings, permissions and contributions are taken from every branch", async 
         singles: {},
         fieldGroups: {},
       },
-      permissions: {
-        app: { permissions: actions.map(permission) },
-        plugins: {},
-        collections: {},
-        singles: {},
-      },
+      permissions: permissionsOf(actions),
       contributions: {
         orders: { columns, indexes: [], foreignKeys: [], checks: [] },
       },
-    }) as unknown as Partial<SnapshotFile>;
+    }) satisfies Partial<SnapshotFile>;
   migration("0001_a", {}, { parent: null }, parts("Posts", ["export"], ["x"]));
   migration(
     "0002_b",
