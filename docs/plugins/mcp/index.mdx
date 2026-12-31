@@ -191,8 +191,9 @@ today:
   wrote, such as a comment, it reads as they wrote it.
 - **A call that is running when its connection ends is finished and answered.** Every later call is
   refused. A read that takes more than 2 seconds is answered only if the connection still stands. A
-  submit asks once more just before it is made, and one that has started may still finish. The work
-  a tool does for one call ends after 55 seconds; the wait for the calls before it isn't counted.
+  submit asks once more just before it is made, and one that has started may still finish. A call is
+  answered within 55 seconds of its turn. Work that goes on after that keeps the next call of the
+  request waiting, and one that has waited 55 seconds for its turn is told so and never begun.
 - **Write access rules by what a caller must hold.** For an app, a rule is given the permissions its
   call holds, not all of the person's. The user it sees carries an id, a name, an email and roles.
 - **Connections are kept.** A connection's row says who connected which app, what they allowed and

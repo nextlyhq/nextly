@@ -32,6 +32,10 @@ export function tookTooLongText(limitMs: number): string {
 export const MAY_STILL_FINISH =
   "The action may still finish, so don't call it again to be sure: check what changed with a read tool first.";
 
+/** What one is told that waited as long for the calls before it, and was not begun. */
+export const NEVER_BEGUN =
+  "It was still waiting for the calls before it in the same request, so nothing was done.";
+
 /** How a call's wait ended: with its answer, at the limit, or cancelled by the app. */
 export type EndOfWait<T> =
   | { readonly kind: "answered"; readonly answer: T }

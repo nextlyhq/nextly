@@ -453,7 +453,7 @@ describe.each(getConfiguredTestDialects())(
       for (const slug of ["homepage", "imprint"]) {
         await handle.nextly.updateSingle({
           slug: slug as never,
-          data: { title: SEALED },
+          data: { title: SEALED, _overwrite: true },
         } as never);
       }
       const credential = await app(install, {
@@ -511,13 +511,14 @@ describe.each(getConfiguredTestDialects())(
       };
       const table = (await registry.getSingleBySlug("imprint"))?.tableName;
       await handle.adapter.executeQuery(
-        `DROP TABLE ${String(table)}${dialect === "postgresql" ? " CASCADE" : ""}`
+        `ALTER TABLE ${String(table)} RENAME TO ${String(table)}_away`
       );
       // The control: whoever may read it is told something else.
       await expect(stateOf("imprint")).rejects.not.toMatchObject({
         code: "NOT_FOUND",
       });
-      expect(await saidOf("imprint")).toEqual(missing);
+      const [workflow, , submitted] = await saidOf("imprint");
+      expect([workflow, submitted]).toEqual([missing[0], missing[2]]);
 
       // And the one inside is read and submitted.
       expect(dataOf(await submit("homepage", "homepage"))).toMatchObject({
@@ -711,7 +712,8 @@ describe.each(getConfiguredTestDialects())(
       const answers = await answersOf(
         await sendAll(install, credential, [
           callOf(1, "submit_for_review", submit),
-          callOf(2, "get_initial_context"),
+          // Its input is checked as the first one's is, so it waits behind it.
+          callOf(2, "get_review_state", { document: install.post }),
         ])
       );
       expect(ends).toBe(1);

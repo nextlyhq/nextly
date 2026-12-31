@@ -9,6 +9,7 @@
 
 import { currentPrincipal } from "../../auth/principal-scope";
 import type { ListSinglesOptions } from "../../domains/singles/services/single-registry-service";
+import { asksToStayDraft } from "../../domains/versions/stays-draft";
 import { NextlyError } from "../../errors/nextly-error";
 import { collectingWarnings } from "../../hooks/side-effect-warnings";
 import { transformRichTextFields } from "../../lib/field-transform";
@@ -151,6 +152,7 @@ export async function updateSingle<TSlug extends SingleSlug>(
       ...writeAccess(config),
       context: config.context,
       disableRevalidate: config.disableRevalidate,
+      staysDraft: asksToStayDraft(args),
     })
   );
 

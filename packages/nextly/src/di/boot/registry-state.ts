@@ -21,8 +21,11 @@ export const globalForReg = globalThis as unknown as {
    * Called when the services are released, so no timer outlives them.
    */
   __nextly_closeLimitStore?: () => Promise<void>;
-  /** Stops the database store a plugin's emails to the owners count in. */
-  __nextly_closeOwnerEmailLimitStore?: () => Promise<void>;
+  /**
+   * Stops the database store of the limits that count in the database whatever
+   * store the site selects: emails to the owners, and what agents may change.
+   */
+  __nextly_closeDatabaseLimitStore?: () => Promise<void>;
   /** The registration currently running, so a concurrent caller waits on it. */
   __nextly_registrationInFlight?: Promise<void>;
   /**

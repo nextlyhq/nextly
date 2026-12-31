@@ -329,29 +329,27 @@ describe("an AI app's agent", () => {
   });
 
   it("answers what a slow read found only if the pass still stands, and what a change did always", async () => {
-    const took = (ms: number) =>
-      vi
-        .spyOn(performance, "now")
-        .mockReturnValueOnce(0)
-        .mockReturnValueOnce(ms);
-    const ends = (kind: typeof READ) => {
+    // A clock only the work moves, so whoever else asks the time changes nothing.
+    let clock = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const ends = (kind: typeof READ, ms: number) => {
       const one = agent();
       return servingAiApp(one, () =>
         one.asPerson(async () => {
+          clock += ms;
           ask.mockRejectedValue(NextlyError.authRequired());
           return "found";
         }, kind)
       );
     };
-    took(2_001);
-    await expect(ends(READ)).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    await expect(ends(READ, 2_001)).rejects.toMatchObject({
+      code: "AUTH_REQUIRED",
+    });
     ask.mockResolvedValue(PASS);
-    took(2_000);
-    expect(await ends(READ)).toBe("found");
+    expect(await ends(READ, 2_000)).toBe("found");
     ask.mockResolvedValue(PASS);
-    took(60_000);
-    expect(await ends(CHANGE)).toBe("found");
-    vi.restoreAllMocks();
+    expect(await ends(CHANGE, 60_000)).toBe("found");
+    now.mockRestore();
   });
 
   it("lets a change ask once more whether it may still be made", async () => {
