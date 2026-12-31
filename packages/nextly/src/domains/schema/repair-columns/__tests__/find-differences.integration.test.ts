@@ -873,6 +873,58 @@ describe.each(getConfiguredTestDialects())(
       expect(difference?.expected.nullable).toBe(true);
     });
 
+    it.each([
+      ["the configuration's", "configured"],
+      ["the registry row's", "registered"],
+    ] as const)(
+      "reports a column that already stands at %s side as pending alone",
+      async (_, side) => {
+        // Applied required; a sync made it optional, on the table and on one side alone.
+        const author = (required: boolean) => [
+          f({
+            name: "author",
+            type: "relationship",
+            relationTo: "users",
+            required,
+          }),
+        ];
+        const definition = (required: boolean): EntityDefinition => ({
+          fields: author(required),
+          localized: false,
+          origin: "collection",
+        });
+        await createBuilderTable("dc_rc_pending", author(false));
+        const synced: RepairEntity = {
+          kind: "collection",
+          slug: "rc-pending",
+          table: "dc_rc_pending",
+          applied: { ...definition(true), source: "snapshot" },
+          configured: definition(side !== "configured"),
+          registered: definition(side !== "registered"),
+        };
+        const findings = await find([synced]);
+        expect(findings.map(x => [x.kind, at(x)])).toEqual([
+          ["pending-migration", "dc_rc_pending.author"],
+        ]);
+        const [record] = findings;
+        expect(
+          record?.kind === "pending-migration" && record.registered?.nullable
+        ).toBe(side === "registered" ? true : undefined);
+
+        // With neither side holding what the table does, the column is a repair's.
+        const unexplained = await find([
+          {
+            ...synced,
+            configured: definition(true),
+            registered: definition(true),
+          },
+        ]);
+        expect(unexplained.map(x => [x.kind, at(x)])).toEqual([
+          ["differs", "dc_rc_pending.author"],
+        ]);
+      }
+    );
+
     it("a required translatable field's column in the translation table is not reported", async () => {
       const fields = [
         f({ name: "summary", type: "text" }),

@@ -233,6 +233,23 @@ function configuredDefinition(
   return null;
 }
 
+/**
+ * The definition the entity's registry row holds, where a snapshot and not the row says what was
+ * applied: whatever wrote the row since, whichever status it left on it. It is only ever compared
+ * with the live columns, so a row a start rewrote without changing a table explains none of them.
+ */
+function registeredDefinition(
+  applied: AppliedDefinition | null,
+  { row }: EntitySources
+): EntityDefinition | null {
+  if (applied?.source !== "snapshot" || row?.fields === undefined) return null;
+  return {
+    fields: asFields(row.fields),
+    localized: row.localized === true,
+    origin: builtByFor(row.kind, isBuilderRow(row)),
+  };
+}
+
 /** The plugin that owns the entity: the one its registry row names, else the configuration's. */
 function owningPlugin({ fromConfig, row }: EntitySources): string | undefined {
   return row?.source?.startsWith(PLUGIN_SOURCE)
@@ -361,6 +378,10 @@ function resolveEntity(
   // The app declares an override by the table it configures, which a rename has already moved.
   const declared =
     overrides?.byTable.get(tables.configuredTable ?? tables.table) ?? [];
+  const registered = withOverrides(
+    registeredDefinition(appliedSide, sources),
+    declared
+  );
   return {
     kind: identity.kind,
     slug: identity.slug,
@@ -373,6 +394,7 @@ function resolveEntity(
       tables.configuredTable === tables.table
     ),
     configured: withOverrides(configuredSide, declared),
+    ...(registered === null ? {} : { registered }),
     ...ownerOf(sources),
   };
 }

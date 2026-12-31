@@ -60,6 +60,39 @@ describe("resolveRepairEntities: where the applied definition comes from", () =>
     expect(entity?.configured?.fields).toEqual([text("title"), text("body")]);
   });
 
+  // The row is what a sync or a reload left, whichever status it wrote: `pending` on SQLite and
+  // MySQL, `applied` on PostgreSQL.
+  it.each(["applied", "pending"])(
+    "keeps what a registry row at %s holds beside the applied snapshot",
+    migrationStatus => {
+      const entity = only(
+        resolveRepairEntities({
+          configured: [configured({ fields: [text("title")] })],
+          registry: [registry({ migrationStatus })],
+          snapshots: [snapshot()],
+        })
+      );
+      expect(entity?.registered).toEqual({
+        fields: [text("title"), text("body")],
+        localized: false,
+        origin: "codeFirst",
+      });
+    }
+  );
+
+  it("names no such row where the row itself says what was applied, or there is none", () => {
+    for (const sources of [
+      { registry: [registry()], snapshots: [] },
+      { registry: [], snapshots: [snapshot()] },
+    ]) {
+      const entity = only(
+        resolveRepairEntities({ configured: [configured()], ...sources })
+      );
+      expect(entity?.applied).not.toBeNull();
+      expect(entity).not.toHaveProperty("registered");
+    }
+  });
+
   // Pinned for the change that makes `nextly migrate` write registry rows from the applied
   // snapshots: until then a code-first row is rewritten from the configuration at every start, so
   // it can hold a definition no migration has applied. The snapshot must keep winning; once the

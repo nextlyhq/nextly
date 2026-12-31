@@ -469,10 +469,33 @@ describe("a fact an outcome does not have is null in the record and absent from 
       applied: { type: "int4", nullable: true, typeModifier: null },
       configured: null,
       renamedFrom: null,
+      registered: null,
     });
     expectNull(r, ["expected", "missing", ...UNCLASSED]);
     expect(formatRecord(r)).toBe(
       'collection "posts", field "links" (dc_posts.links) [pending a migration]: int4 NULL as applied, removed as configured. Run `nextly migrate:create --name="<migration-name>"`, then `nextly migrate`.'
+    );
+  });
+
+  it("a change a sync of another configuration made: both ways on, and no statements", () => {
+    const integer = { type: "int4", nullable: false };
+    const r = record({
+      kind: "pending-migration",
+      location,
+      applied: integer,
+      configured: integer,
+      live: { type: "float8", nullable: true },
+      registered: { type: "float8", nullable: true },
+    });
+    expect(r.outcome).toBe("pending-migration");
+    expect(r.pending?.registered).toEqual({
+      type: "float8",
+      nullable: true,
+      typeModifier: null,
+    });
+    expectNull(r, ["expected", "missing", ...UNCLASSED]);
+    expect(formatRecord(r)).toBe(
+      'collection "posts", field "links" (dc_posts.links) [pending a migration]: int4 NOT NULL as applied, int4 NOT NULL as configured; it is float8 NULL, as `nextly db:sync` or a `next dev` reload of another configuration left it. To keep that, run `nextly migrate:create --name="<migration-name>"`, then `nextly migrate`, from that configuration. To go back to this one, run `nextly db:sync`.'
     );
   });
 

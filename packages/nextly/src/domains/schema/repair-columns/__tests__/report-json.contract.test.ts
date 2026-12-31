@@ -83,6 +83,7 @@ const record = z
         applied: state.nullable(),
         configured: state.nullable(),
         renamedFrom: z.string().nullable(),
+        registered: state.nullable(),
       })
       .strict()
       .nullable(),

@@ -27,6 +27,11 @@
 // column already matches it. A record of what was applied that cannot be read stops the run before
 // any column is judged.
 //
+// One live column is not judged against the applied side: one that differs from it and already
+// stands where the configuration, or the registry row, has the field. A `db:sync` or a reload of
+// `next dev` took it there ahead of its migration, so it is reported pending that migration alone;
+// converting it towards the applied side would undo the sync.
+//
 // @module domains/schema/repair-columns/types
 
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
@@ -140,6 +145,13 @@ export interface RepairEntity {
    * column.
    */
   configured: EntityDefinition | null;
+  /**
+   * The definition the entity's registry row holds, where a snapshot says what was applied: a
+   * `db:sync` or a reload of `next dev` writes the row with the table and with no migration, so a
+   * live column that has left the applied definition for this one is that sync's. Absent where the
+   * row is itself what says what was applied, or there is none.
+   */
+  registered?: EntityDefinition;
   /** The plugin that owns the entity, when one does. */
   plugin?: string;
 }
@@ -256,6 +268,12 @@ export interface PendingMigrationFinding extends FindingBase {
   applied: ColumnState | null;
   configured: ColumnState | null;
   live: ColumnState | null;
+  /**
+   * The column as the registry row has it, where the live column already stands there and not
+   * where the configuration has it: a `db:sync` or a reload of `next dev` from another
+   * configuration changed it with no migration. Absent for any other pending change.
+   */
+  registered?: ColumnState;
 }
 
 /**

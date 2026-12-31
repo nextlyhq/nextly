@@ -8,6 +8,10 @@
 // reviewed migration file. Such a change is reported on its own record, so the owner sees both what
 // is wrong with the column today and what the next migration will do to it.
 //
+// A column that already stands where that change takes it (a `db:sync` or a reload of `next dev`
+// applied it with no migration) is reported on the pending record alone: converting it back
+// towards the applied field would undo the sync (`columnsAhead`).
+//
 // Every entity takes the same two steps, whichever of its sides are present (the decision table is
 // in the model, `./types`): the applied columns, where there are any, are judged against the live
 // ones at the table the database holds; then the applied and configured columns are paired by
@@ -384,6 +388,8 @@ interface PlannedEntity {
   entity: RepairEntity;
   applied: NamedColumn[] | null;
   configured: NamedColumn[] | null;
+  /** The columns its registry row names, where a snapshot says what was applied. */
+  registered: NamedColumn[] | null;
 }
 
 /** The live columns of every table the planned columns are in, read in one introspection. */
@@ -455,6 +461,8 @@ export async function findColumnDifferences(args: {
         entity,
         entity.renamedTo ?? entity.table
       ),
+      // Where the database holds the entity: only its live columns are compared with these.
+      registered: namedBy(entity.registered ?? null, entity, entity.table),
     })
   );
   let live: LiveTables;
@@ -494,18 +502,21 @@ export async function findColumnDifferences(args: {
           entity,
           applied: unread(each.applied),
           configured: unread(each.configured),
+          registered: null,
         },
         lockOf
       )
     );
-    // Each applied column against the live one, where a record says what was applied.
+    const ahead = columnsAhead(each, live);
+    // Each applied column against the live one, where a record says what was applied, but for one
+    // that waits for its migration.
     if (entity.applied !== null && each.applied !== null) {
       findings.push(
         ...(await appliedColumnFindings(
           db,
           entity,
           entity.applied.origin,
-          each.applied.filter(isRead),
+          each.applied.filter(c => isRead(c) && !ahead.has(columnKey(c))),
           live,
           dialect,
           { countRows, waits }
@@ -518,6 +529,7 @@ export async function findColumnDifferences(args: {
       ...pendingChanges(
         each.applied ?? [],
         each.configured ?? [],
+        ahead,
         live,
         entity.plugin
       )
@@ -888,9 +900,58 @@ function locationOf(pair: ColumnPair): ColumnLocation | undefined {
   return (pair.configured ?? pair.applied)?.location;
 }
 
+/** The side a live column that has left its applied definition already stands at. */
+interface ColumnAhead {
+  side: "configured" | "registered";
+  expected: ColumnState;
+}
+
+/**
+ * Each applied column whose live column differs from it and already is what the configuration, or
+ * else the registry row, has for the field, by column: a sync or a reload changed it ahead of its
+ * migration, so it is that migration's and not a repair's. A side that agrees with the applied one
+ * explains no difference.
+ */
+function columnsAhead(
+  { applied, configured, registered }: PlannedEntity,
+  live: LiveTables
+): Map<string, ColumnAhead> {
+  const ahead = new Map<string, ColumnAhead>();
+  const sides = (["configured", "registered"] as const).map(side => ({
+    side,
+    columns: new Map(
+      ((side === "configured" ? configured : registered) ?? []).map(c => [
+        columnKey(c),
+        c.expected,
+      ])
+    ),
+  }));
+  for (const column of applied ?? []) {
+    const found = liveColumnAt(live, column.location);
+    if (found === undefined) continue;
+    const state = stateOf(found);
+    if (compareColumn(state, column.expected) === null) continue;
+    const key = columnKey(column);
+    for (const { side, columns } of sides) {
+      const expected = columns.get(key);
+      if (
+        expected !== undefined &&
+        compareColumn(column.expected, expected) !== null &&
+        compareColumn(state, expected) === null
+      ) {
+        ahead.set(key, { side, expected });
+        break;
+      }
+    }
+  }
+  return ahead;
+}
+
 /**
  * The columns the next migration changes: added, removed, moved to another table, or of another
- * type or nullability. Each is one record, holding both definitions and the live column, with the
+ * type or nullability; and each one a sync of another configuration changed with no migration
+ * (`ahead`, at the registry row's side), which the configuration alone would not show.
+ Each is one record, holding both definitions and the live column, with the
  * pair it was made from. An empty side makes every column of the other an add or a removal.
  *
  * The live column is read where the database holds it: at the applied side's location where that
@@ -899,13 +960,17 @@ function locationOf(pair: ColumnPair): ColumnLocation | undefined {
 function pendingChanges(
   applied: readonly NamedColumn[],
   configured: readonly NamedColumn[],
+  ahead: ReadonlyMap<string, ColumnAhead>,
   live: LiveTables,
   plugin: string | undefined
 ): { pair: ColumnPair; finding: ColumnFinding }[] {
   const changes: { pair: ColumnPair; finding: ColumnFinding }[] = [];
   for (const pair of pairColumns(applied, configured)) {
-    if (isUnchanged(pair)) continue;
-    const finding = pendingFinding(pair, live, plugin);
+    const column = pair.applied ?? pair.configured;
+    const at = column === undefined ? undefined : ahead.get(columnKey(column));
+    const registered = at?.side === "registered" ? at.expected : undefined;
+    if (isUnchanged(pair) && registered === undefined) continue;
+    const finding = pendingFinding(pair, registered, live, plugin);
     if (finding !== null) changes.push({ pair, finding });
   }
   return changes;
@@ -914,6 +979,7 @@ function pendingChanges(
 /** The pending record of one changed pair, or null for a pair neither side names. */
 function pendingFinding(
   pair: ColumnPair,
+  registered: ColumnState | undefined,
   live: LiveTables,
   plugin: string | undefined
 ): ColumnFinding | null {
@@ -928,6 +994,7 @@ function pendingFinding(
     applied: expectedOf(pair.applied),
     configured: expectedOf(pair.configured),
     live: liveStateOf(liveColumnAt(live, pair.applied?.location ?? location)),
+    ...(registered !== undefined ? { registered } : {}),
   };
 }
 

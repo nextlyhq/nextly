@@ -79,6 +79,7 @@ export interface ReasonRecord {
  * A column has at most two records, and they are kept apart on purpose: how its live column
  * differs from its field as last applied, which a repair converts towards, and a change to the
  * field the configuration holds and no migration has applied, which is left to that migration.
+ * A live column that already stands where such a change takes it has the second alone.
  * Merging them would give one record two things to act on and two outcomes to choose between,
  * and would hide the repair the pending migration needs first, since that migration was written
  * for the column as last applied.
@@ -106,6 +107,11 @@ export interface RepairRecord {
     configured: StateRecord | null;
     /** The table the column moves from, where the next migration moves it to another. */
     renamedFrom: string | null;
+    /**
+     * The column as a sync of another configuration left it, with no migration: the live column
+     * stands there, and the configuration does not hold the change. Null for any other change.
+     */
+    registered: StateRecord | null;
   } | null;
   cause: CauseRecord | null;
   class: ConversionClass | null;
@@ -237,6 +243,7 @@ function findingFacts(finding: ColumnFinding): FindingFacts {
           applied: stateRecord(finding.applied),
           configured: stateRecord(finding.configured),
           renamedFrom: finding.renamedFrom ?? null,
+          registered: stateRecord(finding.registered ?? null),
         },
       };
     case "differs":
@@ -481,6 +488,10 @@ function describePending(
       : from === to
         ? `moves from ${pending.renamedFrom}`
         : `moves from ${pending.renamedFrom}, ${change}`;
+  // Changed by a sync of a configuration that is not this one, which alone can write its migration.
+  if (pending.registered !== null) {
+    return ` ${what}; it is ${describeState(pending.registered)}, as \`nextly db:sync\` or a \`next dev\` reload of another configuration left it. To keep that, run \`nextly migrate:create --name="<migration-name>"\`, then \`nextly migrate\`, from that configuration. To go back to this one, run \`nextly db:sync\`.`;
+  }
   // `migrate:create` refuses to write a migration with no name, so the step names one.
   return ` ${what}. Run \`nextly migrate:create --name="<migration-name>"\`, then \`nextly migrate\`.`;
 }

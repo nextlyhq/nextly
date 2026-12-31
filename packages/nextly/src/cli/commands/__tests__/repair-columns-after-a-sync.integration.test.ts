@@ -342,6 +342,19 @@ describe.each(getConfiguredTestDialects())(
       expect(await columns()).toEqual(before);
     }, 300_000);
 
+    it("leaves nothing to report once db:sync has taken the table back, as the report offers", async () => {
+      await migrated(MIGRATED, "first");
+      await entry();
+      const asMigrated = await columns();
+      await synced(NEWER);
+      expect(await columns()).not.toEqual(asMigrated);
+      await synced(MIGRATED);
+      const run = await repair(MIGRATED, false);
+      expect(run.codes, JSON.stringify(run)).toEqual([]);
+      expect(run.outcomes, JSON.stringify(run)).toEqual([]);
+      expect(await columns()).toEqual(asMigrated);
+    }, 300_000);
+
     it("control: converts a column that neither the configuration nor the registry explains", async () => {
       await migrated({ ...MIGRATED, author: false }, "first");
       await entry();
