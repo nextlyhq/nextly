@@ -47,7 +47,10 @@ import {
   recordI18nSeedPending,
 } from "../migration/transition-state";
 import { reconcileCompanionColumns } from "../runtime/companion-io";
-import { expireCompanionReadiness } from "../runtime/companion-readiness";
+import {
+  expireCompanionReadiness,
+  forgetCompanionReadiness,
+} from "../runtime/companion-readiness";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 
 // As every installation stores translations: per language (`storage-layout`).
@@ -251,8 +254,10 @@ describeEachDialect(
         }
         writeFileSync(path, JSON.stringify(parsed, null, 2));
       }
-      // The process saw the translations table with the column; it is told to look again.
-      expireCompanionReadiness(current.adapter as object);
+      // The process saw the translations table with the column; it forgets what it saw, as a
+      // process started on this database would know nothing of it. Forgotten, not aged: a
+      // production process keeps a verdict until a schema change, however old.
+      forgetCompanionReadiness(current.adapter as object);
       expect(await columnsOf(layout.main)).toContain("subtitle");
       expect(await columnsOf(companion)).not.toContain("subtitle");
     }
