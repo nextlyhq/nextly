@@ -12,6 +12,8 @@ import { z } from "zod";
 
 import { TASK_NAMED } from "../budgets/rules";
 import { jsonBody } from "../keys/routes";
+import { monthOf } from "../ledger/month";
+import { KEEP_MONTHS, oldestKeptMonth } from "../ledger/rollup";
 import type { AIRuntime } from "../runtime";
 
 import {
@@ -95,6 +97,7 @@ async function detailOf(
   });
 }
 
+
 /** Starts the job a person confirmed (`startConfirmed`), and answers it as its own route does. */
 async function startJob(
   req: Request,
@@ -109,6 +112,22 @@ async function startJob(
     confirmedOf(await jsonBody(req))
   );
   return { detail: await detailOf(ctx, run), started };
+}
+
+/**
+ * Refuses to go on with a job so old that the ledger's rows of its first
+ * entries may be rolled up into the monthly totals, which name no job: what it
+ * spent couldn't be told any more.
+ */
+function assertCounted({ run, position }: Job): void {
+  if (monthOf(new Date(position.startedAt)) >= oldestKeptMonth(new Date())) {
+    return;
+  }
+  throw NextlyError.conflict({
+    reason: "state",
+    message: `This job was started more than ${KEEP_MONTHS} months ago, and what it spent is no longer kept by job, so it can't go on. Cancel it, then start a new one with the entries that are left.`,
+    logContext: { reason: "ai-bulk-too-old", runId: run.id },
+  });
 }
 
 /** A resume's body: nothing, or the new price it agrees to. */
@@ -150,6 +169,7 @@ async function resumeJob(
     });
   }
   bulkTask(input.task);
+  assertCounted(job);
   await assertRoom(ctx.db, runtime, input.task, run.startedBy);
   // The job as it was judged above: one that paused anew since asks again.
   const { step } = run;

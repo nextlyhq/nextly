@@ -189,16 +189,21 @@ export type JobReader = Pick<
   "maySteer" | "managesSettings" | "startedByYou"
 >;
 
-/** What the ledger says of a job now. */
+/**
+ * What the ledger says of the job `id` now, and never less than was saved with
+ * its last entry: a job's rows are rolled up into the monthly totals in time
+ * (`ledger/rollup.ts`), which name no job.
+ */
 export async function ledgerOfJob(
   db: PluginContext["db"],
-  job: { readonly id: string; readonly startedAt: string }
+  id: string,
+  { startedAt, tally, costMicroUsd }: JobPosition
 ): Promise<Pick<JobDetail, "costMicroUsd" | "waitingForReview" | "unpriced">> {
-  const rows = await jobRuns(db, job);
+  const rows = await jobRuns(db, { id, startedAt });
   return {
-    costMicroUsd: costOf(rows),
-    waitingForReview: await waitingOf(db, job.id, rows),
-    unpriced: tallyOf(rows).unpriced > 0,
+    costMicroUsd: Math.max(costMicroUsd, costOf(rows)),
+    waitingForReview: await waitingOf(db, id, rows),
+    unpriced: tally.unpriced > 0 || tallyOf(rows).unpriced > 0,
   };
 }
 
@@ -209,10 +214,9 @@ export async function jobDetail(
   inFront: LiveJob | null,
   reader: JobReader
 ): Promise<JobDetail> {
-  const { startedAt } = job.position;
   return {
     ...jobView(job, inFront),
-    ...(await ledgerOfJob(db, { id: job.run.id, startedAt })),
+    ...(await ledgerOfJob(db, job.run.id, job.position)),
     ...reader,
     // Whose job is in front isn't said, only whether both stand until it moves.
     behindPaused: inFront?.run.state === "paused",

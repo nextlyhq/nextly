@@ -261,7 +261,7 @@ async function finished(
     finished: {
       result: {
         ...progressOf(position, total),
-        ...(await ledgerOfJob(site.db, { id, startedAt: position.startedAt })),
+        ...(await ledgerOfJob(site.db, id, position)),
       },
     },
   };
