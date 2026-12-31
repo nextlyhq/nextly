@@ -4,7 +4,8 @@
  * and its real command door, with a person's real command-line sign-in and two
  * real API keys of theirs. All three hold every permission, so only the kind
  * tells them apart: it lets a run be steered, and its result be read, by the
- * credential the run says it was started on.
+ * credential the run says it was started on. A resume is kept for a person as
+ * well: a key its kind lets steer the run is still refused one.
  *
  * What separates a correct path from a plausible broken one: a key taken for
  * its person, which would steer what they started signed in; a sign-in told of
@@ -30,7 +31,9 @@ import {
   makeSuperAdmin,
   minute,
 } from "../../../cli/__tests__/helpers/local-people";
+import { memoryChangeLimit } from "../../../domains/agent-access/limits/__tests__/helpers/memory-change-limit";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
+import { AI_ACCESS_META_KEY } from "../../../domains/command-door/ai-access-level";
 import {
   defineRunKind,
   type RunSteerer,
@@ -165,6 +168,14 @@ describe.each(getConfiguredTestDialects())(
       }
 
       const meta = new MetaService(t.adapter, consoleLogger);
+      // A site with no level stored reads Off, and its door is shut to everyone.
+      await meta.upsert(AI_ACCESS_META_KEY, {
+        changeId: "test-full",
+        level: "full",
+        changedAt: new Date().toISOString(),
+        changedBy: null,
+        via: "settings",
+      });
       const door = createCommandDoor(() =>
         Promise.resolve({
           meta,
@@ -178,6 +189,7 @@ describe.each(getConfiguredTestDialects())(
             clientAddress: () => "203.0.113.9",
             clientOf: rateLimitClient,
           }),
+          changes: memoryChangeLimit(),
           phoneSignInAllowed: () => true,
           operations: () => siteOperationList(),
           actorFor: siteActorFor(t.adapter),
@@ -219,11 +231,11 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it.each([
-      ["jobs.cancel", "cancelled"],
-      ["jobs.resume", "queued"],
+      { operation: "jobs.cancel", after: "cancelled", takesKeys: true },
+      { operation: "jobs.resume", after: "queued", takesKeys: false },
     ] as const)(
-      "%s tells the run's kind which key asks, and of none for a sign-in",
-      async (operation, after) => {
+      "$operation tells the run's kind which key asks, and of none for a sign-in",
+      async ({ operation, after, takesKeys }) => {
         const all: readonly Credential[] = ["signIn", "oneKey", "otherKey"];
         for (const owner of all) {
           const id = await pausedRun(owner);
@@ -237,7 +249,15 @@ describe.each(getConfiguredTestDialects())(
             expect(new Set(told.map(each => each.key)).size).toBe(1);
             expect((await runs().get(id))?.state).toBe("paused");
           }
+          told = [];
           const steered = await serve(operation, id, owner);
+          expect(told).toContainEqual({ id: "ada", key: keyIds[owner] });
+          if (owner !== "signIn" && !takesKeys) {
+            // Its kind lets it, so the refusal is the operation's own.
+            expect(codeOf(steered)).toBe("OPERATION_KEPT_FOR_PERSON");
+            expect((await runs().get(id))?.state).toBe("paused");
+            continue;
+          }
           expect(steered.status, JSON.stringify(steered.body)).toBe(200);
           expect((await runs().get(id))?.state).toBe(after);
         }

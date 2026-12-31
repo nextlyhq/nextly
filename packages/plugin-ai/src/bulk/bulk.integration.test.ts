@@ -37,7 +37,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { z } from "zod";
 
 import { spendTable, usageTable } from "../ledger/tables";
 import { pipelineSiteOf } from "../pipeline/register";
@@ -50,6 +49,7 @@ import {
   type StubModelServer,
 } from "../test-support/stub-model-server";
 
+import { OWNER, task } from "./__tests__/tasks";
 import { BULK_KIND } from "./job";
 import { FAILURES_IN_A_ROW } from "./progress";
 
@@ -57,14 +57,12 @@ const SLOW = 180_000;
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const PREFIX = "plugins/@nextlyhq/plugin-ai/bulk";
-const OWNER = "@test/words";
 /** What only some may read, which no run for the others may send. */
 const NOTES = "for-the-owner-alone";
 
 /** The stub model's price, in dollars per million tokens. */
 const PRICE = { inUsdPerMillion: 1_000, outUsdPerMillion: 2_000 };
-/** What the tasks say one entry takes, and what that is estimated at: 201 dollars. */
-const HINT = { inputTokens: 1_000, outputTokens: 100_000 };
+/** What one entry of the tasks is estimated at: 201 dollars. */
 const ESTIMATED = 201_000_000;
 /** What each answer says it used, and what that cost: 200 dollars and half a cent. */
 const ANSWER = {
@@ -88,23 +86,6 @@ interface Person {
   readonly roleId: string;
   readonly as: { cookie: string };
 }
-
-const task = (name: string, over: Doc = {}) => ({
-  name,
-  version: 1,
-  title: `Write ${name}`,
-  description: `The ${name} task.`,
-  input: z.object({}),
-  output: z.object({ alt: z.string() }),
-  role: "fast" as const,
-  instructions: "Describe the entry in one sentence.",
-  reads: ["title", "body", "notes"],
-  resultGoesTo: "suggestion" as const,
-  bulk: true,
-  costHint: HINT,
-  toResult: (output: unknown) => (output as { alt: string }).alt,
-  ...over,
-});
 
 describe.each(getConfiguredTestDialects())(
   "AI jobs over many entries on %s",
@@ -1417,7 +1398,7 @@ describe.each(getConfiguredTestDialects())(
         await site.nextly.update({
           collection: "posts",
           id: entry,
-          data: { title: "A person's draft" },
+          data: { title: "A person's draft", _overwrite: true },
           overrideAccess: true,
         } as never);
         const draft = () =>
