@@ -260,3 +260,94 @@ describe("LinkedTransaction.runContained", () => {
     expect(log).toEqual([]);
   });
 });
+
+/** How a contained run asked within `ms` settled: its result or error, or still waiting. */
+function settledWithin(asked: Promise<unknown>, ms: number): Promise<unknown> {
+  return Promise.race([
+    asked.then(
+      value => ({ ran: value }),
+      (error: unknown) => ({ refused: error })
+    ),
+    new Promise(resolve => setTimeout(() => resolve("waiting"), ms)),
+  ]);
+}
+
+/** The reason a refusal logs, or undefined for anything else. */
+function refusalReason(outcome: unknown): unknown {
+  const refused = (
+    outcome as { refused?: { logContext?: { reason?: unknown } } }
+  ).refused;
+  return refused?.logContext?.reason;
+}
+
+describe("LinkedTransaction.runContained asked from inside its own transaction's work", () => {
+  it("refuses at once, rather than waiting, when asked from inside a run on the same transaction", async () => {
+    const { scope, link } = linked(recordingTx([]));
+
+    // A contained run waits for the transaction's other work; the run it is
+    // asked from is that work, so waiting would never end.
+    const outcome = await scope.run(() =>
+      link.run(() =>
+        settledWithin(
+          link.runContained(async () => "written"),
+          50
+        )
+      )
+    );
+
+    expect(refusalReason(outcome)).toBe(
+      "plugin-transaction-contained-inside-its-own-work"
+    );
+  });
+
+  it("refuses likewise when asked from inside a contained run on the same transaction", async () => {
+    const { scope, link } = linked(recordingTx([]));
+
+    const outcome = await scope.run(() =>
+      link.runContained(() =>
+        settledWithin(
+          link.runContained(async () => "written"),
+          50
+        )
+      )
+    );
+
+    expect(refusalReason(outcome)).toBe(
+      "plugin-transaction-contained-inside-its-own-work"
+    );
+  });
+
+  it("runs a contained write asked from inside another transaction's run", async () => {
+    const first = linked(recordingTx([]));
+    const second = linked(recordingTx([]));
+
+    // Only the transaction whose work it is inside is the one it would wait
+    // for: another transaction's queue and statements are its own.
+    const outcome = await first.scope.run(() =>
+      second.scope.run(() =>
+        first.link.run(() =>
+          settledWithin(
+            second.link.runContained(async () => "written"),
+            50
+          )
+        )
+      )
+    );
+
+    expect(outcome).toEqual({ ran: "written" });
+  });
+
+  it("runs a contained write asked once the run before it has finished", async () => {
+    const { scope, link } = linked(recordingTx([]));
+
+    const outcome = await scope.run(async () => {
+      await link.run(async () => "read");
+      return settledWithin(
+        link.runContained(async () => "written"),
+        50
+      );
+    });
+
+    expect(outcome).toEqual({ ran: "written" });
+  });
+});

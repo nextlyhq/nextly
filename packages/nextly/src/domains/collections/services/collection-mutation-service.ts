@@ -655,6 +655,7 @@ import {
   restoredFromOf,
   type FieldSources,
 } from "../../versions/restored-from";
+import { noteSavedVersion } from "../../versions/saved-version";
 import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import {
   asIdSet,
@@ -19957,6 +19958,7 @@ export class CollectionMutationService extends BaseService {
           }
         : {}),
     });
+    noteSavedVersion(params.context, versionNo);
     // A held edit is a change to the document another editor must not
     // overwrite unseen, though the live row's content is untouched: only its
     // counter and last changer move, and `updated_at` stays the live one's.
@@ -23884,6 +23886,7 @@ export class CollectionMutationService extends BaseService {
                   }
                 );
                 producedVersionNo = versionNo;
+                noteSavedVersion(params.context, versionNo);
                 await this.recordSaveHistory(
                   tx,
                   params.collectionName,

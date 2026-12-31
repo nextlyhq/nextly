@@ -1,6 +1,10 @@
 import type { AITaskResultTarget } from "@nextlyhq/plugin-sdk";
 
-import { keepRunSuggestion, suggestionSiteOf } from "../../suggestions/keep";
+import {
+  keepRunDraft,
+  keepRunSuggestion,
+  suggestionSiteOf,
+} from "../../suggestions/keep";
 import {
   imageInputUnavailable,
   resultFieldHeldBack,
@@ -9,7 +13,7 @@ import {
 import { fieldToSend, rulesFor } from "../never-send";
 import type {
   AnsweredBy,
-  KeptSuggestion,
+  KeptResult,
   PipelineRun,
   PipelineTask,
 } from "../types";
@@ -42,7 +46,7 @@ export async function checkResultTarget(
   if (place === undefined) {
     throw resultTargetUnavailable(named, TARGET_NAMES[task.resultGoesTo]);
   }
-  if (task.resultGoesTo === "suggestion") suggestionSiteOf(runtime);
+  suggestionSiteOf(runtime);
   const { collection = "", field = "" } = request.target ?? {};
   const rules = rulesFor(
     collection,
@@ -71,24 +75,26 @@ export function checkAbilities(task: PipelineTask): void {
  * has passed core's own check of the task's output shape
  * (`request.checkAnswer`), fresh or from the cache, as the value core made
  * of it; an answer the check refuses, or one with no check to call, never
- * reaches it. A result for the caller needs nothing here. A draft is saved by core, as the person and never live, from
- * `checked`, the answer as core checked it; then one activity line names the
- * task and the entry. The draft stands whether or not the line is written. A
- * suggestion is kept here, beside the field it is for, and answered.
+ * reaches it. A result for the caller needs nothing here. A draft is saved by
+ * core, as the person and never live, from `checked`, the answer as core
+ * checked it, with the record of what made it; then one activity line names
+ * the task and the entry. The draft stands whether or not the line is
+ * written. A suggestion is kept here, beside the field it is for.
  */
 export async function handResult(
   run: PipelineRun,
   checked: unknown,
   answeredBy: AnsweredBy,
   deps: StepDeps
-): Promise<KeptSuggestion | undefined> {
+): Promise<KeptResult | undefined> {
   const { task, request } = run;
   if (task.resultGoesTo === "suggestion") {
     return keepRunSuggestion(run, checked, answeredBy, deps.runtime);
   }
   if (task.resultGoesTo === "draft" && request.draft !== undefined) {
-    await request.draft.save(checked);
+    const kept = await keepRunDraft(run, checked, answeredBy, deps.runtime);
     await deps.site.draftSaved(run, answeredBy).catch(() => undefined);
+    return kept;
   }
   return undefined;
 }

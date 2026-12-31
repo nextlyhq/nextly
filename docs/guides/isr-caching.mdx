@@ -245,6 +245,10 @@ import { cachedFind, nextlyTags } from "nextly/runtime";
 
 import config from "../../../../nextly.config";
 
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
+
 export default async function Post({
   params,
 }: {

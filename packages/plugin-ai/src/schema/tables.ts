@@ -15,7 +15,7 @@ import { TASK_NAME_MAX } from "../task-name";
 export const SCHEMA_PREFIX = "ai";
 
 /** Bumped with every migration, so a production start knows it is current. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /** A person's or a role's id, as core stores them. */
 const PERSON_ID = 36;
@@ -247,8 +247,9 @@ type SuggestionsColumns = Id &
  * AI suggestions for tasks whose owner keeps no suggestion store of its own:
  * where it goes (collection, entry, field, language), the proposed value, the
  * target's content hash when the task ran, the fields it was made from, what
- * made it (the task, the model, the person and the agent), the run, and its
- * review.
+ * made it (the task, the model, the person and the agent) and the run. A row
+ * is one that waits: a decision takes it away, and an accepted one goes on in
+ * `versionOrigins`. The review's columns are never written.
  */
 export const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
   defineTable<"suggestions", SuggestionsColumns>(
@@ -289,6 +290,67 @@ export const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
       ],
     }
   );
+
+type VersionOriginsColumns = Id & {
+  readonly collection: ColumnBuilder<string, false, false>;
+  readonly entryId: ColumnBuilder<string, false, false>;
+  readonly field: ColumnBuilder<string, false, false>;
+  readonly versionNo: ColumnBuilder<number, true, false>;
+  readonly via: ColumnBuilder<string, false, false>;
+  readonly acceptedBy: ColumnBuilder<string, true, false>;
+  readonly suggestionId: ColumnBuilder<string, true, false>;
+  readonly taskOwner: ColumnBuilder<string, false, false>;
+  readonly taskName: ColumnBuilder<string, false, false>;
+  readonly taskVersion: ColumnBuilder<number, true, false>;
+  readonly provider: ColumnBuilder<string, true, false>;
+  readonly model: ColumnBuilder<string, true, false>;
+  readonly personId: ColumnBuilder<string, true, false>;
+  readonly agentId: ColumnBuilder<string, true, false>;
+  readonly agentName: ColumnBuilder<string, true, false>;
+  readonly runId: ColumnBuilder<string, true, false>;
+  readonly at: ColumnBuilder<Date, false, false>;
+};
+
+/**
+ * What AI made a version of an entry with, one row for each save that put a
+ * result in a field: as the run's own draft, or as the save of a person who
+ * accepted it. Names and ids, never what was written. `versionNo` is empty
+ * where the save recorded no version. Kept for good, as who saved a version is:
+ * no clean-up takes a row away, nor does the end of an account it names.
+ */
+export const versionOrigins: TableDefinition<
+  "version_origins",
+  VersionOriginsColumns
+> = defineTable<"version_origins", VersionOriginsColumns>(
+  "version_origins",
+  {
+    id: col.id(),
+    collection: col.varchar(100),
+    entryId: col.varchar(64),
+    field: col.varchar(200),
+    versionNo: col.integer({ nullable: true }),
+    // `draft` for a run's own, `accepted` for a person's.
+    via: col.varchar(20),
+    acceptedBy: col.varchar(PERSON_ID, { nullable: true }),
+    suggestionId: col.varchar(36, { nullable: true }),
+    taskOwner: col.varchar(TASK_OWNER),
+    taskName: col.varchar(TASK_NAME),
+    taskVersion: col.integer({ nullable: true }),
+    provider: col.varchar(PROVIDER_ID, { nullable: true }),
+    model: col.varchar(MODEL, { nullable: true }),
+    personId: col.varchar(PERSON_ID, { nullable: true }),
+    agentId: col.varchar(AGENT_ID, { nullable: true }),
+    agentName: col.varchar(AGENT_NAME, { nullable: true }),
+    runId: col.varchar(36, { nullable: true }),
+    at: col.timestamp(),
+  },
+  {
+    indexes: [
+      { columns: ["collection", "entryId", "at"] },
+      { columns: ["runId"] },
+    ],
+  }
+);
 
 type CacheColumns = Id &
   Timestamps & {
@@ -377,4 +439,5 @@ export const AI_TABLES: readonly TableDefinition[] = [
   cache,
   keys,
   spend,
+  versionOrigins,
 ];
