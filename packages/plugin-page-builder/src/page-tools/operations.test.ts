@@ -55,6 +55,20 @@ describe("the operations a coding tool builds pages with", () => {
     }
   });
 
+  it("ask for no language: every language shows the same blocks", () => {
+    for (const { id, input, output } of operations) {
+      for (const shape of [input, output]) {
+        const told = JSON.stringify(z.toJSONSchema(shape as z.ZodType));
+        expect(told, id).not.toMatch(/"(locale|perLanguage)"/);
+      }
+    }
+    const given = { id: "p", rev: "1", changes: [{ kind: "remove", id: "a" }] };
+    expect(UPDATE_PAGE_INPUT.safeParse(given).success).toBe(true);
+    expect(
+      UPDATE_PAGE_INPUT.safeParse({ ...given, locale: "de" }).success
+    ).toBe(false);
+  });
+
   it("take nothing that publishes, deletes a page or writes CSS", () => {
     const taken = JSON.stringify(z.toJSONSchema(UPDATE_PAGE_INPUT));
     expect(taken).toContain("removeBlocks");

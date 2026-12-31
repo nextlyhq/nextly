@@ -38,7 +38,6 @@ import { sidesOf, toldWithout } from "./shown";
 import {
   adminPathOf,
   documentIn,
-  languageOf,
   pageRow,
   slugsOf,
   type PlanContext,
@@ -183,18 +182,13 @@ async function ready(
   def: Definition,
   input: UpdatePageInput
 ): Promise<Ready> {
-  const { id, rev, locale } = input;
-  const target = {
-    collection: slugsOf(def).pages,
-    id,
-    rev,
-    ...(await languageOf(context, def, locale)),
-  };
+  const { id, rev } = input;
+  const target = { collection: slugsOf(def).pages, id, rev };
   // Refused here where the page has moved on or is open, before anything of the change is judged by
   // a page it wasn't made from. This is the page as it is stored, which the change is made to.
   const row = await draftsOf(context).open(target);
   const before = documentIn(row, def);
-  const shown = documentIn(await pageRow(context, def, { id, locale }), def);
+  const shown = documentIn(await pageRow(context, def, id), def);
   const { hidden } = sidesOf(before, shown);
   const made = await changed(context, def, { before, shown }, input);
   const after = made.document;
@@ -206,7 +200,7 @@ async function ready(
     // All of it at once, the save's own findings too, so that one more try can be the right one.
     const all = [
       ...made.problems,
-      ...(await problemsOf(context, def, { id, locale }, before, after)),
+      ...(await problemsOf(context, def, id, before, after)),
     ];
     throw refused(all.filter(isError), hidden);
   }
@@ -258,7 +252,6 @@ export async function planPageUpdate(
   const { goesLiveAt } = (plan.foretold ?? {}) as { goesLiveAt?: string };
   const foretold: UpdatePageOutput = {
     id: input.id,
-    ...(input.locale === undefined ? {} : { locale: input.locale }),
     saved: isSame ? "nothing" : "not yet",
     _rev: input.rev,
     ...(goesLiveAt === undefined ? {} : { goesLiveAt }),
@@ -281,7 +274,6 @@ export async function updatePage(
   );
   return {
     id: input.id,
-    ...(input.locale === undefined ? {} : { locale: input.locale }),
     saved,
     ...(_rev === undefined ? {} : { _rev }),
     ...(goesLiveAt === undefined ? {} : { goesLiveAt }),

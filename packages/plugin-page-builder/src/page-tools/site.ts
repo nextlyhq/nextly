@@ -50,12 +50,6 @@ type CheckedPage = Extract<
   { kind: "checked" }
 >;
 
-/** A page by its ID, and the language it is asked for in, where one is. */
-interface PageAsked {
-  readonly id: string;
-  readonly locale?: string | undefined;
-}
-
 /** The handle the run was given, which a door that serves content always gives. */
 export function contentOf({ site }: PlanContext): Content {
   if (site === null) {
@@ -89,55 +83,6 @@ export function slugsOf(def: Definition): PageSlugs {
   };
 }
 
-/**
- * The fields of a page that have a value for each language, of those the person may read. What isn't
- * among them is the same in every language.
- */
-export async function keptPerLanguage(
-  context: PlanContext,
-  def: Definition
-): Promise<string[]> {
-  const described = await contentOf(context).fields.describe({
-    collection: slugsOf(def).pages,
-  });
-  return described.kind === "described"
-    ? described.source.fields.flatMap(({ name, translated }) =>
-        translated === true ? [name] : []
-      )
-    : [];
-}
-
-const refusedLanguage = (code: string, message: string): NextlyError =>
-  NextlyError.validation({ errors: [{ path: "locale", code, message }] });
-
-/**
- * The language asked for, where one is: one the site has, which a read takes any other for its own,
- * and only where the pages' blocks are kept per language. Where every language shares them, a change
- * asked for in one would be a change of all.
- */
-export async function languageOf(
-  context: PlanContext,
-  def: Definition,
-  locale: string | undefined
-): Promise<{ locale?: string }> {
-  if (locale === undefined) return {};
-  const known = def.requireInstalled().locales();
-  if (!known.includes(locale)) {
-    throw refusedLanguage(
-      "UNKNOWN_LANGUAGE",
-      known.length === 0
-        ? "This site keeps its content in one language, so no other can be asked for."
-        : `This is not one of the site's languages: ${known.join(", ")}.`
-    );
-  }
-  const perLanguage = await keptPerLanguage(context, def);
-  if (perLanguage.includes(PAGES_CONTENT_FIELD)) return { locale };
-  throw refusedLanguage(
-    "SAME_IN_EVERY_LANGUAGE",
-    "A page's blocks are the same in every language on this site, so a change of them shows in all of them. Leave locale out."
-  );
-}
-
 /** Whether a read answered that the person gets nothing of it: it isn't there, or isn't theirs. */
 export const isNotTheirs = (error: unknown): boolean =>
   NextlyError.isNotFound(error) || NextlyError.isForbidden(error);
@@ -157,15 +102,13 @@ export const noSuchPage = (): NextlyError =>
 export async function pageRow(
   context: PlanContext,
   def: Definition,
-  { id, locale }: PageAsked
+  id: string
 ): Promise<Record<string, unknown>> {
-  const language = await languageOf(context, def, locale);
   let found: unknown;
   try {
     found = await contentOf(context).findByID({
       collection: slugsOf(def).pages,
       id,
-      ...language,
       draft: true,
       status: "all",
       depth: 0,
@@ -186,13 +129,12 @@ export async function pageRow(
 export async function checkedAs(
   context: PlanContext,
   def: Definition,
-  { id, locale }: PageAsked,
+  id: string,
   data: Record<string, unknown>
 ): Promise<CheckedPage> {
   const checked = await contentOf(context).fields.check({
     collection: slugsOf(def).pages,
     id,
-    ...(await languageOf(context, def, locale)),
     data,
     // As a save has them judged: who may change what, and what the page has already.
     typesToldOfSave: true,
@@ -225,10 +167,10 @@ export const emptyPage = (): BlockDocument => ({
 export async function storedRow(
   context: PlanContext,
   def: Definition,
-  of: PageAsked
+  id: string
 ): Promise<Record<string, unknown>> {
   const stored = await storedWhile(() =>
-    checkedAs(context, def, of, { [PAGES_CONTENT_FIELD]: emptyPage() })
+    checkedAs(context, def, id, { [PAGES_CONTENT_FIELD]: emptyPage() })
   );
   return stored?.kind === "value"
     ? { [PAGES_CONTENT_FIELD]: stored.value }

@@ -6,7 +6,7 @@
  */
 import { z } from "nextly/zod";
 
-import { ID, LOCALE, type Named } from "./reading-shapes";
+import { ID, type Named } from "./reading-shapes";
 
 /** Where a block goes: in a slot of another block, or on the page itself. */
 export interface PlaceInput {
@@ -205,7 +205,6 @@ export const PROBLEMS_TOLD = 100;
 
 export interface CheckPageInput extends ChangeAsked {
   id?: string | undefined;
-  locale?: string | undefined;
 }
 
 export const CHECK_PAGE_INPUT: z.ZodType<CheckPageInput> = z
@@ -214,7 +213,6 @@ export const CHECK_PAGE_INPUT: z.ZodType<CheckPageInput> = z
       "The page it is for. Without it, page is checked by itself: not against what the site stores, nor what you may change"
     ),
     ...ASKED,
-    locale: LOCALE,
   })
   .superRefine((input, issues) => {
     oneOfTheTwo(input, issues);
@@ -248,7 +246,6 @@ export const CHECK_PAGE_OUTPUT: z.ZodType<CheckPageOutput> = z.object({
 export interface UpdatePageInput extends ChangeAsked {
   id: string;
   rev: string;
-  locale?: string | undefined;
 }
 
 export const UPDATE_PAGE_INPUT: z.ZodType<UpdatePageInput> = z
@@ -260,13 +257,11 @@ export const UPDATE_PAGE_INPUT: z.ZodType<UpdatePageInput> = z
       .max(500)
       .describe("The _rev of the read this change is made from"),
     ...ASKED,
-    locale: LOCALE,
   })
   .superRefine(oneOfTheTwo);
 
 export interface UpdatePageOutput {
   id: string;
-  locale?: string | undefined;
   saved: "draft" | "nothing" | "not yet";
   _rev?: string | undefined;
   goesLiveAt?: string | undefined;
@@ -277,7 +272,6 @@ export interface UpdatePageOutput {
 
 export const UPDATE_PAGE_OUTPUT: z.ZodType<UpdatePageOutput> = z.object({
   id: z.string(),
-  locale: z.string().optional(),
   saved: z
     .enum(["draft", "nothing", "not yet"])
     .describe(

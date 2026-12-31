@@ -385,26 +385,26 @@ export function together(
 async function problemsOfTheSave(
   context: PlanContext,
   def: Definition,
-  of: { readonly id: string; readonly locale?: string | undefined },
+  id: string,
   document: BlockDocument
 ): Promise<PageProblem[]> {
-  const { problems } = await checkedAs(context, def, of, {
+  const { problems } = await checkedAs(context, def, id, {
     [PAGES_CONTENT_FIELD]: document,
   });
   return placedProblems(problems, document, def);
 }
 
-/** Everything wrong with `document` as the page `of`, which `stored` is now. */
+/** Everything wrong with `document` as the page `id`, which `stored` is now. */
 export async function problemsOf(
   context: PlanContext,
   def: Definition,
-  of: { readonly id: string; readonly locale?: string | undefined },
+  id: string,
   stored: BlockDocument,
   document: BlockDocument
 ): Promise<PageProblem[]> {
   return together(
     await problemsAlone(document, stored, def),
-    await problemsOfTheSave(context, def, of, document)
+    await problemsOfTheSave(context, def, id, document)
   );
 }
 

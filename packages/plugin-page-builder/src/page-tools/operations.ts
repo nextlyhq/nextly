@@ -136,7 +136,7 @@ export function pageOperations(def: Definition): OperationDefinition[] {
     ...PAGE_OPERATIONS.getPage,
     summary: "Show a page's blocks",
     description:
-      "Reads one page of the Page Builder by its ID: its blocks, in order and each with those inside it, and the revision a change is made from. The draft that waits to be published is shown where you may see it. A page too large for one answer says in leftOut where it goes on: ask again with from; cut names what of a block was too long to show. perLanguage names the fields with a value for each language. Custom CSS and the page's own code are not shown, only where there is any. A page that doesn't exist and one you may not read are answered alike. Reads only, as you. Call content.list on the pages collection to find an ID.",
+      "Reads one page of the Page Builder by its ID: its blocks, in order and each with those inside it, and the revision a change is made from. The draft that waits to be published is shown where you may see it. A page too large for one answer says in leftOut where it goes on: ask again with from; cut names what of a block was too long to show. Every language shows the same blocks. Custom CSS and the page's own code are not shown, only where there is any. A page that doesn't exist and one you may not read are answered alike. Reads only, as you. Call content.list on the pages collection to find an ID.",
     input: GET_PAGE_INPUT,
     output: PAGE_OUTPUT,
     content: "read",
@@ -153,7 +153,7 @@ export function pageOperations(def: Definition): OperationDefinition[] {
     summary:
       "Show the design, languages, collections and Layouts pages can use",
     description:
-      "Says what the site offers its pages: design tokens and shared styles, by the IDs a block names them by; screen sizes; languages, and the fields of a page kept in each; the collections a list can show; and the Layouts, with the one pages use unless they say. The design is the published one. Collections and Layouts are only those you may read. Reads only, and shows no entry.",
+      "Says what the site offers its pages: design tokens and shared styles, by the IDs a block names them by; screen sizes; languages; the collections a list can show; and the Layouts, with the one pages use unless they say. The design is the published one. Collections and Layouts are only those you may read. Reads only, and shows no entry.",
     input: SITE_CONTEXT_INPUT,
     output: SITE_CONTEXT_OUTPUT,
     examples: [
@@ -210,7 +210,7 @@ export function pageOperations(def: Definition): OperationDefinition[] {
     aliases: [],
     summary: "Change a page's draft",
     description:
-      "Changes one page of the Page Builder as a draft: what is published stays as it is until a person publishes the change, which this never does, or a release that is planned already does; the answer's goesLiveAt says when. Read it with page-builder.get-page first, and give its _rev as rev. changes makes single changes, by the blocks' IDs: insert, insertPattern, update, move and remove; page takes the whole page instead, where a block left out is refused unless removeBlocks names it. Everything wrong is told at once, each with its block, and nothing is saved then. Refused where the page changed since rev, and where somebody has it open in the editor. Never changes custom CSS, the page's own code or a block's lock: what the page has stays, and a block with a lock or custom CSS keeps its type. locale is taken only where the pages' blocks are kept per language. A separate save that one of the site's own hooks makes, and a release that is already planned, are not held back by this. As you: needs the update permission on the pages.",
+      "Changes one page of the Page Builder as a draft: what is published stays as it is until a person publishes the change, which this never does, or a release that is planned already does; the answer's goesLiveAt says when. Read it with page-builder.get-page first, and give its _rev as rev. changes makes single changes, by the blocks' IDs: insert, insertPattern, update, move and remove; page takes the whole page instead, where a block left out is refused unless removeBlocks names it. Everything wrong is told at once, each with its block, and nothing is saved then. Refused where the page changed since rev, and where somebody has it open in the editor. Never changes custom CSS, the page's own code or a block's lock: what the page has stays, and a block with a lock or custom CSS keeps its type. Every language shows the same blocks, so a change shows in all of them. A separate save that one of the site's own hooks makes, and a release that is already planned, are not held back by this. As you: needs the update permission on the pages.",
     input: UPDATE_PAGE_INPUT,
     output: UPDATE_PAGE_OUTPUT,
     level: "draft",

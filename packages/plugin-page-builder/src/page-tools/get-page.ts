@@ -30,7 +30,6 @@ import type { GetPageInput, PageOutput } from "./reading-shapes";
 import {
   adminPathOf,
   documentIn,
-  keptPerLanguage,
   limitsOf,
   pageRow,
   textIn,
@@ -84,9 +83,9 @@ const noSuchBlock = (): NextlyError =>
 export async function getPage(
   context: RunContext,
   def: Definition,
-  { id, from, locale }: GetPageInput
+  { id, from }: GetPageInput
 ): Promise<PageOutput> {
-  const row = await pageRow(context, def, { id, locale });
+  const row = await pageRow(context, def, id);
   const document = documentIn(row, def);
   const withCss = new Set<string>();
   walkNodes(
@@ -116,7 +115,6 @@ export async function getPage(
     ...(title === undefined ? {} : { title }),
     ...(slug === undefined ? {} : { slug }),
     ...(status === undefined ? {} : { status }),
-    ...(locale === undefined ? {} : { locale }),
     ...(rev === undefined ? {} : { _rev: rev }),
     blocks: countNodes(document.nodes),
     nodes: nodes as unknown as PageOutput["nodes"],
@@ -124,7 +122,6 @@ export async function getPage(
     leftOut,
     cut: [...(settings?.cut ?? []), ...cut],
     customCss,
-    perLanguage: await keptPerLanguage(context, def),
     pageCode: pageCodeOf(document) !== null,
     adminPath: adminPathOf(def, id),
   };

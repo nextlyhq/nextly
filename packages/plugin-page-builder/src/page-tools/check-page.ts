@@ -96,12 +96,12 @@ export async function checkPage(
   def: Definition,
   input: CheckPageInput
 ): Promise<CheckPageOutput> {
-  const { id, locale } = input;
+  const { id } = input;
   let shown = emptyPage();
   let stored: BlockDocument | undefined;
   if (id !== undefined) {
-    shown = documentIn(await pageRow(context, def, { id, locale }), def);
-    stored = documentIn(await storedRow(context, def, { id, locale }), def);
+    shown = documentIn(await pageRow(context, def, id), def);
+    stored = documentIn(await storedRow(context, def, id), def);
   }
   const { document, problems: notMade } = await changed(
     context,
@@ -112,7 +112,7 @@ export async function checkPage(
   const judged: PageProblem[] =
     id === undefined || stored === undefined
       ? await problemsAlone(document, undefined, def)
-      : await problemsOf(context, def, { id, locale }, stored, document);
+      : await problemsOf(context, def, id, stored, document);
   const { hidden } = sidesOf(stored ?? shown, shown);
   // What stops a save first, so none of it is among those that aren't told.
   const all = toldWithout(hidden, [...notMade, ...judged]);
