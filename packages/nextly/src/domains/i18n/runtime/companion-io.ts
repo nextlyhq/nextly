@@ -1293,7 +1293,9 @@ async function readRecoveryInputs(run: ReconcileRun): Promise<
  * A record marked `seeded` is the copy that RAN and whose clearing a crash cut short. Its values
  * are already in place, so it is only cleared, and the seed is not re-issued: re-issuing it would
  * read a later deliberate `null` save as an unfilled copy and copy main's stale value back over
- * it. The run goes on after it, so the columns this run still owes are added (`columnsInStep`
+ * it. A record whose columns all moved is finished the same way: the join copied each value as it
+ * dropped the main column, so it is cleared and nothing is re-issued for it either. Either way
+ * the run goes on after it, so the columns this run still owes are added (`columnsInStep`
  * keeps an in-step companion from doing more). A record without the mark is the copy still owed,
  * and is seeded. Resolves false where the run stops.
  */
@@ -1329,7 +1331,8 @@ async function recoverPendingSeed(
     );
   // A pending column the main table no longer holds was moved by the apply's own join step,
   // which copies the value as it drops the column: nothing is owed for it, and a record that
-  // names only such columns is cleared rather than left to linger.
+  // names only such columns is cleared rather than left to linger. Clearing it does not end the
+  // run, or a field added before the restart would wait for its column until another run.
   const moved = owed(false);
   if (
     moved.length > 0 &&
@@ -1343,7 +1346,7 @@ async function recoverPendingSeed(
       args.slug,
       moved
     );
-    return false;
+    return true;
   }
   const interrupted = owed(true);
   if (interrupted.length === 0) return true;

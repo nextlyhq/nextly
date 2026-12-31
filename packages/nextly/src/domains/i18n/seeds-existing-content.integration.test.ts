@@ -562,5 +562,54 @@ describeEachDialect(
       ).toBeUndefined();
       expect(await companionColumns(adapter)).toContain("b");
     });
+
+    // A record whose columns all moved is finished all the same: the join copied each value as it
+    // dropped the main column, so nothing is owed for them. Clearing it must not end the run —
+    // a field added before the restart would otherwise wait for its column until another run.
+    it("goes on after clearing a record whose columns all moved, and adds the column the run still owes", async () => {
+      const t = await bootUnlocalized([text({ name: "title" })]);
+      const adapter = t.adapter as unknown as {
+        getDrizzle: () => unknown;
+      };
+      const store = await resolveTransitionStore(
+        t.adapter as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      await ensureCompanionTable(
+        t.adapter as Parameters<typeof ensureCompanionTable>[0],
+        {
+          builtBy: "codeFirst" as const,
+          slug: "seedsrc",
+          tableName: "dc_seedsrc",
+          fields: [TITLE],
+          dialect,
+        }
+      );
+      // `a` was recorded while its column stood on both tables, and the move has since dropped
+      // the main one: the record names `a` alone, unmarked, and no main column holds it.
+      await t.adapter.executeQuery(
+        `ALTER TABLE ${q("dc_seedsrc")} ADD COLUMN ${q("a")} text`
+      );
+      await t.adapter.executeQuery(
+        `ALTER TABLE ${q("dc_seedsrc_locales")} ADD COLUMN ${q("a")} text`
+      );
+      await recordI18nSeedPending(store, "collection", "seedsrc", ["a"], "en");
+      await t.adapter.executeQuery(
+        `ALTER TABLE ${q("dc_seedsrc")} DROP COLUMN ${q("a")}`
+      );
+
+      await reconcileCompanionColumns(
+        t.adapter as Parameters<typeof reconcileCompanionColumns>[0],
+        reconcileArgs(t, store, [
+          TITLE,
+          { name: "a", type: "text", localized: true },
+          { name: "b", type: "text", localized: true },
+        ])
+      );
+
+      expect(
+        await readI18nSeedPending(store, "collection", "seedsrc")
+      ).toBeUndefined();
+      expect(await companionColumns(adapter)).toContain("b");
+    });
   }
 );
