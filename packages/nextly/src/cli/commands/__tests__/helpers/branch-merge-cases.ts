@@ -83,8 +83,12 @@ const TAGS_TABLE = `dc_${TAGS}`;
 interface Project {
   numbers?: string[];
   texts?: string[];
+  /** Those of the posts' numbers that must have a value. */
+  required?: string[];
   /** A second collection, with a text field. */
   tags?: boolean;
+  /** Numbers the second collection has beside its text. */
+  tagNumbers?: string[];
   /** Permissions the app declares on the posts, by action. */
   permissions?: string[];
 }
@@ -96,12 +100,25 @@ const configOf = (project: Project) =>
         slug: POSTS,
         fields: [
           text({ name: "title" }),
-          ...(project.numbers ?? []).map(name => number({ name })),
+          ...(project.numbers ?? []).map(name =>
+            number({
+              name,
+              ...(project.required?.includes(name) ? { required: true } : {}),
+            })
+          ),
           ...(project.texts ?? []).map(name => text({ name })),
         ],
       }),
       ...(project.tags === true
-        ? [defineCollection({ slug: TAGS, fields: [text({ name: "label" })] })]
+        ? [
+            defineCollection({
+              slug: TAGS,
+              fields: [
+                text({ name: "label" }),
+                ...(project.tagNumbers ?? []).map(name => number({ name })),
+              ],
+            }),
+          ]
         : []),
     ],
     permissions: (project.permissions ?? []).map(action => ({
@@ -660,6 +677,157 @@ export function branchMergeCases(args: {
 
         expect(await migrated(later)).toContain("Nothing to migrate");
       }, 240_000);
+
+      // Broken by naming the one change by its table and the other by its column, which never
+      // matched: the merge was recorded, and where the drop runs first the other file then fails.
+      it.each([
+        { first: "the drop", order: ["drop", "change"] },
+        { first: "the change", order: ["change", "drop"] },
+      ])(
+        "a collection one branch drops and the other changes is no merge to record, $first named first",
+        async ({ order }) => {
+          await begin(dialect, { tags: true });
+          const change = {
+            drop: {
+              name: "drop_tags",
+              project: {},
+              consent: { acceptDataLoss: true as const },
+            },
+            change: {
+              name: "rank_tags",
+              project: { tags: true, tagNumbers: ["rank"] },
+            },
+          };
+          const files = (
+            await branches(
+              ...order.map(each => change[each as keyof typeof change])
+            )
+          ).flat();
+
+          for (const merged of [{}, { tags: true, tagNumbers: ["rank"] }]) {
+            const refused = await create("record_merge", merged, {
+              acceptDataLoss: true,
+            });
+            expect(refused.code, refused.said).not.toBeUndefined();
+            expect(refused.code, refused.said).not.toBe(0);
+            expect(refused.files).toEqual([]);
+            expect(refused.said).toContain(TAGS_TABLE);
+            for (const file of files.filter(each => !each.includes("_i18n"))) {
+              if (/_(drop|rank)_tags\.sql$/.test(file)) {
+                expect(refused.said).toContain(file);
+              }
+            }
+          }
+        },
+        180_000
+      );
+
+      it("a collection one branch drops is refused as a merge also where the branch that changes it ran first", async () => {
+        const adapter = await begin(dialect, { tags: true });
+        const ranked = { tags: true, tagNumbers: ["rank"] };
+        const [drop] = await branches(
+          {
+            name: "drop_tags",
+            project: {},
+            consent: { acceptDataLoss: true },
+          },
+          { name: "rank_tags", project: ranked }
+        );
+        move(drop, "aside");
+        await migrated(ranked);
+        move(drop, "migrations");
+
+        const refused = await run(ranked, context =>
+          runMigrate({ cwd: dir, acceptDataLoss: true }, context)
+        );
+
+        expect(well, refused.said).not.toContain(refused.code);
+        expect(refused.said).toContain(TAGS_TABLE);
+        expect(refused.said).not.toContain("record_merge");
+        expect(await adapter.tableExists(TAGS_TABLE)).toBe(true);
+      }, 180_000);
+
+      /** `migrate:create` over `project`, which must refuse to record the merge, naming `what`. */
+      const refusedToRecord = async (
+        project: Project,
+        what: string
+      ): Promise<string> => {
+        const refused = await create("record_merge", project, {
+          acceptDataLoss: true,
+        });
+        expect(refused.files, refused.said).toEqual([]);
+        expect(well, refused.said).not.toContain(refused.code);
+        expect(refused.said).toContain(`They both change ${what}`);
+        expect(refused.said).not.toContain("to record the merge");
+        return refused.said;
+      };
+
+      it("one text field both branches add is no merge to record", async () => {
+        await begin(dialect);
+        const same = { texts: ["color"] };
+        await branches(
+          { name: "add_color", project: same },
+          { name: "add_color_too", project: { ...same, numbers: ["size"] } }
+        );
+
+        await refusedToRecord({ ...same, numbers: ["size"] }, POSTS_TABLE);
+      }, 180_000);
+
+      // Broken by comparing branches only where all of them start from one migration.
+      it("one field two branches add, written from different migrations, is no merge to record", async () => {
+        await begin(dialect);
+        const early = await written("add_color", { numbers: ["color"] });
+        move(early, "aside");
+        await written("add_height", { numbers: ["height"] });
+        const [, late] = await branches(
+          {
+            name: "add_width",
+            project: { numbers: ["height", "width"] },
+          },
+          {
+            name: "add_color_too",
+            project: { numbers: ["height", "color"] },
+          }
+        );
+        move(early, "migrations");
+
+        const said = await refusedToRecord(
+          { numbers: ["height", "width", "color"] },
+          `${POSTS_TABLE}.color`
+        );
+
+        for (const file of [...early, ...late]) expect(said).toContain(file);
+      }, 180_000);
+
+      // SQLite changes whether a column may be empty by making the table again as the branch knew
+      // it, so what the other branch added to the table would go with the old one.
+      it.each([{ first: "the field" }, { first: "the rebuild" }])(
+        "on SQLite, a table one branch makes again and the other adds a field to is no merge to record, $first named first",
+        async ({ first }) => {
+          await begin(dialect, { numbers: ["rank"] });
+          const field = {
+            name: "add_color",
+            project: { numbers: ["rank", "color"] },
+          };
+          const rebuild = {
+            name: "require_rank",
+            project: { numbers: ["rank"], required: ["rank"] },
+          };
+          const inOrder =
+            first === "the field" ? [field, rebuild] : [rebuild, field];
+          await branches(...inOrder);
+          const both = { numbers: ["rank", "color"], required: ["rank"] };
+
+          if (dialect === "sqlite") {
+            await refusedToRecord(both, POSTS_TABLE);
+          } else {
+            // Changed in place there, so both apply.
+            expect(upOf(await recorded(both))).toBe("");
+            await migrated(both);
+          }
+        },
+        240_000
+      );
 
       it.each([
         { kept: "size", dropped: "color", end: "the newest" },

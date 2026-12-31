@@ -471,7 +471,7 @@ describe.each(getConfiguredTestDialects())(
         { name: "first", config: withTags },
         { name: "second", config: withTags },
       ]);
-      const both = `They both change ${table(TAGS)}, so they cannot be applied one after the other`;
+      const both = `They both change ${table(TAGS)}, so they cannot both stay`;
 
       const refused = await migrate(withTags);
       expect(refused.refused).toBe(true);

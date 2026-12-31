@@ -183,6 +183,183 @@ describe("the merges a migration history does not record", () => {
     expect((await unrecordedMerges(dir))[0].overlap).toEqual(["dc_tags"]);
   });
 
+  it.each([
+    { first: "the drop", dropped: "0002_a", changed: "0003_b" },
+    { first: "the change", dropped: "0003_b", changed: "0002_a" },
+  ])(
+    "names a table one branch drops and another changes, $first named first",
+    async ({ dropped, changed }) => {
+      const posts = { dc_posts: ["id"] };
+      migration("0001_p", null, undefined, [], { ...posts, dc_tags: ["id"] });
+      migration(dropped, "0001_p", undefined, [], posts);
+      migration(changed, "0001_p", undefined, [], {
+        ...posts,
+        dc_tags: ["id", "rank"],
+      });
+
+      expect((await unrecordedMerges(dir))[0].overlap).toEqual(["dc_tags"]);
+      await expect(refuseUnrecordableMerge(dir)).rejects.toThrow(
+        /0002_a\.sql and 0003_b\.sql.*They both change dc_tags/s
+      );
+
+      // A change to another table, one whose name begins the same included, is not to this one.
+      migration(changed, "0001_p", undefined, [], {
+        dc_posts: ["id", "size"],
+        dc_tags: ["id"],
+        dc_tags_x: ["id"],
+      });
+      expect((await unrecordedMerges(dir))[0].overlap).toEqual([]);
+    }
+  );
+
+  it("names a field group one branch adds under its legacy name where another moves them all to the current names", async () => {
+    const write = (
+      base: string,
+      parent: string | null,
+      tables: Record<string, string[]>,
+      names?: "current"
+    ) => {
+      writeFileSync(join(dir, `${base}.sql`), "");
+      writeFileSync(
+        join(dir, "meta", `${base}.snapshot.json`),
+        JSON.stringify({
+          snapshot: {
+            tables: Object.entries(tables).map(([name, columns]) => ({
+              name,
+              columns: columns.map(column => ({ name: column, type: "text" })),
+            })),
+          },
+          ...(names === undefined ? {} : { fieldGroupStorage: names }),
+          parent,
+          migration: base,
+        })
+      );
+    };
+    const legacy = { comp_card: ["id", "_component_type"] };
+    const moved = { fg_card: ["id", "_field_group_type"] };
+    write("0001_p", null, legacy);
+    write("0002_a", "0001_p", moved, "current");
+    write("0003_b", "0001_p", {
+      ...legacy,
+      comp_hero: ["id", "_component_type"],
+    });
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual(["comp_hero"]);
+
+    // One it already had and changes is changed by both: the move renames its table.
+    write("0003_b", "0001_p", {
+      comp_card: ["id", "_component_type", "caption"],
+    });
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual(["comp_card"]);
+
+    // A table that is no field group's is not moved.
+    write("0003_b", "0001_p", { ...legacy, dc_tags: ["id"] });
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual([]);
+  });
+
+  it("names a field both branches translate, though the table lists it by its name alone", async () => {
+    const write = (
+      base: string,
+      parent: string | null,
+      translated: string[]
+    ) => {
+      writeFileSync(join(dir, `${base}.sql`), "");
+      writeFileSync(
+        join(dir, "meta", `${base}.snapshot.json`),
+        JSON.stringify({
+          snapshot: {
+            tables: [
+              {
+                name: "dc_posts",
+                columns: [{ name: "id", type: "text" }],
+                localizedColumns: translated,
+              },
+            ],
+          },
+          parent,
+          migration: base,
+        })
+      );
+    };
+    write("0001_p", null, ["title"]);
+    write("0002_a", "0001_p", ["subtitle", "title"]);
+    write("0003_b", "0001_p", ["summary", "subtitle", "title"]);
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual([
+      "dc_posts.subtitle",
+    ]);
+
+    // Each translates a field of its own.
+    write("0003_b", "0001_p", ["summary", "title"]);
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual([]);
+  });
+
+  it("compares branches that started from different migrations from what both have", async () => {
+    const posts = (...columns: string[]) => ({ dc_posts: ["id", ...columns] });
+    migration("0001_p", null, undefined, [], posts());
+    migration("0002_a", "0001_p", undefined, [], posts("color"));
+    migration("0003_main", "0001_p", undefined, [], posts("height"));
+    migration("0004_b", "0003_main", undefined, [], posts("height", "color"));
+    const [merge] = await unrecordedMerges(dir);
+    expect(merge.migrations).toEqual(["0002_a", "0003_main"]);
+    expect(merge.overlap).toEqual(["dc_posts.color"]);
+
+    // What the main line gained since is no change of the other branch's.
+    migration("0004_b", "0003_main", undefined, [], posts("height", "size"));
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual([]);
+
+    // Three branches, no two of them from one migration.
+    migration("0005_c", "0004_b", undefined, [], posts("height", "size", "x"));
+    migration("0006_d", "0003_main", undefined, [], posts("height", "x"));
+    const three = (await unrecordedMerges(dir))[0];
+    expect(three.parent).toBeUndefined();
+    expect(three.overlap).toEqual(["dc_posts.x"]);
+    await expect(refuseUnrecordableMerge(dir)).rejects.toThrow(
+      /They both change dc_posts\.x/
+    );
+  });
+
+  it("takes as a branch's own change only what neither of two earlier branches both merged has", async () => {
+    const posts = (...columns: string[]) => ({ dc_posts: ["id", ...columns] });
+    migration("0001_p", null, undefined, [], posts());
+    migration("0002_a", "0001_p", undefined, [], posts("a"));
+    migration("0003_b", "0001_p", undefined, [], posts("b"));
+    // Each records the merge for itself, and adds a column.
+    migration("0004_c", "0003_b", undefined, ["0002_a"], posts("a", "b", "c"));
+    migration("0005_d", "0003_b", undefined, ["0002_a"], posts("a", "b", "d"));
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual([]);
+
+    migration("0005_d", "0003_b", undefined, ["0002_a"], posts("a", "b", "c"));
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual(["dc_posts.c"]);
+  });
+
+  it("names a table one branch's file makes again, as SQLite changes a column, where the other changes it", async () => {
+    const rebuild = [
+      "-- UP",
+      'CREATE TABLE "__new_dc_posts" ("id" text PRIMARY KEY, "rank" integer NOT NULL);',
+      'INSERT INTO "__new_dc_posts" ("id", "rank") SELECT "id", "rank" FROM "dc_posts";',
+      'DROP TABLE "dc_posts";',
+      'ALTER TABLE "__new_dc_posts" RENAME TO "dc_posts";',
+    ].join("\n");
+    migration("0001_p", null, undefined, [], { dc_posts: ["id", "rank"] });
+    migration("0002_a", "0001_p", undefined, [], {
+      dc_posts: ["id", "rank", "color"],
+    });
+    migration("0003_b", "0001_p", undefined, [], { dc_posts: ["id", "rank"] });
+    writeFileSync(join(dir, "0003_b.sql"), rebuild);
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual(["dc_posts"]);
+
+    // In a dialect's own file too.
+    writeFileSync(join(dir, "0003_b.sql"), "-- UP\nSELECT 1;");
+    writeFileSync(join(dir, "0003_b.sqlite.sql"), rebuild);
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual(["dc_posts"]);
+
+    // Made again only as it is rolled back, both apply.
+    writeFileSync(
+      join(dir, "0003_b.sqlite.sql"),
+      `-- UP\nSELECT 1;\n-- DOWN\n${rebuild.slice(6)}`
+    );
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual([]);
+  });
+
   it("counts an index on a column as a change to that column", async () => {
     const posts = (columns: string[], indexed: string[]) => ({
       version: 1,
@@ -245,7 +422,7 @@ describe("the merges a migration history does not record", () => {
       overlap: undefined,
     });
     expect(forkedHistoryError([merge])?.publicMessage).toContain(
-      "Run `nextly migrate:create --blank --name record_merge` to record that they apply in this order; if they change the same thing, delete all but one of them"
+      "Run `nextly migrate:create --blank --name record_merge` to record that they apply in this order; if they change the same thing, delete one of them, with its snapshot"
     );
 
     // Written now, a blank migration stands after the newest and names the other end.
@@ -573,9 +750,22 @@ describe("the refusal of a merge nothing records", () => {
     const refusal = forkedHistoryError([{ ...merge, overlap: ["dc_posts.x"] }]);
 
     expect(refusal?.publicMessage).toContain(
-      "They both change dc_posts.x, so they cannot be applied one after the other: " +
-        "delete all but one of them, with their snapshots, then run `nextly migrate:create` " +
+      "They both change dc_posts.x, so they cannot both stay: " +
+        "delete one of them, with its snapshot, then run `nextly migrate:create` " +
         "again so its change is written after the other."
+    );
+    // Of three, one stays.
+    expect(
+      forkedHistoryError([
+        {
+          ...merge,
+          migrations: ["0002_b", "0003_c", "0004_d"],
+          members: ["0002_b", "0003_c", "0004_d"],
+          overlap: ["dc_posts.x"],
+        },
+      ])?.publicMessage
+    ).toContain(
+      "so they cannot all stay: delete all but one of them, with their snapshots, then run"
     );
     expect(refusal?.publicMessage).not.toContain("record_merge");
 
@@ -593,7 +783,7 @@ describe("the refusal of a merge nothing records", () => {
       forkedHistoryError([{ ...merge, parent: undefined, overlap: undefined }])
         ?.publicMessage
     ).toContain(
-      "to record the merge; if they change the same thing, delete all but one of them, with their snapshots, instead, then run"
+      "to record the merge; if they change the same thing, delete one of them, with its snapshot, instead, then run"
     );
   });
 

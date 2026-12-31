@@ -28,6 +28,7 @@ import type { MigrationGroup } from "../../../cli/utils/migration-discovery";
 import { NextlyError } from "../../../errors/nextly-error";
 import { recordedSnapshotNames } from "../migrate-create/snapshot-io";
 
+import { overlapOf } from "./branch-overlap";
 import { BLANK_FILE_LINE } from "./history-line-names";
 import { groupMigrationFiles } from "./migration-groups";
 import { compareMigrationBaseNames } from "./migration-order";
@@ -62,7 +63,8 @@ export interface UnrecordedMerge {
    * What more than one branch changes, as `table` or `table.column`: the
    * branches cannot be applied one after another where there is any, since
    * each was written against the same thing as it stood before the other.
-   * Undefined where the branches share no parent to compare them from.
+   * Undefined where nothing says what one of them changes: a blank migration is among them, or
+   * the one a branch was written from is no longer in the folder.
    */
   overlap: string[] | undefined;
   /** Whether a blank migration, written by hand, is among them. */
@@ -88,9 +90,6 @@ interface Placed {
   /** Set for a blank migration: a file with no snapshot, placed by its own header. */
   blank?: true;
 }
-
-/** The tables a snapshot records, by table and then by what a migration can change of it. */
-type SnapshotTables = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
 /** The lines a blank migration's file states where it stands with, in its header. */
 const BLANK_PARENT = /^-- Parent: (.+)$/m;
@@ -203,6 +202,24 @@ async function readIfPresent(path: string): Promise<string | undefined> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
+}
+
+/** The text of each file of the migrations `bases`, by migration: its own and its dialect variants. */
+export async function textsOfMigrations(
+  migrationsDir: string,
+  bases: ReadonlySet<string>
+): Promise<Map<string, string[]>> {
+  const texts = new Map<string, string[]>();
+  const groups = groupMigrationFiles(await sqlFilesIn(migrationsDir));
+  for (const base of bases) {
+    const read: string[] = [];
+    for (const { file } of groups.get(base)?.variants ?? []) {
+      const text = await readIfPresent(resolve(migrationsDir, file));
+      if (text !== undefined) read.push(text);
+    }
+    texts.set(base, read);
+  }
+  return texts;
 }
 
 /** A migration group's files, its base file (`<base>.sql`) first and its variants after. */
@@ -338,81 +355,6 @@ export function isBlankMigration(content: string): boolean {
   );
 }
 
-/** The columns an element of a table names: an index's, a key's. */
-function columnsNamedBy(element: Record<string, unknown>): string[] {
-  const columns = Array.isArray(element.columns) ? element.columns : [];
-  return columns.flatMap((column: unknown) => {
-    if (typeof column === "string") return [column];
-    const named = (column as { name?: unknown; column?: unknown } | null) ?? {};
-    const name = named.name ?? named.column;
-    return typeof name === "string" ? [name] : [];
-  });
-}
-
-/**
- * One table of a snapshot, by what a migration can change of it: each
- * column under its own name, and each other element the snapshot lists
- * (an index, a key, a check) under each column it names, or under its own
- * name where it names none. So an index on a column and a change to that
- * column are changes to the same thing.
- */
-function elementsOf(table: Record<string, unknown>): Map<string, string> {
-  const elements = new Map<string, string[]>();
-  const add = (key: string, text: string) =>
-    elements.set(key, [...(elements.get(key) ?? []), text]);
-  for (const [kind, listed] of Object.entries(table)) {
-    if (!Array.isArray(listed)) continue;
-    listed.forEach((each: unknown, index) => {
-      if (typeof each !== "object" || each === null) return;
-      const element = each as Record<string, unknown>;
-      const text = `${kind}:${JSON.stringify(element)}`;
-      const name =
-        typeof element.name === "string" ? element.name : String(index);
-      if (kind === "columns") return add(name, text);
-      const columns = columnsNamedBy(element);
-      if (columns.length === 0) return add(`${kind} ${name}`, text);
-      for (const column of columns) add(column, text);
-    });
-  }
-  return new Map(
-    [...elements].map(([key, texts]) => [key, [...texts].sort().join("\n")])
-  );
-}
-
-/** The tables `snapshot`, a snapshot file's `snapshot`, records. */
-function tablesIn(snapshot: unknown): SnapshotTables {
-  const tables = (snapshot as { tables?: unknown } | undefined)?.tables;
-  if (!Array.isArray(tables)) return new Map();
-  return new Map(
-    tables.flatMap((table: Record<string, unknown>) =>
-      typeof table.name === "string"
-        ? [[table.name, elementsOf(table)] as const]
-        : []
-    )
-  );
-}
-
-/**
- * What differs between two snapshots' tables, as `table` for one only one
- * side has and `table.column` for a column added, removed or changed.
- */
-function changedBetween(from: SnapshotTables, to: SnapshotTables): Set<string> {
-  const changed = new Set<string>();
-  for (const name of new Set([...from.keys(), ...to.keys()])) {
-    const [before, after] = [from.get(name), to.get(name)];
-    if (before === undefined || after === undefined) {
-      changed.add(name);
-      continue;
-    }
-    for (const column of new Set([...before.keys(), ...after.keys()])) {
-      if (before.get(column) !== after.get(column)) {
-        changed.add(`${name}.${column}`);
-      }
-    }
-  }
-  return changed;
-}
-
 /**
  * Where `content`, the text of `base`'s snapshot, places it: no parent
  * where it records none (written before parents were), where it was written
@@ -447,19 +389,6 @@ async function placedBySnapshotAt(path: string, base: string): Promise<Placed> {
     placedBy(text, base)
   );
   return { ...placed, snapshot: path };
-}
-
-/** The tables the snapshot at `path` records, or none where it cannot be read as a snapshot. */
-async function tablesAt(path: string | undefined): Promise<SnapshotTables> {
-  if (path === undefined) return new Map();
-  try {
-    const { snapshot } = JSON.parse(await readFile(path, "utf-8")) as {
-      snapshot?: unknown;
-    };
-    return tablesIn(snapshot);
-  } catch {
-    return new Map();
-  }
 }
 
 /**
@@ -631,46 +560,18 @@ export async function unrecordedMerges(
       members,
       newest:
         branches.find(branch => branch.includes(latest?.base ?? "")) ?? [],
-      // Read from snapshots, so only where every branch has one and the
-      // parent they share is in the folder to compare them from.
-      overlap:
-        parent === undefined ||
-        blank ||
-        (parent !== null && !line.placed.some(each => each.base === parent))
-          ? undefined
-          : await overlapOf(line, parent, heads),
+      // Read from snapshots, so only where every branch has one.
+      overlap: blank
+        ? undefined
+        : await overlapOf({
+            line,
+            heads,
+            members,
+            textsOf: bases => textsOfMigrations(migrationsDir, bases),
+          }),
       blank,
     },
   ];
-}
-
-/**
- * What more than one of the branches ending at `heads` changes, each read
- * as the difference between the snapshot of `parent`, which they share, and
- * the snapshot of its end.
- */
-async function overlapOf(
-  line: Line,
-  parent: string | null,
-  heads: readonly string[]
-): Promise<string[]> {
-  const tablesOf = (base: string | null): Promise<SnapshotTables> =>
-    tablesAt(line.placed.find(each => each.base === base)?.snapshot);
-  const from = await tablesOf(parent);
-  const changes: Set<string>[] = [];
-  for (const head of heads) {
-    changes.push(changedBetween(from, await tablesOf(head)));
-  }
-  const seen = new Map<string, number>();
-  for (const changed of changes) {
-    for (const element of changed) {
-      seen.set(element, (seen.get(element) ?? 0) + 1);
-    }
-  }
-  return [...seen]
-    .filter(([, count]) => count > 1)
-    .map(([element]) => element)
-    .sort();
 }
 
 /**
@@ -765,10 +666,13 @@ function nextFor(
     : "Run `nextly migrate:create --name record_merge` to record the merge";
   const again =
     "then run `nextly migrate:create` again so its change is written after the other";
+  const two = merge.migrations.length === 2;
   const which =
     done.length > 0
       ? `${listed(pending.map(file))}, with ${pending.length === 1 ? "its snapshot" : "their snapshots"}`
-      : "all but one of them, with their snapshots";
+      : two
+        ? "one of them, with its snapshot"
+        : "all but one of them, with their snapshots";
   if (merge.overlap === undefined) {
     return `${record}; if they change the same thing, delete ${which}, instead, ${again}.`;
   }
@@ -776,7 +680,7 @@ function nextFor(
   const same = listed(merge.overlap.slice(0, 3));
   const more = merge.overlap.length > 3 ? " and more" : "";
   return (
-    `They both change ${same}${more}, so they cannot be applied one after the other: ` +
+    `They both change ${same}${more}, so they cannot ${two ? "both" : "all"} stay: ` +
     `delete ${which}, ${again}.`
   );
 }
