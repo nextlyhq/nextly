@@ -38,6 +38,7 @@ import {
 
 import {
   MAY_STILL_FINISH,
+  NEVER_BEGUN,
   TOOL_TIME_LIMIT_MS,
   tookTooLongText,
   withinLimit,
@@ -129,27 +130,63 @@ export type CallIdentity = Pick<ServiceOpts, "authenticatedScope"> & {
   user: NonNullable<ServiceOpts["user"]>;
 };
 
-/**
- * Waits for `work`, what a tool itself does for an AI app, for as long as that may take: asking
- * whether the call may be made, and waiting for the calls before it, are not in it. Work that
- * outlasts it goes on unheard, so a call that changes something is told it may still finish.
- */
-async function inTime<T>(work: () => Promise<T>, changes: boolean): Promise<T> {
-  const end = await withinLimit(
-    work,
-    TOOL_TIME_LIMIT_MS,
-    // Nothing here ends the wait early: a tool is handed no signal of the app's.
-    new AbortController().signal
-  );
-  if (end.kind === "answered") return end.answer;
-  throw new NextlyError({
+/** The answer of a call that took too long, and what became of its work. */
+function timedOut(afterwards: readonly string[]): NextlyError {
+  return new NextlyError({
     code: "TOOL_TIMED_OUT",
     statusCode: 504,
-    publicMessage: [
-      tookTooLongText(TOOL_TIME_LIMIT_MS),
-      ...(changes ? [MAY_STILL_FINISH] : []),
-    ].join(" "),
+    publicMessage: [tookTooLongText(TOOL_TIME_LIMIT_MS), ...afterwards].join(
+      " "
+    ),
   });
+}
+
+/** Nothing here ends a wait early: a tool is handed no signal of the app's. */
+const neverCancelled = (): AbortSignal => new AbortController().signal;
+
+/**
+ * Does `work` for an AI app in its turn: the calls of one request are made one
+ * after another. The app waits at most the limit for its turn, and then at most
+ * the limit for the work. A call whose turn comes too late is never begun. Work
+ * that outlasts its time goes on unheard and keeps the turn until it ends, so
+ * the next call never overtakes it, and a change is told it may still finish.
+ */
+async function inTurn<T>(
+  agent: NonNullable<ToolCaller["agent"]>,
+  work: (as: CallIdentity) => Promise<T>,
+  changes: boolean
+): Promise<T> {
+  let stage: "waiting" | "begun" | "given-up" = "waiting";
+  let begin: () => void = () => {};
+  const begun = new Promise<void>(resolve => {
+    begin = resolve;
+  });
+  const done = agent.asPerson(
+    as => {
+      if (stage === "given-up") throw timedOut([NEVER_BEGUN]);
+      stage = "begun";
+      begin();
+      return work(as);
+    },
+    { changes }
+  );
+  // Refused before its work, it is done without having begun.
+  await withinLimit(
+    () => Promise.race([begun, done]),
+    TOOL_TIME_LIMIT_MS,
+    neverCancelled()
+  );
+  if (stage === "waiting") {
+    stage = "given-up";
+    throw timedOut([NEVER_BEGUN]);
+  }
+  const end = await withinLimit(
+    () => done,
+    TOOL_TIME_LIMIT_MS,
+    neverCancelled()
+  );
+  if (end.kind === "answered") return end.answer;
+  throw timedOut(changes ? [MAY_STILL_FINISH] : []);
 }
 
 /**
@@ -190,7 +227,7 @@ export async function asCaller<T>(
 ): Promise<T> {
   const changes = CHANGING_TOOLS.has(tool);
   if (agent !== undefined) {
-    return agent.asPerson(as => inTime(() => work(as), changes), { changes });
+    return inTurn(agent, work, changes);
   }
   if (!user) {
     throw NextlyError.authRequired({

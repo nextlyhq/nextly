@@ -245,6 +245,74 @@ describe("how long a tool may work for an AI app", () => {
     }
   });
 
+  describe("where one request makes several calls", () => {
+    /** An agent that makes one call after another, as core's does. */
+    function inOrder() {
+      let before: Promise<unknown> = Promise.resolve();
+      return {
+        asPerson: (work: (as: { user: AuthUser }) => Promise<unknown>) => {
+          const mine = before.then(() => work({ user: PERSON }));
+          before = mine.catch(() => undefined);
+          return mine;
+        },
+      } as unknown as NonNullable<ToolCaller["agent"]>;
+    }
+
+    /** Two calls of one request: the first ends when it is told, the second at once. */
+    function twoCalls() {
+      vi.useFakeTimers();
+      const { caller } = callerFailingWith(new Error(RAW));
+      const one = { ...caller, agent: inOrder() };
+      const said = { content: [], structuredContent: { said: "done" } };
+      let end: () => void = () => {};
+      const answers: Record<string, unknown> = {};
+      const second = vi.fn(async () => said);
+      const heard = (name: string, call: ReturnType<typeof forCaller>) =>
+        void call.then(({ structuredContent }) => {
+          answers[name] = structuredContent;
+        });
+      heard(
+        "first",
+        forCaller(
+          one,
+          "submit_for_review",
+          () => new Promise(resolve => (end = () => resolve(said)))
+        )
+      );
+      heard("second", forCaller(one, "get_review_state", second));
+      return { answers, second, endFirst: () => end() };
+    }
+
+    it("a call never overtakes one that outlasted its time, and is made once that has ended", async () => {
+      const { answers, second, endFirst } = twoCalls();
+      await vi.advanceTimersByTimeAsync(30_000);
+      endFirst();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answers).toEqual({
+        first: { said: "done" },
+        second: { said: "done" },
+      });
+      expect(second).toHaveBeenCalledOnce();
+    });
+
+    it("a call that waited 55 seconds for its turn is told nothing was done, and is never begun", async () => {
+      const { answers, second, endFirst } = twoCalls();
+      await vi.advanceTimersByTimeAsync(55_000);
+      expect(answers.first).toMatchObject({
+        error: { message: expect.stringContaining("may still finish") },
+      });
+      expect(answers.second).toMatchObject({
+        error: {
+          code: "TOOL_TIMED_OUT",
+          message: expect.stringContaining("nothing was done"),
+        },
+      });
+      endFirst();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(second).not.toHaveBeenCalled();
+    });
+  });
+
   it("isn't bounded for any other caller", async () => {
     const heard = endless("get_review_state");
     await vi.advanceTimersByTimeAsync(10 * 60_000);
