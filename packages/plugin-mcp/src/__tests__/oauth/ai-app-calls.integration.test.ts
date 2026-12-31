@@ -453,8 +453,7 @@ describe.each(getConfiguredTestDialects())(
       for (const slug of ["homepage", "imprint"]) {
         await handle.nextly.updateSingle({
           slug: slug as never,
-          data: { title: SEALED },
-          _overwrite: true,
+          data: { title: SEALED, _overwrite: true },
         } as never);
       }
       const credential = await app(install, {
