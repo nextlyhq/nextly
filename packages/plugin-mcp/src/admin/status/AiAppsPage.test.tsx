@@ -305,8 +305,8 @@ describe("while signing in is off", () => {
       dialog.getByText(/This app connects with an API key\./)
     ).toBeVisible();
     expect(
-      dialog.getByRole("link", { name: /^Open API Keys/ })
-    ).toHaveAttribute("href", API_KEYS_PAGE);
+      dialog.getByRole("link", { name: "Open API Keys (opens in a new tab)" })
+    ).toHaveAttribute("href", `https://harborcafe.com${API_KEYS_PAGE}`);
     fireEvent.mouseDown(dialog.getByRole("tab", { name: "ChatGPT" }), {
       button: 0,
     });
@@ -391,6 +391,18 @@ describe("the site's address", () => {
     expect(dialog.getByRole("tabpanel")).toHaveTextContent(
       "In the admin at https://harborcafe.com, open Settings › API Keys"
     );
+  });
+
+  it("leaves the link to API Keys in the admin that is open, where that is the one apps use", () => {
+    open(off({ address: HERE }));
+    const dialog = openDialog("Connect an AI app");
+    fireEvent.mouseDown(dialog.getByRole("tab", { name: "VS Code" }), {
+      button: 0,
+    });
+    expect(dialog.queryByRole("note")).toBeNull();
+    expect(
+      dialog.getByRole("link", { name: "Open API Keys (opens in a new tab)" })
+    ).toHaveAttribute("href", API_KEYS_PAGE);
   });
 
   it("is warned about before an app is added by hand, too", () => {

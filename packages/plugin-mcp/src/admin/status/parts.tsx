@@ -34,7 +34,14 @@ export function TextLink({
       {...(inNewTab ? { target: "_blank", rel: "noopener" } : {})}
     >
       {children}
-      {inNewTab ? <span className="sr-only"> {words.NEW_TAB}</span> : null}
+      {inNewTab ? (
+        // The space stands outside: a name is read without the spaces a part
+        // begins with.
+        <>
+          {" "}
+          <span className="sr-only">{words.NEW_TAB}</span>
+        </>
+      ) : null}
     </a>
   );
 }

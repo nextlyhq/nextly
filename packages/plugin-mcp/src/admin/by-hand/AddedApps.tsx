@@ -55,8 +55,9 @@ function AppRow({
         onClick={event => onRemove(event.currentTarget)}
       >
         <span>
-          {words.REMOVE}
-          <span className="sr-only"> {name}</span>
+          {/* The space stands outside: a name is read without the spaces a
+              part begins with. */}
+          {words.REMOVE} <span className="sr-only">{name}</span>
         </span>
       </Button>
     </li>
