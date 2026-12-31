@@ -21,7 +21,8 @@
  * - The Inbox item is taken away through each ending: approved, refused,
  *   withdrawn and expired (the clock moved past its hour).
  * - A pass revoked, or its sign-in signed out, before the approval fails the
- *   run before anything runs; a pass at its natural end still runs.
+ *   run before anything runs; a pass at its natural end still runs a short
+ *   operation, and starts no long one: its request says to ask again.
  * - A long plan is recorded with a data run waiting for approval; approving
  *   lets the run go on, and the jobs runner runs each item once.
  *
@@ -95,6 +96,11 @@ import { createCommandDoorLimits } from "../../domains/limits/command-door-limit
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { writeOperation } from "../../operations/__tests__/fixtures";
+import {
+  STUB_EXPORT,
+  stubExportOperation,
+  stubRunKind,
+} from "../../operations/__tests__/long-run-fixtures";
 import {
   FIXTURE_COLLECTIONS,
   FIXTURE_POSTS,
@@ -406,8 +412,11 @@ for (const dialect of getConfiguredTestDialects()) {
       await signIn("ed", "ed");
       await signIn("ada", "ada2");
 
-      const list = await assembleOperationList({ core: [star, starTitled] });
+      const list = await assembleOperationList({
+        core: [star, starTitled, stubExportOperation],
+      });
       const kinds = new RunKindRegistry();
+      kinds.register(stubRunKind(STUB_EXPORT));
       dataRuns = new DataRuns({
         adapter: t.adapter,
         kinds,
@@ -715,6 +724,95 @@ for (const dialect of getConfiguredTestDialects()) {
         );
       }
       expect(star.run).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts an approved long operation only while its pass stands, and still runs a short one after its natural end", async () => {
+      const exportItem = async (): Promise<ApprovalItem> => {
+        const input = { items: 1 };
+        const planned = await serve(
+          { operation: STUB_EXPORT, input, dryRun: true },
+          tokens.ada
+        );
+        const plan = planned.body.plan as {
+          id: string;
+          fingerprint: string;
+          steps: string[];
+        };
+        return {
+          operation: STUB_EXPORT,
+          command: stubExportOperation.command,
+          input,
+          planId: plan.id,
+          fingerprint: plan.fingerprint,
+          level: "critical",
+          cannotBeUndone: false,
+          group: null,
+          steps: plan.steps,
+          summary: null,
+        };
+      };
+      const failure = {
+        code: "CONFLICT",
+        message:
+          "The agent's pass this was asked with has ended, so a long run can't be started with it. Ask again with a new one.",
+      };
+      const rows = [
+        ["standing", false, "ran", null, ["started"]],
+        ["revoked", false, "failed", "APPROVAL_CALLER_REVOKED", []],
+        ["ended", false, "failed", "CONFLICT", ["failed"]],
+        ["ended", true, "failed", "CONFLICT", ["done", "failed"]],
+      ] as const;
+      for (const [how, shortFirst, state, code, statuses] of rows) {
+        const row = `${how}${shortFirst ? ", a short one first" : ""}`;
+        const who = `long-${how}-${shortFirst}`;
+        await signIn("ada", who);
+        const postId = await post(`Long ${row}`);
+        const request = await requests.hold({
+          caller: {
+            kind: "agent-pass",
+            credentialId: ids[`${who}-pass`],
+            familyId: ids[who],
+            personId: "ada",
+            agentName: "Build agent",
+            machine: null,
+          },
+          door: "site",
+          environment: "production",
+          items: [
+            ...(shortFirst ? [await itemFor(postId)] : []),
+            await exportItem(),
+          ],
+        });
+        if (how === "revoked") {
+          await credentials.revoke(
+            { credentialId: ids[`${who}-pass`], userId: "ada" },
+            "revoked"
+          );
+        } else if (how === "ended") {
+          await t.adapter.updateCount(
+            CLI_CREDENTIALS_TABLE,
+            { ends_at: Date.now() - 1000 },
+            { and: [{ column: "id", op: "=", value: ids[`${who}-pass`] }] }
+          );
+        }
+        const before = await dataRuns.list({ limit: 50, kind: STUB_EXPORT });
+        await approve(request.id);
+        const ended = await runApproved(deps, request.id);
+        expect(ended?.state, row).toBe(state);
+        expect(ended?.errorCode, row).toBe(code);
+        expect(
+          ended?.result?.map(item => item.status),
+          row
+        ).toEqual(statuses);
+        if (how === "ended") {
+          expect(ended?.result?.at(-1)?.error, row).toEqual(failure);
+        }
+        expect(await stateOf(postId), row).toBe(
+          shortFirst ? "starred" : "draft"
+        );
+        const after = await dataRuns.list({ limit: 50, kind: STUB_EXPORT });
+        expect(after.length - before.length, row).toBe(state === "ran" ? 1 : 0);
+      }
     });
 
     it("runs a long plan through a data run: waiting for approval, then queued once approved, each item once", async () => {

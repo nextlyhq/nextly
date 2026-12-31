@@ -991,7 +991,7 @@ async function ranToEnd(
     return endedBy(ran.error, withPlan(context.plan));
   }
   if (op.long) {
-    return startedRun(op, context, ran.result, dependencies);
+    return startedRun(op, request, context, ran.result, dependencies);
   }
   // The secret goes only on a done run's outcome, in its own field: a run
   // that stopped or failed carries none, so no error path holds it.
@@ -1115,6 +1115,7 @@ function starterAt(
  */
 async function startedRun(
   op: RunnableOperation,
+  request: OperationRunRequest,
   context: OperationRunContext,
   input: unknown,
   dependencies: OperationRunDependencies
@@ -1132,6 +1133,7 @@ async function startedRun(
       operation: op,
       input,
       starter: starterAt(context.door, context.access, dependencies),
+      askedEarlier: request.approvedRun !== undefined,
       planDigest: context.plan?.fingerprint ?? null,
       door: context.door,
     });

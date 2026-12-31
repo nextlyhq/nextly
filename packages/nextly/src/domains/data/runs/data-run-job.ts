@@ -81,6 +81,9 @@ export const UNKNOWN_KIND_RETRY_MS = 60_000;
  */
 const STARTER_UNCHECKED_RETRY_MS = 60_000;
 
+/** How long a pass on a database that isn't migrated yet waits before the next looks again. */
+const NOT_MIGRATED_RETRY_MS = 60_000;
+
 /** A pass's input, as stored on its job. */
 const passInput = z.object({ runId: z.string().min(1) });
 
@@ -215,7 +218,7 @@ export function createDataRunJob(
       if (execution === null || execution.attempt !== context.attempt) return;
       const runner = passRunner(context.jobId, execution);
       const from = { holder: runner.id, job: context.jobId };
-      const result = await runSteps(
+      const pass = runSteps(
         {
           store: new RunsRepository(db),
           kinds: deps.kinds,
@@ -241,6 +244,20 @@ export function createDataRunJob(
           marginMs: deps.marginMs,
         }
       );
+      const result = await pass.catch(async (error: unknown) => {
+        // Tried again later, as below: attempts spent before `nextly migrate`
+        // has run would leave the run with no pass once it has.
+        const later = new Date(now().getTime() + NOT_MIGRATED_RETRY_MS);
+        if (
+          !isNotMigrated(error) ||
+          !(await passOnUnread(db, { runId, job: context.jobId, now, later }))
+        ) {
+          throw error;
+        }
+        warnNotMigrated(runId, error);
+        return null;
+      });
+      if (result === null) return;
       if (result.outcome === "more") {
         await queueNextPass(db, { runId, from, now, runAt: null });
       } else if (result.outcome === "no_kind") {
@@ -319,6 +336,40 @@ function warnStarterUnchecked(run: DataRunRow, error: unknown): void {
   });
 }
 
+/** Whether `error` says the run's row can't be read until `nextly migrate` has run. */
+function isNotMigrated(error: unknown): error is NextlyError {
+  return NextlyError.is(error) && error.code === "NEXTLY_DATABASE_NOT_MIGRATED";
+}
+
+/** Say in the site's log that a pass took no step because the database isn't migrated. */
+function warnNotMigrated(runId: string, error: unknown): void {
+  getNextlyLogger().warn({
+    kind: "data-run-not-migrated",
+    message:
+      "A background run waits: this site's database has not been migrated for background runs. Run `nextly migrate`; it is tried again in a minute.",
+    runId,
+    code: failureCode(error),
+  });
+}
+
+/**
+ * Queue the next pass of a run this one couldn't read, and so never took up:
+ * it still names this pass's job as the one it was handed to. False where it
+ * doesn't, being another pass's or an earlier attempt's of this one.
+ */
+function passOnUnread(
+  db: RunsDatabase,
+  pass: { runId: string; job: string; now: () => Date; later: Date }
+): Promise<boolean> {
+  const { runId, job, now, later } = pass;
+  return queueNextPass(db, {
+    runId,
+    from: { holder: job, job },
+    now,
+    runAt: later,
+  });
+}
+
 /**
  * Queue the run's next pass and hand the run to it, in the caller's
  * transaction, answering that pass's job. Throws where the run is no longer
@@ -370,7 +421,7 @@ function heldElsewhere(runId: string, holder: string): NextlyError {
 /**
  * Queue the run's next pass and hand the run to it, together. When the run
  * is no longer this pass's to hand on (another pass holds it, or it ended),
- * nothing is queued.
+ * nothing is queued and the answer is false.
  */
 async function queueNextPass(
   db: RunsDatabase,
@@ -381,7 +432,7 @@ async function queueNextPass(
     now: () => Date;
     runAt: Date | null;
   }
-): Promise<void> {
+): Promise<boolean> {
   const { runId, from, runAt } = pass;
   // Thrown inside the transaction only to roll the queued pass back.
   const notOurs = heldElsewhere(runId, from.holder);
@@ -394,7 +445,9 @@ async function queueNextPass(
         () => notOurs
       )
     );
+    return true;
   } catch (error) {
     if (error !== notOurs) throw error;
+    return false;
   }
 }

@@ -51,6 +51,7 @@ import {
   type DataRunRow,
   type RunFence,
 } from "./runs-repository";
+import { endedCredentialMessage } from "./starter-fell";
 
 /** Why a run waiting on the jobs runner is not moving, and where to read how to fix it. */
 export interface NoRunner {
@@ -108,6 +109,12 @@ export interface StartDataRun {
    * own permission): held at every pass, beside those its kind names.
    */
   needs?: readonly string[];
+  /**
+   * Set where the person asked earlier than now, as an approved request's
+   * did: they, and what they asked with, are judged before anything is
+   * recorded, as every pass judges them.
+   */
+  askedEarlier?: boolean;
   onBehalfOf?: string | null;
   siteRole?: string | null;
   planDigest?: string | null;
@@ -257,9 +264,10 @@ export class DataRuns {
 
   /**
    * Who a run is started by, and with what, or null where nobody starts it.
-   * An AI app starts none. For a kind that runs as its starter they must
-   * stand now, holding what the kind needs: a precondition, judged before
-   * anything is recorded, as every step after judges them again.
+   * An AI app starts none. For a kind that runs as its starter, and for a
+   * start asked for earlier, they must stand now, holding what the run needs:
+   * a precondition, judged before anything is recorded, as every pass after
+   * judges them again.
    */
   private async starter(
     kind: NonNullable<ReturnType<RunKindRegistry["get"]>>,
@@ -273,7 +281,12 @@ export class DataRuns {
         logContext: { reason: "ai-app-starts-no-run", kind: kind.kind },
       });
     }
-    if (kind.runAs === undefined) return starter;
+    if (kind.runAs === undefined) {
+      if (starter !== null && request.askedEarlier === true) {
+        await this.assertStands(request, starter, request.needs ?? []);
+      }
+      return starter;
+    }
     if (starter === null) {
       throw NextlyError.invalidInput({
         message: `A run of "${kind.kind}" runs as the person who starts it, so it is started with them.`,
@@ -291,19 +304,34 @@ export class DataRuns {
         logContext: { reason: "run-starter-carries-claims", kind: kind.kind },
       });
     }
-    const answer = await this.runAs.resolve(starter, {
-      permissions: [...(request.needs ?? []), ...kind.runAs.permissions],
-    });
-    if (!answer.stands) {
-      throw NextlyError.forbidden({
-        logContext: {
-          reason: "run-starter-does-not-stand",
-          cause: answer.cause,
-          kind: kind.kind,
-        },
-      });
-    }
+    await this.assertStands(request, starter, [
+      ...(request.needs ?? []),
+      ...kind.runAs.permissions,
+    ]);
     return starter;
+  }
+
+  /**
+   * Refuses a start whose starter doesn't stand now, by the one judge every
+   * pass asks: saying what to do where they asked earlier, and only what they
+   * asked with has ended.
+   */
+  private async assertStands(
+    { kind, askedEarlier }: Pick<StartDataRun, "kind" | "askedEarlier">,
+    starter: RunStarter,
+    permissions: readonly string[]
+  ): Promise<void> {
+    const answer = await this.runAs.resolve(starter, { permissions });
+    if (answer.stands) return;
+    const { cause } = answer;
+    const logContext = { reason: "run-starter-does-not-stand", cause, kind };
+    const message =
+      askedEarlier === true
+        ? endedCredentialMessage(starter.credential.kind, cause)
+        : undefined;
+    throw message === undefined
+      ? NextlyError.forbidden({ logContext })
+      : NextlyError.conflict({ reason: "state", message, logContext });
   }
 
   /**

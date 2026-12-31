@@ -151,8 +151,8 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
         caller: actor.caller,
         site: actor.site,
         activity: actor.activity,
-        // What a long operation's run is held to: the approval lets it start, and gives it no
-        // longer to run than the credential that asked for it has.
+        // What a long operation's run is held to: the approval lets it start while the
+        // credential that asked for it stands, and gives it no longer to run than that has.
         startedWith: runCredentialOf(caller),
         // The person's keys, made under this request's approval, for an item that hands one over.
         ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),

@@ -16,7 +16,7 @@
  * - An AI app's pass starts none, since an app only looks and reads. A run recorded as started
  *   with one is held to it all the same.
  * - A database without the column is named as behind, and reading or starting a run says to run
- *   `nextly migrate`.
+ *   `nextly migrate`. A run it holds waits for that, however long it takes, and then goes on.
  *
  * What separates a correct binding from a plausible broken one: a credential looked at when the
  * run starts and never again, a check of the person alone (every kind but the session's goes on),
@@ -64,7 +64,10 @@ import {
   STARTED_WITH_UNKNOWN_ERROR,
   STARTER_FELL_ERROR,
 } from "../../domains/data/runs/starter-fell";
-import { JobRegistry } from "../../domains/jobs/job-registry";
+import {
+  DEFAULT_MAX_ATTEMPTS,
+  JobRegistry,
+} from "../../domains/jobs/job-registry";
 import { readMissingCore } from "../../domains/schema/migrate/core-in-development";
 import {
   giveRole,
@@ -98,6 +101,13 @@ import { NO_ROWS } from "./run-fixtures";
 
 const AUDIENCE = "https://site.example/admin/api/mcp";
 const MINUTE_MS = 60_000;
+
+/** The type `nextly migrate` gives the column on each database. */
+const JSON_COLUMN: Record<TestDialect, string> = {
+  sqlite: "TEXT",
+  postgresql: "JSONB",
+  mysql: "JSON",
+};
 
 let t: TestNextly | undefined;
 
@@ -656,6 +666,40 @@ describe.each(getConfiguredTestDialects())(
       expect(await site.record.list({ limit: 10 })).toEqual([]);
     });
 
+    it("isn't started for somebody who asked earlier and no longer stands, saying to ask again only where that helps", async () => {
+      const site = await install(dialect);
+      const keys = site.n.getService("apiKeyService");
+      const made = await keys.createApiKey("ed", {
+        name: "ed's key",
+        tokenType: "role-based",
+        roleId: site.editor,
+        expiresIn: "30d",
+      });
+      const id = String(made.meta.id);
+      const start = (startedWith: RunCredential, askedEarlier = true) =>
+        site.record.start({
+          kind: STUB_EXPORT,
+          input: { items: 1 },
+          startedBy: "ed",
+          startedWith,
+          needs: [`update-${FIXTURE_POSTS}`],
+          askedEarlier,
+        });
+      const onKey: RunCredential = { kind: "api-key", id };
+      await start(onKey);
+      await keys.revokeApiKey(id, "ed");
+      await expect(start(onKey)).rejects.toMatchObject({
+        code: "CONFLICT",
+        publicMessage:
+          "The API key this was asked with has ended, so a long run can't be started with it. Ask again with a new one.",
+      });
+      await PERSON_FALLS[1][2](site);
+      await expect(start({ kind: "local-owner" })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await site.record.list({ limit: 10 })).toHaveLength(1);
+    });
+
     it("isn't recorded for a person without what they started it with", async () => {
       const site = await install(dialect);
       await expect(
@@ -695,6 +739,38 @@ describe.each(getConfiguredTestDialects())(
           "nextly migrate"
         );
       }
+    });
+
+    it("waits on a database without the column for longer than a job has attempts, and goes on once it is migrated", async () => {
+      const site = await install(dialect);
+      const { id } = await site.record.start({
+        kind: STUB_EXPORT,
+        input: { items: 2 },
+      });
+      await site.passOf(id);
+      await site.n.adapter.executeQuery(
+        `ALTER TABLE ${DATA_RUNS_TABLE} DROP COLUMN started_with`
+      );
+      for (let pass = 0; pass <= DEFAULT_MAX_ATTEMPTS; pass += 1) {
+        const [run] = await site.adapter.select<{ runnerId: string | null }>(
+          DATA_RUNS_TABLE,
+          { columns: ["runnerId"], where: byId(id) }
+        );
+        const waiting = passJobOf(run?.runnerId ?? null);
+        expect(await site.runPass(waiting ?? "")).toBe(true);
+        site.wait(MINUTE_MS);
+      }
+      expect(site.steps).toEqual([0]);
+
+      await site.n.adapter.executeQuery(
+        `ALTER TABLE ${DATA_RUNS_TABLE} ADD COLUMN started_with ${JSON_COLUMN[dialect]}`
+      );
+      await site.passOf(id);
+      expect(site.steps).toEqual([0, 1]);
+      expect(await site.record.get(id)).toMatchObject({
+        state: "done",
+        error: null,
+      });
     });
   }
 );
