@@ -611,6 +611,15 @@ export interface OperationContext {
   readonly door: Door;
   readonly access: OperationAccess;
   /**
+   * True while a plan is made that is asked for alone (a dry run). A plan that
+   * would refuse the run itself, such as one of something nobody agreed to
+   * yet, refuses where this is left out: before the approval rules let the run
+   * go ahead, and before what an agent changes is counted.
+   *
+   * @experimental
+   */
+  readonly dryRun?: boolean;
+  /**
    * The site's data, or null for project work, which reaches none, and on a
    * door that gives none.
    */

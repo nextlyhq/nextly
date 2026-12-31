@@ -268,6 +268,7 @@ function contextFor(
   // other operation's code is handed a way to make one.
   const apiKeys = op.handsOver === true ? dependencies.apiKeys : undefined;
   const handed = {
+    ...(request.dryRun === true ? { dryRun: true } : {}),
     ...(runs === undefined ? {} : { runs }),
     ...(approvals === undefined ? {} : { approvals }),
     ...(apiKeys === undefined ? {} : { apiKeys }),

@@ -178,6 +178,53 @@ describe("who a run acts as, for AI", () => {
   });
 });
 
+describe("an operation's plan", () => {
+  /** What the plan was told, and whether the rules were asked, for a run or a dry run of one that refuses its own run. */
+  async function planned(dryRun: boolean) {
+    const world = newWorld();
+    const told: (boolean | undefined)[] = [];
+    const rules = recordingRules(world);
+    const decide = vi.fn(rules.decide.bind(rules));
+    const list = await assembleOperationList({
+      core: [
+        writeOperation({
+          plan: context => {
+            told.push(context.dryRun);
+            return context.dryRun === true
+              ? Promise.resolve({ steps: ["Go"], triggers: [], target: {} })
+              : Promise.reject(NextlyError.invalidInput({ message: "Agree." }));
+          },
+        }),
+        readOperation(),
+      ],
+    });
+    const { status } = await list.run(
+      {
+        operation: "posts.publish",
+        input: { id: "128" },
+        door: "local",
+        caller: personCaller(world, ["publish-posts"]),
+        ...(dryRun ? { dryRun } : {}),
+      },
+      { activity: NO_ROWS, approval: { decide }, site: door() }
+    );
+    return { status, told, asked: decide.mock.calls.length };
+  }
+
+  it("is told that only it is asked for, so one that refuses the run does so before the rules let it go ahead", async () => {
+    expect(await planned(true)).toEqual({
+      status: "planned",
+      told: [true],
+      asked: 1,
+    });
+    expect(await planned(false)).toEqual({
+      status: "failed",
+      told: [undefined],
+      asked: 0,
+    });
+  });
+});
+
 describe("a run AI's budget refused", () => {
   const refusal = (code: string) =>
     new NextlyError({ code, statusCode: 429, publicMessage: "No room." });
