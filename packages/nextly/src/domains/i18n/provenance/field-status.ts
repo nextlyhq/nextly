@@ -420,8 +420,8 @@ function addText(
 /**
  * Gives a container its texts speak for the origin of the text that says most of it: one out of date
  * of a known origin before one out of date of an unknown one, either before one that is not, and the
- * first by path among equals, so every read names the same one. The queue names a field by that
- * origin, and tells it as out of date, rather than maybe, only where a text is known to be.
+ * first by path among equals, so every read names the same one. By that origin the queue tells a
+ * field as out of date where a text is known to be, and as only maybe so where none is.
  */
 function takeOriginOfTexts(field: FieldProvenance): void {
   const rank = (text: FieldProvenance): number =>

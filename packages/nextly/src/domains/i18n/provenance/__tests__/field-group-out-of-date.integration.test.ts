@@ -221,11 +221,18 @@ interface QueueField {
   sourceLocale?: string;
 }
 
-/**
- * The fields the translation queue lists for the document as out-of-date work in Spanish, by
- * name; none where the document is not listed.
- */
-async function queuedInSpanish(document: Document): Promise<QueueField[]> {
+/** A document as the queue's answer lists it. */
+interface QueueItem {
+  collection: string;
+  id: string;
+  fields: QueueField[];
+  units?: { path: string; state: string; origin?: string }[];
+}
+
+/** The document as the translation queue lists it for out-of-date work in Spanish, if it does. */
+async function queueItemInSpanish(
+  document: Document
+): Promise<QueueItem | undefined> {
   const { getTranslationQueue } = await import(
     "../../../../api/translation-queue"
   );
@@ -234,16 +241,24 @@ async function queuedInSpanish(document: Document): Promise<QueueField[]> {
   );
   expect(res.status).toBe(200);
   const body = (await res.json()) as {
-    items: { collection: string; id: string; fields: QueueField[] }[];
+    items: QueueItem[];
     meta: { notConsulted?: string[] };
   };
   // Every source answered: a source left unconsulted would list nothing for a wrong reason.
   expect(body.meta.notConsulted ?? []).toEqual([]);
-  const item = body.items.find(
+  return body.items.find(
     each =>
       each.collection === slugOf(document) &&
       (document.kind === "single" || each.id === document.id)
   );
+}
+
+/**
+ * The fields the queue lists for the document as out-of-date work in Spanish, by name; none
+ * where the document is not listed.
+ */
+async function queuedInSpanish(document: Document): Promise<QueueField[]> {
+  const item = await queueItemInSpanish(document);
   return (item?.fields ?? [])
     .map(({ name, state, origin, sourceLocale }) => ({
       name,
@@ -252,6 +267,19 @@ async function queuedInSpanish(document: Document): Promise<QueueField[]> {
       ...(sourceLocale === undefined ? {} : { sourceLocale }),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The texts the queue lists for the document as out-of-date work in Spanish, each by its path
+ * with where it came from: a field listed for its texts' records carries no origin of its own.
+ */
+async function textsQueuedInSpanish(
+  document: Document
+): Promise<{ path: string; state: string; origin?: string }[]> {
+  const item = await queueItemInSpanish(document);
+  return (item?.units ?? [])
+    .map(({ path, state, origin }) => ({ path, state, origin }))
+    .sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /** Whether the worklist's stale tab lists the document in Spanish. */
@@ -369,7 +397,7 @@ describe("a field group's text judged out of date by its own record", () => {
     "$kind ($dialect, $layout): lists it in the queue, the stale tab and the badges once its source moves, though the rest of its language is saved after",
     async ({ dialect, kind, layout }) => {
       await boot(dialect, layout);
-      const { document } = await fieldGroupBehindTitleCurrent(kind);
+      const { document, id } = await fieldGroupBehindTitleCurrent(kind);
 
       const overview = await overviewOf(document);
       expect(overview.es.fields?.seo?.outOfDate).toBe(true);
@@ -379,18 +407,16 @@ describe("a field group's text judged out of date by its own record", () => {
       expect(overview.es.stale).toBe(true);
       expect(await staleInSpanish(document)).toBe(true);
       expect(await queuedInSpanish(document)).toEqual([
+        { name: "features", state: "outOfDate" },
+        { name: "seo", state: "outOfDate" },
+      ]);
+      expect(await textsQueuedInSpanish(document)).toEqual([
         {
-          name: "features",
+          path: `features#${id}.label`,
           state: "outOfDate",
           origin: "person",
-          sourceLocale: "en",
         },
-        {
-          name: "seo",
-          state: "outOfDate",
-          origin: "person",
-          sourceLocale: "en",
-        },
+        { path: "seo#.metaTitle", state: "outOfDate", origin: "person" },
       ]);
       // CONTROL: French was never written, so nothing of it is out of date.
       expect(overview.fr.stale).toBeUndefined();
