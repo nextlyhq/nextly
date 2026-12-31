@@ -1213,10 +1213,12 @@ export default defineCollection({
 ```
 
 A Single's first read creates its row with the same defaults, top-level and
-nested, with two exceptions: a default on a `fieldGroup` field itself is
-evaluated and then dropped because that field has no column on the row, and a
+nested, with three exceptions: a default on a `fieldGroup` field itself is
+evaluated and then dropped because that field has no column on the row; a
 password field's default, at any depth, is refused because that path never
-hashes.
+hashes; and the Single's top-level fields are filled one at a time, in the
+order they are declared, so a function default there reads the defaults of the
+fields declared before it, functions included, and none declared after it.
 
 Bulk creates (`createMany`) and creates inside a transaction apply no defaults
 to the entry's own fields; a new field-group instance on those writes still

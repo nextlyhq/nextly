@@ -9,7 +9,10 @@ import type { FieldConfig } from "../../../collections/fields/types";
 import { getService } from "../../../di/service-access";
 import { detachData } from "../../../shared/lib/detach";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
-import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
+import {
+  applyConstantDefaults,
+  applyFieldDefaults,
+} from "../../../shared/lib/field-defaults";
 import {
   applyFieldWriteAccess,
   fieldWritesRefused,
@@ -83,11 +86,12 @@ async function madeOf(
     await inlineRules();
     return { data, refused };
   }
-  // A default reads what is given only as far as the writer may give it, by rules that read the
-  // defaults too.
+  // A default that is a function reads what is given and the constant defaults, only as far as the
+  // writer may give them, by rules that read those defaults too. It is called once, as the save
+  // calls it, when the values themselves are filled in, and reads no other one's result.
   const readable = detachData(judged);
   await applyFieldWriteAccess({ ...rules, data: readable });
-  applyFieldDefaults(readable, fields, functions);
+  applyConstantDefaults(readable, fields, functions);
   await applyFieldWriteAccess({ ...rules, data: readable });
   applyFieldDefaults(data, fields, functions, readable);
   if (kind === "collection") {

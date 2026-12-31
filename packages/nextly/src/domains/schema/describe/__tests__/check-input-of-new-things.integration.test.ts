@@ -5,6 +5,8 @@
  * - a rule on a new entry's field reads the defaults of the fields left out, as does one on a new
  *   item's, whose rules the save asks before it fills them in as well;
  * - a default the rules take away leaves its field empty, a required one among them;
+ * - a default that is a function is called once, and reads no other one's result, wherever it is
+ *   declared;
  * - an item of a field that needs none, with nothing in it, is left out, whatever it requires;
  * - a draft's required fields wait for publishing, but not those of an item saved by itself, or of
  *   what that holds;
@@ -62,10 +64,21 @@ const VOUCHED = "cnt-vouched";
 const NAMED = "cnt-named";
 const LOCKED = "cnt-locked";
 const PATHS = "cnt-paths";
+const STAMPED = "cnt-stamped";
 const NOT_YOURS = "FIELD_NOT_YOURS_TO_CHANGE";
 
 /** How often a field's own `validate` was run. */
 let vouches = 0;
+/** How often the default that makes a stamp was called. */
+let stamps = 0;
+
+/** Answers what it reads of the stamp, too long for its field where that is there. */
+const echo = (name: string) =>
+  text({
+    name,
+    maxLength: 6,
+    defaultValue: (data: Item) => String(data.stamp ?? "none"),
+  } as never);
 
 /** A field with a default, one its rule gives where that is left, and one it doesn't. */
 const ruled = () => [
@@ -133,6 +146,22 @@ describe.each(getConfiguredTestDialects())(
           }),
         ],
         collections: [
+          defineCollection({
+            slug: STAMPED,
+            dbName: "cnt_stamped",
+            fields: [
+              text({ name: "title" }),
+              echo("before"),
+              text({
+                name: "stamp",
+                defaultValue: () => {
+                  stamps += 1;
+                  return "a long stamp";
+                },
+              }),
+              echo("after"),
+            ],
+          }),
           defineCollection({
             slug: NAMED,
             dbName: "cnt_named",
@@ -245,13 +274,19 @@ describe.each(getConfiguredTestDialects())(
       await account(t, "ada", "Ada", minute(1));
       await makeSuperAdmin(t, "ada");
       await account(t, "ed", "Ed", minute(2));
-      const may = [RULED, BLOCKS, DRAFTS, NAMED, LOCKED, PATHS].flatMap(
-        (slug): [string, string][] => [
-          ["read", slug],
-          ["create", slug],
-          ["update", slug],
-        ]
-      );
+      const may = [
+        RULED,
+        BLOCKS,
+        DRAFTS,
+        NAMED,
+        LOCKED,
+        PATHS,
+        STAMPED,
+      ].flatMap((slug): [string, string][] => [
+        ["read", slug],
+        ["create", slug],
+        ["update", slug],
+      ]);
       await giveRole(t, "ed", await role(t, "cnt-editor", may));
     }, 180_000);
     afterAll(async () => {
@@ -331,6 +366,24 @@ describe.each(getConfiguredTestDialects())(
         told: [["needed", "REQUIRED"]],
         refused: [["needed", "REQUIRED"]],
       });
+    });
+
+    it("gives a default that is a function no other one's result, as the save does", async () => {
+      expect(await both(STAMPED, { title: "T" })).toMatchObject({
+        told: [],
+        saved: { before: "none", stamp: "a long stamp", after: "none" },
+      });
+    });
+
+    it("calls a default that is a function once, as the save does", async () => {
+      const data = { title: "T" };
+      stamps = 0;
+      const answer = await ed().fields.check({ collection: STAMPED, data });
+      expect(answer.kind).toBe("checked");
+      expect(stamps).toBe(1);
+      stamps = 0;
+      await ed().create({ collection: STAMPED, data });
+      expect(stamps).toBe(1);
     });
 
     it("asks a new item's rules before its defaults are filled in, and after", async () => {
