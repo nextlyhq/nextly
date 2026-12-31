@@ -106,9 +106,10 @@ describe("the suggestions in a backup", () => {
       row("4", "waiting"),
     ];
     const [named, older] = await backedUp();
-    const { jobId: _none, ...before } = older ?? {};
+    const before: Row = { ...older };
+    delete before["jobId"];
     held.rows = [];
-    await restore([named, before] as Row[]);
+    await restore([{ ...named }, before]);
     expect(held.rows.map(({ id, jobId }) => [id, jobId])).toEqual([
       ["2", "job-1"],
       ["4", null],

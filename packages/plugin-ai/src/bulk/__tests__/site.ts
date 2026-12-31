@@ -8,6 +8,7 @@ import {
   definePlugin,
   type PluginContext,
   type PluginDefinition,
+  type RunJson,
   type RunView,
 } from "@nextlyhq/plugin-sdk";
 import { isNotNull } from "@nextlyhq/plugin-sdk/db";
@@ -77,7 +78,7 @@ export interface BulkHooks {
   /** Called before each step, with where its job stands. */
   stepping: (position: unknown) => Promise<void>;
   /** The job's input as a step is given it, where its job stands at `position`. */
-  given: (input: Doc, position: unknown) => Doc;
+  given: (input: RunJson, position: RunJson) => RunJson;
 }
 
 /** A job's request: its task, its field and its entries. */
@@ -359,7 +360,7 @@ export function bulkSite(dialect: TestDialect): BulkSite {
           },
           step: async context => {
             await on.stepping(context.position);
-            const input = on.given(context.input as Doc, context.position);
+            const input = on.given(context.input, context.position);
             return kind.step({ ...context, input });
           },
         })),

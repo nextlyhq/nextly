@@ -339,7 +339,7 @@ describe.each(getConfiguredTestDialects())(
         await site.adapter.update(
           "nextly_data_runs",
           { state, ended_at: new Date((second + seconds) * 1_000) },
-          { and: [{ column: "id", op: "=", value: first }] }
+          { and: [{ column: "id", op: "=", value: String(first) }] }
         );
         const late = await press(other);
         expect(late.status).toBe(status);
