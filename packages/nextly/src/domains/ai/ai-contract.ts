@@ -417,6 +417,21 @@ export interface AIRunDraftSaved {
 }
 
 /**
+ * @experimental What a plugin writes with a save core makes for it: its own rows, in that save's
+ * transaction, so both stand or neither does.
+ */
+export interface AISaveWithin {
+  /** The plugin's own `ctx.db`, whose tables it writes. */
+  readonly db: object;
+  /**
+   * Runs last in the save's transaction, and again on each try the save is made in, so it writes
+   * through `tx` alone: the plugin's database (`PluginTransaction`) bound to that transaction. What it
+   * throws undoes the save.
+   */
+  write(tx: object): Promise<void>;
+}
+
+/**
  * @experimental Where the run of a task whose result is a draft keeps it: one field of one entry,
  * judged before the provider was asked.
  */
@@ -433,6 +448,43 @@ export interface AIRunDraft {
    * saved meanwhile, where nothing the person may change is left, and once the run has ended.
    */
   save(answer: unknown): Promise<AIRunDraftSaved>;
+}
+
+/** @experimental A field a suggestion was made from. */
+export interface AISuggestionRead {
+  readonly field: string;
+  /**
+   * Tells whether the field holds the same value still, and nothing of the value itself. Empty for
+   * what the run was given as its input, or read of other content, which no field answers for: it
+   * never matches.
+   */
+  readonly mark: string;
+}
+
+/**
+ * @experimental Where the run of a task whose result is a suggestion proposes it: beside one field of
+ * one entry, judged before the provider was asked. The provider keeps the suggestion.
+ */
+export interface AIRunSuggestionPlace {
+  /**
+   * The entry as the run's person would edit it, any waiting draft in place and relationships as
+   * ids, read when the run was admitted. What the model is told of the entry comes from here.
+   */
+  readonly entry: AIRunDocument;
+  /**
+   * The fields the task reads that the run's person is shown, each with the mark of its value now.
+   * Kept with the suggestion as they are: it may tell of any of them, so it is shown to nobody who
+   * isn't shown them whole, and where one changed since, to nobody but the run's person. A run given
+   * an input, or during which anything was read through its `content`, has one more, under the field
+   * it is for, that no value matches. Read it once {@link propose} has answered: until then what the
+   * value is made from isn't known, and that one is among them.
+   */
+  readonly reads: readonly AISuggestionRead[];
+  /**
+   * The value to propose, made from `answer` once core's own check passes it: the task's own words
+   * for its result, where it has any. Refused once the run has ended.
+   */
+  propose(answer: unknown): Promise<unknown>;
 }
 
 /** @experimental What core hands the provider for one run. */
@@ -523,6 +575,12 @@ export interface AIProviderRunRequest {
    */
   draft?: AIRunDraft;
   /**
+   * @experimental Where the run proposes its result: set only for a task whose result goes to a
+   * suggestion. The provider keeps one and names it (`AIProviderRunOutcome.suggestionId`); a run
+   * that ends without is failed by core.
+   */
+  suggestion?: AIRunSuggestionPlace;
+  /**
    * @experimental Tell core what the run has used, for a run that is about to fail after a model
    * answered: a run that throws hands back no outcome, and its usage event carries what was told
    * here. Not needed where the run hands back its outcome, whose usage is the one recorded. Says
@@ -548,6 +606,8 @@ export interface AIProviderRunRequest {
 export interface AIProviderRunOutcome {
   output: unknown;
   usage: AIRunUsage;
+  /** The suggestion the run kept, by its id, for a task whose result goes to one. */
+  suggestionId?: string;
 }
 
 /** @experimental A streamed run: its text as it comes, then its usage. */

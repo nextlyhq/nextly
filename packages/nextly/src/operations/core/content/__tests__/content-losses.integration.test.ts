@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { recordStatements } from "../../../../__tests__/helpers/record-statements";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
+import { SitePlanSchema } from "../../../../cli/door-client/site-run";
 import { Nextly } from "../../../../direct-api/nextly";
 import { NextlyError } from "../../../../errors/nextly-error";
 import {
@@ -976,6 +977,97 @@ describe.each(getConfiguredTestDialects())(
       const now = await stored(TEXTS, id);
       expect(now).not.toContain("zeroth");
       expect(now).toContain("first");
+    });
+
+    it("tells what each of two texts that said the same loses by its own change", async () => {
+      const same = partlyRed("Some ", "red", " words.");
+      const id = await made(LOOSE, {
+        title: "T",
+        body: same,
+        aside: same,
+        status: "draft",
+      });
+      const change = {
+        // This one keeps its red word.
+        richText: { body: { edits: [{ find: "Some", replace: "Few" }] } },
+        // This one loses it, given as it is stored.
+        fields: { aside: plain("Some red words.") },
+      };
+      const { errors } = refusedFor(await update(LOOSE, id, change));
+      expect(errors.map(({ path, code }) => [path, code])).toEqual([
+        ["fields.aside", "TEXT_NOT_KEPT"],
+      ]);
+    });
+
+    it("tells a site's caller of hundreds of texts that would go, and whoever is asked of each", async () => {
+      const count = 520;
+      const parts = Array.from({ length: count + 1 }, (_, at) => ({
+        words: plain(`Part ${at}.`),
+      }));
+      const id = await made(LOOSE, { title: "T", parts, status: "draft" });
+      const now = JSON.parse(await stored(LOOSE, id)) as {
+        parts: { id: string }[];
+      };
+      const [first, ...rest] = now.parts;
+      const change = {
+        fields: { parts: [{ id: first.id }] },
+        removeRows: rest.map(row => row.id),
+      };
+      const dry = await update(LOOSE, id, change, { dryRun: true });
+      expect(dry.status).toBe("planned");
+      const { plan, result } = dry;
+      // As the command line reads a site's answer.
+      expect(SitePlanSchema.safeParse(plan).error).toBeUndefined();
+      expect(plan?.steps.at(-1)).toBe(`And ${count - 100} more like these.`);
+      expect((result as SavedOutput).forGood).toHaveLength(count);
+      const asked = await site.run(
+        ed,
+        "content.update",
+        {
+          collection: LOOSE,
+          id,
+          rev: (await read(LOOSE, id))._rev,
+          ...change,
+          replaceForGood: true,
+        },
+        { dryRun: true }
+      );
+      expect(
+        asked.plan?.steps.filter(step => step.includes("It says now"))
+      ).toHaveLength(count);
+    });
+
+    it("looks for many texts in the versions with as many statements as for two", async () => {
+      /** How many statements a dry run sends that removes all of `count` rows but the first. */
+      const statementsFor = async (count: number): Promise<number> => {
+        const parts = Array.from({ length: count }, (_, at) => ({
+          words: plain(`Part ${at}.`),
+        }));
+        const id = await made(TEXTS, { title: "T", parts, status: "draft" });
+        const now = JSON.parse(await stored(TEXTS, id)) as {
+          parts: { id: string }[];
+        };
+        const [first, ...rest] = now.parts;
+        const recorder = await recordStatements(adapterOf(site.t), dialect);
+        try {
+          const dry = await update(
+            TEXTS,
+            id,
+            {
+              fields: { parts: [{ id: first.id }] },
+              removeRows: rest.map(row => row.id),
+            },
+            { dryRun: true }
+          );
+          expect(dry.status).toBe("planned");
+          return recorder.statements.length;
+        } finally {
+          recorder.uninstall();
+        }
+      };
+      // The first fills what is kept between runs.
+      await statementsFor(3);
+      expect(await statementsFor(20)).toBe(await statementsFor(3));
     });
 
     it("says what a draft can't empty as a whole, and what empties it", async () => {

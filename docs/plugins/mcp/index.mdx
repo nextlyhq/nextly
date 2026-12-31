@@ -72,6 +72,29 @@ case: adding the same name and return addresses again gives back the app already
 request sent twice never makes two apps, and the same name with other addresses is refused until
 that app is removed. Adding and removing an app are both recorded in the audit log.
 
+### The AI apps page (`@experimental`)
+
+With sign-in comes a page in the admin, **Settings › AI › AI apps**, the last of the AI group. It is
+there whether or not your site lists the plugin in `auth.aiAppPassPlugins`:
+
+- **Connect an AI app** gives your site's address to copy and each app's own steps: by signing in
+  where your site has that on, with an [API key](/docs/guides/authentication#a-key-for-an-agent) otherwise. An app that
+  can't connect to your site as it is set up says why. The address is the one in
+  `NEXT_PUBLIC_APP_URL`; without it, the page says to set it.
+- **What AI apps may do** follows the level set in [Settings › AI › Access](/docs/ai/settings#access),
+  in the words of [the tools](#the-tools) the endpoint serves. It is what an app that signs in may do
+  at most. An app with an API key does what its key allows, with two exceptions for a key marked as an
+  agent's: at Off it is refused everywhere on your site, and at Read only the endpoint takes no change
+  from it, while it keeps its own permissions elsewhere, such as in the REST API. At Drafts and Full
+  every key keeps its own permissions.
+- **Connected AI apps** counts them: everybody's for people who hold **Manage AI access**, their own
+  for anyone else. They are listed, and revoked, in Access.
+- **Add an app by hand** is for people who hold **Manage AI access**. The apps added so are listed under
+  it with their client IDs, and each can be removed, which ends everyone's connections to it. The same
+  people are shown how to turn sign-in on while it is off.
+
+Everyone with a role on the site can open it.
+
 ### The two route files (`@experimental`)
 
 No AI app signs in yet: this version serves no sign-in, and answers every address below with 404.
@@ -296,6 +319,23 @@ make 300 reads and 300 changes a minute; both numbers are built in.
   `SERVICE_UNAVAILABLE` rather than run uncounted.
 
 [`nextly mcp`](/docs/cli/mcp) on your own computer has no such limit.
+
+## What is recorded
+
+Tool calls at the endpoint are recorded in the [Activity log](/docs/audit-log), reads and refused
+calls as well as changes: who the agent acted for, through which app or key, which tool, the names of
+the inputs it sent, the collection and the entry it named, how it ended and its request ID. Never
+what an input held, and never what the tool answered. See
+[Agents' tool calls](/docs/audit-log/recorded#agents-tool-calls) for each fact, how long it is kept
+and who may read it.
+
+- **Match an answer to its record** by the request ID: the answer to a call carries it as
+  `x-request-id`, and a refusal in its `requestId` too.
+- **An input the tool doesn't have** is counted and not named, since its name is the agent's own text.
+- **Follow a call in your own traces.** Where your site registers an OpenTelemetry tracer, each call
+  that reaches a tool is a span named for it, with how it ended, in the trace of its request and
+  kept as your own sampling says. Where the call carries a valid `traceparent` in its `_meta`, as
+  the protocol names it, the span links to it. Nothing else an agent sends is in the span.
 
 ## One language at a time
 

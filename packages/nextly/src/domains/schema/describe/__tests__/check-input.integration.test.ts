@@ -1331,6 +1331,9 @@ describe.each(getConfiguredTestDialects())(
         problems: [],
         texts: [],
         isChanged: true,
+        // An untitled draft waits for its address as well.
+        foreseen: { other: "x", slug: null, title: "" },
+        needed: ["title"],
       });
       expect(
         await told({

@@ -49,9 +49,11 @@ import {
   LETTERS,
   made,
   MANY,
+  NAMED,
   PAPERS,
   POSTS,
   richTextOf,
+  SIGNED,
   TEXTS,
   UNOPENED,
   type ContentSite,
@@ -304,6 +306,53 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     expect(JSON.stringify([dry, made])).not.toMatch(/filedBy|shelf/);
   });
 
+  it("still needs a text of nothing but spaces, as publishing does", async () => {
+    const input = {
+      collection: PAPERS,
+      fields: { title: "Blank", summary: " \n " },
+    };
+    const dry = await site.run(ed, "content.create", input, { dryRun: true });
+    expect((dry.result as SavedOutput).missing).toEqual(["summary"]);
+    const made = savedBy(await site.run(ed, "content.create", input));
+    expect(made.missing).toEqual(["summary"]);
+  });
+
+  it("foretells a new entry without a default that a rule takes from it, as still needed", async () => {
+    const input = { collection: SIGNED, fields: { title: "New" } };
+    const dry = await site.run(ed, "content.create", input, { dryRun: true });
+    const result = savedBy(await site.run(ed, "content.create", input));
+    expect(result.missing).toEqual(["approval"]);
+    expect(dry.result).toMatchObject({
+      changed: result.changed,
+      missing: result.missing,
+    });
+    // The control: who may give it is told of it.
+    const adas = await site.run(site.local("ada"), "content.create", input, {
+      dryRun: true,
+    });
+    expect((adas.result as SavedOutput).missing).toEqual([]);
+    expect((adas.result as SavedOutput).changed).toContain("approval");
+  });
+
+  it("foretells the title and the address of a new entry as the save makes them", async () => {
+    const foretellsAsSaved = async (fields: object) => {
+      const input = { collection: NAMED, fields };
+      const dry = await site.run(ed, "content.create", input, { dryRun: true });
+      const { changed, missing } = savedBy(
+        await site.run(ed, "content.create", input)
+      );
+      expect(dry.result).toMatchObject({ changed, missing });
+      return { changed: [...changed].sort(), missing };
+    };
+    // Its title and its address are made from its name.
+    expect(await foretellsAsSaved({ name: "Spring menu" })).toEqual({
+      changed: ["name", "slug", "title"],
+      missing: [],
+    });
+    // With no name either, it waits for both.
+    expect((await foretellsAsSaved({})).missing).toEqual(["title"]);
+  });
+
   it("makes an entry, or a Single's first document, of nothing but its defaults", async () => {
     const empty = { collection: PAPERS, fields: {} };
     const planned = await site.run(ed, "content.create", empty, {
@@ -499,15 +548,19 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
       });
       const now = await draftOf(ed, { single });
       expect(now.headline).toBe("Between");
-      return (outcome.error as NextlyError).publicData;
+      const { publicMessage, publicData } = outcome.error as NextlyError;
+      return { says: publicMessage, publicData, revision: String(now._rev) };
     };
     // Nothing is there for the look to find, so the save alone refuses it.
     const [one, two] = FRESH;
-    expect(await tells(one, await site.agentPass("ed"))).not.toHaveProperty(
-      "currentVersion"
-    );
+    const agents = await tells(one, await site.agentPass("ed"));
+    expect(agents.publicData).not.toHaveProperty("currentVersion");
+    expect(agents.says).not.toContain(agents.revision);
+    expect(agents.says).toContain("Read it again");
     // The control: a person is given it.
-    expect(await tells(two, ed)).toHaveProperty("currentVersion");
+    const persons = await tells(two, ed);
+    expect(persons.publicData).toHaveProperty("currentVersion");
+    expect(persons.says).toContain(persons.revision);
   });
 
   it("says of a revision of another language that it is one, not that the entry changed", async () => {

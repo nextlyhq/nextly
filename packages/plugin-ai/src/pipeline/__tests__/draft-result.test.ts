@@ -45,15 +45,18 @@ async function runOf(
 }
 
 const drafting = altTextTask({ resultGoesTo: "draft" });
+const ANSWERED_BY = { provider: "stub", model: "small" };
 
 describe("a result kept as a draft", () => {
-  it("is refused as a suggestion, and where core hands the run no place for it", async () => {
+  it("is refused where core hands the run no place for it, as is a suggestion", async () => {
     const site = siteWith({});
     for (const run of [
       await runOf(altTextTask({ resultGoesTo: "suggestion" }), draftOn(POST)),
       await runOf(drafting),
     ]) {
-      await expect(checkResultTarget(run, site)).rejects.toMatchObject({
+      await expect(
+        checkResultTarget(run, { runtime, site })
+      ).rejects.toMatchObject({
         code: "AI_RESULT_TARGET_UNAVAILABLE",
       });
     }
@@ -72,12 +75,18 @@ describe("a result kept as a draft", () => {
     };
     for (const field of ["notes", "settings", "links"]) {
       await expect(
-        checkResultTarget(await runOf(drafting, draftOn(entry), field), site)
+        checkResultTarget(await runOf(drafting, draftOn(entry), field), {
+          runtime,
+          site,
+        })
       ).rejects.toMatchObject({ code: "INVALID_INPUT" });
     }
     for (const field of ["title", "plain", "neverSet"]) {
       await expect(
-        checkResultTarget(await runOf(drafting, draftOn(entry), field), site)
+        checkResultTarget(await runOf(drafting, draftOn(entry), field), {
+          runtime,
+          site,
+        })
       ).resolves.toBeUndefined();
     }
   });
@@ -99,7 +108,7 @@ describe("a result kept as a draft", () => {
     const run = await runOf(drafting, draft);
     const checked = { alt: "A red bicycle." };
     const deps = { runtime, site };
-    await handResult(run, { answer: "as core made it" }, checked, deps);
+    await handResult(run, checked, ANSWERED_BY, deps);
     expect(draft.save).toHaveBeenCalledExactlyOnceWith(checked);
     expect(site.drafted).toEqual(["@test/media/alt-text"]);
 
@@ -108,8 +117,8 @@ describe("a result kept as a draft", () => {
       draftSaved: () => Promise.reject(new Error("no log")),
     };
     await expect(
-      handResult(run, { answer: 1 }, checked, { runtime, site: silent })
-    ).resolves.toBe(1);
+      handResult(run, checked, ANSWERED_BY, { runtime, site: silent })
+    ).resolves.toBeUndefined();
   });
 
   it("writes no line where the draft is refused", async () => {
@@ -118,7 +127,7 @@ describe("a result kept as a draft", () => {
     const refusal = new Error("refused");
     draft.save.mockRejectedValue(refusal);
     await expect(
-      handResult(await runOf(drafting, draft), { answer: 1 }, 1, {
+      handResult(await runOf(drafting, draft), 1, ANSWERED_BY, {
         runtime,
         site,
       })

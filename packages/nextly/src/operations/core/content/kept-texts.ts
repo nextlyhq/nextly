@@ -33,7 +33,10 @@ export interface EntryOfTexts {
   readonly keepsDrafts: boolean;
 }
 
-/** Answers for one entry, the nearest places first: it reads no further than it has to. */
+/**
+ * Answers for one entry, the nearest places first: it reads no further than it has to, and each
+ * place once, however many texts are asked about.
+ */
 export function keptTexts({
   source,
   before,
@@ -85,6 +88,16 @@ export function keptTexts({
     }
   }
 
+  /** What each place says, the nearest first. */
+  async function* places(): AsyncGenerator<string> {
+    for await (const place of live()) yield canonicalJson(place) ?? "";
+    for await (const place of versions()) yield canonicalJson(place) ?? "";
+  }
+  const unread = places();
+  const read: Promise<IteratorResult<string>>[] = [];
+  /** What the place `at` says, read when it is first asked for; done past the last one. */
+  const placeAt = (at: number) => (read[at] ??= unread.next());
+
   return {
     /** Whether the entry is a change that waits beside the live one. */
     waits,
@@ -102,12 +115,11 @@ export function keptTexts({
     async has(text: unknown): Promise<boolean> {
       const said = canonicalJson(text);
       if (said === undefined) return false;
-      for (const places of [live(), versions()]) {
-        for await (const place of places) {
-          if (canonicalJson(place)?.includes(said)) return true;
-        }
+      for (let at = 0; ; at += 1) {
+        const place = await placeAt(at);
+        if (place.done === true) return false;
+        if (place.value.includes(said)) return true;
       }
-      return false;
     },
   };
 }

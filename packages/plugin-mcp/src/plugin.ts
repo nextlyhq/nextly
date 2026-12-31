@@ -39,8 +39,15 @@ import {
   type PluginRoute,
 } from "@nextlyhq/plugin-sdk";
 
-import { CONSENT_PAGE, type McpClientConfig } from "./admin/contract";
+import {
+  AI_APPS_PAGE,
+  AI_GROUP,
+  CONSENT_PAGE,
+  type McpClientConfig,
+} from "./admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
+import { connectionFilters } from "./connections/log-filters";
+import { appHostOf } from "./connections/recorder";
 import { connectedAppsSource } from "./connections/source";
 import { CALL_LIMIT_RULES } from "./limits/call-limits";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
@@ -64,6 +71,7 @@ import {
 } from "./oauth/sign-in/serving";
 import { TOKEN_LIMIT_RULES } from "./oauth/sign-in/token-limits";
 import { mcpSchema, mcpSchemaPlugin } from "./schema/definition";
+import { aiAppsPageRoute } from "./settings/ai-apps-page";
 import { resolveAllowedHosts } from "./transport/allowed-hosts";
 import { mcpEndpointRoutes } from "./transport/endpoint";
 
@@ -200,7 +208,7 @@ function apiRouteOrRefuse(apiRoute: string): string {
 interface AiApps {
   /** The part that comes where the site lists the plugin (`whenAllowed`). */
   readonly part: PluginAllowedPart;
-  /** What the consent page asks, there either way as the page is. */
+  /** What the admin's pages ask first, there either way as the pages are. */
   readonly routes: PluginRoute[];
   /** How the endpoint takes apps' passes: in force with the part alone. */
   readonly acceptsPass: NonNullable<PluginRoute["acceptsPass"]>;
@@ -217,8 +225,9 @@ interface AiApps {
  * line in `auth.aiAppPassPlugins`, and without that line the plugin serves the
  * endpoint to API keys alone, with no table and nothing to migrate.
  *
- * The page a person allows an app on is there either way, with the one route
- * it asks first, which says that sign-in is off where it is.
+ * The page a person allows an app on, and Settings › AI › AI apps, are there
+ * either way, each with the one route it asks first, which says that sign-in is
+ * off where it is.
  *
  * The endpoint takes apps' passes with the same line and not without it: core
  * lends the passes only to a plugin the site lists, so without it the endpoint
@@ -241,7 +250,10 @@ function aiAppsOf(
     address: () => address,
   };
   return {
-    routes: [consentRequestRoute(path, serving)],
+    routes: [
+      consentRequestRoute(path, serving),
+      aiAppsPageRoute(serving, doorPath),
+    ],
     acceptsPass: {
       // Every tool learns whom it works for from the agent (`tools/answer`).
       actsOnlyThroughAgent: true,
@@ -253,6 +265,9 @@ function aiAppsOf(
         address === null ? "Bearer" : endpointChallenge(address, credential),
     },
     admin: {
+      settingsGroups: [{ ...AI_GROUP }],
+      // For everyone who may open the Settings: its route asks for a role.
+      settingsPages: [{ ...AI_APPS_PAGE, group: AI_GROUP.id }],
       // The page a person allows an app on, reached from an app's request alone.
       pages: [
         {
@@ -298,6 +313,8 @@ function aiAppsOf(
             ...SIGN_IN_AUDIT.kinds,
             ...BLOCKS_AUDIT.kinds,
           ],
+          // The log narrowed to one app, or to one connection.
+          filters: connectionFilters(() => started),
         },
       },
     },
@@ -378,7 +395,9 @@ export function buildMcpPlugin(
                 allowedHosts,
                 path,
                 version: PLUGIN_VERSION,
-                ...(aiApps === null ? {} : { acceptsPass: aiApps.acceptsPass }),
+                ...(aiApps === null
+                  ? {}
+                  : { acceptsPass: aiApps.acceptsPass, appAddress: appHostOf }),
               }),
               ...(aiApps?.routes ?? []),
             ],

@@ -56,9 +56,10 @@ async function readTarget(
   if (facts.kind !== (isSingle ? "single" : "collection")) {
     throw targetNotFound(task, target.collection);
   }
-  // A run whose result is a draft is told of the entry its draft is saved
-  // over, any waiting draft in place.
-  if (run.request.draft !== undefined) return { ...run.request.draft.entry };
+  // A run whose result is kept for the entry is told of it as its person would
+  // edit it, any waiting draft in place.
+  const place = run.request.draft ?? run.request.suggestion;
+  if (place !== undefined) return { ...place.entry };
   const entry = await site
     .readTarget(run.request, target.collection, target.id)
     .catch((error: unknown) => {

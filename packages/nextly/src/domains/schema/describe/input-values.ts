@@ -49,11 +49,15 @@ export interface InputLeft extends AskedOfRules {
   readonly made: ReadonlyMap<Entity, Item>;
 }
 
-/** Tells of every value that can't be saved; nothing of what is at a path the rules refuse. */
+/**
+ * Tells of every value that can't be saved; nothing of what is at a path the rules refuse. Answers
+ * the new items the save makes no row of, for there is nothing in them.
+ */
 export async function askTheFields(
   input: InputLeft,
   judging: Judging
-): Promise<void> {
+): Promise<ReadonlySet<Entity>> {
+  const absent = new Set<Entity>();
   const inGroups = resolvers();
   const rows = new RowsById();
   const told = [input.refused, judging.unusable];
@@ -63,11 +67,11 @@ export async function askTheFields(
       ...addressIssues(each, values, judging),
       ...(await issuesOf(each, values, await inGroups(each.entity), judging)),
     ];
-    // The save makes no row of one with nothing in it.
     if (
       refusedOnlyForRequired(issues) &&
       isLeftBlank(each, input.refused, judging)
     ) {
+      absent.add(each.entity);
       continue;
     }
     for (const issue of issues) {
@@ -75,6 +79,7 @@ export async function askTheFields(
       await tellIssue(each.entity, issue, judging);
     }
   }
+  return absent;
 }
 
 /**

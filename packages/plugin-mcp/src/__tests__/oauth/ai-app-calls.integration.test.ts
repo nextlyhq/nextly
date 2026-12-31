@@ -1059,6 +1059,8 @@ describe.each(getConfiguredTestDialects())(
           { rule: "endpoint-reads", key, amount: calls },
           { rule: "endpoint-changes", key, amount: 1 },
         ],
+        // The change had no input, so it was refused, and is recorded as that.
+        [{ rule: "endpoint-refused-calls", key, amount: 1 }],
       ]);
     });
 

@@ -74,6 +74,22 @@ const CONTENT: AskAnswer["content"] = [
   { slug: "hours", label: "Opening hours", kind: "single" },
 ];
 
+/** Tools that do all the words can say, and those the endpoint has without drafts. */
+const EVERY_TOOL: AskAnswer["tools"] = {
+  readContent: true,
+  listMedia: true,
+  submitForReview: true,
+  writeDrafts: true,
+  uploadMedia: true,
+};
+const REVIEW_TOOLS: AskAnswer["tools"] = {
+  readContent: false,
+  listMedia: false,
+  submitForReview: true,
+  writeDrafts: false,
+  uploadMedia: false,
+};
+
 /** The site's answer: an app that asked for drafts, on a site that has them. */
 const asks = (
   changes: Partial<AskAnswer> = {},
@@ -87,6 +103,7 @@ const asks = (
   levels: ["read", "draft"],
   aboveAsked: [],
   draftsWithheld: null,
+  tools: EVERY_TOOL,
   content: CONTENT,
   mostContent: 500,
   startAgain: "/admin/api/mcp/oauth/authorize?client_id=x",
@@ -229,6 +246,9 @@ describe("who asks", () => {
       /^Sends you back to claude\.ai$/
     );
     expect(page()).not.toContain("published by");
+    // The app gave no name: whoever added it did.
+    expect(page()).toContain("Added by hand on this site, under this name");
+    expect(page()).not.toContain("Name given by the app");
   });
 
   it("acts for a person without a name just the same", async () => {
@@ -313,15 +333,50 @@ describe("what it may do", () => {
       true
     );
     expect(
-      levels.getByRole("radio", { name: /^Read and write drafts/ })
+      levels.getByRole("radio", {
+        name: /^Read, write drafts and submit for review/,
+      })
     ).toHaveProperty("checked", false);
+  });
+
+  it("promises what the endpoint's tools do, and no drafts or uploads without a tool for them", async () => {
+    sdk.write.mockResolvedValue({ redirectTo: "https://claude.ai/cb?code=c" });
+    await open(asks({ tools: REVIEW_TOOLS }));
+    expect(
+      screen.getByRole("group", { name: "What Claude may do" })
+    ).toHaveTextContent(
+      /Read only.*where it stands in review\. Change nothing\..*Read, and submit for review.*It can’t edit content, publish or delete\./
+    );
+    expect(page()).not.toMatch(/draft|upload/i);
+    fireEvent.click(
+      screen.getByRole("radio", { name: /^Read, and submit for review/ })
+    );
+    fireEvent.click(button("Allow"));
+    // What is sent is the level, however it is called.
+    expect(sdk.write.mock.calls[0]?.[0].body.ceiling.level).toBe("draft");
+    expect(
+      await screen.findByText(
+        "It can read and submit for review in all 3 collections and Singles on Harbor Café, as you."
+      )
+    ).toBeDefined();
+  });
+
+  it("says what the app asked for in the tools' own words where it can't have it", async () => {
+    await open(
+      asks({ tools: REVIEW_TOOLS, levels: ["read"], draftsWithheld: "role" })
+    );
+    expect(page()).toContain(
+      "Claude asked to submit for review too. Your role can’t change content, so it can only read."
+    );
   });
 
   it("says where drafts go beyond what the app asked for, and only there", async () => {
     await open(asks({ asked: { level: "read" }, aboveAsked: ["draft"] }));
     expect(
       screen
-        .getByRole("radio", { name: /^Read and write drafts/ })
+        .getByRole("radio", {
+          name: /^Read, write drafts and submit for review/,
+        })
         .closest("label")
     ).toHaveTextContent("Claude asked only to read.");
     expect(
@@ -332,11 +387,11 @@ describe("what it may do", () => {
   it.each([
     [
       "site",
-      "Claude asked to write drafts too. On this site AI apps can only read for now; an owner can change that in Settings › AI › Access.",
+      "Claude asked to write drafts and submit for review too. On this site AI apps can only read for now; someone who manages AI access can change that in Settings › AI › Access.",
     ],
     [
       "role",
-      "Claude asked to write drafts too. Your role can’t create drafts, so it can only read.",
+      "Claude asked to write drafts and submit for review too. Your role can’t create drafts, so it can only read.",
     ],
   ] as const)(
     "is Read only, fixed, where the %s has no drafts, with the reason only if the app asked for them",
@@ -381,7 +436,9 @@ describe("what it can see", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Pages" }));
     expect(page()).toContain("2 of 3 collections and Singles");
     fireEvent.click(
-      screen.getByRole("radio", { name: /^Read and write drafts/ })
+      screen.getByRole("radio", {
+        name: /^Read, write drafts and submit for review/,
+      })
     );
     fireEvent.click(button("Allow"));
 
@@ -767,7 +824,7 @@ describe("how it went", () => {
         fireEvent.click(button("Choose"));
         fireEvent.click(screen.getByRole("checkbox", { name: "Pages" }));
       },
-      "It can read and write drafts in 2 of 3 collections and Singles on Harbor Café, as you.",
+      "It can read, write drafts and submit for review in 2 of 3 collections and Singles on Harbor Café, as you.",
     ],
   ])("is said after Allow: %s", async (_what, choose, granted) => {
     await answer("Allow", choose);
@@ -888,13 +945,13 @@ describe("a request that can't go on", () => {
       CLOSED,
       { reason: "off", mayChange: false },
       "AI apps can’t connect to Harbor Café",
-      "An owner can turn it on in Settings › AI › Access. You can close this tab.",
+      "Someone with “Manage AI access” can turn it on in Settings › AI › Access. You can close this tab.",
     ],
     [
       CLOSED,
       { reason: "paused", mayChange: false },
       "AI apps can’t connect right now",
-      "Connecting works again once an owner resumes them.",
+      "Connecting works again once someone with “Manage AI access” resumes them.",
     ],
   ])(
     "says so for %s %o, with nothing to press and nobody sent on",

@@ -73,6 +73,18 @@ export type CheckedInput =
       readonly texts: readonly ChangedText[];
       /** Whether saving it changes anything: `data` holds else than the entry, or none is stored. */
       readonly isChanged: boolean;
+      /**
+       * The fields given as saving them leaves them, with a new entry's defaults, its address and
+       * its title: of those the caller is told of, and only without problems. What is in a group
+       * is as `data` holds it, so it is no more for showing than that.
+       */
+      readonly foreseen?: Record<string, unknown>;
+      /**
+       * What the entry still needs before it can be published, once this is saved: the paths of
+       * the required values that are empty, at any depth, of the fields the caller is told of.
+       * Only without problems.
+       */
+      readonly needed?: readonly string[];
     }
   /** No such source, or one the caller may read nothing of. */
   | { readonly kind: "no-such-source" }
@@ -316,6 +328,9 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       Object.entries(data).some(
         ([name, value]) => !sameStoredValue(entry.seen[name], value, "json")
       ),
+    ...(foreseen === undefined
+      ? {}
+      : { foreseen: foreseen.fields, needed: foreseen.needed }),
     problems: [
       ...read.problems,
       ...read.placesGiven(problems.filter(({ path }) => !unread.has(path))),

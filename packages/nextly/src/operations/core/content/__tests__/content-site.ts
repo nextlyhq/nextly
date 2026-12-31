@@ -91,6 +91,10 @@ export const FRESH = ["cr-fresh-one", "cr-fresh-two"] as const;
 export const PAPERS = "cr-papers";
 /** Texts at every depth, one of them kept from the editor; a change waits as a draft. */
 export const TEXTS = "cr-texts";
+/** With a required field whose default the owner alone may give. */
+export const SIGNED = "cr-signed";
+/** With a `name`, which a new entry's required title and its address are made from. */
+export const NAMED = "cr-named";
 /** Draft and published, and no version of either is kept. */
 export const LOOSE = "cr-loose";
 /** A change waits as a draft, and one version alone is kept. */
@@ -341,6 +345,31 @@ const collections = [
     ],
   }),
   defineCollection({
+    slug: SIGNED,
+    dbName: "cr_signed",
+    status: true,
+    fields: [
+      text({ name: "title" }),
+      text({
+        name: "approval",
+        required: true,
+        defaultValue: "granted",
+        access: { create: ({ user }) => user?.id === "ada" },
+      }),
+      text({ name: "kind", required: true, defaultValue: "note" }),
+    ],
+  }),
+  defineCollection({
+    slug: NAMED,
+    dbName: "cr_named",
+    status: true,
+    fields: [
+      text({ name: "name" }),
+      text({ name: "title", required: true }),
+      text({ name: "slug" }),
+    ],
+  }),
+  defineCollection({
     slug: TEXTS,
     dbName: "cr_texts",
     status: true,
@@ -376,7 +405,12 @@ const collections = [
     dbName: "cr_loose",
     status: true,
     versions: false,
-    fields: [text({ name: "title" }), richText({ name: "body" })],
+    fields: [
+      text({ name: "title" }),
+      richText({ name: "body" }),
+      richText({ name: "aside" }),
+      repeater({ name: "parts", fields: [richText({ name: "words" })] }),
+    ],
   }),
   defineCollection({
     slug: BRIEF,
@@ -580,6 +614,10 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["update", BANNER],
       ["create", PAPERS],
       ["update", PAPERS],
+      ["read", SIGNED],
+      ["create", SIGNED],
+      ["read", NAMED],
+      ["create", NAMED],
       ["create", TEXTS],
       ["update", TEXTS],
       ["create", LOOSE],
