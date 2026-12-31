@@ -13,7 +13,7 @@
  * the protocol library's `Server`. A tool the caller may not use is refused
  * exactly as one that doesn't exist. Old names of renamed tools are accepted
  * but never listed. A call is answered within the time limit, or told why not,
- * and one the app cancels ends at once (`./time-limit`).
+ * and one the app cancels ends at once (`../limits/time-limit`).
  *
  * @module tool-set
  * @experimental
@@ -31,6 +31,13 @@ import {
 import { servedOnDoor } from "nextly/agent-tools";
 import { NextlyError } from "nextly/errors";
 import { z } from "nextly/zod";
+
+import {
+  MAY_STILL_FINISH,
+  TOOL_TIME_LIMIT_MS,
+  tookTooLongText,
+  withinLimit,
+} from "../limits/time-limit";
 
 import {
   answerText,
@@ -104,7 +111,6 @@ import {
   toolSchemas,
   type AnswerFormat,
 } from "./schemas";
-import { TOOL_TIME_LIMIT_MS, withinLimit } from "./time-limit";
 import type {
   ServedTool,
   ToolBinding,
@@ -636,18 +642,12 @@ function waysToAskForLess(tool: ServedTool): string {
 /** What a call whose wait has ended gives back: no one is sent it. */
 const UNHEARD: CallToolResult = Object.freeze({ content: [], isError: true });
 
-/** `ms` in words: "55 seconds". */
-function inSeconds(ms: number): string {
-  const seconds = ms / 1000;
-  return `${seconds} second${seconds === 1 ? "" : "s"}`;
-}
-
 /** The refusal of a call that took longer than `limitMs`. */
 function tookTooLong(limitMs: number): NextlyError {
   return new NextlyError({
     code: "TOOL_TIMED_OUT",
     statusCode: 504,
-    publicMessage: `The call took longer than ${inSeconds(limitMs)}, the most one may take, so it was ended without its answer.`,
+    publicMessage: tookTooLongText(limitMs),
   });
 }
 
@@ -664,7 +664,7 @@ function tookTooLongNext(tool: ServedTool, started: boolean): string {
   }
   return tool.annotations.readOnlyHint
     ? `Ask for less: ${waysToAskForLess(tool)}, then call again.`
-    : "The action may still finish, so don't call it again to be sure: check what changed with a read tool first.";
+    : MAY_STILL_FINISH;
 }
 
 /** The `next` every refusal after `tool` has run carries, as `refuse` takes it. */

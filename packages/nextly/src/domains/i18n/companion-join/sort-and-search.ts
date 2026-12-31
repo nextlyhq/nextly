@@ -3,7 +3,10 @@
  * and the EXISTS condition.
  */
 
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+
+import { statusIs } from "../../../lib/exact-status";
 
 /**
  * Build an ORDER BY expression for a localized field: a `COALESCE` of correlated subqueries,
@@ -23,6 +26,8 @@ export function buildLocalizedOrderExpr(args: {
    * otherwise).
    */
   statusValues?: readonly string[];
+  /** The database read, which decides how `_status` is compared exactly. */
+  dialect: SupportedDialect;
   /**
    * The column does not store text (`LocalizedFieldRef.nonText`): never blank,
    * and never compared with an empty string.
@@ -46,7 +51,7 @@ export function buildLocalizedOrderExpr(args: {
   } = args;
   const t = sql.identifier(companionTableName);
   const col = sql.identifier(columnName);
-  const statusPredicate = statusMembership(t, statusValues);
+  const statusPredicate = statusMembership(t, statusValues, args.dialect);
   const valueIn = (code: string) =>
     sql`(SELECT ${t}.${col} FROM ${t} WHERE ${t}.${sql.identifier("_parent")} = ${mainIdColumn} AND ${t}.${sql.identifier("_locale")} = ${code}${statusPredicate})`;
   if (args.nonText === true) {
@@ -82,6 +87,8 @@ export function buildCompanionExists(args: {
    * translation on a published read. Undefined = no status constraint (admin / no per-locale status).
    */
   statusValues?: readonly string[];
+  /** The database read, which decides how `_status` is compared exactly. */
+  dialect: SupportedDialect;
 }): SQL {
   const {
     companionTableName,
@@ -91,7 +98,7 @@ export function buildCompanionExists(args: {
     statusValues,
   } = args;
   const t = sql.identifier(companionTableName);
-  const statusCond = statusMembership(t, statusValues);
+  const statusCond = statusMembership(t, statusValues, args.dialect);
   return sql`EXISTS (
     SELECT 1 FROM ${t}
     WHERE ${t}.${sql.identifier("_parent")} = ${mainIdColumn}
@@ -102,24 +109,16 @@ export function buildCompanionExists(args: {
 
 function statusMembership(
   table: SQLWrapper,
-  statusValues: readonly string[] | undefined
+  statusValues: readonly string[] | undefined,
+  dialect: SupportedDialect
 ): SQL {
   if (statusValues === undefined) return sql``;
   const column = sql`${table}.${sql.identifier("_status")}`;
   /*
-   * An EMPTY set is a read bounded to nothing, and it has to say so in SQL.
-   * Rendered as written it becomes `_status IN ()`, which PostgreSQL and MySQL
-   * reject as a syntax error — the whole query fails rather than returning the
-   * no rows the caller asked for. It is reachable: a workflow whose every state
-   * is public leaves the non-public set empty, and an explicit draft read of
-   * that collection resolves to it.
+   * An EMPTY set is a read bounded to nothing, and `statusIs` says so in SQL.
+   * It is reachable: a workflow whose every state is public leaves the
+   * non-public set empty, and an explicit draft read of that collection
+   * resolves to it.
    */
-  if (statusValues.length === 0) return sql` AND 1 = 0`;
-  if (statusValues.length === 1)
-    return sql` AND ${column} = ${statusValues[0]}`;
-  const list = sql.join(
-    statusValues.map(value => sql`${value}`),
-    sql`, `
-  );
-  return sql` AND ${column} IN (${list})`;
+  return sql` AND ${statusIs(column, statusValues, dialect)}`;
 }

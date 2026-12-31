@@ -43,6 +43,18 @@ export type RateLimitPublicData = {
 };
 
 /**
+ * What an agent's run would have changed, and why it doesn't fit under the
+ * limit on agents' changes: what is left now and when to try again, or, for a
+ * plan that never fits, the most there is.
+ *
+ * @experimental
+ */
+export type AgentChangeLimitPublicData = {
+  /** How many items the run or the plan counts as. */
+  asked: number;
+} & ({ retryAfterSeconds: number; left: number } | { most: number });
+
+/**
  * Which rule a `RULE_COULD_NOT_RUN` is about: the collection or Single whose
  * rule it is, and the field, for a field's rule. The names of what the caller
  * asked to read or write, and a retry hint.
@@ -153,7 +165,7 @@ export type TrashPermissionHeldByAnotherPublicData = {
  * lacks for it: a field's column, the entity's table, or any registration in
  * this running instance. The kind and slug are the caller's own; `field` and
  * `table` appear only for trusted server code, since both come from the
- * registry rather than the request. No SQL and no driver text.
+ * registry or the configuration, not the request. No SQL and no driver text.
  */
 export type NotMigratedPublicData = {
   kind: "collection" | "single";
@@ -465,6 +477,7 @@ export type PublicData =
   | NotMigratedPublicData
   | ReleaseNotDeletablePublicData
   | RateLimitPublicData
+  | AgentChangeLimitPublicData
   | RuleCouldNotRunPublicData
   | SingleAbsentPublicData
   | ReleaseProblemsPublicData

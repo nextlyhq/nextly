@@ -389,6 +389,11 @@ const NOT_STORED_KEYS: ReadonlySet<string> = new Set([
   ...WRITE_OPTION_KEYS,
 ]);
 
+/** Whether a field is declared under exactly `name`. */
+function declaresField(fields: unknown, name: string): boolean {
+  return addressableFields(fields).some(field => field.name === name);
+}
+
 /**
  * The keys of a write's body that name nothing a write of that entity may carry: no declared
  * field under its declared name, no system column of the entity, none of the keys that say how
@@ -412,8 +417,18 @@ function undeclaredWriteKeys(
     DOCUMENT_RESTORED_FROM_KEY,
     ...NOT_STORED_KEYS,
   ]);
+  let statusIsAField = false;
   for (const field of addressableFields(fields)) {
-    if (typeof field.name === "string") allowed.add(field.name);
+    if (typeof field.name !== "string") continue;
+    allowed.add(field.name);
+    statusIsAField ||=
+      toSnakeCase(field.name) === "status" && fieldProducesColumn(field);
+  }
+  // A field declared `Status` is stored in the column `status`, which is then that field's and no
+  // lifecycle's (with one, the configuration refuses the field). A body names that field as it is
+  // declared, as it names any other, unless a field is declared as `status` too.
+  if (statusIsAField && !declaresField(fields, "status")) {
+    allowed.delete("status");
   }
   return Object.keys(data).filter(key => !allowed.has(key));
 }
@@ -429,7 +444,8 @@ export function writableBodyOf(
   entity: WritableEntityKind,
   fields: unknown,
   /** The SQL table the body is written to, whose schema-hook columns it may name. */
-  tableName: string
+  tableName: string,
+  answerFor?: RefusedKeysAnswer
 ): Record<string, unknown> {
   // A column a schema hook contributed to the table is a known key, not an unknown one: a body
   // that carries it is accepted and the column left unwritten, as the row strip leaves it
@@ -438,11 +454,7 @@ export function writableBodyOf(
   const keys = undeclaredWriteKeys(data, entity, fields).filter(
     key => !isContributed(key)
   );
-  if (keys.length > 0) {
-    throw NextlyError.validation({
-      errors: keys.map(key => unknownFieldIssue(key, entity)),
-    });
-  }
+  if (keys.length > 0) throw refusedKeys(keys, entity, answerFor);
   return withoutKeys(
     data,
     key => NOT_STORED_KEYS.has(key) || isContributed(key)
@@ -494,6 +506,63 @@ function unknownFieldIssue(key: string, entity: WritableEntityKind) {
     code: "UNKNOWN_FIELD",
     message: `"${key}" is not a field of this ${kind}, so a save cannot set it.`,
   };
+}
+
+/**
+ * What a write refused for `keys` is answered with instead of UNKNOWN_FIELD, or undefined where
+ * that answer stands ({@link unmigratedFieldAmong}).
+ */
+export type RefusedKeysAnswer = (keys: readonly string[]) => Error | undefined;
+
+/** What a write naming `keys`, none of them a field of the entity, is refused with. */
+function refusedKeys(
+  keys: readonly string[],
+  entity: WritableEntityKind,
+  answerFor: RefusedKeysAnswer | undefined
+): Error {
+  return (
+    answerFor?.(keys) ??
+    NextlyError.validation({
+      errors: keys.map(key => unknownFieldIssue(key, entity)),
+    })
+  );
+}
+
+/**
+ * The first field one of `keys` names, by its name or by its column ({@link columnOf}), of those
+ * the running configuration declares (`declared`) and the entity's registry row does not hold
+ * (`inRow`): a field of the build that runs, which the database has not been migrated for.
+ *
+ * `keys` are ones a write was refused for. A field declared by a system column's name is none of
+ * these, and neither is another spelling of a column that a field of the row is stored in.
+ */
+export function unmigratedFieldAmong(
+  keys: readonly string[],
+  entity: WritableEntityKind,
+  declared: unknown,
+  inRow: unknown
+): string | undefined {
+  const rowNames = new Set(addressableFields(inRow).map(({ name }) => name));
+  const rowColumns = namesByColumn(inRow);
+  const system = {
+    has: (column: string) =>
+      SYSTEM_COLUMN_KEYS_BY_ENTITY[entity].includes(column),
+  };
+  const lacking = namesByColumn(
+    addressableFields(declared).filter(
+      ({ name }) =>
+        typeof name === "string" &&
+        !rowNames.has(name) &&
+        !system.has(columnOf(name, system))
+    )
+  );
+  for (const key of keys) {
+    const column = columnOf(key, lacking);
+    const names = lacking.get(column);
+    if (names?.includes(key)) return key;
+    if (names !== undefined && !rowColumns.has(column)) return names[0];
+  }
+  return undefined;
 }
 
 /** What a save naming one field by two keys, `key` and `name`, is refused with. */
@@ -677,7 +746,8 @@ export function refuseUnknownFields(
   entity: WritableEntityKind,
   fields: unknown,
   tableName: string,
-  otherSpellings: "refuse" | "leave" = "refuse"
+  otherSpellings: "refuse" | "leave" = "refuse",
+  answerFor?: RefusedKeysAnswer
 ): void {
   const isContributed = contributedColumnOf(tableName);
   const nameFor = nameOfColumnIn(entity, fields, tableName);
@@ -686,11 +756,7 @@ export function refuseUnknownFields(
       !isContributed(key) &&
       (otherSpellings === "refuse" || nameFor(key) === undefined)
   );
-  if (left.length > 0) {
-    throw NextlyError.validation({
-      errors: left.map(key => unknownFieldIssue(key, entity)),
-    });
-  }
+  if (left.length > 0) throw refusedKeys(left, entity, answerFor);
   for (const key of NOT_STORED_KEYS) delete data[key];
 }
 

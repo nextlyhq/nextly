@@ -11,6 +11,8 @@
     "admin-password-missing",
     "admin-password-too-weak",
     "admin-passwords-differ",
+    "agent-change-limit-reached",
+    "agent-changes-not-counted",
     "agents-config-outside-project",
     "agents-file-not-written",
     "agents-install-failed",
