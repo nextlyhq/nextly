@@ -18,6 +18,7 @@ import {
   type ValidatableField,
 } from "../../../shared/lib/entry-validation";
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
+import { slugAsStored } from "../../collections/services/slug-as-stored";
 import { entryWriteContext } from "../../collections/services/stored-field-read";
 import { appLocalization } from "../../i18n/configured-locales";
 import { containedComponentResolver } from "../../versions/tag-component-types";
@@ -74,6 +75,23 @@ export async function askTheFields(
       await tellIssue(each.entity, issue, judging);
     }
   }
+}
+
+/**
+ * What is wrong with an entry's address, by the rule its save stores one by. The address the entry
+ * is saved at is kept as it is.
+ */
+function addressIssues(
+  { entity: { kind, slug: collection } }: JudgedEntity,
+  { slug }: Item,
+  { entry }: Judging
+): Issue[] {
+  if (kind !== "collection" || typeof slug !== "string") return [];
+  if (slug.trim() === "" || slug === entry?.stored.slug) return [];
+  const read = slugAsStored(collection, slug);
+  return "problem" in read
+    ? [{ path: "slug", code: "INVALID_FORMAT", message: read.problem }]
+    : [];
 }
 
 /**
@@ -143,6 +161,8 @@ function issuesOf(
     localizedFieldNames: new Set(isRow ? [] : top.translates.texts),
     enforceLocalizedRequired: requiresTexts,
     write: writeOf(entity, judging),
+    // Run by the save alone, once.
+    ownValidators: false,
     componentFields,
     fieldGroupRow: isRow,
     dialect: getService("adapter").dialect,
