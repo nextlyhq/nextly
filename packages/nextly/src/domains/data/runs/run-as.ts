@@ -36,6 +36,7 @@
  * @module domains/data/runs/run-as
  */
 
+import { withLookupsThatFail } from "../../../auth/access/lookup-failures";
 import { holdsPermissionAnswer } from "../../../auth/access/route-gate-adapters";
 import { apiKeyScopeFrom, scopeKeyId } from "../../../auth/authenticated-scope";
 import { getRBACService } from "../../../auth/code-access";
@@ -56,7 +57,13 @@ import type {
   ApiKeyService,
   ApiKeyStanding,
 } from "../../auth/services/api-key-service";
-import { databaseRunAs, type UsersReadDb } from "../../jobs/job-run-as";
+import type { RBACAccessControlService } from "../../auth/services/rbac-access-control-service";
+import {
+  databaseRunAs,
+  executorOf,
+  type UsersReadDb,
+} from "../../jobs/job-run-as";
+import type { MetaService } from "../../meta/services/meta-service";
 
 import type { RunAsCaller, RunAsNeeds, RunJson } from "./run-kinds";
 
@@ -215,26 +222,50 @@ async function standingStarter(
 }
 
 /**
+ * The services of the installation a run belongs to that judge its starter and
+ * the key they started it on. Each is named, so an installation that hands in
+ * its own leaves none to the process.
+ */
+export interface RunAsSite {
+  /** Looks up the key a run was started on. */
+  keys: Pick<ApiKeyService, "keyStandingById">;
+  /** Where the AI access setting is kept. */
+  meta: Pick<MetaService, "getEntry">;
+  /** The access rules the installation's collections and Singles declare. */
+  rules: Pick<RBACAccessControlService, "getRegisteredTarget">;
+}
+
+/**
  * The reads the site itself answers: the users table and the person's roles
  * on `db` (the jobs runner's run-as reads), the key service's lookup by id,
- * and the one access decision for a permission. A site hands in its own key
- * service, so a run's key is looked up beside the run; left out, as the
- * command line leaves it, it is the process's.
+ * and the one access decision for a permission, which reads the person's
+ * roles and permissions on `db` too. An installation hands in its own
+ * services, so its runs are judged by its own keys, AI access, grants and
+ * rules, also while another installation is the one registered in the process;
+ * left out, as the command line leaves them, they are the process's. A lookup
+ * that fails throws rather than reading as something not held.
  */
-export function liveRunAsReads(
-  db: UsersReadDb,
-  keys?: Pick<ApiKeyService, "keyStandingById">
-): RunAsReads {
+export function liveRunAsReads(db: UsersReadDb, site?: RunAsSite): RunAsReads {
   const people = databaseRunAs(db);
   return {
     person: userId => resolveRunAs(people, userId),
     keyStanding: keyId =>
-      (keys ?? getService("apiKeyService")).keyStandingById(keyId),
+      // A key's grants rest on its maker's roles: roles that can't be read
+      // leave the key unjudged, not a key that holds less.
+      withLookupsThatFail(() =>
+        site === undefined
+          ? getService("apiKeyService").keyStandingById(keyId)
+          : site.keys.keyStandingById(keyId, { meta: site.meta })
+      ),
     holds: (caller, permission) =>
-      holdsPermissionAnswer(
-        permission,
-        readAccessCaller(caller),
-        getRBACService()
+      withLookupsThatFail(() =>
+        holdsPermissionAnswer(
+          permission,
+          readAccessCaller(caller),
+          site === undefined ? getRBACService() : site.rules,
+          // Asked for on each check: a schema change replaces the handle.
+          executorOf(db)
+        )
       ),
   };
 }
@@ -310,19 +341,6 @@ export function storedStarter(input: RunJson | null): KeptStarter | null {
 /** Whether a run's input keeps a starter for its steps to act as, readable or not. */
 export function keepsStarter(input: RunJson | null): boolean {
   return input !== null && Object.hasOwn(input, RUN_AS_INPUT_KEY);
-}
-
-/** The fields core itself gives a caller's `user` (`buildUserContext`). */
-const OWN_USER_FIELDS = new Set(["id", "name", "email", "roles", "role"]);
-
-/**
- * Whether `caller`'s sign-in carried claims of its own, which a rule may
- * decide on: anything on its user beyond what core itself gives one.
- */
-export function carriesClaims(caller: ReadCaller): boolean {
-  return Object.entries(caller.user).some(
-    ([field, value]) => value !== undefined && !OWN_USER_FIELDS.has(field)
-  );
 }
 
 /** A run's input as a step or a plugin is shown it: without core's key. */

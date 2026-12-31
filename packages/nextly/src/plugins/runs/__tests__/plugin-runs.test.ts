@@ -11,9 +11,15 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { createTestDb } from "../../../__tests__/fixtures/db";
 import { madeByAuthentication } from "../../../auth/authenticated-caller";
 import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
-import type { DataRunView } from "../../../domains/data/runs/data-runs";
+import { buildUserContext } from "../../../auth/user-context";
+import {
+  DataRuns,
+  type DataRunView,
+} from "../../../domains/data/runs/data-runs";
+import { NO_HELD_EFFECTS } from "../../../domains/data/runs/run-held-effects";
 import {
   defineRunKind,
   RunKindRegistry,
@@ -247,6 +253,75 @@ describe("a plugin's own runs", () => {
     const byHand = { user: { id: "u1" } };
     await runs.start({ kind: "acme-billing.export", input: {}, as: byHand });
     expect(record.start).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses a sign-in that carried claims, also once they are taken off the caller, for a kind that needs them", async () => {
+    const db = await createTestDb();
+    try {
+      const registry = kinds();
+      registry.register(
+        defineRunKind({
+          kind: "acme-billing.without-claims",
+          runAs: { permissions: ["use-it"], withoutClaims: true },
+          start: async () => ({ position: {}, stage: "s", counts: {} }),
+          step: async () => ({ position: {}, stage: "s", counts: {} }),
+        }),
+        { plugin: "@acme/billing" }
+      );
+      const record = new DataRuns({
+        adapter: db.adapter,
+        kinds: registry,
+        heldEffects: NO_HELD_EFFECTS,
+        // Everybody stands: only the claims decide here.
+        runAs: {
+          resolve: async ({ startedBy: id }) => ({
+            stands: true,
+            caller: { user: { id } },
+            actor: { type: "user", id },
+          }),
+        },
+      });
+      const runs = pluginRunsService("@acme/billing", {
+        ...host().host,
+        record: () => record,
+        kinds: () => registry,
+      });
+      const start = (
+        as: Parameters<typeof runs.start>[0]["as"],
+        kind = "acme-billing.as-starter"
+      ) => runs.start({ kind, input: {}, as });
+      const signedIn = (claims?: Record<string, unknown>) =>
+        madeByAuthentication({ user: buildUserContext({ id: "u1", claims }) });
+
+      const replaced = signedIn({ tenant: "acme" });
+      replaced.user = { id: replaced.user.id };
+      const deleted = signedIn({ tenant: "acme" });
+      delete deleted.user.tenant;
+      const added = signedIn();
+      added.user.tenant = "acme";
+      for (const [what, as] of [
+        ["as it was made", signedIn({ tenant: "acme" })],
+        ["its user replaced", replaced],
+        ["its claims deleted in place", deleted],
+        ["claims put on it since", added],
+      ] as const) {
+        expect(await codeOf(start(as)), what).toBe("INVALID_INPUT");
+      }
+      expect(await runs.list()).toEqual([]);
+
+      // The controls: no claims, and a kind that takes them without.
+      expect((await start(signedIn())).state).toBe("queued");
+      expect(
+        (
+          await start(
+            signedIn({ tenant: "acme" }),
+            "acme-billing.without-claims"
+          )
+        ).state
+      ).toBe("queued");
+    } finally {
+      await db.close();
+    }
   });
 
   it("gives the run without what core keeps on its input", async () => {

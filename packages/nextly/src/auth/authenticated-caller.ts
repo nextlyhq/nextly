@@ -8,8 +8,9 @@
  * person's id alone would say nothing of what they allowed the app, or that they ended it since.
  *
  * So the one place that makes a caller from an authenticated request (`readCaller`) records it here,
- * by the object itself, as the key of a scope is (`scopeKeyId`). A copy, or a caller changed since,
- * is not one it made.
+ * by the object itself, as the key of a scope is (`scopeKeyId`). A copy, or a caller that names
+ * another person or key since, is not one it made. Whether the sign-in carried claims is recorded
+ * too, so taking them off the caller afterwards does not hide that it had them.
  *
  * @module auth/authenticated-caller
  */
@@ -17,11 +18,14 @@ import type { ReadCaller } from "../services/dashboard/readable-resources";
 import { sharedAcrossCopies } from "../shared/lib/shared-across-copies";
 
 import type { AuthenticatedScope } from "./authenticated-scope";
+import { holdsClaims } from "./user-context";
 
 /** What a caller said when it was made. */
 interface Made {
   readonly userId: unknown;
   readonly scope: AuthenticatedScope | undefined;
+  /** Whether the sign-in carried claims of its own. */
+  readonly claimed: boolean;
 }
 
 const MADE = sharedAcrossCopies(
@@ -34,6 +38,7 @@ export function madeByAuthentication(caller: ReadCaller): ReadCaller {
   MADE.set(caller, {
     userId: caller.user.id,
     scope: caller.authenticatedScope,
+    claimed: holdsClaims(caller.user),
   });
   return caller;
 }
@@ -46,4 +51,13 @@ export function isMadeByAuthentication(caller: ReadCaller): boolean {
     made.userId === caller.user?.id &&
     made.scope === caller.authenticatedScope
   );
+}
+
+/**
+ * Whether `caller`'s sign-in carried claims of its own, which a rule may decide on: as
+ * authentication recorded it, whatever became of the caller's `user` since, or as the caller holds
+ * them now.
+ */
+export function carriesClaims(caller: ReadCaller): boolean {
+  return MADE.get(caller)?.claimed === true || holdsClaims(caller.user);
 }
