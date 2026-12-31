@@ -83,6 +83,7 @@ describe("stopReleasesOfRemovedEntities", () => {
     );
     const outOfTime = () => false;
     await stopReleasesOfRemovedEntities({
+      heldScopes: async () => [],
       removedScopes: async () => removed,
       stop,
       outOfTime,
@@ -95,10 +96,62 @@ describe("stopReleasesOfRemovedEntities", () => {
       async (_target: ReleaseRecheckTarget, _options: unknown) => {}
     );
     await stopReleasesOfRemovedEntities({
+      heldScopes: async () => [],
       removedScopes: async () => [],
       stop,
     });
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("hands it the entities scheduled releases hold that are neither registered nor declared", async () => {
+    register("collectionRegistryService", {
+      getAllCollectionsForRead: async () => [{ slug: "landing", source: "ui" }],
+    });
+    register("singleRegistryService", {
+      getAllSinglesForRead: async () => [{ slug: "header", source: "code" }],
+    });
+    const held: ReleaseCheckScope[] = [
+      { scopeKind: "collection", scopeSlug: "retired-posts" },
+      { scopeKind: "single", scopeSlug: "retired-banner" },
+      // The Schema Builder's, declared in no configuration, and registered.
+      { scopeKind: "collection", scopeSlug: "landing" },
+      // Declared, and not registered yet.
+      { scopeKind: "collection", scopeSlug: "just-declared" },
+      // A Single and a collection of one slug are two entities.
+      { scopeKind: "collection", scopeSlug: "header" },
+      { scopeKind: "page", scopeSlug: "page" },
+    ];
+    const stop = vi.fn(
+      async (_target: ReleaseRecheckTarget, _options: unknown) => {}
+    );
+    const step = () =>
+      stopReleasesOfRemovedEntities({
+        heldScopes: async () => held,
+        removedScopes: async () => [],
+        stop,
+      });
+
+    // Nothing is known of the configuration until one is published.
+    await step();
+    expect(stop).not.toHaveBeenCalled();
+
+    publishDeclaredEntities({
+      collections: [{ slug: "just-declared" }],
+      singles: [{ slug: "header" }],
+    });
+    await step();
+    expect(stop.mock.calls).toEqual([
+      [
+        {
+          scopes: [
+            { scopeKind: "collection", scopeSlug: "retired-posts" },
+            { scopeKind: "single", scopeSlug: "retired-banner" },
+            { scopeKind: "collection", scopeSlug: "header" },
+          ],
+        },
+        { outOfTime: undefined },
+      ],
+    ]);
   });
 
   it("lets a stop that failed reach its caller, rather than logging it as an event's", async () => {
@@ -108,7 +161,10 @@ describe("stopReleasesOfRemovedEntities", () => {
       },
     });
     await expect(
-      stopReleasesOfRemovedEntities({ removedScopes: async () => removed })
+      stopReleasesOfRemovedEntities({
+        heldScopes: async () => [],
+        removedScopes: async () => removed,
+      })
     ).rejects.toThrow("connection reset");
   });
 });

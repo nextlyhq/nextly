@@ -570,6 +570,73 @@ describe.each(getConfiguredTestDialects())(
       expect(await stopNotices(arranged.releaseId, arranged.owner)).toBe(1);
     });
 
+    it("is stopped by the engine's next run once a migration has retired the entities, and a release of others is not", async () => {
+      // What a retirement leaves of an entity: no registry row and no table. The
+      // engine has not run since the removal, so nothing stopped the release while
+      // the registry could still say it.
+      const other = await t().nextly.releases.create({ title: "Other" });
+      const kept = await draftEntry(KEPT);
+      await t().nextly.releases.addMember({
+        releaseId: other.id,
+        scopeKind: "collection",
+        scopeSlug: KEPT,
+        entryId: kept,
+        locale: null,
+        action: "publish",
+        userId: arranged.owner,
+      });
+      await t().nextly.releases.schedule({
+        id: other.id,
+        at: LATER,
+        timezone: "UTC",
+      });
+      const quote = (name: string) =>
+        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+      for (const [registry, slug] of [
+        ["dynamic_collections", REMOVED.collection],
+        ["dynamic_singles", REMOVED.single],
+      ] as const) {
+        const where = {
+          and: [{ column: "slug", op: "=" as const, value: slug }],
+        };
+        const row = await caseDb().adapter.selectOne<{ tableName: string }>(
+          registry,
+          { where }
+        );
+        if (!row) throw new Error(`${slug} has no registry row to retire`);
+        await caseDb().adapter.executeQuery(
+          `DROP TABLE ${quote(row.tableName)}`
+        );
+        await caseDb().adapter.delete(registry, where);
+      }
+      // A server started after the migration, as a deploy starts one.
+      await boot(caseDb(), AFTER_REMOVAL);
+
+      const registry = container.get<JobRegistry>("jobRegistry");
+      await runJobsPass(t().adapter, registry);
+
+      expect(
+        (await t().nextly.releases.findByID({ id: arranged.releaseId }))?.state
+      ).toBe("blocked");
+      expect(await stopNotices(arranged.releaseId, arranged.owner)).toBe(1);
+      expect(
+        (await t().nextly.releases.findByID({ id: other.id }))?.state
+      ).toBe("scheduled");
+      const readiness = await t().nextly.releases.readiness({
+        releaseId: arranged.releaseId,
+      });
+      expect(
+        readiness.hard.map(f => ({ memberId: f.memberId, code: f.code }))
+      ).toEqual([
+        { memberId: arranged.members.collection, code: "DOCUMENT_GONE" },
+        { memberId: arranged.members.single, code: "DOCUMENT_GONE" },
+      ]);
+
+      // A second run finds nothing more to stop, and tells nobody again.
+      await runJobsPass(t().adapter, registry);
+      expect(await stopNotices(arranged.releaseId, arranged.owner)).toBe(1);
+    });
+
     it("reads as ready again once the entities are declared again", async () => {
       await boot(caseDb(), WITH_REMOVED);
       const readiness = await t().nextly.releases.readiness({

@@ -192,6 +192,17 @@ export function rowRemovedFromCode(
   return slugs !== undefined && isRemovedFromCode(kind, row, slugs);
 }
 
+/**
+ * Whether the published configuration declares `slug`, or `undefined` while none is published: for a
+ * slug with no registry row to judge, which {@link rowRemovedFromCode} needs.
+ */
+export function entityDeclared(
+  kind: RemovableEntityKind,
+  slug: string
+): boolean | undefined {
+  return declaredOfKind(kind)?.has(slug);
+}
+
 /** The slugs of `kind` the published configuration declares, or `undefined` while none is published. */
 function declaredOfKind(
   kind: RemovableEntityKind

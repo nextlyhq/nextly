@@ -34,7 +34,8 @@
  * ## Why releases holding a removed entity's document are stopped first
  *
  * Before that, the pass stops each scheduled release holding a document of a
- * collection or Single removed from code (`stopReleasesOfRemovedEntities`).
+ * collection or Single removed from code (`stopReleasesOfRemovedEntities`),
+ * whether a migration has retired it yet or not.
  * No write to such an entity succeeds, so the release can never run, and
  * this pass is the first writer under the configuration that removed it: a
  * server's start writes nothing. Stopped now, before its time, its owner is
@@ -118,6 +119,7 @@ export function createReleasesDrainJob(deps: {
         context.now.getTime() +
         (context.deadline.getTime() - context.now.getTime()) / 2;
       await stopReleasesOfRemovedEntitiesContained(
+        repository,
         () => passNow().getTime() >= stopBy
       );
       await tellOverdueOwners(repository, context.now);
@@ -157,10 +159,14 @@ export function createReleasesDrainJob(deps: {
  * due, and the next pass asks again.
  */
 async function stopReleasesOfRemovedEntitiesContained(
+  repository: ReleasesRepository,
   outOfTime: () => boolean
 ): Promise<void> {
   try {
-    await stopReleasesOfRemovedEntities({ outOfTime });
+    await stopReleasesOfRemovedEntities({
+      heldScopes: () => repository.scheduledMemberScopes(),
+      outOfTime,
+    });
   } catch (error) {
     getNextlyLogger().warn({
       kind: "release-removed-entity-stop-failed",

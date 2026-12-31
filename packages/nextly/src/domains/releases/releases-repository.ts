@@ -3465,6 +3465,45 @@ export class ReleasesRepository {
   }
 
   /**
+   * The collections, Singles and pages whose documents still-scheduled releases hold, each named
+   * once. Found from the scheduled releases (the state index) and their members (the release
+   * index), so it grows with what is scheduled and never with the releases already run; one query
+   * where nothing is scheduled.
+   */
+  async scheduledMemberScopes(): Promise<
+    Pick<ReleaseMemberRow, "scopeKind" | "scopeSlug">[]
+  > {
+    const releases = await this.db.select<{ id: string }>(RELEASES, {
+      columns: ["id"],
+      where: {
+        and: [
+          {
+            column: "state",
+            op: "=",
+            value: "scheduled" satisfies ReleaseState,
+          },
+        ],
+      },
+    });
+    const scopes = new Map<
+      string,
+      Pick<ReleaseMemberRow, "scopeKind" | "scopeSlug">
+    >();
+    for (const ids of idBatches(releases.map(release => release.id))) {
+      const members = await this.db.select<
+        Pick<ReleaseMemberRow, "scopeKind" | "scopeSlug">
+      >(MEMBERS, {
+        columns: ["scopeKind", "scopeSlug"],
+        where: membersOf(ids),
+      });
+      for (const { scopeKind, scopeSlug } of members) {
+        scopes.set(`${scopeKind}:${scopeSlug}`, { scopeKind, scopeSlug });
+      }
+    }
+    return [...scopes.values()];
+  }
+
+  /**
    * The due releases holding these documents, each with its members naming them, as a walk of
    * shared documents asks (`dueComponentsHolding`); and the documents held by more than `limit`
    * due releases, named in `overflow`, whose holders are read no further.
