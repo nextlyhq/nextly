@@ -1,0 +1,24 @@
+---
+title: VERSION_REQUIRED
+description: "A change of an entry or a Single doesn't say which revision it was made from, so nothing was saved."
+---
+
+## Cause
+
+A change of an entry or a Single doesn't say which revision it was made from, so nothing was saved.
+
+Each save gives an entry a new revision, `_rev`. A change names the one it was made from in `--rev`, and none was given.
+
+## Fix
+
+- Read it with `nextly content get` and `--draft`, and give its `_rev` as `--rev`.
+- For a Single nobody has opened yet, give `--rev new`.
+
+## Example
+
+```text
+✗ Read it with draft first and give its _rev as rev, so that no later change of somebody else is overwritten.
+  Why:  A change is saved only over the revision it was made from, so that nobody's later work is overwritten.
+  Next: Read it again with `nextly content get` and `--draft`, make your change on that, and give its `_rev` as `--rev`.
+  Docs: https://nextlyhq.com/docs/cli/errors/version-required  (VERSION_REQUIRED)
+```

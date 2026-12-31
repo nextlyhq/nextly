@@ -46,6 +46,9 @@ const WORDS = "sad_words";
 const HOME = "sad_home";
 const FRESH = "sad_fresh";
 const ALWAYS = "sad_always";
+/** Singles with a text and a status of each language's own. */
+const VERSE = "sad_verse";
+const PLANNED = "sad_planned";
 const CARD = "sad_card";
 const BANNER = "sad_banner";
 
@@ -133,6 +136,14 @@ describeEachDialect("a save that stays a draft", dialect => {
         defineSingle({ slug: HOME, ...drafts, hooks, fields: fields() }),
         defineSingle({ slug: FRESH, ...drafts, fields: fields() }),
         defineSingle({ slug: ALWAYS, fields: [text({ name: "title" })] }),
+        ...[VERSE, PLANNED].map(slug =>
+          defineSingle({
+            slug,
+            localized: true,
+            status: true,
+            fields: [text({ name: "title", localized: true })],
+          })
+        ),
       ],
     });
     expect(t.adapter.dialect).toBe(dialect);
@@ -160,6 +171,15 @@ describeEachDialect("a save that stays a draft", dialect => {
       return { status: e.statusCode, message: String(e.publicMessage) };
     }
   };
+  /** What `read` answers, or null where there is nothing to read. */
+  const foundBy = async <T>(read: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await read();
+    } catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 404) return null;
+      throw error;
+    }
+  };
   /** Everything a save could leave: each row, its languages, field groups, versions and history. */
   const everything = async (): Promise<string> => {
     const kept: Doc = {};
@@ -168,7 +188,7 @@ describeEachDialect("a save that stays a draft", dialect => {
         `dc_${slug}`,
         `dc_${slug}_locales`,
       ]),
-      ...[HOME, FRESH, ALWAYS].flatMap(slug => [
+      ...[HOME, FRESH, ALWAYS, VERSE, PLANNED].flatMap(slug => [
         `single_${slug}`,
         `single_${slug}_locales`,
       ]),
@@ -230,11 +250,44 @@ describeEachDialect("a save that stays a draft", dialect => {
         })
       );
   const updateSingle =
-    (slug: string, data: Doc): Save =>
+    (slug: string, data: Doc, locale?: string): Save =>
     ask =>
       t.nextly.updateSingle(
-        ask({ slug, data: { ...data, _overwrite: true }, ...trusted })
+        ask({
+          slug,
+          data: { ...data, _overwrite: true },
+          ...(locale === undefined ? {} : { locale }),
+          ...trusted,
+        })
       );
+  let planner: string | undefined;
+  /** Plans a release of a whole document whose time has come, and that no run has made yet. */
+  const releaseDue = async (
+    scopeKind: "collection" | "single",
+    scopeSlug: string,
+    entryId: string
+  ) => {
+    const repo = new ReleasesRepository(t.adapter);
+    // The site's first account, its super-admin: a release whose planner may
+    // not publish stops.
+    planner ??= await seedLiveAuthor(t);
+    const createdBy = planner;
+    const release = await repo.createRelease({ title: "Launch", createdBy });
+    await repo.addMember(
+      {
+        releaseId: release.id,
+        scopeKind,
+        scopeSlug,
+        entryId,
+        locale: null,
+        action: "publish",
+        createdBy,
+      },
+      ANY_EDITABLE_STATE
+    );
+    const past = new Date("2020-01-01T00:00:00.000Z");
+    await scheduleAsItStands(repo, release.id, past, "UTC");
+  };
   /** The title a visitor reads, or null where they are shown none. */
   const shown = async (
     collection: string,
@@ -376,23 +429,7 @@ describeEachDialect("a save that stays a draft", dialect => {
 
     it("is refused over a draft that a due release shows already", async () => {
       const id = await make(STATES, { title: "Draft" });
-      const repo = new ReleasesRepository(t.adapter);
-      const createdBy = await seedLiveAuthor(t);
-      const release = await repo.createRelease({ title: "Launch", createdBy });
-      await repo.addMember(
-        {
-          releaseId: release.id,
-          scopeKind: "collection",
-          scopeSlug: STATES,
-          entryId: id,
-          locale: null,
-          action: "publish",
-          createdBy,
-        },
-        ANY_EDITABLE_STATE
-      );
-      const past = new Date("2020-01-01T00:00:00.000Z");
-      await scheduleAsItStands(repo, release.id, past, "UTC");
+      await releaseDue("collection", STATES, id);
       expect(await shown(STATES, id)).toBe("Draft");
       await isRefused(update(STATES, id, { title: "Next" }));
       expect(await shown(STATES, id)).toBe("Next");
@@ -485,6 +522,51 @@ describeEachDialect("a save that stays a draft", dialect => {
 
     it("is refused without Draft/Published", async () => {
       await isRefused(updateSingle(ALWAYS, { title: "Next" }), NO_DRAFTS);
+    });
+
+    /** The title visitors read of a Single in `locale`, or null where they are shown none. */
+    const shownOf = async (slug: string, locale: string): Promise<unknown> => {
+      const found = await foundBy(() =>
+        t.nextly.findSingle({
+          slug,
+          locale,
+          fallbackLocale: false,
+          status: "published",
+          createIfMissing: false,
+          ...trusted,
+        } as never)
+      );
+      return (found as Doc | null)?.title ?? null;
+    };
+
+    it("may begin a language beside a live one, and not change what a live one shows", async () => {
+      await updateSingle(VERSE, { title: "Live", status: "published" })(
+        plainly
+      );
+      await updateSingle(VERSE, { title: "Neu" }, "de")(stayingDraft);
+      expect(await shownOf(VERSE, "en")).toBe("Live");
+      expect(await shownOf(VERSE, "de")).toBeNull();
+
+      await isRefused(updateSingle(VERSE, { title: "Next" }));
+      await updateSingle(VERSE, { status: "published" }, "de")(plainly);
+      await isRefused(updateSingle(VERSE, { title: "Neuer" }, "de"));
+      expect(await shownOf(VERSE, "de")).toBe("Neuer");
+    });
+
+    it("is refused over a draft that a due release shows already, in each language", async () => {
+      await updateSingle(PLANNED, { title: "Draft" })(plainly);
+      await updateSingle(PLANNED, { title: "Entwurf" }, "de")(plainly);
+      // The control: until a release holds it, both stay drafts.
+      await updateSingle(PLANNED, { title: "Draft 2" })(stayingDraft);
+      await updateSingle(PLANNED, { title: "Entwurf 2" }, "de")(stayingDraft);
+      const found = await t.nextly.findSingle({
+        slug: PLANNED,
+        status: "all",
+        ...trusted,
+      } as never);
+      await releaseDue("single", PLANNED, String((found as Doc).id));
+      await isRefused(updateSingle(PLANNED, { title: "Next" }));
+      await isRefused(updateSingle(PLANNED, { title: "Weiter" }, "de"));
     });
   });
 });

@@ -447,6 +447,7 @@
       "WidgetView",
       "addressOfRequest",
       "addressableFields",
+      "aiFieldsShownTo",
       "aiSuggestionToAccept",
       "aiSuggestionsLeftBehind",
       "aiSuggestionsShownTo",

@@ -62,7 +62,8 @@ export function ledgerRowOf(
     // An answer kept as a suggestion waits for a person; a reused one cost
     // nothing and stays what it was.
     result:
-      record.result === "answered" && record.suggestion !== undefined
+      record.result === "answered" &&
+      (record.kept?.suggestionId ?? null) !== null
         ? "waiting"
         : RESULT_OF[record.result],
   };

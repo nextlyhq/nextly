@@ -9,6 +9,7 @@ import { AGENTS_CASES } from "./agents";
 import { AI_CASES } from "./ai";
 import { COMMAND_CASES } from "./commands";
 import { CONFIG_CASES } from "./config";
+import { CONTENT_CASES } from "./content";
 import { DATABASE_CASES } from "./database";
 import { GENERAL_CASES } from "./general";
 import { LOCAL_OWNER_CASES } from "./local-owner";
@@ -43,6 +44,7 @@ export const ERROR_CASES = {
   ...AI_CASES,
   ...MCP_CASES,
   ...AGENTS_CASES,
+  ...CONTENT_CASES,
   ...GENERAL_CASES,
 } satisfies Record<CliErrorCode, ErrorCase>;
 

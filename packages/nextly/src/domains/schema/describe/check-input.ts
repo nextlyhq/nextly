@@ -32,6 +32,7 @@ import {
   type FieldsCaller,
 } from "../../../runtime/routing/visitor-fields";
 import { registeredContentSnapshot } from "../../../services/lib/registered-content-slugs";
+import { sameStoredValue } from "../../../shared/lib/same-stored-value";
 import { appLocalization } from "../../i18n/configured-locales";
 import {
   documentIdOf,
@@ -45,6 +46,11 @@ import {
 import { singleEditable } from "../../singles/services/single-document-access";
 
 import { openedSource } from "./describe-source";
+import {
+  readTexts,
+  type ChangedText,
+  type RichTextToChange,
+} from "./given-texts";
 import type { EntryChanged, LinkGiven } from "./input-judging";
 import { MEDIA } from "./input-links";
 import type { InputProblem } from "./input-places";
@@ -62,6 +68,22 @@ export type CheckedInput =
        */
       readonly data: Record<string, unknown>;
       readonly problems: readonly InputProblem[];
+      /** What became of each rich text that was given as Markdown or changed in part. */
+      readonly texts: readonly ChangedText[];
+      /** Whether saving it changes anything: `data` holds else than the entry, or none is stored. */
+      readonly isChanged: boolean;
+      /**
+       * The fields given as saving them leaves them, with a new entry's defaults, its address and
+       * its title: of those the caller is told of, and only without problems. What is in a group
+       * is as `data` holds it, so it is no more for showing than that.
+       */
+      readonly foreseen?: Record<string, unknown>;
+      /**
+       * What the entry still needs before it can be published, once this is saved: the paths of
+       * the required values that are empty, at any depth, of the fields the caller is told of.
+       * Only without problems.
+       */
+      readonly needed?: readonly string[];
     }
   /** No such source, or one the caller may read nothing of. */
   | { readonly kind: "no-such-source" }
@@ -79,6 +101,8 @@ export interface InputToCheck {
   readonly id?: string;
   readonly locale?: string;
   readonly removeRows?: readonly string[];
+  /** Changes of rich texts, by the path of each. */
+  readonly richText?: Readonly<Record<string, RichTextToChange>>;
 }
 
 /** How many links one lookup asks about. */
@@ -263,27 +287,51 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       ...(input.id === undefined ? {} : { entryId: input.id }),
     }));
   // Judged against the fields the caller is told of, which are those shown in every language.
-  const { data, links, problems } = await inReadLanguage(undefined, () =>
-    judgeInput({
-      ...source,
+  const read = await inReadLanguage(undefined, () =>
+    readTexts({
+      fields: input.data,
+      richText: input.richText ?? {},
+      entry: entry?.seen ?? {},
       top: opened.top,
-      asked: opened.asked,
-      given: input.data,
-      locale,
-      removeRows: input.removeRows ?? [],
-      keepsDraft,
-      inOwnLanguage:
-        languages === undefined ||
-        resolveRequestedLocale(languages, locale) === languages.defaultLocale,
-      ...(entry === undefined ? {} : { entry }),
+      readable: opened.asked.readable,
     })
   );
+  const { data, links, problems, foreseen } = await inReadLanguage(
+    undefined,
+    () =>
+      judgeInput({
+        ...source,
+        top: opened.top,
+        asked: opened.asked,
+        given: read.fields,
+        locale,
+        removeRows: input.removeRows ?? [],
+        keepsDraft,
+        inOwnLanguage:
+          languages === undefined ||
+          resolveRequestedLocale(languages, locale) === languages.defaultLocale,
+        ...(entry === undefined ? {} : { entry }),
+      })
+  );
   const dead = await deadLinks(links, input);
+  // A text that can't be used was left out, and is not missing besides.
+  const unread = new Set(read.problems.map(({ path }) => path));
   return {
     kind: "checked",
     data,
+    texts: read.texts,
+    // A Single nobody has saved is read as its defaults, and is made by saving those too.
+    isChanged:
+      entry?.id === undefined ||
+      Object.entries(data).some(
+        ([name, value]) => !sameStoredValue(entry.seen[name], value, "json")
+      ),
+    ...(foreseen === undefined
+      ? {}
+      : { foreseen: foreseen.fields, needed: foreseen.needed }),
     problems: [
-      ...problems,
+      ...read.problems,
+      ...read.placesGiven(problems.filter(({ path }) => !unread.has(path))),
       ...dead.map(({ path, id, needs }) => ({
         path,
         code: "LINK_NOT_FOUND",

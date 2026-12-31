@@ -783,7 +783,7 @@ export async function registerServicesOnce(
           storedMeta
         ),
       // In production, until the install has an administrator, setup needs a
-      // token: an install with none gets one here, printed once to this output.
+      // token: this output says how to get one, and never holds one.
       async () => {
         if (env.NODE_ENV !== "production") return;
         const { superAdminRoleHeld } = await import(

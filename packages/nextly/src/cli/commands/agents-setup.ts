@@ -24,6 +24,7 @@ import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
 import type { Command } from "commander";
 
+import type { ContentView } from "../../operations/core/content/views";
 import type { ListedOperation } from "../../operations/list";
 import type { PackageManager } from "../../shared/lib/project-package-manager";
 import type { EntryChange } from "../agents/mcp-files/file-edit";
@@ -165,6 +166,8 @@ export interface AgentsSetupDeps extends ApplyDeps {
   readonly packageManager: PackageManager;
   /** The project's assembled operation list, core's then its plugins', from `config` (from the project folder). */
   operations(config: string | undefined): Promise<readonly ListedOperation[]>;
+  /** The commands the project's collections and Singles have of their own, from the same `config`. */
+  views(config: string | undefined): Promise<readonly ContentView[]>;
   /** The package step for the project's `nextly` at `version`. */
   packageStep(version: string): PackageStep;
   /** The words of every command still registered by hand, which no allow rule may reach. */
@@ -372,7 +375,11 @@ async function plannedRun(
     );
   }
   // The configuration first, as every command that loads it: an invalid one is refused alike.
-  const sets = ruleSetsOf(await deps.operations(config), deps.handCommands());
+  const sets = ruleSetsOf(
+    await deps.operations(config),
+    deps.handCommands(),
+    await deps.views(config)
+  );
   // The version each MCP entry pins, and the package must match.
   const version = installedNextlyVersion(deps.projectRoot);
   if (version === undefined) throw agentsNotAProject(deps.projectRoot);
@@ -605,6 +612,21 @@ export async function askAtTerminal(question: string): Promise<boolean> {
   );
 }
 
+/** The operations and own commands of the project in `projectRoot`, or core's alone outside one. */
+async function projectCommandsIn(
+  projectRoot: string,
+  config: string | undefined
+) {
+  const { loadProjectConfig, projectOperations } = await import(
+    "../../operations/core/discover/catalogue"
+  );
+  const project = await loadProjectConfig(projectRoot, config);
+  return projectOperations({
+    plugins: project?.plugins ?? [],
+    entities: project?.entities ?? [],
+  });
+}
+
 /** The real outside world: the terminal, the project's configuration, the package manager. */
 async function realDeps(
   projectRoot: string,
@@ -620,6 +642,16 @@ async function realDeps(
   const { detectPackageManager } = await import(
     "../../shared/lib/project-package-manager"
   );
+  /** What the project adds to core's commands, its configuration loaded once for both. */
+  const made = new Map<
+    string | undefined,
+    ReturnType<typeof projectCommandsIn>
+  >();
+  const commandsOf = (config: string | undefined) => {
+    const known = made.get(config) ?? projectCommandsIn(projectRoot, config);
+    made.set(config, known);
+    return known;
+  };
   return {
     projectRoot,
     ...(given.config === undefined ? {} : { config: given.config }),
@@ -633,25 +665,8 @@ async function realDeps(
     show: lines => {
       for (const line of lines) logger.info(line);
     },
-    operations: async config => {
-      const [
-        { CORE_OPERATIONS },
-        { assembleOperationList },
-        { pluginOperationSources },
-        { loadProjectConfig },
-      ] = await Promise.all([
-        import("../../operations/core"),
-        import("../../operations/list"),
-        import("../../plugins/plugin-operations"),
-        import("../../operations/core/discover/catalogue"),
-      ]);
-      const project = await loadProjectConfig(projectRoot, config);
-      const list = await assembleOperationList({
-        core: CORE_OPERATIONS,
-        plugins: pluginOperationSources([...(project?.plugins ?? [])]),
-      });
-      return list.operations;
-    },
+    operations: async config => (await commandsOf(config)).operations,
+    views: async config => (await commandsOf(config)).views,
     handCommands: () => Object.keys(COMMAND_KINDS),
     packageStep: version => {
       const found = findMcpPackage(projectRoot, version);

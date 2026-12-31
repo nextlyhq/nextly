@@ -454,6 +454,18 @@ describe.each(getConfiguredTestDialects())("document soft lock (%s)", d => {
     expect(held?.expiresInSeconds).toBeLessThanOrEqual(30);
   });
 
+  it("tells how long it is held, which a heartbeat doesn't start again", async () => {
+    const app = await boot(d);
+    const { token } = await claim(app, ADA);
+    const read = async () =>
+      (await readDocumentLock(app.adapter, DOC))?.heldForSeconds ?? -1;
+    expect(await read()).toBeGreaterThanOrEqual(0);
+    await new Promise(done => setTimeout(done, 2_100));
+    await renewDocumentLock(app.adapter, DOC, token);
+    expect(await read()).toBeGreaterThanOrEqual(1);
+    expect(await read()).toBeLessThan(30);
+  });
+
   it("does not let a non-owner release somebody else's claim", async () => {
     const app = await boot(d);
     await claim(app, ADA);

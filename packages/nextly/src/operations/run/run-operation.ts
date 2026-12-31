@@ -40,6 +40,7 @@ import {
   approvalRequestsNeedSignIn,
   approvalsNotAvailable,
   operationDoorRefused,
+  operationNotConfirmed,
   operationPageOnly,
   operationPlanChanged,
   operationStoppedAtChangedTarget,
@@ -82,6 +83,7 @@ import type {
   ApprovalRequestRef,
 } from "./approval";
 import { makePlan } from "./plan";
+import { isRefusal } from "./refusal";
 import { boundedSite } from "./site-boundary";
 import {
   RUN_EXIT_CODES,
@@ -207,6 +209,13 @@ function requestProblem(
   return undefined;
 }
 
+/** How a run ends that its operation's own code ended with `error`: refused where that says so. */
+const endedBy = (
+  error: unknown,
+  plan: OperationPlan | null = null
+): OperationRunOutcome =>
+  ended(isRefusal(error) ? "refused" : "failed", { error, ...withPlan(plan) });
+
 /**
  * The plan for this run, or null for an operation that makes none (a plain
  * read); or the failure that stopped planning.
@@ -216,19 +225,22 @@ async function planFor(
   context: OperationContext,
   input: unknown,
   made: PlansMade
-): Promise<{ plan: OperationPlan | null } | { outcome: OperationRunOutcome }> {
+): Promise<
+  | { plan: OperationPlan | null; foretold?: unknown }
+  | { outcome: OperationRunOutcome }
+> {
   if (op.plan === undefined) return { plan: null };
   let phase: Phase<OperationContext> | undefined;
   try {
     // Inside the `try`: a door's handle that can't be read ends the plan as
     // a failure, never as a throw out of the run.
-    phase = inPhase(context, "plan");
+    phase = inPhase(context, "plan", op);
     const draft = await op.plan(phase.context, input);
     const plan = makePlan(op, input, draft);
     made.latest = plan;
-    return { plan };
+    return { plan, foretold: draft.foretold };
   } catch (error) {
-    return { outcome: ended("failed", { error }) };
+    return { outcome: endedBy(error) };
   } finally {
     await phase?.close();
   }
@@ -255,6 +267,11 @@ function contextFor(
     ...(runs === undefined ? {} : { runs }),
     ...(approvals === undefined ? {} : { approvals }),
     ...(apiKeys === undefined ? {} : { apiKeys }),
+    // Only of a run on this machine: no other door has a terminal to speak of.
+    ...(request.atTerminal === true && request.door === "local"
+      ? { atTerminal: true as const }
+      : {}),
+    ...(request.byAgent === true ? { byAgent: true as const } : {}),
   };
   if (access.kind === "project") {
     // Project work reads the project's own files: the configuration file the caller named, where
@@ -409,7 +426,8 @@ const NOTHING_HELD = (): Promise<undefined> => Promise.resolve(undefined);
  */
 function inPhase<C extends OperationContext>(
   given: C,
-  phase: "plan" | "run"
+  phase: "plan" | "run",
+  op: Pick<RunnableOperation, "savesDraftsOnly">
 ): Phase<C> {
   // A plan reads only: the runs and approval requests it is given can be read, never steered or
   // withdrawn.
@@ -423,6 +441,7 @@ function inPhase<C extends OperationContext>(
     phase,
     access: context.access,
     ...(plan?.version === undefined ? {} : { version: plan.version }),
+    ...(op.savesDraftsOnly === true ? { savesDraftsOnly: true } : {}),
   });
   return { context: { ...context, site: handle.site }, close: handle.close };
 }
@@ -768,7 +787,7 @@ async function outcomeOf(
 
   const planned = await planFor(op, context, ready.input, made);
   if ("outcome" in planned) return planned.outcome;
-  const { plan } = planned;
+  const { plan, foretold } = planned;
 
   // Compared before the rules are asked about the run: a run bound to a plan
   // whose target changed never asks to go ahead. A plan is made for every
@@ -797,7 +816,9 @@ async function outcomeOf(
   if ("outcome" in answer) return answer.outcome;
   // A dry run goes no further: its plan is for the person who asked, or the
   // one who would approve it.
-  if (request.dryRun === true) return ended("planned", withPlan(plan));
+  if (request.dryRun === true) {
+    return ended("planned", { ...withPlan(plan), result: foretold ?? null });
+  }
   if (answer.kind === "hold") {
     return ended("held", { approval: answer.approval, ...withPlan(plan) });
   }
@@ -808,6 +829,8 @@ async function outcomeOf(
   if (op.pageOnly === true && request.approvedRun?.via !== "page-decision") {
     return ended("refused", { error: operationPageOnly(op.command) });
   }
+  const unconfirmed = await notConfirmed(op, plan, dependencies);
+  if (unconfirmed !== undefined) return unconfirmed;
   made.ran = plan;
   return ranToEnd(
     op,
@@ -817,6 +840,24 @@ async function outcomeOf(
     dependencies,
     made
   );
+}
+
+/**
+ * What ends a run whose plan asks a person something, unless they said yes to it: a no, nobody to
+ * ask, or asking that failed. Undefined for a yes, and for a run that asks nothing.
+ */
+async function notConfirmed(
+  op: RunnableOperation,
+  plan: OperationPlan | null,
+  { confirm }: OperationRunDependencies
+): Promise<OperationRunOutcome | undefined> {
+  if (plan?.asks === undefined) return undefined;
+  try {
+    if ((await confirm?.(plan)) === true) return undefined;
+  } catch (error) {
+    return ended("failed", { error });
+  }
+  return ended("refused", { error: operationNotConfirmed(op.command) });
 }
 
 /**
@@ -926,7 +967,7 @@ async function ranToEnd(
   try {
     // Inside the `try`, as for the plan: a handle that can't be read ends
     // the run as a failure, with its plan.
-    phase = inPhase(withHandOver(op, context, sink), "run");
+    phase = inPhase(withHandOver(op, context, sink), "run", op);
     ran = { threw: false, result: await op.run(phase.context, input) };
   } catch (error) {
     ran = { threw: true, error };
@@ -942,9 +983,7 @@ async function ranToEnd(
       made
     );
   }
-  if (ran.threw) {
-    return ended("failed", { error: ran.error, ...withPlan(context.plan) });
-  }
+  if (ran.threw) return endedBy(ran.error, context.plan);
   if (op.long) {
     return startedRun(op, context, ran.result, dependencies);
   }

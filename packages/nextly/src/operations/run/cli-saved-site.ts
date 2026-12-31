@@ -53,6 +53,7 @@ import {
   documentJobOf,
   documentPlanOf,
   endedEarly,
+  hasResult,
   planLines,
   type ShownPlan,
 } from "./cli-outcome";
@@ -276,7 +277,7 @@ export async function savedSiteOutcome(
     const ending = await heldEnding(command, operation, site, answer, deps);
     return {
       exitCode: ending.exitCode,
-      result: answer.status === "done" ? (answer.result ?? null) : null,
+      result: hasResult(answer.status) ? (answer.result ?? null) : null,
       errors: ending.errors,
       target,
       actor,
