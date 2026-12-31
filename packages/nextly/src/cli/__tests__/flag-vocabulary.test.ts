@@ -152,6 +152,8 @@ const WRITES = [
   "api-keys request",
   "approvals reject",
   "build",
+  "content create",
+  "content update",
   "db:sync",
   "events abandon",
   "generate:manifest",

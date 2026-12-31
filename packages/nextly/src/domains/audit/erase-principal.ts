@@ -161,14 +161,17 @@ export async function reportPrincipalDeleted(
     // Refused before anything is marked: a handle that is not a plugin
     // transaction's names no transaction to hold the lock.
     const link = linkedTransaction(options.tx, OPERATION);
-    // Marked, and the report's work started on the transaction, before this
-    // awaits anything, the table probe included. A delivery record the plugin
-    // started alongside the report then finds the lock held and waits for the
-    // report's statements (`runContained`). Marked any later, a record arriving
-    // meanwhile wrote beside the report on the same connection, and its failed
-    // insert aborted the transaction under the report's next statement.
+    // Marked, and the report's turn taken on the transaction's queue of
+    // contained work, before this awaits anything, the table probe included.
+    // A write naming a person made in the plugin's flow takes its turn on the
+    // same queue (`runLockedWrite`), so whichever was asked first finishes
+    // before the other writes: a record already under way is written first
+    // and erased by the report, and one asked after waits for the report and
+    // is written erased. Contained, the report's own failure is rolled back
+    // to its savepoint and leaves such a record whole, and a record's failure
+    // leaves the report whole; the report's error still reaches the plugin.
     markHoldsDeletionLock(options.tx as object);
-    await link.run(async tx => {
+    await link.runContained(async tx => {
       // Asked on the transaction's connection, which it holds by now.
       const through = adapter.tableExistsThrough?.bind(adapter);
       const exists = through

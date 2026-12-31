@@ -21,6 +21,8 @@ export type ValidationPublicData = {
     message: string;
     /** The language the issue is in, where it is about one language's own value. */
     locale?: string;
+    /** What to give there instead, where that can be said. */
+    needs?: string;
   }>;
   /**
    * What a description was made from, where it was refused for want of approval alone: the
@@ -249,6 +251,17 @@ export type StaleVersionPublicData = {
 };
 
 /**
+ * What an agent is told of the same refusal: who and when, and not the version the document has now,
+ * so that it reads the document again rather than send its change over work it hasn't seen.
+ *
+ * @experimental
+ */
+export type StaleForAgentPublicData = Omit<
+  StaleVersionPublicData,
+  "currentVersion"
+>;
+
+/**
  * What an update refused for saying neither which version it was made from
  * nor that it overwrites tells its caller: the keys that say either, so a
  * client can be told how to send one. `revsKey` only where the update names
@@ -420,8 +433,34 @@ export type ConnectionsEndingPublicData = {
   failed: string[];
 };
 
+/**
+ * Beside what an error of a site's command door tells: the run ended as refused, with nothing
+ * changed, where its code alone (a stale entry) could be a run's that failed.
+ *
+ * @experimental
+ */
+export interface RunRefusedPublicData {
+  readonly runRefused: true;
+}
+
+/**
+ * Why a save that may only leave a draft was refused, beside the refusal's words: somebody has the
+ * document open in the admin, the save would change what visitors see, the caller may not save it, or
+ * it would write over a text for good, which is asked for at a terminal alone.
+ *
+ * @experimental
+ */
+export type DraftRefusalPublicData = {
+  draftRefusal:
+    | "open-in-admin"
+    | "would-go-live"
+    | "not-allowed"
+    | "for-a-person";
+};
+
 export type PublicData =
   | ValidationPublicData
+  | DraftRefusalPublicData
   | StartFailurePublicData
   | ConnectionsEndingPublicData
   | JobActionRefusalPublicData
@@ -430,6 +469,7 @@ export type PublicData =
   | StoppedSavePublicData
   | RefusedPartwayPublicData
   | StaleVersionPublicData
+  | StaleForAgentPublicData
   | VersionRequiredPublicData
   | SampleContentPublicData
   | RemovedFromCodePublicData
@@ -447,4 +487,5 @@ export type PublicData =
   | ProtocolVersionPublicData
   | ApprovalBlockedPublicData
   | PlanItemsPublicData
+  | RunRefusedPublicData
   | undefined;

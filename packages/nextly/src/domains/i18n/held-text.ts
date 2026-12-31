@@ -7,8 +7,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 
-import { isRichTextValue } from "@nextlyhq/blocks-engine";
-
+import { blocksEngine } from "../../shared/lib/blocks-engine-on-demand";
 import { namesGuardedInOtherFieldGroups } from "../../shared/lib/field-level-registry/registry";
 import { idForKind } from "../../shared/lib/id-for-kind";
 import { isPlainObject as isPlainRecord } from "../../shared/lib/plain-copy";
@@ -211,10 +210,12 @@ function doubtedIn(
 
 /**
  * Whether `value` is a rich text document and nothing beside it, so one text value: a container's
- * text is under its fields' names or its rows' ids, and a list of nodes is under neither.
+ * text is under its fields' names or its rows' ids, and a list of nodes is under neither. The
+ * engine is reached through `blocksEngine()`, not imported at the top, so that importing `nextly`
+ * does not load the engine's root entry before any text is held.
  */
 const isRichTextAlone = (value: Record<string, unknown>): boolean =>
-  isRichTextValue(value) && Object.keys(value).length === 1;
+  blocksEngine().isRichTextValue(value) && Object.keys(value).length === 1;
 
 /**
  * `value`, where it is a record, and every record it holds, at any depth; a rich text document is

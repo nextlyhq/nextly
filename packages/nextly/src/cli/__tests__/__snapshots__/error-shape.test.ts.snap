@@ -1120,6 +1120,49 @@ exports[`each code, as a command ends with it > CONFIG_TOOLING_UNAVAILABLE 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/config-tooling-unavailable  (CONFIG_TOOLING_UNAVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > CONTENT_FOR_GOOD_NEEDS_PERSON 1`] = `
+"✗ A text is written over for good (--replace-for-good) only at a terminal on the site's own machine, where the command line asks first, and not where a coding tool says that it runs the command. Nothing was saved. Change parts of the text with richText and its edits instead, or change it in the admin.
+  Why:  What it says now couldn't be had back, so a run with no terminal, one that says a coding tool makes it, an API key's and one through a saved site don't write over it.
+  Next: Change parts of the text with \`richText\` and its \`edits\`, or have a person write over it in the admin, or at a terminal on the site's own machine.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-for-good-needs-person  (CONTENT_FOR_GOOD_NEEDS_PERSON)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_INPUT_NOT_VALID 1`] = `
+"✗ What was given can't be saved as it is. Nothing was saved.
+  Why:  fields.title: Must be at most 60 characters.
+        fields.servings: This is text, and the field takes a number. Needs: a number, such as 4.
+  Next: Correct each of these and run the command again. \`nextly content describe\` says what every field takes.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-input-not-valid  (CONTENT_INPUT_NOT_VALID)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_OPEN_IN_ADMIN 1`] = `
+"✗ Sara has it open in the admin since 2026-12-28 09:14 UTC. Try later, or ask them to close it.
+  Why:  Whoever has it open would lose their work, or write over this change, if both were saved.
+  Next: Run the command again once it is closed in the admin.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-open-in-admin  (CONTENT_OPEN_IN_ADMIN)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_SAVE_NOT_ALLOWED 1`] = `
+"✗ You may not save this. Nothing was saved.
+  Why:  The permission is there, and the collection's or the Single's own rule on who may create or change it says no.
+  Next: Ask somebody who may change it, or run the command as them.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-save-not-allowed  (CONTENT_SAVE_NOT_ALLOWED)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_TEXT_NOT_KEPT 1`] = `
+"✗ A text would be written over that couldn't be had back. Nothing was saved.
+  Why:  richText.body: A draft somebody left waiting would be written over here, and its text couldn't be had back. Needs: edits that leave the rest of it as it is; to do it all the same, --replace-for-good, given at a terminal on the site's own machine.
+  Next: Change parts of the text with \`richText\` and its \`edits\`, or, at a terminal on the site's own machine, add \`--replace-for-good\` to write over it all the same.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-text-not-kept  (CONTENT_TEXT_NOT_KEPT)"
+`;
+
+exports[`each code, as a command ends with it > CONTENT_WOULD_GO_LIVE 1`] = `
+"✗ This would change what visitors see, and only a draft can be saved here. Nothing was saved.
+  Why:  These commands save drafts and never publish. Whether a change waits as a draft is the collection's or the Single's own setting.
+  Next: Make the change in the admin, or keep drafts with \`status: true\` and \`versions: { drafts: true }\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-would-go-live  (CONTENT_WOULD_GO_LIVE)"
+`;
+
 exports[`each code, as a command ends with it > CORE_DESTRUCTIVE_CHANGE_DECLINED 1`] = `
 "✗ Core schema reconciliation aborted: destructive operations were not confirmed.
   Why:  drops column 'nextly_users.legacy_role'
@@ -2076,6 +2119,13 @@ exports[`each code, as a command ends with it > OPERATION_NEEDS_PERSON 1`] = `
   Why:  An operation on the site's data runs as a person, held to their permissions; it never runs with access checks off.
   Next: On a database on this machine, create the first administrator on the admin's setup page or with \`nextly users:create-admin\`, then run it again.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-needs-person  (OPERATION_NEEDS_PERSON)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_NOT_CONFIRMED 1`] = `
+"✗ \`nextly content update\` was not answered yes, so nothing was changed.
+  Why:  What this run would do can't be undone, so it goes ahead only once it was shown at the terminal and answered y there. Enter and the end of input are no, and --yes never answers it.
+  Next: Run the command again and answer y, or add --dry-run to see what it would do without being asked.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-not-confirmed  (OPERATION_NOT_CONFIRMED)"
 `;
 
 exports[`each code, as a command ends with it > OPERATION_NOT_TRUSTED 1`] = `
@@ -3244,6 +3294,13 @@ exports[`each code, as a command ends with it > SNAPSHOT_WITHOUT_ENTITIES 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/snapshot-without-entities  (SNAPSHOT_WITHOUT_ENTITIES)"
 `;
 
+exports[`each code, as a command ends with it > STALE_VERSION 1`] = `
+"✗ This change was made from revision 12. Sara changed it at 2026-12-28 09:14 UTC, and its revision is 13 now.
+  Why:  A change is saved only over the revision it was made from, so that nobody's later work is overwritten.
+  Next: Read it again with \`nextly content get\` and \`--draft\`, make your change on that, and give its \`_rev\` as \`--rev\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/stale-version  (STALE_VERSION)"
+`;
+
 exports[`each code, as a command ends with it > SYNC_CONFIRMATION_REQUIRED 1`] = `
 "✗ \`db:sync --promote posts\` changed nothing: it asks before it changes anything.
   Why:  No terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set), and \`--yes\` was not given.
@@ -3402,6 +3459,13 @@ exports[`each code, as a command ends with it > USER_ROLE_UNSUPPORTED 1`] = `
   Why:  \`nextly users create\` makes the first administrator, so it takes \`--role admin\` alone. Other accounts are added in the admin.
   Next: Run it with \`--role admin\`, or add the account from the admin's Users screen.
   Docs: https://nextlyhq.com/docs/cli/errors/user-role-unsupported  (USER_ROLE_UNSUPPORTED)"
+`;
+
+exports[`each code, as a command ends with it > VERSION_REQUIRED 1`] = `
+"✗ Read it with draft first and give its _rev as rev, so that no later change of somebody else is overwritten.
+  Why:  A change is saved only over the revision it was made from, so that nobody's later work is overwritten.
+  Next: Read it again with \`nextly content get\` and \`--draft\`, make your change on that, and give its \`_rev\` as \`--rev\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/version-required  (VERSION_REQUIRED)"
 `;
 
 exports[`each code, as a command ends with it > WIDGET_GENERATE_CANCELLED 1`] = `

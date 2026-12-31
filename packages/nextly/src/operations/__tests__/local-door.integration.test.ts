@@ -34,6 +34,7 @@ import {
   minute,
 } from "../../cli/__tests__/helpers/local-people";
 import { dryRunLines } from "../../cli/dry-run";
+import { defineCollection, text } from "../../config";
 import type { ResolvedPerson } from "../../cli/local-owner/person";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import { CliError } from "../../cli/errors/cli-error";
@@ -74,7 +75,16 @@ import {
 } from "./local-door-fixtures";
 import { NO_ROWS, spiesOf } from "./run-fixtures";
 
-const CONFIG = { collections: FIXTURE_COLLECTIONS };
+/** Keeps drafts, so the operations that save content have an entry to plan against. */
+const DRAFTS = defineCollection({
+  slug: "fixture-drafts",
+  dbName: "opld_fixture_drafts",
+  status: true,
+  versions: { drafts: true },
+  fields: [text({ name: "title" })],
+});
+
+const CONFIG = { collections: [...FIXTURE_COLLECTIONS, DRAFTS] };
 
 /** A statement that changes something, as its caller wrote it. */
 const WRITES =
@@ -127,7 +137,7 @@ function codeOf(outcome: OperationRunOutcome): string | undefined {
  * the posts and nothing more; one post, "Spring menu"; and the operations.
  */
 async function install(dialect: TestDialect, world: LocalWorld = {}) {
-  t = await createTestNextly({ dialect, collections: FIXTURE_COLLECTIONS });
+  t = await createTestNextly({ dialect, collections: CONFIG.collections });
   const n = t;
   await account(n, "ada", "Ada", minute(1));
   await makeSuperAdmin(n, "ada");
@@ -381,6 +391,23 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     });
     inputs["media.upload"] = { file: mediaFile };
     inputs["media.delete"] = { id: mediaItem.id };
+    // A new entry, and a change of one that is there, from the revision it has.
+    const { slug: drafts } = DRAFTS;
+    const { item: draft } = await n.nextly.create({
+      collection: drafts,
+      data: { title: "Autumn", status: "published" },
+    });
+    const { id: draftId, _rev: rev } = draft as { id: string; _rev?: string };
+    inputs["content.create"] = {
+      collection: drafts,
+      fields: { title: "Winter" },
+    };
+    inputs["content.update"] = {
+      collection: drafts,
+      id: draftId,
+      rev,
+      fields: { title: "Late autumn" },
+    };
     // A dry run of the locked create is refused at the access step for Ed,
     // not Ada; the sweep runs as Ada, so it is planned like the rest.
     // The operations this door runs: one on a site's door alone (`approvals.reject`) is refused

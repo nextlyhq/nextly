@@ -28,7 +28,7 @@ import { commandLists } from "../../operations/list-commands";
 import { mayWrite } from "../../operations/start-up-checks";
 import { withDryRun } from "../dry-run";
 
-import { addInputFlags, inputTakes } from "./input-flags";
+import { addInputFlags, inputTakes, type ValueFlag } from "./input-flags";
 
 /**
  * What an operation declares that decides its command's flags: its input schema, where given,
@@ -53,6 +53,8 @@ export type FlaggedOperation = Pick<
   > & {
     /** Fields its command puts into the input itself, which take no flag (`input-flags.ts`). */
     readonly preset?: Readonly<Record<string, string>>;
+    /** The fields of its collection or Single whose values it takes as flags (`input-flags.ts`). */
+    readonly valueFlags?: readonly ValueFlag[];
   };
 
 /** The help line each flag carries on every command that takes it. */

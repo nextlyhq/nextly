@@ -434,6 +434,7 @@ export function refuseSaveGoingLive(
     message: save.hasLifecycle
       ? "This would change what visitors see, and only a draft can be saved here. Nothing was saved."
       : "Nothing can be saved here as a draft: Draft/Published is off, so visitors would see the change at once. Nothing was saved.",
+    data: { draftRefusal: "would-go-live" },
     logContext: { reason: "save-would-go-live", ...logContext },
   });
 }

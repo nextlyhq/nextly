@@ -57,6 +57,7 @@ import {
   isProductionRuntime,
   showBuilderProductionNotice,
 } from "../../shared/builder-refusal";
+import { loadBlocksEngineWhereRequireCannot } from "../../shared/lib/blocks-engine-on-demand";
 import type { DatabaseInstance } from "../../types/database-operations";
 import { container } from "../container";
 import { withDevelopmentStartSchemaLock } from "../development-start-schema-lock";
@@ -142,6 +143,10 @@ export async function registerServicesOnce(
   config: NextlyServiceConfig,
   options: RegisterServicesOptions
 ): Promise<void> {
+  // Where this Node can't `require` an ES module, the blocks engine core loads
+  // on demand can only come through `import()`: loaded first, before any
+  // service can ask for it. Elsewhere this loads nothing.
+  await loadBlocksEngineWhereRequireCannot();
   const {
     transformedConfig,
     transformedPlugins,
@@ -782,7 +787,7 @@ export async function registerServicesOnce(
           storedMeta
         ),
       // In production, until the install has an administrator, setup needs a
-      // token: an install with none gets one here, printed once to this output.
+      // token: this output says how to get one, and never holds one.
       async () => {
         if (env.NODE_ENV !== "production") return;
         const { superAdminRoleHeld } = await import(

@@ -146,6 +146,11 @@ describe("View all pins", () => {
       "/admin/collections/archive"
     );
     expect(rows[0]).toHaveTextContent("Collection · pinned");
+    // The whole collection is drawn as the Content panel's Pinned draws it, a
+    // list; the entry keeps the Continue card's document icon, so the two
+    // are told apart at a glance and not only by the line under them.
+    expect(rows[0]!.querySelector("svg")).toHaveClass("lucide-list");
+    expect(rows[1]!.querySelector("svg")).toHaveClass("lucide-database");
 
     await user.click(
       within(rows[0]!).getByRole("button", { name: "Unpin Archive" })
