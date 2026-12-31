@@ -121,7 +121,9 @@ export async function probePipeline(
  * same place. Both of the budget's checks stand between the cache and the
  * call, so no model is asked without them. A run refused before it was
  * gathered, or by the budget before its request was sent, is recorded as
- * refused; one that fails after is recorded as failed, with what the model had used by then. The run's span starts first and ends with the record.
+ * refused; one that fails after is recorded as failed, with what the model had
+ * used by then, which core is told too. The run's span starts first and ends
+ * with the record.
  */
 export async function runPipeline(
   run: PipelineRun,
