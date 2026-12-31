@@ -20,6 +20,7 @@
  *
  * @module domains/ai/ai-run-suggestions
  */
+import { NextlyError } from "../../errors/nextly-error";
 import { mayChangeField } from "../../plugins/entry-write-access";
 import { fieldMayKeepPartsBack } from "../../plugins/field-parts-rules";
 import type { PluginRouteIdentity } from "../../plugins/routes/route-types";
@@ -28,12 +29,15 @@ import { canonicalJson } from "../../shared/lib/canonical-json";
 import { env } from "../../shared/lib/env";
 import { keyedDigest } from "../../shared/lib/keyed-digest";
 import { isPlainObject } from "../../shared/lib/plain-copy";
+import type { AuthUserId } from "../../types/auth";
 import { readDocumentIn } from "../i18n/pipeline/document-access";
 
 import type {
   AIRunDocument,
+  AIRunDraftSaved,
   AIRunSuggestionPlace,
   AIRunTarget,
+  AISaveWithin,
   AISuggestionRead,
 } from "./ai-contract";
 import {
@@ -44,6 +48,7 @@ import {
   refusePartsWithEditRules,
   refuseSharedWhileLive,
 } from "./ai-result-place";
+import { editGoesLive, placeToAccept } from "./ai-run-drafts";
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -125,6 +130,17 @@ export interface AISuggestionAsked {
   readonly madeFor: string | null;
 }
 
+/** @experimental What somebody is shown of a suggestion beside it. */
+export interface AISuggestionShown {
+  /** Its field's value as it stands now, any waiting draft in place. */
+  readonly current: unknown;
+  /**
+   * Whether a person's accept of it is live at once, since the entry keeps no draft of a change. Say
+   * so to them before they accept.
+   */
+  readonly goesLive: boolean;
+}
+
 /**
  * @experimental Of the suggestions `asked` about one entry, what `identity` is shown: each one's
  * field as it stands now, any waiting draft in place, or null for a suggestion they aren't to be
@@ -141,7 +157,7 @@ export async function aiSuggestionsShownTo(
   identity: PluginRouteIdentity,
   { collection, id }: { readonly collection: string; readonly id: string },
   asked: readonly AISuggestionAsked[]
-): Promise<readonly ({ readonly current: unknown } | null)[]> {
+): Promise<readonly (AISuggestionShown | null)[]> {
   const { user, authenticatedScope } = identity;
   const shown = await readDocumentIn(
     { kind: "collection", slug: collection, id },
@@ -151,6 +167,8 @@ export async function aiSuggestionsShownTo(
   );
   if (shown === null) return asked.map(() => null);
   const stored = await storedEntry(collection, id);
+  // The entry's own answer, the same for each of its suggestions, and asked where none waits too.
+  const goesLive = await editGoesLive(collection, shown);
   // Every rule is asked, whatever another answers, so an answer's time doesn't tell them apart.
   const isShown = async (each: AISuggestionAsked) => {
     const { field, proposed, reads, madeFor } = each;
@@ -174,7 +192,9 @@ export async function aiSuggestionsShownTo(
   };
   const answers = await Promise.all(
     (asked.length > 0 ? asked : [NOTHING_WAITS]).map(async each =>
-      (await isShown(each)) ? { current: shown[each.field] ?? null } : null
+      (await isShown(each))
+        ? { current: shown[each.field] ?? null, goesLive }
+        : null
     )
   );
   return asked.length > 0 ? answers : [];
@@ -187,6 +207,55 @@ const NOTHING_WAITS: AISuggestionAsked = {
   reads: [{ field: "id", mark: "" }],
   madeFor: null,
 };
+
+/** @experimental A suggestion a person may accept: its field as they are shown it, and the save that accepts it. */
+export interface AISuggestionToAccept extends AISuggestionShown {
+  /**
+   * Save the value proposed into the field as the person's own save, over the entry as `current` was
+   * read: refused as stale where it was saved since. It is a draft of theirs, and refused with nothing
+   * saved where it would change what visitors see; where `goesLive`, it is live at once, so call it
+   * then only for somebody who was told that. What they may not change is kept back and named.
+   * `within` is written in the save's own transaction: both stand, or neither does.
+   */
+  save(within?: AISaveWithin): Promise<AIRunDraftSaved>;
+}
+
+/**
+ * @experimental One suggestion for `identity` to accept, or null where they aren't to be told of it
+ * (`aiSuggestionsShownTo`).
+ *
+ * An API key is refused, whatever it may do for its owner. That nobody else acts for the person is
+ * the route's to ask.
+ */
+export async function aiSuggestionToAccept(
+  identity: PluginRouteIdentity,
+  entry: { readonly collection: string; readonly id: string },
+  asked: AISuggestionAsked
+): Promise<AISuggestionToAccept | null> {
+  // The person's identity as a route resolved it, its verified claims included.
+  const { user, authenticatedScope } = identity;
+  if (authenticatedScope !== undefined) {
+    throw NextlyError.personOnly({
+      doing: "accept an AI suggestion",
+      logContext: { reason: "ai-suggestion-accept-by-a-key" },
+    });
+  }
+  const [shown] = await aiSuggestionsShownTo(identity, entry, [asked]);
+  if (!shown) return null;
+  const { field, proposed } = asked;
+  const place = await placeToAccept(
+    {
+      as: "user",
+      user: { ...user, id: user.id as AuthUserId, email: user.email ?? "" },
+    },
+    { ...entry, field }
+  );
+  return Object.freeze({
+    current: place.entry[field] ?? null,
+    goesLive: place.goesLive,
+    save: (within?: AISaveWithin) => place.save(proposed, within),
+  });
+}
 
 /** What the marks' key is derived for, that use alone. */
 const MARK_KEY_INFO = "nextly ai suggestion read";

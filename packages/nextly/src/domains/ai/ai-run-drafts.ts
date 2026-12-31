@@ -7,25 +7,36 @@
  * the site's hooks judge it, an edit made meanwhile refuses it, and nothing of it is ever live. What
  * the person may not change is kept back and named.
  *
+ * A person's accept of a suggestion is the same save (`placeToAccept`), held to a draft too, but where
+ * the entry keeps none: there it is their own live save.
+ *
  * @module domains/ai/ai-run-drafts
  */
 import { getService } from "../../di/service-access";
 import { createErrorFromResult } from "../../direct-api/namespaces/helpers";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
+import { databaseBinderOf } from "../../plugins/plugin-database-binder";
 import type { ServiceOpts } from "../../plugins/service-opts";
 import { addressableFields } from "../../shared/addressable-fields";
+import { withOnWritten, type OnWritten } from "../../shared/lib/on-written";
 import { askKeptBack } from "../collections/services/kept-back";
-import { refuseSaveGoingLive } from "../versions/draft-hold";
+import {
+  refuseSaveGoingLive,
+  savesLive,
+  type SaveAboutToWrite,
+} from "../versions/draft-hold";
 import { schemaDraftSplit } from "../versions/draft-split-eligibility";
 
 import type {
   AIRunDocument,
   AIRunDraftSaved,
   AIRunTarget,
+  AISaveWithin,
 } from "./ai-contract";
 import {
   asCaller,
+  collectionAt,
   entryAt,
   fieldAt,
   placeOf,
@@ -48,38 +59,78 @@ export async function admitRunDraft(
   target: AIRunTarget | null
 ): Promise<AdmittedDraft> {
   const place = placeOf(target, "draft");
-  const { holds, required, at } = await heldPlace(place);
+  const judged = await judgedPlace(place, "draft");
+  // Where no draft waits in the collection at all, the entry isn't read.
+  refuseSaveGoingLive(editOver(judged), { ...place });
   const { entry, version } = await entryAt(caller, place, "draft");
-  refuseSaveGoingLive(
-    {
-      hold: holds,
-      hasLifecycle: true,
-      before: {
-        mainStatus: entry.status,
-        ownStatus: null,
-        locale: null,
-        defaultLocale: null,
-        perLanguageStatus: false,
-      },
-      writtenStatus: undefined,
-      changesLiveShared: false,
-    },
-    { ...place }
-  );
-  await refuseSharedWhileLive({ ...place, id: entry.id }, at, "draft");
+  refuseSaveGoingLive(editOver(judged, entry), { ...place });
+  await refuseSharedWhileLive({ ...place, id: entry.id }, judged.at, "draft");
   return Object.freeze({
     entry,
     save: (value: unknown) =>
-      saveDraft(
+      saveInto(
         caller,
         { ...place, id: entry.id },
-        { entry, version, required, value }
+        { entry, version, required: judged.required, value, staysDraft: true }
       ),
   });
 }
 
-/** Save `value` into its place, as the caller, over the version the run was admitted on. */
-async function saveDraft(
+/** A place for a person's own save of a value they accept. */
+export interface PlaceToAccept {
+  readonly entry: AIRunDocument;
+  /** Whether the save is live at once (`editGoesLive`). */
+  readonly goesLive: boolean;
+  /** Save `value` into the field, `within` written in the same transaction. */
+  save(value: unknown, within?: AISaveWithin): Promise<AIRunDraftSaved>;
+}
+
+/**
+ * The place a person accepts a value into, judged and read as them. Where the entry keeps a draft of
+ * a change, the save is held to one, as a run's is. Where it keeps none, it is their ordinary save,
+ * live at once, which their own permissions and the entry's rules judge as any edit of theirs there;
+ * `goesLive` says so before it is made.
+ */
+export async function placeToAccept(
+  caller: ServiceOpts,
+  place: ResultPlace
+): Promise<PlaceToAccept> {
+  const judged = await judgedPlace(place, "accept");
+  const { entry, version } = await entryAt(caller, place, "accept");
+  const goesLive = savesLive(editOver(judged, entry));
+  return Object.freeze({
+    entry,
+    goesLive,
+    save: (value: unknown, within?: AISaveWithin) =>
+      saveInto(
+        caller,
+        { ...place, id: entry.id },
+        {
+          entry,
+          version,
+          required: judged.required,
+          value,
+          staysDraft: !goesLive,
+          within,
+        }
+      ),
+  });
+}
+
+/**
+ * Whether an edit of `entry`, as its editor reads it, is live at once: its collection has
+ * Draft/Published off, or the entry is published and its collection keeps no drafts beside one.
+ */
+export async function editGoesLive(
+  collection: string,
+  entry: Readonly<Record<string, unknown>>
+): Promise<boolean> {
+  const drafts = await draftsOf(await collectionAt(collection));
+  return savesLive(editOver(drafts, entry));
+}
+
+/** Save `value` into its place, as the caller, over the version the place was judged on. */
+async function saveInto(
   caller: ServiceOpts,
   place: ResultPlace,
   save: {
@@ -87,9 +138,14 @@ async function saveDraft(
     version: string;
     required: ReadonlySet<string>;
     value: unknown;
+    /** Whether the save is refused where it would change what visitors see. */
+    staysDraft: boolean;
+    /** What the plugin the save is made for writes in its transaction. */
+    within?: AISaveWithin;
   }
 ): Promise<AIRunDraftSaved> {
   const { collection, id, field } = place;
+  const { within } = save;
   if (save.value === undefined) {
     throw NextlyError.externalService({
       publicMessage: "The AI task gave no result. Nothing was saved.",
@@ -103,53 +159,113 @@ async function saveDraft(
     shown: save.entry,
     required: save.required,
   });
+  let written = within === undefined;
+  const onWritten =
+    within &&
+    writing(within, () => {
+      written = true;
+    });
   const result = await asCaller(caller, resolved =>
     getService("collectionsHandler").updateEntry(
-      {
-        collectionName: collection,
-        entryId: id,
-        user: resolved.user,
-        overrideAccess: false,
-        authenticatedScope: resolved.authenticatedScope,
-        actor: resolved.actor,
-        context,
-        depth: 0,
-        staysDraft: true,
-      },
+      withOnWritten(
+        {
+          collectionName: collection,
+          entryId: id,
+          user: resolved.user,
+          overrideAccess: false,
+          authenticatedScope: resolved.authenticatedScope,
+          actor: resolved.actor,
+          context,
+          depth: 0,
+          staysDraft: save.staysDraft,
+        },
+        onWritten
+      ),
       { [field]: save.value, [DOCUMENT_VERSION_KEY]: save.version }
     )
   );
   if (!result.success) throw createErrorFromResult(result);
+  // A save that found nothing to write skips it, and then nothing was saved to write beside.
+  if (!written) {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-save-without-what-goes-with-it", ...place },
+    });
+  }
   return Object.freeze({ keptBack: Object.freeze([...keptBack()]) });
 }
 
 /**
- * Refuse a collection no draft can wait in, and a field a result can't be written to. Answers whether
- * a change to a live entry there waits as a draft, and which fields inside the field a row needs.
+ * `within` as the save runs it, `done` told once it has. Refused before anything is saved where its
+ * database is no plugin's.
  */
-async function heldPlace(place: ResultPlace): Promise<{
-  holds: boolean;
-  required: ReadonlySet<string>;
-  at: Awaited<ReturnType<typeof fieldAt>>;
-}> {
-  const { field } = place;
-  const at = await fieldAt(place, "draft");
-  const { view, declared } = at;
-  if (view.status !== true) {
-    refuseSaveGoingLive(
-      {
-        hold: false,
-        hasLifecycle: false,
-        writtenStatus: undefined,
-        changesLiveShared: false,
-      },
-      { ...place }
-    );
-  }
-  await refusePartsWithEditRules(place, "draft");
+function writing(within: AISaveWithin, done: () => void): OnWritten {
+  const bind = databaseBinderOf(within.db);
+  return async tx => {
+    await bind(tx, db => within.write(db));
+    done();
+  };
+}
+
+/** Whether a collection has Draft/Published, and whether a change to a live entry there waits as a draft. */
+interface Drafts {
+  readonly hasLifecycle: boolean;
+  readonly holds: boolean;
+}
+
+/** Judged once for a run, an accept, and what somebody is told before one. */
+async function draftsOf(
+  view: Awaited<ReturnType<typeof collectionAt>>
+): Promise<Drafts> {
   return {
+    hasLifecycle: view.status === true,
     holds: (await schemaDraftSplit(view)).eligible,
-    required: new Set(requiredInside(declared, field)),
+  };
+}
+
+/** An edit that names no status, as it is told before it is made: over `entry`, or of the collection alone. */
+function editOver(
+  { hasLifecycle, holds }: Drafts,
+  entry?: Readonly<Record<string, unknown>>
+): SaveAboutToWrite {
+  return {
+    hold: holds,
+    hasLifecycle,
+    ...(entry === undefined
+      ? {}
+      : {
+          before: {
+            mainStatus: entry.status,
+            ownStatus: null,
+            locale: null,
+            defaultLocale: null,
+            perLanguageStatus: false,
+          },
+        }),
+    writtenStatus: undefined,
+    changesLiveShared: false,
+  };
+}
+
+/**
+ * Refuse a field a result can't be written to. Answers what drafts its collection keeps, and which
+ * fields inside the field a row needs.
+ */
+async function judgedPlace(
+  place: ResultPlace,
+  as: "draft" | "accept"
+): Promise<
+  Drafts & {
+    readonly required: ReadonlySet<string>;
+    /** The field as its collection declares it. */
+    readonly at: Awaited<ReturnType<typeof fieldAt>>;
+  }
+> {
+  const at = await fieldAt(place, as);
+  const { view, declared } = at;
+  await refusePartsWithEditRules(place, as);
+  return {
+    ...(await draftsOf(view)),
+    required: new Set(requiredInside(declared, place.field)),
     at,
   };
 }

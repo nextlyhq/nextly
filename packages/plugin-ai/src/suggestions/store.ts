@@ -2,15 +2,17 @@ import { createHash } from "node:crypto";
 
 import {
   aiSuggestionsLeftBehind,
+  NextlyError,
   type PluginContext,
   type PluginTransaction,
 } from "@nextlyhq/plugin-sdk";
-import { asc, desc, eq, gt, lt } from "@nextlyhq/plugin-sdk/db";
+import { asc, desc, eq, gt, inArray, lt } from "@nextlyhq/plugin-sdk/db";
 import {
   isUniqueViolation,
   type InferRow,
   type PluginInsert,
 } from "@nextlyhq/plugin-sdk/schema";
+import type { AISaveWithin } from "nextly/ai-contract";
 
 import { updateRunResult } from "../ledger/record";
 import { newRunId } from "../ledger/run-id";
@@ -28,8 +30,9 @@ export type NewSuggestion = Omit<
   "id" | "state" | "openKey" | "createdAt" | "updatedAt"
 >;
 
-/** The state of a suggestion nobody has decided on. */
+/** The state of a suggestion nobody has decided on, and of one a person has put in its field. */
 const WAITING = "waiting";
+const ACCEPTED = "accepted";
 
 /** Tries made to replace a suggestion others keep replacing at the same moment. */
 const KEEP_TRIES = 3;
@@ -115,6 +118,55 @@ export function dismiss(
   return db.transaction(tx => discard(tx, row));
 }
 
+/**
+ * Makes the person's save, and in its own transaction marks the suggestion
+ * accepted by `reviewerId` and its run's answer kept: a save refused leaves
+ * the suggestion waiting, and one whose suggestion no longer waits is undone.
+ * Of two accepts at once the second finds nothing waiting. Answers what the
+ * save answered, or null for that second.
+ */
+export async function accept<T>(
+  db: Db,
+  row: Pick<SuggestionRow, "id" | "runId">,
+  reviewerId: string,
+  save: (within: AISaveWithin) => Promise<T>
+): Promise<T | null> {
+  try {
+    return await save({
+      db,
+      write: async (tx: PluginTransaction) => {
+        const table = tx.table(suggestions);
+        const now = new Date();
+        const marked = await tx
+          .update(suggestions, {
+            state: ACCEPTED,
+            reviewerId,
+            reviewedAt: now,
+            updatedAt: now,
+            openKey: null,
+            // The row stays as the record of who accepted it and when. The
+            // value is in the entry now, and goes where the entry goes.
+            proposedValue: { value: null },
+          })
+          .where(allOf(eq(table.id, row.id), eq(table.state, WAITING)));
+        if (marked === 0) throw noLongerWaits(row.id);
+        if (row.runId !== null) await updateRunResult(tx, row.runId, "kept");
+      },
+    });
+  } catch (error) {
+    // Another's accept saves the entry first, so this save is refused as made
+    // from an earlier version of it; that the suggestion is gone says more.
+    if ((await findSuggestion(db, row.id))?.state === WAITING) throw error;
+    return null;
+  }
+}
+
+/** What undoes a save whose suggestion somebody decided on meanwhile. */
+const noLongerWaits = (id: string): NextlyError =>
+  NextlyError.notFound({
+    logContext: { reason: "ai-suggestion-decided-meanwhile", id },
+  });
+
 /** One suggestion by its id, or null. */
 export function findSuggestion(
   db: Db,
@@ -167,6 +219,27 @@ export async function discardOlder(
   return old.length;
 }
 
+/** Takes away up to `batch` suggestions accepted before `before`. Answers how many. */
+export async function forgetAccepted(
+  db: Db,
+  before: Date,
+  batch: number
+): Promise<number> {
+  const table = db.table(suggestions);
+  const old = await db
+    .select(suggestions)
+    .where(allOf(eq(table.state, ACCEPTED), lt(table.reviewedAt, before)))
+    .limit(batch)
+    .all();
+  if (old.length === 0) return 0;
+  return db.delete(suggestions).where(
+    inArray(
+      table.id,
+      old.map(row => row.id)
+    )
+  );
+}
+
 /**
  * Looks at up to `batch` waiting suggestions after the id `after`, in the
  * order of their ids, and takes away those with nothing left to wait beside,
@@ -203,14 +276,19 @@ export async function discardLeftBehind(
 }
 
 /**
- * Marks a run discarded whose suggestion was taken away before the run's
- * ledger row was written, and so had no row to mark.
+ * Settles a run whose suggestion was decided on before the run's ledger row
+ * was written, and so had no row to mark: kept where a person accepted it,
+ * discarded where it was taken away.
  */
 export async function settleRun(
   db: Db,
   suggestion: { readonly id: string; readonly runId: string }
 ): Promise<void> {
-  if ((await findSuggestion(db, suggestion.id)) === null) {
-    await updateRunResult(db, suggestion.runId, "discarded");
-  }
+  const row = await findSuggestion(db, suggestion.id);
+  if (row?.state === WAITING) return;
+  await updateRunResult(
+    db,
+    suggestion.runId,
+    row === null ? "discarded" : "kept"
+  );
 }

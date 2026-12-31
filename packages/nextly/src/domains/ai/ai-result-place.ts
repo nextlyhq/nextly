@@ -34,8 +34,8 @@ import { detachedSnapshot } from "../widgets/detached-snapshot";
 
 import type { AIRunDocument, AIRunTarget } from "./ai-contract";
 
-/** What a result is kept as, in a refusal's words. */
-export type KeptAs = "draft" | "suggestion";
+/** What a result is kept as, in a refusal's words; `accept` for a suggestion a person puts in its field. */
+export type KeptAs = "draft" | "suggestion" | "accept";
 
 export interface ResultPlace {
   readonly collection: string;
@@ -57,9 +57,23 @@ export function placeOf(target: AIRunTarget | null, as: KeptAs): ResultPlace {
 /** Refuse a run whose result has no place to be kept. */
 export function noPlace(as: KeptAs, why: string): NextlyError {
   return NextlyError.invalidInput({
-    message: `This AI task keeps its result as a ${as} ${as === "draft" ? "in" : "beside"} one field of one entry, and ${why}. Nothing was sent to a model.`,
+    message:
+      as === "accept"
+        ? `This suggestion can't be accepted: ${why}. Nothing was saved.`
+        : `This AI task keeps its result as a ${as} ${as === "draft" ? "in" : "beside"} one field of one entry, and ${why}. Nothing was sent to a model.`,
     logContext: { reason: `ai-${as}-no-place` },
   });
+}
+
+/** The collection `collection` as its registry holds it, or the refusal of one that isn't there. */
+export async function collectionAt(
+  collection: string
+): Promise<ReturnType<typeof resolvedCollectionView>> {
+  const found = await getService("collectionsHandler").getCollection({
+    collectionName: collection,
+  });
+  if (!found.success) throw createErrorFromResult(found);
+  return resolvedCollectionView(found.data);
 }
 
 /** The place's collection and the field as it declares it, or a refusal where a result can't go to it. */
@@ -70,11 +84,7 @@ export async function fieldAt(
   view: ReturnType<typeof resolvedCollectionView>;
   declared: object;
 }> {
-  const found = await getService("collectionsHandler").getCollection({
-    collectionName: collection,
-  });
-  if (!found.success) throw createErrorFromResult(found);
-  const view = resolvedCollectionView(found.data);
+  const view = await collectionAt(collection);
   const declared = addressableFields(view.fields).find(
     each => (each as { name?: unknown }).name === field
   ) as { type?: unknown; virtual?: unknown; options?: unknown } | undefined;
