@@ -143,6 +143,7 @@ import {
   companionFoundMissing,
   companionNotReadyMessage,
   isCompanionReady,
+  type ReadinessAsk,
   resolveCompanionColumn,
 } from "../../i18n/runtime/companion-readiness";
 import {
@@ -1870,7 +1871,7 @@ export class SinglePublishAllService extends BaseService {
     if (refused) return { result: refused };
 
     const { hasMainStatus, companion, companionPublishable, companionReady } =
-      await this.resolveLifecycle(slug, singleMeta);
+      await this.resolveLifecycle(slug, singleMeta, { forWrite: true });
 
     if (!hasMainStatus && !companionPublishable) {
       // Nothing moves, so this is no publish: the caller's update gate decides
@@ -1973,7 +1974,9 @@ export class SinglePublishAllService extends BaseService {
    */
   private async resolveLifecycle(
     slug: string,
-    singleMeta: DynamicSingleRecord
+    singleMeta: DynamicSingleRecord,
+    // A publish or an unpublish asks for a table remembered missing first.
+    ask: ReadinessAsk = {}
   ): Promise<{
     hasMainStatus: boolean;
     companion: CompanionSchema | null;
@@ -1988,7 +1991,7 @@ export class SinglePublishAllService extends BaseService {
     // about that.
     const companionReady =
       !!companion &&
-      (await isCompanionReady(this.adapter, companion.companionTableName));
+      (await isCompanionReady(this.adapter, companion.companionTableName, ask));
     // The stamp column's verdict beside the table's own, for the recovery a
     // publish of a held draft makes before it moves the language's stamp.
     if (companionReady) {

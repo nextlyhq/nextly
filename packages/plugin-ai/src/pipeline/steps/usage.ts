@@ -59,7 +59,7 @@ export async function recordSpend(
   runtime: AIRuntime,
   spent: Spent,
   rowOf: (at: Date, costMicroUsd: number | null) => LedgerRow | null,
-  // The id a suggestion the run kept already names; a new one otherwise.
+  // The id what the run kept already names; a new one otherwise.
   givenId?: string
 ): Promise<RecordedRun> {
   const at = new Date();
@@ -113,7 +113,7 @@ export async function recordUsage(
   if (ledger === undefined || record.result === "refused") {
     return NOTHING_RECORDED;
   }
-  const { suggestion } = record;
+  const { kept } = record;
   const recorded = await recordSpend(
     ledger,
     deps.runtime,
@@ -127,8 +127,8 @@ export async function recordUsage(
       name: record.task.name,
     },
     (at, cost) => ledgerRowOf(record, at, cost, runStartOf(deps)),
-    suggestion?.runId
+    kept?.runId
   );
-  if (suggestion !== undefined) await settleRun(ledger.db, suggestion);
+  if (kept !== undefined) await settleRun(ledger.db, kept);
   return recorded;
 }

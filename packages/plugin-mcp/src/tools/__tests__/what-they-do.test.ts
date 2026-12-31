@@ -8,7 +8,7 @@ import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { levelWords, withheldWords } from "../../admin/level-words";
-import { TOOL_TABLE } from "../../engine/names";
+import { TOOL_TABLE } from "../../engine";
 import { CHANGING_TOOLS } from "../changing";
 import { declaredInputs } from "../served";
 import { toolsDo } from "../what-they-do";

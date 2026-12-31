@@ -23,7 +23,7 @@
  * | `pre-migration` | no companion, main still carries the translatable columns | the main-table fallback is legitimate |
  * | `broken` | no companion and main does not carry them | refuse, with an actionable remedy |
  *
- * ## Only `ready` is remembered
+ * ## In development, only `ready` is remembered
  *
  * Caching every answer would trade one problem for another: `db:sync` and `nextly migrate` run in
  * a different process from the server, so an in-memory verdict of `pre-migration` can outlive the
@@ -41,6 +41,33 @@
  * process) surfaces as a driver error on the next statement, not as silently misplaced content.
  * Provisioning paths that drop or replace a companion call {@link forgetCompanionReadiness}.
  *
+ * ## In production, every verdict is remembered
+ *
+ * A production start answers readiness from one listing of the database's tables, and the
+ * process keeps every verdict until it learns of a schema change: the registry reload that
+ * follows a moved stored schema count works them all out again and puts them in place at once
+ * ({@link replaceCompanionReadiness}). A missing companion asked about on every request paid a
+ * probe each time, and a production process changes no schema of its own.
+ *
+ * A missing companion can appear with no count moved: `nextly migrate` makes the ones its files
+ * do not, once its migrations and their count are written. So while any is remembered missing,
+ * a request that asks lists the tables again, once for all of them and at most once per read of
+ * the stored count ({@link listMissingAgain}): a table is seen as soon as a running server copy
+ * sees any other schema change, whatever made it. Nothing is listed once none is missing.
+ *
+ * That still leaves the moment before the next listing. A repeater or a group keeps its rows on
+ * the main table, and an entity whose only text is inside one is `pre-migration` until its
+ * companion is made: a default-language save goes to the main table. Made since, the companion
+ * holds that text already, so the save would be lost. So a write about to rely on a remembered
+ * missing companion asks for that one table first ({@link ReadinessAsk}). A read never asks for
+ * a missing companion by name.
+ *
+ * One rule decides whether a companion is there, wherever it is asked: a statement naming it
+ * reaches it, on PostgreSQL through the connection's whole search path. The listing of the
+ * current schema's tables answers for the tables it names; a table it does not name is probed, as
+ * a statement would reach it, rather than taken for missing. The listing made for the missing ones
+ * names every table a statement reaches, so it needs no probe.
+ *
  * ## Never resolved inside a transaction
  *
  * Resolving issues a query, and a query against a missing relation marks the whole PostgreSQL
@@ -52,6 +79,8 @@
  * @module domains/i18n/runtime/companion-readiness
  */
 
+import { isProductionStart } from "../../../init/production-start";
+import { isWithinLifetime, monotonicNow } from "../../../shared/lib/lifetime";
 import {
   asksOnTransaction,
   connectionOf,
@@ -60,6 +89,7 @@ import {
   isMissingTable,
   type MigrationDialect,
 } from "../../field-groups/migration/session";
+import { SCHEMA_VERSION_READ_INTERVAL_MS } from "../../schema/stored-schema-seq";
 import { COMPANION_UPDATED_AT_COLUMN } from "../companion-columns";
 
 import type { CompanionIntrospectAdapter } from "./companion-probes";
@@ -94,7 +124,36 @@ interface ReadinessCacheBag {
    * replacement carries a column nobody has looked at.
    */
   __nextly_companionColumns?: WeakMap<object, Map<string, Map<string, number>>>;
+  /**
+   * Remembered verdicts for companions found missing, per adapter, by companion table name, kept
+   * in production only (see the module comment): `missing` until a caller has told
+   * `pre-migration` from `broken`, then that verdict.
+   */
+  __nextly_companionMissing?: WeakMap<object, Map<string, MissingVerdict>>;
+  /** When the tables were last listed for the missing ones, per adapter: {@link listMissingAgain}. */
+  __nextly_companionListedAt?: WeakMap<object, number>;
+  /** How many times the verdicts were forgotten or replaced: see {@link verdictsGeneration}. */
+  __nextly_companionGeneration?: number;
 }
+
+/**
+ * How many times the remembered verdicts have been forgotten or replaced, for any connection. A
+ * probe reads it before it waits on the database and records what it found only while it has not
+ * moved: a verdict observed before a schema change must not land among the verdicts put in place
+ * after it, where it would outlive the change it predates.
+ */
+function verdictsGeneration(): number {
+  return (globalThis as ReadinessCacheBag).__nextly_companionGeneration ?? 0;
+}
+
+/** Move {@link verdictsGeneration} on, so no probe begun before this records what it found. */
+function moveVerdictsGeneration(): void {
+  (globalThis as ReadinessCacheBag).__nextly_companionGeneration =
+    verdictsGeneration() + 1;
+}
+
+/** What is remembered of a companion found missing. */
+type MissingVerdict = "missing" | Exclude<CompanionReadiness, "ready">;
 
 /**
  * How long a positive verdict is trusted before it is checked again.
@@ -134,9 +193,48 @@ function readyTables(given: ReadinessScope): Map<string, number> {
   return tables;
 }
 
-/** Whether a verdict is recent enough to act on without checking it again. */
+/**
+ * The remembered verdicts for companions found missing, kept in production only, per connection
+ * as the `ready` verdicts are.
+ */
+function missingTables(given: ReadinessScope): Map<string, MissingVerdict> {
+  const scope = connectionOf(given);
+  const bag = globalThis as ReadinessCacheBag;
+  bag.__nextly_companionMissing ??= new WeakMap<
+    object,
+    Map<string, MissingVerdict>
+  >();
+  let tables = bag.__nextly_companionMissing.get(scope);
+  if (!tables) {
+    tables = new Map<string, MissingVerdict>();
+    bag.__nextly_companionMissing.set(scope, tables);
+  }
+  return tables;
+}
+
+/** Say the tables behind `given`'s missing verdicts were listed, or are about to be, now. */
+function noteListed(given: ReadinessScope): void {
+  const bag = globalThis as ReadinessCacheBag;
+  bag.__nextly_companionListedAt ??= new WeakMap<object, number>();
+  bag.__nextly_companionListedAt.set(connectionOf(given), monotonicNow());
+}
+
+/** What the caller asks readiness for. */
+export interface ReadinessAsk {
+  /**
+   * A write, about to rely on the answer: a companion remembered missing is asked for by name
+   * first, so a table made since is written to rather than the main table it was made from.
+   */
+  forWrite?: boolean;
+}
+
+/**
+ * Whether a verdict is recent enough to act on without checking it again: in production, any
+ * remembered one, until a schema change forgets it (see the module comment).
+ */
 function isFresh(verifiedAt: number | undefined): boolean {
-  return verifiedAt !== undefined && Date.now() - verifiedAt < VERDICT_TTL_MS;
+  if (verifiedAt === undefined) return false;
+  return isProductionStart() || Date.now() - verifiedAt < VERDICT_TTL_MS;
 }
 
 /**
@@ -171,9 +269,10 @@ export async function resolveCompanionReadiness(
     companionTableName: string;
     mainTableName: string;
     localizedColumns: readonly string[];
-  }
+  },
+  ask: ReadinessAsk = {}
 ): Promise<CompanionReadiness> {
-  if (await isCompanionReady(adapter, args.companionTableName)) {
+  if (await isCompanionReady(adapter, args.companionTableName, ask)) {
     await refuseMissingCompanionColumns(
       adapter,
       args.companionTableName,
@@ -181,16 +280,27 @@ export async function resolveCompanionReadiness(
     );
     return "ready";
   }
-  // Deliberately not remembered. The companion may be created by another process at any moment,
-  // and remembering this would keep serving the pre-migration answer until the next reload.
+  // In production the verdict is remembered with the companion's absence, until a schema change
+  // forgets both. In development it is not: the companion may be created by another process at
+  // any moment, and remembering this would keep serving the pre-migration answer until the next
+  // reload.
+  const remembered = isProductionStart()
+    ? missingTables(adapter).get(args.companionTableName)
+    : undefined;
+  if (remembered !== undefined && remembered !== "missing") return remembered;
+  const since = verdictsGeneration();
   const { mainTableHasColumns } = await import("./companion-probes");
-  return (await mainTableHasColumns(
+  const verdict = (await mainTableHasColumns(
     adapter,
     args.mainTableName,
     args.localizedColumns
   ))
     ? "pre-migration"
     : "broken";
+  if (isProductionStart() && verdictsGeneration() === since) {
+    missingTables(adapter).set(args.companionTableName, verdict);
+  }
+  return verdict;
 }
 
 /**
@@ -317,7 +427,9 @@ export async function resolveCompanionWriteReadiness(
     localizedColumns: readonly string[];
   }
 ): Promise<CompanionReadiness> {
-  const readiness = await resolveCompanionReadiness(adapter, args);
+  const readiness = await resolveCompanionReadiness(adapter, args, {
+    forWrite: true,
+  });
   if (readiness === "ready") {
     await resolveCompanionColumn(
       adapter,
@@ -341,10 +453,22 @@ export async function resolveCompanionWriteReadiness(
  */
 export async function isCompanionReady(
   adapter: CompanionIntrospectAdapter,
-  companionTableName: string
+  companionTableName: string,
+  ask: ReadinessAsk = {}
 ): Promise<boolean> {
   const tables = readyTables(adapter);
   if (isFresh(tables.get(companionTableName))) return true;
+  // Found missing already, in production, where that is remembered: a read asks the listing made
+  // for every missing one, and a write goes on to ask for its own table below.
+  if (
+    ask.forWrite !== true &&
+    isProductionStart() &&
+    missingTables(adapter).has(companionTableName)
+  ) {
+    await listMissingAgain(adapter);
+    // Asked again rather than read from `tables`: a reload meanwhile replaces the verdicts whole.
+    return isFresh(readyTables(adapter).get(companionTableName));
+  }
   // A read on a transaction's connection probes on that connection, through the catalogue
   // (`companionTableExists`), and never waits for a probe on the pool: on a pool of one, that probe
   // waits for the very connection the transaction holds.
@@ -364,20 +488,97 @@ export async function isCompanionReady(
   return probe;
 }
 
+/** The listings on their way, per connection as the verdicts are. */
+const listingsInFlight = new WeakMap<object, Promise<void>>();
+
+/**
+ * Lists the tables again for every companion remembered missing, in production, and records at
+ * once the ones that are there now. One listing answers for all of them, shared by the callers
+ * that arrive while it runs, and it is made at most once per
+ * {@link SCHEMA_VERSION_READ_INTERVAL_MS}, as the stored schema count is read. It names every
+ * table a statement reaches, on PostgreSQL through the whole search path.
+ *
+ * Not for a caller whose statements land on a transaction: a listing on the pool may wait for the
+ * connection that transaction holds. It answers from what is remembered. A listing that fails
+ * leaves the verdicts as they were, and is made again after the interval.
+ */
+async function listMissingAgain(
+  adapter: CompanionIntrospectAdapter
+): Promise<void> {
+  if (asksOnTransaction(adapter)) return;
+  const scope = connectionOf(adapter);
+  const running = listingsInFlight.get(scope);
+  if (running !== undefined) return running;
+  const listedAt = (
+    globalThis as ReadinessCacheBag
+  ).__nextly_companionListedAt?.get(scope);
+  if (isWithinLifetime(listedAt, SCHEMA_VERSION_READ_INTERVAL_MS)) return;
+  // Before it is sent, so the interval is kept where it fails too.
+  noteListed(scope);
+  const listing = recordListed(adapter).finally(() =>
+    listingsInFlight.delete(scope)
+  );
+  listingsInFlight.set(scope, listing);
+  return listing;
+}
+
+/** The listing {@link listMissingAgain} makes, and the companions it finds recorded as ready. */
+async function recordListed(
+  adapter: CompanionIntrospectAdapter
+): Promise<void> {
+  const since = verdictsGeneration();
+  let reached: (name: string) => boolean;
+  try {
+    const [{ readStartCatalog }, { reachableIn }] = await Promise.all([
+      import("../../schema/pipeline/diff/start-catalog"),
+      import("../../schema/pipeline/diff/start-catalog-scope"),
+    ]);
+    reached = await reachableIn(
+      readStartCatalog(adapter.getDrizzle(), adapter.dialect)
+    );
+  } catch {
+    return;
+  }
+  // Overtaken by a reload, whose verdicts are the newer ones.
+  if (verdictsGeneration() !== since) return;
+  const missing = missingTables(adapter);
+  const found = [...missing.keys()].filter(reached);
+  if (found.length === 0) return;
+  // So a probe that began before the tables were there does not record them missing after this.
+  moveVerdictsGeneration();
+  const ready = readyTables(adapter);
+  for (const name of found) {
+    missing.delete(name);
+    ready.set(name, Date.now());
+  }
+}
+
 /** The probe {@link isCompanionReady} sends, recording what it finds. */
 async function probeCompanion(
   adapter: CompanionIntrospectAdapter,
   companionTableName: string,
   tables: Map<string, number>
 ): Promise<boolean> {
+  const since = verdictsGeneration();
   const { companionTableExists } = await import("./companion-probes");
-  if (!(await companionTableExists(adapter, companionTableName))) {
+  const present = await companionTableExists(adapter, companionTableName);
+  // Overtaken by a change of the verdicts while it waited: its answer is its caller's, and it
+  // records nothing among verdicts worked out after it.
+  if (verdictsGeneration() !== since) return present;
+  if (!present) {
     // Checked and gone. Dropping it here is what stops an expired verdict lingering as a
-    // half-truth for a caller that can only read.
+    // half-truth for a caller that can only read. In production its absence is remembered.
     tables.delete(companionTableName);
+    if (isProductionStart()) {
+      const missing = missingTables(adapter);
+      if (!missing.has(companionTableName)) {
+        missing.set(companionTableName, "missing");
+      }
+    }
     return false;
   }
   tables.set(companionTableName, Date.now());
+  missingTables(adapter).delete(companionTableName);
   return true;
 }
 
@@ -412,6 +613,9 @@ function hasListTables(
  * which is every collection and Single once every installation keeps its translatable fields per
  * language. An adapter that cannot list its tables is probed one companion at a time, as before.
  *
+ * In production a companion the listing does not name is remembered as missing, with no probe of
+ * its own (see the module comment), so a start's reads do not grow with the companions it lacks.
+ *
  * Fresh verdicts are not asked again. MUST NOT be called inside an open transaction, like
  * {@link isCompanionReady}.
  */
@@ -420,21 +624,72 @@ export async function resolveCompanionsReady(
   companionTableNames: readonly string[]
 ): Promise<void> {
   const tables = readyTables(adapter);
+  const missing = isProductionStart() ? missingTables(adapter) : undefined;
   const unknown = [...new Set(companionTableNames)].filter(
-    name => !isFresh(tables.get(name))
+    name => !isFresh(tables.get(name)) && missing?.has(name) !== true
   );
   if (unknown.length === 0) return;
   if (!hasListTables(adapter)) {
     await probeEach(adapter, unknown);
     return;
   }
+  const since = verdictsGeneration();
   const present = new Set(await adapter.listTables());
+  if (verdictsGeneration() !== since) return;
   const verifiedAt = Date.now();
   const unlisted = unknown.filter(name => {
     if (present.has(name)) tables.set(name, verifiedAt);
     return !present.has(name);
   });
+  // The listing names the current schema's tables; one it does not name is probed as a statement
+  // would reach it, so the verdict follows the one rule (see the module comment).
   await probeEach(adapter, unlisted);
+}
+
+/**
+ * Every given companion's verdict for `adapter`'s database worked out again, and put in place at
+ * once: the registry reload's, in production, once a schema change may have made or dropped one.
+ *
+ * Until the new verdicts are in place the old ones answer, so a transaction already under way,
+ * which can read only a remembered verdict ({@link cachedCompanionReadiness}), goes on reading
+ * the ones it began with rather than none. A probe begun before this records nothing
+ * ({@link verdictsGeneration}). A companion is ready where the listing names it or a statement
+ * reaches it (see the module comment); a column verdict is kept for one still ready. Every other
+ * connection's verdicts are forgotten, since which connection the change reached is not known.
+ *
+ * MUST NOT be called inside an open transaction. Throws as its reads do, the old verdicts then
+ * left in place.
+ */
+export async function replaceCompanionReadiness(
+  adapter: CompanionIntrospectAdapter,
+  companionTableNames: readonly string[]
+): Promise<void> {
+  moveVerdictsGeneration();
+  noteListed(adapter);
+  const listed = new Set(
+    hasListTables(adapter) ? await adapter.listTables() : []
+  );
+  const { companionTableExists } = await import("./companion-probes");
+  const ready = new Map<string, number>();
+  const missing = new Map<string, MissingVerdict>();
+  for (const name of new Set(companionTableNames)) {
+    if (listed.has(name) || (await companionTableExists(adapter, name))) {
+      ready.set(name, Date.now());
+    } else {
+      missing.set(name, "missing");
+    }
+  }
+  const scope = connectionOf(adapter);
+  const columns = new Map(
+    [...columnVerdicts(scope)].filter(([table]) => ready.has(table))
+  );
+  // In place in one step, nothing awaited between, and the generation moved again, so a probe
+  // begun while these were worked out records nothing among them either.
+  moveVerdictsGeneration();
+  const bag = globalThis as ReadinessCacheBag;
+  bag.__nextly_companionReadiness = new WeakMap([[scope, ready]]);
+  bag.__nextly_companionMissing = new WeakMap([[scope, missing]]);
+  bag.__nextly_companionColumns = new WeakMap([[scope, columns]]);
 }
 
 /** {@link isCompanionReady} for each of `names`, every one even after a failure. */
@@ -519,16 +774,45 @@ export function forgetCompanionReadiness(
   scope: ReadinessScope,
   companionTableName?: string
 ): void {
+  moveVerdictsGeneration();
   if (companionTableName === undefined) {
     readyTables(scope).clear();
     columnVerdicts(scope).clear();
+    missingTables(scope).clear();
     return;
   }
   readyTables(scope).delete(companionTableName);
+  missingTables(scope).delete(companionTableName);
   // Column verdicts describe THIS table, so they die with it. Keeping them would let a replaced
   // companion inherit the shape of the one it replaced, which is the exact claim this whole
   // module exists to stop being made from memory.
   columnVerdicts(scope).delete(companionTableName);
+}
+
+/**
+ * Record what a production start's own catalogue read says of a companion,
+ * there or not, as a probe would have found it, so no request after the start
+ * asks about it by name (`init/keep-start-reads`). In production only, where a
+ * missing companion is remembered; a development process resolves its own.
+ */
+export function recordStartReadiness(
+  scope: ReadinessScope,
+  companionTableName: string,
+  present: boolean
+): void {
+  if (!isProductionStart()) return;
+  if (present) {
+    readyTables(scope).set(companionTableName, Date.now());
+    missingTables(scope).delete(companionTableName);
+    return;
+  }
+  readyTables(scope).delete(companionTableName);
+  // The start's own listing says so, so the next one is due an interval from here.
+  noteListed(scope);
+  const missing = missingTables(scope);
+  if (!missing.has(companionTableName)) {
+    missing.set(companionTableName, "missing");
+  }
 }
 
 /**
@@ -676,6 +960,7 @@ export async function resolveCompanionColumn(
     columnVerdicts(adapter).get(companionTableName)!.set(column, Date.now());
     return true;
   }
+  const since = verdictsGeneration();
   const { companionHasColumn } = await import("./companion-probes");
   // Deliberately not caught. `companionHasColumn` answers from the table's own column list, so
   // absent is absent and anything that stops the list being read is a failure rather than a claim
@@ -683,6 +968,8 @@ export async function resolveCompanionColumn(
   // was changed to remove.
   const present = await companionHasColumn(adapter, companionTableName, column);
   if (!present) return false;
+  // Overtaken while it waited: the answer is the caller's, recorded nowhere.
+  if (verdictsGeneration() !== since) return true;
   let columns = columnVerdicts(adapter).get(companionTableName);
   if (!columns) {
     columns = new Map<string, number>();

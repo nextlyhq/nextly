@@ -13,6 +13,7 @@ import { AGENTS_CODES } from "./areas/agents";
 import { AI_CODES } from "./areas/ai";
 import { COMMAND_CODES } from "./areas/commands";
 import { CONFIG_CODES } from "./areas/config";
+import { CONTENT_CODES } from "./areas/content";
 import { DATABASE_CODES } from "./areas/database";
 import { GENERAL_CODES } from "./areas/general";
 import { LOCAL_OWNER_CODES } from "./areas/local-owner";
@@ -50,6 +51,7 @@ export const CLI_ERROR_AREAS = [
   AI_CODES,
   MCP_CODES,
   AGENTS_CODES,
+  CONTENT_CODES,
   GENERAL_CODES,
 ] as const;
 
@@ -72,6 +74,7 @@ export const CLI_ERROR_CODES = {
   ...AI_CODES,
   ...MCP_CODES,
   ...AGENTS_CODES,
+  ...CONTENT_CODES,
   ...GENERAL_CODES,
 } as const satisfies Record<string, CliCodeDefinition>;
 

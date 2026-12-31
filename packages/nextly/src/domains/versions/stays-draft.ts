@@ -9,14 +9,11 @@
  * It covers the save itself: neither another save its hooks make, nor a release that falls due
  * later.
  *
+ * It imports nothing: the run path asks it, and a command that works on no site loads that path
+ * without the site's code.
+ *
  * @module domains/versions/stays-draft
  */
-import {
-  releaseVisibilityFor,
-  type RevealQuery,
-} from "../releases/release-visibility";
-import type { ReleasesDbApi } from "../releases/releases-repository";
-
 const STAYS_DRAFT: unique symbol = Symbol("nextly.stays-draft");
 
 /** A Direct API call's arguments, asking that what it saves stays a draft. */
@@ -27,20 +24,4 @@ export function stayingDraft<T extends object>(args: T): T {
 /** Whether a Direct API call's arguments ask that what it saves stays a draft. */
 export function asksToStayDraft(args: object): boolean {
   return (args as { [STAYS_DRAFT]?: unknown })[STAYS_DRAFT] === true;
-}
-
-/**
- * Whether a release whose time has come shows this document to visitors though its row still says
- * draft, as every public read asks it. Read on the pool: asked before the save's transaction opens.
- */
-export async function shownByDueRelease(
-  db: ReleasesDbApi,
-  document: Omit<RevealQuery, "now"> & { entryId: string }
-): Promise<boolean> {
-  const { entryId, ...scope } = document;
-  const { reveal } = await releaseVisibilityFor(db).decisions({
-    ...scope,
-    now: new Date(),
-  });
-  return reveal.includes(entryId);
 }

@@ -60,6 +60,8 @@ export interface WorkingDraftWriteContext {
     /** The write's trust and key scope, for the held field groups' own rules. */
     overrideAccess?: boolean;
     authenticatedScope?: AuthenticatedScope;
+    /** The write's own context, by which the version it records is told (`noteSavedVersion`). */
+    context?: Record<string, unknown>;
   };
   parentRow: Record<string, unknown>;
   /**

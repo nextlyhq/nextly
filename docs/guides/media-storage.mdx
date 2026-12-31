@@ -522,12 +522,20 @@ Reading a media record on its own is still a `findByID`, and it still needs a ru
 // app/(site)/photo/page.tsx
 import Image from "next/image";
 import { getNextly } from "nextly";
+import { cachedFind, nextlyTags } from "nextly/runtime";
 
 import config from "../../../nextly.config";
 
 export default async function Photo() {
-  const nextly = await getNextly({ config });
-  const media = await nextly.media.findByID({ id: "abc-123" });
+  // Kept until a media file changes, then read again.
+  const media = await cachedFind(
+    async () => {
+      const nextly = await getNextly({ config });
+      // `null` for a file that is gone, where it would otherwise throw.
+      return nextly.media.findByID({ id: "abc-123", disableErrors: true });
+    },
+    { tags: nextlyTags("media"), keyParts: ["media", "abc-123"] }
+  );
   if (!media) return null;
 
   return (

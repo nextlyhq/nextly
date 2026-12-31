@@ -13,6 +13,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DynamicTableLoadResult } from "../../di/load-dynamic-tables";
+import {
+  cachedCompanionReadiness,
+  recordStartReadiness,
+} from "../../domains/i18n/runtime/companion-readiness";
 
 import { reloadDynamicTables } from "../reload-dynamic-tables";
 
@@ -95,6 +99,7 @@ afterEach(() => {
   delete reloadGlobals.__nextly_registryReloadInFlight;
   delete reloadGlobals.__nextly_registryReloadQueued;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   containerGet.mockReset();
   loadDynamicTables.mockReset();
   registerComponentSchemas.mockReset();
@@ -355,4 +360,68 @@ describe("reloadDynamicTables", () => {
       "dynamic_singles"
     );
   });
+});
+
+// A production process remembers that a translation table is missing until it learns of a schema
+// change. The reload that change causes works the answer out again, and where it cannot, only a
+// reload that says it was incomplete is tried again (`route-handler/schema-version`).
+describe("reloadDynamicTables in production, once a migration made a translation table", () => {
+  const COMPANION = "dc_posts_locales";
+
+  /** Services whose read named by `failing` fails once, as a dropped connection does. */
+  function servicesFailingOnce(failing: "catalogue" | "registry") {
+    let failed = false;
+    const failOnce = (at: typeof failing) => {
+      if (failed || at !== failing) return;
+      failed = true;
+      throw new Error("Connection terminated unexpectedly");
+    };
+    const adapter = {
+      getCapabilities: () => ({ dialect: "postgresql" as const }),
+      listTables: async () => {
+        failOnce("catalogue");
+        return ["dc_posts", COMPANION];
+      },
+    };
+    const services: Record<string, unknown> = {
+      adapter,
+      collectionRegistryService: {
+        getAllCollectionsForRead: async () => {
+          failOnce("registry");
+          return [
+            {
+              slug: "posts",
+              tableName: "dc_posts",
+              localized: true,
+              fields: [{ name: "title", type: "text" }],
+            },
+          ];
+        },
+      },
+      singleRegistryService: { getAllSinglesForRead: async () => [] },
+      fieldGroupRegistryService: { getAllComponentsForRead: async () => [] },
+    };
+    containerGet.mockImplementation(
+      (name: string) => services[name] ?? { registerDynamicSchema: vi.fn() }
+    );
+    return adapter as unknown as Parameters<typeof recordStartReadiness>[0];
+  }
+
+  it.each(["catalogue", "registry"] as const)(
+    "answers incomplete where the %s read fails, and the next reload finds the table",
+    async failing => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      loadDynamicTables.mockResolvedValue(ok());
+      const adapter = servicesFailingOnce(failing);
+      recordStartReadiness(adapter, COMPANION, false);
+
+      expect(await reloadDynamicTables("[t]")).toBe(false);
+      // What was remembered before still answers, for work already under way.
+      expect(cachedCompanionReadiness(adapter, COMPANION)).toBeUndefined();
+
+      expect(await reloadDynamicTables("[t]")).toBe(true);
+      expect(cachedCompanionReadiness(adapter, COMPANION)).toBe("ready");
+    }
+  );
 });

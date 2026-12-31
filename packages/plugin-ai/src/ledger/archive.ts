@@ -8,12 +8,18 @@ import {
 import { asc, eq, gt, inArray } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
-import type { cache, settings } from "../schema/tables";
+import type {
+  cache,
+  settings,
+  suggestions,
+  versionOrigins,
+} from "../schema/tables";
 import { TASK_NAME } from "../task-name";
 
 import { MONTH } from "./month";
 import { groupKeyOf } from "./rollup";
 import { usageMonthlyTable, usageTable } from "./tables";
+import { allOf, type Condition } from "./totals";
 
 /**
  * How the ledger and its monthly totals go into an archive: in this site's
@@ -68,6 +74,7 @@ const ARCHIVED_TOTAL = z.object({
  * One page of `table`'s rows by id, after the page before's last id, at most
  * `page.limit` of them: keyset paging, so a table that changes between pages
  * neither skips nor repeats a row. The cursor is null after a short page.
+ * Given `only`, the rows it holds for and no other.
  */
 export async function pageById(
   ctx: PluginContext,
@@ -75,16 +82,21 @@ export async function pageById(
     | typeof usageTable
     | typeof usageMonthlyTable
     | typeof settings
-    | typeof cache,
-  page: PluginArchivePage
+    | typeof cache
+    | typeof suggestions
+    | typeof versionOrigins,
+  page: PluginArchivePage,
+  only?: Condition
 ): Promise<PluginArchiveRows> {
   const columns = ctx.db.table(table);
   const query = ctx.db.select(table).orderBy(asc(columns.id)).limit(page.limit);
-  const rows = await (
-    typeof page.cursor === "string"
-      ? query.where(gt(columns.id, page.cursor))
-      : query
-  ).all();
+  const after =
+    typeof page.cursor === "string" ? gt(columns.id, page.cursor) : undefined;
+  const where =
+    after !== undefined && only !== undefined
+      ? allOf(only, after)
+      : (only ?? after);
+  const rows = await (where === undefined ? query : query.where(where)).all();
   const last = rows.at(-1);
   return {
     rows,
@@ -111,7 +123,9 @@ export function parsedRows<TShape extends z.ZodType>(
 }
 
 /** Every column of a table, labelled the site's own working record. */
-function runtimeLabels(columns: readonly string[]): Record<string, "runtime"> {
+export function runtimeLabels(
+  columns: readonly string[]
+): Record<string, "runtime"> {
   return Object.fromEntries(columns.map(column => [column, "runtime"]));
 }
 

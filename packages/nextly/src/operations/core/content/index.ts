@@ -21,12 +21,16 @@ import {
 
 import {
   CONTENT_ITEM,
+  CREATE_INPUT,
   DESCRIBE_INPUT,
   DESCRIBE_OUTPUT,
   GET_INPUT,
   LIST_INPUT,
   LIST_OUTPUT,
+  SAVED_OUTPUT,
+  UPDATE_INPUT,
 } from "./input";
+import { savedLines } from "./saved-changes";
 import {
   descriptionLines,
   DRAFTS_WAITING_LINE,
@@ -194,8 +198,155 @@ const contentDescribeOperation = defineOperation({
   text: result => descriptionLines(result),
 });
 
+/**
+ * Saves drafts: nothing that visitors see is changed or removed. A stored save sends the entry's
+ * event, which webhooks subscribed to it receive.
+ */
+const SAVES_DRAFTS: OperationEffects = {
+  destroys: false,
+  idempotent: false,
+  outside: true,
+  spendsAi: false,
+};
+
+/**
+ * A change can write over a text that couldn't be had back, and only where the run asks for it
+ * (`replaceForGood`): the plan of each run says whether it does (`removesForGood`), as a delete's
+ * says whether the trash keeps what it removes.
+ */
+const CHANGES_DRAFTS: OperationEffects = { ...SAVES_DRAFTS, destroys: true };
+
+/** What both descriptions say is not held back. */
+const NOT_HELD =
+  "A separate save that one of the site's own hooks makes, and a release that is already planned, are not held back by this.";
+
+const contentCreateOperation = defineOperation({
+  id: "content.create",
+  version: 1,
+  command: ["content", "create"],
+  aliases: [],
+  summary: "Create an entry of a collection, as a draft",
+  description: `Creates one entry of a collection as a draft: visitors don't see it until a person publishes it, which this never does, or a release that is planned already does. fields takes the values by name, rich text as Markdown and links as IDs; call content.describe for the fields and what each takes. Everything wrong with them is told at once, each with its path and what is needed there, and nothing is saved then. Refused where entries can't be drafts. The answer has the id, the _rev to change it from, and the required fields still without a value. The id is what tells that it was made: after a lost answer, look for it with content.list and status draft before creating again. As you: needs the create permission on the collection. ${NOT_HELD}`,
+  input: CREATE_INPUT,
+  output: SAVED_OUTPUT,
+  level: "draft",
+  effects: SAVES_DRAFTS,
+  doors: ["local", "site"],
+  permission: {
+    kind: "entity",
+    action: "create",
+    reason:
+      "Needs the create permission on the collection it names, such as create-posts.",
+  },
+  dryRun: true,
+  long: false,
+  content: "write",
+  savesDraftsOnly: true,
+  examples: [
+    {
+      summary: "A new post, its body in Markdown",
+      input: {
+        collection: "posts",
+        fields: { title: "Spring menu", body: "## Starters\n\nPea soup." },
+      },
+    },
+  ],
+  exitCodes: [
+    { code: 2, meaning: "the entry would be live at once, or you may not" },
+  ],
+  source: { kind: "core" },
+  stability: "experimental",
+  toolName: "create_draft",
+  plan: async (context, input) => {
+    const { planSave } = await import("./write");
+    return planSave(context, input);
+  },
+  run: async (context, input) => {
+    const { saveContent } = await import("./write");
+    return saveContent(context, input);
+  },
+  text: result => savedLines(result),
+});
+
+const contentUpdateOperation = defineOperation({
+  id: "content.update",
+  version: 1,
+  command: ["content", "update"],
+  // An entry's ID is the word after the command; a Single is changed without one.
+  positional: ["id"],
+  aliases: [],
+  summary: "Change an entry of a collection, or a Single, as a draft",
+  description: `Changes one entry of a collection by its id, or a Single by its name, as a draft: what is published stays as it is until a person publishes the change, which this never does, or a release that is planned already does; the answer's goesLiveAt says when. Read it with content.get and draft first, and give its _rev as rev. fields takes only what changes: a group as its changed parts, a list as all its rows, one it has as its id and the changed parts; removeRows names the rows to remove. Rich text is Markdown; richText changes one by its path in parts (edits, each found exactly once) or whole, and names blocks to take out in removeBlocks. What a change doesn't touch stays as it is stored, and formatting a rewritten text lost is told. Everything wrong is told at once, each with its path and what is needed there, and nothing is saved then. A change that would leave nothing or little of a text that couldn't be had back is refused unless replaceForGood is given, which counts as removing data for good. Refused where the entry changed since rev, where somebody has it open in the admin, and where the change would be live. As you: needs the update permission on the collection or Single. ${NOT_HELD}`,
+  input: UPDATE_INPUT,
+  output: SAVED_OUTPUT,
+  level: "draft",
+  effects: CHANGES_DRAFTS,
+  doors: ["local", "site"],
+  permission: {
+    kind: "entity",
+    action: "update",
+    reason:
+      "Needs the update permission on the collection or Single it names, such as update-posts.",
+  },
+  dryRun: true,
+  long: false,
+  content: "write",
+  savesDraftsOnly: true,
+  examples: [
+    {
+      summary: "A new title",
+      input: {
+        collection: "posts",
+        id: "0193c2b4-7c1e-7a10-9d3f-2b8c4e6a1f20",
+        rev: "7.en:3",
+        fields: { title: "Summer menu" },
+      },
+    },
+    {
+      summary: "One word of a rich text",
+      input: {
+        collection: "posts",
+        id: "0193c2b4-7c1e-7a10-9d3f-2b8c4e6a1f20",
+        rev: "7.en:3",
+        richText: {
+          body: { edits: [{ find: "Munday", replace: "Monday" }] },
+        },
+      },
+    },
+    {
+      summary: "A Single",
+      input: {
+        single: "site-settings",
+        rev: "4",
+        fields: { tagline: "Open all summer" },
+      },
+    },
+  ],
+  exitCodes: [
+    {
+      code: 2,
+      meaning:
+        "the revision is missing or out of date, somebody is editing the entry, or the change would go live",
+    },
+  ],
+  source: { kind: "core" },
+  stability: "experimental",
+  toolName: "update_draft",
+  plan: async (context, input) => {
+    const { planSave } = await import("./write");
+    return planSave(context, input);
+  },
+  run: async (context, input) => {
+    const { saveContent } = await import("./write");
+    return saveContent(context, input);
+  },
+  text: result => savedLines(result),
+});
+
 export const CONTENT_OPERATIONS = [
   contentListOperation,
   contentGetOperation,
   contentDescribeOperation,
+  contentCreateOperation,
+  contentUpdateOperation,
 ];

@@ -5,24 +5,10 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
+import { madeByOf, type AIMadeBy } from "../versions/attribution";
+
 import { contentHashOf } from "./hash";
 import type { SuggestionRow } from "./store";
-
-/** @experimental What made a suggestion: the task, the model that answered, and who it was made for. */
-export interface AISuggestionMadeBy {
-  readonly task: {
-    readonly owner: string;
-    readonly name: string;
-    readonly version: number | null;
-  };
-  readonly provider: string | null;
-  readonly model: string | null;
-  /** The person the run acted for, by id. */
-  readonly personId: string | null;
-  /** The agent acting for them, where one did. */
-  readonly agent: { readonly id: string; readonly name: string | null } | null;
-  readonly runId: string | null;
-}
 
 /** @experimental A suggestion as a route answers it, beside its field's value now. */
 export interface AISuggestionView {
@@ -41,7 +27,7 @@ export interface AISuggestionView {
    * change. An accept has to say it back, so a screen says it first.
    */
   readonly goesLive: boolean;
-  readonly madeBy: AISuggestionMadeBy;
+  readonly madeBy: AIMadeBy;
   readonly createdAt: string;
 }
 
@@ -55,7 +41,8 @@ interface ReadField {
   mark: string;
 }
 
-const READS: z.ZodType<ReadField[]> = z.array(
+/** The fields a suggestion was made from, as they are kept. */
+export const READS: z.ZodType<ReadField[]> = z.array(
   z.object({ field: z.string(), mark: z.string() })
 );
 
@@ -113,19 +100,7 @@ function viewOf(
     currentHash,
     state: currentHash === row.contentHash ? "waiting" : "outdated",
     goesLive,
-    madeBy: {
-      task: {
-        owner: row.taskOwner,
-        name: row.taskName,
-        version: row.taskVersion,
-      },
-      provider: row.provider,
-      model: row.model,
-      personId: row.personId,
-      agent:
-        row.agentId === null ? null : { id: row.agentId, name: row.agentName },
-      runId: row.runId,
-    },
+    madeBy: madeByOf(row),
     createdAt: row.createdAt.toISOString(),
   };
 }

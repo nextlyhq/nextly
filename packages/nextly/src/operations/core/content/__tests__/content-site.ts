@@ -16,6 +16,7 @@ import {
   defineCollection,
   defineSingle,
   group,
+  json,
   number,
   password,
   relationship,
@@ -34,6 +35,7 @@ import {
   type TestNextly,
 } from "../../../../plugins/test-nextly";
 import { NO_ROWS } from "../../../__tests__/run-fixtures";
+import type { OperationPlan } from "../../../definition";
 import { assembleOperationList, type OperationList } from "../../../list";
 import type { ApprovalDecider } from "../../../run/approval";
 import { localCaller } from "../../../run/local-door";
@@ -81,6 +83,30 @@ export const LETTERS = "cr-letters";
 export const SETTINGS = "cr-settings";
 /** A Single that keeps a change as a draft. */
 export const BANNER = "cr-banner";
+/** The same, which nobody has opened. */
+export const BLANK = "cr-blank";
+/** Two more nobody has opened. */
+export const FRESH = ["cr-fresh-one", "cr-fresh-two"] as const;
+/** As the news, with a field needed before publishing and a hidden one in a group. */
+export const PAPERS = "cr-papers";
+/** Texts at every depth, one of them kept from the editor; a change waits as a draft. */
+export const TEXTS = "cr-texts";
+/** With a required field whose default the owner alone may give. */
+export const SIGNED = "cr-signed";
+/** With a `name`, which a new entry's required title and its address are made from. */
+export const NAMED = "cr-named";
+/** Draft and published, and no version of either is kept. */
+export const LOOSE = "cr-loose";
+/** A change waits as a draft, and one version alone is kept. */
+export const BRIEF = "cr-brief";
+/** The same, with a text at every depth and a plain one. */
+export const WAITING = "cr-waiting";
+/** Keeps three versions. */
+export const THREE = "cr-three";
+/** In two languages, German read by Ada alone, with two versions kept. */
+export const TONGUES = "cr-tongues";
+/** Its own hook publishes whatever is saved. */
+export const EAGER = "cr-eager";
 /** A Single nobody has opened, so it has no document. */
 export const UNOPENED = "cr-unopened";
 
@@ -295,6 +321,155 @@ const collections = [
     fields: [text({ name: "title" }), text({ name: "author" })],
   }),
   defineCollection({
+    slug: PAPERS,
+    dbName: "cr_papers",
+    status: true,
+    localized: true,
+    versions: { drafts: true },
+    fields: [
+      text({ name: "title", localized: true }),
+      richText({ name: "body", localized: true }),
+      number({ name: "stars" }),
+      text({
+        name: "secret",
+        access: { read: ({ user }) => user?.id === "ada" },
+      }),
+      text({ name: "summary", required: true, localized: true }),
+      group({
+        name: "seo",
+        fields: [
+          text({ name: "line" }),
+          text({ name: "quiet", admin: { hidden: true } }),
+        ],
+      }),
+    ],
+  }),
+  defineCollection({
+    slug: SIGNED,
+    dbName: "cr_signed",
+    status: true,
+    fields: [
+      text({ name: "title" }),
+      text({
+        name: "approval",
+        required: true,
+        defaultValue: "granted",
+        access: { create: ({ user }) => user?.id === "ada" },
+      }),
+      text({ name: "kind", required: true, defaultValue: "note" }),
+    ],
+  }),
+  defineCollection({
+    slug: NAMED,
+    dbName: "cr_named",
+    status: true,
+    fields: [
+      text({ name: "name" }),
+      text({ name: "title", required: true }),
+      text({ name: "slug" }),
+    ],
+  }),
+  defineCollection({
+    slug: TEXTS,
+    dbName: "cr_texts",
+    status: true,
+    versions: { drafts: true },
+    fields: [
+      text({ name: "title" }),
+      richText({ name: "body" }),
+      text({ name: "summary", required: true }),
+      text({ name: "kind", required: true, defaultValue: "note" }),
+      text({
+        name: "filedBy",
+        defaultValue: "the desk",
+        access: { read: ({ user }) => user?.id === "ada" },
+      }),
+      text({
+        name: "shelf",
+        defaultValue: "low",
+        admin: { hidden: true },
+      }),
+      richText({
+        name: "memo",
+        access: { read: ({ user }) => user?.id === "ada" },
+      }),
+      group({
+        name: "seo",
+        fields: [richText({ name: "intro" }), text({ name: "line" })],
+      }),
+      repeater({ name: "parts", fields: [richText({ name: "words" })] }),
+    ],
+  }),
+  defineCollection({
+    slug: LOOSE,
+    dbName: "cr_loose",
+    status: true,
+    versions: false,
+    fields: [
+      text({ name: "title" }),
+      richText({ name: "body" }),
+      richText({ name: "aside" }),
+      repeater({ name: "parts", fields: [richText({ name: "words" })] }),
+    ],
+  }),
+  defineCollection({
+    slug: BRIEF,
+    dbName: "cr_brief",
+    status: true,
+    versions: { drafts: true, maxPerDoc: 1 },
+    fields: [text({ name: "title" }), richText({ name: "body" })],
+  }),
+  defineCollection({
+    slug: WAITING,
+    dbName: "cr_waiting",
+    status: true,
+    versions: { drafts: true, maxPerDoc: 1 },
+    fields: [
+      text({ name: "title" }),
+      textarea({ name: "notes" }),
+      json({ name: "raw" }),
+      richText({ name: "body" }),
+      group({
+        name: "seo",
+        fields: [richText({ name: "intro" }), text({ name: "line" })],
+      }),
+      repeater({ name: "parts", fields: [richText({ name: "words" })] }),
+    ],
+  }),
+  defineCollection({
+    slug: THREE,
+    dbName: "cr_three",
+    status: true,
+    versions: { drafts: true, maxPerDoc: 3 },
+    fields: [text({ name: "title" }), richText({ name: "body" })],
+  }),
+  defineCollection({
+    slug: TONGUES,
+    dbName: "cr_tongues",
+    status: true,
+    localized: true,
+    versions: { drafts: true, maxPerDoc: 2 },
+    access: {
+      read: ({ user, locale }) => user?.id === "ada" || locale !== "de",
+    },
+    fields: [
+      text({ name: "title", localized: true }),
+      richText({ name: "body", localized: true }),
+    ],
+  }),
+  defineCollection({
+    slug: EAGER,
+    dbName: "cr_eager",
+    status: true,
+    versions: { drafts: true },
+    hooks: {
+      beforeChange: [
+        ({ data }: { data?: object }) => ({ ...data, status: "published" }),
+      ],
+    } as never,
+    fields: [text({ name: "title" })],
+  }),
+  defineCollection({
     slug: TAGS,
     dbName: "cr_tags",
     fields: [text({ name: "title" })],
@@ -316,6 +491,20 @@ const singles = [
     versions: { drafts: true },
     fields: [text({ name: "headline" })],
   }),
+  defineSingle({
+    slug: BLANK,
+    status: true,
+    versions: { drafts: true },
+    fields: [text({ name: "headline" })],
+  }),
+  ...FRESH.map(slug =>
+    defineSingle({
+      slug,
+      status: true,
+      versions: { drafts: true },
+      fields: [text({ name: "headline" })],
+    })
+  ),
   defineSingle({ slug: UNOPENED, fields: [text({ name: "siteName" })] }),
 ];
 
@@ -327,18 +516,24 @@ const EVERY_RUN: ApprovalDecider = {
 /** Who a run acts as, through which door, with that door's handle to the site. */
 export interface Reader {
   readonly caller: RunCaller;
-  readonly door: "local" | "site";
+  readonly door: "local" | "site" | "chat";
   readonly site: SiteHandles;
+  /** Whether the request says that it was made at a terminal. */
+  readonly atTerminal?: boolean;
+  /** Whether the door says that an agent makes the run. */
+  readonly byAgent?: boolean;
 }
 
 /** The site, and how to read it. */
 export interface ContentSite {
   readonly t: TestNextly;
   readonly operations: OperationList;
-  /** Who reads from this machine: `ada` the super-admin, `ed` the editor, `vi` the viewer. */
+  /** Who asks at a terminal here: `ada` the super-admin, `ed` the editor, `vi` the viewer. */
   local(id: keyof typeof NAMES): Reader;
   /** The same person, signed in, through the site's door. */
   signedIn(id: keyof typeof NAMES): Promise<Reader>;
+  /** An agent's pass made from that sign-in, through the same door. */
+  agentPass(id: keyof typeof NAMES): Promise<Reader>;
   /** A key of Ed's holding only `grants`, or of Ada's holding all she does, through that door. */
   key(
     name: string,
@@ -347,8 +542,16 @@ export interface ContentSite {
   /** A run as `reader`. */
   run(
     reader: Reader,
-    operation: "content.list" | "content.get",
-    input: unknown
+    operation: `content.${"list" | "get" | "create" | "update"}`,
+    input: unknown,
+    more?: {
+      readonly dryRun?: boolean;
+      readonly approval?: ApprovalDecider;
+      /** What the person answers a question of the run; yes where they are at a terminal. */
+      readonly confirm?: (plan: OperationPlan) => Promise<boolean>;
+      /** Another list than core's own. */
+      readonly operations?: OperationList;
+    }
   ): Promise<OperationRunOutcome>;
   destroy(): Promise<void>;
 }
@@ -368,6 +571,13 @@ const READS: [string, string][] = [
   ["read", ADDED],
   ["read", NOTED],
   ["read", NEWS],
+  ["read", PAPERS],
+  ["read", TEXTS],
+  ["read", LOOSE],
+  ["read", BRIEF],
+  ["read", WAITING],
+  ["read", THREE],
+  ["read", TONGUES],
   ["read", LETTERS],
   ["read", BANNER],
   ["read", SETTINGS],
@@ -402,6 +612,32 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ["publish", NEWS],
       ["update", LETTERS],
       ["update", BANNER],
+      ["create", PAPERS],
+      ["update", PAPERS],
+      ["read", SIGNED],
+      ["create", SIGNED],
+      ["read", NAMED],
+      ["create", NAMED],
+      ["create", TEXTS],
+      ["update", TEXTS],
+      ["create", LOOSE],
+      ["update", LOOSE],
+      ["update", BRIEF],
+      ["update", WAITING],
+      ["update", THREE],
+      ["update", TONGUES],
+      ["create", MANY],
+      ["update", MANY],
+      ["create", EAGER],
+      ["update", EAGER],
+      ["read", EAGER],
+      ["read", BLANK],
+      ["update", BLANK],
+      ["update", UNOPENED],
+      ...FRESH.flatMap((slug): [string, string][] => [
+        ["read", slug],
+        ["update", slug],
+      ]),
     ])
   );
   await account(t, "vi", NAMES.vi, minute(3));
@@ -430,6 +666,20 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       ),
       door: "local",
       site: LOCAL_SITE,
+      atTerminal: true,
+    }),
+    agentPass: async id => ({
+      ...(await actorFor({
+        kind: "cli",
+        credential: {
+          purpose: "agent-pass",
+          userId: id,
+          credentialId: `${id}-agent-pass`,
+          agentName: "Coding tool",
+        },
+      } as unknown as Parameters<typeof actorFor>[0])),
+      door: "site",
+      byAgent: true,
     }),
     signedIn: async id => ({
       ...(await actorFor({
@@ -468,10 +718,30 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
       if (key === null || "statusCode" in key) throw new Error("no key");
       return { ...(await actorFor({ kind: "api-key", key })), door: "site" };
     },
-    run: ({ caller, door, site }, operation, input) =>
-      operations.run(
-        { operation, input, door, caller },
-        { activity: NO_ROWS, approval: EVERY_RUN, site }
+    run: (
+      { caller, door, site, atTerminal, byAgent },
+      operation,
+      input,
+      more = {}
+    ) =>
+      (more.operations ?? operations).run(
+        {
+          operation,
+          input,
+          door,
+          caller,
+          ...(more.dryRun === true ? { dryRun: true } : {}),
+          ...(atTerminal === undefined ? {} : { atTerminal }),
+          ...(byAgent === undefined ? {} : { byAgent }),
+        },
+        {
+          activity: NO_ROWS,
+          approval: more.approval ?? EVERY_RUN,
+          site,
+          ...(atTerminal === true
+            ? { confirm: more.confirm ?? (() => Promise.resolve(true)) }
+            : {}),
+        }
       ),
     destroy: () => t.destroy(),
   };

@@ -16,7 +16,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { CommandNeed } from "../../cli/local-owner/command-needs";
-import { unmetNeeds } from "../../cli/local-owner/permitted";
+import { mayOnSomeEntries, unmetNeeds } from "../../cli/local-owner/permitted";
 import type { ResolvedPerson } from "../../cli/local-owner/person";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import type { RuleContextConfig } from "../../init/code-rule-context";
@@ -154,7 +154,11 @@ async function mayOnEntity(
   const found = await entityKindOf(adapter, slug, config);
   const need = entityNeed(action, slug, found);
   if ((await unmetNeeds(adapter, person, [need], config)).length > 0) {
-    return { kind: "lacks-permission" };
+    return found === "collection" &&
+      isGateAction(action) &&
+      (await mayOnSomeEntries(adapter, person, action, slug, config))
+      ? { kind: "some-entries" }
+      : { kind: "lacks-permission" };
   }
   return found === entity.kind ? { kind: "may" } : { kind: "not-found", found };
 }

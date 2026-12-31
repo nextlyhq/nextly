@@ -13,7 +13,10 @@ import { sanitizeConfig } from "../../../shared/types/config";
 import { LIMIT_STORE_CALL_TIMEOUT_MS } from "../call-deadline";
 import { coreRateLimitStoreFor } from "../core-limit-store";
 import { limitStoreUnavailableReason, type LimitStore } from "../limit-store";
-import { resolveStoreSetting } from "../limit-store-setting";
+import {
+  resolveStoreSetting,
+  resolveSweepSetting,
+} from "../limit-store-setting";
 import { createMemoryLimitStore } from "../memory-limit-store";
 import { selectLimitStore } from "../select-limit-store";
 
@@ -241,6 +244,36 @@ describe("rateLimit.storeTimeoutMs", () => {
       expect(() =>
         sanitizeConfig({ rateLimit: { enabled: true, storeTimeoutMs } })
       ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    }
+  });
+});
+
+describe("rateLimit.sweep", () => {
+  it("keeps the store's own timer when nothing is set", () => {
+    expect(resolveSweepSetting(undefined)).toBe("timer");
+    expect(sanitizeConfig({}).rateLimit?.sweep).toBe("timer");
+  });
+
+  it.each(["timer", "jobs", "app"] as const)("takes %s as set", sweep => {
+    expect(sanitizeConfig({ rateLimit: { sweep } }).rateLimit?.sweep).toBe(
+      sweep
+    );
+  });
+
+  it("refuses any other value, naming the setting", () => {
+    for (const wrong of ["cron", "", "TIMER", 5, null]) {
+      let failure: unknown;
+      try {
+        resolveSweepSetting(wrong);
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure, String(wrong)).toMatchObject({
+        code: "VALIDATION_ERROR",
+      });
+      expect(JSON.stringify(failure), String(wrong)).toContain(
+        "rateLimit.sweep"
+      );
     }
   });
 });

@@ -451,6 +451,7 @@ import {
   companionFoundMissing,
   companionNotReadyMessage,
   isCompanionReady,
+  type ReadinessAsk,
   resolveCompanionSchemaReadiness,
   resolveCompanionWriteReadiness,
 } from "../../i18n/runtime/companion-readiness";
@@ -655,6 +656,7 @@ import {
   restoredFromOf,
   type FieldSources,
 } from "../../versions/restored-from";
+import { noteSavedVersion } from "../../versions/saved-version";
 import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import {
   asIdSet,
@@ -672,6 +674,7 @@ import {
   takeLiveSharedValuesInto,
   wholeWritableFields,
 } from "../../versions/shared-publish-base";
+import { shownByDueRelease } from "../../versions/shown-by-due-release";
 import {
   assertVersionNamesEvery,
   certainlyStale,
@@ -694,7 +697,6 @@ import {
   type VersionCheck,
   versionCheckFor,
 } from "../../versions/stale-version";
-import { shownByDueRelease } from "../../versions/stays-draft";
 import {
   containedComponentResolver,
   rehydrateSnapshotDates,
@@ -12652,7 +12654,9 @@ export class CollectionMutationService extends BaseService {
     );
     const companionReady =
       !!companion &&
-      (await isCompanionReady(this.adapter, companion.companionTableName));
+      (await isCompanionReady(this.adapter, companion.companionTableName, {
+        forWrite: true,
+      }));
     const companionPublishable =
       !!companion &&
       companion.hasStatus &&
@@ -16442,7 +16446,11 @@ export class CollectionMutationService extends BaseService {
     // Refused first when the collection is removed from code, before the
     // translation table's shape is read: whatever it holds, the write is refused.
     await refuseWriteIfRemovedFromCode("collection", params.collectionName);
-    if (await this.companionLacksStatus(params.collectionName)) {
+    // For a write: a table made since it was found missing holds a status of
+    // its own, which would stay published.
+    if (
+      await this.companionLacksStatus(params.collectionName, { forWrite: true })
+    ) {
       return {
         success: false,
         statusCode: 409,
@@ -16903,12 +16911,19 @@ export class CollectionMutationService extends BaseService {
    * Draft/Published was enabled (see {@link unpublishAllLocales}). Asked of the
    * physical table, never the declared shape, before any transaction opens.
    */
-  private async companionLacksStatus(collectionName: string): Promise<boolean> {
+  private async companionLacksStatus(
+    collectionName: string,
+    ask: ReadinessAsk = {}
+  ): Promise<boolean> {
     const companion =
       await this.fileManager.loadCompanionSchema(collectionName);
     return (
       companion?.hasStatus === true &&
-      (await isCompanionReady(this.adapter, companion.companionTableName)) &&
+      (await isCompanionReady(
+        this.adapter,
+        companion.companionTableName,
+        ask
+      )) &&
       !(await companionHasStatusColumn(
         this.adapter,
         companion.companionTableName
@@ -19962,6 +19977,7 @@ export class CollectionMutationService extends BaseService {
           }
         : {}),
     });
+    noteSavedVersion(params.context, versionNo);
     // A held edit is a change to the document another editor must not
     // overwrite unseen, though the live row's content is untouched: only its
     // counter and last changer move, and `updated_at` stays the live one's.
@@ -23889,6 +23905,7 @@ export class CollectionMutationService extends BaseService {
                   }
                 );
                 producedVersionNo = versionNo;
+                noteSavedVersion(params.context, versionNo);
                 await this.recordSaveHistory(
                   tx,
                   params.collectionName,

@@ -20,7 +20,6 @@ import {
   SETUP_TOKEN_ENV,
   SETUP_TOKEN_META_KEY,
   spendSetupToken,
-  ensureSetupTokenAtBoot,
   generateSetupToken,
   readSetupTokenRecord,
   replaceSetupToken,
@@ -62,17 +61,16 @@ function memoryMeta(): SetupTokenMeta & { rows: Map<string, string> } {
   };
 }
 
-/** A production install with no administrator, and the token its start printed. */
+/**
+ * A production install with no administrator, and the token `nextly setup
+ * token` made for it: a start makes none. None while the operator's variable
+ * sets the token.
+ */
 async function productionInstall(env: Record<string, string | undefined> = {}) {
   const meta = memoryMeta();
   let administrator = false;
-  const boot = await ensureSetupTokenAtBoot({
-    meta,
-    hasAdministrator: async () => administrator,
-    env,
-  });
-  const token =
-    boot.kind === "printed" ? (/TOKEN (\S+) /.exec(boot.line)?.[1] ?? "") : "";
+  const made = await replaceSetupToken({ meta, env });
+  const token = made.kind === "printed" ? made.token : "";
   const createSuperAdmin = vi.fn(
     async (data: { email: string; name: string }) => {
       // Another setup's request can be in flight while this one creates.
@@ -163,7 +161,11 @@ describe("setup in production", () => {
       error: { code: string; message: string };
     };
     expect(body.error.code).toBe("SETUP_TOKEN_REQUIRED");
-    expect(body.error.message).toMatch(/server's output|NEXTLY_SETUP_TOKEN/);
+    // Where a token comes from: the command or the variable. Never the
+    // server's output, which holds no token.
+    expect(body.error.message).toContain("nextly setup token --reveal");
+    expect(body.error.message).toContain("NEXTLY_SETUP_TOKEN");
+    expect(body.error.message).not.toMatch(/server's output/);
     expect(createSuperAdmin).not.toHaveBeenCalled();
     expect(limitWithoutValidToken).toHaveBeenCalledTimes(1);
   });

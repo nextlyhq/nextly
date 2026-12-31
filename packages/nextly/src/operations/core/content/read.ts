@@ -55,16 +55,16 @@ import {
 const LIST_ALL_MOST = 1_000;
 
 /** What every read asks for whatever it reads: links as IDs, and no hidden field. */
-const PLAINLY = { depth: 0, showHiddenFields: false } as const;
+export const PLAINLY = { depth: 0, showHiddenFields: false } as const;
 
 /** What a read by ID asks for to show the draft: an entry never published is its own draft. */
-const THE_DRAFT = { draft: true, status: "all" } as const;
+export const THE_DRAFT = { draft: true, status: "all" } as const;
 
 /**
  * The site's content as the run path hands it. Both operations are judged on what they name, so
  * the run path always hands it; a door that gave none is a fault of the door, not of the person.
  */
-function contentOf(context: OperationContext) {
+export function contentOf(context: OperationContext) {
   if (context.site === null) {
     throw NextlyError.internal({
       logContext: {
@@ -76,13 +76,13 @@ function contentOf(context: OperationContext) {
   return context.site.nextly;
 }
 
-type Content = ReturnType<typeof contentOf>;
+export type Content = ReturnType<typeof contentOf>;
 
 /**
  * The language a read is asked for, where one is: one the site has. The read services take a code
  * they don't know as the site's own language, which would answer one language as another.
  */
-function languageOf(locale: string | undefined): { locale?: string } {
+export function languageOf(locale: string | undefined): { locale?: string } {
   if (locale === undefined) return {};
   const languages = getService("config").localization;
   if (
@@ -112,7 +112,7 @@ function filterOf(where: string | undefined): WhereFilter | undefined {
 }
 
 /** `item` as JSON holds it, the same on every door: a time as ISO 8601 text. */
-function asJson(item: object): ContentItem {
+export function asJson(item: object): ContentItem {
   return JSON.parse(JSON.stringify(item)) as ContentItem;
 }
 
@@ -340,7 +340,7 @@ const NOT_THEIRS: ReadonlySet<string> = new Set(["NOT_FOUND", "FORBIDDEN"]);
  * The one answer for content that isn't there and content the person may not read: the same words
  * and code for both, so asking for an ID never tells whether an entry has it.
  */
-function noSuchContent(input: GetInput): NextlyError {
+export function noSuchContent(input: Named): NextlyError {
   return NextlyError.notFound({
     message:
       input.single === undefined
@@ -351,7 +351,7 @@ function noSuchContent(input: GetInput): NextlyError {
 }
 
 /** Whether `error` is a read's own answer that this person gets nothing, not a fault on the way. */
-function isNotTheirs(error: unknown): boolean {
+export function isNotTheirs(error: unknown): boolean {
   return (
     NextlyError.is(error) &&
     NOT_THEIRS.has(error.code) &&
@@ -360,13 +360,13 @@ function isNotTheirs(error: unknown): boolean {
 }
 
 /** What a read by ID names: an entry of a collection, or a Single. */
-type Named = Pick<GetInput, "collection" | "single" | "id">;
+export type Named = Pick<GetInput, "collection" | "single" | "id">;
 
 /** What a read by ID asks for beside what it names. */
 type AskedOfOne = Omit<Parameters<Content["findByID"]>[0], "collection" | "id">;
 
 /** The entry, or the Single, that `named` names, as the read services answer it. */
-function readOne(
+export function readOne(
   nextly: Content,
   { collection, single, id }: Named,
   asked: AskedOfOne
