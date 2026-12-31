@@ -1,7 +1,6 @@
 /**
- * The statuses a restored entry or Single carries, refused as a person's
- * create refuses them (`unknownStatusRefusal`): where a workflow decides when
- * it is published, a status is "draft" or "published", and nothing else. Its
+ * The statuses a restored entry or Single carries, refused by
+ * `unknownStatusRefusal`: where a workflow decides when it is published, a status is "draft" or "published", and nothing else. Its
  * own status and each language's are asked; one it does not carry is not.
  *
  * @module domains/data/restore-write/restored-status

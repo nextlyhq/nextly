@@ -1,0 +1,12 @@
+{
+  "title": "MCP",
+  "pages": [
+    "index",
+    "connect",
+    "connection-keys",
+    "allowed-hosts",
+    "inspector",
+    "what-agents-can-do",
+    "troubleshooting"
+  ]
+}

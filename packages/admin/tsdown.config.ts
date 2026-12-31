@@ -208,9 +208,28 @@ const BUILD_NODE_ENV = process.env.NODE_ENV ?? "production";
 /** Where the admin's pages live; a chunk whose entry is one of them is a route. */
 const PAGES_DIR = `${path.join(__dirname, "src", "pages")}${path.sep}`;
 
+/** A CodeMirror grammar's own module, a `dist/index.js` like every other's. */
+const GRAMMAR = /[\\/]@codemirror[\\/](lang-[\w-]+)[\\/]/;
+
+/**
+ * The one grammar a chunk that would be called `dist` holds, or undefined. Read
+ * from its modules: a grammar other pages import as well has no entry module.
+ */
+function grammarOf(chunk: {
+  name: string;
+  moduleIds: string[];
+}): string | undefined {
+  if (chunk.name !== "dist") return undefined;
+  const held = new Set(
+    chunk.moduleIds.flatMap(id => GRAMMAR.exec(id)?.[1] ?? [])
+  );
+  return held.size === 1 ? [...held][0] : undefined;
+}
+
 /**
  * A chunk's file name: `page.<path under src/pages>-<hash>.mjs` for a lazily
- * loaded page, `<name>-<hash>.mjs` for anything else.
+ * loaded page, `lang-<language>-<hash>.mjs` for a code language's grammar,
+ * `<name>-<hash>.mjs` for anything else.
  *
  * A Lexical module resolved through the `production` condition is a
  * `<Name>.prod.js` file (`.prod.mjs` before Lexical 0.51), so its chunk would
@@ -221,10 +240,12 @@ const PAGES_DIR = `${path.join(__dirname, "src", "pages")}${path.sep}`;
 function chunkFileName(chunk: {
   name: string;
   facadeModuleId: string | null;
+  moduleIds: string[];
 }): string {
   const { facadeModuleId } = chunk;
   if (!facadeModuleId?.startsWith(PAGES_DIR)) {
-    return `${chunk.name.replace(/\.prod$/, "")}-[hash].mjs`;
+    const name = grammarOf(chunk) ?? chunk.name;
+    return `${name.replace(/\.prod$/, "")}-[hash].mjs`;
   }
   const page = facadeModuleId
     .slice(PAGES_DIR.length)
@@ -359,7 +380,8 @@ export default defineConfig([
     // (`page.dashboard.users.create-<hash>.mjs`) rather than its file name,
     // which many pages share (`index`, `create`, `[id]`). The bundle budgets
     // pin each route by this name, so it has to be unique and survive a
-    // rebuild; every other chunk keeps the default name.
+    // rebuild; so has each code language's grammar, a package's `index` too.
+    // Every other chunk keeps the default name.
     outputOptions: {
       chunkFileNames: chunkFileName,
       // The rules the editor's "Schedule…" and the scheduling dialog both
