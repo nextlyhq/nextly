@@ -118,8 +118,11 @@ function secondOf(instant: unknown): number {
 
 /**
  * Whether `row` is the collection that was chosen, not another made since under
- * its address. A creation time that can't be read is no match, so what can't be
- * told apart stays.
+ * its address. A creation time that can't be read is no match, so it stays.
+ *
+ * Two of the same id are taken for one only where both were created in the same
+ * second: the first made, selected and deleted, and the second made, all within
+ * it. The second, empty but for what that second put in it, would then be deleted.
  */
 function isTheOneChosen(chosen: ChosenCollection, row: ChosenRow): boolean {
   return (

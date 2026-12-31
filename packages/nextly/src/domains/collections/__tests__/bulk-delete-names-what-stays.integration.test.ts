@@ -133,8 +133,8 @@ describe.each(getConfiguredTestDialects())(
       for (const name of ["posts", "tags"]) await make(name);
       const set = await chosen("posts", "tags");
       await project.deleteCollections(["posts"]);
-      // Made in a later second, as one made after a person's selection is: MySQL and SQLite keep a
-      // creation time in whole seconds.
+      // More than a second after the first was created, so never in the same one: MySQL and SQLite
+      // keep a creation time in whole seconds, and two made in one second would be taken for one.
       await new Promise(resolve => setTimeout(resolve, 1_100));
       await make("posts");
       // The Builder gives it the same id, so the id alone would not tell the two apart.
