@@ -1,11 +1,11 @@
 /**
  * A page's draft changed for a coding tool, through the site's own command door, on every configured
  * database: a whole page and single changes, a page that is live, one under review, one with
- * another language's change waiting, and each way a change is refused with nothing saved.
+ * words that wait in another language, and each way a change is refused with nothing saved.
  *
  * What separates it from a plausible broken one: a save of its own road changes what visitors read,
  * takes no notice of the editor somebody has open, or writes over what was saved in between; one
- * that saves every language's words writes over a change that waits in another; and one that saves
+ * that saves all of a page writes over the words that wait in another language; and one that saves
  * what is right of a change with something wrong in it leaves half of it.
  *
  * @module __tests__/page-tools-update.integration.test
@@ -36,13 +36,15 @@ import {
   EDITS_PAGES,
   heading,
   openSite,
-  pageBuilderInLanguages,
   pageWith,
   readPage,
   refusal,
+  REVIEWS_PAGES,
   run,
   someone,
+  stagesOf,
   storedNodes,
+  takeStep,
   type Someone,
 } from "./page-tools-harness";
 import { created, grant, person, sessionOf, unique } from "./transfer-harness";
@@ -381,26 +383,7 @@ describe.each(getConfiguredTestDialects())(
         const id = await pageWith(t, [heading("a", "One")], {
           status: "draft",
         });
-        const document = { collection: PAGES_SLUG, id };
-        const stage = async () =>
-          JSON.stringify(
-            (await t.nextly.workflows.reviewState({ document })).parts.map(
-              part => part.stage
-            )
-          );
-        const step = async (name: string) => {
-          const { parts } = await t.nextly.workflows.reviewState({ document });
-          await t.nextly.workflows.takeStep({
-            document,
-            step: name,
-            parts: "all",
-            seen: parts.map(({ part, revision, version }) => ({
-              part,
-              revision,
-              version: version ?? "",
-            })),
-          });
-        };
+        const reviewer = await someone(t, REVIEWS_PAGES);
         const say = async (text: string) =>
           done<UpdatePageOutput>(
             run(author, UPDATE, {
@@ -410,16 +393,16 @@ describe.each(getConfiguredTestDialects())(
             })
           );
 
-        await step("submit");
-        const inReview = await stage();
+        await takeStep(t, id, "submit");
+        const inReview = await stagesOf(t, id);
         expect((await say("While in review")).saved).toBe("draft");
-        expect(await stage()).toBe(inReview);
+        expect(await stagesOf(t, id)).toEqual(inReview);
 
-        await step("approve");
-        expect(await stage()).not.toBe(inReview);
+        await takeStep(t, id, "approve", reviewer);
+        expect(await stagesOf(t, id)).not.toEqual(inReview);
         expect((await say("After the approval")).saved).toBe("draft");
         // What was approved is no longer what the page says.
-        expect(await stage()).toBe(inReview);
+        expect(await stagesOf(t, id)).toEqual(inReview);
         // The page's own words, whatever else the save filled in.
         expect(words(await storedNodes(t, id, "draft"))).toEqual([
           ["a", "After the approval"],
@@ -429,7 +412,7 @@ describe.each(getConfiguredTestDialects())(
       }
     }, 120_000);
 
-    it("changes one language, and leaves another's waiting change as it is", async () => {
+    it("shows a change of the blocks in every language, and leaves another's waiting words", async () => {
       const t = await openSite({
         dialect,
         localization: {
@@ -439,58 +422,45 @@ describe.each(getConfiguredTestDialects())(
           ],
           defaultLocale: "en",
         },
-        plugins: [pageBuilderInLanguages()],
+        plugins: [pageBuilder()],
       });
       try {
         const author = await someone(t, EDITS_PAGES);
         const id = await pageWith(t, [heading("a", "Soup")]);
-        const inGerman = (text: string, more: object = {}) =>
-          t.nextly.update({
-            collection: PAGES_SLUG,
-            id,
-            locale: "de",
-            overrideAccess: true,
-            data: {
-              content: {
-                formatVersion: 1,
-                kind: "page",
-                nodes: [heading("a", text)],
-              },
-              ...more,
-              _overwrite: true,
-            },
-          });
-        await inGerman("Suppe", { status: "published" });
-        await inGerman("Suppe, die wartet");
+        await t.nextly.update({
+          collection: PAGES_SLUG,
+          id,
+          locale: "de",
+          overrideAccess: true,
+          data: { title: "Speisekarte", _overwrite: true },
+        });
+        const change = {
+          id,
+          rev: (await readPage(author, id))._rev,
+          changes: [{ kind: "update", id: "a", props: { text: "Stew" } }],
+        };
+        // No change is one language's, so none can be asked for.
+        const none = await run(author, UPDATE, { ...change, locale: "de" });
+        expect(none.status).toBe(400);
 
-        const read = await readPage(author, id, { locale: "en" });
-        expect(words(read.nodes as unknown as BlockNode[])).toEqual([
-          ["a", "Soup"],
-        ]);
-        const saved = await done<UpdatePageOutput>(
-          run(author, UPDATE, {
-            id,
-            rev: read._rev,
-            locale: "en",
-            changes: [{ kind: "update", id: "a", props: { text: "Stew" } }],
-          })
-        );
-        expect(saved).toMatchObject({ saved: "draft", locale: "en" });
-
-        const said = async (locale: string, form: "live" | "draft") =>
-          words(await storedNodes(t, id, form, { locale }));
-        expect(await said("en", "draft")).toEqual([["a", "Stew"]]);
-        expect(await said("en", "live")).toEqual([["a", "Soup"]]);
-        expect(await said("de", "draft")).toEqual([["a", "Suppe, die wartet"]]);
-        expect(await said("de", "live")).toEqual([["a", "Suppe"]]);
-
-        // A language the site doesn't have is told as that, and not taken for its own.
-        const none = await refusal(
-          run(author, "page-builder.get-page", { id, locale: "fr" })
-        );
-        expect(none.data?.errors).toMatchObject([
-          { path: "locale", code: "UNKNOWN_LANGUAGE" },
-        ]);
+        const saved = await done<UpdatePageOutput>(run(author, UPDATE, change));
+        expect(saved.saved).toBe("draft");
+        for (const locale of ["en", "de"]) {
+          const said = async (form: "live" | "draft") =>
+            words(await storedNodes(t, id, form, { locale }));
+          expect(await said("draft"), locale).toEqual([["a", "Stew"]]);
+          expect(await said("live"), locale).toEqual([["a", "Soup"]]);
+        }
+        const german = await t.nextly.findByID({
+          collection: PAGES_SLUG,
+          id,
+          locale: "de",
+          draft: true,
+          status: "all",
+          fallbackLocale: false,
+          overrideAccess: true,
+        });
+        expect(german).toMatchObject({ title: "Speisekarte" });
       } finally {
         await t.destroy();
       }

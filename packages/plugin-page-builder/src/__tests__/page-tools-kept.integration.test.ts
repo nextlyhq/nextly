@@ -1,13 +1,11 @@
 /**
  * What a coding tool's change of a page leaves as it was, and what it is refused, where no other
- * suite of the page tools looks: every language and the shared part of a page beside the one changed,
- * a change that waits beside a live page, an approved one, a planned release, a hook that would
- * publish, a lock, custom CSS and a page's code, a field kept from the person, and trees no page may
- * be.
+ * suite of the page tools looks: a change that waits beside a live page, an approved one, a planned
+ * release, a hook that would publish or that shows a page otherwise, a lock, custom CSS and a page's
+ * code, a field kept from the person, and trees no page may be.
  *
  * What separates a correct tool from a plausible broken one: one that compares a block with the
  * stored one of the same type alone takes a lock and custom CSS away with a change of type; one that
- * takes a language for content every language shares writes one language over all of them; one that
  * makes its change from the live words loses the change that waits; one that makes it from the page as
  * it is shown saves what a read hook of the site's put there; and one that reads a kept field
  * as an empty page puts one block in the place of all there were.
@@ -38,7 +36,6 @@ import type {
   CheckPageOutput,
   UpdatePageOutput,
 } from "../page-tools/change-shapes";
-import type { SiteContextOutput } from "../page-tools/reading-shapes";
 import { pageBuilder } from "../plugin";
 
 import {
@@ -46,19 +43,23 @@ import {
   EDITS_PAGES,
   heading,
   openSite,
-  pageBuilderInLanguages,
   pageWith,
   readPage,
   refusal,
+  REVIEWS_PAGES,
   run,
   someone,
+  stagesOf,
   storedNodes,
+  takeStep,
   type Someone,
 } from "./page-tools-harness";
 
 const UPDATE = "page-builder.update-page";
 const CHECK = "page-builder.check-page";
 const CSS = "selector { color: red }";
+/** What somebody who may publish pages too holds. */
+const PUBLISHES_PAGES = [...EDITS_PAGES, "publish-pages"];
 
 type Row = Record<string, unknown> & { content?: { nodes?: BlockNode[] } };
 type Fields = { name?: string }[];
@@ -100,20 +101,11 @@ const pagesKept = (
     },
   });
 
-const LANGUAGES = {
-  locales: [
-    { code: "en", label: "English" },
-    { code: "de", label: "Deutsch" },
-  ],
-  defaultLocale: "en",
-};
-
-/** All of a page as stored, with no other language in the place of one that has nothing. */
+/** All of a page as stored. */
 const stored = async (
   t: TestNextly,
   id: string,
-  form: "live" | "draft",
-  locale?: string
+  form: "live" | "draft"
 ): Promise<Row> =>
   (await t.nextly.findByID({
     collection: PAGES_SLUG,
@@ -122,22 +114,14 @@ const stored = async (
     status: "all",
     draft: form === "draft",
     depth: 0,
-    fallbackLocale: false,
-    ...(locale === undefined ? {} : { locale }),
   })) as unknown as Row;
 
 /** A save by trusted code: of a live page, it waits as its draft. */
-const saved = (
-  t: TestNextly,
-  id: string,
-  data: Record<string, unknown>,
-  locale?: string
-) =>
+const saved = (t: TestNextly, id: string, data: Record<string, unknown>) =>
   t.nextly.update({
     collection: PAGES_SLUG,
     id,
     overrideAccess: true,
-    ...(locale === undefined ? {} : { locale }),
     data: { ...data, _overwrite: true },
   });
 
@@ -157,12 +141,7 @@ describe.each(getConfiguredTestDialects())(
       id: string,
       input: Record<string, unknown>
     ) => {
-      const { locale } = input as { locale?: string };
-      const { _rev: rev } = await readPage(
-        who,
-        id,
-        locale === undefined ? {} : { locale }
-      );
+      const { _rev: rev } = await readPage(who, id);
       return run(who, UPDATE, { id, rev, ...input });
     };
 
@@ -411,10 +390,14 @@ describe.each(getConfiguredTestDialects())(
         const at = new Date(Date.now() + 86_400_000);
         at.setUTCMilliseconds(0);
         const { releases } = t.nextly;
+        // A release publishes as whoever put the page in it.
+        const by = {
+          userId: (await someone(t, PUBLISHES_PAGES)).id,
+          overrideAccess: true,
+        };
         const release = await releases.create({
           title: "Not for the tool to know",
-          userId: author.id,
-          overrideAccess: true,
+          ...by,
         });
         await releases.addMember({
           releaseId: release.id,
@@ -423,15 +406,13 @@ describe.each(getConfiguredTestDialects())(
           entryId: id,
           locale: null,
           action: "publish",
-          userId: author.id,
-          overrideAccess: true,
+          ...by,
         });
         await releases.schedule({
           id: release.id,
           at,
           timezone: "UTC",
-          userId: author.id,
-          overrideAccess: true,
+          ...by,
         });
         const { _rev: rev } = await readPage(author, id);
         const change = { id, rev, changes: say("a", "Later") };
@@ -466,7 +447,8 @@ describe.each(getConfiguredTestDialects())(
         ],
       });
       try {
-        const author = await someone(t, EDITS_PAGES);
+        // One who may publish, so that only what a page tool may do stands in the way.
+        const author = await someone(t, PUBLISHES_PAGES);
         const id = await pageWith(t, [heading("a", "One")]);
         const refused = await refusal(
           update(author, id, { changes: say("a", "Live at once") })
@@ -555,30 +537,23 @@ describe.each(getConfiguredTestDialects())(
       });
       try {
         const author = await someone(t, EDITS_PAGES);
-        const id = await pageWith(t, [heading("a", "One")]);
+        const reviewer = await someone(t, REVIEWS_PAGES);
+        const id = await pageWith(t, [heading("a", "One")], {
+          status: "draft",
+        });
+        const approved = async () => {
+          await takeStep(t, id, "submit");
+          const inReview = await stagesOf(t, id);
+          await takeStep(t, id, "approve", reviewer);
+          expect(await stagesOf(t, id)).not.toEqual(inReview);
+          return inReview;
+        };
+        await approved();
+        await saved(t, id, { status: "published" });
         await saved(t, id, { content: page([heading("a", "Waits")]) });
-        const document = { collection: PAGES_SLUG, id };
-        const parts = async () =>
-          (await t.nextly.workflows.reviewState({ document })).parts;
-        const stage = async () =>
-          JSON.stringify((await parts()).map(part => part.stage));
-        const step = async (name: string) =>
-          t.nextly.workflows.takeStep({
-            document,
-            step: name,
-            parts: "all",
-            seen: (await parts()).map(({ part, revision, version }) => ({
-              part,
-              revision,
-              version: version ?? "",
-            })),
-          });
-        await step("submit");
-        const inReview = await stage();
-        await step("approve");
-        expect(await stage()).not.toBe(inReview);
+        const inReview = await approved();
         await done(update(author, id, { changes: say("a", "Changed since") }));
-        expect(await stage()).toBe(inReview);
+        expect(await stagesOf(t, id)).toEqual(inReview);
         expect(await stored(t, id, "live")).toMatchObject({
           status: "published",
         });
@@ -620,116 +595,5 @@ describe.each(getConfiguredTestDialects())(
         await t.destroy();
       }
     }, 120_000);
-
-    describe("on a site in two languages", () => {
-      it("writes no language over blocks that every language shares", async () => {
-        // The pages as the Page Builder declares them: their blocks are not translated.
-        const t = await site({
-          localization: LANGUAGES,
-          plugins: [pageBuilder()],
-        });
-        try {
-          const author = await someone(t, EDITS_PAGES);
-          const id = await pageWith(t, [heading("a", "Soup")]);
-          const read = await readPage(author, id);
-          expect(read.perLanguage).not.toContain("content");
-          const change = { id, locale: "de", changes: say("a", "Suppe") };
-          for (const [operation, input] of [
-            ["page-builder.get-page", { id, locale: "de" }],
-            [CHECK, change],
-            [UPDATE, { ...change, rev: read._rev }],
-          ] as const) {
-            const refused = await refusal(run(author, operation, input));
-            expect(refused.data?.errors, operation).toMatchObject([
-              { path: "locale", code: "SAME_IN_EVERY_LANGUAGE" },
-            ]);
-          }
-          const { content } = await stored(t, id, "draft", "en");
-          expect(words(content?.nodes ?? [])).toEqual([["a", "Soup"]]);
-        } finally {
-          await t.destroy();
-        }
-      }, 120_000);
-
-      it("leaves the other language, the shared part and every status as they are", async () => {
-        const t = await site({
-          localization: LANGUAGES,
-          plugins: [pageBuilderInLanguages()],
-        });
-        try {
-          const author = await someone(t, EDITS_PAGES);
-          const id = await pageWith(t, [heading("a", "Soup")]);
-          // German was never published; English and the shared part each have a change waiting.
-          await saved(
-            t,
-            id,
-            { content: page([heading("a", "Suppe")]), status: "draft" },
-            "de"
-          );
-          await saved(
-            t,
-            id,
-            {
-              content: page([heading("a", "Soup that waits")]),
-              noHeaderFooter: true,
-            },
-            "en"
-          );
-          const formsOf = async (locale: string) =>
-            Promise.all(
-              (["live", "draft"] as const).map(async form => {
-                const row = await stored(t, id, form, locale);
-                return [
-                  form,
-                  row.status,
-                  row.noHeaderFooter,
-                  words(row.content?.nodes ?? []),
-                ];
-              })
-            );
-          const english = await formsOf("en");
-          const [germanLive] = await formsOf("de");
-          expect(english[1]).toEqual([
-            "draft",
-            expect.any(String),
-            true,
-            [["a", "Soup that waits"]],
-          ]);
-
-          const german = await readPage(author, id, { locale: "de" });
-          expect(german.perLanguage).toContain("content");
-          expect(german.perLanguage).not.toContain("noHeaderFooter");
-          const { languages } = await done<SiteContextOutput>(
-            run(author, "page-builder.context", { part: "languages" })
-          );
-          expect(languages?.perLanguage).toEqual(german.perLanguage);
-          const { _rev: old } = german;
-          const made = await done<UpdatePageOutput>(
-            update(author, id, { locale: "de", changes: say("a", "Eintopf") })
-          );
-          expect(made).toMatchObject({ saved: "draft", locale: "de" });
-          expect(await formsOf("en")).toEqual(english);
-          const [live, draft] = await formsOf("de");
-          expect(draft?.slice(2)).toEqual([true, [["a", "Eintopf"]]]);
-          expect(live?.[1]).toBe(germanLive?.[1]);
-
-          // A revision of one language is none of the other's, and an old one is refused in each.
-          for (const locale of ["en", "de"]) {
-            const late = await refusal(
-              run(author, UPDATE, {
-                id,
-                rev: old,
-                locale,
-                changes: say("a", "Late"),
-              })
-            );
-            expect(late.code, locale).toBe("STALE_VERSION");
-          }
-          expect(await formsOf("en")).toEqual(english);
-        } finally {
-          await t.destroy();
-        }
-      }, 120_000);
-    });
   }
 );

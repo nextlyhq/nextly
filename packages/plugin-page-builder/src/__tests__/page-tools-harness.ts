@@ -6,19 +6,16 @@
  * @module __tests__/page-tools-harness
  */
 import type { BlockNode } from "@nextlyhq/blocks-engine";
-import type { PluginDefinition } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
   type CreateTestNextlyOptions,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import type { CollectionConfig } from "nextly/config";
 import { createDynamicHandlers } from "nextly/runtime";
 import { expect } from "vitest";
 
-import { PAGES_CONTENT_FIELD, PAGES_SLUG } from "../collections/pages";
+import { PAGES_SLUG } from "../collections/pages";
 import type { PageOutput } from "../page-tools/reading-shapes";
-import { pageBuilder } from "../plugin";
 
 import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
 import { created, holding, unique } from "./transfer-harness";
@@ -33,6 +30,12 @@ export const EDITS_PAGES: readonly string[] = [
   "read-patterns",
   "read-layouts",
   ...PAGE_EDITOR_PERMISSIONS,
+];
+
+/** What somebody who reviews them holds. */
+export const REVIEWS_PAGES: readonly string[] = [
+  ...EDITS_PAGES,
+  "approve-pages",
 ];
 
 /** One answer of the site's, over HTTP. */
@@ -164,37 +167,6 @@ export const heading = (
   ...more,
 });
 
-/**
- * The page builder with pages whose blocks have a value for each language, and nothing else of them.
- *
- * Its own pages are the same in every language, and no other plugin may change that: core refuses a
- * transform that changes the tables another plugin keeps its data in. So this is the page builder's own
- * declaration, changed before the site starts.
- */
-export function pageBuilderInLanguages(): PluginDefinition {
-  const own = pageBuilder();
-  const translated = (pages: CollectionConfig): CollectionConfig => ({
-    ...pages,
-    localized: true,
-    fields: pages.fields.map(
-      field =>
-        ({
-          ...field,
-          localized: "name" in field && field.name === PAGES_CONTENT_FIELD,
-        }) as typeof field
-    ),
-  });
-  return {
-    ...own,
-    contributes: {
-      ...own.contributes,
-      collections: (own.contributes?.collections ?? []).map(collection =>
-        collection.slug === PAGES_SLUG ? translated(collection) : collection
-      ),
-    },
-  };
-}
-
 /** A page with these blocks, live unless told. */
 export const pageWith = (
   t: TestNextly,
@@ -227,6 +199,39 @@ export async function storedNodes(
   })) as unknown as { content?: { nodes?: BlockNode[] } } | null;
   return row?.content?.nodes ?? [];
 }
+
+/** Takes a page of a site with a workflow one step on, all of it: an approval is a person's to give. */
+export async function takeStep(
+  t: TestNextly,
+  id: string,
+  step: string,
+  as?: Someone
+): Promise<void> {
+  const document = { collection: PAGES_SLUG, id };
+  const { parts } = await t.nextly.workflows.reviewState({ document });
+  await t.nextly.workflows.takeStep({
+    document,
+    step,
+    parts: "all",
+    seen: parts.map(({ part, revision, version }) => ({
+      part,
+      revision,
+      version: version ?? "",
+    })),
+    ...(as === undefined ? {} : { user: { id: as.id }, overrideAccess: false }),
+  });
+}
+
+/** Where each part of a page stands in its review. */
+export const stagesOf = async (
+  t: TestNextly,
+  id: string
+): Promise<(string | null)[]> =>
+  (
+    await t.nextly.workflows.reviewState({
+      document: { collection: PAGES_SLUG, id },
+    })
+  ).parts.map(({ stage }) => stage);
 
 /** The page as `who` reads it with the tool. */
 export const readPage = (
