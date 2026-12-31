@@ -19,7 +19,14 @@ import {
 } from "../../next/index";
 import { mcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
-import { bearer, initialize, keyGranting, params } from "../helpers";
+import {
+  bearer,
+  callTool,
+  dataOf,
+  initialize,
+  keyGranting,
+  params,
+} from "../helpers";
 
 import {
   allow,
@@ -208,10 +215,8 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("is let in at the door by no token, while nothing holds a call to what the person allowed", async () => {
-      // Once the door takes a pass this row fails. It has to say then that an
-      // app allowed the posts can't read the pages, and that one allowed to
-      // read can't write.
+    it("is let in at the endpoint by its token, and told of what the person allowed alone", async () => {
+      // What it may then do is `ai-app-calls.integration.test.ts`.
       const install = await bootSignIn(dialect);
       const atTheDoor = (credential: Record<string, string>) =>
         install.handlers.POST(initialize(credential), params("mcp"));
@@ -221,7 +226,17 @@ describe.each(getConfiguredTestDialects())(
         expect(
           await install.passes.check(accessToken, { audience: RESOURCE })
         ).toMatchObject({ ok: true, pass: { ceiling } });
-        expect((await atTheDoor(bearer(accessToken))).status).toBe(401);
+        expect((await atTheDoor(bearer(accessToken))).status).toBe(200);
+        // The owner reads the pages and the home page too.
+        const told = await callTool<{ entities: unknown }>(
+          install.handlers,
+          bearer(accessToken),
+          "get_initial_context",
+          {}
+        );
+        expect(dataOf(told).entities).toEqual([
+          { slug: "posts", kind: "collection" },
+        ]);
       }
       // The control: the same request with a key is served.
       const { key } = await keyGranting(install.handle, "door", ["read-posts"]);

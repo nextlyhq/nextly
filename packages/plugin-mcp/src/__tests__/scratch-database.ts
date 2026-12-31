@@ -2,13 +2,48 @@
  * A database of a test's own that outlives a start, for the suites that start a
  * site twice or run a command against it: a file for SQLite, and for PostgreSQL
  * and MySQL a database made on the server `TEST_POSTGRES_URL` or
- * `TEST_MYSQL_URL` names, and dropped.
+ * `TEST_MYSQL_URL` names, and dropped. Also for a test that breaks a table, or
+ * needs a pool of its own.
  */
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
-import type { TestDialect } from "@nextlyhq/plugin-sdk/testing";
+import {
+  createTestNextly,
+  type CreateTestNextlyOptions,
+  type TestDialect,
+} from "@nextlyhq/plugin-sdk/testing";
 import { createAdapter } from "nextly/database";
+import { vi } from "vitest";
+
+/** A database that outlives a start, and where the start writes its files. */
+export type KeptSite = Required<
+  Pick<CreateTestNextlyOptions, "adapter" | "basePath">
+>;
+
+/**
+ * The site on the database at `url`, for one start, which closes its adapter;
+ * with at most `connections` at once where given. Stubs the environment.
+ */
+export async function siteAt(
+  dialect: TestDialect,
+  url: string,
+  basePath: string,
+  connections?: number
+): Promise<KeptSite> {
+  // A start on an adapter it is given reads the dialect from the environment,
+  // which is kept from the first time it is read: a start on a database of its
+  // own puts that back.
+  await (await createTestNextly()).destroy();
+  vi.stubEnv("DB_DIALECT", dialect);
+  vi.stubEnv("DATABASE_URL", url);
+  const adapter = await createAdapter({
+    type: dialect,
+    url,
+    ...(connections === undefined ? {} : { pool: { max: connections } }),
+  });
+  return { adapter: adapter as KeptSite["adapter"], basePath };
+}
 
 /**
  * A database for one test on `dialect`: its URL, and how to give it back.
