@@ -26,8 +26,11 @@ import {
 import { inOneSqliteTransaction } from "../../../domains/i18n/migration/sqlite-transaction";
 import { resolveTransitionStore } from "../../../domains/i18n/migration/transition-recorder";
 import {
+  clearI18nSeedPending,
   readI18nSeededFromMain,
+  readI18nSeedPending,
   readI18nTransitionState,
+  recordI18nSeedPending,
 } from "../../../domains/i18n/migration/transition-state";
 import {
   valuesKeptOnMain,
@@ -88,12 +91,25 @@ async function entitiesToMove(context: UpgradeStepContext): Promise<ToMove[]> {
       toMove.push({ entity, onMain, how: "copy" });
       continue;
     }
-    // A column the translations table lacks has no other copy to weigh against: it joins.
-    const joining = onMain.filter(c => !companion.has(c.toLowerCase()));
+    // A column the translations table lacks has no other copy to weigh against: it joins. So does
+    // one a join added and recorded as owed its copy (`joinValues`), which a run that stopped
+    // before the copy leaves in both tables: an older record of the entity's transition says
+    // nothing of it.
+    const pending = await readI18nSeedPending(store, kind, entity.slug);
+    const owed = new Set(
+      pending !== undefined && pending.seeded !== true
+        ? pending.columns.map(c => c.toLowerCase())
+        : []
+    );
+    const joining = onMain.filter(
+      c => !companion.has(c.toLowerCase()) || owed.has(c.toLowerCase())
+    );
     if (joining.length > 0) {
       toMove.push({ entity, onMain: joining, how: "join" });
     }
-    const held = onMain.filter(c => companion.has(c.toLowerCase()));
+    const held = onMain.filter(
+      c => companion.has(c.toLowerCase()) && !owed.has(c.toLowerCase())
+    );
     if (held.length === 0) continue;
     // Both tables hold it: current in the translations table where its copy is recorded, as a
     // finished transition, or as a copy made while the main column stood (`seededFromMain`).
@@ -203,8 +219,21 @@ async function moveEntityValues(
   { entity, onMain, how }: ToMove
 ): Promise<void> {
   if (how === "join") {
+    // Recorded as owed before the column goes in, and cleared once the main column is gone: on
+    // PostgreSQL and MySQL nothing rolls back a column added before a failed copy, and the record
+    // is what tells the next run the copy is still owed (`entitiesToMove`).
+    const store = await resolveTransitionStore(adapter);
+    const kind = transitionKindOf(entity);
+    await recordI18nSeedPending(
+      store,
+      kind,
+      entity.slug,
+      onMain,
+      languages.defaultLocale
+    );
     await joinValues(adapter, languages, entity, onMain);
     await dropFromMain(adapter, entity, onMain);
+    await clearI18nSeedPending(store, kind, entity.slug, onMain);
     return;
   }
   if (how === "drop") {

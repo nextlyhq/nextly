@@ -37,6 +37,7 @@ import { resolveTransitionStore } from "../../../domains/i18n/migration/transiti
 import {
   beginI18nTransition,
   forgetI18nTransition,
+  settleI18nTransition,
 } from "../../../domains/i18n/migration/transition-state";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
 import { NextlyError } from "../../../errors/nextly-error";
@@ -51,6 +52,8 @@ import { _resetEnvCache } from "../../../shared/lib/env";
 import type { CommandContext } from "../../program";
 import { createLogger } from "../../utils/logger";
 import { runMigrate } from "../migrate";
+import type { UpgradeStepContext } from "../upgrade-step";
+import { moveValuesPerLanguage } from "../upgrade-steps/localisation-values";
 
 // `nextly migrate` and a start as every installation runs them: per-language storage.
 perLanguageStorageSuite();
@@ -356,6 +359,51 @@ describe.each(getConfiguredTestDialects())(
       expect(await migrate()).toBe("applied");
       expect(await english()).toBe("Kept");
       expect(await startAndRead()).toEqual({ title: "Note", subtitle: "Kept" });
+    }, 240_000);
+
+    // The values move (`moveValuesPerLanguage`, the data step `nextly migrate` runs) stopped
+    // after adding the column and before copying into it, on an entity whose translations table
+    // an earlier transition made and recorded as finished. On PostgreSQL and MySQL nothing rolls
+    // the column back, so the next run finds it in both tables: it copies the value, rather than
+    // taking that old record for this copy and dropping the main column, which holds the only
+    // copy. (A whole `nextly migrate` adds such a column in its translations pass first, which
+    // records the copy as owed before the column goes in.)
+    it("copies the value on the next values move after one stopped between adding its column and the copy", async () => {
+      await withNamelessGroup();
+      await asAnEarlierReleaseLeftIt();
+      const store = await resolveTransitionStore(database!.adapter as never);
+      await forgetI18nTransition(store, "collection", "upnotes");
+      const token = await beginI18nTransition(store, {
+        kind: "collection",
+        slug: "upnotes",
+        sourceLocale: "en",
+      });
+      await settleI18nTransition(store, {
+        kind: "collection",
+        slug: "upnotes",
+        token,
+      });
+      // The copy's insert refused, so the move stops after the column is added: the entry has no
+      // default-language row, and a row made without `stop` is refused.
+      await sql(`DELETE FROM ${q(`${TABLE}_locales`)}`);
+      await sql(
+        `ALTER TABLE ${q(`${TABLE}_locales`)} ADD COLUMN ${q("stop")} VARCHAR(10) CHECK (${q("stop")} IS NOT NULL)`
+      );
+      const step: UpgradeStepContext = {
+        adapter: database!.adapter as never,
+        db: database!.adapter.getDrizzle(),
+        dialect,
+        site: { localization: LOCALIZATION, collections: [] },
+        log: () => {},
+        warn: () => {},
+      };
+      await expect(moveValuesPerLanguage(step)).rejects.toBeDefined();
+
+      await sql(
+        `ALTER TABLE ${q(`${TABLE}_locales`)} DROP COLUMN ${q("stop")}`
+      );
+      await moveValuesPerLanguage(step);
+      expect(await english()).toBe("Kept");
     }, 240_000);
 
     // An ordinary site, with no group with no name: the run and the start notice nothing, and
