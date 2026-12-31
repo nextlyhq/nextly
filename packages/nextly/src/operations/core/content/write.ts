@@ -839,7 +839,7 @@ function answerOf(
       ? {}
       : { goesLiveAt }),
     changed: changedFields(names.fields, before ?? {}, after ?? {}),
-    missing: made.needed ?? checked.needed ?? [],
+    missing: [...(made.needed ?? checked.needed ?? [])],
     lost: lostFormatting(checked.texts),
     removed: removedBlocks(checked.texts),
     forGood: forGood.map(({ path }) => placeIn(path)),
