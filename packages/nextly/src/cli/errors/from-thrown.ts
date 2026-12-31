@@ -11,9 +11,9 @@
 import { NextlyError } from "../../errors/nextly-error";
 
 import {
-  CONTENT_CODES,
   CONTENT_INPUT_REFUSED,
   contentProblemsOf,
+  isContentCode,
 } from "./areas/content";
 import { unexpectedError } from "./areas/general";
 import { CliError } from "./cli-error";
@@ -94,7 +94,8 @@ export function toCliError(error: unknown): CliError {
 /**
  * The refusal of a content save that a site answered with, as the code it has on this machine, or
  * undefined for any other error. A site sends an error's code, words and data and not its reason,
- * so refused input is told by its problems' places. `context` is kept for `--verbose`.
+ * so refused input is told by its problems' places. `context` is kept for `--verbose`, and what the
+ * site said is its cause.
  */
 export function contentRefusalOf(
   answered: Pick<NextlyError, "code" | "publicMessage" | "publicData">,
@@ -112,7 +113,7 @@ export function contentRefusalOf(
           logContext: { reason: CONTENT_INPUT_REFUSED },
         });
   const mapping = mappingFor(error);
-  return mapping === undefined || !Object.hasOwn(CONTENT_CODES, mapping.to)
+  return mapping === undefined || !isContentCode(mapping.to)
     ? undefined
-    : new CliError(mapping.to, { ...mapping.describe(error), context });
+    : new CliError(mapping.to, { ...mapping.describe(error), context }, error);
 }

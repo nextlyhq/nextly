@@ -65,6 +65,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "secretInputs"
   | "showsSiteData"
   | "savesDraftsOnly"
+  | "codingTools"
 >();
 
 // Each effect is required too.

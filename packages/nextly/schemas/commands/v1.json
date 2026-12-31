@@ -217,6 +217,9 @@
               "chatExposed": {
                 "type": "boolean"
               },
+              "codingTools": {
+                "type": "boolean"
+              },
               "permission": {
                 "type": "object",
                 "properties": {

@@ -15,24 +15,30 @@
 import type { RiskLevel } from "./definition";
 import { levelRank } from "./levels";
 
-/** What the rule reads of an operation: its agent mark, its doors, and the inputs read as secrets. */
+/** What the rule reads of an operation: its agent marks, its doors, and the inputs read as secrets. */
 export interface AgentToolCandidate<Door extends string> {
   readonly chatExposed: boolean;
+  /** Marked for coding tools alone, and never for the chat door. */
+  readonly codingTools?: boolean;
   readonly doors: readonly Door[];
   readonly secretInputs?: readonly unknown[];
 }
 
 /**
- * @experimental Whether `door` serves `operation` to agents as a tool: marked for agents, run on
- * that door, and with no secret input, since a secret given in a chat stays in the chat's history
- * and in whatever the chat app keeps of it.
+ * @experimental Whether `door` serves `operation` to agents as a tool: marked for agents, or for
+ * coding tools alone where the door isn't the chat apps' one; run on that door; and with no secret
+ * input, since a secret given in a chat stays in the chat's history and in whatever the chat app
+ * keeps of it.
  */
 export function servedOnDoor<Door extends string>(
   operation: AgentToolCandidate<Door>,
   door: Door
 ): boolean {
+  const isMarked =
+    operation.chatExposed ||
+    (operation.codingTools === true && door !== "chat");
   return (
-    operation.chatExposed &&
+    isMarked &&
     operation.doors.includes(door) &&
     (operation.secretInputs ?? []).length === 0
   );

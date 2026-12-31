@@ -69,8 +69,8 @@ export interface ToolSet<Caller> {
   readonly tools: readonly ServedTool[];
   /**
    * The IDs of the operations marked for agents on this door that the
-   * adapter's table does not curate, in the order given: passed over, so
-   * they get no tool and no call reaches them.
+   * adapter's table does not curate, or keeps from this door, in the order
+   * given: passed over, so they get no tool and no call reaches them.
    */
   readonly passedOver: readonly string[];
   /**

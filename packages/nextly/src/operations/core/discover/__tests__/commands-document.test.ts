@@ -113,6 +113,7 @@ function expectedEntry(op: ListedOperation) {
     effects: op.effects,
     doors: op.doors,
     chatExposed: op.chatExposed,
+    ...(op.codingTools === true ? { codingTools: true } : {}),
     permission: op.permission,
     dryRun: op.dryRun,
     long: op.long,

@@ -10,7 +10,10 @@
  *   name but the tool: every tool the adapter builds takes `format` and
  *   answers for it in its own words, and none of the endpoint's own does;
  * - outside the engine, the plugin builds tools in one place, the stdio
- *   server, whose doors are this machine's and a saved site's.
+ *   server, whose doors are this machine's and a saved site's;
+ * - the two tools that save drafts are kept from this door by their own rows,
+ *   whatever their operations' marks say, so a door built for it one day
+ *   doesn't have them either.
  *
  * Each fails the day an endpoint serves them, which is not a mistake to put
  * right here but a decision a person makes first.
@@ -191,6 +194,51 @@ describe("the chat door", () => {
           : /not found|unknown tool/i
       );
     }
+  });
+
+  it("has neither tool that saves drafts, whatever their operations' marks say", () => {
+    const writes = [
+      ["content.create", "create_draft"],
+      ["content.update", "update_draft"],
+    ] as const;
+    const built = (door: "chat" | "local") =>
+      buildToolSet<null>(
+        {
+          operations: writes.map(([id]) => ({
+            id,
+            summary: "Save a draft",
+            description: "Saves a draft.",
+            input: z
+              .object({
+                collection: z.string(),
+                rev: z.string().optional(),
+                replaceForGood: z.boolean().optional(),
+              })
+              .strict(),
+            output: z.object({ saved: z.string() }),
+            level: "draft" as const,
+            effects: {
+              destroys: false,
+              idempotent: false,
+              outside: true,
+              spendsAi: false,
+            },
+            doors: ["chat" as const, "local" as const],
+            chatExposed: true,
+          })),
+          toolNameOf: ({ id }) =>
+            writes.find(([operation]) => operation === id)?.[1] ?? id,
+          run: () => Promise.reject(new Error("no call here reaches a run")),
+        },
+        { door }
+      );
+    // The control: the same operations, on a coding tool's door.
+    expect(built("local").tools.map(tool => tool.name)).toEqual(
+      writes.map(([, name]) => name)
+    );
+    const chat = built("chat");
+    expect(chat.tools, A_PERSON_DECIDES).toEqual([]);
+    expect(chat.passedOver).toEqual(writes.map(([id]) => id));
   });
 
   it("is a door no part of the plugin builds the adapter's tools for", () => {
