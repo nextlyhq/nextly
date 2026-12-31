@@ -1,5 +1,5 @@
 import type { PluginContext, PluginTransaction } from "@nextlyhq/plugin-sdk";
-import { desc, eq, inArray, not } from "@nextlyhq/plugin-sdk/db";
+import { desc, eq, inArray } from "@nextlyhq/plugin-sdk/db";
 import type { InferRow, PluginInsert } from "@nextlyhq/plugin-sdk/schema";
 
 import { newRunId } from "../ledger/run-id";
@@ -41,34 +41,6 @@ export async function runIsRecorded(
   return (
     (await db.select(versionOrigins).where(eq(column, runId)).first()) !== null
   );
-}
-
-/**
- * The fields of an entry something is recorded for: each found by a query for
- * one not found yet, so a long history is never read whole.
- */
-export async function recordedFields(
-  db: PluginContext["db"],
-  entry: Entry
-): Promise<string[]> {
-  const table = db.table(versionOrigins);
-  const ofEntry = [
-    eq(table.collection, entry.collection),
-    eq(table.entryId, entry.entryId),
-  ] as const;
-  const found: string[] = [];
-  for (;;) {
-    const next = await db
-      .select(versionOrigins)
-      .where(
-        found.length === 0
-          ? allOf(...ofEntry)
-          : allOf(...ofEntry, not(inArray(table.field, found)))
-      )
-      .first();
-    if (next === null) return found;
-    found.push(next.field);
-  }
 }
 
 /** One page of what is recorded for `fields` of an entry, newest first, and how much there is of it in all. */

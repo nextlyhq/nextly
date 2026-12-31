@@ -7,79 +7,17 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { suggestionsArchiveTable } from "./archive";
+import { heldRows, type HeldRow as Row } from "../test-support/held-rows";
 
-type Row = Record<string, unknown>;
-type Holds = (row: Row) => boolean;
+import { suggestionsArchiveTable } from "./archive";
 
 vi.mock("@nextlyhq/plugin-sdk/db", async original => ({
   ...(await original<Record<string, unknown>>()),
-  eq:
-    (column: string, value: unknown): Holds =>
-    row =>
-      row[column] === value,
-  gt:
-    (column: string, value: string): Holds =>
-    row =>
-      String(row[column]) > value,
-  inArray:
-    (column: string, values: unknown[]): Holds =>
-    row =>
-      values.includes(row[column]),
-  and:
-    (...all: Holds[]): Holds =>
-    row =>
-      all.every(holds => holds(row)),
-  or:
-    (...any: Holds[]): Holds =>
-    row =>
-      any.some(holds => holds(row)),
-  asc: (column: string) => column,
+  ...(await import("../test-support/held-rows")).conditions,
 }));
 
-let held: Row[] = [];
-
-/** The rows `holds` is true of, by id, at most as many as asked for. */
-function selecting() {
-  let where: Holds = () => true;
-  let most = Infinity;
-  const query = {
-    where: (holds: Holds) => ((where = holds), query),
-    orderBy: () => query,
-    limit: (count: number) => ((most = count), query),
-    all: () =>
-      Promise.resolve(
-        held
-          .filter(where)
-          .sort((a, b) => (String(a["id"]) < String(b["id"]) ? -1 : 1))
-          .slice(0, most)
-      ),
-  };
-  return query;
-}
-
-const db = {
-  table: () => new Proxy({}, { get: (_table, column) => column }),
-  select: selecting,
-  delete: () => ({
-    where: (holds: Holds) => {
-      const before = held.length;
-      held = held.filter(row => !holds(row));
-      return Promise.resolve(before - held.length);
-    },
-  }),
-  insert: (_table: unknown, rows: Row[]) => {
-    for (const row of rows) {
-      if (held.some(({ id }) => id === row["id"])) {
-        return Promise.reject(new Error("UNIQUE constraint failed: id"));
-      }
-      held.push(row);
-    }
-    return Promise.resolve();
-  },
-  transaction: (work: (tx: unknown) => Promise<unknown>) => work(db),
-};
-const ctx = { db } as unknown as PluginContext;
+const held = heldRows();
+const ctx = { db: held.db } as unknown as PluginContext;
 
 const row = (id: string, state: string): Row => ({
   id,
@@ -107,7 +45,7 @@ const row = (id: string, state: string): Row => ({
   updatedAt: new Date("2026-12-01T00:00:00Z"),
 });
 const states = () =>
-  Object.fromEntries(held.map(({ id, state }) => [String(id), state]));
+  Object.fromEntries(held.rows.map(({ id, state }) => [String(id), state]));
 
 /** Every page of the backup, two rows at a time. */
 async function backedUp(): Promise<Row[]> {
@@ -127,7 +65,7 @@ const restore = async (rows: Row[]) =>
   suggestionsArchiveTable.import?.(ctx, { rows } as never);
 
 beforeEach(() => {
-  held = [
+  held.rows = [
     row("1", "accepted"),
     row("2", "waiting"),
     row("3", "accepted"),
@@ -144,7 +82,7 @@ describe("the suggestions in a backup", () => {
 
   it("are put back beside a row held in another state, and in place of one under their own id", async () => {
     const carried = await backedUp();
-    held = [row("1", "accepted"), row("2", "accepted")];
+    held.rows = [row("1", "accepted"), row("2", "accepted")];
     await restore(carried);
     expect(states()).toEqual({
       1: "accepted",
@@ -155,8 +93,8 @@ describe("the suggestions in a backup", () => {
   });
 
   it("are put back from a backup that holds a decided one too, which stays out", async () => {
-    const carried = JSON.parse(JSON.stringify(held)) as Row[];
-    held = [];
+    const carried = JSON.parse(JSON.stringify(held.rows)) as Row[];
+    held.rows = [];
     await restore(carried);
     expect(states()).toEqual({ 2: "waiting", 4: "waiting", 5: "waiting" });
   });

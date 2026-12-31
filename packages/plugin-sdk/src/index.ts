@@ -1565,9 +1565,9 @@ export type {
 } from "nextly";
 
 /**
- * @experimental Of some fields of one entry, those a route's caller is shown
- *   there and may change, any waiting draft in place: whom to tell of what AI
- *   put in them. None for an entry that isn't there or that they may not read.
+ * @experimental The fields of one entry that a route's caller is shown there
+ *   and may change, any waiting draft in place: whom to tell of what AI put in
+ *   them. None for an entry that isn't there or that they may not read.
  */
 export { aiFieldsShownTo } from "nextly";
 
