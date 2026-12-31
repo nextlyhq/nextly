@@ -152,12 +152,21 @@ describeEachDialect("a field group held in a container", dialect => {
             locale,
             data: { ...data, _overwrite: true },
           });
-    const read = (locale = "en") => {
-      const asked = { locale, fallbackLocale: "none", depth: 0 };
+    const read = (locale = "en", status = "all") => {
+      const asked = { locale, fallbackLocale: "none", depth: 0, status };
       return site.kind === "entry"
-        ? api().findByID!({ collection: slug, id, status: "all", ...asked })
-        : api().findSingle!({ slug, status: "all", ...asked });
+        ? api().findByID!({ collection: slug, id, ...asked })
+        : api().findSingle!({ slug, ...asked });
     };
+    /** Whether a reader finds the document in `locale`. */
+    const isLive = (locale: string) =>
+      read(locale, "published").then(
+        () => true,
+        (error: { statusCode?: number }) => {
+          expect(error.statusCode).toBe(404);
+          return false;
+        }
+      );
     if (site.kind === "entry") {
       const made = await api().create!({
         collection: slug,
@@ -176,7 +185,7 @@ describeEachDialect("a field group held in a container", dialect => {
           where: { and: [{ column: "entryId", op: "=", value: id }] },
         })
       ).filter(({ versionNo }) => versionNo != null).length;
-    return { id, save, read, versions };
+    return { id, save, read, isLive, versions };
   }
   const heroOf = (doc: Doc) =>
     (Array.isArray(doc.hero) ? doc.hero[0] : doc.hero) as Doc;
@@ -244,6 +253,11 @@ describeEachDialect("a field group held in a container", dialect => {
         await (goesThrough
           ? expect(save).resolves.toBeDefined()
           : expect(save).rejects.toMatchObject({ statusCode: 409 }));
+        // A reader no longer finds German where the save went through, and English either way.
+        expect([await page.isLive("de"), await page.isLive("en")]).toEqual([
+          !goesThrough,
+          true,
+        ]);
       });
     }
   );
