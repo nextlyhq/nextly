@@ -13,6 +13,10 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { globalForReg } from "../../di/boot/registry-state";
 import { container } from "../../di/container";
+import {
+  createAgentChangeLimit,
+  type AgentChangeLimit,
+} from "../../domains/agent-access/limits/agent-changes";
 import type { LimitRule } from "../../domains/limits/limit-rules";
 import type { LimitStore } from "../../domains/limits/limit-store";
 import {
@@ -55,21 +59,16 @@ export function siteLimiterDeps(): Omit<PluginLimiterDeps, "plugin" | "rules"> {
   };
 }
 
-/** The database store each adapter's owner-email limits count in, built once. */
+/** The database store of each adapter, built once. */
 const databaseStores = new WeakMap<object, LimitStore>();
 
 /**
- * What the limits on a plugin's emails to the owners are built from: the
- * site's, but always on the database limit store, whatever store the site
- * selects, so their counts survive a restart and every instance shares them
- * (a plugin that emails at start in a crash loop sends once, not once per
- * start). A store that cannot be reached answers `unavailable`, and nothing
- * is sent. One store per adapter, built on first use.
+ * The limit store in the site's database, whatever store the site selects: for
+ * a limit whose counts must survive a restart and be shared by every instance.
+ * One store per adapter, built on first use; it asks the database nothing until
+ * it counts.
  */
-export function ownerEmailLimiterDeps(): Omit<
-  PluginLimiterDeps,
-  "plugin" | "rules"
-> {
+function siteDatabaseLimitStore(): LimitStore {
   const adapter = container.get<DrizzleAdapter>("adapter");
   let store = databaseStores.get(adapter);
   if (store === undefined) {
@@ -83,12 +82,37 @@ export function ownerEmailLimiterDeps(): Omit<
     databaseStores.set(adapter, store);
     // Stopped with the site's services, as the selected store is, so its
     // sweep never outlives them; the next registration builds its own.
-    globalForReg.__nextly_closeOwnerEmailLimitStore = async () => {
+    globalForReg.__nextly_closeDatabaseLimitStore = async () => {
       databaseStores.delete(adapter);
       await selected.close();
     };
   }
-  return { ...siteLimiterDeps(), store };
+  return store;
+}
+
+/**
+ * What the limits on a plugin's emails to the owners are built from: the
+ * site's, but always on the database limit store, so a plugin that emails at
+ * start in a crash loop sends once, not once per start. A store that cannot be
+ * reached answers `unavailable`, and nothing is sent.
+ */
+export function ownerEmailLimiterDeps(): Omit<
+  PluginLimiterDeps,
+  "plugin" | "rules"
+> {
+  return { ...siteLimiterDeps(), store: siteDatabaseLimitStore() };
+}
+
+/**
+ * What agents may change on this site, always counted in its database: one
+ * agent has one budget, however many servers the site runs and however often
+ * they start.
+ */
+export function siteAgentChangeLimit(): AgentChangeLimit {
+  return createAgentChangeLimit({
+    ...siteLimiterDeps(),
+    store: siteDatabaseLimitStore(),
+  });
 }
 
 /**

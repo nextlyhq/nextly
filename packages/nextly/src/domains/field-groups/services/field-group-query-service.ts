@@ -73,6 +73,7 @@ import {
   asComponentReferenceList,
   asRowBackedRelationFields,
   shouldTreatAsJson,
+  storedJsonValue,
   type ComponentRow,
 } from "./field-group-utils";
 import { INSTANCE_ORDER, instanceKey } from "./instance-query";
@@ -908,20 +909,11 @@ export class FieldGroupQueryService extends BaseService {
     dataArray: Record<string, unknown>[],
     allLocales: boolean
   ): void {
-    const jsonLocalized = localizedFields.filter(lf => {
-      const def = meta.fields.find(f => "name" in f && f.name === lf.name);
-      return def ? shouldTreatAsJson(def) : false;
+    const jsonLocalized = localizedFields.flatMap(({ name }) => {
+      const def = meta.fields.find(f => "name" in f && f.name === name);
+      return def && shouldTreatAsJson(def) ? [{ name, def }] : [];
     });
     if (jsonLocalized.length === 0) return;
-    const parse = (value: unknown): unknown => {
-      if (typeof value !== "string") return value;
-      try {
-        return JSON.parse(value);
-      } catch {
-        // A non-JSON string (or already-parsed value) stays as-is.
-        return value;
-      }
-    };
     for (const row of dataArray) {
       for (const lf of jsonLocalized) {
         if (allLocales) {
@@ -929,11 +921,19 @@ export class FieldGroupQueryService extends BaseService {
           if (keyed && typeof keyed === "object") {
             const map = keyed as Record<string, unknown>;
             for (const code of Object.keys(map)) {
-              map[code] = parse(map[code]);
+              map[code] = storedJsonValue(
+                lf.def,
+                map[code],
+                this.adapter.dialect
+              );
             }
           }
         } else {
-          row[lf.name] = parse(row[lf.name]);
+          row[lf.name] = storedJsonValue(
+            lf.def,
+            row[lf.name],
+            this.adapter.dialect
+          );
         }
       }
     }
@@ -2248,20 +2248,10 @@ export class FieldGroupQueryService extends BaseService {
           ? field.name
           : key;
 
-      if (
-        field &&
-        shouldTreatAsJson(field) &&
-        value != null &&
-        typeof value === "string"
-      ) {
-        try {
-          result[fieldName] = JSON.parse(value);
-        } catch {
-          result[fieldName] = value;
-        }
-      } else {
-        result[fieldName] = value ?? null;
-      }
+      result[fieldName] =
+        field && shouldTreatAsJson(field)
+          ? (storedJsonValue(field, value, this.adapter.dialect) ?? null)
+          : (value ?? null);
       if (field) {
         result[fieldName] = asComponentReferenceList(field, result[fieldName]);
       }

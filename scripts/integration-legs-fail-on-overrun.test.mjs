@@ -49,6 +49,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   jobIds,
   jobsMentioning,
+  jobSteps,
   jobTimeouts,
   workflowSteps,
 } from "./workflow-run-blocks.mjs";
@@ -151,6 +152,22 @@ function escalationMinutes(text) {
   return Number(found[1]);
 }
 
+/**
+ * The minutes every step of a job may take under the wrapper, one per call:
+ * a literal budget, or the workflow's shared one. A budget this cannot read
+ * is NaN, so a comparison with it fails rather than leaving the step out.
+ */
+function budgetsOf(steps, shared) {
+  return steps
+    .flatMap(step => simpleCommands(step.block))
+    .filter(command => command.includes(WRAPPER))
+    .map(command => {
+      const [, given] = command.split(WRAPPER)[1].split(/\s+/);
+      if (given === '"$INTEGRATION_SUITE_BUDGET"') return shared;
+      return /^\d+m$/.test(given) ? Number.parseInt(given, 10) : Number.NaN;
+    });
+}
+
 describe("integration.yml", () => {
   it("invokes a lane for at least every dialect the suite is known to run", () => {
     // The floor. Without it, a reader that returned nothing would make every
@@ -187,7 +204,15 @@ describe("integration.yml", () => {
     // number here would agree today and drift the first time the script's
     // changed alone — and the drift would only show as a job cancelled during
     // an escalation this guard had certified there was room for.
-    const floor = Number(budget[1]) + escalationMinutes(script) + SETUP_MINUTES;
+    //
+    // Summed over every bounded step of the leg: a step that runs after a
+    // stopped suite needs its own budget and escalation on top of the suite's.
+    const steps = jobSteps(workflow, WORKFLOW_NAME);
+    const floorOf = id =>
+      budgetsOf(steps.get(id), Number(budget[1])).reduce(
+        (sum, minutes) => sum + minutes + escalationMinutes(script),
+        SETUP_MINUTES
+      );
     const ceilings = jobTimeouts(workflow);
 
     // The jobs that RUN the budgeted step are the ones that owe the floor. A
@@ -215,8 +240,12 @@ describe("integration.yml", () => {
     for (const id of legs) {
       expect(
         ceilings.get(id),
-        `${id} leaves no room above the budget`
-      ).toBeGreaterThanOrEqual(floor);
+        `${id} leaves no room above its steps' budgets`
+      ).toBeGreaterThanOrEqual(floorOf(id));
+      // More than the suite's alone, so the sum is known to hold the others.
+      expect(floorOf(id)).toBeGreaterThan(
+        Number(budget[1]) + escalationMinutes(script) + SETUP_MINUTES
+      );
     }
   });
 });

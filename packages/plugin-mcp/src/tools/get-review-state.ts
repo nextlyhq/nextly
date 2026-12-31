@@ -53,7 +53,7 @@ export function registerGetReviewState(
       annotations: { readOnlyHint: true },
     },
     input =>
-      forCaller(caller, async opts =>
+      forCaller(caller, GET_REVIEW_STATE_TOOL, async opts =>
         answered(
           ANSWER,
           await caller.services.workflows.reviewState(input, opts)

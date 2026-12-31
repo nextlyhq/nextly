@@ -34,6 +34,35 @@ async function easingTo(page: import("@playwright/test").Page, to: string) {
   });
 }
 
+/** A list's actions, above rows that push them out of sight. */
+const ACTIONS = { include: '[aria-label="Bulk actions"]' };
+
+/**
+ * A page framed as the admin is, a scrolling area in a shell that cuts off
+ * what sticks out, scrolled past the actions above its rows: ticking a row far
+ * down a list does that. The actions' text is `colour`, on white.
+ */
+async function scrolledPast(
+  page: import("@playwright/test").Page,
+  colour: string
+) {
+  await page.setContent(`
+    <div style="height: 100vh; overflow: hidden; background: #ffffff">
+      <main style="height: 100%; overflow-y: auto">
+        <div role="region" aria-label="Bulk actions">
+          <span style="color: ${colour}">2 notes selected</span>
+        </div>
+        <div style="height: 3000px">Rows</div>
+        <label><input type="checkbox" /> The last row</label>
+      </main>
+    </div>
+  `);
+  await page.getByRole("checkbox").check();
+  // The control: out of sight, though Playwright calls it visible.
+  await expect(page.getByRole("region")).toBeVisible();
+  await expect(page.getByRole("region")).not.toBeInViewport();
+}
+
 test.describe("the axe helper", () => {
   test("still fails on low-contrast text a reader would see", async ({
     page,
@@ -62,6 +91,21 @@ test.describe("the axe helper", () => {
   }) => {
     await easingTo(page, "#333333");
     await expect(expectNoAxeViolations(page, MAIN)).rejects.toThrow(
+      /color-contrast/
+    );
+  });
+
+  test("measures a part that is scrolled out of sight", async ({ page }) => {
+    // 🔴 axe judges no text the frame cuts off, so a scan here measured nothing.
+    await scrolledPast(page, "#111111");
+    await expectNoAxeViolations(page, ACTIONS);
+  });
+
+  test("still fails on faint text in a part that was scrolled out of sight", async ({
+    page,
+  }) => {
+    await scrolledPast(page, "#bbbbbb");
+    await expect(expectNoAxeViolations(page, ACTIONS)).rejects.toThrow(
       /color-contrast/
     );
   });
