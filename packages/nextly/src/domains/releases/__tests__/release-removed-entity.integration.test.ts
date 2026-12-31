@@ -42,6 +42,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { _resetEnvCache } from "../../../shared/lib/env";
+import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import type { JobRegistry } from "../../jobs/job-registry";
 import { runJobsPass } from "../../jobs/jobs-runner";
 import { ReleasesRepository } from "../releases-repository";
@@ -351,6 +352,8 @@ describe.each(getConfiguredTestDialects())(
         );
         await caseDb().adapter.delete(registry, where);
       }
+      // The migration ran in a process of its own, and the server starts after it with nothing cached.
+      clearRegistryRowCache();
       await boot(caseDb(), AFTER_REMOVAL);
     }
 

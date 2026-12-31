@@ -54,8 +54,9 @@ export function scopeRemovedFromCode(
 
 /**
  * Whether a release member's scope is a collection or Single that is gone:
- * neither registered nor declared. Read from the registry row as stored, since
- * a release is stopped on the answer. `false` while no configuration is
+ * neither registered nor declared. Read from the registry row as stored, past
+ * the row cache, since a release is stopped on the answer: a Single another
+ * instance has just made must not read as gone. `false` while no configuration is
  * published, as {@link scopeRemovedFromCode} answers there.
  */
 export async function scopeEntityGone({
@@ -66,7 +67,7 @@ export async function scopeEntityGone({
   if (entityDeclared(scopeKind, scopeSlug) !== false) return false;
   const row =
     scopeKind === "single"
-      ? await getService("singleRegistryService").getSingleBySlug(scopeSlug)
+      ? await getService("singleRegistryService").getSingleForWrite(scopeSlug)
       : await getService("collectionRegistryService").getCollectionBySlug(
           scopeSlug
         );
