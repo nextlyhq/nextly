@@ -26,7 +26,11 @@ import type { Door, OperationDefinition, OperationPlan } from "../definition";
 import type { FollowEnd } from "../long/follow";
 import { type OperationJob, progressFraction } from "../long/job";
 
-import { type OperationRunOutcome, RUN_EXIT_CODES } from "./request";
+import {
+  type OperationRunOutcome,
+  type OperationRunStatus,
+  RUN_EXIT_CODES,
+} from "./request";
 
 /** A run that ends before anything is read: its exit code and the refusal that ends it. */
 export function endedEarly(
@@ -127,6 +131,10 @@ function followedEnding(
   }
 }
 
+/** Whether a run that ended so has a result: one that is done, or a dry run, what it would answer. */
+export const hasResult = (status: OperationRunStatus): boolean =>
+  status === "done" || status === "planned";
+
 /**
  * The run path's outcome as the command line writes it, ended as its followed run did where it
  * waited, with what the run knows of the site's environment.
@@ -144,7 +152,7 @@ export function renderedOutcome(
     followed === undefined
       ? {
           exitCode: outcome.exitCode,
-          result: outcome.status === "done" ? outcome.result : null,
+          result: hasResult(outcome.status) ? outcome.result : null,
           errors: outcome.error === undefined ? [] : [outcome.error],
         }
       : followedEnding(followed, operation.id === JOBS_OPERATION_IDS.resume);

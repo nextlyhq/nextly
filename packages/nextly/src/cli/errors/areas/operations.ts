@@ -170,6 +170,10 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
   },
+  OPERATION_NOT_CONFIRMED: {
+    cause:
+      "A run that asks a person at the terminal before it goes ahead was not answered yes, so nothing was changed.",
+  },
   OPERATION_PAGE_ONLY: {
     cause:
       "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.",
@@ -345,6 +349,18 @@ export function operationKeptForPerson(command: readonly string[]): CliError {
     what: `Only a person signed in with their own sign-in can run \`${commandLine(command)}\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.`,
     why: "Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.",
     next: "Ask the person to do it themselves, in the admin or from their own terminal with no agent running.",
+  });
+}
+
+/**
+ * A run of `command` whose plan asks a person at the terminal (`OperationPlanDraft.asks`), and that
+ * they did not answer yes to, or that had no terminal to ask at.
+ */
+export function operationNotConfirmed(command: readonly string[]): CliError {
+  return new CliError("OPERATION_NOT_CONFIRMED", {
+    what: `\`${commandLine(command)}\` was not answered yes, so nothing was changed.`,
+    why: "What this run would do can't be undone, so it goes ahead only once it was shown at the terminal and answered y there. Enter and the end of input are no, and --yes never answers it.",
+    next: "Run the command again and answer y, or add --dry-run to see what it would do without being asked.",
   });
 }
 
@@ -546,14 +562,14 @@ export function productionDatabaseOnSite(
 
 /**
  * `command` was given `--yes` with no saved site to run on: `--yes` answers only the question a
- * live site's run asks before it is sent, and a run on this machine asks none, so the flag would
- * be taken and change nothing. Nothing was run.
+ * live site's run asks before it is sent. A run on this machine asks none such, and what one does
+ * ask, before a text is written over for good, is a person's to answer. Nothing was run.
  */
 export function yesWithoutSite(command: readonly string[]): CliError {
   return new CliError("INPUT_REFUSED", {
     what: `\`${commandLine(command)}\` was given --yes with no site to run on, and --yes answers only a live site's question. Nothing was run.`,
-    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question, so the flag would change nothing.",
-    next: `Run it on this machine without --yes, or on a saved site with --site <name> --yes.`,
+    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question. The one it may ask, before it writes over something for good, is answered at the terminal alone, never by --yes.",
+    next: `Run it on this machine without --yes, and answer what it asks, or on a saved site with --site <name> --yes.`,
   });
 }
 

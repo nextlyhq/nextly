@@ -991,6 +991,29 @@ function handOverProblems(op: OperationDefinition): string[] {
 }
 
 /**
+ * That its saves stay drafts, which the run path holds it to: only core's, and on the level that
+ * says so, or a run of it would be weighed as one that changes what visitors see.
+ */
+const draftsOnlyProblems: DefinitionCheck = op => {
+  if (op.savesDraftsOnly === undefined) return [];
+  const problems: string[] = [];
+  if (op.savesDraftsOnly !== true) {
+    problems.push("savesDraftsOnly is true where it is declared");
+  }
+  if (op.source?.kind !== "core") {
+    problems.push(
+      "it saves drafts only (savesDraftsOnly), which only Nextly's own operations may say"
+    );
+  }
+  if (op.level !== "draft") {
+    problems.push(
+      `it saves drafts only (savesDraftsOnly), and is declared at the ${quoted(op.level)} level`
+    );
+  }
+  return problems;
+};
+
+/**
  * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
  * write declared at the read level would let an agent change content under a read's approval.
  */
@@ -1118,6 +1141,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   personOnlyMarkProblems,
   pageOnlyMarkProblems,
   contentMarkProblems,
+  draftsOnlyProblems,
   positionalProblems,
   retiredFlagsProblems,
   exampleShapeProblems,

@@ -6,7 +6,7 @@
  */
 const CORE_GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   content:
-    "Read the entries of a collection or a Single, and see its fields (experimental)",
+    "Read entries and Singles, see their fields, and save changes as drafts (experimental)",
   sites: "Save live sites by name, and list and remove them (experimental)",
   workflows:
     "See a review workflow, where a document stands in it and what waits for you (experimental)",

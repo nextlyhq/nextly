@@ -673,6 +673,7 @@ import {
   takeLiveSharedValuesInto,
   wholeWritableFields,
 } from "../../versions/shared-publish-base";
+import { shownByDueRelease } from "../../versions/shown-by-due-release";
 import {
   assertVersionNamesEvery,
   certainlyStale,
@@ -695,7 +696,6 @@ import {
   type VersionCheck,
   versionCheckFor,
 } from "../../versions/stale-version";
-import { shownByDueRelease } from "../../versions/stays-draft";
 import {
   containedComponentResolver,
   rehydrateSnapshotDates,

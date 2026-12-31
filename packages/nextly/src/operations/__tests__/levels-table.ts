@@ -298,6 +298,25 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: true,
     personOnly: false,
   },
+  // Save drafts alone, on a site's door too: nothing visitors see is changed. A stored save's event
+  // reaches webhooks.
+  "content.create": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // A change can write over a draft's text for good, where the run asks for it.
+  "content.update": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Says what a collection or a Single is made of, as the person may know it.
   "content.describe": {
     level: "read",

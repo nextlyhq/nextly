@@ -24,6 +24,7 @@ vi.mock("../../lib/document-visibility", async importOriginal => ({
     }),
 }));
 
+import { NOT_AGENT_READ_ROWS } from "../../../domains/audit/agent-read-rows";
 import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../../../domains/email/provider-activity";
 import {
   ActivityLogService,
@@ -108,9 +109,10 @@ describe("the rows of Singles kept off the dashboard", () => {
       keptOff: new Set(),
       complete: true,
     });
-    expect(and).not.toContainEqual(
-      expect.objectContaining({ or: expect.anything() })
-    );
+    // The one choice there is leaves out what agents read, whatever is kept off.
+    expect((and as { or?: unknown }[]).filter(each => each.or)).toEqual([
+      NOT_AGENT_READ_ROWS,
+    ]);
   });
 });
 

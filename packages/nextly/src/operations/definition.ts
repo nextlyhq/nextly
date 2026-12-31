@@ -371,11 +371,22 @@ export interface OperationPlanDraft {
    */
   readonly removesForGood?: boolean;
   /**
+   * What a person is asked before the run goes ahead, as a question a yes answers. They are shown
+   * the plan's steps first, so those hold what the answer is about. Only the command line at a
+   * terminal can ask, and `--yes` never answers it: anywhere else, such a run changes nothing.
+   */
+  readonly asks?: string;
+  /**
    * The run in one line, as a person deciding on it reads it: what it does,
    * to how many of what (`count` is what the approval rules weigh against
    * the bulk number), and a detail line.
    */
   readonly summary?: OperationPlanSummary;
+  /**
+   * What the run would answer, as far as it is known before it, in the form of its result: a dry
+   * run answers this as its own. Not in the plan, nor in its fingerprint.
+   */
+  readonly foretold?: unknown;
 }
 
 /**
@@ -592,6 +603,23 @@ export interface OperationContext {
    */
   readonly site: OperationSite | null;
   /**
+   * Set where the run was made at a terminal on this machine that could ask something, with no
+   * coding tool known to make it: only the command line says so. It tells of a terminal, not of who
+   * sits at it. Left out for every other run, one through a site's door or a script's among them,
+   * so an operation that keeps something for a terminal refuses whatever isn't known to be at one.
+   *
+   * @experimental
+   */
+  readonly atTerminal?: true;
+  /**
+   * Set where an agent is known to make the run: one with an agent's pass or key, one of the MCP
+   * server, or a command run by a coding tool that says so. Left out where none is known, which
+   * doesn't say that none is there.
+   *
+   * @experimental
+   */
+  readonly byAgent?: true;
+  /**
    * The site's background runs, and which of them this person may follow:
    * given only to an operation that declares the `background-run` permission,
    * on a door that keeps runs.
@@ -778,6 +806,15 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly content?: "read" | "write";
+  /**
+   * Set on an operation whose every save stays a draft: its run may create and update entries and
+   * Singles and write nothing else, and a save that would change what visitors see is refused by
+   * the service that makes it, with nothing written. Held by the handle its run is given, so its
+   * own code can't leave it out. Only core's operations may declare it, on the `draft` level.
+   *
+   * @experimental
+   */
+  readonly savesDraftsOnly?: true;
   /**
    * Fields of the input its command takes as words after its own, in this
    * order: `["name", "url"]` makes `nextly sites add <name> <url>`. Each names
