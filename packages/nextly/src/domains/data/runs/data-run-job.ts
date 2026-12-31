@@ -47,6 +47,7 @@ import { z } from "zod";
 
 import { NextlyError } from "../../../errors";
 import { getNextlyLogger } from "../../../observability/logger";
+import type { ActivityLogService } from "../../../services/dashboard/activity-log-service";
 import { failureCode } from "../../audit/failure-code";
 import { readPersonActions } from "../../jobs/job-person-action-record";
 import { defineJob, type JobDefinition } from "../../jobs/job-registry";
@@ -191,6 +192,11 @@ export interface DataRunJobDeps {
    * pass's database.
    */
   runAs?: RunAsResolver;
+  /**
+   * The Activity log of the installation the runs are kept in, which a run
+   * stopped for its starter is explained in. Absent, the process's own.
+   */
+  activityLog?: ActivityLogService;
   /** Overrides for tests; see `run-steps`. */
   stepBudgetMs?: number;
   marginMs?: number;
@@ -232,7 +238,8 @@ export function createDataRunJob(
               runAt: dueAt,
               waitsUntil: dueAt,
             }),
-          onStarterFell: recordStarterFell,
+          onStarterFell: (run, cause) =>
+            recordStarterFell(run, cause, deps.activityLog),
           onStarterUnchecked: warnStarterUnchecked,
           now,
         },
@@ -292,7 +299,8 @@ export function createDataRunJob(
  */
 async function recordStarterFell(
   run: DataRunRow,
-  cause: StarterFellCause
+  cause: StarterFellCause,
+  log: ActivityLogService | undefined
 ): Promise<void> {
   const credential = startedWithOf(run.startedWith)?.credential.kind;
   try {
@@ -300,19 +308,22 @@ async function recordStarterFell(
     const { recordSettingsActivity } = await import(
       "../../audit/record-settings-activity"
     );
-    await recordSettingsActivity({
-      action: "run",
-      collection: "operation-runs",
-      entityId: run.id,
-      entityTitle: run.kind,
-      metadata: {
-        operation: run.kind,
-        outcome: "failed",
-        reason: cause,
-        ...(credential === undefined ? {} : { credential }),
+    await recordSettingsActivity(
+      {
+        action: "run",
+        collection: "operation-runs",
+        entityId: run.id,
+        entityTitle: run.kind,
+        metadata: {
+          operation: run.kind,
+          outcome: "failed",
+          reason: cause,
+          ...(credential === undefined ? {} : { credential }),
+        },
+        bySite: true,
       },
-      bySite: true,
-    });
+      log === undefined ? {} : { log }
+    );
   } catch (error) {
     getNextlyLogger().warn({
       kind: "data-run-stop-not-recorded",

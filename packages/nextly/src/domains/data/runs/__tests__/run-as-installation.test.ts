@@ -9,8 +9,9 @@
  * collection; a key taken for a super-admin's because its maker is one
  * elsewhere; a session, a sign-in, a pass or a key that ended here let go on
  * because it stands there, or stopped here because it ended there; an agent
- * held to the other installation's AI access; and a run record first asked for
- * after the process moved on, built on whatever is registered by then.
+ * held to the other installation's AI access; a run record first asked for
+ * after the process moved on, built on whatever is registered by then; and a
+ * stopped run explained in the other installation's Activity log.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,13 +31,17 @@ import { container, type Container } from "../../../../di/container";
 import { registerJobServices } from "../../../../di/registrations/register-jobs";
 import type { RegistrationContext } from "../../../../di/registrations/types";
 import { NextlyError } from "../../../../errors";
+import { passesRunHere } from "../../../../operations/long/drive";
 import { definePlugin } from "../../../../plugins/plugin-context";
+import { ActivityLogService } from "../../../../services/dashboard/activity-log-service";
 import { clearInMemoryPermissionTiersForTests } from "../../../../services/lib/permissions";
 import { forgetAILock, recordAILock } from "../../../ai/ai-switch";
 import { ApiKeyService } from "../../../auth/services/api-key-service";
 import { RBACAccessControlService } from "../../../auth/services/rbac-access-control-service";
 import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
+import type { JobRegistry } from "../../../jobs/job-registry";
 import { MetaService } from "../../../meta";
+import { passJobOf } from "../data-run-job";
 import type { DataRuns, StartDataRun } from "../data-runs";
 import { liveRunAsReads, runAsResolver } from "../run-as";
 import type { RunCredential } from "../run-credential";
@@ -99,6 +104,18 @@ function register(site: Installation): void {
   container.registerSingleton("apiKeyService", () => site.keys);
   container.registerSingleton("metaService", () => site.meta);
   container.registerSingleton("rbacAccessControlService", () => site.rules);
+  container.registerSingleton(
+    "activityLogService",
+    () => new ActivityLogService(site.db.adapter, testLogger)
+  );
+  // Read as the job registry is built, for jobs no test here runs.
+  for (const service of [
+    "documentLockService",
+    "webhookEndpointRegistry",
+    "webhookRetentionDeps",
+  ]) {
+    container.registerSingleton(service, () => ({}));
+  }
 }
 
 /** Judges `u1`, by what they started it with, for a run `site` holds. */
@@ -459,6 +476,35 @@ describe("a run started from a registration the process has moved on from", () =
     expect(await started(container, by)).toBe("FORBIDDEN");
     await aiAccess(own, "off");
     expect(await started(earlier, by)).toBe("FORBIDDEN");
+  });
+
+  it("explains a run it stops in the Activity log of the installation the run is kept in", async () => {
+    own = await installation("reader");
+    other = await installation("reader");
+    registerRuns(own);
+    // The jobs runner of the earlier installation, still at work.
+    const jobs = container.get<JobRegistry>("jobRegistry");
+    const earlier = container.detach();
+    registerRuns(other);
+    const run = await earlier.get<DataRuns>("dataRuns").start({
+      kind: "acme-billing.export",
+      input: {},
+      as: madeByAuthentication({ user: { id: "u1" } }, SESSION),
+    });
+    const { users } = own.db.schema;
+    await own.db.db.update(users).set({ sessionEpoch: 1 });
+    const runPass = passesRunHere(own.db.adapter, jobs);
+    expect(await runPass(passJobOf(run.runnerId) ?? "")).toBe(true);
+    const explained = async (site: Installation) =>
+      (
+        await site.db.adapter.select<{ entryId: string }>("activity_log", {
+          where: {
+            and: [{ column: "collection", op: "=", value: "operation-runs" }],
+          },
+        })
+      ).map(row => row.entryId);
+    expect(await explained(own)).toEqual([run.id]);
+    expect(await explained(other)).toEqual([]);
   });
 
   it("holds a starter on an agent's key to the AI access of the installation the run began on", async () => {

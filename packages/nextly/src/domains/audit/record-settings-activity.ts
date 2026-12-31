@@ -197,6 +197,12 @@ export interface SettingsActivityWriteOptions {
    * back leaves none; a write that fails fails the change.
    */
   tx?: unknown;
+  /**
+   * The activity log the row is written to, for work that belongs to one
+   * installation while another may be the one registered in the process.
+   * Left out, the process's own.
+   */
+  log?: ActivityLogService;
 }
 
 /** The System, as a row the site wrote by itself names it. */
@@ -242,7 +248,7 @@ export async function recordSettingsActivity(
   }
   if (!worthRecording(input)) return;
 
-  const service = activityLogServiceFor(input);
+  const service = options.log ?? activityLogServiceFor(input);
   if (service === undefined) return;
 
   const row = settingsActivityRow(input, actor);

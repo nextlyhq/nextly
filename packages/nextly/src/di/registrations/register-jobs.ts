@@ -90,6 +90,7 @@ import { collectJobs } from "../../plugins/jobs/collect-jobs";
 import { registerPluginRunKinds } from "../../plugins/runs/collect-run-kinds";
 import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
+import { ActivityLogService } from "../../services/dashboard/activity-log-service";
 import type { Logger } from "../../services/shared";
 import { container } from "../container";
 import type { NextlyServiceConfig } from "../register";
@@ -499,6 +500,9 @@ export function registerJobServices(ctx: RegistrationContext): void {
         kinds: dataRunKinds,
         heldEffects: heldRunEffects,
         runAs: runAs(),
+        // Bound as the judge of its runs is: a run this registration stops is
+        // explained where the run is kept.
+        activityLog: new ActivityLogService(adapter, logger),
       })
     );
     // What a data run's writes held back, done once its run ends: every
