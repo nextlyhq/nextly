@@ -346,3 +346,20 @@ export interface NeverSendEntry {
 export interface NeverSendAnswer {
   readonly fields: readonly NeverSendEntry[];
 }
+
+/** The routes of a job over many entries, as its screens ask them. */
+export const BULK_ROUTES = {
+  estimate: "/bulk/estimate",
+  jobs: "/bulk/jobs",
+  job: (id: string): string => `/bulk/jobs/${encodeURIComponent(id)}`,
+  cancel: (id: string): string => `/bulk/jobs/${encodeURIComponent(id)}/cancel`,
+  resume: (id: string): string => `/bulk/jobs/${encodeURIComponent(id)}/resume`,
+  advance: (id: string): string =>
+    `/bulk/jobs/${encodeURIComponent(id)}/advance`,
+} as const;
+
+/** What those routes answer. */
+export type { BudgetLeft } from "../bulk/budgets";
+export type { JobEstimate } from "../bulk/estimate";
+export type { JobTarget, JobTask } from "../bulk/job";
+export type { JobDetail, JobView } from "../bulk/view";

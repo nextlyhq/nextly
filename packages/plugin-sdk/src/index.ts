@@ -2344,6 +2344,25 @@ export function defineAITask<
 }
 
 /**
+ * @experimental Run an AI task from a plugin's own code, as somebody.
+ *
+ * `runAITaskAs` runs it as a route's `await ctx.caller.identity()`, or as the
+ * `runAs` a run kind's step is handed, judged as any caller of
+ * `nextly.ai.run`: never as trusted code. `aiTaskStatusAs` says whether
+ * they may run it on a collection, `checkBulkAIJobAs` refuses a caller who may
+ * not run bulk AI jobs, and `describeAITask` says what a registered task is,
+ * or undefined where there is none by that name. Held experimental
+ * until a feature runs its tasks through them.
+ */
+export {
+  aiTaskStatusAs,
+  checkBulkAIJobAs,
+  describeAITask,
+  runAITaskAs,
+} from "nextly";
+export type { AIRunOutput, AITaskDescribed, AITaskRunAsked } from "nextly";
+
+/**
  * @experimental Operations: what a plugin adds to Nextly's one operation list,
  * each becoming a `nextly <noun> <verb>` command and an agent tool. A plugin
  * declares each with `defineOperation` and lists it in

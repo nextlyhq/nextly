@@ -188,7 +188,10 @@ export interface AINamespace {
   onUsage(listener: AIUsageListener): () => void;
 }
 
-export function createAINamespace(ctx: NextlyContext): AINamespace {
+export function createAINamespace(
+  // Only the instance's defaults: who a call is made as is all it reads.
+  ctx: Pick<NextlyContext, "defaultConfig">
+): AINamespace {
   /** Who the call names, as the seam reads every namespace's call. */
   function accessOf(args: AICallerArgs = {}): DirectAPIConfig {
     // `user` and `actor` passed on only when the call names them, so the

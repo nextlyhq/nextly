@@ -79,7 +79,7 @@ export interface SpendAsked {
 }
 
 /**
- * Whether what `asked` would spend at `now` fits, before anything is read or
+ * Whether what `asked` would spend at `now` fits, before anything is
  * sent: refused when its estimated cost would take a monthly budget that
  * applies to it (the site's, its person's, its task's) past the limit, or
  * when a budget applies and a model it may call has no price to estimate it
@@ -125,6 +125,7 @@ export async function checkSpend(
       limit: formatUsd(over.budget.limitMicroUsd),
       startsAgain: startsAgainOn(month),
       retryAfterSeconds: secondsUntilNextMonth(now),
+      measured: asked.tokens !== undefined,
     });
   }
   return true;

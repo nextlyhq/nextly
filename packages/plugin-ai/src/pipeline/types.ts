@@ -174,7 +174,7 @@ export interface RecordedRun {
 export interface PipelineSteps {
   /** May the run go ahead at all: refuses before anything is read or sent. */
   permissions(run: PipelineRun): Promise<void>;
-  /** May the run spend: refuses before anything is read or sent. */
+  /** May the run spend, asked once no saved answer was found: refuses before anything is sent. */
   budget(run: PipelineRun): Promise<void>;
   /** The content to send: declared fields only, never-send ones left out. */
   data(run: PipelineRun): Promise<RunData>;

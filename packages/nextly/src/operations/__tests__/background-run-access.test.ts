@@ -177,6 +177,21 @@ describe("the access step, for an operation that steers the run it names", () =>
     );
   });
 
+  it("tells the kind which API key asks, and of none for a person who asks themselves", async () => {
+    const { runs, maySteer } = readsWith(true);
+    const steer = (caller: RunCaller) =>
+      accessFor(steerOp("change"), "local", caller, {
+        input: { id: "r1" },
+        runs,
+      });
+    await steer({ ...MANAGER, apiKeyId: "key-1" });
+    await steer(MANAGER);
+    expect(maySteer.mock.calls.map(([, steerer]) => steerer)).toEqual([
+      expect.objectContaining({ id: "u1", apiKeyId: "key-1" }),
+      expect.not.objectContaining({ apiKeyId: expect.anything() as unknown }),
+    ]);
+  });
+
   it("lets a steer the kind allows go on, and never asks it of a read (controls)", async () => {
     const allowing = readsWith(true);
     expect(

@@ -235,6 +235,8 @@ function runCallerOf(
   return {
     kind: "person",
     person,
+    // A key's scope is what tells its caller from the person's own sign-in.
+    ...(acting.scope === undefined ? {} : { apiKeyId: acting.credential.id }),
     holds: holdsAs(acting),
     // A key holds super-admin authority only where authentication found
     // it; a person, by their roles.

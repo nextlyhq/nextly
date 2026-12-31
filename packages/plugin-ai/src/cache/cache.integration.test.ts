@@ -81,6 +81,36 @@ describe.each(getConfiguredTestDialects())(
       expect(await t.siteSpend()).toBe(RUN_COST);
     });
 
+    it("answers a repeat though the budget is used up, and calls no model for anything else", async () => {
+      const budget = async (site: number | null) => {
+        const saved = await t.route("PUT", "budgets", t.ownerKey, {
+          site,
+          perPerson: null,
+          tasks: [],
+        });
+        expect(saved.status).toBe(200);
+      };
+      const first = await t.run("describe");
+      const calls = t.models.calls();
+      await budget(0);
+      try {
+        const repeat = await t.run("describe");
+        expect(repeat.code).toBeNull();
+        expect(altOf(repeat.output)).toBe(altOf(first.output));
+        for (const refused of [
+          await t.run("describe", { fresh: true }),
+          await t.run("describe", { hint: "another" }),
+          await t.run("uncached"),
+        ]) {
+          expect(refused.code).toBe("AI_BUDGET_USED_UP");
+        }
+        expect(t.models.calls()).toBe(calls);
+        expect(await t.siteSpend()).toBe(RUN_COST);
+      } finally {
+        await budget(null);
+      }
+    });
+
     it("answers a probe from what is kept: no model called, no ledger row, nothing spent, and the entry's last use left as it was", async () => {
       const calls = t.models.calls();
       expect(await t.run("describe", { probe: true })).toEqual({

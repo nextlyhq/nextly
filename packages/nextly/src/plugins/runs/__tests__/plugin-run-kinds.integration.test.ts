@@ -764,6 +764,54 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    describe("a start known by what it was asked with", () => {
+      it("makes one run, however many ask at the same instant, and answers it again once it is over", async () => {
+        const site = await install(dialect);
+        const as = await signedIn("ed");
+        const start = (once: string) =>
+          site.runs.start({
+            kind: "test-runs.count",
+            input: { total: 1 },
+            as,
+            once,
+          });
+        const asked = await Promise.all(
+          ["a", "a", "a", "a"].map(once => start(once))
+        );
+        expect(new Set(asked.map(run => run.id)).size).toBe(1);
+        expect(await site.runs.list()).toHaveLength(1);
+        // One pass was queued with it: none of the others left its own.
+        const passes = await site.t.adapter.select<{ input: unknown }>(
+          JOBS_TABLE,
+          {}
+        );
+        const id = asked[0]?.id ?? "";
+        expect(
+          passes.filter(pass => JSON.stringify(pass.input).includes(id))
+        ).toHaveLength(1);
+
+        expect(await site.runs.driveNow(id)).toEqual({ ran: true });
+        expect(await start("a")).toMatchObject({ id, state: "done" });
+        expect(site.taken).toHaveLength(1);
+        expect((await start("b")).id).not.toBe(id);
+      });
+
+      it("is one person's: the same word from another starts a run of theirs", async () => {
+        const site = await install(dialect);
+        await person(site.t, "flo", [["read", "posts"]]);
+        const start = async (who: string) =>
+          site.runs.start({
+            kind: "test-runs.count",
+            input: { total: 1 },
+            as: await signedIn(who),
+            once: "a",
+          });
+        const [eds, flos] = [await start("ed"), await start("flo")];
+        expect(flos.id).not.toBe(eds.id);
+        expect(flos.startedBy).toBe("flo");
+      });
+    });
+
     describe("a step that pauses or puts off its run", () => {
       it("pauses the run with its reason, moves it by no pass, and goes on once resumed", async () => {
         const site = await install(dialect);
@@ -780,7 +828,17 @@ describe.each(getConfiguredTestDialects())(
         expect(await site.runs.driveNow(run.id)).toEqual({ ran: false });
         expect(site.taken).toHaveLength(1);
 
-        expect((await site.runs.resume(run.id)).state).toBe("queued");
+        // Asked for the run as it stood before it paused, it isn't resumed.
+        expect(await codeOf(site.runs.resume(run.id, { step: run.step }))).toBe(
+          "CONFLICT"
+        );
+        const paused = await site.runs.get(run.id);
+        expect(paused?.state).toBe("paused");
+
+        const { state } = await site.runs.resume(run.id, {
+          step: paused?.step,
+        });
+        expect(state).toBe("queued");
         expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
         expect(await site.runs.get(run.id)).toMatchObject({
           state: "done",

@@ -21,6 +21,8 @@
  * @module domains/data/runs/data-runs
  */
 
+import { createHash } from "node:crypto";
+
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { carriesClaims } from "../../../auth/authenticated-caller";
@@ -110,6 +112,28 @@ export interface StartDataRun {
    * nothing else of them. Not with `startedBy`.
    */
   as?: ReadCaller;
+  /**
+   * What this start is known by, so asked for again it starts nothing: the
+   * run's id is made of it, its kind and its starter, and the database holds
+   * one run by an id. A start asked for twice, at the same instant too, answers
+   * the one run, however far it has got.
+   */
+  once?: string;
+}
+
+/** The id of the one run `startedBy` starts of `kind` by `once`, spelled as every run's is. */
+function idOnce(kind: string, startedBy: string | null, once: string): string {
+  const hex = createHash("sha256")
+    .update(JSON.stringify([kind, startedBy, once]))
+    .digest("hex");
+  // Version 8 of RFC 9562: a UUID whose bits its maker worked out.
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `8${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
 }
 
 /**
@@ -162,13 +186,22 @@ export class DataRuns {
         ? null
         : { keyId: starter.keyId };
     const input = storedInput(request.input, actsAs);
-    const id = crypto.randomUUID();
+    const startedBy = starter?.startedBy ?? request.startedBy ?? null;
+    const { once } = request;
+    const id =
+      once === undefined
+        ? crypto.randomUUID()
+        : idOnce(kind.kind, startedBy, once);
+    if (once !== undefined) {
+      const held = await this.get(id);
+      if (held !== null) return held;
+    }
     const now = this.now();
     const begin = await kind.start(request.input, { runId: id, now });
     const runsIn = request.runsIn ?? "jobs";
     const waits = request.waitForApproval === true;
 
-    await this.deps.adapter.transaction(async tx => {
+    const record = this.deps.adapter.transaction(async tx => {
       // A run that waits for approval gets its first pass when it is let go.
       const pass =
         runsIn === "jobs" && !waits ? await queuePass(tx, id, now) : null;
@@ -181,7 +214,7 @@ export class DataRuns {
         counts: begin.counts,
         runsIn,
         planDigest: request.planDigest ?? null,
-        startedBy: starter?.startedBy ?? request.startedBy ?? null,
+        startedBy,
         onBehalfOf: request.onBehalfOf ?? null,
         siteRole: request.siteRole ?? null,
         backupId: request.backupId ?? null,
@@ -190,6 +223,15 @@ export class DataRuns {
         now,
       });
     });
+    try {
+      await record;
+    } catch (error) {
+      // The same start made at the same moment took the id first: nothing of
+      // this one was kept, its pass included, and that run is the answer.
+      const held = once === undefined ? null : await this.get(id);
+      if (held === null) throw error;
+      return held;
+    }
     return this.read(id);
   }
 
@@ -335,9 +377,25 @@ export class DataRuns {
    * running run, or a queued one handed to a pass that never came. A run for
    * the jobs runner gets its next pass queued with it; a local run is taken
    * up again by the CLI.
+   *
+   * With `step`, only a run that still stands at that step: whoever decided on
+   * the resume decided on what the run said there, and one that went on and
+   * paused anew says something else. The write is fenced on the run as read
+   * here, so the two are of one moment.
    */
-  async resume(id: string): Promise<DataRunView> {
+  async resume(
+    id: string,
+    { step }: { step?: number } = {}
+  ): Promise<DataRunView> {
     const run = await this.row(id);
+    if (step !== undefined && run.step !== step) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "The run went on since it was read, so it wasn't resumed. Look at it again, then resume it.",
+        logContext: { runId: id, asked: step, stands: run.step },
+      });
+    }
     const now = this.now();
     const stopped = runnerStopped(run, now);
     // A precondition, before any write: a run its runner still holds is

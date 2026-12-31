@@ -233,13 +233,13 @@ export const AI_CODES = defineCodes({
       "An AI task's estimated cost would have taken a monthly AI budget (the site's, the person's own or the task's) past its limit, so it was refused before anything was sent to a model.",
     from: from(
       "AI_BUDGET_USED_UP",
-      "Before a run reads anything, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and again before it sends anything, from the size of what it would send; each is added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.",
+      "Before a run asks a model, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and again before it sends anything, from the size of what it would send; each is added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.",
       "Wait for the budget to start again, or raise it in Settings › AI."
     ),
   },
   AI_MODEL_NOT_PRICED: {
     cause:
-      "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was read or sent to a model.",
+      "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was sent to a model.",
     from: from(
       "AI_MODEL_NOT_PRICED",
       "A budget is checked against each run's estimated cost, which needs the model's price per million tokens. The AI package ships prices for the models of OpenAI, Anthropic, Google and Mistral it lists; a model it doesn't list, a deployment's own name, or a model run locally has none until the owner gives it one.",

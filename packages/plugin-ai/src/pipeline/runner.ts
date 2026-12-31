@@ -2,6 +2,7 @@ import type { Tracer } from "@opentelemetry/api";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
 import { meteredEmbed } from "../ledger/embedding";
+import { noteRunStart } from "../ledger/started-by";
 import { embedAnswered, pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
@@ -47,7 +48,12 @@ export function pipelineSteps(
     // What only the pipeline knows is whether it can keep the result where
     // the task says, and whether it can send what the task needs a model to
     // see.
+    //
+    // It first notes how the run started, for the run's ledger row, whichever
+    // way it ends: `deps` is made for this run alone, so the usage step reads
+    // back this run's note and no other's.
     permissions: async run => {
+      noteRunStart(deps, run.request);
       checkAbilities(run.task);
       checkTarget(run.task, run.request);
       // A Nextly too old to re-check the run's caller: every run reads or

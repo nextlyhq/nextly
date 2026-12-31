@@ -615,6 +615,15 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       const params: Record<string, string> = {
         provider: "stub",
         role: "vision",
+        // No suggestion and no bulk job has this id.
+        id: "00000000-0000-4000-8000-000000000000",
+      };
+      // A bulk job of the site's one task, which doesn't say it may run over
+      // many entries: refused before a model is looked at.
+      const bulkJob = {
+        task: TASK,
+        target: { collection: "posts", field: "summary" },
+        entries: ["one"],
       };
       const bodies: Record<string, unknown> = {
         "PUT /keys/:provider": { key: SAVED_KEY },
@@ -644,6 +653,14 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         "PUT /instructions/brand-voice": { text: "Warm and plain." },
         "PUT /instructions/protected-terms": { terms: ["Harbor Roast"] },
         "PUT /instructions/item": { collection: "posts", text: "Be brief." },
+        "POST /bulk/estimate": bulkJob,
+        "POST /bulk/jobs": {
+          ...bulkJob,
+          confirm: `${"0".repeat(64)}.${"0".repeat(32)}`,
+        },
+        "POST /bulk/jobs/:id/cancel": {},
+        "POST /bulk/jobs/:id/resume": {},
+        "POST /bulk/jobs/:id/advance": {},
       };
       // What each POST route needs done before it is asked, so it runs
       // nothing costly: Test my key, over a budget too small for any check,
@@ -660,6 +677,13 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         "POST /cache/clear": () => Promise.resolve(),
         // Refused before anything is looked up.
         "POST /suggestions/:id/accept": () => Promise.resolve(),
+        // Refused for its task, so nothing is estimated and no job starts.
+        "POST /bulk/estimate": () => Promise.resolve(),
+        "POST /bulk/jobs": () => Promise.resolve(),
+        // This site has no job to stop or to move along, and a key resumes none.
+        "POST /bulk/jobs/:id/cancel": () => Promise.resolve(),
+        "POST /bulk/jobs/:id/resume": () => Promise.resolve(),
+        "POST /bulk/jobs/:id/advance": () => Promise.resolve(),
       };
       const answers: string[] = [];
       const routes = definition.contributes?.routes ?? [];

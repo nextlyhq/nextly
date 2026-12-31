@@ -3,7 +3,7 @@ title: Long-running work
 description: Declare kinds of run that do long work in steps on the jobs runner, pause and wait, run as the person who started them, and are steered only by those allowed.
 ---
 
-> **Alpha (`0.x`) — `@experimental`.** `defineRunKind`, `contributes.runKinds`, `ctx.services.runs` and the `Run*` types are new and may change once a first-party plugin uses them.
+> **Alpha (`0.x`) — `@experimental`.** `defineRunKind`, `contributes.runKinds`, `ctx.services.runs` and the `Run*` types are new and may change between alpha releases.
 
 Some work takes longer than one request, or one pass of the jobs runner, can: writing alt text for a thousand images, importing a large file, syncing with another system. A **run kind** is how a plugin declares such work. Nextly keeps each run as one record, takes its steps on the site's jobs runner a few at a time, and keeps its place between passes, so a run of any length finishes across many short passes, and a pass cut off part-way loses nothing.
 
@@ -60,14 +60,14 @@ Each step starts from the position the last saved step returned, does a bounded 
 
 `ctx.services.runs` sees only your plugin's own kinds:
 
-| Method                            | Does                                                                                                                                        |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start({ kind, input, as })`      | Records a run queued for the jobs runner. `as` is who starts it (below).                                                                    |
-| `get(id)`                         | One of your runs, or `null`.                                                                                                                |
-| `list({ kind, states })`          | Your runs, newest first, 20 at a time unless told (at most 100).                                                                            |
-| `cancel(id)`                      | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.                             |
-| `resume(id)`                      | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped.                                                    |
-| `driveNow(id, { maxDurationMs })` | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due. |
+| Method                             | Does                                                                                                                                                                              |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start({ kind, input, as, once })` | Records a run queued for the jobs runner. `as` is who starts it, and `once` keeps a repeated start from making two (below).                                                       |
+| `get(id)`                          | One of your runs, or `null`.                                                                                                                                                      |
+| `list({ kind, states })`           | Your runs, newest first, 20 at a time unless told (at most 100).                                                                                                                  |
+| `cancel(id)`                       | Stops the run: at once when no step is under way, otherwise at the end of the current one. What it did is kept.                                                                   |
+| `resume(id, { step })`             | Goes on with a paused or failed run, or one whose runner stopped, from where it stopped. With the `step` of the run as you read it, refused as `CONFLICT` where it went on since. |
+| `driveNow(id, { maxDurationMs })`  | Runs the pass the run waits on now, from the request that asked, starting steps for at most 20 seconds. `ran` is false when no pass is due.                                       |
 
 A run of another plugin's kind, or of Nextly's own, reads as not there: `get` answers `null`, `list` leaves it out, and `cancel`, `resume` and `driveNow` refuse it as `NOT_FOUND`. Starting a kind that isn't yours is refused as `FORBIDDEN`.
 
@@ -138,6 +138,8 @@ What a step calls is held to its starter too. On an API key, a call that names o
 
 The run keeps none of the claims a sign-in carries, such as a tenant or a plan. So somebody whose sign-in carries any can't start such a run: it is refused (`INVALID_INPUT`), and nothing is recorded. A kind whose steps need none of them says so with `runAs: { permissions: [...], withoutClaims: true }`, and takes such a person. Its steps then act without the claims, and an access rule that decides on one finds it missing: a rule that lets everybody in but those with `user.restricted` lets such a step in too.
 
+Where a start may be asked for twice, as by a second press of a button, give it `once`: a token of your own, 1 to 200 characters, such as one your form was given. The same person's start with the same token answers the run it began the first time, at the same instant too, and however far that run has got.
+
 Once they no longer stand, the run fails before the step, with no work done for it, and its error begins `RUN_STARTER_NO_LONGER_STANDS`. A run started by someone who doesn't stand, or lacks a permission, is refused when it is started (`FORBIDDEN`), and nothing is recorded.
 
 The same holds for a run whose kind changed under it. One started before its kind declared `runAs` keeps nobody to act as, and one started to act as somebody can't go on once its kind no longer declares it: each stops before its next step. Start it again.
@@ -158,6 +160,8 @@ defineRunKind({
   },
 });
 ```
+
+`steerer.apiKeyId` is the API key they ask on, and absent for somebody who asks themselves, so a kind whose runs are started on a key can hold each run to its own.
 
 `maySteer` can only restrict: someone who may not follow the run still can't steer it, and a check that throws, or answers anything but `true`, refuses the steer with [`BACKGROUND_RUN_STEER_REFUSED`](/docs/cli/errors/background-run-steer-refused). A kind that declares none is steered by whoever may follow it. Your own routes, which steer through `ctx.services.runs`, make their own checks.
 

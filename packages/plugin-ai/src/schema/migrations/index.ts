@@ -10,6 +10,7 @@ import migration1 from "./20261214_145051_172_create_ai_keys";
 import migration2 from "./20261218_013444_268_create_ai_spend";
 import migration3 from "./20261229_235105_094_ai_suggestions";
 import migration4 from "./20261230_011644_146_ai_version_origins";
+import migration5 from "./20261231_104524_003_ai_suggestion_job";
 
 export const migrations: PluginMigration[] = [
   migration0,
@@ -17,4 +18,5 @@ export const migrations: PluginMigration[] = [
   migration2,
   migration3,
   migration4,
+  migration5,
 ];

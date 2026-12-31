@@ -1,0 +1,157 @@
+---
+title: AI jobs over many entries
+description: Run one AI task over up to 1,000 entries in the background, with an estimate first, cancel or resume it, and see what pauses it, what stops it and who may.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The routes and their answers may change between alpha releases. A feature of a plugin [draws a job on its own screen](#draw-it-on-your-plugins-screen); the AI settings have no page for them.
+
+A task that declares `bulk: true` and keeps its result as [a suggestion](/docs/ai/suggestions) can run over many entries in one job. The job runs in the background, an entry at a time. Each result waits beside its entry for a person: nothing in an entry changes, a draft somebody has waiting there included, and nothing is published. A field has one suggestion waiting at a time, so a job's result takes the place of one that waits for the same field, whoever that was made for.
+
+## Estimate, then start
+
+Ask for the estimate first. Nothing is sent to a model:
+
+```http
+POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/estimate
+{
+  "task": { "owner": "@acme/summaries", "name": "summary" },
+  "target": { "collection": "posts", "field": "summary" },
+  "entries": ["<id>", "<id>"]
+}
+```
+
+`entries` takes 1 to 1,000 entry ids. A job gives its task no `input`: [a suggestion made from one](/docs/ai/suggestions#who-is-shown-a-suggestion) is shown to its person alone, and a job's results wait for whoever may change each entry. So a task whose input shape needs a value can't run in a job, and one whose shape fills in defaults makes suggestions only the starter is shown. The answer says:
+
+| Key                         | What it holds                                                                                                                                                                                                                                               |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entries`, `saved`          | How many entries, and how many have a [saved answer](/docs/ai/cache), which costs nothing.                                                                                                                                                                  |
+| `cannotRun`                 | Entries that aren't there, or that you may not have a result for.                                                                                                                                                                                           |
+| `notLooked`                 | Entries the estimate had no time to look at. They count as sent.                                                                                                                                                                                            |
+| `toSend`                    | Entries a model will be asked about.                                                                                                                                                                                                                        |
+| `role`, `provider`, `model` | Which model that is.                                                                                                                                                                                                                                        |
+| `costMicroUsd`              | The estimated cost, in millionths of a US dollar. `null` where the model has no price.                                                                                                                                                                      |
+| `budgets`                   | The site's, your and the task's [monthly budget](/docs/ai/usage): whether one `applies`, and whether less is left than the job may cost (`over`). Its limit and what is left are told of your own, and of the others to whoever holds "Manage AI settings". |
+| `overBudget`                | The first budget with less left than the job may cost. The job may start all the same, and pauses there.                                                                                                                                                    |
+| `confirm`                   | What you send back to start this very job.                                                                                                                                                                                                                  |
+
+Show it to whoever decides, then start the job with the same body and its `confirm`:
+
+```http
+POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/jobs
+{ "task": …, "target": …, "entries": […], "confirm": "<confirm>" }
+```
+
+Where the entries, the task, the model or its price differ from what was estimated, the start is refused with `409` and nothing is started. One estimate starts one job: its `confirm` sent again, at the same instant too, answers the job it started. Another estimate of the same job answers the one you have going, unless that one was asked to stop, and an estimate made before that job ended still answers it afterwards, unless it was cancelled. An estimate made in the very second a job ends counts as made before: make another to run the same entries again. A job you started on an API key and one you started signed in are two, though both send one `confirm`.
+
+## Follow and steer a job
+
+| Route                         | What it does                                                                                                                                                               |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /bulk/jobs?owner=&name=` | The jobs you are shown, newest first, of one task where you name it. Up to 20: those not over come before those that are, and the one the others wait for is always there. |
+| `GET /bulk/jobs/:id`          | One of them, with what waits for review and its cost now.                                                                                                                  |
+| `POST /bulk/jobs/:id/cancel`  | Stops it: at once, or once the entry under way ends. What is done is kept and waits for review.                                                                            |
+| `POST /bulk/jobs/:id/resume`  | Goes on with a paused or stopped job from where it is. `{}`, or the [new price](#when-the-price-changes) it asks about. Only a signed-in person can.                       |
+| `POST /bulk/jobs/:id/advance` | Moves it along now, for a page that watches it.                                                                                                                            |
+
+A job says how many entries are `done`, `failed` and `left`, which always add up, what it cost so far, and in `failures` why entries failed, how many of each, and what those cost. It never holds an entry's title or text. It shows in [`nextly jobs`](/docs/plugins/run-kinds) too.
+
+A job moves when something drains the site's jobs queue, as other background work does. Where nothing does, `noRunner` names the page that says how to set that up. A page that watches a job can move it along with `/advance`, a few entries a call; a call takes as long as its last entry does.
+
+One job of a task works at a time. The next one waits (`waitsForTurn`, from its start) until it ends. A paused job keeps its turn until it is resumed or cancelled: `behindPaused` says that the job in front is one.
+
+Where what ran a job stopped part-way, `runnerStopped` says so: resume it to go on, or cancel it.
+
+## When a job pauses
+
+A paused job keeps what is done and says why in `pause`. It never goes on by itself: put the cause right, then resume it. One started more than 13 months ago can't be resumed, since what it spent is no longer kept by job: cancel it, and start a new one with the entries that are left.
+
+| Why                                                                                                          | `pause.code`                                                          | Before you resume                                                      |
+| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| A monthly budget is used up                                                                                  | `site_budget_used_up`, `person_budget_used_up`, `task_budget_used_up` | Wait for the 1st, or raise the budget. A resume is refused until then. |
+| 5 entries in a row are longer than what is left of a budget, where one of the task's usual length still fits | `entries_too_long`                                                    | Raise the budget. Or resume as it is: those 5 are run again last.      |
+| The provider failed 5 times in a row                                                                         | `provider_not_answering`                                              | Check the provider. Those 5 entries are run again last.                |
+| The provider failed 5 times in a row, the last time by refusing the request                                  | `provider_refuses`                                                    | Check the provider's key. Those 5 entries are run again last.          |
+| An entry costs more than was agreed to, or has a price where none was known                                  | `price_changed`                                                       | Agree to [the new price](#when-the-price-changes), or cancel.          |
+| A budget applies and the model has no price                                                                  | `model_not_priced`                                                    | Give the model a price.                                                |
+| A deployment changed the task: it no longer declares `bulk`, or no longer keeps its result as a suggestion   | `task_changed`                                                        | Let the task run over many entries again, or cancel.                   |
+| AI can't run the task now: turned off, or no model for the task's role                                       | `ai_not_available`                                                    | Check the AI settings.                                                 |
+
+An entry with a [saved answer](/docs/ai/cache) costs nothing, so a used-up budget doesn't stop it: the job does those first and then pauses with only the paid ones left. An entry longer than what is left of a budget, where one of the task's usual length still fits, fails alone and the job goes on. Five such in a row pause it.
+
+The 5 entries of a pause aren't counted as failed: they are run again once every other entry has had its turn. One that then fails the same way again is counted as failed, so entries that fail every time never keep a job from its end.
+
+### When the price changes
+
+A job goes on at the price it was started at, or a lower one. Where the model of the task's role, or its price, changed and an entry is now estimated at more, or at a price nobody knows, the job pauses before it spends more. A job started while the model had no price pauses once it has one, unless that is zero, since nobody was shown what the entries cost. `newPrice` says what an entry costs now, what it was agreed to cost (`null` where no price was known), and what the entries left come to. Say the entry's cost back to resume it:
+
+```http
+POST /admin/api/plugins/@nextlyhq/plugin-ai/bulk/jobs/<id>/resume
+{ "entryMicroUsd": 6100 }
+```
+
+Without it, or with another, the resume is refused with `409`. A price that rises again is asked about again. `nextly jobs get` shows the new price as the job's stage, and `nextly jobs resume` agrees to it.
+
+## Draw it on your plugin's screen
+
+`@nextlyhq/plugin-ai/admin` has the two parts a feature needs, `@experimental`: the question with its estimate, and the job as it goes.
+
+```tsx
+import {
+  AIBulkConfirm,
+  AIBulkJobPanel,
+  type AIBulkWords,
+} from "@nextlyhq/plugin-ai/admin";
+import { Button } from "@nextlyhq/plugin-sdk/admin";
+import { useState } from "react";
+
+const task = { owner: "@acme/summaries", name: "summary" };
+const target = { collection: "posts", field: "summary" };
+const words: AIBulkWords = {
+  ask: "Write a summary",
+  doing: "Writing a summary",
+  made: "Summary",
+  one: "post",
+  many: "posts",
+};
+
+export function Summaries({ entries }: { entries: string[] }) {
+  const [asking, setAsking] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+  return (
+    <>
+      <Button onClick={() => setAsking(true)}>Write summaries…</Button>
+      <AIBulkJobPanel task={task} words={words} jobId={jobId} />
+      {asking ? (
+        <AIBulkConfirm
+          task={task}
+          target={target}
+          entries={entries}
+          words={words}
+          onStarted={setJobId}
+          onClose={() => setAsking(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+```
+
+`AIBulkConfirm` asks for the estimate as it opens and starts the job only when somebody presses Start. Show its button only to whoever may run bulk AI jobs: `permissions.bulk` in the site's [AI status](/docs/plugins/ai-tasks). `AIBulkJobPanel` shows each of the task's jobs that isn't over, with its buttons for whoever may use them, and nothing where the reader is shown none. One that stopped before its end stays until it is dismissed, and so does the newest that ended where no job is left to go on. While its page is open and in view it moves along the job the others wait for. Give it `onReview` to open your own review of what was made.
+
+## Who may, and as whom
+
+- To estimate, start, cancel or resume a job you need "Use AI" and "Run bulk AI jobs". On an API key, the key needs both.
+- Somebody whose sign-in carries claims of its own, such as a tenant or a plan, can't start one: the job keeps none of them, and an access rule could decide otherwise without them.
+- You are shown, and may steer, the jobs you started. Whoever holds "Manage AI settings" is shown every job, and may steer any with the two permissions above.
+- On an API key you may steer only the jobs started on that very key, unless the key holds "Manage AI settings". Signed in, you steer those you started on your keys too.
+- Only a signed-in person resumes a job. An API key is refused with `403`, for a job started on it too, as `nextly jobs resume` refuses every key: going on after a pause spends again, so a person decides it. A key can still cancel its jobs.
+
+Every entry is run as the person who started the job, or the API key they started it on, whoever resumes it. They are judged again before each entry, and before each read and each call to a model:
+
+- a model is told only of fields they may read, and never of what [the site holds back](/docs/ai/runs#what-is-never-sent);
+- an entry they may not change fails, and the job goes on;
+- once their account or key no longer stands, or they lose one of the two permissions or their right to the collection, the job stops, and no model is asked for them again.
+
+## What is paid once
+
+Each entry's place is saved as it ends, so a restart, a deploy or a time limit loses at most the entry under way, and no finished entry is run again. Where that entry's suggestion was already kept, no model is asked about it again either. That entry alone can be paid for twice: where the server stopped after the model answered and before the suggestion was kept, or where somebody accepted or dismissed the suggestion before the job went on. What a job cost is read from the [usage ledger](/docs/ai/usage), so a call that was paid for counts even where its entry failed or was run again. A call the server stopped in, before its line was written, is in the provider's bill alone, though its suggestion may be kept already: the job then goes on with that suggestion, asks no model about the entry again, and says less than it cost by that one call.

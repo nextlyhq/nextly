@@ -1,7 +1,7 @@
 /**
- * A run takes its steps in one order: permissions and budgets before anything
- * is read or sent, the content and then the site's instructions for it, the
- * cache before the request is built, the call, the
+ * A run takes its steps in one order: permissions before anything is read or
+ * sent, the content and then the site's instructions for it, the cache, the
+ * budget where no saved answer was found, the request, the call, the
  * check of the answer by core's own check, the cache's keep, the result, and
  * the record last.
  * Every step is a stub here that notes its name, so the order is what the
@@ -94,16 +94,16 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
 }
 
 describe("the order a run takes its steps in", () => {
-  it("checks, gathers the content and then its instructions, looks in the cache, builds, calls, checks the answer with core, keeps it, hands the result and records, in that order", async () => {
+  it("checks, gathers the content and then its instructions, looks in the cache, asks the budget, builds, calls, checks the answer with core, keeps it, hands the result and records, in that order", async () => {
     const { steps, taken, records } = recording();
     const outcome = await runPipeline(RUN, steps, noTracer);
 
     expect(taken).toEqual([
       "permissions",
-      "budget",
       "data",
       "instructions",
       "cacheLook",
+      "budget",
       "request",
       "spend",
       "call",
@@ -127,7 +127,7 @@ describe("the order a run takes its steps in", () => {
     ]);
   });
 
-  it("answers from the cache, checked as a fresh answer is, without building a request or calling the model", async () => {
+  it("answers from the cache, checked as a fresh answer is, without asking a budget, building a request or calling the model", async () => {
     const { steps, taken, records } = recording({
       cacheLook: () => Promise.resolve(HANDED),
     });
@@ -135,7 +135,6 @@ describe("the order a run takes its steps in", () => {
 
     expect(taken).toEqual([
       "permissions",
-      "budget",
       "data",
       "instructions",
       "cacheLook",
@@ -147,9 +146,15 @@ describe("the order a run takes its steps in", () => {
     expect(records).toMatchObject([{ result: "cached" }]);
   });
 
-  it.each(["permissions", "budget"] as const)(
-    "refused at %s, reads and sends nothing, and records the refusal",
-    async step => {
+  it.each([
+    ["permissions", ["permissions", "usage"]],
+    [
+      "budget",
+      ["permissions", "data", "instructions", "cacheLook", "budget", "usage"],
+    ],
+  ] as const)(
+    "refused at %s, sends nothing, and records the refusal",
+    async (step, expected) => {
       const refusal = new NextlyError({
         code: "AI_RESULT_TARGET_UNAVAILABLE",
         publicMessage: "refused",
@@ -159,16 +164,35 @@ describe("the order a run takes its steps in", () => {
       });
       await expect(runPipeline(RUN, steps, noTracer)).rejects.toBe(refusal);
 
-      expect(taken).toEqual(
-        step === "permissions"
-          ? ["permissions", "usage"]
-          : ["permissions", "budget", "usage"]
-      );
+      expect(taken).toEqual(expected);
       expect(records).toMatchObject([
         { result: "refused", code: "AI_RESULT_TARGET_UNAVAILABLE" },
       ]);
     }
   );
+
+  it("answers from the cache though a budget would refuse, and calls no model without both of the budget's checks", async () => {
+    const refusal = new NextlyError({
+      code: "AI_BUDGET_USED_UP",
+      publicMessage: "refused",
+    });
+    const no = () => Promise.reject(refusal);
+    const free = recording({
+      cacheLook: () => Promise.resolve(HANDED),
+      budget: no,
+      spend: no,
+    });
+    await runPipeline(RUN, free.steps, noTracer);
+    expect(free.records).toMatchObject([{ result: "cached" }]);
+
+    for (const step of ["budget", "spend"] as const) {
+      const paid = recording({ [step]: no });
+      await expect(runPipeline(RUN, paid.steps, noTracer)).rejects.toBe(
+        refusal
+      );
+      expect(paid.taken).not.toContain("call");
+    }
+  });
 
   it("refused by the budget's second check, once its request is built, sends nothing and records the refusal", async () => {
     const refusal = new NextlyError({
@@ -182,10 +206,10 @@ describe("the order a run takes its steps in", () => {
 
     expect(taken).toEqual([
       "permissions",
-      "budget",
       "data",
       "instructions",
       "cacheLook",
+      "budget",
       "request",
       "spend",
       "usage",
@@ -238,13 +262,7 @@ describe("the order a run takes its steps in", () => {
     });
     await expect(runPipeline(RUN, steps, noTracer)).rejects.toBe(refusal);
 
-    expect(taken).toEqual([
-      "permissions",
-      "budget",
-      "data",
-      "instructions",
-      "usage",
-    ]);
+    expect(taken).toEqual(["permissions", "data", "instructions", "usage"]);
     expect(records).toMatchObject([
       { result: "failed", code: "SERVICE_UNAVAILABLE" },
     ]);
