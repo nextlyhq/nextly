@@ -43,11 +43,12 @@ import {
 
 import {
   DEFAULT_ACTIVITY_MAX_AGE_MS,
+  DEFAULT_AGENT_READ_MAX_AGE_MS,
   DEFAULT_AUTH_MAX_AGE_MS,
 } from "../retention-config";
 
 import {
-  deleteWindowDays,
+  deleteWindowsDays,
   grantedUpdateColumns,
   triggerHeldColumns,
 } from "./append-only-docs";
@@ -360,10 +361,16 @@ describe("only retention deletes and only erasure and a rename edit a log row", 
 });
 
 describe("the docs' optional delete windows", () => {
-  /** Each log's configured default, in days, from the one place it is set. */
-  const DEFAULT_DAYS: Record<string, number> = {
-    activity_log: DEFAULT_ACTIVITY_MAX_AGE_MS / DAY_MS,
-    audit_log: DEFAULT_AUTH_MAX_AGE_MS / DAY_MS,
+  /**
+   * Each log's default windows, in days, from the one place they are set: its
+   * own first, then agents' reads' where the log holds them.
+   */
+  const DEFAULT_DAYS: Record<string, readonly number[]> = {
+    activity_log: [
+      DEFAULT_ACTIVITY_MAX_AGE_MS / DAY_MS,
+      DEFAULT_AGENT_READ_MAX_AGE_MS / DAY_MS,
+    ],
+    audit_log: [DEFAULT_AUTH_MAX_AGE_MS / DAY_MS],
   };
 
   it.each(
@@ -372,11 +379,10 @@ describe("the docs' optional delete windows", () => {
         block => [table, block] as const
       )
     )
-  )("give %s a window no smaller than its default (%s)", (table, block) => {
-    // Smaller would let the site's user delete records the site still keeps.
-    expect(deleteWindowDays(table, block)).toBeGreaterThanOrEqual(
-      DEFAULT_DAYS[table]
-    );
+  )("give %s its default windows (%s)", (table, block) => {
+    // Smaller would let the site's user delete records the site still keeps;
+    // larger would keep the site from deleting what is past its window.
+    expect(deleteWindowsDays(table, block)).toEqual(DEFAULT_DAYS[table]);
   });
 });
 

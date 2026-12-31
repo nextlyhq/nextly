@@ -16,6 +16,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { CliError, type CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
 import { forTerminal, operatorMessage, sentences } from "../messages";
+import { sharedNameWhy } from "../shared-name";
 
 /** An input refusal in the refusing check's own words: its first sentence, then the rest. */
 function refusedInput(error: NextlyError): CliErrorParts {
@@ -83,6 +84,21 @@ export const GENERAL_CODES = defineCodes({
           why: "A command from the operation list takes its input from `--data` and from a flag per field, and the two together must make one JSON object of fields the operation takes.",
           next: "Correct the input as the message says, then run the command again; its `--help` lists the flags it takes.",
         }),
+      },
+      {
+        // A folder named by a name that several have: the path and ID of each, for the next run.
+        code: "INVALID_INPUT",
+        reason: "media-folder-name-shared",
+        describe: error => {
+          const why = sharedNameWhy(error.publicData);
+          if (why === undefined) return refusedInput(error);
+          return {
+            what: "Several folders of the media library have this name.",
+            why,
+            next: "Run the command again with the ID of the one you mean in place of the name.",
+            data: error.publicData,
+          };
+        },
       },
       {
         // What is left of INVALID_INPUT once every code reading a reason or a shape has had it:

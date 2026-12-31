@@ -10,6 +10,7 @@ import { newRunId } from "../../ledger/run-id";
 import { ledgerOf, type LedgerSite } from "../../ledger/started";
 import { runStartOf } from "../../ledger/started-by";
 import type { AIRuntime } from "../../runtime";
+import { settleRun } from "../../suggestions/store";
 import type { RecordedRun, RunRecord } from "../types";
 
 import type { StepDeps } from "./deps";
@@ -57,10 +58,12 @@ export async function recordSpend(
   ledger: LedgerSite,
   runtime: AIRuntime,
   spent: Spent,
-  rowOf: (at: Date, costMicroUsd: number | null) => LedgerRow | null
+  rowOf: (at: Date, costMicroUsd: number | null) => LedgerRow | null,
+  // The id a suggestion the run kept already names; a new one otherwise.
+  givenId?: string
 ): Promise<RecordedRun> {
   const at = new Date();
-  const runId = newRunId(at.getTime());
+  const runId = givenId ?? newRunId(at.getTime());
   try {
     const cost = await runCostMicroUsd(
       ledger.db,
@@ -110,7 +113,8 @@ export async function recordUsage(
   if (ledger === undefined || record.result === "refused") {
     return NOTHING_RECORDED;
   }
-  return recordSpend(
+  const { suggestion } = record;
+  const recorded = await recordSpend(
     ledger,
     deps.runtime,
     {
@@ -122,6 +126,9 @@ export async function recordUsage(
       owner: record.task.owner,
       name: record.task.name,
     },
-    (at, cost) => ledgerRowOf(record, at, cost, runStartOf(deps))
+    (at, cost) => ledgerRowOf(record, at, cost, runStartOf(deps)),
+    suggestion?.runId
   );
+  if (suggestion !== undefined) await settleRun(ledger.db, suggestion);
+  return recorded;
 }

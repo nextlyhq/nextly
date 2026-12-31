@@ -1,0 +1,59 @@
+---
+title: Troubleshooting
+description: What each refusal of the MCP endpoint and of nextly mcp means, and what to do about it.
+---
+
+In short, for your live site:
+
+- **`401`:** the key is missing or no longer good. Check it, or make a new one.
+- **`403`:** AI access is Off, or the site doesn't know the address you used.
+- **`429`:** too many requests. Wait, then go on.
+- **`400` or `404`, from the first request on:** the address is wrong, or the plugin is off.
+- **A sign-in page in place of an answer:** your host protects this address, as Vercel can do for [previews](/docs/plugins/mcp/allowed-hosts#preview-deployments).
+
+The tables below say what to do for each. Start with the HTTP status the agent reports. If it shows none, ask the endpoint yourself, as [Check that it works](/docs/plugins/mcp/connection-keys#check-that-it-works) shows, or use the [MCP Inspector](/docs/plugins/mcp/inspector).
+
+## The endpoint on your site
+
+| Status | It says                                                          | What to do                                                                                                                                                                                                                                        |
+| ------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `Invalid REST route format`                                      | Nothing answers at this address. Turn the plugin on with `enabled: true` and restart, or correct the address: `/admin/api/mcp`, or the `path` you gave the plugin.                                                                                |
+| `400`  | `Unsupported protocol version`                                   | The agent speaks a revision the endpoint doesn't, or sent no `MCP-Protocol-Version` header after `initialize`. The message names the ones it serves. Update the agent.                                                                            |
+| `401`  | `AUTH_REQUIRED`                                                  | No key arrived, or it isn't valid: wrong, revoked, past its end, or its maker is deactivated. Check that the agent sends `Authorization: Bearer <key>`, then [make a new key](/docs/plugins/mcp/connection-keys).                                 |
+| `403`  | `AGENT_KEY_AI_ACCESS_OFF`                                        | AI access is Off, and the key is marked as an agent's. Someone who manages AI access can turn it on in **Settings › AI › Access**. If AI is turned off for the whole site, by `NEXTLY_AI=off` or `ai: "off"` in the config, that has to go first. |
+| `403`  | `Invalid Host`                                                   | The endpoint doesn't know the hostname the message names. Set `NEXT_PUBLIC_APP_URL` or [`allowedHosts`](/docs/plugins/mcp/allowed-hosts). Behind a proxy, check that it passes the original `Host` on.                                            |
+| `403`  | `Invalid Origin`                                                 | A web page on another hostname sent the request. Use an agent that isn't a web page, or [allow the page's hostname](/docs/plugins/mcp/allowed-hosts#requests-from-a-browser).                                                                     |
+| `404`  | Your site's own "not found" page                                 | The request reached your site, but not Nextly. Correct the address: it ends in `/admin/api/mcp` in a scaffolded project, not in `/mcp` alone.                                                                                                     |
+| `405`  | `Method not allowed`                                             | A `GET` or a `DELETE`. Some agents try one and go on, and then nothing is wrong. An agent that stops here expects the older SSE transport: choose Streamable HTTP.                                                                                |
+| `406`  | `Client must accept both application/json and text/event-stream` | Send `Accept: application/json, text/event-stream`. This mostly happens with a request written by hand.                                                                                                                                           |
+| `413`  | `Payload Too Large`                                              | One request may hold 4 MiB. Send less at a time.                                                                                                                                                                                                  |
+| `415`  | `Content-Type must be application/json`                          | Send `Content-Type: application/json`.                                                                                                                                                                                                            |
+| `429`  | `RATE_LIMITED`                                                   | The key has used up its requests, 1,000 an hour unless you set [`apiKeys.rateLimit`](/docs/configuration/nextly-config#apikeys). `Retry-After` says in how many seconds there is room again.                                                      |
+
+A wrong key is always `401`, whatever else is wrong: the key is checked before the hostname. So a `403` for the hostname means that the key is fine.
+
+### It connects, but a tool is refused
+
+The answer has the status `200` then, with `isError: true` and the reason as `structuredContent.error`. `FORBIDDEN` means that the key lacks a permission, and `NOT_FOUND` that the document doesn't exist or the key may not read it. The endpoint's page lists [every code](/docs/plugins/mcp#what-an-agent-cannot-do).
+
+A tool that is missing from the list isn't hidden from this key: every key gets the same [five tools](/docs/plugins/mcp#the-tools), none of which publishes or approves.
+
+### It connects, but sees too little
+
+Call `get_initial_context`, which lists what the key may read. A collection that isn't there is one that the key's role may not read. Change the role, or make a key with another one.
+
+## The server on your own machine
+
+[`nextly mcp`](/docs/cli/mcp) says why it refuses on one line of standard error, ending with a code. Coding tools often hide that line: run the command in a terminal, from your project's folder, to see it.
+
+| Code                                                          | In short                                                                     |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [`MCP_AI_TURNED_OFF`](/docs/cli/errors/mcp-ai-turned-off)     | AI is turned off, by `NEXTLY_AI=off` or in the config.                       |
+| [`MCP_PACKAGE_MISSING`](/docs/cli/errors/mcp-package-missing) | `@nextlyhq/plugin-mcp` isn't installed in the project.                       |
+| [`MCP_PACKAGE_VERSION`](/docs/cli/errors/mcp-package-version) | It is installed at another version than `nextly`.                            |
+| [`MCP_LIVE_DATABASE`](/docs/cli/errors/mcp-live-database)     | `DATABASE_URL` names a database that isn't on this machine.                  |
+| [`LOCAL_OWNER_GONE`](/docs/cli/errors/local-owner-gone)       | The person it acts for was deactivated or deleted, so every call is refused. |
+
+If the coding tool finds no `nextly` at all after an upgrade, its entry still names the old version: run `npx --no nextly agents setup --refresh`, as [its page](/docs/cli/agents-setup#when-the-version-moves-without-nextly-upgrade) explains.
+
+If it lists only `get_initial_context`, the project has [no administrator yet](/docs/cli/mcp#before-the-first-administrator).

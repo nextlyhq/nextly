@@ -18,13 +18,13 @@ import {
   pipeClient,
   stdioPipes,
 } from "../../__tests__/stdio-streams";
+import { TOOL_TIME_LIMIT_MS, withinLimit } from "../../limits/time-limit";
 import { serveToolSet } from "../../stdio/serve";
 import type {
   AgentOperation,
   OperationOutcome,
   OperationSource,
 } from "../operation";
-import { TOOL_TIME_LIMIT_MS, withinLimit } from "../time-limit";
 import { toolSetWithTable } from "../tool-set";
 
 import { FIXTURE_NAMES, FIXTURE_TABLE, KIND_OPERATIONS } from "./fixtures";

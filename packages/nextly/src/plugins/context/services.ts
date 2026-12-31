@@ -222,6 +222,11 @@ export const PLUGIN_SERVICE_NAMES = [
   // never whichever one the process container holds at the time.
   "jobRegistry",
   "jobsDatabase",
+  // The registration's run record, so a plugin's `ctx.services.runs` starts,
+  // reads and steers runs on the instance that built its context.
+  "dataRuns",
+  // And its run kinds, the record of which plugin declared each kind.
+  "dataRunKinds",
   // The registration's fast webhook drain, or `null` where webhooks are not
   // registered, so a plugin's committed event is offered to the drain of the
   // instance that recorded it.

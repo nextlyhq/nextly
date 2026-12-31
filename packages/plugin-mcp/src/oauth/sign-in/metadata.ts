@@ -31,6 +31,23 @@ export function protectedResourceMetadata(
   };
 }
 
+/**
+ * The endpoint's challenge to a request with no good credential (RFC 6750 §3):
+ * where its metadata is, at the site's root under the endpoint's own path (RFC
+ * 9728 §3.1), and what an app may ask for. With a credential that isn't good it
+ * says so, and never in what way.
+ */
+export function endpointChallenge(
+  { issuer, doorPath }: SignInAddress,
+  credential: "none" | "invalid"
+): string {
+  return [
+    `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource${doorPath}"`,
+    `scope="${RESOURCE_SCOPES.join(" ")}"`,
+    ...(credential === "invalid" ? ['error="invalid_token"'] : []),
+  ].join(", ");
+}
+
 /** The authorization server's metadata. */
 export function authorizationServerMetadata(
   address: SignInAddress

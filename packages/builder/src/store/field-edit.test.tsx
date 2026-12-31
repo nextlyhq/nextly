@@ -151,6 +151,65 @@ function StyleField(): React.JSX.Element {
   );
 }
 
+describe("a field edited before React has run its effects", () => {
+  /**
+   * The field, drawn once `ready` settles outside act, as a host's read lands:
+   * that commit runs on React's own schedule, and its effects wait for a later
+   * task. `edit` runs in the microtask right after the field appears, before
+   * them: the earliest moment a person can reach it.
+   */
+  async function drawnThenEdited(
+    edit: (field: HTMLInputElement) => void
+  ): Promise<HTMLInputElement> {
+    let ready!: () => void;
+    const settled = new Promise<void>(resolve => {
+      ready = resolve;
+    });
+    function Late(): React.JSX.Element | null {
+      const [shown, setShown] = React.useState(false);
+      React.useEffect(() => {
+        void settled.then(() => setShown(true));
+      }, []);
+      return shown ? (
+        <Field label="Text" stored="Before" onCommit={() => undefined} />
+      ) : null;
+    }
+    render(<Late />);
+    const edited = new Promise<HTMLInputElement>(resolve => {
+      const observer = new MutationObserver(() => {
+        const field = screen.queryByLabelText<HTMLInputElement>("Text");
+        if (field === null) return;
+        observer.disconnect();
+        edit(field);
+        resolve(field);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    ready();
+    const field = await edited;
+    // Every effect of the commit that drew it has run by now.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    return field;
+  }
+
+  it("keeps the edit: the value the field was drawn with never overwrites it", async () => {
+    const field = await drawnThenEdited(input => typeInto(input, "Typed"));
+    expect(field.value).toBe("Typed");
+  });
+
+  it("still counts it as an edit, which Escape puts back", async () => {
+    const field = await drawnThenEdited(input => typeInto(input, "Typed"));
+    let outcome = "";
+    act(() => {
+      outcome = escapeFieldEdit(field);
+    });
+    expect(outcome).toBe("put-back");
+    expect(field.value).toBe("Before");
+  });
+});
+
 describe("Escape in a Style field being edited", () => {
   it("puts back the stored value, as in a Content field", () => {
     render(<StyleField />);
