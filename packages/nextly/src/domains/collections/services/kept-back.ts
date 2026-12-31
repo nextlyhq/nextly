@@ -15,7 +15,7 @@ import {
   isNestedRow,
   nestedRows,
 } from "../../../shared/lib/field-level-registry/registry";
-import { rowId } from "../../../shared/lib/row-pairing";
+import { pairRowsById, storedIndexOf } from "../../../shared/lib/row-pairing";
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -177,8 +177,8 @@ function compared(level: Level, found: Found): unknown {
 
 /**
  * {@link compared} for a list: a row the rules put back is told by the list's name, and every other
- * row is the update's own, in its order. One is added where its writer is shown none under its id, or
- * at its place where the rows they are shown have no ids.
+ * row is the update's own, in its order. Which of them its writer is shown already, and which are
+ * added, is the one pairing's answer (`pairRowsById`); a row put back is one of those it left out.
  */
 function comparedRows(
   level: Level,
@@ -187,29 +187,31 @@ function comparedRows(
 ): unknown[] {
   const sent: unknown[] = Array.isArray(level.sent) ? level.sent : [];
   const shown: unknown[] = Array.isArray(level.shown) ? level.shown : [];
-  const byId = new Map(
-    shown.flatMap(row => {
-      const id = rowId(row);
-      return id === undefined ? [] : [[id, row] as const];
-    })
+  const placeOf = (at: number) => `${level.place}[${at}]`;
+  const isPutBack = (_: unknown, at: number) =>
+    level.own || found.storedPaths.has(placeOf(at));
+  const pairs = pairRowsById(shown, sent);
+  const shownAt = storedIndexOf(pairs);
+  const leftOut = pairs.deleted.map(at => shown[at]);
+  const leftOutAt = storedIndexOf(
+    pairRowsById(leftOut, left.filter(isPutBack))
   );
-  let next = 0;
+  let nextSent = 0;
+  let nextPutBack = 0;
   return left.map((row, at) => {
-    const place = `${level.place}[${at}]`;
-    if (level.own || found.storedPaths.has(place)) {
+    if (isPutBack(row, at)) {
       found.told.add(level.name);
-      return byId.get(rowId(row) ?? "") ?? row;
+      const was = leftOutAt(nextPutBack++);
+      return was === undefined ? row : leftOut[was];
     }
-    const from = next++;
-    const id = rowId(sent[from]);
-    const was =
-      id === undefined && byId.size === 0 ? shown[from] : byId.get(id ?? "");
+    const from = nextSent++;
+    const was = shownAt(from);
     return compared(
       {
         sent: sent[from],
         left: row,
-        shown: was,
-        place,
+        shown: was === undefined ? undefined : shown[was],
+        place: placeOf(at),
         name: level.name,
         added: level.added || was === undefined,
         own: false,

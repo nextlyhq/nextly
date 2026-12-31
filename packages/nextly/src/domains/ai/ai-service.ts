@@ -884,6 +884,8 @@ function providerRequest(
     checked: CheckedAnswers;
     /** Told what the run's draft holds, once it is saved. */
     drafted?: (saved: AIRunDraftSaved) => void;
+    /** Told what a run had used by its failure, where the provider says. */
+    spent?: (usage: AIRunUsage) => void;
   },
   kind: "run" | "stream" | "probe"
 ): AIProviderRunRequest {
@@ -1285,7 +1287,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
    *
    * `work` tells `spent` what the provider reported using as soon as it is
    * read, so a run that fails after the provider answered (its answer
-   * refused by the task's output shape) still reports what was paid for.
+   * refused by the task's output shape), or after a model answered the
+   * provider (its result refused), still reports what was paid for.
    */
   async function withUsageEvent<A, T extends { usage: AIRunUsage }>(
     kind: AIUsageEvent["kind"],
@@ -1611,6 +1614,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
                     lease,
                     checked,
                     drafted: saved => (kept.draft = saved),
+                    spent,
                   },
                   "run"
                 )
