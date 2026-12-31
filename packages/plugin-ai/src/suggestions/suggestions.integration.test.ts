@@ -934,12 +934,26 @@ describe.each(getConfiguredTestDialects())(
 
         const second = (await run()).suggestion?.id;
         expect((await kept()).map(({ id }) => id)).toEqual([second]);
+        // One decided on, held from before a decision took its row away.
+        const decided = { ...before.kept[0], id: "decided", openKey: null };
+        await db().insert(suggestions, {
+          ...decided,
+          state: "accepted",
+        } as never);
+        const carriesNow = await partsOf({ kind: "backup" });
+        expect(
+          carriesNow
+            .filter(({ name }) => name === "suggestions")
+            .flatMap(({ rows }) => rows)
+            .map(({ id }) => id)
+        ).toEqual([second]);
         await db()
           .delete(versionOrigins)
           .where(isNotNull(db().table(versionOrigins).id));
         for (const _time of ["once", "again"]) {
           await kit.importTables(carried, { sameSite: true });
-          expect(await kept()).toEqual(before.kept);
+          const waits = (await kept()).filter(({ id }) => id !== "decided");
+          expect(waits).toEqual(before.kept);
           expect(await recorded()).toEqual(before.recorded);
         }
         expect(before.kept.map(({ id }) => id)).toEqual([first]);

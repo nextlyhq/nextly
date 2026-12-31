@@ -11,6 +11,7 @@
  * @module domains/ai/ai-suggestions-left-behind
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import type { WhereCondition } from "@nextlyhq/adapter-drizzle/types";
 
 import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors/nextly-error";
@@ -18,6 +19,7 @@ import { CONTENT_EVENTS_TABLE } from "../../schemas/content-events";
 import { TRASH_TABLE } from "../../schemas/trash/table-name";
 import { addressableFields } from "../../shared/addressable-fields";
 import { collectionTableName } from "../collections/services/collection-utils";
+import { idChunks } from "../trash/id-chunks";
 import { idsPresent } from "../trash/put-back-references";
 import { resolvedCollectionView } from "../versions/resolved-collection-view";
 
@@ -76,53 +78,57 @@ async function leftIn(
   return ({ id, field }) => !names.has(field) || gone.has(id);
 }
 
-/** Of `ids`, entries that aren't there, those whose life has ended and that no trash record holds. */
+/**
+ * Of `ids`, entries that aren't there, those whose life has ended and that no trash record holds. One
+ * made again under its id lives another life, open as long as the trash holds it with the entry whose
+ * deletion took it.
+ */
 async function deletedForGood(
   db: Db,
   slug: string,
   ids: readonly string[]
 ): Promise<Set<string>> {
-  const gone = new Set<string>();
   if (ids.length === 0 || !(await db.tableExists(CONTENT_EVENTS_TABLE))) {
-    return gone;
+    return new Set();
   }
-  const ofEntry = [
-    { column: "subjectKind", op: "=" as const, value: "collection" },
-    { column: "subjectSlug", op: "=" as const, value: slug },
-  ];
-  const deletions = await db.select<{ id: string; subjectId: string }>(
-    CONTENT_EVENTS_TABLE,
-    {
-      columns: ["id", "subjectId"],
+  const ended = await withEvent(db, slug, ids, {
+    column: "endsSubject",
+    op: "=",
+    value: true,
+  });
+  const held = await inTrash(db, slug, [...ended]);
+  const gone = [...ended].filter(id => !held.has(id));
+  const open = await withEvent(db, slug, gone, {
+    column: "endedBy",
+    op: "IS NULL",
+  });
+  return new Set(gone.filter(id => !open.has(id)));
+}
+
+/** Of `ids`, the entries of `slug` whose history has an event that `is` so. */
+async function withEvent(
+  db: Db,
+  slug: string,
+  ids: readonly string[],
+  is: WhereCondition
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const part of idChunks(ids)) {
+    const rows = await db.select<{ subjectId: string }>(CONTENT_EVENTS_TABLE, {
+      columns: ["subjectId"],
+      distinct: true,
       where: {
         and: [
-          ...ofEntry,
-          { column: "subjectId", op: "IN", value: [...ids] },
-          { column: "endsSubject", op: "=", value: true },
+          { column: "subjectKind", op: "=", value: "collection" },
+          { column: "subjectSlug", op: "=", value: slug },
+          { column: "subjectId", op: "IN", value: part },
+          is,
         ],
       },
-    }
-  );
-  if (deletions.length === 0) return gone;
-  const held = await inTrash(db, slug, ids);
-  for (const id of new Set(deletions.map(({ subjectId }) => subjectId))) {
-    if (held.has(id)) continue;
-    // One made again under its id lives another life, open as long as the trash holds it with the
-    // entry whose deletion took it.
-    const open = await db.select<{ id: string }>(CONTENT_EVENTS_TABLE, {
-      columns: ["id"],
-      where: {
-        and: [
-          ...ofEntry,
-          { column: "subjectId", op: "=", value: id },
-          { column: "endedBy", op: "IS NULL" },
-        ],
-      },
-      limit: 1,
     });
-    if (open.length === 0) gone.add(id);
+    for (const { subjectId } of rows) found.add(subjectId);
   }
-  return gone;
+  return found;
 }
 
 /** Of `ids`, the entries of `slug` with a trash record of their own. */
@@ -131,16 +137,20 @@ async function inTrash(
   slug: string,
   ids: readonly string[]
 ): Promise<Set<string>> {
-  if (!(await db.tableExists(TRASH_TABLE))) return new Set();
-  const rows = await db.select<{ itemId: string }>(TRASH_TABLE, {
-    columns: ["itemId"],
-    where: {
-      and: [
-        { column: "kind", op: "=", value: "entry" },
-        { column: "scopeSlug", op: "=", value: slug },
-        { column: "itemId", op: "IN", value: [...ids] },
-      ],
-    },
-  });
-  return new Set(rows.map(({ itemId }) => itemId));
+  const held = new Set<string>();
+  if (ids.length === 0 || !(await db.tableExists(TRASH_TABLE))) return held;
+  for (const part of idChunks(ids)) {
+    const rows = await db.select<{ itemId: string }>(TRASH_TABLE, {
+      columns: ["itemId"],
+      where: {
+        and: [
+          { column: "kind", op: "=", value: "entry" },
+          { column: "scopeSlug", op: "=", value: slug },
+          { column: "itemId", op: "IN", value: part },
+        ],
+      },
+    });
+    for (const { itemId } of rows) held.add(itemId);
+  }
+  return held;
 }

@@ -5,9 +5,10 @@
  *
  * @module domains/schema/describe/input-rules
  */
-import { isDeepStrictEqual } from "node:util";
-
-import { withoutEmpty } from "../../../shared/lib/denied-change";
+import {
+  sameStoredValue,
+  withoutEmpty,
+} from "../../../shared/lib/denied-change";
 import { detachData } from "../../../shared/lib/detach";
 import { fieldWritesRefused } from "../../../shared/lib/field-level-registry";
 import {
@@ -115,7 +116,8 @@ function addReplaced(
       row >= 0 && rowId(valueAt(data, steps.slice(0, row + 1))) === undefined;
     if (given === undefined || isNew) continue;
     const kept = takenFrom(left, { at: steps }, data, rows);
-    if (!isDeepStrictEqual(kept, given)) refused.add(path);
+    // As the save compares them: what is put back may be a date where its text was given.
+    if (!sameStoredValue(kept, given)) refused.add(path);
   }
 }
 

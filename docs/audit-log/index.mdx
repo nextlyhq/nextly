@@ -43,7 +43,7 @@ Every record has one Type. The Type filter offers each, and "Content and Setting
 | Settings | Email providers, email templates, the site's general settings and custom sidebar groups, user fields, the site's languages, plugin and workflow settings, webhooks |
 | People and access | Accounts added, invited, changed, switched off or on, and deleted, and invitations accepted; login providers unlinked from an account; roles created, changed and deleted, what they grant, and roles given and taken away; permissions created, changed and deleted through the API; API keys made, changed and revoked; owners' access to a collection |
 | Sign-ins and security | Sign-ins, failed sign-ins, password changes, requests blocked as cross-site, preview links, private file uploads and downloads |
-| Agents and AI access | What agents read through the site's command door, and changes to the site's AI access |
+| Agents and AI access | What agents read through the site's command door and its MCP endpoint, and changes to the site's AI access |
 | Data and system | Schema Builder saves, system runs (database upgrades, schema syncs, seeds, plugins' start-ups) and the site's own writes outside a run, the email delivery log's searches and its queued emails retried or cancelled, the log's own retention changes and exports |
 
 A plugin's own records are filed under the Type the plugin declares for them.
@@ -62,8 +62,11 @@ The Source filter groups records by the kind of actor (see [Who acted](#who-acte
 | System | A plugin acting for itself, a deployment, and Nextly itself |
 
 With Source set to Agents alone, an **Agents** box adds three more filters: which agent, whom it
-worked for, and which door it came through. A running plugin can add filters of its own there. While AI is turned off for the site, the Agents Source and the box are not
-offered, and agents' past records stay listed under their Types.
+worked for, and which door it came through. A running plugin can add filters of its own there: where
+AI apps sign in to the [MCP endpoint](/docs/plugins/mcp), **AI app** and **Connection** narrow the
+log to one app, or to one connection somebody made with it. An owner is offered everybody's
+connections, and anyone else their own. While AI is turned off for the site, the Agents Source and
+the box are not offered, and agents' past records stay listed under their Types.
 
 ### Filters
 
@@ -388,8 +391,8 @@ Sara Malik, approved on phone"), what happened, what it was about, its Type and 
 Pass `meta.nextBefore` back as `before` for the next page; it is sealed, so it says nothing
 about the records it skips, and it works only for the same reader and the same filters. A page
 can come back short while `meta.hasNext` is true, when most records near it are ones the reader
-may not see. `meta.incomplete` is true when records were left out because a check could not be
-answered. There is no total. `GET /api/activity-log/filters` lists the choices each filter has
+may not see. `meta.incomplete` is true when a check could not be answered, so records were left out
+or an agent's call is shown without the document it names. There is no total. `GET /api/activity-log/filters` lists the choices each filter has
 for the reader, with the site's time zone and retention windows, and
 `GET /api/activity-log/activity/<id>` or `/security/<id>` reads one record.
 

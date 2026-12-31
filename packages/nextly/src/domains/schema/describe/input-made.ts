@@ -1,10 +1,12 @@
 /**
  * Makes what is new in some input, the entry or an item of a field group, as its save makes it
- * before the values are judged: with its defaults, and without what the writer may not give it.
+ * before the values are judged: with its defaults, an entry's address and title among them, and
+ * without what the writer may not give it.
  *
  * @module domains/schema/describe/input-made
  */
 import type { FieldConfig } from "../../../collections/fields/types";
+import { getService } from "../../../di/service-access";
 import { detachData } from "../../../shared/lib/detach";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
@@ -88,6 +90,14 @@ async function madeOf(
   applyFieldDefaults(readable, fields, functions);
   await applyFieldWriteAccess({ ...rules, data: readable });
   applyFieldDefaults(data, fields, functions, readable);
+  if (kind === "collection") {
+    const { locale } = judging;
+    await getService("collectionsHandler").fillSlugAndTitle({
+      collectionName: slug,
+      data,
+      ...(locale === undefined ? {} : { locale }),
+    });
+  }
   const refused = await refusedIn(data);
   await inlineRules();
   return { data, refused };

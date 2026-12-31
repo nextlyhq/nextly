@@ -10,6 +10,8 @@
  *
  * @module transport/endpoint
  */
+import { randomUUID } from "node:crypto";
+
 import {
   DEFAULT_NEGOTIATED_PROTOCOL_VERSION,
   McpServer,
@@ -26,15 +28,16 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 
 import {
+  callsIn,
   countUnavailable,
   MOST_REQUESTS_A_MINUTE,
   refusalOfCalls,
   waitOfRequests,
 } from "../limits/call-limits";
-import { registerInitialContext } from "../tools/initial-context";
-import { registerWorkflowTools } from "../tools/workflows";
+import { registerTools } from "../tools/served";
 
-import { callerNow, refusalNow, whileServing } from "./caller";
+import { callRecordOf, recordedAnswer, recordingCalls } from "./call-record";
+import { callerNow, recordNow, refusalNow, whileServing } from "./caller";
 import { refuseUnlessAddressedHere } from "./guard";
 import {
   MAX_REQUEST_BYTES,
@@ -53,6 +56,19 @@ export interface EndpointOptions {
   path: string;
   /** Reported to clients as this server's version. */
   version: string;
+  /**
+   * How AI apps' passes are taken, on a site that signs apps in; left out where
+   * the plugin serves no sign-in.
+   */
+  acceptsPass?: PluginRoute["acceptsPass"];
+  /**
+   * The checked host name of the app whose connection a call came through, for
+   * the record of its calls; null where it has none.
+   */
+  appAddress?: (
+    ctx: PluginRouteContext,
+    connectionId: string
+  ) => Promise<string | null>;
 }
 
 /**
@@ -109,11 +125,6 @@ export function buildServer(options: EndpointOptions): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: options.version },
     {
-      // The endpoint keeps nothing between requests and tells no client that
-      // its tools changed, so it does not offer to: a client that asks for
-      // such a notice is answered at once instead of being held on an open
-      // stream. The library would offer it for every server with tools.
-      capabilities: { tools: { listChanged: false } },
       // Each stated here rather than left to the library's defaults, which a
       // library release could change under an unchanged door: the revisions
       // served, the most a call's arguments may hold, and that discovery and
@@ -126,15 +137,22 @@ export function buildServer(options: EndpointOptions): McpServer {
       },
     }
   );
+  // The endpoint keeps nothing between requests and tells no client that its
+  // tools changed, so it does not offer to: a client that asks for such a notice
+  // is answered at once instead of being held on an open stream. The library
+  // would offer it for every server with tools. Said here rather than as the
+  // server is made, which would install the library's handler of calls before
+  // the record can stand around it.
+  server.server.registerCapabilities({ tools: { listChanged: false } });
+  const record = recordNow();
+  if (record) recordingCalls(server, record);
   const refusal = refusalNow();
   if (refusal) answerEveryToolWith(server, refusal);
   // Registered per request, with THIS caller closed over. A tool reading the
   // ambient scope instead would run when the callback fires rather than when
-  // the server was built, and the two are not the same request.
-  registerInitialContext(server, ctx);
-  // The review tools, closed over the same caller: each calls
-  // `ctx.services.workflows` as this request's user and key.
-  registerWorkflowTools(server, ctx);
+  // the server was built, and the two are not the same request. Each review
+  // tool calls `ctx.services.workflows` as this request's user and key.
+  registerTools(server, ctx);
   return server;
 }
 
@@ -200,7 +218,7 @@ async function jsonBodyOf(request: Request): Promise<unknown> {
 }
 
 /**
- * The answer to a request past what one person may send, whatever it asks: a
+ * The answer to a request past what one person or AI app may send, whatever it asks: a
  * JSON-RPC error with no `id`, as the address guard answers, since the request
  * hasn't been read.
  */
@@ -210,7 +228,7 @@ function tooManyRequests(seconds: number): Response {
       jsonrpc: "2.0",
       error: {
         code: -32000,
-        message: `Limit reached: this site's MCP endpoint takes at most ${MOST_REQUESTS_A_MINUTE} requests a minute from one person. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
+        message: `Limit reached: this site's MCP endpoint takes at most ${MOST_REQUESTS_A_MINUTE} requests a minute from one person or AI app. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
       },
       id: null,
     },
@@ -218,15 +236,35 @@ function tooManyRequests(seconds: number): Response {
   );
 }
 
-/** `response`, saying when to try again. */
-function withRetryAfter(response: Response, seconds: number): Response {
+/** `response`, saying which request it answers and, where it is known, when to try again. */
+function identified(
+  response: Response,
+  requestId: string,
+  retryAfterSeconds?: number
+): Response {
   const headers = new Headers(response.headers);
-  headers.set("Retry-After", String(seconds));
+  headers.set("x-request-id", requestId);
+  if (retryAfterSeconds !== undefined) {
+    headers.set("Retry-After", String(retryAfterSeconds));
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
     headers,
   });
+}
+
+/** The app's checked host name for the record, asked once for a request. */
+function appAddressOf(
+  { appAddress }: EndpointOptions,
+  ctx: PluginRouteContext
+): { address?: () => Promise<string | null> } {
+  const { agent } = ctx;
+  if (appAddress === undefined || agent === undefined) return {};
+  let asked: Promise<string | null> | undefined;
+  return {
+    address: () => (asked ??= appAddress(ctx, agent.pass.connectionId)),
+  };
 }
 
 /**
@@ -238,7 +276,9 @@ function withRetryAfter(response: Response, seconds: number): Response {
  * change-event bus every open subscription stream is attached to.
  *
  * `public` is deliberately left unset, so the route is authenticated like every
- * other plugin route: a session, or `Authorization: Bearer` with an API key.
+ * other plugin route: a session, or `Authorization: Bearer` with an API key, or
+ * where the site signs AI apps in, with an app's own pass (`acceptsPass`), which
+ * core checks before this handler runs and the tools ask again before each call.
  * No `requiredPermission` is named beyond that, deliberately: a route-level
  * permission would be a second gate in front of tools that already authorize
  * their own reads, and the coarser of two gates is the one that goes stale.
@@ -293,10 +333,21 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     // what is served. Where there was nothing to read, the library refuses the
     // request itself; were it to find a call after all, that call is refused.
     const parsedBody = await jsonBodyOf(named);
+    // Made here: one a request brings is the caller's own text, and this one
+    // goes in its rows.
+    const requestId = randomUUID();
     const refusal =
       parsedBody === undefined
-        ? countUnavailable()
-        : await refusalOfCalls(parsedBody, ctx);
+        ? countUnavailable(requestId)
+        : await refusalOfCalls(parsedBody, ctx, requestId);
+    const calls = callsIn(parsedBody);
+    const record = callRecordOf({
+      ctx,
+      requestId,
+      calls,
+      ...appAddressOf(options, ctx),
+    });
+    if (refusal !== null) await record.refusedWhole(refusal.result);
     // The context reaches the protocol layer as itself. Declaring only
     // `request` was enough while the endpoint exposed nothing, and it discards
     // the services facade and the user that every tool will read.
@@ -304,11 +355,14 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
       ctx,
       () =>
         serving.fetch(named, parsedBody === undefined ? {} : { parsedBody }),
-      refusal?.result
+      refusal?.result,
+      record
     );
-    return refusal?.retryAfterSeconds === undefined
-      ? response
-      : withRetryAfter(response, refusal.retryAfterSeconds);
+    return identified(
+      calls.length === 0 ? response : await recordedAnswer(response, record),
+      requestId,
+      refusal?.retryAfterSeconds
+    );
   };
 
   return ENDPOINT_METHODS.map(method => ({
@@ -321,6 +375,9 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     // same step rules as a REST request: the handler judges every caller, so
     // signing in is required and nothing more is.
     checksAccess: true as const,
+    ...(options.acceptsPass === undefined
+      ? {}
+      : { acceptsPass: options.acceptsPass }),
     // Tool calls are counted by who is calling (`limits/call-limits`), not by
     // the site's REST limit, which would count every message as a write. Only a
     // POST can hold one.

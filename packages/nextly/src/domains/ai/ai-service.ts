@@ -751,6 +751,8 @@ function askedCaller(given: AICaller): AskedCaller | null {
  */
 interface RunLease {
   open: boolean;
+  /** Whether anything was asked of the run's reader, answered or not. */
+  contentRead?: true;
   /** What closes it after its longest life, where it has one. */
   limit?: ReturnType<typeof setTimeout>;
 }
@@ -836,6 +838,12 @@ async function whileRunning<T>(
   return work();
 }
 
+/** {@link whileRunning} for a read of content, which the run is marked for before it is asked. */
+function reading<T>(lease: RunLease, work: () => Promise<T>): Promise<T> {
+  lease.contentRead = true;
+  return whileRunning(lease, work);
+}
+
 /** Refuse once the run has ended. */
 function stillRunning(lease: RunLease): void {
   if (!lease.open) {
@@ -884,6 +892,8 @@ function providerRequest(
     checked: CheckedAnswers;
     /** Told what the run's draft holds, once it is saved. */
     drafted?: (saved: AIRunDraftSaved) => void;
+    /** Told what a run had used by its failure, where the provider says. */
+    spent?: (usage: AIRunUsage) => void;
   },
   kind: "run" | "stream" | "probe"
 ): AIProviderRunRequest {
@@ -900,6 +910,8 @@ function providerRequest(
   const content =
     asked === null ? undefined : reader(asked, recheckAsked, lease);
   const { shapes, draft, suggestion } = admitted;
+  /** Whether the value to propose is made, and so everything it was made from is known. */
+  let proposalMade = false;
   /** The task's result, made from the provider's answer once core's check passes it. */
   const resultOf = async (answer: unknown): Promise<unknown> => {
     // A probe is told of the place, as its run would be, and makes nothing to keep there.
@@ -946,6 +958,16 @@ function providerRequest(
               checkForProvider(shapes, checked, output)
             ),
         }),
+    ...(run.spent === undefined
+      ? {}
+      : {
+          // One that can't be read is as none told: the run's own failure
+          // is the one its caller sees.
+          used: (usage: AIRunUsage) => {
+            const told = usageSchema.safeParse(usage);
+            if (told.success) run.spent?.(told.data);
+          },
+        }),
     ...(draft === undefined
       ? {}
       : {
@@ -964,9 +986,17 @@ function providerRequest(
       ? {}
       : {
           suggestion: Object.freeze({
-            ...suggestion,
-            propose: async (answer: unknown) =>
-              proposedValue(await resultOf(answer)),
+            entry: suggestion.entry,
+            get reads() {
+              return proposalMade && lease.contentRead === undefined
+                ? suggestion.reads
+                : suggestion.readsOfItsPerson;
+            },
+            propose: async (answer: unknown) => {
+              const value = proposedValue(await resultOf(answer));
+              proposalMade = true;
+              return value;
+            },
           }),
         }),
   };
@@ -1037,13 +1067,13 @@ export function createAIService(deps: AIServiceDeps): AIService {
     });
     const reader: AITaskContentReader = {
       listEntries: (collection, options) =>
-        whileRunning(lease, () => content.listEntries(collection, options)),
+        reading(lease, () => content.listEntries(collection, options)),
       findEntryById: (collection, id) =>
-        whileRunning(lease, () => content.findEntryById(collection, id)),
+        reading(lease, () => content.findEntryById(collection, id)),
       count: (collection, options) =>
-        whileRunning(lease, () => content.count(collection, options)),
+        reading(lease, () => content.count(collection, options)),
       findSingle: (slug, options) =>
-        whileRunning(lease, () => content.findSingle(slug, options)),
+        reading(lease, () => content.findSingle(slug, options)),
     };
     // The task reader's own type, held by the compiler to what the contract
     // tells a provider it is handed.
@@ -1285,7 +1315,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
    *
    * `work` tells `spent` what the provider reported using as soon as it is
    * read, so a run that fails after the provider answered (its answer
-   * refused by the task's output shape) still reports what was paid for.
+   * refused by the task's output shape), or after a model answered the
+   * provider (its result refused), still reports what was paid for.
    */
   async function withUsageEvent<A, T extends { usage: AIRunUsage }>(
     kind: AIUsageEvent["kind"],
@@ -1611,6 +1642,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
                     lease,
                     checked,
                     drafted: saved => (kept.draft = saved),
+                    spent,
                   },
                   "run"
                 )

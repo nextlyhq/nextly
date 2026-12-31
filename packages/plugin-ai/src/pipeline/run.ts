@@ -43,6 +43,36 @@ function codeOf(error: unknown): string {
   return NextlyError.is(error) ? String(error.code) : "INTERNAL_ERROR";
 }
 
+/** What a run has come to by its end, for its record. */
+type RunSoFar = Pick<
+  RunRecord,
+  "provider" | "usage" | "result" | "code" | "leftOutFields" | "kept"
+>;
+
+/** A run's record: who and what it was, and what it came to. */
+function recordOf(
+  { task, role, request }: PipelineRun,
+  { kept, ...soFar }: RunSoFar
+): RunRecord {
+  return {
+    task: { owner: task.owner, name: task.name, version: task.version },
+    role: role.role,
+    model: soFar.usage.model ?? role.model,
+    ...soFar,
+    personId: request.personId,
+    agentId: request.agent?.id ?? null,
+    ...(kept === undefined ? {} : { kept }),
+  };
+}
+
+/** What core is handed of a suggestion a run kept: its id, where it kept one. */
+function suggestionOf(
+  kept: KeptResult | undefined
+): Pick<AIProviderRunOutcome, "suggestionId"> {
+  const suggestionId = kept?.suggestionId ?? null;
+  return suggestionId === null ? {} : { suggestionId };
+}
+
 /** What a probe reports as used: nothing, since it sends nothing. */
 const NOTHING_USED: AIRunUsage = {
   model: null,
@@ -121,7 +151,9 @@ export async function probePipeline(
  * same place. Both of the budget's checks stand between the cache and the
  * call, so no model is asked without them. A run refused before it was
  * gathered, or by the budget before its request was sent, is recorded as
- * refused; one that fails after is recorded as failed, with what the model had used by then. The run's span starts first and ends with the record.
+ * refused; one that fails after is recorded as failed, with what the model had
+ * used by then, which core is told too. The run's span starts first and ends
+ * with the record.
  */
 export async function runPipeline(
   run: PipelineRun,
@@ -137,7 +169,10 @@ export async function runPipeline(
   };
   let provider = run.role.provider;
   let leftOutFields = 0;
-  let admitted = false;
+  // How the run is recorded where it fails now: refused until it is let
+  // through, and again while the budget judges its request.
+  let failsAs: "refused" | "failed" = "refused";
+  let modelAnswered = false;
   let recorded = false;
   let kept: KeptResult | undefined;
 
@@ -153,23 +188,14 @@ export async function runPipeline(
   // run's span, so a trace leads to the run's row.
   const record = async (result: RunEnd, code: string | null) => {
     recorded = true;
-    const ended: RunRecord = {
-      task: {
-        owner: run.task.owner,
-        name: run.task.name,
-        version: run.task.version,
-      },
-      role: run.role.role,
+    const ended = recordOf(run, {
       provider,
-      model: usage.model ?? run.role.model,
       usage,
       result,
       code,
       leftOutFields,
-      personId: run.request.personId,
-      agentId: run.request.agent?.id ?? null,
-      ...(kept === undefined ? {} : { kept }),
-    };
+      kept,
+    });
     try {
       const row = await steps.usage(ended);
       usage = { ...usage, estimatedCostMicroUsd: row.estimatedCostMicroUsd };
@@ -184,7 +210,7 @@ export async function runPipeline(
 
   try {
     await steps.permissions(run);
-    admitted = true;
+    failsAs = "failed";
     const prepared = await gathered(run, steps, data => {
       leftOutFields = data.leftOut.length;
     });
@@ -196,11 +222,12 @@ export async function runPipeline(
     if (cached === undefined) {
       // Both of the budget's checks are preconditions of the call: a run
       // either refuses has sent nothing, and is recorded as refused.
-      admitted = false;
+      failsAs = "refused";
       await steps.budget(run);
       const request = await steps.spend(run, steps.request(run, prepared));
-      admitted = true;
+      failsAs = "failed";
       fresh = await steps.call(run, request, span);
+      modelAnswered = true;
       usage = fresh.usage;
       provider = fresh.answeredBy.provider;
     }
@@ -239,15 +266,18 @@ export async function runPipeline(
     // be checked again against the shape, and one that is no longer an
     // object (an answer made into a number) can't be told apart from a new
     // answer.
-    const suggestionId = kept?.suggestionId ?? null;
     return {
       output: raw,
       usage: withLeftOut(usage, leftOutFields),
-      ...(suggestionId === null ? {} : { suggestionId }),
+      ...suggestionOf(kept),
     };
   } catch (error) {
-    if (!recorded) {
-      await record(admitted ? "failed" : "refused", codeOf(error));
+    if (!recorded) await record(failsAs, codeOf(error));
+    // A failed run hands core no outcome, so what its model used is told on
+    // its own, with the ledger row's cost: the run's usage event then says
+    // what was paid for, whatever failed after the answer.
+    if (modelAnswered) {
+      run.request.used?.(withLeftOut(usage, leftOutFields));
     }
     throw error;
   }

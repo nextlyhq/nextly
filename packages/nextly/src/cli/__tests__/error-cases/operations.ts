@@ -32,6 +32,7 @@ import {
   type PolicyInput,
 } from "../../../domains/agent-access/policy/policy";
 import { personOnlyRefusal } from "../../../domains/command-door/door-level";
+import { NextlyError } from "../../../errors/nextly-error";
 
 import type { ErrorCases } from "./types";
 
@@ -75,6 +76,17 @@ export const OPERATION_CASES = {
     approvalsNotAvailable(["media", "orphans"], "critical", "site"),
   // As the command door's approval rules refuse an agent pass's change at Read only.
   AI_ACCESS_LEVEL_EXCEEDED: () => policyRefusal({ aiAccess: "read-only" }),
+  // As the command door refuses an agent's change past what one may make on a live site.
+  AGENT_CHANGE_LIMIT_REACHED: () =>
+    NextlyError.agentChangeLimitReached({
+      most: 100,
+      minutes: 10,
+      asked: 12,
+      left: 4,
+      retryAfterSeconds: 180,
+    }),
+  // As it refuses one while the site's limit store doesn't answer.
+  AGENT_CHANGES_NOT_COUNTED: () => NextlyError.agentChangesNotCounted(),
   // As the approval policy refuses an agent pass through the command door at Off.
   RUN_REFUSED_AI_ACCESS_OFF: () => policyRefusal({ aiAccess: "off" }),
   // As the approval policy refuses a change of 40 items on the live site, with no safety copy.

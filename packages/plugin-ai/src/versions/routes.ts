@@ -8,10 +8,10 @@ import {
 import { z } from "zod";
 
 import { madeByOf, type AIMadeBy } from "./attribution";
-import { originsOf, recordedFields, type VersionOriginRow } from "./record";
+import { originsOf, type VersionOriginRow } from "./record";
 
 /** @experimental What AI made one version of an entry with. */
-export interface AIVersionView {
+interface AIVersionView {
   /** The version's number in the entry's history; null where the save recorded none. */
   readonly versionNo: number | null;
   readonly field: string;
@@ -77,21 +77,10 @@ export function versionRoutes(): PluginRoute[] {
         const asked = { collection, id: entryId };
         // The entry first: for one they may not change, nothing recorded is
         // read, so the time an answer takes doesn't say that something is. Nor
-        // may they change one of a collection the site hasn't got.
-        const mayWrite = await mayWriteEntry(identity, asked).catch(
-          (error: unknown) => {
-            if (NextlyError.is(error) && error.code === "NOT_FOUND") {
-              return false;
-            }
-            throw error;
-          }
-        );
-        const fields = mayWrite
-          ? await aiFieldsShownTo(
-              identity,
-              asked,
-              await recordedFields(ctx.db, entry)
-            )
+        // may they change one of a collection the site hasn't got. Then the
+        // fields they are told of, so the record is asked for those at once.
+        const fields = (await mayWriteEntry(identity, asked))
+          ? await aiFieldsShownTo(identity, asked)
           : [];
         const { rows, total } = await originsOf(
           ctx.db,

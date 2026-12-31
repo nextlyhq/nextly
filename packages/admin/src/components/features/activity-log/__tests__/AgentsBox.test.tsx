@@ -49,14 +49,17 @@ function renderBox(
   filters: ActivityLogFilters = AGENTS
 ) {
   const onChange = vi.fn();
-  render(
+  const boxOf = (held: ActivityLogFilters) => (
     <AgentsBox
-      agentControls={agentControls(filters, offered)}
-      pluginControls={pluginControls(filters, offered)}
+      agentControls={agentControls(held, offered)}
+      pluginControls={pluginControls(held, offered)}
       onChange={onChange}
     />
   );
-  return onChange;
+  const { rerender } = render(boxOf(filters));
+  /** Draws it again with `held`, as the page does once a filter changed. */
+  const holding = (held: ActivityLogFilters) => rerender(boxOf(held));
+  return Object.assign(onChange, { holding });
 }
 
 describe("the Agents box", () => {
@@ -105,6 +108,56 @@ describe("the Agents box", () => {
     expect(readParamsOf(next, "UTC", new Date()).get("mcp.app")).toBe(
       "menu-assistant"
     );
+  });
+
+  it("narrows to one connection beside its app, and lets either go alone", async () => {
+    const app = "nextlyhq-plugin-mcp.app";
+    const connection = "nextlyhq-plugin-mcp.connection";
+    const offered = choices({
+      plugins: [
+        {
+          parameter: app,
+          label: "AI app",
+          choices: [{ value: "Menu assistant", label: "Menu assistant" }],
+        },
+        {
+          parameter: connection,
+          label: "Connection",
+          choices: [
+            {
+              value: "ncc_1",
+              label: "Menu assistant (menu.example.com), 2026-12-30 16:29 UTC",
+            },
+          ],
+        },
+      ],
+    });
+    const held: ActivityLogFilters = {
+      ...AGENTS,
+      plugins: { [app]: "Menu assistant" },
+    };
+    const onChange = renderBox(offered, held);
+    await userEvent.click(screen.getByLabelText("Connection"));
+    await userEvent.click(
+      screen.getByRole("option", { name: /2026-12-30 16:29 UTC/ })
+    );
+    const both = onChange.mock.calls[0][0] as ActivityLogFilters;
+    const read = readParamsOf(both, "UTC", new Date());
+    expect(read.get(app)).toBe("Menu assistant");
+    expect(read.get(connection)).toBe("ncc_1");
+
+    onChange.holding(both);
+    await userEvent.click(screen.getByLabelText("AI app"));
+    await userEvent.click(screen.getByRole("option", { name: "Any ai app" }));
+    const connectionAlone = onChange.mock.calls[1][0] as ActivityLogFilters;
+    expect(connectionAlone.plugins).toEqual({ [connection]: "ncc_1" });
+
+    await userEvent.click(screen.getByLabelText("Connection"));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Any connection" })
+    );
+    const appAlone = onChange.mock.calls[2][0] as ActivityLogFilters;
+    expect(appAlone.plugins).toEqual({ [app]: "Menu assistant" });
   });
 
   it("is not offered while AI is off, when the read offers no agents", () => {

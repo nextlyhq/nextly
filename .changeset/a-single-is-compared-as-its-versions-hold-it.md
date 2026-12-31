@@ -3,7 +3,6 @@
 "create-nextly-app": patch
 "@nextlyhq/admin": patch
 "@nextlyhq/admin-css": patch
-"@nextlyhq/plugin-ai": patch
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch
 "@nextlyhq/ui": patch
@@ -14,6 +13,7 @@
 "@nextlyhq/storage-s3": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-ai": patch
 "@nextlyhq/plugin-commerce": patch
 "@nextlyhq/plugin-form-builder": patch
 "@nextlyhq/plugin-mcp": patch
@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A plugin's feature can draw an AI job over many entries on its own admin screen, with two experimental parts from `@nextlyhq/plugin-ai/admin`. `AIBulkConfirm` asks before the job: how many entries, how many have a saved result, the estimated cost, what is left of each budget, and a warning where that is less than the job may cost. `AIBulkJobPanel` shows each of a task's jobs as it goes: what is done, failed and left, the cost so far, why it paused in plain words, Resume and Cancel for whoever may use them, and at its end what waits for review and what failed and why.
+A Single that holds a field group inside a group or a repeater keeps two versions of each change it publishes, the change and its publish, as an entry does. The live Single is compared with its versions as they hold it, so none is recorded again when a change begins.

@@ -559,6 +559,19 @@ describeEachDialect("an AI result kept as a draft", dialect => {
       });
     });
 
+    it("where a copy of a row, its id and all, would lose a value it needs", async () => {
+      const id = await make(POSTS, { items: [{ label: "A", price: "1" }] });
+      const [row] = (await draft(POSTS, id)).items as Doc[];
+      answer = [row, { ...row, label: "Copy" }];
+      expect(
+        await refusedRun(() => run({ collection: POSTS, id, field: "items" }))
+      ).toMatchObject({
+        code: "FORBIDDEN",
+        message:
+          "You may not change items.price, and a new row needs it. Nothing was saved.",
+      });
+    });
+
     it("where a hook would publish it", async () => {
       const id = await make(POSTS, { title: "Draft" });
       answer = "From AI";

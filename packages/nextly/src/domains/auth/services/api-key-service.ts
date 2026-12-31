@@ -62,7 +62,10 @@ import {
   apiKeyScopeFrom,
   type GrantedPermission,
 } from "../../../auth/authenticated-scope";
-import { accountIsActive } from "../../../auth/session/session-standing";
+import {
+  accountIsActive,
+  readSessionStanding,
+} from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
 import { isMissingColumnError } from "../../../database/missing-column";
@@ -116,6 +119,7 @@ import {
   rowLockServer,
   type AuditEventKind,
 } from "../../audit/audit-log-writer";
+import type { MetaService } from "../../meta/services/meta-service";
 import type { LastSuperAdminTx } from "../../users/services/last-super-admin";
 import { isPublishWithoutReview } from "../../workflows/permissions";
 import { closeApiKeyExpiryAlert } from "../api-key-expiry-alerts";
@@ -1560,17 +1564,20 @@ export class ApiKeyService extends BaseService {
    * grants nothing. A read-only or full-access key grants its creator's live
    * permissions, read-only keeping only the reads ({@link readsOnly}); `validUntil` is
    * when one of the creator's roles lapses, after which the answer must be
-   * read again.
+   * read again. With `executor`, the creator's roles are read on it rather
+   * than on the process's registered database.
    */
   private async resolveGrantRows(
     tokenType: ApiKeyTokenType,
     roleId: string | null,
-    userId: string
+    userId: string,
+    executor?: unknown
   ): Promise<{ rows: GrantedPermission[]; validUntil?: number }> {
     const resolved = await this.resolveGrantRowsOfKind(
       tokenType,
       roleId,
-      userId
+      userId,
+      executor
     );
     // No key holds `publish-without-review-<slug>`, whatever its type, role or creator: publishing
     // past a workflow is a person's act, and a key may act for an agent. Dropped here, where every
@@ -1586,7 +1593,8 @@ export class ApiKeyService extends BaseService {
   private async resolveGrantRowsOfKind(
     tokenType: ApiKeyTokenType,
     roleId: string | null,
-    userId: string
+    userId: string,
+    executor?: unknown
   ): Promise<{ rows: GrantedPermission[]; validUntil?: number }> {
     // A role-based key holds its role directly, not through an assignment that
     // can lapse, so only a user-based key's answer has an end of this kind.
@@ -1610,8 +1618,8 @@ export class ApiKeyService extends BaseService {
     // The owner's next role expiry is read BEFORE the grants. Read after, a
     // role lapsing between the two reads would leave its grants in the entry
     // and its expiry out of it, and the entry would outlive the role.
-    const { validUntil } = await resolveUserRoles(userId);
-    const all = (await isSuperAdmin(userId))
+    const { validUntil } = await resolveUserRoles(userId, executor);
+    const all = (await isSuperAdmin(userId, executor))
       ? await this.resolveCataloguePermissionRows()
       : await this.resolveUserPermissionRows(userId);
     const rows = tokenType === "read-only" ? all.filter(readsOnly) : all;
@@ -1641,12 +1649,15 @@ export class ApiKeyService extends BaseService {
    * @param tokenType - The key's token type
    * @param roleId - The assigned role ID (only relevant for "role-based" keys)
    * @param userId - The key creator's user ID
+   * @param executor - Reads the creator's roles on it rather than on the
+   *   process's registered database
    * @returns Array of role slugs (e.g. `["editor"]` or `["super-admin", "editor"]`)
    */
   async resolveApiKeyRoles(
     tokenType: ApiKeyTokenType,
     roleId: string | null,
-    userId: string
+    userId: string,
+    executor?: unknown
   ): Promise<string[]> {
     if (tokenType === "role-based") {
       if (!roleId) return [];
@@ -1668,7 +1679,7 @@ export class ApiKeyService extends BaseService {
     // (`!roles.includes("suspended")`) then authorizes the request it exists
     // to refuse. Failing the request is the correct direction: a decision taken
     // on roles nobody could read is not a decision.
-    return listRoleSlugsForUserOrRefuse(userId);
+    return listRoleSlugsForUserOrRefuse(userId, executor);
   }
 
   private async resolveRolePermissionRows(
@@ -1828,9 +1839,23 @@ export class ApiKeyService extends BaseService {
    * Reads the key's row every time, as authentication does, and the creator's
    * standing through the same account-standing cache. Records no use: nothing
    * was presented. A failed read throws.
+   *
+   * With `own`, for work that belongs to one installation while another may be
+   * the one registered in the process, nothing is asked of the process: the
+   * creator's account is read on this service's own database, past the cache,
+   * and the AI access setting through `own.meta`.
    */
-  async keyStandingById(keyId: string): Promise<ApiKeyStanding> {
-    const judged = await this.judgedKey(eq(this.apiKeysTable.id, keyId));
+  async keyStandingById(
+    keyId: string,
+    own?: { meta: Pick<MetaService, "getEntry"> }
+  ): Promise<ApiKeyStanding> {
+    const judged = await this.judgedKey(
+      eq(this.apiKeysTable.id, keyId),
+      own === undefined
+        ? accountIsActive
+        : async userId =>
+            (await readSessionStanding(userId, this.adapter))?.isActive === true
+    );
     if (judged.verdict !== "active") return { verdict: judged.verdict };
     const { row, expiresAt } = judged;
     // A marked key is refused while AI access is Off, as REST authentication
@@ -1839,16 +1864,21 @@ export class ApiKeyService extends BaseService {
     // setting that can't be read throws, and the run is refused.
     if (
       Boolean(row.forAgent) &&
-      (await agentKeyRefusalNow(getService("metaService"))) !== null
+      (await agentKeyRefusalNow(own?.meta ?? getService("metaService"))) !==
+        null
     ) {
       return { verdict: "ai-access-off" };
     }
     const tokenType = row.tokenType as ApiKeyTokenType;
     const roleId = row.roleId ?? null;
-    const [grants, roles] = await Promise.all([
-      this.resolveApiKeyGrants(tokenType, roleId, row.userId, row.id),
-      this.resolveApiKeyRoles(tokenType, roleId, row.userId),
+    // Read on this service's own database, and not from the grants kept for
+    // the key's requests, which follow the process's registered one: work that
+    // outlives a registration is judged by the installation it began on.
+    const [{ rows }, roles] = await Promise.all([
+      this.resolveGrantRows(tokenType, roleId, row.userId, this.db),
+      this.resolveApiKeyRoles(tokenType, roleId, row.userId, this.db),
     ]);
+    const grants = dedupeGrants(rows);
     return {
       verdict: "active",
       userId: row.userId,
@@ -1868,9 +1898,13 @@ export class ApiKeyService extends BaseService {
    *
    * Shared, so the key a raw-key authentication refuses is the key a lookup
    * by id refuses, for the same cause; two copies of these checks would agree
-   * on the day they were written and drift after.
+   * on the day they were written and drift after. `isActive` says how the
+   * creator's account is read.
    */
-  private async judgedKey(where: SQL): Promise<JudgedKey> {
+  private async judgedKey(
+    where: SQL,
+    isActive: (userId: string) => Promise<boolean> = accountIsActive
+  ): Promise<JudgedKey> {
     const rows = await this.keyStandingRows(where);
 
     if (rows.length === 0) return { verdict: "unknown" };
@@ -1894,7 +1928,7 @@ export class ApiKeyService extends BaseService {
     // refused at once on the instance that made it and within the cache's
     // lifetime elsewhere. A failed read throws rather than admitting the key.
     const standingAskedAt = performance.now();
-    if (!(await accountIsActive(row.userId))) {
+    if (!(await isActive(row.userId))) {
       return { verdict: "creator-inactive" };
     }
     return { verdict: "active", row, expiresAt, standingAskedAt };
