@@ -7,6 +7,10 @@
  *   names, with the choices it gives the reader; the read narrows by each, in
  *   the database, on the column it declared.
  * - Without it, no plugin filter is offered and the parameter does nothing.
+ * - A removed plugin's row is found by the entry it names only where the reader
+ *   may read that entry. Where nobody can check any more who may, an owner is
+ *   shown the row without the entry's id, and a filter by the entry, which
+ *   would tell it, doesn't find the row.
  * - A plugin declaring a filter on any column but the four that record who
  *   stood behind a row stops the app from starting, naming the plugin.
  *
@@ -19,6 +23,7 @@ process.env.NEXTLY_SECRET =
 import { afterEach, describe, expect, it } from "vitest";
 
 import { superAdminUser } from "../../__tests__/fixtures/permission-holders";
+import { defineCollection, text } from "../../config";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import {
   createTestNextly,
@@ -104,9 +109,15 @@ afterEach(async () => {
 
 async function boot(
   dialect: TestDialect,
-  plugins: PluginDefinition[]
+  plugins: PluginDefinition[],
+  collections: Parameters<typeof defineCollection>[0][] = []
 ): Promise<{ t: TestNextly; owner: string }> {
-  const t = await createTestNextly({ dialect, seedPublic: true, plugins });
+  const t = await createTestNextly({
+    dialect,
+    seedPublic: true,
+    plugins,
+    collections: collections.map(collection => defineCollection(collection)),
+  });
   current = t;
   const owner = await superAdminUser(t, "alp-owner");
   await emptyTheLog(t);
@@ -220,8 +231,9 @@ describe.each(getConfiguredTestDialects())(
           { sha256: "3f2a1c9" },
           3
         ),
-        // A plugin since removed: nothing declares its kind now, and its row
-        // still names the entry it was about.
+        // A plugin since removed: nothing declares its kind now, so its row is
+        // held to the entry it names, in a collection this site hasn't got:
+        // nobody can check who may read it.
         security(
           "removed-p1",
           "gone-plugin.page-saved",
@@ -229,10 +241,27 @@ describe.each(getConfiguredTestDialects())(
           4
         ),
       ]);
+      // With no target asked for, the owner is shown the removed plugin's row,
+      // without the entry's id. The control: a running plugin's row about the
+      // same entry keeps it.
+      const { items } = await walk(owner, {});
+      const targetOf = (id: string) =>
+        items.find(item => item.id === id)?.target;
+      expect(targetOf("security:removed-p1")).toEqual({
+        kind: "collection",
+        slug: "posts",
+      });
+      expect(targetOf("security:code-p1")).toEqual({
+        kind: "entry",
+        slug: "posts",
+        id: "p1",
+        exists: true,
+      });
+      // So the filter by the entry leaves the row out: finding it would tell
+      // the id after all.
       expect(await idsOf(owner, { target: "entry:posts:p1" })).toEqual([
         "security:code-p1",
         "security:older-p1",
-        "security:removed-p1",
       ]);
       expect(await idsOf(owner, { target: "collection:posts" })).toEqual([
         "security:code-p1",
@@ -244,6 +273,47 @@ describe.each(getConfiguredTestDialects())(
       expect(await idsOf(owner, { type: "data" })).toEqual(
         expect.arrayContaining(["security:site", "security:code-p1"])
       );
+    });
+
+    it("find a removed plugin's row by its entry where the reader may read the entry, and not one about an entry that is gone", async () => {
+      const { t, owner } = await boot(
+        dialect,
+        [PAGES],
+        [{ slug: "posts", fields: [text({ name: "title" })] }]
+      );
+      const { item } = await t.nextly.create({
+        collection: "posts",
+        data: { title: "A post" },
+        overrideAccess: true,
+      });
+      const entry = String((item as { id: unknown }).id);
+      await insertSecurity(
+        t,
+        [
+          { id: "removed-live", entryId: entry },
+          { id: "removed-gone", entryId: "no-such-entry" },
+        ].map(({ id, entryId }, i) => ({
+          id,
+          kind: "gone-plugin.page-saved",
+          createdAt: at(i),
+          actorKind: "staff",
+          actorUserId: owner,
+          metadata: { collection: "posts", entryId },
+        }))
+      );
+      // The planted rows alone: the create's own rows are about the entry too.
+      const plantedBy = async (target: string) =>
+        (await idsOf(owner, { target })).filter(id =>
+          id.startsWith("security:removed-")
+        );
+      expect(await plantedBy(`entry:posts:${entry}`)).toEqual([
+        "security:removed-live",
+      ]);
+      expect(await plantedBy("entry:posts:no-such-entry")).toEqual([]);
+      expect(await plantedBy("collection:posts")).toEqual([
+        "security:removed-gone",
+        "security:removed-live",
+      ]);
     });
 
     it("show each row only the facts its kind declares now, a core kind's and a plugin's, and none for a kind nothing declares", async () => {
