@@ -1360,6 +1360,61 @@ describe.each(getConfiguredTestDialects())(
       expect(owner.incomplete).toBe(false);
     });
 
+    it("shows an agent's call without its document when the read rule cannot run, and says so apart from rows left out", async () => {
+      const f = await boot(dialect);
+      const entry = f.rows.find(row => f.labelOf(row) === "fragile-entry");
+      const member = {
+        scopeKind: "collection",
+        scopeSlug: FRAGILE,
+        entryId: String(entry?.row.entryId),
+      };
+      const call: ActivityLogRow = {
+        source: "activity",
+        row: {
+          id: "a-call",
+          actorType: "user",
+          userId: f.owner,
+          agentName: "Menu assistant",
+          action: "read",
+          collection: "operation-runs",
+          subjectKind: "settings",
+          entryId: "get_review_state",
+          entryTitle: "get_review_state",
+          metadata: { tool: "get_review_state", outcome: "done", member },
+        },
+      };
+      const memberShown = async (userId: string) => {
+        const { rows, incomplete } = await visibleActivityRows(
+          [call],
+          await viewerOf(userId)
+        );
+        expect(rows).toHaveLength(1);
+        const facts = activityMetadataOf(rows[0]?.row.metadata);
+        expect(facts).toMatchObject({ tool: "get_review_state" });
+        return { member: facts?.member, incomplete };
+      };
+      expect(await memberShown(f.admin)).toEqual({ member, incomplete: false });
+
+      ruleFailure.on = true;
+      const warn = vi.spyOn(getNextlyLogger(), "warn");
+      expect(await memberShown(f.admin)).toEqual({
+        member: undefined,
+        incomplete: true,
+      });
+      const said = warn.mock.calls.map(
+        ([payload]) => payload as Record<string, unknown>
+      );
+      expect(said.filter(payload => "withheld" in payload)).toEqual([]);
+      expect(said.filter(payload => "unnamed" in payload)).toEqual([
+        {
+          msg: expect.stringContaining("without the document"),
+          unnamed: [{ slug: FRAGILE, code: "RULE_COULD_NOT_RUN" }],
+        },
+      ]);
+      // An owner isn't held to the rule, so it never runs for them.
+      expect(await memberShown(f.owner)).toEqual({ member, incomplete: false });
+    });
+
     it("leaves out a collection's document rows when its document query fails", async () => {
       const f = await boot(dialect);
       const documentRows = [

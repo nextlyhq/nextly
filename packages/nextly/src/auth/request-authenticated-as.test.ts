@@ -5,7 +5,7 @@
  */
 import { AsyncResource } from "node:async_hooks";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { authorizeTrigger } from "../api/trigger-auth";
 
@@ -309,5 +309,16 @@ describe("an answer read after its route returned", () => {
     expect(stopped).toBe("enough");
     const empty = new Response(null, { status: 204 });
     expect(readInThisContext(empty)).toBe(empty);
+    // The end of an answer is told at once where it has no body, and otherwise
+    // when it has been read whole or its reader stops, once.
+    const ended = vi.fn();
+    readInThisContext(empty, ended);
+    expect(ended).toHaveBeenCalledTimes(1);
+    const whole = readInThisContext(new Response("whole"), ended);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(await whole.text()).toBe("whole");
+    expect(ended).toHaveBeenCalledTimes(2);
+    await readInThisContext(new Response("left"), ended).body?.cancel();
+    expect(ended).toHaveBeenCalledTimes(3);
   });
 });

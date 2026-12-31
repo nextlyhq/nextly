@@ -16,6 +16,8 @@ const { read, reader } = vi.hoisted(() => ({
 vi.mock("@admin/services/aiAccessApi", () => ({
   getAIAccess: read,
   changeAIAccess: vi.fn(),
+  getWhoMayConnect: vi.fn(() => new Promise(() => undefined)),
+  changeWhoMayConnect: vi.fn(),
 }));
 vi.mock("@admin/hooks/queries/useAuthSession", () => ({
   useAuthSession: () => ({ data: { isAuthenticated: true } }),

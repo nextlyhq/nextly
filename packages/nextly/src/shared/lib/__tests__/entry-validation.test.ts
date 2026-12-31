@@ -4,13 +4,18 @@
  * options, cardinality, nested rows) regardless of the writer, so a
  * regression here would let invalid data reach the database.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  NOT_AN_ENTRY_WRITE,
   numberRule,
   validateEntryData,
   type ValidatableField,
 } from "../entry-validation";
+import {
+  clearFieldFunctions,
+  registerFieldFunctions,
+} from "../field-level-registry/registry";
 
 const FIELDS: ValidatableField[] = [
   { name: "title", type: "text", required: true, minLength: 3, maxLength: 10 },
@@ -899,5 +904,64 @@ describe("validateEntryData: a decimal's bounds", () => {
       );
     expect(await write("5")).toEqual([]);
     expect((await write(5)).map(({ code }) => code)).toEqual(["TOO_LONG"]);
+  });
+});
+
+describe("a validation that leaves a field's own validate to the save", () => {
+  afterEach(() => {
+    clearFieldFunctions();
+  });
+
+  it("runs none at any depth, and judges every other rule", async () => {
+    const run: string[] = [];
+    const own = (name: string) => ({
+      name,
+      type: "text",
+      maxLength: 4,
+      validate: () => {
+        run.push(name);
+        return "Not this";
+      },
+    });
+    registerFieldFunctions("fieldGroup", "card", [own("inCard")]);
+    const judge = (value: string, options: { ownValidators?: boolean }) =>
+      validateEntryData(
+        { top: value, box: { inBox: value, card: { inCard: value } } },
+        [
+          own("top"),
+          {
+            name: "box",
+            type: "group",
+            fields: [
+              own("inBox"),
+              { name: "card", type: "component", component: "card" },
+            ],
+          },
+        ] as ValidatableField[],
+        {
+          mode: "create",
+          write: NOT_AN_ENTRY_WRITE,
+          componentFields: () =>
+            [
+              { name: "inCard", type: "text", maxLength: 4 },
+            ] as ValidatableField[],
+          ...options,
+        }
+      );
+    const places = ["top", "box.inBox", "box.card.inCard"];
+
+    expect(await judge("ok", { ownValidators: false })).toEqual([]);
+    const long = await judge("too long", { ownValidators: false });
+    expect(long.map(({ path, code }) => [path, code])).toEqual(
+      places.map(path => [path, "TOO_LONG"])
+    );
+    expect(run).toEqual([]);
+
+    // The control: a validation that says nothing of them runs each.
+    const asked = await judge("ok", {});
+    expect(asked.map(({ path, code }) => [path, code])).toEqual(
+      places.map(path => [path, "CUSTOM"])
+    );
+    expect(run).toEqual(["top", "inBox", "inCard"]);
   });
 });

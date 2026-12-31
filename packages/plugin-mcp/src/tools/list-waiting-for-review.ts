@@ -58,7 +58,7 @@ export function registerListWaitingForReview(
       annotations: { readOnlyHint: true },
     },
     page =>
-      forCaller(caller, async opts =>
+      forCaller(caller, LIST_WAITING_TOOL, async opts =>
         answered(ANSWER, await caller.services.workflows.waiting(page, opts))
       )
   );

@@ -40,6 +40,7 @@ import {
 import { signAccessToken } from "../../jwt/sign";
 import type { PluginAiAccess } from "../../plugin-ai-access";
 import { aiAppAudiences, createAiAppPasses } from "../ai-app-passes";
+import { aiAppPassIdOf } from "../access-claims";
 import { createCliCredentialService } from "../service";
 
 import {
@@ -359,6 +360,30 @@ describe("each code and token is taken only where it belongs", () => {
       ok: false,
       reason: "wrong-door",
     });
+  });
+});
+
+describe("whose calls a token's are, told without the database", () => {
+  it("is the pass's own id, the same after a renewal, and none for any other token", async () => {
+    const { passes, service } = setup();
+    const { issued } = await connect(passes);
+    const idOf = (token: string, audience = AUDIENCE) =>
+      aiAppPassIdOf(token, audience, SECRET);
+    expect(await idOf(issued.accessToken)).toBe(issued.credentialId);
+    const renewed = await passes.rotate(issued.refreshToken, RENEWAL);
+    if (!renewed.ok) throw new Error(renewed.reason);
+    expect(await idOf(renewed.accessToken)).toBe(issued.credentialId);
+
+    // For another door, by another signer, of another kind, or no token at all.
+    expect(await idOf(issued.accessToken, OTHER_AUDIENCE)).toBeNull();
+    expect(
+      await aiAppPassIdOf(issued.accessToken, AUDIENCE, "other-".repeat(8))
+    ).toBeNull();
+    const signIn = await signedIn(service, { userId: "u1", machine: null });
+    expect(await idOf(signIn.accessToken)).toBeNull();
+    expect(await idOf("not.a.token")).toBeNull();
+    vi.setSystemTime(new Date(START.getTime() + 16 * MINUTE));
+    expect(await idOf(renewed.accessToken)).toBeNull();
   });
 });
 

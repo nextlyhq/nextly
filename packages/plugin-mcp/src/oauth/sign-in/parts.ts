@@ -13,11 +13,7 @@
  *
  * @module oauth/sign-in/parts
  */
-import type {
-  CheckedAiAppPass,
-  PluginContext,
-  PluginRouteContext,
-} from "@nextlyhq/plugin-sdk";
+import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
 import { CONSENT_PAGE_ADDRESS } from "../../admin/contract";
 import { connectionRecorder } from "../../connections/recorder";
@@ -91,7 +87,7 @@ export interface ConnectionRecorder {
    * Whether a connection may be used: it is on record, and not as ended. One
    * read by a unique key.
    */
-  stands(ctx: PluginRouteContext, connectionId: string): Promise<boolean>;
+  stands(ctx: PluginContext, connectionId: string): Promise<boolean>;
   /**
    * Note that the app got tokens, and when they end. Answers `first` where it
    * hadn't any before, and `ended`, noting nothing, for a connection that
@@ -145,19 +141,6 @@ export interface ConnectionRecorder {
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
 }
 
-/**
- * Serves one call an app makes at the door, as the person its pass acts for,
- * and able to do no more than the pass's ceiling: only in the collections it
- * names, and no change where it allows reading alone. `serve` is given the
- * caller to work as, and there is no other way for a call under a pass to
- * reach the site.
- */
-export type CeilingHolder = <T>(
-  ctx: PluginRouteContext,
-  pass: CheckedAiAppPass,
-  serve: (held: PluginRouteContext) => Promise<T>
-) => Promise<T>;
-
 /** Everything sign-in is served with. */
 export interface SignInParts {
   readonly recorder: ConnectionRecorder;
@@ -174,10 +157,6 @@ export interface SignInParts {
   readonly fetchDocument: ClientDocumentFetcher;
   /** The hostnames the site's media is served from, beside its own. */
   readonly storageHosts: (ctx: PluginContext) => readonly string[];
-  /** The MCP endpoint accepts the tokens sign-in issues. */
-  readonly doorTakesPasses: true;
-  /** Holds every call under a pass to what its person allowed. */
-  readonly holdToCeiling: CeilingHolder;
 }
 
 /** Every part's name; keyed so a new part must be added here. */
@@ -188,8 +167,6 @@ const PART_NAMES: Readonly<Record<keyof SignInParts, true>> = {
   consentPage: true,
   fetchDocument: true,
   storageHosts: true,
-  doorTakesPasses: true,
-  holdToCeiling: true,
 };
 
 /** The parts this version of the plugin brings. */

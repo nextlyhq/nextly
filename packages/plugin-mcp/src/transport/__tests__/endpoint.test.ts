@@ -8,8 +8,8 @@ import {
 import type { PluginRoute, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
-import { CHANGING_TOOLS } from "../../limits/call-limits";
 import { mcpPlugin } from "../../plugin";
+import { CHANGING_TOOLS } from "../../tools/changing";
 import { whileServing } from "../caller";
 import { buildServer } from "../endpoint";
 
