@@ -287,4 +287,56 @@ describe("generate:types --dry-run", () => {
     expect(folderSnapshot(cwd)).toEqual(before);
     exit.mockRestore();
   });
+
+  it.each([
+    {
+      pair: "two names that give one type",
+      collections: [
+        {
+          slug: "post",
+          status: true,
+          fields: [{ name: "title", type: "text" }],
+        },
+        { slug: "post-draft", fields: [{ name: "title", type: "text" }] },
+      ],
+      says: ["'post'", "'post-draft'", "'PostDraft'"],
+    },
+    {
+      pair: "two new addresses that differ only by - and _",
+      collections: [
+        { slug: "blog-posts", fields: [{ name: "title", type: "text" }] },
+        { slug: "blog_posts", fields: [{ name: "title", type: "text" }] },
+      ],
+      says: ["SLUG_SAME_SNAKE_CASE", "'blog-posts'", "'blog_posts'"],
+    },
+  ])(
+    "names $pair as the real run would refuse them, exits 0 and writes nothing",
+    async ({ collections, says }) => {
+      // With block plugins, so a run that went on would have files to name.
+      const cwd = await project();
+      const loaded = await loadConfig();
+      loadConfig.mockResolvedValue({
+        ...loaded,
+        config: { ...loaded.config, collections },
+      });
+      const exit = vi.spyOn(process, "exit").mockImplementation(code => {
+        throw new Error(`exit ${String(code)}`);
+      });
+      const before = folderSnapshot(cwd);
+
+      const printed = await run(cwd, { dryRun: true });
+
+      expect(exit).not.toHaveBeenCalled();
+      expect(process.exitCode ?? 0).toBe(0);
+      const refusals = printed.filter(line =>
+        line.startsWith("A real run would refuse: ")
+      );
+      expect(refusals).toHaveLength(1);
+      for (const each of says) expect(refusals[0]).toContain(each);
+      expect(printed.filter(line => line.startsWith("Would "))).toEqual([]);
+      expect(printed.at(-1)).toBe("Dry run: nothing was changed.");
+      expect(folderSnapshot(cwd)).toEqual(before);
+      exit.mockRestore();
+    }
+  );
 });
