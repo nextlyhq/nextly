@@ -56,7 +56,12 @@ import type {
   ApiKeyService,
   ApiKeyStanding,
 } from "../../auth/services/api-key-service";
-import { databaseRunAs, type UsersReadDb } from "../../jobs/job-run-as";
+import type { RBACAccessControlService } from "../../auth/services/rbac-access-control-service";
+import {
+  databaseRunAs,
+  executorOf,
+  type UsersReadDb,
+} from "../../jobs/job-run-as";
 
 import type { RunAsCaller, RunAsNeeds, RunJson } from "./run-kinds";
 
@@ -214,27 +219,36 @@ async function standingStarter(
   };
 }
 
+/** The services of the installation a run belongs to that judge its starter. */
+export interface RunAsSite {
+  /** Looks up the key a run was started on. */
+  keys: Pick<ApiKeyService, "keyStandingById">;
+  /** The access rules the installation's collections and Singles declare. */
+  rules: Pick<RBACAccessControlService, "getRegisteredTarget">;
+}
+
 /**
  * The reads the site itself answers: the users table and the person's roles
  * on `db` (the jobs runner's run-as reads), the key service's lookup by id,
- * and the one access decision for a permission. A site hands in its own key
- * service, so a run's key is looked up beside the run; left out, as the
- * command line leaves it, it is the process's.
+ * and the one access decision for a permission, which reads the person's
+ * roles and permissions on `db` too. An installation hands in its own
+ * services, so its runs are judged by its own keys, grants and rules, also
+ * while another installation is the one registered in the process; left out,
+ * as the command line leaves them, they are the process's.
  */
-export function liveRunAsReads(
-  db: UsersReadDb,
-  keys?: Pick<ApiKeyService, "keyStandingById">
-): RunAsReads {
+export function liveRunAsReads(db: UsersReadDb, site?: RunAsSite): RunAsReads {
   const people = databaseRunAs(db);
   return {
     person: userId => resolveRunAs(people, userId),
     keyStanding: keyId =>
-      (keys ?? getService("apiKeyService")).keyStandingById(keyId),
+      (site?.keys ?? getService("apiKeyService")).keyStandingById(keyId),
     holds: (caller, permission) =>
       holdsPermissionAnswer(
         permission,
         readAccessCaller(caller),
-        getRBACService()
+        site === undefined ? getRBACService() : site.rules,
+        // Asked for on each check: a schema change replaces the handle.
+        executorOf(db)
       ),
   };
 }
