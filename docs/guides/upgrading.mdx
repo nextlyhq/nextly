@@ -291,7 +291,9 @@ its subfolders, other people's too, and the media filed in them. The database ho
 an existing database gets it as it gets the tables above: a development start or
 `npx nextly db:sync` changes it, and on a live site `nextly migrate` does, keeping every row. Until
 then, Nextly's own user delete still keeps a user's media, but refuses to delete a user who made
-folders rather than delete the folders, and the log says to run `nextly migrate`.
+folders rather than delete the folders, and the log says to run `nextly migrate`. On PostgreSQL that
+change blocks reads and writes of media and media folders until it ends, which takes longer the more
+media a site has, so run it at a quiet time on a large site.
 
 A folder's creator (`createdBy`) can now be empty, as a media item's uploader (`uploadedBy`)
 already could: a folder whose creator was deleted, or one made with no signed-in user, has none.

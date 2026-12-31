@@ -542,6 +542,30 @@ const BRIEF = busyTableBounds({
 });
 
 describe.each(availableDialects().filter(dialect => dialect === "postgresql"))(
+  "the upgrade's delete-rule step losing the schema lock part-way (%s)",
+  dialect => {
+    it("undoes what it ran, for a caller that gives it no runner of its own", async () => {
+      await withMigrated045Site(dialect, async ({ connection }) => {
+        let checks = 0;
+        // Held as the step begins, and lost by the next time it is asked.
+        beforeStatement.hook = async () => {
+          checks += 1;
+          if (checks > 1) throw new Error("schema lock lost");
+        };
+
+        await expect(
+          reconcileCore({ db: connection.db, dialect, consent: CONSENT })
+        ).rejects.toThrow(/schema lock lost/);
+
+        beforeStatement.hook = undefined;
+        expect(checks).toBeGreaterThan(1);
+        expect(await rulesOf(connection, dialect)).toEqual(RULES_BEFORE);
+      });
+    });
+  }
+);
+
+describe.each(availableDialects().filter(dialect => dialect === "postgresql"))(
   "the upgrade's delete-rule step while another session holds a table (%s)",
   dialect => {
     it.each(["nextly migrate", "a development start"])(
@@ -577,13 +601,16 @@ describe.each(availableDialects().filter(dialect => dialect === "postgresql"))(
               await released;
             });
             let ended: unknown;
-            const first = run().then(
-              () => "finished",
-              (error: unknown) => error
-            );
+            let first: Promise<unknown> | undefined;
             let timer: ReturnType<typeof setTimeout> | undefined;
             try {
-              await held;
+              // The lock first, or the run could finish before it is taken; a
+              // holder that fails to take it fails the test here.
+              await Promise.race([held, holder]);
+              first = run().then(
+                () => "finished",
+                (error: unknown) => error
+              );
               ended = await Promise.race([
                 first,
                 new Promise(resolve => {
@@ -732,13 +759,23 @@ describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
         const before = await libraryOf(connection);
         expect(before.media).toHaveLength(4);
 
-        const next = await migrate();
+        const heard = heardLogger();
+        const next = await migrate({ logger: heard.logger });
 
         expect(next.coreChanged).toBe(true);
         expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+        // Every file and folder with all it held, a deleted user's too: only
+        // the name of who made it is emptied.
         expect(await libraryOf(connection)).toEqual(
           userDeleted ? withoutLeaver(before) : before
         );
+        // The rows it changed are said, and none where it changed none.
+        const said = heard.lines.filter(line => line.includes("emptied"));
+        expect(said).toHaveLength(userDeleted ? 2 : 0);
+        if (userDeleted) {
+          expect(said[0]).toMatch(/media\.uploaded_by.* 3 rows/);
+          expect(said[1]).toMatch(/media_folders\.created_by.* 2 rows/);
+        }
         expect((await migrate()).coreChanged).toBe(false);
         // The push itself finds nothing to change in the key put back.
         expect((await planOf(connection, dialect)).statements).toEqual([]);
@@ -765,6 +802,65 @@ describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
       });
     });
 
+    it("says which rows it changed even where the database then refuses the key", async () => {
+      await withMigrated045Site(dialect, async ({ connection, migrate }) => {
+        await migrate();
+        await dropBothKeys(connection, dialect);
+        await connection.run("DELETE FROM users WHERE id = 'u-leaving'");
+        const before = await libraryOf(connection);
+        refusedKeys.on = true;
+        const heard = heardLogger();
+
+        await migrate({ logger: heard.logger });
+
+        const said = heard.lines.find(line =>
+          line.includes("media.uploaded_by has no foreign key")
+        );
+        // MySQL commits the emptying as the add runs; PostgreSQL undoes both.
+        if (dialect === "mysql") {
+          expect(said).toMatch(/3 rows .*emptied/);
+          expect(await libraryOf(connection)).toEqual(withoutLeaver(before));
+        } else {
+          expect(said).not.toMatch(/emptied/);
+          expect(await libraryOf(connection)).toEqual(before);
+        }
+      });
+    });
+
+    it("leaves the rows on a development start that may change none, and nextly migrate then adds the key", async () => {
+      await withMigrated045Site(
+        dialect,
+        async ({ connection, migrate, adapter }) => {
+          await migrate();
+          await dropBothKeys(connection, dialect);
+          await connection.run("DELETE FROM users WHERE id = 'u-leaving'");
+          const before = await libraryOf(connection);
+          const heard = heardLogger();
+
+          // A database stamped as a live site's, whose rows a start leaves.
+          await migrate({
+            logger: heard.logger,
+            reconcileCoreFn: boundedReconcileCore(
+              adapter,
+              BRIEF,
+              () => {},
+              "this database is stamped production"
+            ),
+          });
+
+          expect(await libraryOf(connection)).toEqual(before);
+          expect((await rulesOf(connection, dialect)).uploader).toBeUndefined();
+          expect(
+            heard.lines.find(line => line.includes("media.uploaded_by"))
+          ).toMatch(/3 rows name a user who no longer exists/);
+
+          await migrate();
+          expect(await rulesOf(connection, dialect)).toEqual(RULES_AFTER);
+          expect(await libraryOf(connection)).toEqual(withoutLeaver(before));
+        }
+      );
+    });
+
     it("upgrades all the same where the database refuses the key, saying what that means", async () => {
       await withMigrated045Site(dialect, async ({ connection, migrate }) => {
         // From an earlier release, so the whole upgrade is still to run.
@@ -783,6 +879,7 @@ describe.each(availableDialects().filter(dialect => dialect !== "sqlite"))(
         );
         expect(said).toHaveLength(2);
         expect(said[0]).toContain("media.uploaded_by");
+        expect(said[0]).toMatch(/next `nextly migrate` adds it/);
         // Nor is a later run refused; and it has the key once it may.
         expect((await migrate()).coreChanged).toBe(false);
         refusedKeys.on = false;

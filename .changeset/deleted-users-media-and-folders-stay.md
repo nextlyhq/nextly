@@ -33,9 +33,9 @@ Deleting a user keeps the media they uploaded and the media folders they made, w
 
 On an existing database a development start or `npx nextly db:sync` changes the two delete rules, and on a live site `nextly migrate` does, keeping every row and value. Until it has run, Nextly's own user delete refuses to delete a user who made folders, rather than deleting them, and the log says to run `nextly migrate`.
 
-On PostgreSQL, `nextly migrate` checks the two keys again against every media item and folder as it changes them, which briefly blocks writes to media on a large site while it runs.
+Reads and writes of media wait while `nextly migrate` runs on PostgreSQL: it checks the two keys again against every media item and folder as it changes them. That is brief on most sites and takes longer the more media a site has, so run it at a quiet time on a large one.
 
-On PostgreSQL and MySQL, `nextly migrate` also puts either key back where a table lacks it, as an upgrade stopped part-way on MySQL can leave it. An uploader or creator naming a user who no longer exists is emptied first; `nextly migrate --dry-run` says how many. A database that refuses the key still gets the rest of the upgrade.
+On PostgreSQL and MySQL, `nextly migrate` also puts either key back where a table lacks it, as an upgrade stopped part-way on MySQL can leave it. An uploader or creator naming a user who no longer exists is emptied first; `nextly migrate --dry-run` says how many rows it would change, and `nextly migrate` how many it did. `nextly migrate:status --schema` lists a key still to be put back. A database that refuses the key still gets the rest of the upgrade, with a warning that names the key, and the next `nextly migrate` tries again.
 
 A folder made with no signed-in user records no creator, where it recorded `anonymous`, a user that does not exist.
 

@@ -234,7 +234,6 @@ export async function runInOneTransaction(
   db: unknown,
   statements: readonly string[]
 ): Promise<void> {
-  await assertSchemaLockHeld();
   const database = db as {
     transaction: <T>(
       work: (tx: {
@@ -244,7 +243,10 @@ export async function runInOneTransaction(
   };
   await database.transaction(async tx => {
     for (const statement of statements) {
+      await assertSchemaLockHeld();
       await tx.execute(sql.raw(markedForSchemaLock(statement)));
     }
+    // The commit is what makes them stand: a lost lock undoes them instead.
+    await assertSchemaLockHeld();
   });
 }

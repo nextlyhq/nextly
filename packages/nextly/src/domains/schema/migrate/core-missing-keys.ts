@@ -76,7 +76,9 @@ export function missingKeys(
 export interface KeyRepair {
   /** Run in order as one unit. */
   readonly statements: readonly string[];
-  /** How many rows name a user who no longer exists, and have that name emptied. */
+  /** How many rows name a user who no longer exists. */
+  readonly dangling: number;
+  /** How many of those the statements empty: all, or none where the run leaves rows alone. */
   readonly emptied: number;
 }
 
@@ -92,12 +94,8 @@ export async function keyRepair(
   key: MissingKey,
   { leaveRows = false }: { leaveRows?: boolean } = {}
 ): Promise<KeyRepair> {
-  const emptied = leaveRows
-    ? 0
-    : await countDanglingReferences(db, dialect, key.table, key.column, {
-        table: "users",
-        column: "id",
-      });
+  const dangling = await danglingRows(db, dialect, key);
+  const emptied = leaveRows ? 0 : dangling;
   const add = addForeignKeySql(
     {
       type: "change_foreign_key_action",
@@ -114,9 +112,22 @@ export async function keyRepair(
     dialect
   );
   return {
+    dangling,
     emptied,
     statements: emptied === 0 ? [add] : [emptyDangling(key, dialect), add],
   };
+}
+
+/** How many rows' `key` value names no user. */
+function danglingRows(
+  db: unknown,
+  dialect: SupportedDialect,
+  key: MissingKey
+): Promise<number> {
+  return countDanglingReferences(db, dialect, key.table, key.column, {
+    table: "users",
+    column: "id",
+  });
 }
 
 /** Empties each `key` value that names no user. */
@@ -172,13 +183,35 @@ export function bundleWithoutKeys(
   );
 }
 
-/** What a site whose database refused `key` is told: what it means, and that nothing else waits on it. */
-function keyNotAddedMessage(key: MissingKey, reason: string): string {
-  return (
-    `${key.table}.${key.column} has no foreign key to users, and the database refused to add one (${reason}). ` +
-    "The rest of the upgrade went through. Deleting a user in Nextly still empties it; a user deleted " +
-    "straight in the database leaves their id there. The next run tries again."
-  );
+/** `count` rows whose uploader or creator is gone, in words. */
+function rowsNamingNoUser(count: number): string {
+  return `${count} ${count === 1 ? "row" : "rows"} naming a user who no longer exists`;
+}
+
+/**
+ * What a site whose database refused `key` is told: which key, what became of its rows, what the
+ * missing key means, and what adds it.
+ */
+function keyNotAddedMessage(
+  key: MissingKey,
+  reason: string,
+  rows: { emptied: number; left: number }
+): string {
+  return [
+    `${key.table}.${key.column} has no foreign key to users, and the database refused to add one (${reason}).`,
+    ...(rows.emptied > 0
+      ? [
+          `Before that, ${rowsNamingNoUser(rows.emptied)} had it emptied, and stay so.`,
+        ]
+      : []),
+    ...(rows.left > 0
+      ? [
+          `${rows.left} ${rows.left === 1 ? "row names" : "rows name"} a user who no longer exists, which \`nextly migrate\` empties first.`,
+        ]
+      : []),
+    "The rest of the upgrade went through. Until the key is there, a user deleted straight in the database leaves their id behind; deleting them in Nextly does not.",
+    "The next `nextly migrate` adds it, once the database accepts it.",
+  ].join(" ");
 }
 
 /** A missing key's repair, planned: the key, its statements and the rows it empties. */
@@ -206,10 +239,13 @@ export interface KeyRepairRun {
   /** Runs statements in one transaction, bounded as the run bounds its waits. */
   runAsUnit(statements: readonly string[]): Promise<void>;
   record(statementsExecuted: number): Promise<void>;
-  readonly logger?: {
-    info?: (message: string) => void;
-    warn?: (message: string) => void;
-  };
+  /**
+   * Says to whoever runs the upgrade what it changed in their rows, and a key it could not put
+   * back. Never at a level a run keeps to itself.
+   */
+  say(message: string): void;
+  /** A repair that changed no row: detail. */
+  detail(message: string): void;
 }
 
 /** Whether `error` says the run cannot go on, rather than that the database will not have the key. */
@@ -231,30 +267,35 @@ export async function repairMissingKeys(
   keys: readonly MissingKey[],
   run: KeyRepairRun
 ): Promise<boolean> {
-  const { dialect, leaveRows, logger } = run;
+  const { dialect, leaveRows } = run;
   if (dialect === "sqlite") return false;
   let repaired = false;
   for (const key of keys) {
-    const { statements, emptied } = await run.read(db =>
+    const { statements, dangling, emptied } = await run.read(db =>
       keyRepair(db, dialect, key, { leaveRows })
     );
     try {
       await run.runAsUnit(statements);
     } catch (error) {
       if (stopsTheRun(error, dialect)) throw error;
-      logger?.warn?.(
-        keyNotAddedMessage(key, describeError(error, { context: false }))
+      // MySQL commits the emptying as the add runs, so it may stand without the key: asked of
+      // the database rather than of the dialect.
+      const left = await run.read(db => danglingRows(db, dialect, key));
+      run.say(
+        keyNotAddedMessage(key, describeError(error, { context: false }), {
+          emptied: emptied === 0 ? 0 : dangling - left,
+          left,
+        })
       );
       continue;
     }
     repaired = true;
     await run.record(statements.length);
-    logger?.info?.(
-      `Put back the foreign key on ${key.table}.${key.column}` +
-        (emptied === 0
-          ? "."
-          : `, and emptied it on ${emptied} ${emptied === 1 ? "row" : "rows"} naming a user who no longer exists.`)
-    );
+    const done = `Put back the foreign key on ${key.table}.${key.column}`;
+    if (emptied === 0) run.detail(`${done}.`);
+    else {
+      run.say(`${done}, and emptied it on ${rowsNamingNoUser(emptied)}.`);
+    }
   }
   return repaired;
 }

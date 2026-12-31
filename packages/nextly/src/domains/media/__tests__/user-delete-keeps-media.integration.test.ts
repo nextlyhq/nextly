@@ -8,12 +8,22 @@
  * rules keep the rows on a path that skips this method; that is covered in
  * `user-row-delete-keeps-media-and-folders.integration.test.ts`.
  *
+ * A database that has not run `nextly migrate` since still cascades from the
+ * creator, so there a user who made a folder is not deleted at all, one whose
+ * folder was made while the deletion was under way included.
+ *
  * Run against every dialect the process is configured for, because the detach
  * is a transactional write and transactions are where the three dialects differ
  * most. A run with no server URL set covers SQLite only.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
+import { installRegistryResolver } from "../../../cli/utils/registry-resolver";
+import { createAdapter } from "../../../database/factory";
+import { introspectLiveSnapshot } from "../../schema/pipeline/diff/introspect-live";
 import { UsersService } from "../../../services/users";
 import {
   createTestNextly,
@@ -22,12 +32,32 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 
+/** What runs once a deletion has read who asked, before it locks an account; set per test. */
+const beforeAccountLock = vi.hoisted(() => ({
+  hook: undefined as undefined | ((tx: unknown) => Promise<void>),
+}));
+
+vi.mock("../../auth/services/security-actor", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../auth/services/security-actor")>();
+  return {
+    ...actual,
+    lockAccountsInOrder: async (
+      ...args: Parameters<typeof actual.lockAccountsInOrder>
+    ) => {
+      await beforeAccountLock.hook?.(args[0]);
+      return actual.lockAccountsInOrder(...args);
+    },
+  };
+});
+
 /** When the fixture rows claim to have been written. Deliberately long past. */
 const STORED_AT = new Date("2020-01-01T00:00:00Z");
 
 let current: TestNextly | undefined;
 
 afterEach(async () => {
+  beforeAccountLock.hook = undefined;
   await current?.destroy();
   current = undefined;
 });
@@ -329,6 +359,144 @@ describe.each(getConfiguredTestDialects())(
         where: { and: [{ column: "id", op: "=", value: "filed" }] },
       })) as Array<{ folderId?: string | null }>;
       expect(filed[0]?.folderId).toBe("inner-folder");
+    });
+  }
+);
+
+/** The creator as an earlier release made it: required, its key cascading. */
+async function asBeforeTheUpgrade(
+  handle: TestNextly,
+  dialect: TestDialect
+): Promise<void> {
+  const q = (id: string) => (dialect === "mysql" ? `\`${id}\`` : `"${id}"`);
+  const live = await introspectLiveSnapshot(
+    handle.adapter.getDrizzle(),
+    dialect,
+    ["media_folders"]
+  );
+  const folders = live.tables[0];
+  const key = folders?.foreignKeys?.find(each =>
+    each.columns.includes("created_by")
+  );
+  const type = folders?.columns.find(each => each.name === "created_by")?.type;
+  if (key === undefined || type === undefined)
+    throw new Error("no creator key");
+  const table = `ALTER TABLE ${q("media_folders")}`;
+  for (const statement of [
+    `${table} DROP ${dialect === "mysql" ? "FOREIGN KEY" : "CONSTRAINT"} ${q(key.name)}`,
+    dialect === "mysql"
+      ? `${table} MODIFY ${q("created_by")} ${type} NOT NULL`
+      : `${table} ALTER COLUMN ${q("created_by")} SET NOT NULL`,
+    `${table} ADD CONSTRAINT ${q(key.name)} FOREIGN KEY (${q("created_by")}) REFERENCES ${q("users")}(${q("id")}) ON DELETE CASCADE`,
+  ]) {
+    await handle.adapter.executeQuery(statement);
+  }
+}
+
+/**
+ * The same database, as a site that keeps REPEATABLE READ on MySQL reaches it:
+ * there a plain read answers from the snapshot its transaction's first read
+ * took. PostgreSQL has no such setting, and keeps its default.
+ */
+async function keepingSnapshots(
+  handle: TestNextly,
+  dialect: TestDialect
+): Promise<DrizzleAdapter> {
+  const mysql = dialect === "mysql";
+  const [named] = (await handle.adapter.executeQuery(
+    `SELECT ${mysql ? "DATABASE()" : "current_database()"} AS name`
+  )) as unknown as { name: string }[];
+  const url = new URL(
+    (mysql
+      ? process.env.TEST_MYSQL_URL
+      : process.env.TEST_POSTGRES_URL) as string
+  );
+  url.pathname = `/${named.name}`;
+  const adapter = (await createAdapter({
+    type: dialect,
+    url: url.toString(),
+    ...(mysql ? { transactionIsolation: "repeatable read" } : {}),
+  } as Parameters<typeof createAdapter>[0])) as unknown as DrizzleAdapter;
+  installRegistryResolver(adapter as never);
+  return adapter;
+}
+
+/** How many folders a plain read inside the deletion's transaction sees. */
+async function foldersInPlainRead(tx: unknown): Promise<number> {
+  const answer = (await (
+    tx as { execute: (query: unknown) => Promise<unknown> }
+  ).execute(sql`SELECT COUNT(*) AS n FROM media_folders`)) as unknown;
+  const rows = Array.isArray(answer)
+    ? (answer[0] as { n: unknown }[])
+    : (answer as { rows: { n: unknown }[] }).rows;
+  return Number(rows[0].n);
+}
+
+// SQLite changes a column's nullability only by rebuilding its table, and runs
+// one writer at a time, so the overlap below cannot happen there.
+describe.each(getConfiguredTestDialects().filter(each => each !== "sqlite"))(
+  "deleting a user before the upgrade has run (%s)",
+  (dialect: TestDialect) => {
+    /** The deletion of `userId`, by an API key, as its error's log message. */
+    const refusalOf = (adapter: unknown, userId: string) =>
+      new UsersService(adapter as never, console as never)
+        .deleteUser(userId, { type: "apiKey", id: "no-such-key" })
+        .then(
+          () => "deleted",
+          (error: unknown) =>
+            String((error as { logMessage?: string }).logMessage ?? error)
+        );
+
+    it("refuses one who made a folder, and deletes one who made none", async () => {
+      current = await createTestNextly({ dialect });
+      const handle = current;
+      for (const id of ["maker", "other"]) {
+        await handle.adapter.insert("users", { id, email: `${id}@test.local` });
+      }
+      await insertFolderOwnedBy(handle, "maker", "made", null);
+      await asBeforeTheUpgrade(handle, dialect);
+
+      expect(await refusalOf(handle.adapter, "maker")).toContain(
+        "nextly migrate"
+      );
+      expect((await readFolderRow(handle, "made"))?.createdBy).toBe("maker");
+      expect(await refusalOf(handle.adapter, "other")).toBe("deleted");
+    });
+
+    it("refuses one whose folder was made after the deletion's first read", async () => {
+      current = await createTestNextly({ dialect });
+      const handle = current;
+      await handle.adapter.insert("users", {
+        id: "maker",
+        email: "maker@test.local",
+      });
+      await asBeforeTheUpgrade(handle, dialect);
+      const site = await keepingSnapshots(handle, dialect);
+      try {
+        // The folder is made outside the deletion, on a connection of its own.
+        let reached = () => {};
+        const firstReadDone = new Promise<void>(resolve => (reached = resolve));
+        const made = firstReadDone.then(() =>
+          insertFolderOwnedBy(handle, "maker", "made-meanwhile", null)
+        );
+        let seen: unknown;
+        beforeAccountLock.hook = async tx => {
+          reached();
+          await made;
+          seen = await foldersInPlainRead(tx);
+        };
+
+        const said = await refusalOf(site, "maker");
+
+        // The control: on MySQL the deletion's plain read misses the folder,
+        // so only a locking one can have found it.
+        expect(seen).toBe(dialect === "mysql" ? 0 : 1);
+        expect(said).toContain("nextly migrate");
+      } finally {
+        await site.disconnect();
+      }
+
+      expect(await readFolderRow(handle, "made-meanwhile")).toBeDefined();
     });
   }
 );

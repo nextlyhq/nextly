@@ -98,6 +98,11 @@ type Dialect = "postgresql" | "mysql" | "sqlite";
 interface LoggerLike {
   info?: (msg: string) => void;
   warn?: (msg: string) => void;
+  /**
+   * What whoever runs the upgrade must hear, for a caller that keeps its
+   * warnings to itself. Absent, it is a warning.
+   */
+  say?: (msg: string) => void;
 }
 
 export interface ReconcileCoreDeps {
@@ -454,7 +459,8 @@ function repairKeys(
   return repairMissingKeys(keys, {
     dialect: deps.dialect,
     leaveRows: deps.leaveRows !== undefined,
-    logger: deps.logger,
+    say: message => (deps.logger?.say ?? deps.logger?.warn)?.(message),
+    detail: message => deps.logger?.info?.(message),
     read: work => readingCatalog(deps, work),
     runAsUnit: statements => runAsUnit(deps, statements),
     record: count => recordCoreApply(deps, count),

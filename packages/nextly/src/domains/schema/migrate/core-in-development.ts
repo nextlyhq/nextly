@@ -441,7 +441,8 @@ async function reconcile(
             "which plugin added what to them",
             within => readKeptPluginElements(within, dialect, configured)
           ),
-    logger: { info: debug, warn: debug },
+    // Its rows changed, or a key it could not put back, is said all the same.
+    logger: { info: debug, warn: debug, say: warn },
     allowDestructive: true,
     ensureLedger: () => ensureSchemaEventsTable(adapter),
   });

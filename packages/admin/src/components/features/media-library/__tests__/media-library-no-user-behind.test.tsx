@@ -124,9 +124,11 @@ describe("the media screen with no user behind a file or a folder", () => {
   it("draws the file in list view", async () => {
     openMediaIn("list");
     renderLibrary();
-    expect(
-      (await screen.findAllByText(/kept-file\.jpg/)).length
-    ).toBeGreaterThan(0);
+    // In the list's own table: the grid shows the same name, and has none.
+    const list = await screen.findByRole("table");
+    expect(within(list).getAllByText(/kept-file\.jpg/).length).toBeGreaterThan(
+      0
+    );
   });
 
   it("draws the folder among the library's folders", async () => {

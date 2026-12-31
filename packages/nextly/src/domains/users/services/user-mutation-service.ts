@@ -106,6 +106,10 @@ import { LockedBaseline } from "../../../shared/lib/locked-baseline";
 import { storageTypeToken } from "../../../shared/lib/plugin-storage";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import {
+  readUnderRowLock,
+  type LockableRead,
+} from "../../../shared/lib/row-lock";
+import {
   sameStoredValue,
   type StoredAs,
 } from "../../../shared/lib/same-stored-value";
@@ -2806,11 +2810,18 @@ export class UserMutationService extends BaseService {
     const { mediaFolders } = this.tables;
     const madeByAccount = eq(mediaFolders.createdBy as Column, userId);
     if (column === "required") {
-      const reached = await txDb
-        .select({ id: mediaFolders.id })
-        .from(mediaFolders)
-        .where(madeByAccount)
-        .limit(1);
+      // Under a row lock, as the account itself was read: a plain read at
+      // MySQL's REPEATABLE READ answers from the transaction's first read, and
+      // would miss a folder made since, which the cascade then deletes.
+      const reached = await readUnderRowLock(
+        txDb
+          .select({ id: mediaFolders.id })
+          .from(mediaFolders)
+          .where(madeByAccount)
+          .limit(1) as LockableRead<unknown[]>,
+        rowLockServer(this.adapter, this.dialect),
+        "exclusive"
+      );
       if (reached.length === 0) return;
       throw new NextlyError({
         code: "INTERNAL_ERROR",
