@@ -1421,13 +1421,8 @@ export async function ensureLocalizedCompanions(
   const groups = localizableConfigEntities(owned, fieldGroupTable);
 
   // How a companion created here takes what the main table already holds, for the configuration's
-  // entities and the Schema Builder's alike. `repairUntracked` is the configuration's alone: a
-  // Builder table with no record is one the Builder made itself, which owes nothing.
-  const seededCreation = (
-    kind: I18nTransitionKind,
-    slug: string,
-    repairUntracked = options.repairUntracked === true
-  ) => ({
+  // entities and the Schema Builder's alike.
+  const seededCreation = (kind: I18nTransitionKind, slug: string) => ({
     // Turns creation into a transition: content already on the main table is
     // copied in as this locale's rows, instead of being left behind an empty
     // companion that reads null.
@@ -1453,7 +1448,7 @@ export async function ensureLocalizedCompanions(
             defaultLocale: transitions.defaultLocale,
             // Only under supervision. A from-birth localized entity is untracked too and
             // owes nothing, so an unattended pass must not read absence as a debt.
-            repairUntracked,
+            repairUntracked: options.repairUntracked === true,
           })
       : undefined,
     settleTransition: transitions
@@ -1695,35 +1690,41 @@ export async function ensureLocalizedCompanions(
         failures.push(entity.slug);
         prepared = false;
       };
-      const copiedFromMain = await ensureCompanionTable(
+      const seeded = seededCreation(kind, entity.slug);
+      const settle = seeded.settleTransition;
+      await ensureCompanionTable(
         adapter as unknown as DrizzleAdapter,
-        { ...builderEntityArgs, ...seededCreation(kind, entity.slug, false) },
+        {
+          ...builderEntityArgs,
+          ...seeded,
+          // Made, or finished, here from the main table's values, whose columns still stand: they
+          // are recorded copied, as a reconcile records its copies, so the Builder save that later
+          // drops those main columns leaves the default language's values to the translations
+          // table, an edit made since included, instead of copying the stale main values over
+          // them. Recorded before the transition is settled, so a stop between the two leaves the
+          // copy owed, and the next pass records it then.
+          settleTransition:
+            settle === undefined
+              ? undefined
+              : async (token: Parameters<typeof settle>[0]) => {
+                  const { columns } = await localizedColumnsOnBothTables(
+                    adapter as unknown as DrizzleAdapter,
+                    entity.tableName,
+                    companionTableName,
+                    builderEntityArgs.fields
+                  );
+                  await recordI18nSeededFromMain(
+                    transitionStore,
+                    kind,
+                    entity.slug,
+                    columns
+                  );
+                  return settle(token);
+                },
+        },
         reportPrepare
       );
       if (!prepared) continue;
-      // Made, or finished, here from the main table's values, whose columns still stand: recorded
-      // copied, as a reconcile records its copies, so the Builder save that later drops those main
-      // columns leaves the default language's values to the translations table, an edit made
-      // since included, instead of copying the stale main values over them.
-      if (copiedFromMain && transitions) {
-        try {
-          const { columns } = await localizedColumnsOnBothTables(
-            adapter as unknown as DrizzleAdapter,
-            entity.tableName,
-            companionTableName,
-            builderEntityArgs.fields
-          );
-          await recordI18nSeededFromMain(
-            transitionStore,
-            kind,
-            entity.slug,
-            columns
-          );
-        } catch (error) {
-          reportPrepare(error);
-          continue;
-        }
-      }
       await reconcileCompanionColumns(
         adapter as unknown as DrizzleAdapter,
         {
