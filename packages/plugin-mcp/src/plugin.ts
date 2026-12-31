@@ -49,6 +49,7 @@ import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
 import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
 import { SIGN_IN_AUDIT } from "./oauth/sign-in/audit";
 import { returnsToSite } from "./oauth/sign-in/client-check";
+import { endpointChallenge } from "./oauth/sign-in/metadata";
 import {
   completeSignInParts,
   SHIPPED_SIGN_IN_PARTS,
@@ -201,6 +202,8 @@ interface AiApps {
   readonly part: PluginAllowedPart;
   /** What the consent page asks, there either way as the page is. */
   readonly routes: PluginRoute[];
+  /** How the endpoint takes apps' passes: in force with the part alone. */
+  readonly acceptsPass: NonNullable<PluginRoute["acceptsPass"]>;
   /** What the admin is given either way: core draws no page of a part. */
   readonly admin: NonNullable<PluginDefinition["contributes"]>["admin"];
 }
@@ -216,6 +219,10 @@ interface AiApps {
  *
  * The page a person allows an app on is there either way, with the one route
  * it asks first, which says that sign-in is off where it is.
+ *
+ * The endpoint takes apps' passes with the same line and not without it: core
+ * lends the passes only to a plugin the site lists, so without it the endpoint
+ * answers everyone as it always has.
  *
  * The door's address is registered in `init`, the one time core takes it,
  * and core's answer is the one string sign-in names it by from then on.
@@ -235,6 +242,16 @@ function aiAppsOf(
   };
   return {
     routes: [consentRequestRoute(path, serving)],
+    acceptsPass: {
+      // Every tool learns whom it works for from the agent (`tools/answer`).
+      actsOnlyThroughAgent: true,
+      audience: () => address?.resource ?? null,
+      // The record decides, at every address of the site: core ends a pass only
+      // for the address that issued it.
+      stands: (ctx, pass) => parts.recorder.stands(ctx, pass.connectionId),
+      challenge: credential =>
+        address === null ? "Bearer" : endpointChallenge(address, credential),
+    },
     admin: {
       // The page a person allows an app on, reached from an app's request alone.
       pages: [
@@ -361,6 +378,7 @@ export function buildMcpPlugin(
                 allowedHosts,
                 path,
                 version: PLUGIN_VERSION,
+                ...(aiApps === null ? {} : { acceptsPass: aiApps.acceptsPass }),
               }),
               ...(aiApps?.routes ?? []),
             ],

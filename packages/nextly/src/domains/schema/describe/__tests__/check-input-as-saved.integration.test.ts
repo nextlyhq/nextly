@@ -7,7 +7,9 @@
  * - what a rule asks about the entry around a group is there when the group is cleared;
  * - a value the site fills in for a new entry is held to its field too;
  * - a link is looked up in the language that is changed;
- * - no read hook's words are completed into what is to be saved.
+ * - no read hook's words are completed into what is to be saved;
+ * - who may save is asked in the language that is saved, the site's own where none is named;
+ * - a protected date given as it is read is no change of it.
  *
  * A few hundred made-up changes are held to the save in `check-input-made-up`.
  *
@@ -23,6 +25,7 @@ import {
   minute,
 } from "../../../../cli/__tests__/helpers/local-people";
 import {
+  date,
   defineCollection,
   defineFieldGroup,
   defineSingle,
@@ -51,6 +54,8 @@ type Asker = {
   user: { id?: unknown } | null;
   id?: string;
   data?: Item;
+  locale?: string;
+  locales?: readonly string[];
 };
 const adas = ({ user }: Asker) => user?.id === "ada";
 
@@ -59,6 +64,13 @@ const HOME = "cas-home";
 const WORDED = "cas-worded";
 const CARD = "cas-card";
 const OTHER = "cas-other";
+/** Changed by the editor in the site's own language alone. */
+const ENGLISH = "cas-english";
+/** A change of a live one waits beside it. */
+const WAITING = "cas-waiting";
+const ENGLISH_HOME = "cas-english-home";
+const inEnglish = ({ locale, locales }: Asker) =>
+  locale === "en" && locales?.length === 1;
 
 /** The ID a rule lets through, set by the row that asks. */
 let allowed = "";
@@ -74,6 +86,7 @@ const card = () => [
         adas({ user }) || data?.hush === "open",
     },
   }),
+  date({ name: "day", access: { update: adas } }),
 ];
 
 describe.each(getConfiguredTestDialects())(
@@ -90,6 +103,28 @@ describe.each(getConfiguredTestDialects())(
           defineFieldGroup({ slug: OTHER, fields: [text({ name: "note" })] }),
         ],
         collections: [
+          defineCollection({
+            slug: WAITING,
+            dbName: "cas_waiting",
+            status: true,
+            versions: { drafts: true },
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({ name: "alone", component: CARD } as never),
+              fieldGroup({
+                name: "list",
+                component: CARD,
+                repeatable: true,
+              } as never),
+            ],
+          }),
+          defineCollection({
+            slug: ENGLISH,
+            dbName: "cas_english",
+            localized: true,
+            access: { update: inEnglish },
+            fields: [text({ name: "title", localized: true })],
+          }),
           defineCollection({
             slug: WORDED,
             dbName: "cas_worded",
@@ -167,6 +202,12 @@ describe.each(getConfiguredTestDialects())(
         ],
         singles: [
           defineSingle({
+            slug: ENGLISH_HOME,
+            localized: true,
+            access: { update: inEnglish },
+            fields: [text({ name: "note", localized: true })],
+          }),
+          defineSingle({
             slug: HOME,
             fields: [
               text({ name: "note" }),
@@ -178,7 +219,7 @@ describe.each(getConfiguredTestDialects())(
       await account(t, "ada", "Ada", minute(1));
       await makeSuperAdmin(t, "ada");
       await account(t, "ed", "Ed", minute(2));
-      const may: [string, string][] = [PAGES].flatMap(
+      const may: [string, string][] = [PAGES, ENGLISH, WAITING].flatMap(
         (slug): [string, string][] => [
           ["read", slug],
           ["create", slug],
@@ -193,6 +234,8 @@ describe.each(getConfiguredTestDialects())(
           ["read", WORDED],
           ["read", HOME],
           ["update", HOME],
+          ["read", ENGLISH_HOME],
+          ["update", ENGLISH_HOME],
         ])
       );
     }, 180_000);
@@ -396,6 +439,87 @@ describe.each(getConfiguredTestDialects())(
       const id = await made(PAGES, { title: "T" });
       expect(await told({ collection: PAGES, id, data })).toEqual([]);
     });
+
+    it("asks who may save in the language that is saved", async () => {
+      const id = await made(ENGLISH, { title: "T" });
+      const targets = [
+        {
+          check: { collection: ENGLISH, id, data: { title: "x" } },
+          save: (locale: Item) =>
+            ed().update({
+              collection: ENGLISH,
+              id,
+              data: { title: "x", _overwrite: true },
+              ...locale,
+            }),
+        },
+        {
+          check: { single: ENGLISH_HOME, data: { note: "x" } },
+          save: (locale: Item) =>
+            ed().updateSingle({
+              slug: ENGLISH_HOME,
+              data: { note: "x", _overwrite: true },
+              ...locale,
+            }),
+        },
+      ];
+      for (const { check, save } of targets) {
+        for (const locale of [{}, { locale: "en" }]) {
+          const answer = await ed().fields.check({ ...check, ...locale });
+          expect(answer).toMatchObject({ kind: "checked", problems: [] });
+          await save(locale);
+        }
+        const german = { locale: "de" };
+        const answer = await ed().fields.check({ ...check, ...german });
+        expect(answer.kind).toBe("not-allowed");
+        await expect(save(german)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
+    });
+
+    it.each([
+      ["an entry that is changed at once", PAGES, {}],
+      ["a live entry whose change waits", WAITING, { status: "published" }],
+    ])(
+      "takes a protected date given as it is read for no change of %s",
+      async (_of, collection, status) => {
+        const values = { note: "n", day: "2026-12-31T09:00:00.000Z" };
+        const id = await made(collection, {
+          title: "T",
+          alone: values,
+          list: [values],
+          ...status,
+        });
+        const before = await stored(collection, id);
+        const [row] = before.list as Item[];
+        const { day } = before.alone as Item;
+        const change = (given: unknown) => ({
+          alone: { note: "x", day: given },
+          list: [{ id: row.id, note: "x", day: given }],
+        });
+        const { data, problems } = await checked({
+          collection,
+          id,
+          data: change(day),
+        });
+        expect(problems).toEqual([]);
+        await ed().update({
+          collection,
+          id,
+          data: { ...data, _overwrite: true },
+        });
+        const kept = { note: "x", day };
+        expect(await stored(collection, id)).toMatchObject({
+          alone: kept,
+          list: [kept],
+        });
+        // The control: another date is a change, which the rule refuses.
+        const moved = change("2027-01-01T09:00:00.000Z");
+        expect(await told({ collection, id, data: moved })).toEqual([
+          ["alone.day", NOT_YOURS],
+          ["list[0].day", NOT_YOURS],
+        ]);
+      }
+    );
 
     it("looks a link up in the language that is changed", async () => {
       const target = await made(WORDED, { title: "closed" });

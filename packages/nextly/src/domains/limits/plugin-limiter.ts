@@ -40,6 +40,7 @@ import {
   releaseAttempt,
   retryAfterMs,
   stateExpiresAt,
+  windowRoomLeft,
   type LimitRule,
   type RuleState,
 } from "./limit-rules";
@@ -93,6 +94,8 @@ export interface EntryVerdict extends LimitTarget {
   readonly counted: boolean;
   /** How many attempts the entry takes, where that is more than one. */
   readonly amount?: number;
+  /** How many would have fitted, where an amount above one didn't. */
+  readonly left?: number;
 }
 
 /** An admitted reservation, to give back with `release`. @experimental */
@@ -321,6 +324,19 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
     return amount;
   };
 
+  /** How many an entry's rule had room for, where its amount didn't fit. */
+  const leftOf = (
+    entry: { rule: LimitRule; amount: number },
+    state: RuleState | undefined,
+    hadRoom: boolean
+  ): { left?: number } =>
+    !hadRoom &&
+    entry.amount > 1 &&
+    entry.rule.type === "window" &&
+    state?.kind === "window"
+      ? { left: windowRoomLeft(entry.rule, state) }
+      : {};
+
   /** Check a list of targets: 1 to 16, none twice. */
   const checkTargets = <T extends LimitTarget>(targets: readonly T[]) => {
     if (
@@ -440,6 +456,7 @@ export function createPluginLimiter(deps: PluginLimiterDeps): PluginLimiter {
                 hadRoom,
                 counted,
                 ...(entry.amount === 1 ? {} : { amount: entry.amount }),
+                ...leftOf(entry, states[index], hadRoom),
               };
             });
 

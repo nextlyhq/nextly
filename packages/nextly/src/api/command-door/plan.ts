@@ -33,10 +33,16 @@
  *    holds more than `INLINE_PLAN_ITEMS` operations: they would all run within
  *    the one call, longer than a caller waits for its answer.
  *
+ * A plan that would run now is then counted whole against what one agent may
+ * change on a live site (`./count-changes`), and refused where its items don't
+ * fit; one of more than ever fit at once is refused however long it waits. One
+ * that waits for a person is counted when it is held.
+ *
  * An error about one operation (steps 4 to 6) carries its place in the plan,
  * counting from 0, only in the error's data (`planItems`), never in its
  * message, which stays what that operation alone would answer. A dry run
- * answers a refusal at step 5, 6 or 7 as what a run would do (below).
+ * answers a refusal at step 5, 6 or 7, and a plan that never fits at once, as
+ * what a run would do (below).
  *
  * Then, where any operation needs the approval page, the whole plan is held as
  * ONE approval request, every operation in the order sent, those that alone
@@ -70,9 +76,11 @@
  * @module api/command-door/plan
  * @experimental
  */
+import type { CliError } from "../../cli/errors/cli-error";
 import {
   approvalRequestRef,
   INLINE_PLAN_ITEMS,
+  type HoldRequest,
 } from "../../domains/agent-access/approvals/approval-requests";
 import {
   itemResultOf,
@@ -83,6 +91,7 @@ import type {
   ApprovalItem,
   ApprovalItemResult,
 } from "../../domains/agent-access/approvals/types";
+import type { CountedRun } from "../../domains/agent-access/limits/agent-changes";
 import {
   approvalGroupOf,
   cannotBeUndone,
@@ -93,6 +102,7 @@ import type { OperationPlan } from "../../operations/definition";
 import type { ListedOperation, OperationList } from "../../operations/list";
 import {
   RUN_EXIT_CODES,
+  type OperationRunDependencies,
   type OperationRunOutcome,
   type OperationRunRequest,
 } from "../../operations/run/request";
@@ -103,9 +113,17 @@ import {
 import { mayWrite } from "../../operations/start-up-checks";
 import { respondAccepted, respondAction } from "../response-shapes";
 
+import {
+  changesTakenFor,
+  neverAtOnce,
+  oneRowPerLimit,
+  tellingOfRuns,
+  type TakeChanges,
+} from "./count-changes";
 import { PLAN_OPERATIONS } from "./discovery/document";
 import {
   approvalItemOf,
+  holdCounted,
   DOOR,
   environmentOf,
   failureOf,
@@ -511,6 +529,46 @@ async function stoppedAnswer(
   throw error;
 }
 
+/** A planned operation, as the limit on agents' changes counts it. */
+function runOf({ op, plan }: PlannedItem): CountedRun {
+  return {
+    operation: op,
+    level: plan.level,
+    items: plan.summary?.count ?? null,
+  };
+}
+
+/**
+ * Refuses the whole plan with `error`, for changing more than its agent may:
+ * thrown, once the refusal is recorded, as one row on the plan's first
+ * operation. The limit is the plan's own, so the error names no place in it.
+ */
+async function refusedByLimit(
+  error: CliError,
+  planned: readonly PlannedItem[],
+  { caller, changes }: Pick<CommandDoorPlanContext, "caller" | "changes">,
+  actor: CommandDoorActor
+): Promise<never> {
+  const [first] = planned;
+  if (first !== undefined) {
+    await recordPlanItem(
+      first.op,
+      requestOf(first, actor),
+      {
+        stopped: {
+          status: "refused",
+          exitCode: RUN_EXIT_CODES.refused,
+          result: null,
+          error,
+        },
+        planned: first.plan,
+      },
+      { activity: oneRowPerLimit(actor.activity, { caller, changes }) }
+    );
+  }
+  throw refusalOf(error);
+}
+
 /**
  * Holds the whole plan as one approval request, every operation in the order
  * sent, and records each as held, naming the request. Asking again for the same
@@ -521,7 +579,8 @@ async function heldAnswer(
   planned: readonly PlannedItem[],
   context: CommandDoorPlanContext,
   actor: CommandDoorActor,
-  environment: PolicyEnvironment
+  environment: PolicyEnvironment,
+  take: TakeChanges
 ): Promise<Response> {
   const { caller, deps, origin } = context;
   if (caller.kind !== "cli" || deps.approvals === undefined) {
@@ -531,13 +590,21 @@ async function heldAnswer(
       logContext: { reason: "plan-held-without-requests" },
     });
   }
-  const request = await deps.approvals().hold({
+  const asked: HoldRequest = {
     caller: heldCallerOf(caller.credential),
     door: DOOR,
     environment,
     items: planned.map(approvalItemFor),
-  });
-  const approval = approvalRequestRef(request, origin);
+  };
+  const held = await holdCounted(
+    deps.approvals(),
+    asked,
+    take,
+    planned.map(runOf)
+  );
+  if ("uncounted" in held)
+    return refusedByLimit(held.uncounted, planned, context, actor);
+  const approval = approvalRequestRef(held.request, origin);
   for (const item of planned) {
     await recordPlanItem(
       item.op,
@@ -570,13 +637,40 @@ async function ranAnswer(
   context: CommandDoorPlanContext,
   actor: CommandDoorActor,
   environment: PolicyEnvironment,
-  list: OperationList
+  list: OperationList,
+  take: TakeChanges
 ): Promise<Response> {
   const { caller, access, origin, deps } = context;
+  // The whole plan at once, before its first operation runs: one that would
+  // run into the limit half way changes nothing instead.
+  const taken = await take(planned.map(runOf), "now");
+  if (taken.error !== null)
+    return refusedByLimit(taken.error, planned, context, actor);
+  let began = false;
   const dependencies = {
-    approval: siteApprovals(actor.credential, access, environment, null),
+    approval: tellingOfRuns(
+      siteApprovals(actor.credential, access, environment, null),
+      () => {
+        began = true;
+      }
+    ),
     ...runDependenciesOf(actor, list, caller, origin, deps),
   };
+  try {
+    return await ranInOrder(planned, actor, list, dependencies);
+  } finally {
+    // The plan keeps its whole count once one operation was let go ahead.
+    if (!began) await taken.giveBack?.();
+  }
+}
+
+/** Runs `planned` in order, up to the first that does not go on, and answers how it ended. */
+async function ranInOrder(
+  planned: readonly PlannedItem[],
+  actor: CommandDoorActor,
+  list: OperationList,
+  dependencies: OperationRunDependencies
+): Promise<Response> {
   const results: ApprovalItemResult[] = [];
   for (const item of planned) {
     const outcome = await list.run(
@@ -642,8 +736,22 @@ export async function runPlanAtCommandDoor(
     if (dryRun) return dryRunAnswer(planning.planned, "refused", refused);
     throw refused;
   }
-  if (dryRun) return dryRunAnswer(planning.planned, held ? "held" : "run");
+  const counted = {
+    caller: context.caller,
+    credential: actor.credential,
+    environment,
+    changes: context.changes,
+  };
+  if (dryRun) {
+    const never = held
+      ? null
+      : neverAtOnce(counted, planning.planned.map(runOf));
+    return never === null
+      ? dryRunAnswer(planning.planned, held ? "held" : "run")
+      : dryRunAnswer(planning.planned, "refused", never);
+  }
+  const take = changesTakenFor(counted);
   return held
-    ? heldAnswer(planning.planned, context, actor, environment)
-    : ranAnswer(planning.planned, context, actor, environment, list);
+    ? heldAnswer(planning.planned, context, actor, environment, take)
+    : ranAnswer(planning.planned, context, actor, environment, list, take);
 }

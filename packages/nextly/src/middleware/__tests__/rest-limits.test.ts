@@ -20,6 +20,7 @@ import { openRestLimitGate, type RestLimitTarget } from "../rest-limit-gate";
 import {
   createRateLimiter,
   createRestLimits,
+  PASS_REQUESTS_A_MINUTE,
   restLimitCounts,
   SESSION_BUDGET_MULTIPLE,
   UNRESOLVED_CEILING_MULTIPLE,
@@ -250,6 +251,88 @@ describe("REST limit: a route whose handler counts its own callers", () => {
     expect(
       await admitted(check, { address: "203.0.113.7" }, 5, "handler")
     ).toBe(2);
+  });
+});
+
+describe("REST limit: an AI app's pass", () => {
+  /** Requests with passes, told by `pass-<id>`; any other token is none. */
+  function passes(readers = testReaders(), config = {}) {
+    const limits = createRestLimits(
+      {
+        enabled: true,
+        readLimit: 2,
+        writeLimit: 1,
+        windowMs: 60_000,
+        trustProxy: false,
+        store: new InMemoryRateLimitStore(),
+        ...config,
+      },
+      readers
+    );
+    return (token: string, plugin = "door", target: RestLimitTarget = "core") =>
+      openRestLimitGate(limits, request({ key: token })).settlePass({
+        plugin,
+        target,
+        identify: async () => (token.startsWith("pass-") ? token : null),
+      });
+  }
+  /** How many of `times` were admitted. */
+  async function letIn(times: number, once: () => Promise<unknown>) {
+    let count = 0;
+    for (let i = 0; i < times; i++) if ((await once()) === null) count++;
+    return count;
+  }
+
+  it("counts each pass by itself, and looks none up as a key", async () => {
+    const readers = testReaders();
+    const check = passes(readers);
+    const budget = 2 * SESSION_BUDGET_MULTIPLE;
+    expect(await letIn(budget + 2, () => check("pass-one"))).toBe(budget);
+    expect(await check("pass-two")).toBeNull();
+    expect(readers.lookupKey).not.toHaveBeenCalled();
+    expect(readers.debitKey).not.toHaveBeenCalled();
+  });
+
+  it("bounds tokens that are no pass for one plugin alone, and never lets them keep a good pass out", async () => {
+    const readers = testReaders();
+    const check = passes(readers);
+    const bound = 2 * UNRESOLVED_CEILING_MULTIPLE;
+    expect(await letIn(bound + 3, () => check("junk"))).toBe(bound);
+    // From the same unknown address, once the bound is spent.
+    expect(await check("pass-one")).toBeNull();
+    expect(await check("junk", "another-door")).toBeNull();
+    expect(readers.lookupKey).not.toHaveBeenCalled();
+  });
+
+  it("holds a good pass at a handler that counts its own callers to a budget far above the site's, each by itself", async () => {
+    // A second's worth, so the count is quick to reach.
+    const check = passes(testReaders(), { windowMs: 1_000 });
+    const budget = PASS_REQUESTS_A_MINUTE / 60;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      expect(
+        await letIn(budget + 5, () => check("pass-one", "door", "handler"))
+      ).toBe(budget);
+      expect(await check("pass-two", "door", "handler")).toBeNull();
+      // Apart from what the same pass spends at a route core counts.
+      expect(await check("pass-one")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(budget).toBeGreaterThan(2 * SESSION_BUDGET_MULTIPLE);
+  });
+
+  it("still bounds what is no pass at such a handler", async () => {
+    const check = passes();
+    const bound = 2 * UNRESOLVED_CEILING_MULTIPLE;
+    expect(await letIn(bound + 1, () => check("junk", "door", "handler"))).toBe(
+      bound
+    );
+  });
+
+  it("counts nothing with the limit off", async () => {
+    const check = passes(testReaders(), { enabled: false });
+    expect(await letIn(50, () => check("junk"))).toBe(50);
   });
 });
 

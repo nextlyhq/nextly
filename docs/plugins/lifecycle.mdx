@@ -185,8 +185,8 @@ part is off.
 
 A part holds `schemaVersion`, `capabilities`, `contributes` and `init`. Its `capabilities` name the
 one it is keyed by and no other. It may contribute `schema` (`prefix`, `tables` and `migrations`),
-`routes`, `jobs`, `schedules`, `services`, `limits`, `connections`, `audit`, and the `hooks` and
-`challenges` of `auth`. Anything else is refused as the configuration loads, whether or not the app
+`routes`, `jobs`, `schedules`, `runKinds`, `services`, `limits`, `connections`, `audit`, and the
+`hooks` and `challenges` of `auth`. Anything else is refused as the configuration loads, whether or not the app
 lists the plugin, naming the plugin, the part and what stands there.
 
 [Connections](/docs/plugins/api-reference#connections-experimental) that are kept in the part's own
