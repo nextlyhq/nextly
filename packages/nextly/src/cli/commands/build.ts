@@ -425,7 +425,8 @@ export async function runBuild(
       resolve(
         options.cwd ?? process.cwd(),
         configResult.config.db.migrationsDir
-      )
+      ),
+      line => logger.warn(line)
     );
     if (refusal !== undefined) {
       result.success = false;

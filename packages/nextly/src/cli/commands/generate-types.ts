@@ -282,7 +282,8 @@ export async function runGenerateTypes(
   // are generated, and a run that cannot write the types writes nothing.
   const refusal = await oneTypeNameRefusal(
     records,
-    resolve(options.cwd ?? process.cwd(), configResult.config.db.migrationsDir)
+    resolve(options.cwd ?? process.cwd(), configResult.config.db.migrationsDir),
+    line => logger.warn(line)
   );
   if (refusal !== undefined) {
     if (reportedAsRefusal(logger, refusal, dryRun)) return;

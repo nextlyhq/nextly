@@ -29,13 +29,14 @@ interface TypedEntities {
  * The refusal of `entities` that cannot be given distinct type names, naming both of the two that
  * clash, or undefined where each can.
  * The addresses are asked first: such a pair gives one type name too, and the address is what
- * there is to change. `migrationsDir` is absolute.
+ * there is to change. `migrationsDir` is absolute; `say` is told of a check that could not be made.
  */
 export async function oneTypeNameRefusal(
   entities: TypedEntities,
-  migrationsDir: string
+  migrationsDir: string,
+  say: (line: string) => void
 ): Promise<CliError | undefined> {
-  const addresses = await oneAddressFormRefusal(entities, migrationsDir);
+  const addresses = await oneAddressFormRefusal(entities, migrationsDir, say);
   if (addresses !== undefined) return addresses;
   const clash = new TypeGenerator().typeNameClash(
     entities.collections,
@@ -54,19 +55,23 @@ export async function oneTypeNameRefusal(
  * The refusal of a new address that differs from another only by `-` and `_`, by the one address rule and
  * against the newest snapshot, as `migrate:check` does; one the snapshot records already exists
  * and is not judged. A history whose newest snapshot cannot be read here (a template's older
- * format is one) tells no new address from an existing one, so none is judged: the types do not
- * depend on it, and two such names still clash below.
+ * format is one) tells no new address from an existing one, so none is judged, and the run says so:
+ * the types do not depend on it, and two such names still clash by their type.
  */
 async function oneAddressFormRefusal(
   entities: TypedEntities,
-  migrationsDir: string
+  migrationsDir: string,
+  say: (line: string) => void
 ): Promise<CliError | undefined> {
   let latest: Awaited<ReturnType<typeof loadLatestSnapshot>>;
   try {
     latest = await loadLatestSnapshot(resolve(migrationsDir, "meta"));
   } catch (error) {
-    if (error instanceof SnapshotFileError) return undefined;
-    throw error;
+    if (!(error instanceof SnapshotFileError)) throw error;
+    say(
+      "Addresses that differ only by `-` and `_` were not checked: the newest migration snapshot could not be read, so a new address can't be told from an existing one. The types are not affected."
+    );
+    return undefined;
   }
   // The rule's other refusals are the migrate commands' to make: they do not touch a type's name.
   const refused = judgeMigrationAddresses(entities, latest).refused.filter(

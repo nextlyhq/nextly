@@ -322,6 +322,21 @@ describe.each(["generate:types", "build"])(
       expect(outsideHistory()).toEqual([]);
     });
 
+    it("goes on where the newest snapshot cannot be read, saying the addresses were not checked", async () => {
+      exported.config = { collections: [named("blog-posts")] };
+      recorded(["blog_posts"]);
+      writeFileSync(
+        join(dir, "migrations/meta/20260101_000000_000_base.snapshot.json"),
+        JSON.stringify({ version: "a format of another release" })
+      );
+
+      const ran = await generate(command);
+
+      expect(ran.status, ran.output).toBe(0);
+      expect(ran.output).toMatch(/not checked: the newest migration snapshot/);
+      expect(outsideHistory().length).toBeGreaterThan(0);
+    });
+
     it("does not judge the address of an entity the history records (the control)", async () => {
       exported.config = { collections: [named("blog-posts")] };
       recorded(["blog-posts"]);
