@@ -15,6 +15,8 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { sql } from "drizzle-orm";
 
+import { buildFieldsJoiningTranslationStatements } from "../../../domains/i18n/migration/field-joins-translation";
+import { fieldToLocalizedColumnSpec } from "../../../domains/i18n/migration/field-to-column-spec";
 import { indexDropsBeforeColumns } from "../../../domains/i18n/migration/generate-up";
 import { applyCompanionTransition } from "../../../domains/i18n/migration/held-leaving-drops";
 import {
@@ -23,14 +25,19 @@ import {
 } from "../../../domains/i18n/migration/reconcile-companion";
 import { inOneSqliteTransaction } from "../../../domains/i18n/migration/sqlite-transaction";
 import { resolveTransitionStore } from "../../../domains/i18n/migration/transition-recorder";
-import { readI18nTransitionState } from "../../../domains/i18n/migration/transition-state";
+import {
+  readI18nSeededFromMain,
+  readI18nTransitionState,
+} from "../../../domains/i18n/migration/transition-state";
 import {
   valuesKeptOnMain,
   type LaidOutEntity,
 } from "../../../domains/i18n/per-language-storage-layout";
 import { liveCompanionShape } from "../../../domains/i18n/runtime/companion-io";
 import { runStatement } from "../../../domains/schema/pipeline/_internal/run-statement";
+import { introspectLiveColumns } from "../../../domains/schema/pipeline/diff/introspect-live";
 import { readTableIndexes } from "../../../domains/schema/pipeline/live-table-facts";
+import { fieldsStoredOnRow } from "../../../domains/schema/services/field-column-descriptor";
 import { NextlyError } from "../../../errors/nextly-error";
 import {
   NOTHING_CHANGED,
@@ -45,10 +52,14 @@ interface ToMove {
   entity: LaidOutEntity;
   onMain: string[];
   /**
-   * `copy`: no translations table yet, so the values move into it. `drop`: the copy across was
-   * recorded as finished, so the main table's columns are leftovers nothing reads, and go.
+   * `copy`: no translations table yet, or a copy into it recorded as begun and not finished, so the
+   * values move into it. `drop`: the copy across was recorded as finished, so the main table's
+   * columns are leftovers nothing reads, and go. `join`: the translations table is there and has
+   * no column for them (a field an earlier release kept shared, as one inside a group with no name
+   * was), so the main table holds their only copy: each document's value becomes its default
+   * language's, in a column added for it, and the main column goes.
    */
-  how: "copy" | "drop";
+  how: "copy" | "drop" | "join";
 }
 
 /**
@@ -64,21 +75,41 @@ async function entitiesToMove(context: UpgradeStepContext): Promise<ToMove[]> {
   const unresolved: string[] = [];
   let store: Awaited<ReturnType<typeof resolveTransitionStore>> | undefined;
   for (const { entity, onMain } of found) {
-    if (!(await adapter.tableExists(`${entity.tableName}_locales`))) {
+    const companion = await companionColumnsOf(adapter, entity.tableName);
+    if (companion === undefined) {
       toMove.push({ entity, onMain, how: "copy" });
       continue;
     }
     store ??= await resolveTransitionStore(adapter);
-    const recorded = await readI18nTransitionState(
-      store,
-      transitionKindOf(entity),
-      entity.slug
+    const kind = transitionKindOf(entity);
+    const recorded = await readI18nTransitionState(store, kind, entity.slug);
+    // A copy recorded as begun and stopped before it finished: the run finishes it.
+    if (recorded.status === "enabling") {
+      toMove.push({ entity, onMain, how: "copy" });
+      continue;
+    }
+    // A column the translations table lacks has no other copy to weigh against: it joins.
+    const joining = onMain.filter(c => !companion.has(c.toLowerCase()));
+    if (joining.length > 0) {
+      toMove.push({ entity, onMain: joining, how: "join" });
+    }
+    const held = onMain.filter(c => companion.has(c.toLowerCase()));
+    if (held.length === 0) continue;
+    // Both tables hold it: current in the translations table where its copy is recorded, as a
+    // finished transition, or as a copy made while the main column stood (`seededFromMain`).
+    const copied = new Set(
+      recorded.status === "seeded"
+        ? held
+        : await readI18nSeededFromMain(store, kind, entity.slug)
     );
-    if (recorded.status === "seeded") {
-      toMove.push({ entity, onMain, how: "drop" });
-    } else {
+    const settled = held.filter(c => copied.has(c));
+    if (settled.length > 0) {
+      toMove.push({ entity, onMain: settled, how: "drop" });
+    }
+    const open = held.filter(c => !copied.has(c));
+    if (open.length > 0) {
       unresolved.push(
-        `the ${entity.kind} "${entity.slug}" (${onMain.join(", ")})`
+        `the ${entity.kind} "${entity.slug}" (${open.join(", ")})`
       );
     }
   }
@@ -107,6 +138,26 @@ async function entitiesToMove(context: UpgradeStepContext): Promise<ToMove[]> {
     });
   }
   return toMove;
+}
+
+/** The translations table's columns, lower-cased, or undefined where it is not there. */
+async function companionColumnsOf(
+  adapter: DrizzleAdapter,
+  tableName: string
+): Promise<Set<string> | undefined> {
+  const companion = `${tableName}_locales`;
+  if (!(await adapter.tableExists(companion))) return undefined;
+  const { tables } = await introspectLiveColumns(
+    adapter.getDrizzle(),
+    adapter.dialect,
+    [companion]
+  );
+  return new Set(
+    (
+      tables.find(t => t.name.toLowerCase() === companion.toLowerCase())
+        ?.columns ?? []
+    ).map(c => c.name.toLowerCase())
+  );
 }
 
 /** The main table's indexes, which a moved column's drop takes with it or is refused by. */
@@ -151,32 +202,15 @@ async function moveEntityValues(
   languages: Awaited<ReturnType<typeof siteLanguages>>,
   { entity, onMain, how }: ToMove
 ): Promise<void> {
+  if (how === "join") {
+    await joinValues(adapter, languages, entity, onMain);
+    await dropFromMain(adapter, entity, onMain);
+    return;
+  }
   if (how === "drop") {
     // The copy finished: the values are read from the translations table, so the main table's
-    // columns only stand in the way of a single layout. An index on one of them alone goes
-    // first, since SQLite refuses to drop a column an index names.
-    for (const statement of indexDropsBeforeColumns(
-      {
-        dialect: adapter.dialect,
-        mainTable: entity.tableName,
-        collection: entity.slug,
-      },
-      onMain,
-      await mainIndexesOf(adapter, entity.tableName)
-    )) {
-      await runStatement(
-        adapter.getDrizzle(),
-        adapter.dialect,
-        sql.raw(statement)
-      );
-    }
-    for (const column of onMain) {
-      await runStatement(
-        adapter.getDrizzle(),
-        adapter.dialect,
-        sql`ALTER TABLE ${sql.identifier(entity.tableName)} DROP COLUMN ${sql.identifier(column)}`
-      );
-    }
+    // columns only stand in the way of a single layout.
+    await dropFromMain(adapter, entity, onMain);
     return;
   }
   const fields = entity.fields as CompanionFieldLike[];
@@ -221,6 +255,100 @@ async function moveEntityValues(
   });
 }
 
+/**
+ * The main table's `columns` dropped, each index standing on one of them alone first, since
+ * SQLite refuses to drop a column an index names.
+ */
+async function dropFromMain(
+  adapter: DrizzleAdapter,
+  entity: LaidOutEntity,
+  columns: readonly string[]
+): Promise<void> {
+  for (const statement of indexDropsBeforeColumns(
+    {
+      dialect: adapter.dialect,
+      mainTable: entity.tableName,
+      collection: entity.slug,
+    },
+    columns,
+    await mainIndexesOf(adapter, entity.tableName)
+  )) {
+    await runStatement(
+      adapter.getDrizzle(),
+      adapter.dialect,
+      sql.raw(statement)
+    );
+  }
+  for (const column of columns) {
+    await runStatement(
+      adapter.getDrizzle(),
+      adapter.dialect,
+      sql`ALTER TABLE ${sql.identifier(entity.tableName)} DROP COLUMN ${sql.identifier(column)}`
+    );
+  }
+}
+
+/**
+ * The `columns` of fields joining translation copied into the translations table, which has no
+ * column for them yet: each added, as the main table carries it, and each document's value made
+ * its default language's, in a row made for a document that has none. The Schema Builder moves a
+ * field joining translation the same way (`buildFieldsJoiningTranslationStatements`). A row made
+ * for a document takes its publishing state where both tables keep one.
+ */
+async function joinValues(
+  adapter: DrizzleAdapter,
+  languages: Awaited<ReturnType<typeof siteLanguages>>,
+  entity: LaidOutEntity,
+  columns: readonly string[]
+): Promise<void> {
+  const builtBy = builtByOf(entity);
+  const onRow = fieldsStoredOnRow(entity.fields as CompanionFieldLike[]);
+  const moving = new Set(columns.map(c => c.toLowerCase()));
+  const joining = new Set(
+    onRow.flatMap(f => {
+      const column = fieldToLocalizedColumnSpec(f, adapter.dialect, builtBy);
+      return column && moving.has(column.name.toLowerCase()) ? [f.name] : [];
+    })
+  );
+  const companionTable = `${entity.tableName}_locales`;
+  const { tables } = await introspectLiveColumns(
+    adapter.getDrizzle(),
+    adapter.dialect,
+    [entity.tableName, companionTable]
+  );
+  const columnsOf = (table: string) =>
+    tables.find(t => t.name.toLowerCase() === table.toLowerCase())?.columns ??
+    [];
+  const main = columnsOf(entity.tableName);
+  const companion = new Set(columnsOf(companionTable).map(c => c.name));
+  const status =
+    main.some(c => c.name === "status") && companion.has("_status");
+  const plan = buildFieldsJoiningTranslationStatements({
+    slug: entity.slug,
+    tableName: entity.tableName,
+    dialect: adapter.dialect,
+    builtBy,
+    defaultLocale: languages.defaultLocale,
+    // As the main table holds them now: the joining ones shared there.
+    oldFields: onRow.map(f =>
+      joining.has(f.name) ? { ...f, localized: false } : f
+    ),
+    newFields: onRow,
+    status,
+    companionStatus: status,
+    companionExists: true,
+    companionColumns: companion,
+    liveMain: main,
+  });
+  for (const statement of plan.statements) {
+    await runStatement(
+      adapter.getDrizzle(),
+      adapter.dialect,
+      sql.raw(statement)
+    );
+  }
+}
+
 /** What the dry run lists of the move: each entity, and the columns that move. */
 export async function valuesMoveReport(
   context: UpgradeStepContext
@@ -228,9 +356,9 @@ export async function valuesMoveReport(
   const { defaultLocale } = await siteLanguages(context);
   return {
     move: (await entitiesToMove(context)).map(({ entity, onMain, how }) =>
-      how === "copy"
-        ? `the ${entity.kind} "${entity.slug}": ${onMain.join(", ")} to its per-language table, as each document's "${defaultLocale}" values`
-        : `the ${entity.kind} "${entity.slug}": ${onMain.join(", ")} left on its main table after its values were copied across, removed`
+      how === "drop"
+        ? `the ${entity.kind} "${entity.slug}": ${onMain.join(", ")} left on its main table after its values were copied across, removed`
+        : `the ${entity.kind} "${entity.slug}": ${onMain.join(", ")} to its per-language table, as each document's "${defaultLocale}" values`
     ),
     conflicts: [],
     check: [],
