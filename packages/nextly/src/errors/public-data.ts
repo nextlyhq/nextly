@@ -163,7 +163,7 @@ export type TrashPermissionHeldByAnotherPublicData = {
  * lacks for it: a field's column, the entity's table, or any registration in
  * this running instance. The kind and slug are the caller's own; `field` and
  * `table` appear only for trusted server code, since both come from the
- * registry rather than the request. No SQL and no driver text.
+ * registry or the configuration, not the request. No SQL and no driver text.
  */
 export type NotMigratedPublicData = {
   kind: "collection" | "single";
