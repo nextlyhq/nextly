@@ -229,9 +229,11 @@ export function settingWarnings(
     const declared: Readonly<Record<string, PropSchema | undefined>> =
       definition.props;
     const known = new Set(
-      [declared, definition.defaultProps ?? {}, definition.example.props].flatMap(
-        Object.keys
-      )
+      [
+        declared,
+        definition.defaultProps ?? {},
+        definition.example.props,
+      ].flatMap(Object.keys)
     );
     const before = stored && findNode(stored.nodes, node.id)?.props;
     const warn = (name: string, code: string, message: string) =>

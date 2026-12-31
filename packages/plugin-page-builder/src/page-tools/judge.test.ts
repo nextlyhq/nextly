@@ -35,11 +35,9 @@ const told = (
   stored?: Record<string, unknown>,
   type = "core/heading"
 ) =>
-  settingWarnings(
-    page(type, props),
-    stored && page(type, stored),
-    def
-  ).map(({ path, code }) => [path, code]);
+  settingWarnings(page(type, props), stored && page(type, stored), def).map(
+    ({ path, code }) => [path, code]
+  );
 
 const WRONG = "WRONG_SETTING";
 

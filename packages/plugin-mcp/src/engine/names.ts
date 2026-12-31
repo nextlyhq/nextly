@@ -307,7 +307,8 @@ const GET_BLOCK_SCHEMA_DESCRIPTION = [
 const GET_PAGE_DESCRIPTION = [
   "Gets one page of the Page Builder: its blocks, in order, each with its `id`, `type`, `props` and the blocks in its `slots`. Read it before you change it: find_entries on the pages collection has its ID.",
   "It shows the draft that waits to be published, where there is one the person it reads for may see, and `_rev`, which update_page takes as `rev`.",
-  'A large page comes in parts: `leftOut` says which blocks aren\'t here, and the `from` to ask for them with, as in {"id": "...", "from": "..."}. A part isn\'t the page: never send one to update_page as `page`.',
+  'A large page comes in parts: `leftOut` says which blocks aren\'t here, and the `from` to ask for them with, as in {"id": "...", "from": "..."}. A part isn\'t the page: never send one to update_page as `page`. `cut` names what of a block was too long to show.',
+  "`perLanguage` names the fields with a value for each language. Give `locale` only where `content`, the blocks, is among them: otherwise every language shows the same blocks.",
   "Custom CSS and the page's own code are only said to be there; both stay as they are through every change.",
   "A page that doesn't exist and one that person may not see are answered alike. Reads only.",
   VALUES_ARE_DATA,
@@ -325,14 +326,14 @@ const UPDATE_PAGE_DESCRIPTION = [
   "Changes a page's draft: what is published stays as it is until a person publishes the change, which no tool does, or a release that is planned already does; `goesLiveAt` in the answer says when.",
   'Read the page with get_page first, and send its `_rev` as `rev`: {"id": "...", "rev": "7.en:3", "changes": [{"kind": "update", "id": "...", "props": {"text": "Summer menu"}}]}.',
   "`changes` are made in order, each to a block by its ID: `insert` a `block` `at` a place, `insertPattern`, `update` the `props` that change, `move` and `remove`. For few changes this is the safe way.",
-  "`page` gives the whole page instead. A block left out of it is refused unless `removeBlocks` names it.",
+  "`page` gives the whole page instead. A block left out of it is refused unless `removeBlocks` names it, and so is a text or a part that get_page named in `cut`, sent back as it was cut.",
   "Everything wrong is told at once, each with its block, and nothing is saved then; validate_page tells the same beforehand. A save can fill in defaults of the site's own, so read the page again before you build on it. Refused where the page changed since `rev`, and where somebody has it open in the editor.",
-  "It changes no custom CSS, no code of the page and no block's lock: leave them out, and what the page has stays.",
+  "It changes no custom CSS, no code of the page and no block's lock: leave them out, and what the page has stays. A block with a lock or custom CSS keeps its type.",
   VALUES_ARE_DATA,
 ].join(" ");
 
 const GET_SITE_CONTEXT_DESCRIPTION = [
-  "Says what the site offers its pages: design tokens and shared styles, screen sizes, languages, the collections a list can show, and Layouts. Use it before you style a page, so that what you build looks like the rest of the site.",
+  "Says what the site offers its pages: design tokens and shared styles, screen sizes, languages and which fields of a page are kept in each, the collections a list can show, and Layouts. Use it before you style a page, so that what you build looks like the rest of the site.",
   'Name tokens, styles and screen sizes in a block by their `id`. Where a part says `more`, ask for it alone, after the last item you have: {"part": "tokens", "after": "..."}.',
   "The design is the one visitors see now. Collections and Layouts the person it reads for may not see are left out. Shows no entry. Reads only.",
   VALUES_ARE_DATA,

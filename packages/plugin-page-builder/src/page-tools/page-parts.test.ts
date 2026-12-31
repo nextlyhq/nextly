@@ -141,9 +141,11 @@ describe("a page in parts", () => {
       },
       cut: [{ block: "a", at: "classes" }],
     });
-    expect(shown({ ...wide, classes }).cut.map(({ at }) => at).toSorted()).toEqual(
-      ["classes", "props"]
-    );
+    expect(
+      shown({ ...wide, classes })
+        .cut.map(({ at }) => at)
+        .toSorted()
+    ).toEqual(["classes", "props"]);
   });
 
   it("counts the names of the blocks with custom CSS among what an answer holds", () => {
