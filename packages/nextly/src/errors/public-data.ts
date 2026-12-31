@@ -439,9 +439,9 @@ export type ConnectionsEndingPublicData = {
  *
  * @experimental
  */
-export interface RunRefusedPublicData {
+export type RunRefusedPublicData = {
   readonly runRefused: true;
-}
+};
 
 /**
  * Why a save that may only leave a draft was refused, beside the refusal's words: somebody has the
