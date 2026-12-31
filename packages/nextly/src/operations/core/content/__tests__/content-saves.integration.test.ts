@@ -21,7 +21,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { recordStatements } from "../../../../__tests__/helpers/record-statements";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
-import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
+import {
+  adapterOf,
+  makeSuperAdmin,
+} from "../../../../cli/__tests__/helpers/local-people";
 import { container } from "../../../../di/container";
 import type { DocumentLockService } from "../../../../domains/document-lock";
 import { seedLiveAuthor } from "../../../../domains/releases/__tests__/helpers/live-author";
@@ -758,6 +761,8 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
   it("says when a release that is planned already publishes the draft", async () => {
     const releases = new ReleasesRepository(site.t.adapter);
     const createdBy = await seedLiveAuthor(site.t);
+    // Who planned it has to be allowed to publish, or the release stops.
+    await makeSuperAdmin(site.t, createdBy);
     const at = new Date(Date.now() + 86_400_000);
     at.setUTCMilliseconds(0);
     /** Plans the entry `entryId` to go live in `locale`, or whole. */

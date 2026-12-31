@@ -247,6 +247,9 @@ function staleRevision(
   tellsRevision: boolean
 ): NextlyError {
   const { changedBy, changedAt } = change ?? {};
+  // Who changed it isn't always known; the revision it has now is.
+  const told: StaleVersionPublicData | undefined =
+    change ?? (current === undefined ? undefined : { currentVersion: current });
   const who =
     typeof changedBy?.name === "string" ? `${changedBy.name} changed` : "";
   const when =
@@ -258,7 +261,7 @@ function staleRevision(
   return new NextlyError({
     code: "STALE_VERSION",
     publicMessage: `This change was made from revision ${rev}. ${what} ${READ_AGAIN}`,
-    ...(change === undefined ? {} : { publicData: change }),
+    ...(told === undefined ? {} : { publicData: told }),
     logContext: { reason: "content-update-stale" },
   });
 }
