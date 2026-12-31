@@ -35,6 +35,7 @@ import {
 } from "../di/register";
 import { getService } from "../di/service-access";
 import { Nextly, resetNextlyInstance } from "../direct-api/nextly";
+import { clearConnectionSources } from "../domains/connected/plugin-sources";
 import { resetEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
 import { forgetSiteEnvironmentDecisions } from "../domains/environments/current";
 import { normalizeLocalization } from "../domains/i18n/config/normalize";
@@ -70,6 +71,7 @@ import {
 } from "../init/start-in-flight";
 import { companionReadinessWarmedForTests } from "../init/warm-companion-readiness";
 import { resetDispatcherForTests } from "../route-handler/auth-handler";
+import { resetEpochForTests } from "../services/lib/rbac-epoch";
 import type { Logger } from "../services/shared";
 import { _resetEnvCache } from "../shared/lib/env";
 import type {
@@ -851,6 +853,7 @@ export async function createTestNextly(
   resetEventBus();
   clearPluginSubscriptions();
   clearPluginServices();
+  clearConnectionSources();
   resetEmailProviderRegistry();
   clearFieldTypes();
   resetFilterRegistry();
@@ -867,6 +870,11 @@ export async function createTestNextly(
   // dispatcher would answer this instance's REST requests from a closed
   // database: dropped here, the first request builds one on this instance's.
   resetDispatcherForTests();
+  // The role version is kept for the process and answered from memory for a
+  // second after it is read. This boot's database has a version of its own:
+  // left from the previous one, an answer would be kept under a version this
+  // database never had, and be read again once that second has passed.
+  resetEpochForTests();
   // Each boot is a fresh, distinct in-memory database. The schema-snapshot
   // cache is a globalThis singleton scoped to a single live DB; if left
   // warm from a prior boot it makes the runtime auto-sync skip the push
@@ -1225,6 +1233,7 @@ async function bootServices(
       resetEventBus();
       clearPluginSubscriptions();
       clearPluginServices();
+      clearConnectionSources();
       resetEmailProviderRegistry();
       clearFieldTypes();
       resetFilterRegistry();

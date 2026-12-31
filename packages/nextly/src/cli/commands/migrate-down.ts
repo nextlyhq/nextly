@@ -128,6 +128,7 @@ import {
 } from "../../domains/schema/schema-version";
 import { describeError } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
+import { lineOfLeftOut } from "../../plugins/part-states";
 import { busyTableNotices } from "../busy-table-options";
 import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
@@ -1850,6 +1851,12 @@ export async function runMigrateDown(
           filename,
           recordedSha: await recordedSha(filename),
           dialect,
+          until:
+            definition === undefined
+              ? undefined
+              : lineOfLeftOut(definition, [
+                  filename.slice(filename.lastIndexOf("/") + 1),
+                ]),
         });
       }
       const name = filename.endsWith(".sql") ? filename : `${filename}.sql`;

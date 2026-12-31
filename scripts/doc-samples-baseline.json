@@ -9,7 +9,7 @@
       "compiled": 5
     },
     "docs/ai/cache.mdx": {
-      "samples": 1,
+      "samples": 2,
       "compiled": 0
     },
     "docs/ai/index.mdx": {
@@ -293,8 +293,8 @@
       "compiled": 2
     },
     "docs/plugins/api-reference.mdx": {
-      "samples": 45,
-      "compiled": 10
+      "samples": 46,
+      "compiled": 11
     },
     "docs/plugins/auth.mdx": {
       "samples": 5,
@@ -333,10 +333,14 @@
       "compiled": 6
     },
     "docs/plugins/lifecycle.mdx": {
-      "samples": 7,
-      "compiled": 3
+      "samples": 8,
+      "compiled": 4
     },
-    "docs/plugins/mcp.mdx": {
+    "docs/plugins/mcp/allowed-hosts.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
+    "docs/plugins/mcp/index.mdx": {
       "samples": 3,
       "compiled": 3
     },
@@ -541,7 +545,9 @@
     },
     "docs/plugins/lifecycle.mdx": {
       "@04d54dd08057 error TS2304: Cannot find name 'a'.": 1,
-      "@04d54dd08057 error TS2304: Cannot find name 'b'.": 1
+      "@04d54dd08057 error TS2304: Cannot find name 'b'.": 1,
+      "reader-file @e67e1c8a66ca error TS2307: Cannot find module './routes' or its corresponding type declarations.": 1,
+      "reader-file @e67e1c8a66ca error TS2307: Cannot find module './migrations' or its corresponding type declarations.": 1
     },
     "packages/builder/README.md": {
       "@7785b09ed955 error TS2304: Cannot find name 'router'.": 1,
@@ -765,7 +771,7 @@
     "docs/plugins/declaration.mdx": {
       "reader-file @e105f98ea4fa error TS2307: Cannot find module './index' or its corresponding type declarations.": 1
     },
-    "docs/plugins/mcp.mdx": {
+    "docs/plugins/mcp/index.mdx": {
       "reader-file @63a893cc0fd4 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1,
       "reader-file @407f396022d4 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
     },

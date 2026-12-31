@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 async function site(
-  dialect: Parameters<typeof createTestNextly>[0]["dialect"]
+  dialect: NonNullable<Parameters<typeof createTestNextly>[0]>["dialect"]
 ): Promise<TestNextly> {
   t = await createTestNextly({
     dialect,

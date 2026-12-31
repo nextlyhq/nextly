@@ -10,7 +10,10 @@
  *
  * @module api/cli-sign-in-wiring
  */
-import { createCliCredentialService } from "../auth/cli-credentials/service";
+import {
+  createCliCredentialService,
+  type CliCredentialService,
+} from "../auth/cli-credentials/service";
 import { cliCredentialStore } from "../auth/cli-credentials/store";
 import { cliSignInRequestStore } from "../auth/cli-sign-in/database-store";
 import { placeSources } from "../auth/cli-sign-in/place";
@@ -53,16 +56,24 @@ function signingSecret(): string {
   return secret;
 }
 
+/**
+ * The command line's credentials, over the running site's own database and
+ * secret. Asked for once the site has started.
+ */
+export function liveCliCredentials(): CliCredentialService {
+  return createCliCredentialService({
+    store: cliCredentialStore(getService("adapter")),
+    secret: signingSecret(),
+  });
+}
+
 /** What the handlers need, from the running site. */
 async function liveDeps(): Promise<CliSignInRouteDeps> {
   await getCachedNextly();
   const adapter = getService("adapter");
   const config = getService("config");
   const secret = signingSecret();
-  const credentials = createCliCredentialService({
-    store: cliCredentialStore(adapter),
-    secret,
-  });
+  const credentials = liveCliCredentials();
   return {
     signIns: createCliSignInService({
       store: cliSignInRequestStore(adapter),

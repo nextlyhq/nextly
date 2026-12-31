@@ -316,6 +316,23 @@ describe("a phrase for every kind core declares", () => {
     }
   });
 
+  it.each([
+    [1, "revoked a connected app or device"],
+    [3, "revoked 3 connected apps and devices"],
+  ])("says that %i connections were ended", (ended, words) => {
+    const sentence = sentenceOf(
+      item({
+        type: { id: "agents", label: "Agents and AI access" },
+        kind: { id: "ai-access", label: "AI access" },
+        what: { action: "update" },
+        target: { kind: "settings", slug: "ai-access" },
+        facts: { setting: "connected-apps-and-devices", ended },
+      }),
+      names
+    );
+    expect(said(sentence)).toBe(words);
+  });
+
   it("says a change of who may connect AI apps by core's own labels, an unknown choice left out", () => {
     const changed = (from: string, to: string) =>
       said(

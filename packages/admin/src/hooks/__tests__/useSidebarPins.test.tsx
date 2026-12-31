@@ -14,6 +14,9 @@
  * A device pin the server has no room for stays on the device: the first move
  * that leaves pins over says so once, with View all pins; a later load moves
  * the leftovers only into the room the pins it read leave, without a word.
+ *
+ * The move's code is fetched only by a device that still keeps pins, and again
+ * by a later mount where it did not arrive.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -84,13 +87,29 @@ function apiError(status: number, message: string): Error {
   });
 }
 
+/** The server confirms `user` on this page. */
+async function confirm(user: string): Promise<void> {
+  const { confirmLabels } = await import(
+    "@admin/lib/device-memory/device-memory"
+  );
+  act(() =>
+    confirmLabels({ user, permissionVersion: "1", schemaVersion: "1" })
+  );
+}
+
 /**
  * The hook, from a fresh module: the move of the device's pins runs once per
  * page, and each case here is a page of its own.
  */
-async function renderPins(storageKey: string, client: QueryClient) {
+async function renderPins(
+  storageKey: string,
+  client: QueryClient,
+  /** Whom the server confirmed before the panel is drawn; null for nobody yet. */
+  person: string | null = "ana"
+) {
   vi.resetModules();
   const { useSidebarPins } = await import("../useSidebarPins");
+  if (person !== null) await confirm(person);
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -236,6 +255,136 @@ describe("moving this device's old pins to the server", () => {
     // Past the move's own answer.
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(invalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("the code of the move", () => {
+  const MOVE = "../move-this-devices-pins";
+
+  afterEach(() => vi.doUnmock(MOVE));
+
+  it("is fetched by a device that keeps old pins, and by no other", async () => {
+    const fetched = vi.fn();
+    vi.doMock(MOVE, async importOriginal => {
+      fetched();
+      return importOriginal();
+    });
+
+    const without = await renderPins(SINGLES, newClient());
+    await waitFor(() => expect(without.result.current.isLoaded).toBe(true));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(fetched).not.toHaveBeenCalled();
+    without.unmount();
+
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    await renderPins(SINGLES, newClient());
+    await waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
+  });
+
+  it("is asked for again where it did not arrive, and the pins stay until then", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const writes = vi.fn<() => Promise<unknown>>().mockResolvedValue({});
+    server.write = writes;
+    vi.doMock(MOVE, () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+
+    const first = await renderPins(SINGLES, newClient());
+    await waitFor(() => expect(first.result.current.isLoaded).toBe(true));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(writes).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(SINGLES)).toBe(
+      JSON.stringify(["homepage"])
+    );
+    first.unmount();
+
+    // The same page, without a reload: the panel is drawn once more.
+    vi.doUnmock(MOVE);
+    const { useSidebarPins } = await import("../useSidebarPins");
+    const client = newClient();
+    renderHook(() => useSidebarPins({ storageKey: SINGLES }), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(window.localStorage.getItem(SINGLES)).toBeNull()
+    );
+  });
+});
+
+describe("someone else confirmed while the move's code is on its way", () => {
+  const MOVE = "../move-this-devices-pins";
+
+  afterEach(() => vi.doUnmock(MOVE));
+
+  it("saves the earlier person's pins to nobody", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const writes = vi.fn<() => Promise<unknown>>().mockResolvedValue({});
+    server.write = writes;
+    let arrive: () => void = () => undefined;
+    const coming = new Promise<void>(resolve => (arrive = resolve));
+    const arrived = vi.fn();
+    vi.doMock(MOVE, async importOriginal => {
+      await coming;
+      arrived();
+      return importOriginal();
+    });
+
+    await renderPins(SINGLES, newClient());
+    // A host app replaced the cookie: no sign-out, so nothing was forgotten.
+    await confirm("ben");
+    arrive();
+
+    await waitFor(() => expect(arrived).toHaveBeenCalled());
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(writes).not.toHaveBeenCalled();
+  });
+});
+
+describe("whose pins this device's are", () => {
+  /** Past the fetch of the move's code and its first write. */
+  const settle = () => new Promise(resolve => setTimeout(resolve, 80));
+
+  it("sends none until the server has confirmed someone on this page", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const writes = vi.fn<() => Promise<unknown>>().mockResolvedValue({});
+    server.write = writes;
+
+    await renderPins(SINGLES, newClient(), null);
+    await settle();
+    expect(writes).not.toHaveBeenCalled();
+
+    await confirm("ana");
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+  });
+
+  it("sends none on a later page as someone else, and all once the first person is back", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const writes = vi
+      .fn<() => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("Failed to fetch"))
+      .mockResolvedValue({});
+    server.write = writes;
+    // Ana's page, whose move the server never answered.
+    const first = await renderPins(SINGLES, newClient(), "ana");
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    const second = await renderPins(SINGLES, newClient(), "ben");
+    await settle();
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem(SINGLES)).toBe(
+      JSON.stringify(["homepage"])
+    );
+    second.unmount();
+
+    await renderPins(SINGLES, newClient(), "ana");
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(window.localStorage.getItem(SINGLES)).toBeNull()
+    );
   });
 });
 

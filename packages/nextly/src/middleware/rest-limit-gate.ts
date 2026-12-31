@@ -20,8 +20,12 @@ import type {
   ApiKeyService,
 } from "../domains/auth/services/api-key-service";
 
-/** Whether a request's destination has an auth limit of its own. */
-export type RestLimitTarget = "core" | "auth";
+/**
+ * What limits a request's destination has of its own: none (`core`), an auth
+ * limit (`auth`), or a plugin route's handler that counts its signed-in callers
+ * itself (`handler`).
+ */
+export type RestLimitTarget = "core" | "auth" | "handler";
 
 /** What a key lookup answered: the key, or `null` when it does not resolve. */
 export type ResolvedApiKey = Awaited<

@@ -608,7 +608,12 @@
       // `^build` does not build them and their sources are not in this hash:
       // without the two builds and inputs below, a commit that changes only
       // the declaration check replays a cached pass of the test that runs it.
+      //
+      // Its own `build` as well: it copies the skills and templates the
+      // installer ships into this package, and without them the installer the
+      // tests start refuses to run.
       "dependsOn": [
+        "build",
         "^build",
         "build:surface-declarations",
         "nextly#build",

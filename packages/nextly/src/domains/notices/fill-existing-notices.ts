@@ -54,18 +54,10 @@ export async function fillExistingNotices(
   db: unknown,
   dialect: SupportedDialect
 ): Promise<number> {
-  const { nextlyNotices: t } = noticesTables(dialect);
+  const { t, notYetAlerts, unordered } = fromBeforeTheTabs(dialect);
   const handle = db as FillCapable;
-  const notYetAlerts = and(
-    inArray(t.kind, KINDS_WRITTEN_AS_ALERTS),
-    or(ne(t.intent, "operational"), eq(t.critical, false))
-  );
-  const unordered = isNull(t.updatedAt);
   // Counted before the writes, as rows either statement will change.
-  const [carried] = await handle
-    .select({ rows: count() })
-    .from(t)
-    .where(or(notYetAlerts, unordered));
+  const carried = await countNoticesToCarry(db, dialect);
   await handle
     .update(t)
     .set({ intent: "operational", critical: true })
@@ -74,5 +66,31 @@ export async function fillExistingNotices(
   const createdAt =
     dialect === "sqlite" ? sql`${t.createdAt} * 1000` : t.createdAt;
   await handle.update(t).set({ updatedAt: createdAt }).where(unordered);
-  return Number(carried?.rows ?? 0);
+  return carried;
+}
+
+/** How many notices `fillExistingNotices` would carry over. */
+export async function countNoticesToCarry(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<number> {
+  const { t, notYetAlerts, unordered } = fromBeforeTheTabs(dialect);
+  const [found] = await (db as FillCapable)
+    .select({ rows: count() })
+    .from(t)
+    .where(or(notYetAlerts, unordered));
+  return Number(found?.rows ?? 0);
+}
+
+/** The notices table, and the two conditions a notice from before the tabs meets. */
+function fromBeforeTheTabs(dialect: SupportedDialect) {
+  const { nextlyNotices: t } = noticesTables(dialect);
+  return {
+    t,
+    notYetAlerts: and(
+      inArray(t.kind, KINDS_WRITTEN_AS_ALERTS),
+      or(ne(t.intent, "operational"), eq(t.critical, false))
+    ),
+    unordered: isNull(t.updatedAt),
+  };
 }

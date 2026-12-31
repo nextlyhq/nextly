@@ -139,8 +139,9 @@ function trustedAsText(value: unknown): string | undefined {
 
 /**
  * Fill one field. HTML is escaped; plain text is not; a line is plain text
- * with line breaks removed. The old engine has no notion of a line, and keeps
- * the plain-text behaviour it always had.
+ * with line breaks removed, whichever engine wrote it: a value of several
+ * lines (a form's long answer) would otherwise break a subject, which is one
+ * header line.
  */
 function fill(
   source: string,
@@ -149,10 +150,11 @@ function fill(
   legacy: boolean | undefined
 ): string {
   if (legacy) {
-    return interpolateTemplate(source, data, {
+    const out = interpolateTemplate(source, data, {
       escapeHtml: context === "html",
       trusted: context === "html" ? trustedAsHtml : trustedAsText,
     });
+    return context === "line" ? out.replace(/[\r\n]+/g, " ") : out;
   }
   return renderLiquid(source, data, context);
 }

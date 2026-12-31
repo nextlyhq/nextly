@@ -1915,6 +1915,19 @@ jobs:
         if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: node scripts/check-bundle-boundaries.mjs
 
+      # nextly's build puts some packages into its own files, the Markdown
+      # parser first. Packed as a release packs it and read from the tarball:
+      # their licences are in it, and no published type names a package a site
+      # does not have. The help is asked of the build above.
+      - name: Check what nextly ships of the packages it bundles
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundled"
+          (cd packages/nextly && pnpm pack --pack-destination "$RUNNER_TEMP/bundled")
+          tar -xzf "$RUNNER_TEMP"/bundled/nextly-*.tgz -C "$RUNNER_TEMP/bundled"
+          node scripts/check-bundled-packages.mjs --package "$RUNNER_TEMP/bundled/package"
+          node scripts/check-bundled-packages.mjs --help-loads
+
       # `tsdown` alone, without the stylesheet step: the check is asked only for
       # the two kinds a development-mode build must be refused for.
       - name: The check refuses a build made in development mode
@@ -2779,10 +2792,21 @@ jobs:
   #
   # `needs: [ci]` keeps it behind the fast tests. A production build is a poor
   # way to discover a type error.
+  #
+  # A run started by hand is asked for every answer it can give, so there this
+  # job and the four behind `ci` below (`dev-reload`, `cache-components`,
+  # `scaffold-smoke`, `dev-script-smoke`) run whether `ci` passed or not. Every
+  # other event waits for it to pass, as `needs` alone does; the condition says
+  # so itself, since one that calls a status function gets no `success()` of
+  # its own. A skipped `ci` (an inert commit, or no scope decided) skips them
+  # on every event.
   e2e-production:
     name: Production browser tests
     needs: [ci]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true)
+    if: >-
+      !cancelled()
+      && (needs.ci.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.ci.result != 'skipped'))
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true))
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -2917,6 +2941,10 @@ jobs:
   dev-reload:
     name: Dev reload applies a saved schema edit
     needs: [ci]
+    # See `e2e-production`.
+    if: >-
+      !cancelled()
+      && (needs.ci.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.ci.result != 'skipped'))
     runs-on: ubuntu-latest
     # Whether its test ran: the Decide step below skips it for a commit that
     # cannot affect it, and the job still succeeds. The job that reports main's
@@ -3006,6 +3034,10 @@ jobs:
   cache-components:
     name: Playground builds and serves under Cache Components
     needs: [ci]
+    # See `e2e-production`.
+    if: >-
+      !cancelled()
+      && (needs.ci.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.ci.result != 'skipped'))
     runs-on: ubuntu-latest
     # Whether its check ran; see `dev-reload`.
     outputs:
@@ -3194,10 +3226,14 @@ jobs:
   # Cross-platform smoke test for the scaffolder. Catches Windows path
   # separator bugs and macOS-specific issues that only surface in fresh
   # installs. Runs after the main `ci` job to avoid wasting minutes when
-  # the core tree is broken.
+  # the core tree is broken, except in a run started by hand.
   scaffold-smoke:
     name: Scaffold smoke (${{ matrix.os }})
     needs: [changes, ci]
+    # See `e2e-production`.
+    if: >-
+      !cancelled()
+      && (needs.ci.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.ci.result != 'skipped'))
     runs-on: ${{ matrix.os }}
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -3394,6 +3430,10 @@ jobs:
   dev-script-smoke:
     name: Dev script starts every watcher (${{ matrix.os }})
     needs: [changes, ci]
+    # See `e2e-production`.
+    if: >-
+      !cancelled()
+      && (needs.ci.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.ci.result != 'skipped'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
