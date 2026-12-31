@@ -61,6 +61,9 @@ for (const state of REMOVED_STATES) {
     if (entry === undefined) throw new Error(`[e2e] ${state} was not staged`);
 
     await gotoAdmin(page, "/builder/singles");
+    // By name: the list shows ten to a page, and the staged Singles with the
+    // playground's own are more than that.
+    await page.getByPlaceholder("Search singles").fill(entry.single.label);
     const listed = page
       .locator("main")
       .getByText(entry.single.label, { exact: true })
