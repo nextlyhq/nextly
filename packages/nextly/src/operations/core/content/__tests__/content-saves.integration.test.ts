@@ -305,6 +305,17 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     expect(JSON.stringify([dry, made])).not.toMatch(/filedBy|shelf/);
   });
 
+  it("still needs a text of nothing but spaces, as publishing does", async () => {
+    const input = {
+      collection: PAPERS,
+      fields: { title: "Blank", summary: " \n " },
+    };
+    const dry = await site.run(ed, "content.create", input, { dryRun: true });
+    expect((dry.result as SavedOutput).missing).toEqual(["summary"]);
+    const made = savedBy(await site.run(ed, "content.create", input));
+    expect(made.missing).toEqual(["summary"]);
+  });
+
   it("foretells a new entry without a default that a rule takes from it, as still needed", async () => {
     const input = { collection: SIGNED, fields: { title: "New" } };
     const dry = await site.run(ed, "content.create", input, { dryRun: true });

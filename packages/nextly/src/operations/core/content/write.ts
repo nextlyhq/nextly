@@ -678,24 +678,33 @@ function whatIsSaved({ named, names, before, locale }: Looked): string {
   return locale.locale === undefined ? what : `${what} in ${locale.locale}`;
 }
 
-/** How many texts that would go for good a plan has a line for; its `forGood` names them all. */
+/** How many texts that would go for good a plan has a line for, where nobody is asked about them. */
 const FOR_GOOD_LINES = 100;
 
-/** A plan's lines about the texts that would go for good, the last one counting those left out. */
+/**
+ * A plan's lines about the texts that would go for good. Whoever is asked about them is shown each.
+ * Otherwise the last line counts those left out, whose places the answer's `forGood` has.
+ */
 function forGoodLines(
   forGood: readonly TextForGood[],
   isAsked: boolean
 ): string[] {
-  const lines = forGood
-    .slice(0, FOR_GOOD_LINES)
-    .map(
+  if (isAsked) {
+    return forGood.map(
       ({ path, message, saysNow }) =>
-        `${placeIn(path)}: ${message} ${isAsked ? `It says now: ${saysNow}` : "The run needs --replace-for-good for it, given at a terminal."}`
+        `${placeIn(path)}: ${message} It says now: ${saysNow}`
     );
-  const more = forGood.length - lines.length;
-  return more > 0
-    ? [...lines, `And ${more} more like these. The answer names each.`]
-    : lines;
+  }
+  const more = forGood.length - FOR_GOOD_LINES;
+  return [
+    ...forGood
+      .slice(0, FOR_GOOD_LINES)
+      .map(
+        ({ path, message }) =>
+          `${placeIn(path)}: ${message} The run needs --replace-for-good for it, given at a terminal.`
+      ),
+    ...(more > 0 ? [`And ${more} more like these.`] : []),
+  ];
 }
 
 /** What the save would do, from the same look the save itself makes first. */

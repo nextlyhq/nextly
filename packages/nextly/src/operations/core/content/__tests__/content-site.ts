@@ -397,6 +397,7 @@ const collections = [
       text({ name: "title" }),
       richText({ name: "body" }),
       richText({ name: "aside" }),
+      repeater({ name: "parts", fields: [richText({ name: "words" })] }),
     ],
   }),
   defineCollection({

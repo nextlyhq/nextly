@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { recordStatements } from "../../../../__tests__/helpers/record-statements";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { adapterOf } from "../../../../cli/__tests__/helpers/local-people";
+import { SitePlanSchema } from "../../../../cli/door-client/site-run";
 import { Nextly } from "../../../../direct-api/nextly";
 import { NextlyError } from "../../../../errors/nextly-error";
 import {
@@ -994,6 +995,44 @@ describe.each(getConfiguredTestDialects())(
       expect(errors.map(({ path, code }) => [path, code])).toEqual([
         ["fields.aside", "TEXT_NOT_KEPT"],
       ]);
+    });
+
+    it("tells a site's caller of hundreds of texts that would go, and whoever is asked of each", async () => {
+      const count = 520;
+      const parts = Array.from({ length: count + 1 }, (_, at) => ({
+        words: plain(`Part ${at}.`),
+      }));
+      const id = await made(LOOSE, { title: "T", parts, status: "draft" });
+      const now = JSON.parse(await stored(LOOSE, id)) as {
+        parts: { id: string }[];
+      };
+      const [first, ...rest] = now.parts;
+      const change = {
+        fields: { parts: [{ id: first.id }] },
+        removeRows: rest.map(row => row.id),
+      };
+      const dry = await update(LOOSE, id, change, { dryRun: true });
+      expect(dry.status).toBe("planned");
+      const { plan, result } = dry;
+      // As the command line reads a site's answer.
+      expect(SitePlanSchema.safeParse(plan).error).toBeUndefined();
+      expect(plan?.steps.at(-1)).toBe(`And ${count - 100} more like these.`);
+      expect((result as SavedOutput).forGood).toHaveLength(count);
+      const asked = await site.run(
+        ed,
+        "content.update",
+        {
+          collection: LOOSE,
+          id,
+          rev: (await read(LOOSE, id))._rev,
+          ...change,
+          replaceForGood: true,
+        },
+        { dryRun: true }
+      );
+      expect(
+        asked.plan?.steps.filter(step => step.includes("It says now"))
+      ).toHaveLength(count);
     });
 
     it("looks for many texts in the versions with as many statements as for two", async () => {
