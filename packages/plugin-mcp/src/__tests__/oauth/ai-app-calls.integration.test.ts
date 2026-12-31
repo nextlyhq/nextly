@@ -511,7 +511,7 @@ describe.each(getConfiguredTestDialects())(
       };
       const table = (await registry.getSingleBySlug("imprint"))?.tableName;
       await handle.adapter.executeQuery(
-        `DROP TABLE ${String(table)}${dialect === "postgresql" ? " CASCADE" : ""}`
+        `ALTER TABLE ${String(table)} RENAME TO ${String(table)}_away`
       );
       // The control: whoever may read it is told something else.
       await expect(stateOf("imprint")).rejects.not.toMatchObject({
