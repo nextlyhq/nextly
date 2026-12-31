@@ -92,9 +92,22 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
 /** The registry upsert a migration file carries for a Single. */
 const upsertOf = (slug: string, dialect: TestDialect, label = slug): string =>
   buildSingleMetadataUpsert(
-    { slug, label, fields: [{ name: "title", type: "text" }] } as never,
+    {
+      slug,
+      labels: { singular: label, plural: label },
+      fields: [{ name: "title", type: "text" }],
+    } as never,
     dialect as never
   );
+
+/**
+ * A ledger write that fails: it runs in the unit's transaction once every
+ * statement has, so the unit rolls back after its changes were read. A
+ * statement that fails would stop the unit before that, and prove nothing of
+ * when the events go.
+ */
+const ledgerFails = (): Promise<void> =>
+  Promise.reject(new Error("the ledger write fails"));
 
 async function labelOf(
   t: TestNextly,
@@ -181,13 +194,11 @@ describeEachDialect("a Single a migration file's SQL registers", dialect => {
     await expect(
       runMigrationStatements(
         t.adapter,
-        [
-          upsertOf(slug, dialect, "Front page"),
-          "SELECT * FROM smf_no_such_table",
-        ],
-        { source: "0002_fails.sql", transaction: true }
+        [upsertOf(slug, dialect, "Front page")],
+        { source: "0002_fails.sql", transaction: true },
+        ledgerFails
       )
-    ).rejects.toThrow();
+    ).rejects.toThrow("the ledger write fails");
 
     expect(await labelOf(t, slug)).toBe(slug);
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -200,10 +211,11 @@ describeEachDialect("a Single a migration file's SQL registers", dialect => {
     await expect(
       runMigrationStatements(
         t.adapter,
-        [upsertOf(slug, dialect), "SELECT * FROM smf_no_such_table"],
-        { source: "0001_fails.sql", transaction: true }
+        [upsertOf(slug, dialect)],
+        { source: "0001_fails.sql", transaction: true },
+        ledgerFails
       )
-    ).rejects.toThrow();
+    ).rejects.toThrow("the ledger write fails");
 
     expect(await registered(t, slug)).toBe(false);
     await new Promise(resolve => setTimeout(resolve, 50));
