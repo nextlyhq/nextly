@@ -372,12 +372,48 @@ refused; index fewer, or narrower, fields. An explicit `name` may be at most
 
 ### `endpoints`
 
-| | |
-|---|---|
-| **Type** | `CustomEndpoint[]` |
-| **Default** | `undefined` |
+Refused. A collection that sets `endpoints`, with any value, is refused, naming the collection and pointing here: an app that declares it with `defineCollection()` does not start, and every `nextly` command stops. (A collection written as a plain object is warned of at a start, as any problem with one is, and refused by every command.) No route ever served them. Nothing called these handlers, so a request to their path was answered as if they were not there, and any checks a handler held quietly did not exist. The option is no longer in the collection config's type, so the type check reports it as well. `CustomEndpoint` and `HttpMethod` are still exported, marked deprecated, so code that names them keeps compiling.
 
-`defineCollection()` accepts and type-checks `endpoints`, each `{ path, method, handler }`, but no route serves them: neither the REST handler nor any other route calls these handlers, so a request to their path is answered as if they were not there. For logic of your own, add a Next.js route handler in your app and read and write through the [Direct API](/docs/api-reference/direct-api).
+Add the route to your app instead, as a Next.js route handler that reads and writes the collection through the [Direct API](/docs/api-reference/direct-api) as the signed-in caller. It goes through your app's own router, and with `overrideAccess: false` and the caller as `user`, the caller's permissions and the collection's access rules decide what it may read and write, as they do in the admin:
+
+```typescript
+// app/api/posts/feature/route.ts
+import { getNextly } from "nextly";
+import { getSession } from "nextly/auth";
+
+import config from "../../../../nextly.config";
+
+export async function POST(req: Request) {
+  const nextly = await getNextly({ config });
+  const session = await getSession(req, process.env.NEXTLY_SECRET ?? "");
+  if (!session.authenticated) {
+    return Response.json({ error: "Not authenticated" }, { status: 401 });
+  }
+  const user = { id: session.user.id };
+  const { id } = (await req.json()) as { id: string };
+
+  const post = await nextly.findByID({
+    collection: "posts",
+    id,
+    overrideAccess: false,
+    user,
+  });
+  if (!post) {
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const updated = await nextly.update({
+    collection: "posts",
+    id,
+    data: { featured: true, _rev: post._rev },
+    overrideAccess: false,
+    user,
+  });
+  return Response.json({ item: updated.item });
+}
+```
+
+Reading a session checks the account in the database, so the route starts Nextly first with `getNextly({ config })`; see [Authentication](/docs/guides/authentication).
 
 ### `custom`
 
