@@ -13,6 +13,7 @@
 import {
   DEFAULT_LIMITS,
   DOCUMENT_FORMAT_VERSION,
+  isPlainRecord,
   migrateDocument,
   type BlockDocument,
   type DocumentLimits,
@@ -234,18 +235,35 @@ export async function storedRow(
     : {};
 }
 
+/** Whether `nodes` is a list of blocks all the way down: each with its ID and props, and lists in its slots. */
+function areBlocks(nodes: unknown): boolean {
+  const lists: unknown[] = [nodes];
+  while (lists.length > 0) {
+    const list = lists.pop();
+    if (!Array.isArray(list)) return false;
+    for (const node of list as unknown[]) {
+      if (!isPlainRecord(node) || typeof node.id !== "string") return false;
+      if (!isPlainRecord(node.props)) return false;
+      if (node.slots === undefined) continue;
+      if (!isPlainRecord(node.slots)) return false;
+      for (const inside of Object.values(node.slots)) lists.push(inside);
+    }
+  }
+  return true;
+}
+
 /**
  * The blocks of `row`, each at its block's present version, as the editor opens them: what a coding
  * tool is shown is what the blocks' descriptions say, and what it sends back is compared with it.
- * Refused where something is there that holds no list of blocks: read as an empty page, all of it would
- * go with the first block put there.
+ * Refused where something is there that can't be read as blocks: read without it, that would go with
+ * the first change.
  */
 export function documentIn(
   row: Readonly<Record<string, unknown>>,
   def: Definition
 ): BlockDocument {
   const stored = blocksDocumentOf(row, PAGES_CONTENT_FIELD);
-  if (stored !== null) {
+  if (stored !== null && areBlocks(stored.nodes)) {
     return migrateDocument(stored, def.blocks.migrationSource()).doc;
   }
   const value = row[PAGES_CONTENT_FIELD];

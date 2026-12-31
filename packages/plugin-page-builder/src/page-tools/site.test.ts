@@ -96,6 +96,13 @@ describe("the blocks of a stored page", () => {
     for (const content of [
       { formatVersion: 1, kind: "page" },
       { ...page, nodes: { a: nodes[0] } },
+      { ...page, nodes: [...nodes, null] },
+      { ...page, nodes: ["words"] },
+      { ...page, nodes: [{ ...nodes[0], id: undefined }] },
+      { ...page, nodes: [{ ...nodes[0], props: null }] },
+      { ...page, nodes: [{ ...nodes[0], slots: { children: "words" } }] },
+      { ...page, nodes: [{ ...nodes[0], slots: { children: [null] } }] },
+      { ...page, nodes: [{ ...nodes[0], slots: [] }] },
       [],
       "<p>Written before</p>",
       7,
