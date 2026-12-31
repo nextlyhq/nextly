@@ -290,6 +290,28 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     expect(writes).toEqual([]);
   });
 
+  it("makes an entry, or a Single's first document, of nothing but its defaults", async () => {
+    const empty = { collection: PAPERS, fields: {} };
+    const planned = await site.run(ed, "content.create", empty, {
+      dryRun: true,
+    });
+    expect(planned.status).toBe("planned");
+    expect(planned.plan?.steps.join("\n")).not.toContain("Save nothing");
+    const result = savedBy(await site.run(ed, "content.create", empty));
+    expect(result.saved).toBe("draft");
+    expect(await stored(PAPERS, String(result.id))).toMatchObject({
+      status: "draft",
+    });
+
+    // Looked at alone, so the Single stays unopened for what follows.
+    const single = { single: BLANK, rev: "new", fields: {} };
+    const first = await site.run(ed, "content.update", single, {
+      dryRun: true,
+    });
+    expect(first.status).toBe("planned");
+    expect(first.plan?.steps.join("\n")).not.toContain("Save nothing");
+  });
+
   it("changes a Single, and makes the first draft of one nobody has opened", async () => {
     await site.t.nextly.updateSingle({
       slug: BANNER,
