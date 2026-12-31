@@ -509,6 +509,29 @@ describe("somebody else's change in between", () => {
   });
 });
 
+describe("a new read that fails", () => {
+  it("is told, and leaves ticks not saved yet where they are", async () => {
+    const queryClient = createTestQueryClient();
+    read
+      .mockResolvedValueOnce(viewOf({ who: "default" }))
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    render(<WhoMayConnect />, { queryClient });
+    await screen.findByRole("radiogroup");
+    fireEvent.click(radio("Chosen roles"));
+    fireEvent.click(tickOf("Parts manager"));
+    await act(() => queryClient.refetchQueries());
+    expect(await screen.findByText(WORDS.loadFailed)).toBeTruthy();
+    expect(ticked()).toContain("Parts manager");
+
+    read.mockResolvedValue(viewOf({ who: "default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(WORDS.loadFailed)).toBeNull()
+    );
+    expect(ticked()).toContain("Parts manager");
+  });
+});
+
 describe("a change that wasn't confirmed", () => {
   it("says so where the setting has changed since, and claims nothing", async () => {
     read

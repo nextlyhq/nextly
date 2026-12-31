@@ -64,7 +64,9 @@ export function WhoMayConnect(): JSX.Element {
       }
     >
       {setting.isError ? (
-        <div role="alert" className="flex flex-col items-start gap-3">
+        // Above what was read before, not in its place: ticks that aren't
+        // saved yet are kept there.
+        <div role="alert" className="mb-3 flex flex-col items-start gap-3">
           <p className="text-sm text-destructive">
             {WHO_MAY_CONNECT_WORDS.loadFailed}
           </p>
@@ -76,12 +78,13 @@ export function WhoMayConnect(): JSX.Element {
             {AI_ACCESS_WORDS.retry}
           </Button>
         </div>
-      ) : setting.data === undefined ? (
+      ) : null}
+      {setting.data !== undefined ? (
+        <Control view={setting.data} labelledBy={labelId} />
+      ) : setting.isError ? null : (
         <p role="status" className="text-sm text-muted-foreground">
           {WHO_MAY_CONNECT_WORDS.loading}
         </p>
-      ) : (
-        <Control view={setting.data} labelledBy={labelId} />
       )}
     </FieldRow>
   );
