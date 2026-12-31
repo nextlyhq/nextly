@@ -88,7 +88,8 @@ describe.each(getConfiguredTestDialects())("tool calls' rows (%s)", dialect => {
 
   it("stay out of the dashboard's feed, which an owner is shown all of", async () => {
     const site = await boot();
-    const owner = await account(site, "owner", "Owner", minute(1));
+    const owner = "owner";
+    await account(site, owner, "Owner", minute(1));
     await makeSuperAdmin(site, owner);
     await site.adapter.insert("activity_log", {
       id: "a-change",

@@ -197,8 +197,15 @@ export interface PipelineSteps {
     handed: HandedAnswer,
     answer: ModelAnswer
   ): Promise<void>;
-  /** Hands the result where the task says; answers what goes back to core. */
-  result(run: PipelineRun, handed: HandedAnswer): Promise<unknown>;
+  /**
+   * Hands the result where the task says; answers what goes back to core.
+   * `checked` is the answer as core's check was handed it.
+   */
+  result(
+    run: PipelineRun,
+    handed: HandedAnswer,
+    checked: unknown
+  ): Promise<unknown>;
   /** Records the run, however it ended; answers what the record made of it. */
   usage(record: RunRecord): Promise<RecordedRun>;
 }

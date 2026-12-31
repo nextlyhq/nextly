@@ -60,7 +60,9 @@ vi.mock("../../di/container", () => {
   };
 });
 
-const CREDENTIAL = "ncc_0123456789abcdef0123456789abcdef";
+const CREDENTIAL = `ncc_${"0123456789abcdef".repeat(2)}`;
+/** The shape of an API key, made of plain words: no key. */
+const KEY_SHAPED = ["nx_live", "0a1b2c3d4e5f", "secret"].join("_");
 const REQUEST = "5b1c7f0e-9f0a-4b7e-8a52-0f6d3c1e2a4b";
 
 const APP: ToolCaller = {
@@ -177,7 +179,7 @@ describe("a tool call's row", () => {
       APP,
       callOf({
         tool: "not a tool",
-        inputs: ["document", "my secret value", "nx_live_0a1b2c3d4e5f_secret"],
+        inputs: ["document", "my secret value", KEY_SHAPED],
         otherInputs: 2,
         reason: "it said: my secret",
         requestId: "whatever I like",

@@ -179,6 +179,10 @@ export interface AIRunTarget {
   collection: string;
   /** The entry, when the run is about one. */
   id?: string;
+  /** The entry's field a result kept as a draft is written to, spelled as the collection spells it. */
+  field?: string;
+  /** The language of the run: the site's default one, which none also means. Another is refused. */
+  locale?: string;
 }
 
 /** @experimental An agent acting for the person, recorded with the run. */
@@ -403,6 +407,34 @@ export interface AICheckedAnswer {
   readonly value: unknown;
 }
 
+/** @experimental What a run's draft holds of the task's result. */
+export interface AIRunDraftSaved {
+  /**
+   * What the person may not change, left as it was while the rest was saved: each part by its name
+   * (`items.price`), or by the name of what holds it where they aren't shown it. Never a value.
+   */
+  readonly keptBack: readonly string[];
+}
+
+/**
+ * @experimental Where the run of a task whose result is a draft keeps it: one field of one entry,
+ * judged before the provider was asked.
+ */
+export interface AIRunDraft {
+  /**
+   * The entry as the run's person would edit it, any waiting draft in place and relationships as
+   * ids, read when the run was admitted. A save made since refuses the draft, so what the model is
+   * told of the entry comes from here.
+   */
+  readonly entry: AIRunDocument;
+  /**
+   * Save the task's result, made from `answer` once core's own check passes it, as the person's
+   * draft. Refused, with nothing saved, where it would change what visitors see, where the entry was
+   * saved meanwhile, where nothing the person may change is left, and once the run has ended.
+   */
+  save(answer: unknown): Promise<AIRunDraftSaved>;
+}
+
 /** @experimental What core hands the provider for one run. */
 export interface AIProviderRunRequest {
   task: AITaskRef;
@@ -485,6 +517,18 @@ export interface AIProviderRunRequest {
    * core holds no declaration for.
    */
   checkAnswer?(output: unknown): Promise<AICheckedAnswer>;
+  /**
+   * @experimental Where the run keeps its result: set only for a task whose result goes to a draft.
+   * The provider saves it once; a run that ends without is failed by core.
+   */
+  draft?: AIRunDraft;
+  /**
+   * @experimental Tell core what the run has used, for a run that is about to fail after a model
+   * answered: a run that throws hands back no outcome, and its usage event carries what was told
+   * here. Not needed where the run hands back its outcome, whose usage is the one recorded. Says
+   * nothing of the failure, which core passes on as it was thrown. Absent on a stream and a probe.
+   */
+  used?(usage: AIRunUsage): void;
   /**
    * @experimental Ask again whether the run's caller still stands as
    * authentication would judge them now: their API key not revoked, expired

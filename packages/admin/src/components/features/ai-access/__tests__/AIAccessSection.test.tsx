@@ -47,6 +47,12 @@ vi.mock("@admin/components/ui/toaster", () => ({
   toast: { success: toastSuccess, error: vi.fn() },
 }));
 
+// The setting under the level has a file of its own; here it says only that it
+// is drawn.
+vi.mock("../WhoMayConnect", () => ({
+  WhoMayConnect: () => <p>who may connect</p>,
+}));
+
 import { AI_ACCESS_LEVEL_LINES } from "../ai-access-words";
 import * as AI_ACCESS_WORDS from "../ai-access-words";
 import { AIAccessSection } from "../AIAccessSection";
@@ -89,7 +95,7 @@ describe("for someone who may not change it", () => {
   it("shows the level, what it lets agents do and who may change it, and no control", async () => {
     // Every grant but the one that changes it.
     reader.granted = ["read-settings", "update-settings"];
-    read.mockResolvedValue(at("drafts"));
+    read.mockResolvedValue({ ...at("drafts"), aiAppsCanConnect: true });
     render(<AIAccessSection />);
 
     expect(await screen.findByText("Drafts")).toBeTruthy();
@@ -98,10 +104,36 @@ describe("for someone who may not change it", () => {
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText("Full")).toBeNull();
+    // Nor who may connect AI apps, though the answer said that they can.
+    expect(screen.queryByText("who may connect")).toBeNull();
   });
 });
 
 describe("for someone who manages AI access", () => {
+  it("has who may connect AI apps under the level where they can connect, also once the level is changed", async () => {
+    const view = { ...at("drafts"), aiAppsCanConnect: true };
+    read.mockResolvedValue(view);
+    render(<AIAccessSection />);
+    expect(await screen.findByText("who may connect")).toBeTruthy();
+    change.mockResolvedValue({ ...view, level: "read-only" });
+    fireEvent.click(radio("Read only"));
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledOnce());
+    expect(screen.getByText("who may connect")).toBeTruthy();
+  });
+
+  it.each([
+    ["says they can't", { aiAppsCanConnect: false }],
+    ["doesn't say", {}],
+  ])(
+    "has only the level where AI apps can't connect: the server %s",
+    async (_, said) => {
+      read.mockResolvedValue({ ...at("drafts"), ...said });
+      render(<AIAccessSection />);
+      await screen.findByRole("radiogroup", { name: AI_ACCESS_WORDS.label });
+      expect(screen.queryByText("who may connect")).toBeNull();
+    }
+  );
+
   it("lists the four levels, each described by its line, the stored one chosen", async () => {
     await manageAt("read-only");
     const names = ["Off", "Read only", "Drafts", "Full"];

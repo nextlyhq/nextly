@@ -606,7 +606,23 @@ describe.each(getConfiguredTestDialects())(
       for (const { key } of [plain, marked]) {
         await send(install, bearer(key), callOf(1, "get_initial_context"));
       }
-      await send(install, install.owner, callOf(1, "get_initial_context"));
+      // A browser's session is taken from a page of the site itself alone.
+      const inBrowser = await install.handlers.POST(
+        new Request(`${ISSUER}/admin/api/mcp`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": "2025-11-25",
+            host: HOST,
+            ...install.owner,
+          },
+          body: JSON.stringify(callOf(1, "get_initial_context")),
+        }),
+        params("mcp")
+      );
+      expect(inBrowser.status).toBe(200);
+      await inBrowser.text();
 
       const rows = await rowsOf(install);
       const agent = { agentName: "an agent", door: "chat-app", action: "read" };
