@@ -827,3 +827,49 @@ describe("what a route declares reaching it takes", () => {
     ).toBeNull();
   });
 });
+
+describe("a route that takes AI apps' passes", () => {
+  const acceptsPass: NonNullable<PluginRoute["acceptsPass"]> = {
+    actsOnlyThroughAgent: true,
+    audience: () => null,
+    stands: async () => true,
+    challenge: () => "Bearer",
+  };
+  const problem = (over: object) =>
+    validateRouteOptions(route(over as Partial<PluginRoute>));
+
+  it("is accepted with its author's word that the handler acts through the agent alone", () => {
+    expect(problem({ checksAccess: true, acceptsPass })).toBeNull();
+  });
+
+  it("is refused without that word, so none takes a pass by accident", () => {
+    for (const word of [undefined, false, "true"]) {
+      expect(
+        problem({
+          checksAccess: true,
+          acceptsPass: { ...acceptsPass, actsOnlyThroughAgent: word },
+        })
+      ).toContain("actsOnlyThroughAgent: true");
+    }
+    expect(problem({ checksAccess: true, acceptsPass: null })).toContain(
+      "actsOnlyThroughAgent: true"
+    );
+  });
+
+  it("is refused where the handler doesn't judge each caller, or a part is missing", () => {
+    expect(
+      problem({ requiredPermission: "read-posts", acceptsPass })
+    ).toContain("checksAccess: true");
+    expect(problem({ siteWide: false, acceptsPass })).toContain(
+      "checksAccess: true"
+    );
+    for (const part of ["audience", "stands", "challenge"]) {
+      expect(
+        problem({
+          checksAccess: true,
+          acceptsPass: { ...acceptsPass, [part]: undefined },
+        })
+      ).toContain(`acceptsPass.${part}`);
+    }
+  });
+});

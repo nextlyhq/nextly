@@ -478,3 +478,38 @@ describe("reaches the same route the warm registry would", () => {
     );
   });
 });
+
+describe("a route that takes AI apps' passes, asked before the app has started", () => {
+  const door = (capabilities?: object) =>
+    [
+      {
+        name: "@acme/door",
+        ...(capabilities ? { capabilities } : {}),
+        contributes: {
+          routes: [
+            {
+              method: "POST",
+              path: "/door",
+              mount: "root",
+              checksAccess: true,
+              acceptsPass: {},
+            },
+          ],
+        },
+      },
+    ] as never;
+  const asked = (plugins: never) =>
+    pluginRouteBootDecision(
+      plugins,
+      { method: "POST", path: "/door", hasCredential: false },
+      "root"
+    ).kind;
+
+  it("starts it for a caller with nothing where the site lists the plugin, so it is told where to sign in", () => {
+    expect(asked(door({ auth: { aiAppPasses: true } }))).toBe("boot");
+  });
+
+  it("refuses that caller without a start anywhere else, as any route does", () => {
+    expect(asked(door())).toBe("authRequired");
+  });
+});

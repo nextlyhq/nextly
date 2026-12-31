@@ -399,6 +399,23 @@ export class CollectionsHandler {
     return this.entryService.canUpdateEntry(params);
   }
 
+  /** Fills the slug and the title in `data`, in place, as a create of it does. */
+  async fillSlugAndTitle(params: {
+    collectionName: string;
+    data: Record<string, unknown>;
+    locale?: string;
+  }): Promise<void> {
+    return this.entryService.fillSlugAndTitle(params);
+  }
+
+  /** Whether a save that names no status keeps the entry, or a new one, a draft. */
+  async saveKeepsDraft(params: {
+    collectionName: string;
+    entryId?: string;
+  }): Promise<boolean> {
+    return this.entryService.saveKeepsDraft(params);
+  }
+
   /**
    * Whether this user may update the entry, and the same of its row once a
    * transaction has locked it. See the mutation service.

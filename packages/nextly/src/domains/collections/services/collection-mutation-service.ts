@@ -10075,6 +10075,56 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * What a create that is not on a caller's transaction fills its slug and
+   * title by (`applyGeneratedSlugAndTitle`): whether an address is taken, in
+   * the language the write stores where the slug is kept per language;
+   * whether an untitled draft keeps its title empty; and whether it waits for
+   * its address.
+   */
+  private slugAndTitleRules(
+    collection: unknown,
+    fields: FieldDefinition[],
+    { collectionName, locale }: { collectionName: string; locale?: string }
+  ) {
+    return {
+      isSlugTaken: (slug: string) =>
+        this.checkFieldUniqueness(collectionName, "slug", slug, locale ?? null),
+      keepsEmptyTitle: this.keepsEmptyTitle(collection, fields, collectionName),
+      waitsForAddress: this.waitsForAddress(collection, fields, collectionName),
+    };
+  }
+
+  /**
+   * Fills the slug and the title in `data`, in place, as a create of it does
+   * before the field rules and the validation judge it. Writes nothing.
+   *
+   * @experimental
+   */
+  async fillSlugAndTitle(params: {
+    collectionName: string;
+    data: Record<string, unknown>;
+    /** The language the create stores. */
+    locale?: string;
+  }): Promise<void> {
+    const { collectionName, data } = params;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    const { isSlugTaken, keepsEmptyTitle, waitsForAddress } =
+      this.slugAndTitleRules(
+        collection,
+        collectionFields(collection),
+        this.inConfiguredLocale(params)
+      );
+    await this.applyGeneratedSlugAndTitle(
+      data,
+      isSlugTaken,
+      collectionName,
+      keepsEmptyTitle,
+      waitsForAddress
+    );
+  }
+
+  /**
    * Whether a create stores an empty title empty rather than filling it from
    * the slug (`applyGeneratedSlugAndTitle`): where the collection has
    * Draft/Published, so publishing refuses the empty title, and its title is
@@ -10819,26 +10869,9 @@ export class CollectionMutationService extends BaseService {
         });
       }
 
-      // In the language the write stores, where the slug is kept per language.
-      const isSlugTaken = (slug: string) =>
-        this.checkFieldUniqueness(
-          params.collectionName,
-          "slug",
-          slug,
-          params.locale ?? null
-        );
-      // Whether an untitled draft keeps its title empty, and whether it waits
-      // for its address: read once for generation and each later re-sanitize.
-      const keepsEmptyTitle = this.keepsEmptyTitle(
-        collection,
-        fields,
-        params.collectionName
-      );
-      const waitsForAddress = this.waitsForAddress(
-        collection,
-        fields,
-        params.collectionName
-      );
+      // Read once for generation and each later re-sanitize.
+      const { isSlugTaken, keepsEmptyTitle, waitsForAddress } =
+        this.slugAndTitleRules(collection, fields, params);
       // The definition the kept data was made for.
       const madeFor = await tries.once("definition", () =>
         loadedRegistryRowOf(collection)
@@ -16949,6 +16982,30 @@ export class CollectionMutationService extends BaseService {
       params.locale
     );
     return denied === null;
+  }
+
+  /**
+   * Whether a save that names no status keeps the entry a draft, a new one
+   * where none is named, so its required fields may wait for publishing: the
+   * save's own answer ({@link writeKeepsDraft}).
+   *
+   * @experimental
+   */
+  async saveKeepsDraft(params: {
+    collectionName: string;
+    entryId?: string;
+  }): Promise<boolean> {
+    const { collectionName, entryId } = params;
+    return this.writeKeepsDraft(
+      await this.collectionService.getCollection(collectionName),
+      undefined,
+      entryId === undefined
+        ? undefined
+        : async () => {
+            const row = await this.storedEntry(collectionName, entryId);
+            return row && this.storedLiveStatus(collectionName, entryId, row);
+          }
+    );
   }
 
   /**

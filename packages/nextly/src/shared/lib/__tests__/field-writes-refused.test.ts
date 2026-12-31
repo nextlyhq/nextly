@@ -26,8 +26,8 @@ const refuse = { update: () => false };
 
 afterEach(() => clearFieldFunctions());
 
-/** What is refused of `data`, and how often its writer's own reading of the document was asked for. */
-async function refusedOf(data: Doc, shown: Doc) {
+/** Where `data` is refused, and how often its writer's own reading of the document was asked for. */
+async function placesIn(data: Doc, shown: Doc | "none") {
   const read = vi.fn(async () => shown);
   const refused = await fieldWritesRefused(
     {
@@ -40,7 +40,16 @@ async function refusedOf(data: Doc, shown: Doc) {
     },
     read
   );
-  return { refused: [...refused], reads: read.mock.calls.length };
+  return { refused, reads: read.mock.calls.length };
+}
+
+/** The same, each field by its names alone and once, whichever rows send it. */
+async function refusedOf(data: Doc, shown: Doc) {
+  const { refused, reads } = await placesIn(data, shown);
+  const names = refused.map(place =>
+    place.filter(step => typeof step === "string").join(".")
+  );
+  return { refused: [...new Set(names)], reads };
 }
 
 /** `count` rows, each with a price of its own and two parts priced alike. */
@@ -120,6 +129,51 @@ describe("what a write's field rules refuse in a list", () => {
         { items: rowsOf(2) }
       )
     ).toEqual({ refused: ["items.price"], reads: 1 });
+  });
+
+  it("says which row a field stands in, by its place in the list as it was sent", async () => {
+    registerFieldFunctions("collection", "pages", [
+      {
+        name: "items",
+        fields: [
+          { name: "price", access: refuse },
+          { name: "size", fields: [{ name: "price", access: refuse }] },
+        ],
+      },
+    ]);
+    const [first, second] = rowsOf(2);
+
+    expect(
+      await placesIn(
+        {
+          items: [
+            null,
+            { ...second, price: 7 },
+            "text",
+            first,
+            { price: 8, size: { price: 9 } },
+          ],
+        },
+        { items: rowsOf(2) }
+      )
+    ).toEqual({
+      refused: [
+        ["items", 1, "price"],
+        ["items", 4, "size", "price"],
+        ["items", 4, "price"],
+      ],
+      reads: 1,
+    });
+  });
+
+  it("lets a new document leave a refused field in a row empty, and not fill it", async () => {
+    registerFieldFunctions("collection", "pages", [
+      { name: "items", fields: [{ name: "price", access: refuse }] },
+    ]);
+
+    expect(
+      await placesIn({ items: [{ price: null }, { price: 1 }] }, "none")
+    ).toEqual({ refused: [["items", 1, "price"]], reads: 1 });
   });
 
   it("asks for nothing the writer is shown where no field refused is sent", async () => {

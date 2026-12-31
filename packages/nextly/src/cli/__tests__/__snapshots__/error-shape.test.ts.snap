@@ -552,6 +552,20 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > AGENT_CHANGE_LIMIT_REACHED 1`] = `
+"✗ Limit reached: an agent may change at most 100 items in 10 minutes on a live site. This run counts as 12, and 4 are left. Nothing was changed. Try again in 3 minutes (180 seconds), or change fewer items.
+  Why:  One agent may change 100 items in any 10 minutes on a live site. Each item a run changes counts, so one run over 25 entries counts as 25, and a plugin's run that doesn't say how many counts as 100. The limit is built in.
+  Next: Wait as long as the message says, or change fewer items at once.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-change-limit-reached  (AGENT_CHANGE_LIMIT_REACHED)"
+`;
+
+exports[`each code, as a command ends with it > AGENT_CHANGES_NOT_COUNTED 1`] = `
+"✗ This site can't count agents' changes right now, so nothing was changed. Try again shortly.
+  Why:  How much agents change on a live site is limited, and a change nobody can count isn't made. The count is kept in the site's database, which didn't answer. A person's own runs aren't counted.
+  Next: Run it again in a minute or two. If it goes on, whoever runs the site should check its database.
+  Docs: https://nextlyhq.com/docs/cli/errors/agent-changes-not-counted  (AGENT_CHANGES_NOT_COUNTED)"
+`;
+
 exports[`each code, as a command ends with it > AGENTS_CONFIG_OUTSIDE_PROJECT 1`] = `
 "✗ The configuration file ../shared/nextly.config.ts is outside the project, so the coding tools were not set up. Nothing was changed.
   Why:  Each coding tool starts \`nextly mcp\` from the project's root and names the configuration file from there, so it must be one of the project's own files, committed with it.
@@ -889,6 +903,13 @@ exports[`each code, as a command ends with it > BACKGROUND_RUN_NOT_FOUND 1`] = `
   Why:  A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.
   Next: Run \`nextly jobs list\` for the runs you may follow, and check the ID.
   Docs: https://nextlyhq.com/docs/cli/errors/background-run-not-found  (BACKGROUND_RUN_NOT_FOUND)"
+`;
+
+exports[`each code, as a command ends with it > BACKGROUND_RUN_STEER_REFUSED 1`] = `
+"✗ \`nextly jobs cancel\` may not steer background run 0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10. Nothing was changed.
+  Why:  You may follow this run, but the kind of run it is lets only some people cancel or resume it, such as the person who started it.
+  Next: Ask the person who started the run, or someone who manages what it does, to steer it.
+  Docs: https://nextlyhq.com/docs/cli/errors/background-run-steer-refused  (BACKGROUND_RUN_STEER_REFUSED)"
 `;
 
 exports[`each code, as a command ends with it > BACKGROUND_RUN_STOPPED 1`] = `

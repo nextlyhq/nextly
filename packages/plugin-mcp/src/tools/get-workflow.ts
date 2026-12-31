@@ -72,7 +72,7 @@ export function registerGetWorkflow(
       annotations: { readOnlyHint: true },
     },
     entity =>
-      forCaller(caller, async opts =>
+      forCaller(caller, GET_WORKFLOW_TOOL, async opts =>
         answered(
           ANSWER,
           await caller.services.workflows.definitionOf(entity, opts)

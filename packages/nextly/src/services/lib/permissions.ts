@@ -1583,6 +1583,8 @@ async function superAdminAnswer(
       userId,
       error: String(error),
     });
+    // Inside `withLookupsThatFail`, unanswered, as on the pool.
+    if (lookupFailureThrows("roles")) throw error;
     return false; // fail-closed
   }
 }
