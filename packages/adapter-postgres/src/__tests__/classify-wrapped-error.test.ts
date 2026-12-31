@@ -52,6 +52,27 @@ describe("PostgreSQL error classification", () => {
     expect(classified.code).toBe("23505");
   });
 
+  it("classifies a connection that ended with no code, as the driver says it, as a connection failure", () => {
+    // node-postgres rejects with these words and no code when the socket
+    // closes without an OS error.
+    const ended = new Error("Connection terminated unexpectedly");
+
+    expect(classify(ended).kind).toBe("connection");
+  });
+
+  it("classifies such an ended connection that Drizzle wrapped as a connection failure too", () => {
+    // Drizzle's message is the statement, and the driver's words are its
+    // cause: no link carries a code, so the words have to be read where they
+    // are.
+    const wrapped = new DrizzleQueryError(
+      'select "id" from "posts"',
+      [],
+      new Error("Connection terminated unexpectedly")
+    );
+
+    expect(classify(wrapped).kind).toBe("connection");
+  });
+
   it("leaves an error with no driver error anywhere in it unknown", () => {
     expect(classify(new Error("something else")).kind).toBe("unknown");
   });

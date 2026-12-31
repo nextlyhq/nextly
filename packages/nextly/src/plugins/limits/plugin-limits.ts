@@ -19,6 +19,10 @@ import {
 } from "../../domains/agent-access/limits/agent-changes";
 import type { LimitRule } from "../../domains/limits/limit-rules";
 import type { LimitStore } from "../../domains/limits/limit-store";
+import type {
+  LimitStoreSelection,
+  LimitStoreSweep,
+} from "../../domains/limits/limit-store-setting";
 import {
   createPluginLimiter,
   type PluginLimiter,
@@ -33,7 +37,12 @@ import { rateLimitClient } from "../routes/route-options";
 
 /** The configuration this reads, as far as limits go. */
 interface LimitsConfig {
-  rateLimit?: { singleInstance?: boolean; storeTimeoutMs?: number };
+  rateLimit?: {
+    singleInstance?: boolean;
+    storeTimeoutMs?: number;
+    limitStore?: LimitStoreSelection;
+    sweep?: LimitStoreSweep;
+  };
 }
 
 /**
@@ -72,11 +81,16 @@ function siteDatabaseLimitStore(): LimitStore {
   const adapter = container.get<DrizzleAdapter>("adapter");
   let store = databaseStores.get(adapter);
   if (store === undefined) {
+    const rateLimit = container.get<LimitsConfig>("config").rateLimit;
     const selected = selectLimitStore("database", {
       adapter,
       secret: env.NEXTLY_SECRET,
-      timeoutMs:
-        container.get<LimitsConfig>("config").rateLimit?.storeTimeoutMs,
+      timeoutMs: rateLimit?.storeTimeoutMs,
+      // Swept as the site's store is only where that store is the database
+      // too: both keep their entries in one table, and a sweep removes every
+      // expired entry in it, so the site's sweeps cover these. A site that
+      // counts in memory keeps this store's own timer.
+      sweep: rateLimit?.limitStore === "database" ? rateLimit.sweep : undefined,
     });
     store = selected.store;
     databaseStores.set(adapter, store);
