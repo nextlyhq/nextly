@@ -117,17 +117,53 @@ function* inItem(
   }
 }
 
-/** The texts of a value with no declared fields in it: a text itself, or whatever JSON holds. */
+/** Everything that is said in `value`, as JSON writes it: each rich text, and each string of any length. */
+function* saidIn(value: unknown): Generator<string> {
+  if (typeof value === "string" || isRichTextValue(value)) {
+    yield canonicalJson(value) ?? "";
+  } else if (Array.isArray(value) || isItem(value)) {
+    for (const held of Object.values(value)) yield* saidIn(held);
+  }
+}
+
+/**
+ * The texts of a value with no declared fields in it: a text itself, or whatever JSON holds. Each is
+ * compared with what stands in its own place, so that what is left beside it doesn't speak for it. A
+ * list's items are found by their IDs, or else by their order; what was said elsewhere already and
+ * has only moved up into the place of a text is not in its stead.
+ */
 function* inValue(
   was: unknown,
   now: unknown,
   path: string
 ): Generator<GoneText> {
   const after = canonicalJson(now) ?? "";
-  for (const text of textsIn(was)) {
-    if (after.includes(canonicalJson(text) ?? "")) continue;
-    yield { path, text, now, isNamed: true };
-  }
+  const before = new Set(saidIn(was));
+  const compared = function* (
+    held: unknown,
+    next: unknown
+  ): Generator<GoneText> {
+    if (isText(held)) {
+      if (after.includes(canonicalJson(held) ?? "")) return;
+      const isMoved = before.has(canonicalJson(next) ?? "");
+      yield { path, text: held, now: isMoved ? null : next, isNamed: true };
+    } else if (Array.isArray(held)) {
+      const rows: unknown[] = Array.isArray(next) ? next : [];
+      for (const [index, row] of held.entries()) {
+        const id = rowId(row);
+        yield* compared(
+          row,
+          id === undefined ? rows[index] : rows.find(each => rowId(each) === id)
+        );
+      }
+    } else if (isItem(held)) {
+      for (const [name, inner] of Object.entries(held)) {
+        const isThere = isItem(next) && Object.hasOwn(next, name);
+        yield* compared(inner, isThere ? next[name] : null);
+      }
+    }
+  };
+  yield* compared(was, now);
 }
 
 /** The texts of `stored`, an entry of `fields`, that saving `data` over it changes or takes away. */
