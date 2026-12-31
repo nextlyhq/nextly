@@ -37,6 +37,7 @@ import {
 import {
   adminPathOf,
   documentIn,
+  languageOf,
   slugsOf,
   type PlanContext,
   type RunContext,
@@ -178,7 +179,7 @@ async function ready(
     collection: slugsOf(def).pages,
     id,
     rev,
-    ...(locale === undefined ? {} : { locale }),
+    ...(await languageOf(context, def, locale)),
   };
   // Refused here where the page has moved on or is open, before anything of the change is judged by
   // a page it wasn't made from.

@@ -75,26 +75,53 @@ export function slugsOf(def: Definition): PageSlugs {
   };
 }
 
-/** The language asked for, where one is: one the site has, which a read takes any other for its own. */
-export function languageOf(
+/**
+ * The fields of a page that have a value for each language, of those the person may read. What isn't
+ * among them is the same in every language.
+ */
+export async function keptPerLanguage(
+  context: PlanContext,
+  def: Definition
+): Promise<string[]> {
+  const described = await contentOf(context).fields.describe({
+    collection: slugsOf(def).pages,
+  });
+  return described.kind === "described"
+    ? described.source.fields.flatMap(({ name, translated }) =>
+        translated === true ? [name] : []
+      )
+    : [];
+}
+
+const refusedLanguage = (code: string, message: string): NextlyError =>
+  NextlyError.validation({ errors: [{ path: "locale", code, message }] });
+
+/**
+ * The language asked for, where one is: one the site has, which a read takes any other for its own,
+ * and only where the pages' blocks are kept per language. Where every language shares them, a change
+ * asked for in one would be a change of all.
+ */
+export async function languageOf(
+  context: PlanContext,
   def: Definition,
   locale: string | undefined
-): { locale?: string } {
+): Promise<{ locale?: string }> {
   if (locale === undefined) return {};
   const known = def.requireInstalled().locales();
-  if (known.includes(locale)) return { locale };
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: "locale",
-        code: "UNKNOWN_LANGUAGE",
-        message:
-          known.length === 0
-            ? "This site keeps its content in one language, so no other can be asked for."
-            : `This is not one of the site's languages: ${known.join(", ")}.`,
-      },
-    ],
-  });
+  if (!known.includes(locale)) {
+    throw refusedLanguage(
+      "UNKNOWN_LANGUAGE",
+      known.length === 0
+        ? "This site keeps its content in one language, so no other can be asked for."
+        : `This is not one of the site's languages: ${known.join(", ")}.`
+    );
+  }
+  const perLanguage = await keptPerLanguage(context, def);
+  if (perLanguage.includes(PAGES_CONTENT_FIELD)) return { locale };
+  throw refusedLanguage(
+    "SAME_IN_EVERY_LANGUAGE",
+    "A page's blocks are the same in every language on this site, so a change of them shows in all of them. Leave locale out."
+  );
 }
 
 /** Whether a read answered that the person gets nothing of it: it isn't there, or isn't theirs. */
@@ -114,12 +141,13 @@ export async function pageRow(
   def: Definition,
   { id, locale }: { readonly id: string; readonly locale?: string | undefined }
 ): Promise<Record<string, unknown>> {
+  const language = await languageOf(context, def, locale);
   let found: unknown;
   try {
     found = await contentOf(context).findByID({
       collection: slugsOf(def).pages,
       id,
-      ...languageOf(def, locale),
+      ...language,
       draft: true,
       status: "all",
       depth: 0,

@@ -18,7 +18,7 @@ import { siteBreakpoints, type SiteStyleData } from "../site-style";
 import type {
   BreakpointItem,
   ContextPart,
-  LanguageItem,
+  LanguagePart,
   LayoutItem,
   NamedItem,
   Part,
@@ -31,6 +31,7 @@ import {
   contentOf,
   designOf,
   isNotTheirs,
+  keptPerLanguage,
   slugsOf,
   textIn,
   type RunContext,
@@ -103,8 +104,12 @@ function breakpointsOf(
   return some([...told("viewport"), ...told("container")], asked);
 }
 
-const languagesOf = (def: Definition, asked: Asked): Part<LanguageItem> =>
-  some(
+const languagesOf = async (
+  context: RunContext,
+  def: Definition,
+  asked: Asked
+): Promise<LanguagePart> => ({
+  ...some(
     def
       .requireInstalled()
       .locales()
@@ -113,7 +118,9 @@ const languagesOf = (def: Definition, asked: Asked): Part<LanguageItem> =>
         isDefault: id === def.state.site?.defaultLanguage,
       })),
     asked
-  );
+  ),
+  perLanguage: await keptPerLanguage(context, def),
+});
 
 /** The collections the person may read, each asked for as them. */
 async function collectionsOf(
@@ -208,7 +215,9 @@ export async function siteContext(
     ...(design !== undefined && wants("breakpoints")
       ? { breakpoints: breakpointsOf(design, asked) }
       : {}),
-    ...(wants("languages") ? { languages: languagesOf(def, asked) } : {}),
+    ...(wants("languages")
+      ? { languages: await languagesOf(context, def, asked) }
+      : {}),
     ...(wants("collections")
       ? { collections: await collectionsOf(context, def, asked) }
       : {}),

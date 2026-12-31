@@ -15,7 +15,9 @@ export const LOCALE: z.ZodOptional<z.ZodString> = z
   .min(1)
   .max(35)
   .optional()
-  .describe("One language, by its code");
+  .describe(
+    "One language, by its code; only where a page's blocks are kept per language"
+  );
 
 /** The most items one page of a list holds, and how many it holds unless told. */
 const PAGE_MOST = 100;
@@ -183,6 +185,13 @@ export const DESCRIBE_BLOCKS_OUTPUT: z.ZodType<DescribeBlocksOutput> = z.object(
 // get_page
 // ============================================================
 
+/** Which of a page's fields are kept per language, as a page and the site's languages are told with. */
+const PER_LANGUAGE = z
+  .array(z.string())
+  .describe(
+    "The fields of a page with a value of their own in each language; content is its blocks. Any other is the same in all of them, and where content is, locale is not taken"
+  );
+
 export interface GetPageInput {
   id: string;
   from?: string | undefined;
@@ -215,6 +224,7 @@ export interface PageOutput {
   }[];
   cut: { block: string; at: string }[];
   customCss: string[];
+  perLanguage: string[];
   pageCode: boolean;
   adminPath: string;
 }
@@ -257,6 +267,7 @@ export const PAGE_OUTPUT: z.ZodType<PageOutput> = z.object({
     .describe(
       "What has custom CSS, which is not shown and stays as it is: blocks by ID, page for the page itself"
     ),
+  perLanguage: PER_LANGUAGE,
   pageCode: z
     .boolean()
     .describe("Whether the page has code of its own, which is not shown"),
@@ -326,6 +337,11 @@ export interface LanguageItem {
   isDefault: boolean;
 }
 
+/** The site's languages, and which fields of a page are kept in each. */
+export interface LanguagePart extends Part<LanguageItem> {
+  perLanguage: string[];
+}
+
 export interface NamedItem {
   id: string;
   name: string;
@@ -339,21 +355,21 @@ export interface SiteContextOutput {
   tokens?: Part<TokenItem> | undefined;
   styles?: Part<StyleItem> | undefined;
   breakpoints?: Part<BreakpointItem> | undefined;
-  languages?: Part<LanguageItem> | undefined;
+  languages?: LanguagePart | undefined;
   collections?: Part<NamedItem> | undefined;
   layouts?: Part<LayoutItem> | undefined;
 }
 
-const partOf = <T extends z.ZodType>(item: T) =>
-  z
-    .object({
-      items: z.array(item),
-      more: z
-        .boolean()
-        .describe("More follow: ask for this part with after, the last item"),
-      note: z.string().optional(),
-    })
-    .optional();
+const wholePartOf = <T extends z.ZodType>(item: T) =>
+  z.object({
+    items: z.array(item),
+    more: z
+      .boolean()
+      .describe("More follow: ask for this part with after, the last item"),
+    note: z.string().optional(),
+  });
+
+const partOf = <T extends z.ZodType>(item: T) => wholePartOf(item).optional();
 
 const NAMED_ITEM = z.object({ id: z.string(), name: z.string() });
 
@@ -373,7 +389,9 @@ export const SITE_CONTEXT_OUTPUT: z.ZodType<SiteContextOutput> = z.object({
       maxWidth: z.number().optional(),
     })
   ),
-  languages: partOf(z.object({ id: z.string(), isDefault: z.boolean() })),
+  languages: wholePartOf(z.object({ id: z.string(), isDefault: z.boolean() }))
+    .extend({ perLanguage: PER_LANGUAGE })
+    .optional(),
   collections: partOf(NAMED_ITEM),
   layouts: partOf(NAMED_ITEM.extend({ isDefault: z.boolean() })),
 });

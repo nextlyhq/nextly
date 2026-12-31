@@ -327,7 +327,7 @@ async function problemsOfTheSave(
   const checked = await contentOf(context).fields.check({
     collection: slugsOf(def).pages,
     id,
-    ...languageOf(def, locale),
+    ...(await languageOf(context, def, locale)),
     data: { [PAGES_CONTENT_FIELD]: document },
     // As a save has them judged: who may change what, and what the page has already.
     typesToldOfSave: true,

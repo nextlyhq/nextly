@@ -24,6 +24,7 @@ import type { GetPageInput, PageOutput } from "./reading-shapes";
 import {
   adminPathOf,
   documentIn,
+  keptPerLanguage,
   limitsOf,
   pageRow,
   textIn,
@@ -112,6 +113,7 @@ export async function getPage(
     leftOut,
     cut,
     customCss,
+    perLanguage: await keptPerLanguage(context, def),
     pageCode: pageCodeOf(document) !== null,
     adminPath: adminPathOf(def, id),
   };
