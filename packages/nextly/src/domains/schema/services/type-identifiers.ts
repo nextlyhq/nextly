@@ -16,7 +16,7 @@
  */
 export function typeIdentifierOf(slug: string): string {
   const name = slug
-    .split(/[^\p{ID_Continue}$‌‍]+|_/u)
+    .split(/[^\p{ID_Continue}$\u200c\u200d]+|_/u)
     .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
     .join("");
   return /^[\p{ID_Start}$_]/u.test(name) ? name : `_${name}`;
