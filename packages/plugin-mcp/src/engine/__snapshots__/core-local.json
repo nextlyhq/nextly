@@ -86,7 +86,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Required fields with no value yet, needed before publishing"
+            "description": "Paths of the required values still empty (`seo.title`, `rows[0].word`), needed before publishing"
           },
           "lost": {
             "type": "array",
@@ -1422,7 +1422,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Required fields with no value yet, needed before publishing"
+            "description": "Paths of the required values still empty (`seo.title`, `rows[0].word`), needed before publishing"
           },
           "lost": {
             "type": "array",
