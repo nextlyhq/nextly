@@ -223,6 +223,7 @@ They work on the Page Builder's own pages collection. Reading needs the permissi
 
 - **A large page** comes in parts. `leftOut` in the answer of `get_page` says which blocks aren't in it and the `from` to ask for them with; `cut` names what of a block was too long to show: a text, shown by its start, or a part such as `styles`, left out. A change that sends either back as it was cut is refused.
 - **What they leave alone:** custom CSS, the page's own code and the lock on a block. `get_page` says where there is any and doesn't show it; a change keeps all three as they are, and is refused where it gives one. A block with a lock or CSS also keeps its type.
+- **A site that changes its pages as they are read:** `get_page` shows a page as every read does, an `afterRead` hook's changes included. `update_page` changes the page as it is stored, so what comes back as it was shown changes nothing. Where a hook hides blocks, the page can't be given as a whole: use `changes`.
 - **When a change is refused:** where somebody saved the page since `rev`, where somebody has it open in the editor, whom the answer names, and where the change would be live at once. Nothing is saved then.
 - **What none of them does:** publish, delete a page, or change its title, address or Layout. `update_draft` changes the title and the address.
 

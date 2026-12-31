@@ -24,7 +24,6 @@ import {
   type PropSchema,
   type ValidationIssue,
 } from "@nextlyhq/blocks-engine";
-import { NextlyError } from "@nextlyhq/plugin-sdk";
 
 import { PAGES_CONTENT_FIELD } from "../collections/pages";
 import { blocksOverTextLimit, TEXT_TOO_LONG } from "../fields/blocks-validator";
@@ -32,15 +31,7 @@ import type { Definition } from "../plugin-definition/state";
 import { siteBreakpoints } from "../site-style";
 
 import type { PageProblem } from "./change-shapes";
-import {
-  contentOf,
-  designOf,
-  languageOf,
-  limitsOf,
-  noSuchPage,
-  slugsOf,
-  type PlanContext,
-} from "./site";
+import { checkedAs, designOf, limitsOf, type PlanContext } from "./site";
 
 // ============================================================
 // Which block a place is in
@@ -394,28 +385,13 @@ export function together(
 async function problemsOfTheSave(
   context: PlanContext,
   def: Definition,
-  { id, locale }: { readonly id: string; readonly locale?: string | undefined },
+  of: { readonly id: string; readonly locale?: string | undefined },
   document: BlockDocument
 ): Promise<PageProblem[]> {
-  const checked = await contentOf(context).fields.check({
-    collection: slugsOf(def).pages,
-    id,
-    ...(await languageOf(context, def, locale)),
-    data: { [PAGES_CONTENT_FIELD]: document },
-    // As a save has them judged: who may change what, and what the page has already.
-    typesToldOfSave: true,
+  const { problems } = await checkedAs(context, def, of, {
+    [PAGES_CONTENT_FIELD]: document,
   });
-  switch (checked.kind) {
-    case "checked":
-      return placedProblems(checked.problems, document, def);
-    case "not-allowed":
-      throw NextlyError.forbidden({
-        publicData: { draftRefusal: "not-allowed" },
-        logContext: { reason: "page-tools-not-allowed" },
-      });
-    default:
-      throw noSuchPage();
-  }
+  return placedProblems(problems, document, def);
 }
 
 /** Everything wrong with `document` as the page `of`, which `stored` is now. */

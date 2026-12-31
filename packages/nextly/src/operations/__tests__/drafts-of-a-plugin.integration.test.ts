@@ -6,7 +6,8 @@
  * entries of the site's too. What separates a correct hand-over from a plausible broken one: one
  * that goes by the operation's own permission changes, or tells who has open, an entry its person
  * may not change; one that saves by itself overwrites what somebody saved since, or changes what
- * visitors read; and one that saves while planning writes on a dry run.
+ * visitors read; one that opens an entry as it is shown has a read hook's words saved as its own; and
+ * one that saves while planning writes on a dry run.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -71,7 +72,11 @@ const retitle: PluginOperationDefinition = {
   summary: "Give an entry another title",
   description: "Changes the title of an entry's draft.",
   input: INPUT,
-  output: z.object({ saved: z.string(), was: z.string() }),
+  output: z.object({
+    saved: z.string(),
+    was: z.string(),
+    knows: z.array(z.string()),
+  }),
   level: "draft",
   effects: {
     destroys: true,
@@ -102,18 +107,36 @@ const retitle: PluginOperationDefinition = {
   run: async ({ drafts }, input) => {
     if (drafts === undefined) throw new Error("no drafts were handed over");
     const change = changeOf(input);
-    const { title } = await drafts.open(change);
+    const { title, ...others } = await drafts.open(change);
     const { saved } = await drafts.save(change);
-    return { saved, was: String(title) };
+    return { saved, was: String(title), knows: Object.keys(others) };
   },
 };
+
+/** What a read of an entry shows around its title, which is stored without it. */
+const SHOWN = "Shown: ";
 
 const collection = (slug: string) =>
   defineCollection({
     slug,
     status: true,
     versions: { drafts: true },
-    fields: [text({ name: "title" })],
+    hooks: {
+      afterRead: [
+        ({ data }: { data?: { title?: unknown } }) =>
+          typeof data?.title === "string"
+            ? { ...data, title: `${SHOWN}${data.title}` }
+            : data,
+      ],
+    } as never,
+    fields: [
+      text({ name: "title" }),
+      text({
+        name: "kept",
+        defaultValue: "Not for them",
+        access: { read: () => false },
+      }),
+    ],
   });
 
 const desk = definePlugin({
@@ -198,13 +221,19 @@ describe.each(getConfiguredTestDialects())(
       return { collection: slug, id, rev: await revOf(slug, id) };
     }
 
-    const read = async (slug: string, id: string, draft: boolean) =>
+    const shown = async (slug: string, id: string, draft = true) =>
       (await t.nextly.findByID({
         collection: slug,
         id,
         draft,
         status: "all",
       })) as unknown as { title: string; _rev: string };
+
+    /** The same without what the hook shows around its title. */
+    const read = async (slug: string, id: string, draft: boolean) => {
+      const entry = await shown(slug, id, draft);
+      return { ...entry, title: entry.title.replace(SHOWN, "") };
+    };
 
     const revOf = async (slug: string, id: string) =>
       (await read(slug, id, true))._rev;
@@ -233,6 +262,25 @@ describe.each(getConfiguredTestDialects())(
       });
       expect((await read(PADS, entry.id, false)).title).toBe("Live");
       expect((await read(PADS, entry.id, true)).title).toBe("Waiting");
+    });
+
+    it("opens an entry as it is stored, before a read hook, and without what the person may not read", async () => {
+      const entry = await live(PADS);
+      await run("ed", { ...entry, title: "First" });
+      const rev = await revOf(PADS, entry.id);
+      const { result } = (await run("ed", {
+        ...entry,
+        rev,
+        title: "Second",
+      })) as {
+        result?: { was: string; knows: string[] };
+      };
+      // Of the draft that waits, not of the live entry.
+      expect(result?.was).toBe("First");
+      expect(result?.knows).toContain("_rev");
+      expect(result?.knows).not.toContain("kept");
+      // The control: what the same entry reads as.
+      expect((await shown(PADS, entry.id)).title).toBe(`${SHOWN}Second`);
     });
 
     it("never overwrites what was saved since the revision given", async () => {

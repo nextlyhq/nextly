@@ -22,6 +22,7 @@ import {
 } from "./change-shapes";
 import { isError, problemsAlone, problemsOf } from "./judge";
 import {
+  checkedAs,
   contentOf,
   documentIn,
   emptyPage,
@@ -60,17 +61,18 @@ async function patternsOf(
   return found;
 }
 
-/** The page `before` as `asked` would leave it. */
+/** The page `before`, which a read shows as `shown`, as `asked` would leave it. */
 export async function changed(
   context: PlanContext,
   def: Definition,
-  before: BlockDocument,
+  { before, shown }: { before: BlockDocument; shown: BlockDocument },
   asked: ChangeAsked
 ): Promise<ChangedPage> {
   return changedPage(before, asked, {
     blocks: def.blocks,
     limits: limitsOf(def),
     patterns: await patternsOf(context, def, patternsAsked(asked)),
+    shown,
   });
 }
 
@@ -90,14 +92,17 @@ export async function checkPage(
   input: CheckPageInput
 ): Promise<CheckPageOutput> {
   const { id, locale } = input;
-  const stored =
-    id === undefined
-      ? undefined
-      : documentIn(await pageRow(context, def, { id, locale }), def);
+  let shown = emptyPage();
+  let stored: BlockDocument | undefined;
+  if (id !== undefined) {
+    shown = documentIn(await pageRow(context, def, { id, locale }), def);
+    const { entry } = await checkedAs(context, def, { id, locale }, {});
+    stored = documentIn(entry, def);
+  }
   const { document, problems: notMade } = await changed(
     context,
     def,
-    stored ?? emptyPage(),
+    { before: stored ?? shown, shown },
     input
   );
   const judged: PageProblem[] =

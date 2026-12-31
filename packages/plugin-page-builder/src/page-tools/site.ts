@@ -42,6 +42,12 @@ export type PlanContext = Parameters<
 /** The person's handle to the site's content. */
 export type Content = NonNullable<PlanContext["site"]>["nextly"];
 
+/** What core's check found of a change this person may make. */
+type CheckedPage = Extract<
+  Awaited<ReturnType<Content["fields"]["check"]>>,
+  { kind: "checked" }
+>;
+
 /** The handle the run was given, which a door that serves content always gives. */
 export function contentOf({ site }: PlanContext): Content {
   if (site === null) {
@@ -135,7 +141,11 @@ export const noSuchPage = (): NextlyError =>
     logContext: { reason: "page-tools-no-such-page" },
   });
 
-/** A page as the person reads it, the draft that waits in place where they may see it. */
+/**
+ * A page as the person reads it, the draft that waits in place where they may see it. The site's read
+ * hooks have made of it what they make of every read, so a change is never made to this
+ * (`checkedAs` has the page as it is stored).
+ */
 export async function pageRow(
   context: PlanContext,
   def: Definition,
@@ -159,6 +169,37 @@ export async function pageRow(
   }
   if (typeof found !== "object" || found === null) throw noSuchPage();
   return found as Record<string, unknown>;
+}
+
+/**
+ * What core's check says of saving `data` in the page `id`, asked as the person who would save it:
+ * refused where they may not, or may read no such page.
+ */
+export async function checkedAs(
+  context: PlanContext,
+  def: Definition,
+  { id, locale }: { readonly id: string; readonly locale?: string | undefined },
+  data: Record<string, unknown>
+): Promise<CheckedPage> {
+  const checked = await contentOf(context).fields.check({
+    collection: slugsOf(def).pages,
+    id,
+    ...(await languageOf(context, def, locale)),
+    data,
+    // As a save has them judged: who may change what, and what the page has already.
+    typesToldOfSave: true,
+  });
+  switch (checked.kind) {
+    case "checked":
+      return checked;
+    case "not-allowed":
+      throw NextlyError.forbidden({
+        publicData: { draftRefusal: "not-allowed" },
+        logContext: { reason: "page-tools-not-allowed" },
+      });
+    default:
+      throw noSuchPage();
+  }
 }
 
 /** A page nobody has put a block on. */

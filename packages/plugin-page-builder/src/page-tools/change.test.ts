@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import { changedPage, patternsAsked } from "./change";
 import type { ChangeAsked } from "./change-shapes";
 import { partOf, startOf } from "./page-parts";
+import type { Named } from "./reading-shapes";
 
 const definition = (
   name: string,
@@ -82,8 +83,15 @@ const PAGE = page([
 const make = (
   asked: ChangeAsked,
   before = PAGE,
-  patterns = new Map<string, BlockDocument>()
-) => changedPage(before, asked, { blocks, limits: DEFAULT_LIMITS, patterns });
+  patterns = new Map<string, BlockDocument>(),
+  shown = before
+) =>
+  changedPage(before, asked, {
+    blocks,
+    limits: DEFAULT_LIMITS,
+    patterns,
+    shown,
+  });
 
 const codes = ({ problems }: ReturnType<typeof make>) =>
   problems.map(({ block, code }) => [block, code]);
@@ -425,6 +433,111 @@ describe("a whole page", () => {
         "CUT_TEXT",
       ]);
     }
+  });
+
+  describe("where a read shows the page otherwise than it is stored", () => {
+    // A read hook that decorates a text, leaves one out, hides a block and adds one of its own.
+    const before = page(
+      [
+        text("a", "One", { name: "Lead", customCss: "selector {}" }),
+        box("b", [text("c", "Two"), text("hidden", "Not shown")]),
+      ],
+      { seo: { title: ["Menu"] }, styles: {} }
+    );
+    const shown = page(
+      [
+        text("a", "One!", { props: { text: "One!" }, name: "LEAD" }),
+        box("b", [text("c", "Two!"), text("banner", "By the hook")]),
+      ],
+      { seo: { title: ["Menu!"] }, styles: {} }
+    );
+    const seen = (nodes = shown.nodes) => nodes as unknown as Named[];
+    const change = (asked: ChangeAsked, stored = before) =>
+      make(asked, stored, new Map(), shown);
+
+    it("keeps every untouched value as it is stored, through a change of another", () => {
+      const made = change({
+        changes: [{ kind: "update", id: "c", props: { text: "New" } }],
+      });
+      expect(made.problems).toEqual([]);
+      expect(made.document.nodes[0]).toEqual(before.nodes[0]);
+      expect(made.document.nodes[1]?.slots?.inside).toEqual([
+        text("c", "New"),
+        text("hidden", "Not shown"),
+      ]);
+      // Given as it was shown, a value changes nothing.
+      expect(
+        change({
+          changes: [
+            {
+              kind: "update",
+              id: "a",
+              props: { text: "One!" },
+              set: { name: "LEAD" },
+            },
+          ],
+        }).document
+      ).toEqual(before);
+    });
+
+    it("puts a value back to what is stored where it was changed before in the same list", () => {
+      const back = (text: string) => [
+        { kind: "update" as const, id: "a", props: { text: "Else" } },
+        { kind: "update" as const, id: "a", props: { text } },
+      ];
+      expect(change({ changes: back("One!") }).document).toEqual(before);
+      expect(make({ changes: back("One") }).document).toEqual(PAGE);
+    });
+
+    it("reads a whole page given as it was shown as no change, but for what isn't shown", () => {
+      const open = page(
+        [before.nodes[0], box("b", [text("c", "Two")])] as BlockNode[],
+        before.settings
+      );
+      const same = change(
+        { page: { nodes: seen(), settings: { seo: { title: ["Menu!"] } } } },
+        open
+      );
+      expect(same).toEqual({ document: open, problems: [], added: [] });
+
+      const [a, b] = seen();
+      const other = change(
+        {
+          page: {
+            nodes: [{ ...a, props: { text: "One, said again" } }, b ?? {}],
+          },
+        },
+        open
+      );
+      expect(other.problems).toEqual([]);
+      expect(other.document.nodes[0]).toEqual({
+        ...open.nodes[0],
+        // The tone wasn't shown, so it can't be meant to go.
+        props: { text: "One, said again", tone: "calm" },
+      });
+      expect(other.document.nodes[1]).toEqual(open.nodes[1]);
+    });
+
+    it("refuses a whole page where a block isn't shown, and doesn't name it", () => {
+      const made = change({ page: { nodes: seen() } });
+      expect(codes(made)).toEqual([[null, "BLOCKS_NOT_SHOWN"]]);
+      expect(JSON.stringify(made.problems)).not.toMatch(/hidden|acme/);
+    });
+
+    it("takes a block the hook added for a new one once it is changed", () => {
+      const open = page([box("b", [text("c", "Two")])]);
+      const made = change(
+        {
+          page: {
+            nodes: [
+              box("b", [text("c", "Two!"), text("banner", "Mine now")]),
+            ] as unknown as Named[],
+          },
+        },
+        open
+      );
+      expect(made.added).toEqual([{ id: "banner", type: "acme/text" }]);
+    });
   });
 
   it("keeps what is no block for the judgement to name", () => {

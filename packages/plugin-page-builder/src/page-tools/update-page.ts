@@ -38,6 +38,7 @@ import {
   adminPathOf,
   documentIn,
   languageOf,
+  pageRow,
   slugsOf,
   type PlanContext,
   type RunContext,
@@ -182,10 +183,11 @@ async function ready(
     ...(await languageOf(context, def, locale)),
   };
   // Refused here where the page has moved on or is open, before anything of the change is judged by
-  // a page it wasn't made from.
+  // a page it wasn't made from. This is the page as it is stored, which the change is made to.
   const row = await draftsOf(context).open(target);
   const before = documentIn(row, def);
-  const made = await changed(context, def, before, input);
+  const shown = documentIn(await pageRow(context, def, { id, locale }), def);
+  const made = await changed(context, def, { before, shown }, input);
   const after = made.document;
   const found = [
     ...made.problems,

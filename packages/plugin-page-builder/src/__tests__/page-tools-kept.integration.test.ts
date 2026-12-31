@@ -8,7 +8,8 @@
  * What separates a correct tool from a plausible broken one: one that compares a block with the
  * stored one of the same type alone takes a lock and custom CSS away with a change of type; one that
  * takes a language for content every language shares writes one language over all of them; one that
- * makes its change from the live words loses the change that waits; and one that reads a kept field
+ * makes its change from the live words loses the change that waits; one that makes it from the page as
+ * it is shown saves what a read hook of the site's put there; and one that reads a kept field
  * as an empty page puts one block in the place of all there were.
  *
  * Runs on per-language storage, as every installation does: nothing in this package's integration
@@ -478,6 +479,70 @@ describe.each(getConfiguredTestDialects())(
             ["a", "One"],
           ]);
         }
+      } finally {
+        await t.destroy();
+      }
+    }, 120_000);
+
+    it("saves no word a read hook of the site's puts on a page, and reads one sent back as no change", async () => {
+      const mark = (node: BlockNode): BlockNode =>
+        typeof node.props.text === "string"
+          ? { ...node, props: { ...node.props, text: `${node.props.text} *` } }
+          : node;
+      let isOn = true;
+      const t = await site({
+        plugins: [
+          pageBuilder(),
+          pagesKept({
+            hooks: {
+              afterRead: [
+                ({ data }: { data?: Row }) =>
+                  isOn && data?.content?.nodes !== undefined
+                    ? {
+                        ...data,
+                        content: {
+                          ...data.content,
+                          nodes: data.content.nodes.map(mark),
+                        },
+                      }
+                    : data,
+              ],
+            },
+          }),
+        ],
+      });
+      try {
+        const author = await someone(t, EDITS_PAGES);
+        const id = await pageWith(t, [
+          heading("a", "One"),
+          heading("b", "Two"),
+        ]);
+        const read = await readPage(author, id);
+        // As the person reads it, on the site's pages as here.
+        expect(words(read.nodes as unknown as BlockNode[])).toEqual([
+          ["a", "One *"],
+          ["b", "Two *"],
+        ]);
+        const same = await done<UpdatePageOutput>(
+          run(author, UPDATE, {
+            id,
+            rev: read._rev,
+            page: { nodes: read.nodes },
+          })
+        );
+        expect(same.saved).toBe("nothing");
+        await done(update(author, id, { changes: say("b", "Changed") }));
+        const [first] = (await readPage(author, id)).nodes;
+        await done(
+          update(author, id, {
+            page: { nodes: [first, heading("b", "Changed again")] },
+          })
+        );
+        isOn = false;
+        expect(words(await storedNodes(t, id, "draft"))).toEqual([
+          ["a", "One"],
+          ["b", "Changed again"],
+        ]);
       } finally {
         await t.destroy();
       }

@@ -7,6 +7,10 @@
  * is refused until its removal is asked for, since who sends the page may have read only a part of
  * it, and so is a text sent back as a read cut it.
  *
+ * A change is made to the page as it is stored, and who asks for it read the page as it is shown,
+ * which a read hook of the site's may make another: what comes back as it was shown changes nothing,
+ * and what isn't shown is never taken away unsaid.
+ *
  * Nothing is read or saved here. What the page would be is judged by `./judge`, and by the save.
  *
  * @module page-tools/change
@@ -43,10 +47,14 @@ export interface ChangingWith {
   readonly limits: DocumentLimits;
   /** The patterns a change inserts, by ID, as the person may read them. */
   readonly patterns: ReadonlyMap<string, BlockDocument>;
+  /** The page as a read shows it to who asks. */
+  readonly shown: BlockDocument;
 }
 
-/** The same, with the texts of the page as a read cuts them. */
+/** The same, with the blocks of the page by ID, as it is stored and as it is shown, and its cut texts. */
 interface Changing extends ChangingWith {
+  readonly storedBlocks: ReadonlyMap<string, BlockNode>;
+  readonly shownBlocks: ReadonlyMap<string, BlockNode>;
   readonly cuts: ReadonlySet<string>;
 }
 
@@ -152,6 +160,81 @@ function withKept<T extends Record<string, unknown>>(
   return made as T;
 }
 
+type Named = Readonly<Record<string, unknown>>;
+
+/**
+ * `given` with each of its values of these `names` that is as `shown` had it as `stored` has it: a
+ * read hook may show a value otherwise, add one or leave one out.
+ */
+function asStored(
+  given: Named,
+  shown: Named,
+  stored: Named,
+  names: Iterable<string>
+): Record<string, unknown> {
+  const made: Record<string, unknown> = { ...given };
+  for (const name of names) {
+    if (sameStoredValue(shown[name], stored[name])) continue;
+    if (!sameStoredValue(given[name], shown[name])) continue;
+    if (stored[name] === undefined) delete made[name];
+    else made[name] = stored[name];
+  }
+  return made;
+}
+
+const namesOf = (...of: readonly Named[]): Set<string> =>
+  new Set(of.flatMap(Object.keys));
+
+/** What of a block isn't put back as it is stored part by part: its props are one by one. */
+const NOT_PARTS: ReadonlySet<string> = new Set([
+  "id",
+  "type",
+  "props",
+  "slots",
+]);
+
+/** The block `given`, one of the page, with all that is as it was `shown` as it is `stored`. */
+function blockAsStored(
+  given: Named,
+  shown: BlockNode | undefined,
+  stored: BlockNode | undefined
+): Named {
+  if (shown === undefined || stored === undefined) return given;
+  const [was, is] = [{ ...shown }, { ...stored }];
+  const parts = [...namesOf(was, is)].filter(name => !NOT_PARTS.has(name));
+  const props = given.props ?? {};
+  return {
+    ...asStored(given, was, is, parts),
+    props: isPlainRecord(props)
+      ? asStored(
+          props,
+          shown.props,
+          stored.props,
+          namesOf(shown.props, stored.props)
+        )
+      : props,
+  };
+}
+
+/** Whether `given` is a block that a read hook put on the page and nobody changed: none is stored. */
+function isOfTheHook(
+  given: unknown,
+  stored: ReadonlyMap<string, BlockNode>,
+  shownBlocks: ReadonlyMap<string, BlockNode>
+): boolean {
+  if (!isPlainRecord(given) || typeof given.id !== "string") return false;
+  const shown = shownBlocks.get(given.id);
+  if (shown === undefined || stored.has(given.id)) return false;
+  const was: Named = { ...shown };
+  return [...namesOf(given, was)].every(
+    name =>
+      // CSS isn't shown, and the blocks in it are looked at by themselves.
+      name === "customCss" ||
+      name === "slots" ||
+      sameStoredValue(given[name], was[name])
+  );
+}
+
 /** Where in `given` one of `cuts` stands, the texts of the page as a read cuts them, or undefined. */
 function cutIn(
   given: unknown,
@@ -209,14 +292,14 @@ const CUT_TEXT =
 function wholeBlock(
   given: unknown,
   stored: ReadonlyMap<string, BlockNode>,
-  { blocks, limits, cuts }: Changing,
+  { blocks, limits, cuts, shownBlocks }: Changing,
   problems: PageProblem[]
 ): unknown {
-  const made = (value: unknown, depth: number): unknown => {
+  const made = (sent: unknown, depth: number): unknown => {
     // Deeper than a page may be, which the judgement says: no deeper walk helps it.
-    if (!isPlainRecord(value) || depth > limits.maxDepth + 1) return value;
-    const id = value.id === undefined ? newId() : value.id;
-    const { type, slots } = value;
+    if (!isPlainRecord(sent) || depth > limits.maxDepth + 1) return sent;
+    const id = sent.id === undefined ? newId() : sent.id;
+    const { type, slots } = sent;
     const known = typeof id === "string" ? stored.get(id) : undefined;
     // The props of another type are no older form of these.
     const before = known?.type === type ? known : undefined;
@@ -233,12 +316,13 @@ function wholeBlock(
     if (known !== undefined && before === undefined && isKept(known)) {
       tell("type", "TYPE_OF_A_KEPT_BLOCK", TYPE_KEPT);
     }
-    const props = value.props ?? {};
-    for (const name of before === undefined ? [] : partsLost(value, before)) {
+    const shown = before === undefined ? undefined : shownBlocks.get(before.id);
+    for (const name of shown === undefined ? [] : partsLost(sent, shown)) {
       tell(name, "CUT_PART", CUT_PART);
     }
-    const cut = cutIn(props, cuts, "props");
+    const cut = cutIn(sent.props, cuts, "props");
     if (cut !== undefined) tell(cut, "CUT_TEXT", CUT_TEXT);
+    const value = blockAsStored(sent, shown, before);
     const whole: Record<string, unknown> = {
       ...withKept(value, { ...known }, KEPT_OF_A_BLOCK, tell),
       id,
@@ -247,14 +331,16 @@ function wholeBlock(
         before?.version ??
         (typeof type === "string" ? blocks.get(type)?.version : undefined) ??
         1,
-      props,
+      props: value.props ?? {},
     };
     if (isPlainRecord(slots)) {
       whole.slots = Object.fromEntries(
         Object.entries(slots).map(([slot, inside]) => [
           slot,
           Array.isArray(inside)
-            ? inside.map(each => made(each, depth + 1))
+            ? inside
+                .filter(each => !isOfTheHook(each, stored, shownBlocks))
+                .map(each => made(each, depth + 1))
             : inside,
         ])
       );
@@ -275,14 +361,20 @@ function wholeBlock(
 function goneUnsaid(
   before: BlockDocument,
   after: ReadonlyMap<string, BlockNode>,
-  removed: ReadonlySet<string>
+  removed: ReadonlySet<string>,
+  shownBlocks: ReadonlyMap<string, BlockNode>
 ): PageProblem[] {
   const problems: PageProblem[] = [];
+  let isAnyKept = false;
   const look = (nodes: readonly BlockNode[]): void => {
     for (const node of nodes) {
       if (removed.has(node.id)) continue;
       if (after.has(node.id)) {
         for (const inside of Object.values(node.slots ?? {})) look(inside);
+        continue;
+      }
+      if (!shownBlocks.has(node.id)) {
+        isAnyKept = true;
         continue;
       }
       problems.push(
@@ -296,16 +388,28 @@ function goneUnsaid(
     }
   };
   look(before.nodes);
+  if (isAnyKept) {
+    problems.push(
+      problemOf(
+        null,
+        "page.nodes",
+        "BLOCKS_NOT_SHOWN",
+        "The page has blocks that this site doesn't show when it is read, so it can't be given as a whole. Make your change with changes instead, which leaves them as they are."
+      )
+    );
+  }
   return problems;
 }
 
-/** The page's settings with the parts that are `given`: null takes one away, and the others stay. */
+/** The page's settings with the parts that are `sent`: null takes one away, and the others stay. */
 function changedSettings(
   before: BlockDocument["settings"],
-  given: Readonly<Record<string, unknown>> | undefined,
+  sent: Named | undefined,
+  shown: BlockDocument["settings"],
   problems: PageProblem[]
 ): BlockDocument["settings"] {
-  if (given === undefined) return before;
+  if (sent === undefined) return before;
+  const given = asStored(sent, { ...shown }, { ...before }, Object.keys(sent));
   const made = withKept(
     { ...before, ...given },
     { ...before },
@@ -325,12 +429,17 @@ function wholePage(
   using: Changing
 ): ChangedPage {
   const problems: PageProblem[] = [];
-  const stored = byId(before.nodes);
-  const nodes = page.nodes.map(node =>
-    wholeBlock(node, stored, using, problems)
-  ) as BlockNode[];
+  const { shown, shownBlocks, storedBlocks: stored } = using;
+  const nodes = page.nodes
+    .filter(node => !isOfTheHook(node, stored, shownBlocks))
+    .map(node => wholeBlock(node, stored, using, problems)) as BlockNode[];
   const { settings: _settings, ...envelope } = before;
-  const settings = changedSettings(before.settings, page.settings, problems);
+  const settings = changedSettings(
+    before.settings,
+    page.settings,
+    shown.settings,
+    problems
+  );
   const document: BlockDocument = {
     ...envelope,
     nodes,
@@ -339,7 +448,9 @@ function wholePage(
       : { settings }),
   };
   const after = byId(nodes);
-  problems.push(...goneUnsaid(before, after, new Set(removeBlocks)));
+  problems.push(
+    ...goneUnsaid(before, after, new Set(removeBlocks), shownBlocks)
+  );
   const added: ChangedPage["added"] = [];
   const look = (inside: readonly BlockNode[]): void => {
     for (const node of inside) {
@@ -402,11 +513,19 @@ type UpdateChange = Extract<ChangeInput, { kind: "update" }>;
 function updateOp(
   node: BlockNode,
   change: UpdateChange,
-  cuts: ReadonlySet<string>
+  { cuts, shownBlocks, storedBlocks }: Changing
 ): BuilderOp | undefined {
-  const { props = {}, removeProps = [], set = {}, unset = [] } = change;
-  const cut = cutIn(props, cuts, "props");
+  const { removeProps = [], unset = [] } = change;
+  const cut = cutIn(change.props, cuts, "props");
   if (cut !== undefined) throw new NotMade(node.id, "CUT_TEXT", CUT_TEXT);
+  /** What of `given` isn't as `shown` had it, which changes nothing. */
+  const changed = (given: Named = {}, shown: Named, stored: Named) =>
+    asStored(given, shown, stored, Object.keys(given));
+  // Both from before the first change, which this one may take back.
+  const stored = storedBlocks.get(node.id) ?? node;
+  const shown = shownBlocks.get(node.id) ?? stored;
+  const props = changed(change.props, shown.props, stored.props);
+  const set = changed(change.set, { ...shown }, { ...stored });
   const next: Record<string, unknown> = { ...node.props, ...props };
   for (const name of removeProps) delete next[name];
   const parts = Object.entries(set).filter(
@@ -478,7 +597,7 @@ function opsOf(
     case "update": {
       const node = findNode(document.nodes, change.id);
       if (node === undefined) throw noSuchBlock(change.id);
-      const op = updateOp(node, change, using.cuts);
+      const op = updateOp(node, change, using);
       return op === undefined ? [] : [op];
     }
     case "move": {
@@ -551,7 +670,13 @@ export function changedPage(
   asked: ChangeAsked,
   using: ChangingWith
 ): ChangedPage {
-  const changing = { ...using, cuts: cutTexts(before.nodes) };
+  const { nodes } = using.shown;
+  const changing = {
+    ...using,
+    storedBlocks: byId(before.nodes),
+    shownBlocks: byId(nodes),
+    cuts: cutTexts(nodes),
+  };
   return asked.page === undefined
     ? changedBlocks(before, asked.changes ?? [], changing)
     : wholePage(before, asked.page, asked.removeBlocks ?? [], changing);

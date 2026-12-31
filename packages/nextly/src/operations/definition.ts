@@ -547,7 +547,11 @@ export interface OperationDraftSaved {
  * @experimental
  */
 export interface OperationDraftsContext {
-  /** The entry as the change is made to it, its waiting draft in place, once nothing stands in the way. */
+  /**
+   * The entry as the change is made to it, its waiting draft in place, once nothing stands in the
+   * way: without what the person may not read, and with each value as it is stored, before a read
+   * hook changes it or leaves it out. For composing the change on, never for showing.
+   */
   open(target: OperationDraftTarget): Promise<Record<string, unknown>>;
   /** What saving the change would do, for the operation's own plan: nothing is saved. */
   plan(change: OperationDraftChange): Promise<OperationPlanDraft>;

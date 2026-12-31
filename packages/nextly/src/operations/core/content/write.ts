@@ -44,6 +44,7 @@ import { convertRichTextToMarkdown } from "../../../shared/lib/rich-text-markdow
 import { shownText } from "../../../shared/lib/shown-text";
 import type {
   OperationContext,
+  OperationDraftTarget,
   OperationPlan,
   OperationPlanDraft,
   OperationRunContext,
@@ -602,14 +603,41 @@ async function openedFor(
   return { nextly, named, names, locale, before };
 }
 
-/** The entry a change of its draft is made to, once nothing stands in the way of one. */
+/**
+ * The entry a change of its draft is composed on, once nothing stands in the way of one: as it is
+ * stored, without what the person may not read. What they read may be a read hook's, which would be
+ * saved in the place of what is stored.
+ */
 export async function openDraft(
   context: OperationContext,
-  input: UpdateInput
+  input: OperationDraftTarget
 ): Promise<ContentItem> {
-  const { named, before } = await openedFor(context, input);
-  if (before === undefined) throw noSuchContent(named);
-  return before;
+  const { nextly, named, locale } = await openedFor(context, input);
+  const { entry } = mayBeChecked(
+    named,
+    await nextly.fields.check({
+      collection: input.collection,
+      id: input.id,
+      ...locale,
+      data: {},
+    })
+  );
+  if (entry === undefined) throw noSuchContent(named);
+  return { ...entry };
+}
+
+/** What the check of a change found, or the refusal of a change this person may not make. */
+function mayBeChecked(named: Named, checked: CheckedInput): Looked["checked"] {
+  if (checked.kind === "not-allowed") {
+    throw refusal(
+      NextlyError.forbidden({
+        publicData: { draftRefusal: "not-allowed" },
+        logContext: { reason: "content-save-not-allowed" },
+      })
+    );
+  }
+  if (checked.kind !== "checked") throw noSuchContent(named);
+  return checked;
 }
 
 /**
@@ -640,7 +668,7 @@ async function look(
   assertStaysDraft(described.source, before);
   await assertNotShown(names.source, described.source.keepsDrafts, before);
   const { richText, removeRows } = input as UpdateInput;
-  const checked = await nextly.fields.check({
+  const answer = await nextly.fields.check({
     ...source,
     ...(named.id === undefined ? {} : { id: named.id }),
     ...locale,
@@ -649,15 +677,7 @@ async function look(
     ...(removeRows === undefined ? {} : { removeRows }),
     ...asked,
   } as Parameters<Content["fields"]["check"]>[0]);
-  if (checked.kind === "not-allowed") {
-    throw refusal(
-      NextlyError.forbidden({
-        publicData: { draftRefusal: "not-allowed" },
-        logContext: { reason: "content-save-not-allowed" },
-      })
-    );
-  }
-  if (checked.kind !== "checked") throw noSuchContent(named);
+  const checked = mayBeChecked(named, answer);
   const { status } = before ?? {};
   const waits =
     described.source.keepsDrafts &&
