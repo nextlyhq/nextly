@@ -112,6 +112,12 @@ export interface ReleaseCheckReads {
    */
   removedFromCode(scope: ReleaseCheckScope): Promise<boolean>;
   /**
+   * Whether the scope is a collection or Single that is gone: neither
+   * registered nor declared, as one deleted, or retired by a migration, is.
+   * Its documents went with its tables, so none of them is there to read.
+   */
+  entityGone(scope: ReleaseCheckScope): Promise<boolean>;
+  /**
    * Whether the scope declares a per-language lifecycle its translation table
    * physically lacks, which a document-wide write refuses on.
    */
@@ -196,14 +202,39 @@ export interface ReleaseCheckSource<Code extends string = string> {
   signal?: (recheck: (target: ReleaseRecheckTarget) => Promise<void>) => void;
 }
 
+/** What a scope's entity is, as far as a check may read its tables. */
+export type ScopeStanding = "declared" | "removed" | "gone";
+
 /**
- * Whether each scope is removed from code, asked once per check: every
- * source and every batch of one check share its context.
+ * What each scope's entity is, asked once per check: every source and every
+ * batch of one check share its context.
  */
-const removedByCheck = new WeakMap<
+const standingByCheck = new WeakMap<
   ReleaseCheckContext,
-  Map<string, Promise<boolean>>
+  Map<string, Promise<ScopeStanding>>
 >();
+
+/** Whether the scope's entity is declared, removed from code, or gone. */
+export function scopeStanding(
+  scope: ReleaseCheckScope,
+  ctx: ReleaseCheckContext
+): Promise<ScopeStanding> {
+  let asked = standingByCheck.get(ctx);
+  if (asked === undefined) {
+    asked = new Map();
+    standingByCheck.set(ctx, asked);
+  }
+  const key = `${scope.scopeKind}:${scope.scopeSlug}`;
+  let answer = asked.get(key);
+  if (answer === undefined) {
+    answer = (async () => {
+      if (await ctx.reads.removedFromCode(scope)) return "removed";
+      return (await ctx.reads.entityGone(scope)) ? "gone" : "declared";
+    })();
+    asked.set(key, answer);
+  }
+  return answer;
+}
 
 /**
  * The members whose collection or Single the configuration still declares:
@@ -213,29 +244,17 @@ const removedByCheck = new WeakMap<
  * outside a migration), so asking about its documents would fail the whole
  * check rather than answer, and nothing may write to them whatever such a
  * check found. `core.removed-from-code` reports each such document, and is
- * the one problem named for it.
+ * the one problem named for it. A gone entity's tables went with it, and
+ * `core.exists` is the one problem named for each of its documents.
  */
 export async function membersInDeclaredScopes<M extends ReleaseMemberRow>(
   members: readonly M[],
   ctx: ReleaseCheckContext
 ): Promise<M[]> {
-  let asked = removedByCheck.get(ctx);
-  if (asked === undefined) {
-    asked = new Map();
-    removedByCheck.set(ctx, asked);
-  }
-  const keyOf = (member: M) => `${member.scopeKind}:${member.scopeSlug}`;
-  const removed = new Set<string>();
-  for (const member of members) {
-    const key = keyOf(member);
-    let answer = asked.get(key);
-    if (answer === undefined) {
-      answer = ctx.reads.removedFromCode(member);
-      asked.set(key, answer);
-    }
-    if (await answer) removed.add(key);
-  }
-  return members.filter(member => !removed.has(keyOf(member)));
+  const standing = await Promise.all(
+    members.map(member => scopeStanding(member, ctx))
+  );
+  return members.filter((_, at) => standing[at] === "declared");
 }
 
 /**

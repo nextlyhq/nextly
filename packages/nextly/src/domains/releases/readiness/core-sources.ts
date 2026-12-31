@@ -41,6 +41,7 @@ import {
 import {
   defineReleaseCheckSource,
   membersInDeclaredScopes,
+  scopeStanding,
   registerReleaseCheckSource,
   releaseCheckSources,
   type ReleaseCheckContext,
@@ -199,10 +200,19 @@ export const CORE_EXISTS_SOURCE = defineReleaseCheckSource({
   codes: ["DOCUMENT_GONE"],
   async check(batch, ctx) {
     const members = await membersInDeclaredScopes(batch, ctx);
-    if (members.length === 0) return [];
-    const existing = await ctx.reads.existing(members);
-    return members
-      .filter(member => !existing.has(documentRefKey(member)))
+    const existing =
+      members.length === 0
+        ? new Set<string>()
+        : await ctx.reads.existing(members);
+    const missing = new Set(
+      members.filter(member => !existing.has(documentRefKey(member)))
+    );
+    // A gone entity's documents went with its tables: none is asked about.
+    for (const member of batch) {
+      if ((await scopeStanding(member, ctx)) === "gone") missing.add(member);
+    }
+    return batch
+      .filter(member => missing.has(member))
       .map(member => ({ memberId: member.id, code: "DOCUMENT_GONE" as const }));
   },
 });

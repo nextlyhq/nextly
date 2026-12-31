@@ -155,7 +155,10 @@ import type {
   ReleasesRepository,
 } from "../releases-repository";
 import { RELEASES_RESOURCE } from "../releases-resource";
-import { scopeRemovedFromCode } from "../removed-entity-releases";
+import {
+  scopeEntityGone,
+  scopeRemovedFromCode,
+} from "../removed-entity-releases";
 
 /** The system-resource authorities a release operation can require. */
 export type ReleaseAuthority =
@@ -243,6 +246,7 @@ export type ReleaseDocumentChecks = Omit<
   | "scheduledMemberships"
   | "declaresLifecycle"
   | "removedFromCode"
+  | "entityGone"
 >;
 
 export interface ReleasesServiceDeps {
@@ -2793,6 +2797,7 @@ export class ReleasesService {
         // The write guard's own decision, so the check names exactly the
         // entities whose writes the run would be refused on.
         removedFromCode: scopeRemovedFromCode,
+        entityGone: scopeEntityGone,
         scheduledMemberships: refs =>
           repository.findDueMembersFor([...refs], now),
       },

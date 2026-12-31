@@ -76,6 +76,7 @@ export function reads(
     existing: async refs => new Set(refs.map(documentRefKey)),
     declaresLifecycle: async () => true,
     removedFromCode: async () => false,
+    entityGone: async () => false,
     publishProblems: perEntry(() => []),
     heldDraftLocales: perEntry(() => []),
     companionLacksLifecycle: async () => false,

@@ -53,6 +53,27 @@ export function scopeRemovedFromCode(
 }
 
 /**
+ * Whether a release member's scope is a collection or Single that is gone:
+ * neither registered nor declared. Read from the registry row as stored, since
+ * a release is stopped on the answer. `false` while no configuration is
+ * published, as {@link scopeRemovedFromCode} answers there.
+ */
+export async function scopeEntityGone({
+  scopeKind,
+  scopeSlug,
+}: ReleaseCheckScope): Promise<boolean> {
+  if (scopeKind === "page") return false;
+  if (entityDeclared(scopeKind, scopeSlug) !== false) return false;
+  const row =
+    scopeKind === "single"
+      ? await getService("singleRegistryService").getSingleBySlug(scopeSlug)
+      : await getService("collectionRegistryService").getCollectionBySlug(
+          scopeSlug
+        );
+  return row === null;
+}
+
+/**
  * The collections and Singles removed from code, as release scopes.
  *
  * Read from the registries' cached listings and judged by the write guard's
