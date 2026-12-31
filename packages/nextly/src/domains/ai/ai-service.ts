@@ -957,6 +957,16 @@ function providerRequest(
               checkForProvider(shapes, checked, output)
             ),
         }),
+    ...(run.spent === undefined
+      ? {}
+      : {
+          // One that can't be read is as none told: the run's own failure
+          // is the one its caller sees.
+          used: (usage: AIRunUsage) => {
+            const told = usageSchema.safeParse(usage);
+            if (told.success) run.spent?.(told.data);
+          },
+        }),
     ...(draft === undefined
       ? {}
       : {

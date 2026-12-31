@@ -566,6 +566,13 @@ export interface AIProviderRunRequest {
    */
   suggestion?: AIRunSuggestionPlace;
   /**
+   * @experimental Tell core what the run has used, for a run that is about to fail after a model
+   * answered: a run that throws hands back no outcome, and its usage event carries what was told
+   * here. Not needed where the run hands back its outcome, whose usage is the one recorded. Says
+   * nothing of the failure, which core passes on as it was thrown. Absent on a stream and a probe.
+   */
+  used?(usage: AIRunUsage): void;
+  /**
    * @experimental Ask again whether the run's caller still stands as
    * authentication would judge them now: their API key not revoked, expired
    * or changed in role or grants since the run captured it, and their
