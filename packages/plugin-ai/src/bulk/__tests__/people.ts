@@ -21,10 +21,21 @@ export interface Person {
   readonly as: { cookie: string };
 }
 
+/** What makes the suite's people, their roles and their keys. */
+export interface BulkPeople {
+  /** An API key of `who`'s, on their role: how a request carries it. */
+  keyOf(who: Person, name: string): Promise<{ bearer: string }>;
+  /** The ids of the permissions `slugs` name, in their order. */
+  permissionIds(slugs: readonly string[]): Promise<string[]>;
+  /** Somebody signed in who holds `slugs`, or no role where none are given. */
+  person(slugs?: readonly string[]): Promise<Person>;
+  /** The id of a new role that holds `slugs`. */
+  roleOf(name: string, slugs: readonly string[]): Promise<string>;
+}
+
 /** Makes people and keys on `site`, asked for at each call, since it starts after this. */
-export function bulkPeople(site: () => TestNextly) {
+export function bulkPeople(site: () => TestNextly): BulkPeople {
   let made = 0;
-  /** An API key of `who`'s that may run bulk jobs: how a request carries it. */
   const keyOf = async (who: Person, name: string) => {
     const key = await site().nextly.apiKeys.create({
       userId: who.id,
