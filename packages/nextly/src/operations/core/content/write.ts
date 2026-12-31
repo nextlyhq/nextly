@@ -482,12 +482,17 @@ async function writtenOverForGood(
 /** The change the check read of the text `gone`, as Markdown or in parts; none for any other. */
 function givenAs(
   texts: readonly ChangedText[],
-  { path, text, isNamed }: GoneText
+  { path, text, now, isNamed }: GoneText
 ): ChangedText | undefined {
   if (!isNamed || typeof text === "string") return undefined;
   const said = canonicalJson(text);
-  const alike = texts.filter(({ before }) => canonicalJson(before) === said);
+  const says = canonicalJson(now);
+  const alike = texts.filter(
+    ({ before, change }) =>
+      canonicalJson(before) === said && canonicalJson(change.value) === says
+  );
   // One item that may be of several field groups is given by another path than it is kept under.
+  // Of two texts that said the same and say the same now, either tells what was lost.
   return alike.find(({ field }) => field === path) ?? alike[0];
 }
 
@@ -805,8 +810,11 @@ function asSaved({ names, before, checked, told }: Looked): ContentItem {
   );
   // The site makes the address of a new entry from its title.
   if (isEmpty(item.slug) && !isEmpty(item.title)) item.slug = item.title;
+  const without = new Set(checked.withoutDefault);
   return Object.fromEntries(
-    Object.entries(item).filter(([name]) => told.has(name))
+    Object.entries(item).filter(
+      ([name]) => told.has(name) && !without.has(name)
+    )
   );
 }
 

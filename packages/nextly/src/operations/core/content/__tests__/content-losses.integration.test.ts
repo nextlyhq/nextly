@@ -976,6 +976,26 @@ describe.each(getConfiguredTestDialects())(
       expect(now).toContain("first");
     });
 
+    it("tells what each of two texts that said the same loses by its own change", async () => {
+      const same = partlyRed("Some ", "red", " words.");
+      const id = await made(LOOSE, {
+        title: "T",
+        body: same,
+        aside: same,
+        status: "draft",
+      });
+      const change = {
+        // This one keeps its red word.
+        richText: { body: { edits: [{ find: "Some", replace: "Few" }] } },
+        // This one loses it, given as it is stored.
+        fields: { aside: plain("Some red words.") },
+      };
+      const { errors } = refusedFor(await update(LOOSE, id, change));
+      expect(errors.map(({ path, code }) => [path, code])).toEqual([
+        ["fields.aside", "TEXT_NOT_KEPT"],
+      ]);
+    });
+
     it("looks for many texts in the versions with as many statements as for two", async () => {
       /** How many statements a dry run sends that removes all of `count` rows but the first. */
       const statementsFor = async (count: number): Promise<number> => {

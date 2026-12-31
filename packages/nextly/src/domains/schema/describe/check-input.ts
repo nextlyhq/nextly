@@ -45,7 +45,7 @@ import {
 } from "../../i18n/resolve-locale";
 import { singleEditable } from "../../singles/services/single-document-access";
 
-import { openedSource } from "./describe-source";
+import { openedSource, readableAt } from "./describe-source";
 import {
   readTexts,
   type ChangedText,
@@ -72,6 +72,11 @@ export type CheckedInput =
       readonly texts: readonly ChangedText[];
       /** Whether saving it changes anything: `data` holds else than the entry, or none is stored. */
       readonly isChanged: boolean;
+      /**
+       * The fields of a new entry that stay without their default, for the caller may not give them:
+       * those the caller is told of, where there are any.
+       */
+      readonly withoutDefault?: readonly string[];
     }
   /** No such source, or one the caller may read nothing of. */
   | { readonly kind: "no-such-source" }
@@ -284,22 +289,34 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       readable: opened.asked.readable,
     })
   );
-  const { data, links, problems } = await inReadLanguage(undefined, () =>
-    judgeInput({
-      ...source,
-      top: opened.top,
-      asked: opened.asked,
-      given: read.fields,
-      locale,
-      removeRows: input.removeRows ?? [],
-      keepsDraft,
-      inOwnLanguage:
-        languages === undefined ||
-        resolveRequestedLocale(languages, locale) === languages.defaultLocale,
-      ...(entry === undefined ? {} : { entry }),
-    })
+  const { data, links, problems, withoutDefault } = await inReadLanguage(
+    undefined,
+    () =>
+      judgeInput({
+        ...source,
+        top: opened.top,
+        asked: opened.asked,
+        given: read.fields,
+        locale,
+        removeRows: input.removeRows ?? [],
+        keepsDraft,
+        inOwnLanguage:
+          languages === undefined ||
+          resolveRequestedLocale(languages, locale) === languages.defaultLocale,
+        ...(entry === undefined ? {} : { entry }),
+      })
   );
   const dead = await deadLinks(links, input);
+  const saysWithout =
+    withoutDefault.length === 0
+      ? []
+      : (
+          await inReadLanguage(undefined, () =>
+            readableAt(opened.top, opened.asked.readable)
+          )
+        ).flatMap(({ field: { name } }) =>
+          withoutDefault.includes(name) ? [name] : []
+        );
   // A text that can't be used was left out, and is not missing besides.
   const unread = new Set(read.problems.map(({ path }) => path));
   return {
@@ -312,6 +329,7 @@ export async function checkInput(input: InputToCheck): Promise<CheckedInput> {
       Object.entries(data).some(
         ([name, value]) => !sameStoredValue(entry.seen[name], value, "json")
       ),
+    ...(saysWithout.length === 0 ? {} : { withoutDefault: saysWithout }),
     problems: [
       ...read.problems,
       ...read.placesGiven(problems.filter(({ path }) => !unread.has(path))),

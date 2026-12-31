@@ -29,6 +29,8 @@ export interface JudgedInput {
   readonly data: Item;
   readonly links: readonly LinkGiven[];
   readonly problems: readonly InputProblem[];
+  /** A new entry's own fields that stay without their default, for the writer may not give it. */
+  readonly withoutDefault: readonly string[];
 }
 
 /** What there is to judge. */
@@ -91,5 +93,10 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
       message: `No list that was given has a row with the ID ${id} to remove. Give the list too, with the rows it keeps.`,
     });
   }
-  return { data, links: judging.links, problems: judging.problems };
+  return {
+    data,
+    links: judging.links,
+    problems: judging.problems,
+    withoutDefault: made.withoutDefault,
+  };
 }

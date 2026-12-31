@@ -52,6 +52,7 @@ import {
   PAPERS,
   POSTS,
   richTextOf,
+  SIGNED,
   TEXTS,
   UNOPENED,
   type ContentSite,
@@ -302,6 +303,23 @@ describe.each(getConfiguredTestDialects())("saving content (%s)", dialect => {
     // The control: a default she is shown is named.
     expect(savedBy(made).changed).toContain("kind");
     expect(JSON.stringify([dry, made])).not.toMatch(/filedBy|shelf/);
+  });
+
+  it("foretells a new entry without a default that a rule takes from it, as still needed", async () => {
+    const input = { collection: SIGNED, fields: { title: "New" } };
+    const dry = await site.run(ed, "content.create", input, { dryRun: true });
+    const result = savedBy(await site.run(ed, "content.create", input));
+    expect(result.missing).toEqual(["approval"]);
+    expect(dry.result).toMatchObject({
+      changed: result.changed,
+      missing: result.missing,
+    });
+    // The control: who may give it is told of it.
+    const adas = await site.run(site.local("ada"), "content.create", input, {
+      dryRun: true,
+    });
+    expect((adas.result as SavedOutput).missing).toEqual([]);
+    expect((adas.result as SavedOutput).changed).toContain("approval");
   });
 
   it("makes an entry, or a Single's first document, of nothing but its defaults", async () => {

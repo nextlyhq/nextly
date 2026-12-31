@@ -81,7 +81,7 @@ export interface ChangedText {
   readonly isChanged: boolean;
   readonly change: Pick<
     Extract<RichTextChange, { ok: true }>,
-    "lost" | "removed"
+    "lost" | "removed" | "value"
   >;
 }
 

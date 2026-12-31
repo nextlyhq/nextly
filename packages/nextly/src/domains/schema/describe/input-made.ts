@@ -30,12 +30,15 @@ import { pathOf, type Item, type Steps } from "./input-places";
 export interface MadeEntities {
   readonly values: ReadonlyMap<Entity, Item>;
   readonly refused: readonly Steps[];
+  /** A new entry's own fields that stay without their default, for the writer may not give it. */
+  readonly withoutDefault: readonly string[];
 }
 
 /** Makes each new entity of the input that was walked. */
 export async function madeEntities(judging: Judging): Promise<MadeEntities> {
   const values = new Map<Entity, Item>();
   const refused: Steps[] = [];
+  const withoutDefault: string[] = [];
   await inWriteLanguage(judging, async () => {
     for (const each of judging.entities) {
       if (!each.isNew) continue;
@@ -46,10 +49,11 @@ export async function madeEntities(judging: Judging): Promise<MadeEntities> {
         const steps = [...entity.at, ...place];
         // A default that is left out is no refusal: nobody gave it.
         if (judging.named.has(pathOf(steps))) refused.push(steps);
+        else if (steps.length === 1) withoutDefault.push(String(steps[0]));
       }
     }
   });
-  return { values, refused };
+  return { values, refused, withoutDefault };
 }
 
 /** One new entity's values, and the places in it of what the rules take from it. */
