@@ -488,6 +488,32 @@ describe("dashboard read scope", () => {
     expect(offeredSlugs()).toEqual([...CANDIDATES].sort());
   });
 
+  it("reads a slug a collection and a Single both hold as both, and any other as its kind", async () => {
+    // The scope is kept by slug, so a departed entity of either kind under a
+    // shared slug keeps the slug out (`kindsReadOf`).
+    containerGet.mockImplementation((name: string) => {
+      if (name === "collectionRegistryService") {
+        return { getAllSlugs: vi.fn().mockResolvedValue(["posts", "pages"]) };
+      }
+      if (name === "singleRegistryService") {
+        return {
+          getAllSlugs: vi.fn().mockResolvedValue(["site-settings", "posts"]),
+        };
+      }
+      return serviceStub;
+    });
+    serviceStub = { getStats: vi.fn().mockResolvedValue({}) };
+
+    await getDashboardStats(makeReq("http://localhost/api/dashboard/stats"));
+
+    const kinds = readableEntities.mock.calls[0]?.[2] as (
+      slug: string
+    ) => unknown;
+    expect(kinds("posts")).toBe("both");
+    expect(kinds("pages")).toBe("collection");
+    expect(kinds("site-settings")).toBe("single");
+  });
+
   it("forwards exactly what the access layer admitted, and nothing beside it", async () => {
     readableEntities.mockResolvedValue(new Set(["posts"]));
 

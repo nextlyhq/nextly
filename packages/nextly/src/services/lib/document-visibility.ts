@@ -72,6 +72,11 @@ export interface DocumentVisibilityScope {
   locales: ReadonlySet<string> | null;
   /** True when a registry could not be enumerated, so `kinds` is a floor. */
   degraded: boolean;
+  /**
+   * The slugs a collection and a Single both hold, which an answer keyed by
+   * slug alone reads as both (`kindsReadOf`).
+   */
+  shared?: ReadonlySet<string>;
 }
 
 /** One resolution of the registry and the configured languages. */
@@ -81,6 +86,7 @@ export async function resolveDocumentVisibilityScope(): Promise<DocumentVisibili
     kinds: snapshot.kinds,
     locales: configuredLocales(),
     degraded: snapshot.degraded,
+    ...(snapshot.shared === undefined ? {} : { shared: snapshot.shared }),
   };
 }
 

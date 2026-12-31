@@ -153,6 +153,35 @@ const readRegistryRowForRead: RegistryLookup = async (kind, slug, executor) =>
     : getService("collectionRegistryService").getCollectionBySlugForRead(slug);
 
 /**
+ * A lookup answering from registry rows a caller already read, for a list
+ * that judges each row it read: a row of `kind` it holds is answered as read,
+ * and anything else is read by `otherwise`, the registry row cache unless
+ * said. A row that does not carry its `source` is read again, so it never
+ * reads as kept.
+ */
+export function registryRowsInHand(
+  kind: RemovableEntityKind,
+  rows: readonly { slug?: string | null; source?: string | null }[],
+  otherwise: RegistryLookup = readRegistryRowForRead
+): RegistryLookup {
+  const bySlug = new Map<
+    string,
+    { slug?: string | null; source?: string | null }
+  >();
+  for (const row of rows) {
+    if (typeof row.slug === "string" && row.source !== undefined) {
+      bySlug.set(row.slug, row);
+    }
+  }
+  return (asked, slug, executor) => {
+    const row = asked === kind ? bySlug.get(slug) : undefined;
+    return row === undefined
+      ? otherwise(asked, slug, executor)
+      : Promise.resolve(row);
+  };
+}
+
+/**
  * The plugin whose departure left `slug`'s entity removed from code, or
  * `null`: the entity is declared, is no plugin's, or is not removed. The one
  * decision {@link refuseWriteIfRemovedFromCode} makes, narrowed to an entity a

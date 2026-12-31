@@ -97,3 +97,34 @@ export async function withDepartedPluginOfSlug(
   }
   return { kind, slug, departedPlugin: null };
 }
+
+/**
+ * The kind of entity a read is of: one kind, or `"both"` for a slug that a
+ * collection and a Single both hold, read by a way in whose answer is keyed by
+ * slug alone (a dashboard's readable resources, a workspace's readable
+ * content), so one answer stands for both entities.
+ */
+export type EntityKindRead = "collection" | "single" | "both";
+
+/**
+ * The target for a slug both a collection and a Single hold, judged for an
+ * answer keyed by slug alone: either kind's departure, where one departed, so
+ * a departed entity never reads as its live namesake; the registered target
+ * otherwise. Such an answer withholds the slug from everyone but a
+ * super-admin while a departed entity shares it, the live one with it.
+ */
+export async function withDepartedPluginOfEitherKind(
+  slug: string,
+  registered: AccessTarget | undefined,
+  options: { executor?: unknown; lookup?: RegistryLookup } = {}
+): Promise<JudgedTarget> {
+  for (const kind of ["collection", "single"] as const) {
+    const departure = await departureOf(kind, slug, options);
+    if (typeof departure === "object") {
+      return { kind, slug, departedPlugin: departure.plugin };
+    }
+  }
+  return registered === undefined
+    ? { kind: "collection", slug, departedPlugin: null }
+    : { ...registered, departedPlugin: null };
+}

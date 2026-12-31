@@ -139,9 +139,11 @@ async function decide(caller: ReadAccessCaller): Promise<{
   // rules, and the widget query endpoint asks the first. Answered the other
   // way, a key those rules reject would be offered a collection whose every
   // query is refused. Asked once per offered collection.
+  // Offered collections only, so each is read as a collection.
   const readable = await readableEntities(
     [...new Set(offeredCollections)],
-    caller
+    caller,
+    "collection"
   );
 
   // Every widget is a declared one, gated by the permission it declares; a

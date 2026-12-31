@@ -131,7 +131,13 @@ export function parseLimit(raw: string | null): number {
  */
 async function readableCollections(
   caller: ReadCaller,
-  slugs: readonly string[]
+  slugs: readonly string[],
+  /**
+   * The kind of entity each slug is, read as that kind so a departed
+   * plugin's entity is refused even where a live one of the other kind holds
+   * its slug.
+   */
+  kind: "collection" | "single"
 ): Promise<Set<string>> {
   // Derived from the resolved caller by the one projection every read decision
   // uses, rather than assembled here from the auth context: a hand-built
@@ -155,7 +161,7 @@ async function readableCollections(
     const verdicts = await Promise.all(
       group.map(async slug => ({
         slug,
-        allowed: await canReadEntity(slug, readCaller),
+        allowed: await canReadEntity(slug, readCaller, kind),
       }))
     );
     for (const verdict of verdicts) {
@@ -405,7 +411,9 @@ export async function readableLocalizedSources<
   caller: ReadCaller,
   locale: string,
   localized: readonly T[],
-  probeStaleness: boolean
+  probeStaleness: boolean,
+  /** The kind of entity `localized` holds; its read is framed as a collection's. */
+  reads: "collection" | "single" = "collection"
 ): Promise<{
   readable: Set<string>;
   staleCapability: {
@@ -416,7 +424,9 @@ export async function readableLocalizedSources<
   const readable = await readableInLanguage(
     caller,
     locale,
-    localized.map(c => c.slug)
+    localized.map(c => c.slug),
+    "collection",
+    reads
   );
   const staleCapability = probeStaleness
     ? await resolveStalenessCapability(localized, readable)
@@ -463,10 +473,12 @@ function readableInLanguage(
   caller: ReadCaller,
   locale: string,
   slugs: readonly string[],
-  kind: "collection" | "single" = "collection"
+  kind: "collection" | "single" = "collection",
+  /** The kind of entity `slugs` are, where the read is framed as another's. */
+  reads: "collection" | "single" = kind
 ): Promise<Set<string>> {
   return withRuleLanguage(worklistReadLanguage(kind, locale), () =>
-    readableCollections(caller, slugs)
+    readableCollections(caller, slugs, reads)
   );
 }
 

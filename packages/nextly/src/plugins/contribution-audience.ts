@@ -84,7 +84,8 @@ export async function contributionAudienceFor(
   const gates = contributionGates(plugins);
   const verdicts = await permissionVerdicts(gates, accessCaller);
   const listed = await listedCollections();
-  const readable = await readableEntities(listed, accessCaller);
+  // The list holds collections, so each is read as one.
+  const readable = await readableEntities(listed, accessCaller, "collection");
   const judged = readerFilterVerdict(
     async (collection, where) =>
       collectionsHandler().queryReadableProblems({

@@ -34,7 +34,11 @@ import {
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
 import { decidedRead as decided, filteredRead } from "./read-decision";
-import { withDepartedPluginOfSlug } from "./removed-with-plugin";
+import {
+  withDepartedPluginOfEitherKind,
+  withDepartedPluginOfSlug,
+  type EntityKindRead,
+} from "./removed-with-plugin";
 import { actorForKey, actorForUserFailingClosed } from "./resolve-actor";
 import { readOf, type FilteredRead } from "./rule-answer";
 
@@ -150,6 +154,8 @@ async function namesASingle(
  * asks the mark as for whatever the slug is now: it decides only which kind's
  * departure is read, so a live entity of the other kind holding the slug
  * never stands in for a departed one. `reading`, where given, decides both.
+ * `"both"`, for an answer keyed by slug alone, reads either kind's departure
+ * (`withDepartedPluginOfEitherKind`).
  */
 export async function closureVerdict(
   slug: string,
@@ -157,7 +163,7 @@ export async function closureVerdict(
   rbac: RBACAccessControlService | undefined,
   reading?: "collection" | "single",
   snapshot?: ContentRegistrySnapshot,
-  kind?: "collection" | "single"
+  kind?: EntityKindRead
 ): Promise<{ target: JudgedTarget; refused: false } | { refused: true }> {
   const marked = await closureMark(slug, caller, rbac, reading, snapshot);
   if (marked.refused) return { refused: true };
@@ -167,16 +173,18 @@ export async function closureVerdict(
     // it, even where a live entity of the other kind holds the slug; where it
     // does not, the Single the registry names, or either kind: a departed
     // plugin registers nothing.
-    target = await withDepartedPluginOfSlug(
-      slug,
+    const registered =
       marked.target.kind === "single"
         ? marked.target
-        : rbac?.getRegisteredTarget(slug),
-      {
-        kind: reading ?? kind ?? "collection",
-        fallback: (reading ?? kind) === undefined,
-      }
-    );
+        : rbac?.getRegisteredTarget(slug);
+    const asked = reading ?? kind;
+    target =
+      asked === "both"
+        ? await withDepartedPluginOfEitherKind(slug, registered)
+        : await withDepartedPluginOfSlug(slug, registered, {
+            kind: asked ?? "collection",
+            fallback: asked === undefined,
+          });
   } catch {
     // A registry that cannot be read refuses the read rather than failing it,
     // as a caller's lookup that fails does here.
@@ -236,7 +244,7 @@ export async function readsEntity(
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined,
   /** The kind the read is of, where the caller knows it (`closureVerdict`). */
-  kind?: "collection" | "single"
+  kind?: EntityKindRead
 ): Promise<FilteredRead> {
   const closure = await closureVerdict(
     slug,

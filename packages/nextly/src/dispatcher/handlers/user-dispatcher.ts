@@ -46,7 +46,11 @@ import {
   listRoleSlugsForUser,
   resolveUserRoles,
 } from "../../services/lib/permissions";
-import { registeredContentSnapshot } from "../../services/lib/registered-content-slugs";
+import {
+  kindsReadOf,
+  registeredContentSnapshot,
+  type ContentRegistrySnapshot,
+} from "../../services/lib/registered-content-slugs";
 import { readAuthenticatedActor } from "../helpers/authenticated-actor";
 import { readAuthenticatedUser } from "../helpers/authenticated-user";
 import { toPaginationMeta } from "../helpers/service-envelope";
@@ -76,8 +80,13 @@ import { readAccessCallerForDispatch } from "./read-access-caller";
  * read here, nothing is named rather than everything.
  */
 async function readableEntityKinds(
-  kinds: ReadonlyMap<string, "collection" | "single">
+  snapshot: Pick<ContentRegistrySnapshot, "kinds" | "shared">
 ): Promise<Map<string, "collection" | "single">> {
+  const { kinds } = snapshot;
+  // Each slug is read as its registry names it, and a slug a collection and
+  // a Single both hold as both: the answer names it once, so a departed
+  // entity of either kind keeps it out (`kindsReadOf`).
+  const kindRead = kindsReadOf(snapshot);
   const reader = readAuthenticatedUser();
   if (!reader) return new Map();
   const caller = readAccessCallerForDispatch(reader);
@@ -86,7 +95,7 @@ async function readableEntityKinds(
     const decided = await Promise.all(
       group.map(slug =>
         aboutSubject(permissionSlug("read", slug), () =>
-          readableEntities([slug], caller)
+          readableEntities([slug], caller, kindRead)
         )
       )
     );
@@ -348,19 +357,17 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
     execute: async (_svc, p) => {
       const userId = requireParam(p, "userId", "UserId");
       const caller = capabilitiesCaller(userId);
-      const [{ kinds, degraded }, validUntil, hasLifecycle] = await Promise.all(
-        [
-          registeredContentSnapshot(),
-          capabilitiesValidUntil(caller),
-          collectionsWithLifecycle(),
-        ]
-      );
+      const [snapshot, validUntil, hasLifecycle] = await Promise.all([
+        registeredContentSnapshot(),
+        capabilitiesValidUntil(caller),
+        collectionsWithLifecycle(),
+      ]);
       // The answer states what the caller may do with EVERY entity, so a
       // registry that could not be enumerated leaves a floor rather than the
       // whole list. Handing that over as the answer would have the admin hide
       // collections the caller may in fact use, with nothing saying so.
       // Refusing leaves the admin on the answer it already holds.
-      if (degraded) {
+      if (snapshot.degraded) {
         throw NextlyError.serviceUnavailable({
           logMessage:
             "A content registry could not be enumerated, so capabilities would name only some entities.",
@@ -380,7 +387,7 @@ const USER_METHODS: Record<string, MethodHandler<UsersService>> = {
         // Only the entities the caller may read are named: the answer is
         // sent to every signed-in caller, and naming the rest would tell
         // each one every collection and Single the install has.
-        await readableEntityKinds(kinds),
+        await readableEntityKinds(snapshot),
         getRBACService(),
         capabilityLanguageOf(locale),
         hasLifecycle

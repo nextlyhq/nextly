@@ -19,7 +19,10 @@
  * @module auth/readable-content
  */
 
-import { registeredContentSnapshot } from "../services/lib/registered-content-slugs";
+import {
+  kindsReadOf,
+  registeredContentSnapshot,
+} from "../services/lib/registered-content-slugs";
 
 import type { AuthenticatedScope } from "./authenticated-scope";
 import { readAccessCaller, readableEntities } from "./entity-read-access";
@@ -84,7 +87,11 @@ export interface ReadableContent {
 export async function readableContent(
   caller: ReadableContentCaller
 ): Promise<ReadableContent> {
-  const { kinds, degraded } = await registeredContentSnapshot();
+  const snapshot = await registeredContentSnapshot();
+  const { kinds, degraded } = snapshot;
+  // Each slug read as its registry names it, and one a collection and a
+  // Single both hold as both, so a departed entity of either kind keeps the
+  // slug out of an answer that names it once (`kindsReadOf`).
   const allowed = await readableEntities(
     [...kinds.keys()],
     readAccessCaller({
@@ -92,7 +99,8 @@ export async function readableContent(
       ...(caller.authenticatedScope
         ? { authenticatedScope: caller.authenticatedScope }
         : {}),
-    })
+    }),
+    kindsReadOf(snapshot)
   );
   return {
     entities: [...kinds.entries()]

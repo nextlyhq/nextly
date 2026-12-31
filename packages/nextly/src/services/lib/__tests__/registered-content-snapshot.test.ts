@@ -25,7 +25,10 @@ vi.mock("../../../di/container", () => ({
   },
 }));
 
-import { registeredContentSnapshot } from "../registered-content-slugs";
+import {
+  kindsReadOf,
+  registeredContentSnapshot,
+} from "../registered-content-slugs";
 
 const collections = { getAllSlugs: vi.fn() };
 const singles = { getAllSlugs: vi.fn() };
@@ -39,6 +42,21 @@ beforeEach(() => {
     if (name === "collectionRegistryService") return collections;
     if (name === "singleRegistryService") return singles;
     throw new Error(`unexpected container.get("${name}")`);
+  });
+});
+
+describe("a slug both registries hold", () => {
+  it("is named shared, and read as both by an answer kept by slug", async () => {
+    collections.getAllSlugs.mockResolvedValue(["posts", "about"]);
+    singles.getAllSlugs.mockResolvedValue(["site-settings", "about"]);
+    const snapshot = await registeredContentSnapshot();
+
+    expect([...(snapshot.shared ?? [])]).toEqual(["about"]);
+    const kinds = kindsReadOf(snapshot);
+    expect(kinds("about")).toBe("both");
+    expect(kinds("posts")).toBe("collection");
+    expect(kinds("site-settings")).toBe("single");
+    expect(kinds("unregistered")).toBeUndefined();
   });
 });
 

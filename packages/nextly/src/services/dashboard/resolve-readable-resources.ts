@@ -16,7 +16,11 @@ import {
 } from "../../auth/entity-read-access";
 import { SETTINGS_ACTIVITY_NAMESPACES } from "../../domains/audit/settings-activity-namespaces";
 import { readableSettingsAreas } from "../../domains/audit/settings-area-readers";
-import { registeredContentSlugs } from "../lib/registered-content-slugs";
+import {
+  kindsReadOf,
+  registeredContentSnapshot,
+  type ContentRegistrySnapshot,
+} from "../lib/registered-content-slugs";
 
 import {
   someResources,
@@ -28,7 +32,7 @@ import {
  * Every name the dashboard can describe, offered for a read decision.
  *
  * Three sources, and the third is the one that is easy to miss.
- * {@link registeredContentSlugs} gives the collections and singles, so the set
+ * {@link registeredContentSnapshot} gives the collections and singles, so the set
  * being authorized is the set that would be counted -- it is shared with the
  * `system:versions` widget source, which bounds its cross-document read by the
  * same candidates. But the scope also bounds `/activity` and
@@ -53,8 +57,8 @@ import {
  * `filterByResource` can only ever narrow it -- a name that is not in the
  * registry cannot be added to it by appearing in the scope.
  */
-async function registeredEntitySlugs(): Promise<string[]> {
-  return [...SETTINGS_ACTIVITY_NAMESPACES, ...(await registeredContentSlugs())];
+function registeredEntitySlugs(snapshot: ContentRegistrySnapshot): string[] {
+  return [...SETTINGS_ACTIVITY_NAMESPACES, ...snapshot.kinds.keys()];
 }
 
 /**
@@ -90,11 +94,15 @@ export async function resolveReadableResources(
 ): Promise<ReadableResources> {
   const access = readAccessCaller(caller);
   const namespaces = new Set<string>(SETTINGS_ACTIVITY_NAMESPACES);
-  const content = (await registeredEntitySlugs()).filter(
+  const snapshot = await registeredContentSnapshot();
+  const content = registeredEntitySlugs(snapshot).filter(
     slug => !namespaces.has(slug)
   );
   return someResources([
-    ...(await readableEntities(content, access)),
+    // Each slug read as its registry names it, and one a collection and a
+    // Single both hold as both: the set names a slug once, so a departed
+    // entity of either kind keeps it out (`kindsReadOf`).
+    ...(await readableEntities(content, access, kindsReadOf(snapshot))),
     ...(await readableSettingsAreas(access)),
   ]);
 }

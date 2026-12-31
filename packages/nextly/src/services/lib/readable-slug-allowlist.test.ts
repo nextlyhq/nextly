@@ -84,9 +84,11 @@ describe("which slugs a caller may read", () => {
       "secrets",
       "notes",
     ]);
+    // Each slug is read as the kind listed.
     expect(readableEntities).toHaveBeenCalledWith(
       ["posts", "secrets", "notes"],
-      session
+      session,
+      "collection"
     );
   });
 
@@ -101,7 +103,8 @@ describe("which slugs a caller may read", () => {
     ]);
     expect(readableEntities).toHaveBeenCalledWith(
       ["posts", "secrets", "notes"],
-      apiKey
+      apiKey,
+      "collection"
     );
   });
 

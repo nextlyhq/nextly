@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   departedPluginOf,
   publishDeclaredEntities,
+  registryRowsInHand,
 } from "../../domains/dynamic-collections/services/removed-from-code-writes";
 import { makePrincipal } from "../../plugins/principals/principal";
 
@@ -25,7 +26,10 @@ import {
   type PermissionGrant,
 } from "./actor";
 import { decide, targetRefusal, type JudgedTarget } from "./decide";
-import { withDepartedPluginOfSlug } from "./removed-with-plugin";
+import {
+  withDepartedPluginOfEitherKind,
+  withDepartedPluginOfSlug,
+} from "./removed-with-plugin";
 
 const reads = (slug: string): PermissionGrant[] => [
   { slug: `read-${slug}`, action: "read", resource: slug },
@@ -209,6 +213,76 @@ describe("a slug a collection and a Single share", () => {
       })
     ).toEqual({ kind: "collection", slug: "about", departedPlugin: null });
   });
+
+  it("finds a departed Single behind a live collection, for an answer kept by slug", async () => {
+    publishDeclaredEntities({ collections: [{ slug: "about" }], singles: [] });
+    const lookup = byKind({ collection: "code", single: "plugin:@acme/shop" });
+    const liveCollection = {
+      kind: "collection" as const,
+      slug: "about",
+      access: { read: () => true },
+    };
+    expect(
+      await withDepartedPluginOfEitherKind("about", liveCollection, { lookup })
+    ).toEqual({ kind: "single", slug: "about", departedPlugin: "@acme/shop" });
+  });
+
+  it("judges the live entity where neither kind under the slug departed", async () => {
+    publishDeclaredEntities({ collections: [{ slug: "about" }], singles: [] });
+    const lookup = byKind({ collection: "code", single: "builder" });
+    const liveCollection = {
+      kind: "collection" as const,
+      slug: "about",
+      access: { read: () => true },
+    };
+    expect(
+      await withDepartedPluginOfEitherKind("about", liveCollection, { lookup })
+    ).toEqual({ ...liveCollection, departedPlugin: null });
+  });
+});
+
+describe("registry rows a list already read", () => {
+  it("answers a listed row's departure from the row, reading the registry for nothing", async () => {
+    publishDeclaredEntities({ collections: [], singles: [] });
+    const otherwise = vi.fn(() => Promise.resolve(null));
+    const lookup = registryRowsInHand(
+      "collection",
+      [
+        { slug: "orders", source: "plugin:@acme/shop" },
+        { slug: "drafts", source: "builder" },
+      ],
+      otherwise
+    );
+    expect(await departedPluginOf("collection", "orders", { lookup })).toBe(
+      "@acme/shop"
+    );
+    expect(await departedPluginOf("collection", "drafts", { lookup })).toBe(
+      null
+    );
+    expect(otherwise).not.toHaveBeenCalled();
+  });
+
+  it("reads the registry for another kind, an unlisted slug, or a row without its source", async () => {
+    publishDeclaredEntities({ collections: [], singles: [] });
+    const otherwise = vi.fn((_kind: string, slug: string) =>
+      Promise.resolve({ slug, source: "plugin:@acme/shop" })
+    );
+    const lookup = registryRowsInHand(
+      "collection",
+      [{ slug: "orders", source: "builder" }, { slug: "notes" }],
+      otherwise
+    );
+    expect(await departedPluginOf("single", "orders", { lookup })).toBe(
+      "@acme/shop"
+    );
+    expect(await departedPluginOf("collection", "pages", { lookup })).toBe(
+      "@acme/shop"
+    );
+    expect(await departedPluginOf("collection", "notes", { lookup })).toBe(
+      "@acme/shop"
+    );
+    expect(otherwise).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("the decision about a departed plugin's entity", () => {
@@ -259,6 +333,33 @@ describe("the decision about a departed plugin's entity", () => {
     expect(await decide(reader, "read", kept)).toEqual({ allowed: true });
   });
 });
+
+/**
+ * The top-level arguments of the call whose `(` ends just before `from`:
+ * commas inside brackets, braces or parentheses belong to an inner one.
+ */
+function callArguments(text: string, from: number): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const char of text.slice(from)) {
+    if ("([{".includes(char)) depth += 1;
+    if (")]}".includes(char)) {
+      if (depth === 0) {
+        if (current.trim() !== "") args.push(current.trim());
+        return args;
+      }
+      depth -= 1;
+    }
+    if (char === "," && depth === 0) {
+      args.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  return args;
+}
 
 /** The product files under `src`, relative to it. */
 function productFiles(dir: string, root = dir): string[] {
@@ -339,6 +440,73 @@ describe("every way in looks a target up before it is judged", () => {
       )
       .map(([file]) => file);
     expect(silent).toEqual([]);
+  });
+
+  it("hands every entity reader call a kind, but those named", () => {
+    // Every call of the entity reader, one entity or a batch, says the kind
+    // it reads, one kind or each slug's own, so a departed plugin's entity is
+    // never judged as a live one of the other kind holding its slug. The
+    // version-history methods and the trash's restore know the kind too and
+    // are left as they are.
+    const LEFT_AS_THEY_ARE = [
+      "dispatcher/handlers/versions-methods.ts:canReadEntity",
+      "dispatcher/handlers/versions-methods.ts:canReadEntity",
+      "dispatcher/handlers/versions-methods.ts:canReadEntity",
+      "domains/trash/restore-addresses.ts:entityReadFor",
+    ];
+    const KIND_ARGUMENT: Record<string, number> = {
+      canReadEntity: 3,
+      entityReadFor: 3,
+      readableEntities: 3,
+      entityReadVerdicts: 3,
+      readsEntity: 4,
+    };
+    const unsaid: string[] = [];
+    for (const file of files) {
+      const text = readFileSync(join(src, file), "utf8");
+      for (const [name, position] of Object.entries(KIND_ARGUMENT)) {
+        const call = new RegExp(`(?<![\\w.])${name}\\(`, "g");
+        for (const match of text.matchAll(call)) {
+          const before = text.slice(Math.max(0, match.index - 16), match.index);
+          if (/function\s*$/.test(before)) continue;
+          const args = callArguments(text, match.index + match[0].length);
+          if (args.length < position) unsaid.push(`${file}:${name}`);
+        }
+      }
+    }
+    expect(unsaid.sort()).toEqual([...LEFT_AS_THEY_ARE].sort());
+  });
+
+  it("reads a slug both kinds hold as both in every answer kept by slug alone", () => {
+    // These answer once per slug for whichever kind holds it, so a departed
+    // entity of either kind under a shared slug must keep the slug out rather
+    // than read as its live namesake.
+    const READS_SHARED_AS_BOTH: Record<string, RegExp> = {
+      "dispatcher/handlers/user-dispatcher.ts":
+        /kindsReadOf\(snapshot\)[\s\S]*readableEntities\(\s*\[slug\],\s*caller,\s*kindRead,?\s*\)/,
+      "auth/readable-content.ts": /kindsReadOf\(snapshot\)/,
+      "services/dashboard/resolve-readable-resources.ts":
+        /readableEntities\(\s*content,\s*access,\s*kindsReadOf\(snapshot\),?\s*\)/,
+      "domains/versions/versions-widget-source.ts": /kindsReadOf\(scope\)/,
+      "domains/audit/activity-log-access.ts":
+        /entityVerdicts\(\s*asked,\s*viewer\.caller,\s*kindsReadOf\(viewer\.documents\),?\s*\)/,
+      "domains/workflows/readable-attached.ts":
+        /readableEntities\(\s*attached,\s*caller,\s*await attachedKinds\(\),?\s*\)/,
+    };
+    const unsaid = Object.entries(READS_SHARED_AS_BOTH)
+      .filter(
+        ([file, call]) => !call.test(readFileSync(join(src, file), "utf8"))
+      )
+      .map(([file]) => file);
+    expect(unsaid).toEqual([]);
+  });
+
+  it("counts a call's arguments past nested calls and literals", () => {
+    // The positive control for the scan above: a call whose kind is the
+    // third argument counts three, past a nested call and an object.
+    const text = `readableEntities([a, b], readAccessCaller({ user, x: f(1, 2) }), kinds)`;
+    expect(callArguments(text, "readableEntities(".length)).toHaveLength(3);
+    expect(callArguments("canReadEntity(slug, caller)", 14)).toHaveLength(2);
   });
 
   it("asks a departed plugin's refusal wherever an answer is kept apart from the decision", () => {

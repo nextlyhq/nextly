@@ -116,6 +116,6 @@ export async function mayReadDeletedDocument(
   }
   // No rule, or a boolean one: the entity-level read decision, which composes
   // the permission, the boolean and the super-admin bypass exactly as the live
-  // read did.
-  return canReadEntity(slug, caller);
+  // read did, of the kind the document belonged to.
+  return canReadEntity(slug, caller, owner.kind);
 }

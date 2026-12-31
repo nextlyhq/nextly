@@ -38,6 +38,7 @@ import {
   entityReadVerdicts,
   getRBACService,
   readAccessCaller,
+  type EntityKindsRead,
   type EntityReadVerdict,
 } from "../../auth/entity-read-access";
 import {
@@ -62,6 +63,7 @@ import {
   type DocumentVisibilityScope,
 } from "../../services/lib/document-visibility";
 import { existingDocumentIds } from "../../services/lib/readable-documents";
+import { kindsReadOf } from "../../services/lib/registered-content-slugs";
 
 import {
   historyOfRemovedDocuments,
@@ -900,7 +902,8 @@ function verdictKey(slug: string, locale: string | null): string {
  */
 async function entityVerdicts(
   asked: readonly { slug: string; locale: string | null }[],
-  caller: ReadCaller
+  caller: ReadCaller,
+  kinds: EntityKindsRead
 ): Promise<EntityVerdicts> {
   const access = readAccessCaller(caller);
   const byLocale = new Map<string | null, string[]>();
@@ -916,7 +919,7 @@ async function entityVerdicts(
     unanswered: new Map(),
   };
   for (const [locale, slugs] of byLocale) {
-    const ask = () => entityReadVerdicts(slugs, access);
+    const ask = () => entityReadVerdicts(slugs, access, kinds);
     // A row's language is judged as a read of that language is.
     const answered =
       locale === null
@@ -949,7 +952,10 @@ function logEntityVerdicts(
   viewer: ResolvedViewer
 ): Promise<EntityVerdicts> {
   return withLookupsThatFail(
-    () => entityVerdicts(asked, viewer.caller),
+    // Each slug read as the registry names it, and one a collection and a
+    // Single both hold as both: verdicts are kept by slug, so a departed
+    // entity of either kind keeps the slug's rows out (`kindsReadOf`).
+    () => entityVerdicts(asked, viewer.caller, kindsReadOf(viewer.documents)),
     viewer.owner ? "roles" : "every"
   );
 }
@@ -1158,7 +1164,9 @@ export async function keptHistoryOfRemovedDocuments(
     options.verdicts ??
     (await entityVerdicts(
       judged.map(({ ref }) => ({ slug: ref.slug, locale: ref.locale ?? null })),
-      caller
+      caller,
+      // Kept by slug, as the list's own verdicts are (`kindsReadOf`).
+      kindsReadOf(documents)
     ));
   const kept = judged.filter(
     ({ ref }) =>

@@ -19,6 +19,7 @@
  * @module services/lib/registered-content-slugs
  */
 
+import type { EntityKindRead } from "../../auth/access/removed-with-plugin";
 import { container } from "../../di/container";
 
 /** A registry's slugs, and whether they are all of them. */
@@ -150,6 +151,35 @@ export interface ContentRegistrySnapshot {
    * observed. Both readings stay available; neither is imposed here.
    */
   degraded: boolean;
+  /**
+   * The slugs both registries hold, where the snapshot read both. `kinds`
+   * names one kind for such a slug; an answer keyed by slug alone reads it
+   * as both ({@link kindsReadOf}).
+   */
+  shared?: ReadonlySet<string>;
+}
+
+/**
+ * The kind each slug of `snapshot` is read as by an answer keyed by slug
+ * alone: the one kind its registry names, or `"both"` where a collection and
+ * a Single hold it, so a departed entity of either kind is never read as its
+ * live namesake. Derived from the snapshot, never enumerated again.
+ */
+export function kindsReadOf(snapshot: {
+  readonly kinds: ReadonlyMap<string, "collection" | "single">;
+  readonly shared?: ReadonlySet<string>;
+}): (slug: string) => EntityKindRead | undefined {
+  return slug =>
+    snapshot.shared?.has(slug) === true ? "both" : snapshot.kinds.get(slug);
+}
+
+/** The slugs both lists hold. */
+export function sharedSlugs(
+  collections: Iterable<string>,
+  singles: Iterable<string>
+): Set<string> {
+  const ofSingles = new Set(singles);
+  return new Set([...collections].filter(slug => ofSingles.has(slug)));
 }
 
 /**
@@ -184,5 +214,6 @@ export async function registeredContentSnapshot(): Promise<ContentRegistrySnapsh
   return {
     kinds: contentKinds(collections.slugs, singles.slugs),
     degraded: !collections.reachable || !singles.reachable,
+    shared: sharedSlugs(collections.slugs, singles.slugs),
   };
 }

@@ -73,6 +73,7 @@ import { apiKeyScope } from "../authenticated-scope";
 import {
   authorizationScheduler,
   canReadEntity,
+  entityReadVerdicts,
   readAccessCaller,
   readableEntities,
   type ReadAccessCaller,
@@ -557,5 +558,57 @@ describe("canReadEntity — the kind the caller reads", () => {
     await expect(
       canReadEntity("settings", apiKey(["read-settings"]))
     ).resolves.toBe(true);
+  });
+});
+
+describe("readableEntities — the kind each slug is read as", () => {
+  // A live collection `settings` is registered, a departed plugin's Single
+  // shares its slug, and `posts` is a plain live collection.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    hasSpy.mockReturnValue(true);
+    registeredAccessSpy.mockImplementation((slug: string) =>
+      slug === "settings" || slug === "posts" ? {} : undefined
+    );
+    departures.single = "@acme/shop";
+  });
+
+  const key = () => apiKey(["read-settings", "read-posts"]);
+
+  it("leaves out a departed plugin's Single where the list is of Singles", async () => {
+    const readable = await readableEntities(["settings"], key(), "single");
+    expect([...readable]).toEqual([]);
+  });
+
+  it("keeps the live collection where the list is of collections", async () => {
+    const readable = await readableEntities(["settings"], key(), "collection");
+    expect([...readable]).toEqual(["settings"]);
+  });
+
+  it("reads each slug as the kind its caller names for it", async () => {
+    const kinds = (slug: string) =>
+      slug === "settings" ? ("single" as const) : ("collection" as const);
+    const verdicts = await entityReadVerdicts(
+      ["settings", "posts"],
+      key(),
+      kinds
+    );
+    expect(verdicts.get("settings")).toEqual({ kind: "refused" });
+    expect(verdicts.get("posts")).toEqual({ kind: "readable" });
+  });
+
+  it("leaves out a slug both kinds hold where either departed, for an answer kept by slug", async () => {
+    const readable = await readableEntities(
+      ["settings", "posts"],
+      key(),
+      slug => (slug === "settings" ? "both" : "collection")
+    );
+    expect([...readable]).toEqual(["posts"]);
+  });
+
+  it("keeps a slug both kinds hold where neither departed", async () => {
+    delete departures.single;
+    const readable = await readableEntities(["settings"], key(), () => "both");
+    expect([...readable]).toEqual(["settings"]);
   });
 });

@@ -240,12 +240,30 @@ export async function readableHeadings(
 ): Promise<Map<string, DocumentHeading>> {
   const headings = new Map<string, DocumentHeading>();
   if (refs.length === 0) return headings;
-  const readable = await readableEntities(
-    [...new Set(refs.map(ref => ref.slug))],
-    readAccessCaller(caller)
+  // Each document's entity is read as the kind the ref names, so a departed
+  // plugin's entity is refused even where a live one of the other kind holds
+  // its slug: one check per kind for all the refs of it, one after the
+  // other, so the first warms the caller's lookup for the second.
+  const access = readAccessCaller(caller);
+  const slugsOf = (kind: "collection" | "single") => [
+    ...new Set(refs.filter(ref => ref.kind === kind).map(ref => ref.slug)),
+  ];
+  const readableCollections = await readableEntities(
+    slugsOf("collection"),
+    access,
+    "collection"
+  );
+  const readableSingles = await readableEntities(
+    slugsOf("single"),
+    access,
+    "single"
   );
   const { entries, singles } = grouped(
-    refs.filter(ref => readable.has(ref.slug))
+    refs.filter(ref =>
+      (ref.kind === "single" ? readableSingles : readableCollections).has(
+        ref.slug
+      )
+    )
   );
   await Promise.all([
     ...entries.map(async group => {
