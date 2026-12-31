@@ -605,6 +605,8 @@ export default defineConfig({
 - **A migration that deletes data** (a dropped collection, table or column) needs the same consent
   as the command: set `NEXTLY_ACCEPT_DATA_LOSS` to the tables it may delete from. Without it the
   start refuses that file, logs why, and serves the database as it is.
+  With it, the log lists what is to be deleted before the migrations run and, once they have
+  ended, what was deleted. Anything still in the database is listed apart, with the reason logged.
 - **An older build** whose migrations folder lacks a migration the database records applied (a
   rollback, or an old preview sharing the database) writes nothing, logs a warning naming each
   missing migration, and starts, serving the database as the newer build left it.

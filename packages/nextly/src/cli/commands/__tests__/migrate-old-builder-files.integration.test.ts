@@ -659,6 +659,7 @@ describe.each(getConfiguredTestDialects())(
             config,
             served: config,
             adapter: Object.assign(instance!.adapter, { dialect }) as never,
+            tableRegistry: undefined,
             logger: { debug: keep, info: keep, warn: keep, error: keep },
           }).catch(keep);
           expect(refusesAsChanged(logged), logged.join("\n")).toBe(false);

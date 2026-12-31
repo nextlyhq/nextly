@@ -733,7 +733,9 @@ export type DataLossVerdict =
  * deletion comes from, so one listing, and one question, can cover a run of
  * several files: each file is named above what it deletes. `deletesNow` is
  * false for a run that writes the deletions into a file rather than making
- * them; the run that makes them is judged again.
+ * them; the run that makes them is judged again. `toldAfter` is true for a run
+ * that says once it has ended which of them were made: its listing says what is
+ * to be deleted, not that it is being deleted.
  *
  * Where the host holds who may consent (`assertMayConsentToDataLoss`), it is
  * asked before a consent given by flag or variable is read, before deletions
@@ -762,6 +764,7 @@ interface JudgeDataLossArgs {
   approved?: readonly Deletion[];
   sourceOf?: (deletion: Deletion) => string | undefined;
   deletesNow?: boolean;
+  toldAfter?: boolean;
 }
 
 /** `judgeDataLoss` for a run with something to delete, once it may consent to it. */
@@ -779,8 +782,11 @@ async function judgeDeletions(
     deletionLines(list, args.sourceOf);
 
   if (uncovered.length === 0) {
+    const items = plural(deletions.length, "item", "items");
     args.print(
-      `Deleting ${plural(deletions.length, "item", "items")}, with consent:`
+      args.toldAfter === true
+        ? `To delete, with consent (${items}):`
+        : `Deleting ${items}, with consent:`
     );
     for (const line of lines(deletions)) args.print(line);
     return { kind: "proceed" };
@@ -838,7 +844,7 @@ function uncoveredOf(
 }
 
 /** `list` as a listing prints it: each deletion, under the file it comes from where `sourceOf` names one. */
-function deletionLines(
+export function deletionLines(
   list: readonly Deletion[],
   sourceOf: ((deletion: Deletion) => string | undefined) | undefined
 ): string[] {

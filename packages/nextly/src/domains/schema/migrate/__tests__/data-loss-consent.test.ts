@@ -310,6 +310,22 @@ describe("judging a run's deletions", () => {
     ]);
   });
 
+  it("says what is to be deleted, not that it is being deleted, where the run tells the rest at its end", async () => {
+    const printed: string[] = [];
+    await judgeDataLoss({
+      deletions: [table("posts")],
+      consent: flag(true),
+      interactive: false,
+      ask: () => Promise.resolve(false),
+      print: line => printed.push(line),
+      toldAfter: true,
+    });
+    expect(printed).toEqual([
+      "To delete, with consent (1 item):",
+      "  - table posts",
+    ]);
+  });
+
   it("refuses a deletion a list leaves out, naming it, even with a terminal", async () => {
     const { verdict, ask } = await judge(
       [table("posts"), table("pages")],

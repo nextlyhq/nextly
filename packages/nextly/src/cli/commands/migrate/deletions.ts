@@ -21,6 +21,10 @@ import {
   type Deletion,
 } from "../../../domains/schema/migrate/data-loss-consent";
 import {
+  deletionsDone,
+  deletionsDoneLines,
+} from "../../../domains/schema/migrate/deletions-done";
+import {
   leftoverTranslationsTables,
   type LeftoverTranslations,
 } from "../../../domains/schema/migrate/dropped-entity-leftovers";
@@ -53,6 +57,7 @@ import { fileDeletionsNamingGoingIndexes } from "../../../domains/schema/ownersh
 import type { KeptPluginElement } from "../../../domains/schema/ownership/recorded-plugins";
 import { readingOthersElements } from "../../../domains/schema/ownership/removed-elements";
 import { readDdlEventTriggers } from "../../../domains/schema/pipeline/live-table-facts";
+import { describeError } from "../../../errors/describe-error";
 import { strandedDropReason } from "../../../init/underscored-single-columns";
 import { getCoreTableNames } from "../../../schemas/core-schema";
 import type { CommandContext } from "../../context";
@@ -68,6 +73,7 @@ import {
   readDataLossConsent,
 } from "../../utils/data-loss-consent";
 import {
+  CORE_UPGRADE_LABEL,
   coreUpgradeSource,
   judgeCoreDeletions,
 } from "../upgrade-steps/core-upgrade-consent";
@@ -113,6 +119,8 @@ export async function judgeFileDeletions(
   files: ReadonlyMap<string, string>;
   /** The translations tables deleted entities left that this judgement covered. */
   leftovers: readonly string[];
+  /** Each deletion judged, with the file it was listed under. */
+  judged: ReadonlyMap<Deletion, string>;
 }> {
   const consent = runConsent(deps);
   const listed = await listMigrationFiles(
@@ -268,12 +276,58 @@ export async function judgeFileDeletions(
       sources.size === 0
         ? undefined
         : await eventTriggerNotice(eventTriggersOf(deps)),
+    ...(deps.tellDeletionsAfter === undefined
+      ? {}
+      : { toldAfter: deps.tellDeletionsAfter }),
   });
   // Each app file judged, by filename, with the digest of the UP judged.
   const files = new Map(
     fileUnits.map(unit => [unit.label, textDigest(unit.text)])
   );
-  return { agreement, files, leftovers: leftovers.map(left => left.table) };
+  return {
+    agreement,
+    files,
+    leftovers: leftovers.map(left => left.table),
+    judged: new Map(
+      [...sources].map(([deletion, { label }]) => [deletion, label])
+    ),
+  };
+}
+
+/**
+ * Says what became of `judged` now the run has ended, however it ended
+ * (`deletionsDone`): what is gone, and what is still there. For a run whose
+ * log is read afterwards (`tellDeletionsAfter`). It only reads and says, so a
+ * failure of its own is said and changes nothing of how the run ended.
+ */
+export async function tellDeletionsDone(
+  deps: MigrateCoreDeps,
+  judged: ReadonlyMap<Deletion, string>,
+  coreUpgraded: boolean
+): Promise<void> {
+  if (deps.tellDeletionsAfter !== true || judged.size === 0) return;
+  try {
+    const isApplied = new SchemaEventsRepository(
+      deps.db,
+      deps.dialect
+    ).appliedFileReader();
+    const done = await deletionsDone(judged, {
+      db: deps.db,
+      dialect: deps.dialect,
+      adapter: deps.adapter,
+      ran: label =>
+        label === CORE_UPGRADE_LABEL
+          ? Promise.resolve(coreUpgraded)
+          : isApplied(label),
+    });
+    for (const line of deletionsDoneLines(done, each => judged.get(each))) {
+      deps.logger.warn(line);
+    }
+  } catch (error) {
+    deps.logger.warn(
+      `What this run deleted could not be read back: ${describeError(error)}`
+    );
+  }
 }
 
 /** The database's default language, as the run was given it or as Settings stores it. */

@@ -40,6 +40,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -69,11 +70,13 @@ import {
   defineCollection,
   defineConfig,
   defineFieldGroup,
+  defineSingle,
   fieldGroup,
   text,
 } from "../../config";
 import { createAdapter } from "../../database/factory";
 import { shutdownServices } from "../../di/register";
+import { getAdapterFromDI } from "../../dispatcher/helpers/di";
 import { columnsOf } from "../../domains/field-groups/__tests__/helpers/storage-generation-site";
 import {
   fieldGroupTableNameFor,
@@ -584,6 +587,70 @@ describe.each(getConfiguredTestDialects())(
       }
     }
 
+    /**
+     * One entry in each collection of `slugs`, the document of the Single `single`, and a record
+     * of where a translation of each came from, saved through the app started on `url`.
+     */
+    async function writeDocuments(
+      url: string,
+      config: unknown,
+      slugs: readonly string[],
+      single: string
+    ): Promise<void> {
+      const data = { title: "one", card: { heading: "h" } };
+      use(url);
+      vi.stubEnv("NODE_ENV", "production");
+      _resetEnvCache();
+      try {
+        const nextly = await getNextly({
+          config: sanitizeConfig(config as never) as never,
+        });
+        await startSettled();
+        for (const collection of slugs) {
+          await nextly.create({ overrideAccess: true, collection, data });
+        }
+        await nextly.updateSingle({
+          overrideAccess: true,
+          slug: single,
+          data: { ...data, _overwrite: true },
+        });
+        const now = new Date();
+        for (const [scopeKind, scopeSlug] of [
+          ...slugs.map(slug => ["collection", slug]),
+          ["single", single],
+        ]) {
+          await getAdapterFromDI()!.insert("nextly_translation_provenance", {
+            id: randomUUID(),
+            scopeKind,
+            scopeSlug,
+            entryId: "e1",
+            locale: "fr",
+            partState: "live",
+            fieldPath: "title",
+            valueFingerprint: "f",
+            origin: "machine",
+            writtenAt: now,
+          });
+        }
+      } finally {
+        await shutdownNextly();
+        await shutdownServices();
+        resetDispatcherForTests();
+        vi.stubEnv("NODE_ENV", "test");
+        _resetEnvCache();
+      }
+      // A process records a write of its own from one place once, so only the first database it
+      // writes in holds those rows: taken out of each, since the setup is not what is compared.
+      const adapter = await open(url);
+      try {
+        await adapter.executeQuery(
+          "DELETE FROM activity_log WHERE entry_id LIKE 'collection:%' OR entry_id LIKE 'single:%'"
+        );
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+    }
+
     it("sets an empty database up as nextly migrate does, and the start goes on", async () => {
       const viaStart = await emptyDatabase();
       const viaCommand = await emptyDatabase();
@@ -846,6 +913,237 @@ describe.each(getConfiguredTestDialects())(
       expect(applied.refusal).toBeUndefined();
       expect(await tableThere(viaStart)).toBe(false);
       expect(await contents(viaStart)).toEqual(await contents(viaCommand));
+    }, 600_000);
+
+    const group = fieldGroupTableNameFor("current", "mas_card");
+    const fields = () => [
+      text({ name: "title" }),
+      fieldGroup({ name: "card", component: "mas_card" }),
+    ];
+    const app = (atStart: boolean, retired: boolean) =>
+      defineConfig({
+        collections: (retired ? ["mas-kept"] : ["mas-kept", "mas-gone"]).map(
+          slug =>
+            defineCollection({
+              slug,
+              access: { read: () => true },
+              fields: fields(),
+            })
+        ),
+        singles: retired
+          ? []
+          : [defineSingle({ slug: "mas-home", fields: fields() })],
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "mas_card",
+            fields: [text({ name: "heading" })],
+          }),
+        ],
+        db: atStart
+          ? {
+              migrationsDir: join(state.dir, "migrations"),
+              runMigrationsOnBoot: true,
+            }
+          : { migrationsDir: "./migrations" },
+      });
+    /** Whose rows the tables every entity shares hold: field-group values and translation records. */
+    const held = async (
+      url: string
+    ): Promise<{ values: string[]; translations: string[] }> => {
+      const adapter = await open(url);
+      const q = dialect === "mysql" ? "`" : '"';
+      const named = async (column: string, table: string) =>
+        (
+          await rowsOf(
+            adapter,
+            `SELECT ${q}${column}${q} AS t FROM ${q}${table}${q}`
+          )
+        )
+          .map(row => String(field(row, "t")))
+          .sort();
+      try {
+        return {
+          values: await named("_parent_table", group),
+          translations: await named(
+            "scope_slug",
+            "nextly_translation_provenance"
+          ),
+        };
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+    };
+    const KEPT = { values: ["dc_mas_kept"], translations: ["mas-kept"] };
+
+    const RETIRING = "dc_mas_gone,single_mas_home";
+    /** The deletions a start's log lists under `heading`, in the order it lists them. */
+    const listedUnder = (warnings: readonly string[], heading: string) => {
+      const lines = warnings.map(line => line.replace(/^\[WARN\] /, ""));
+      const at = lines.findIndex(line => line.startsWith(heading));
+      if (at === -1) return [];
+      const end = lines.findIndex(
+        (line, n) => n > at && !line.startsWith("  ")
+      );
+      return lines
+        .slice(at + 1, end === -1 ? undefined : end)
+        .filter(line => line.trimStart().startsWith("- "))
+        .map(line => line.trim());
+    };
+
+    it("retires a collection and a Single holding field-group values, as nextly migrate does", async () => {
+      const viaStart = await emptyDatabase();
+      const viaCommand = await emptyDatabase();
+      use(viaCommand);
+      await migrateCreate("initial", app(true, false));
+      for (const url of [viaStart, viaCommand]) {
+        await migrate(url, app(false, false));
+        await writeDocuments(
+          url,
+          app(false, false),
+          ["mas-kept", "mas-gone"],
+          "mas-home"
+        );
+        // The control: each of the three holds a row in both shared tables.
+        expect(await held(url)).toEqual({
+          values: ["dc_mas_gone", "dc_mas_kept", "single_mas_home"],
+          translations: ["mas-gone", "mas-home", "mas-kept"],
+        });
+      }
+      await migrateCreate("retired", app(true, true), {
+        acceptDataLoss: RETIRING,
+      });
+
+      vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", RETIRING);
+      const started = await productionStart(
+        viaStart,
+        app(true, true),
+        "mas-kept"
+      );
+      await migrate(viaCommand, app(false, true));
+      await productionStart(viaCommand, app(false, true), "mas-kept");
+
+      expect(started.refusal).toBeUndefined();
+      expect(await held(viaCommand)).toEqual(KEPT);
+      expect(await held(viaStart), started.warnings.join("\n")).toEqual(KEPT);
+      expect(await contents(viaStart)).toEqual(await contents(viaCommand));
+      expect(
+        started.warnings.filter(line => line.includes("Could not remove"))
+      ).toEqual([]);
+      // What the log says went is what the database no longer holds, and nothing is said to stay.
+      const deleted = listedUnder(started.warnings, "Deleted, with consent");
+      expect(deleted).toEqual(
+        listedUnder(started.warnings, "To delete, with consent")
+      );
+      expect(deleted.join("\n")).toContain("- table dc_mas_gone (1 row)");
+      expect(deleted.join("\n")).toContain(
+        `- rows of collection "mas-gone" in ${group} (1 row)`
+      );
+      expect(started.logged.join("\n")).not.toContain("Not deleted");
+      expect(started.logged.join("\n")).not.toContain("Deleting ");
+    }, 600_000);
+
+    it("says a retired collection's rows are still there where the start could not remove them", async () => {
+      const url = await emptyDatabase();
+      use(url);
+      await migrateCreate("initial", app(true, false));
+      await migrate(url, app(false, false));
+      await writeDocuments(
+        url,
+        app(false, false),
+        ["mas-kept", "mas-gone"],
+        "mas-home"
+      );
+      // The site's own table, holding a key to the collection's value: the database refuses to
+      // remove the value, and the clean-up then takes nothing of the collection's.
+      const adapter = await open(url);
+      try {
+        const q = dialect === "mysql" ? "`" : '"';
+        const values = `SELECT ${q}id${q} AS card FROM ${q}${group}${q} WHERE ${q}_parent_table${q} = 'dc_mas_gone'`;
+        for (const statement of dialect === "sqlite"
+          ? [
+              `CREATE TABLE mas_outside (card TEXT REFERENCES "${group}" ("id"))`,
+              `INSERT INTO mas_outside ${values}`,
+            ]
+          : [
+              `CREATE TABLE mas_outside AS ${values}`,
+              `ALTER TABLE mas_outside ADD FOREIGN KEY (card) REFERENCES ${q}${group}${q} (${q}id${q})`,
+            ]) {
+          await adapter.executeQuery(statement);
+        }
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+      await migrateCreate("retired", app(true, true), {
+        acceptDataLoss: RETIRING,
+      });
+      vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", RETIRING);
+
+      const started = await productionStart(url, app(true, true), "mas-kept");
+
+      const log = started.warnings.join("\n");
+      expect(started.refusal).toBeUndefined();
+      // The Single's rows went; the collection's stayed, every one.
+      expect(await held(url), log).toEqual({
+        values: ["dc_mas_gone", "dc_mas_kept"],
+        translations: ["mas-gone", "mas-kept"],
+      });
+      const deleted = listedUnder(started.warnings, "Deleted, with consent");
+      expect(deleted.join("\n"), log).toContain("- table dc_mas_gone (1 row)");
+      expect(deleted.join("\n")).toContain('rows of Single "mas-home"');
+      expect(
+        deleted.filter(line => line.includes('collection "mas-gone"'))
+      ).toEqual([]);
+      const kept = listedUnder(started.warnings, "Not deleted").join("\n");
+      expect(kept).toContain(
+        `rows of collection "mas-gone" in ${group} (1 row)`
+      );
+      expect(kept).toContain(
+        'collection "mas-gone" in nextly_translation_provenance'
+      );
+      expect(kept).not.toContain("mas-home");
+      // And why, as the database gave it.
+      expect(
+        started.warnings.find(line => line.includes("Could not remove what"))
+      ).toMatch(/mas-gone.*foreign key/i);
+
+      // Once nothing holds the value, the next start removes what this one left.
+      const later = await open(url);
+      try {
+        await later.executeQuery("DROP TABLE mas_outside");
+      } finally {
+        await later.disconnect().catch(() => undefined);
+      }
+      const next = await productionStart(url, app(true, true), "mas-kept");
+      expect(await held(url), next.warnings.join("\n")).toEqual(KEPT);
+    }, 600_000);
+
+    it("says a retiring migration deleted nothing where the start could not apply it", async () => {
+      const url = await emptyDatabase();
+      use(url);
+      await migrateCreate("initial", app(true, false));
+      await migrate(url, app(false, false));
+      // A table of Nextly's naming that no migration made, so the file is refused as drift.
+      const adapter = await open(url);
+      try {
+        await adapter.executeQuery(
+          "CREATE TABLE fg_mas_ghost (id varchar(36) PRIMARY KEY)"
+        );
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+      await migrateCreate("retired", app(true, true), {
+        acceptDataLoss: RETIRING,
+      });
+      vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", RETIRING);
+
+      const started = await productionStart(url, app(true, true), "mas-kept");
+
+      const log = started.warnings.join("\n");
+      expect(log).toContain("NEXTLY_MIGRATION_DRIFT");
+      expect(log).not.toContain("Deleted, with consent");
+      const kept = listedUnder(started.warnings, "Not deleted").join("\n");
+      expect(kept).toContain("- table dc_mas_gone");
+      expect(kept).toContain("- table single_mas_home");
     }, 600_000);
 
     it("refuses a field newly translated over a column that cannot hold it, as nextly migrate does", async () => {

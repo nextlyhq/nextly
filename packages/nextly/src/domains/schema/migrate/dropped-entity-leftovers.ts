@@ -28,6 +28,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { describeError } from "../../../errors/describe-error";
 import { NextlyError } from "../../../errors/nextly-error";
 import { isReservedResourceSlug } from "../../../schemas/_zod/rbac";
 import { REVIEW_STATES_TABLE } from "../../../schemas/review-states";
@@ -571,9 +572,12 @@ function plural(count: number, one: string): string {
 
 /**
  * What stopped a removal, for the person running the command: a Nextly error's
- * own account of it (`logMessage`), which its public message leaves out.
+ * own account of it (`logMessage`), or, where it gives none, its code, cause
+ * and context, which its public message leaves out.
  */
 function causeOf(error: unknown): string {
-  if (error instanceof NextlyError) return error.logMessage ?? error.message;
+  if (error instanceof NextlyError) {
+    return error.logMessage ?? describeError(error);
+  }
   return error instanceof Error ? error.message : String(error);
 }

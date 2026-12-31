@@ -165,6 +165,7 @@ describe.each(LOCK_DIALECTS)("a held schema lock on %s", dialect => {
             served: { collections: [] } as never,
             lockWaitMs: 1_000,
             adapter: Object.assign(adapter, { dialect }) as never,
+            tableRegistry: undefined,
             logger: serviceLogger,
           }),
         "NEXTLY_BOOT_MIGRATIONS_NOT_RUN"

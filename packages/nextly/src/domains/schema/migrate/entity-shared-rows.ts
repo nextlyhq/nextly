@@ -157,6 +157,11 @@ const UNKNOWN_ARCHIVE_KIND = "unknown";
 
 const FIELD_GROUP_REASON = "its field-group values";
 
+/** Whether an entity's rows in `table` are its field-group values, at any level, not another kind of shared row. */
+export function holdsFieldGroupValues(table: string): boolean {
+  return !SHARED_TABLES.some(shared => shared.table === table);
+}
+
 /** The reference to an entity a listing entry carries. */
 function refOf(entity: CoveredEntity): EntityRef {
   return { kind: entity.kind, slug: entity.slug };

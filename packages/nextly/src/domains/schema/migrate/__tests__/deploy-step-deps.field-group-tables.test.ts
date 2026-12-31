@@ -76,6 +76,7 @@ const stepsFor = () =>
       success: () => {},
     } as never,
     config: { collections: [], fieldGroups: [{ slug: "card" }] } as never,
+    tableRegistry: () => undefined,
     recordedBefore: { collections: {}, singles: {}, fieldGroups: {} } as never,
   });
 
@@ -94,6 +95,7 @@ describe("the translations-column check before the registry records a run", () =
         success: () => {},
       } as never,
       config: { collections: [], fieldGroups: [{ slug: "card" }] } as never,
+      tableRegistry: () => undefined,
       recordedBefore: {
         collections: {},
         singles: {},

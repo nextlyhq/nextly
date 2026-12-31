@@ -81,6 +81,7 @@ describe("nextly migrate's check before it records metadata", () => {
       migrationsDir: "/virtual/migrations",
       logger: {} as never,
       config: { collections: [posts, notes] } as never,
+      tableRegistry: () => undefined,
       recordedBefore: { entities: {} } as never,
     });
 

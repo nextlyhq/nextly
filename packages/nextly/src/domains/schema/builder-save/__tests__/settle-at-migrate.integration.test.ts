@@ -581,6 +581,7 @@ describe.each(getConfiguredTestDialects())(
 
       const started = await runProdMigrationsIfEnabled({
         adapter: t.adapter as never,
+        tableRegistry: undefined,
         config: {
           db: {
             runMigrationsOnBoot: true,

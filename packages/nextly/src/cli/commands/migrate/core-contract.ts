@@ -213,8 +213,10 @@ export interface MigrateCoreDeps {
   entitySources?: PluginEntitySources;
   /**
    * Makes every field group's table addressable before a deleted entity's
-   * leftovers are removed: given by the command, whose adapter resolves
-   * Nextly's own tables alone; a booted app's adapter resolves them already.
+   * leftovers are removed. Handed by `deployStepDeps` to the command and to the
+   * migrations at start alike, since both run while the adapter resolves
+   * Nextly's own tables alone: a production start migrates before it registers
+   * any other. A development start's adapter resolves them already.
    */
   prepareLeftoverTables?: () => Promise<void>;
   /**
@@ -224,6 +226,13 @@ export interface MigrateCoreDeps {
    * development start leaves them, so it never asks about them.
    */
   judgeLeftoverTranslations?: boolean;
+  /**
+   * Say before the run what its migrations are to delete, and once it has
+   * ended what the database shows was deleted and what is still there. Set by
+   * the migrations at start, whose log is all an operator has to go by; the
+   * command says as it goes and keeps its own words.
+   */
+  tellDeletionsAfter?: boolean;
   /**
    * Seam for tests; defaults to recording and retiring element owner rows
    * against the database.

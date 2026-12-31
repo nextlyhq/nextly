@@ -203,6 +203,8 @@ export async function judgeRunDeletions(args: {
   warn: (line: string) => void;
   /** What the run cannot list, told beside its deletions (`eventTriggerNotice`); never judged. */
   notice?: string;
+  /** The run says at its end what it deleted (`judgeDataLoss`). */
+  toldAfter?: boolean;
 }): Promise<Agreement> {
   const first = args.agreed === undefined;
   const sources = [...args.sources];
@@ -228,6 +230,7 @@ export async function judgeRunDeletions(args: {
     ask: question => args.askToDelete?.(question) ?? Promise.resolve(false),
     print: first ? args.warn : () => {},
     sourceOf: deletion => args.sources.get(deletion)?.label,
+    ...(args.toldAfter === undefined ? {} : { toldAfter: args.toldAfter }),
   });
   if (verdict.kind === "refused") {
     throw NextlyError.invalidInput({

@@ -213,7 +213,10 @@ export async function runBootMigrations(
   config: NextlyServiceConfig,
   transformedConfig: NextlyServiceConfig,
   deferredExtends: DeferredExtends,
-  deps: Pick<RunProdMigrationsArgs, "adapter" | "logger" | "onDataLossRefusal">
+  deps: Pick<
+    RunProdMigrationsArgs,
+    "adapter" | "tableRegistry" | "logger" | "onDataLossRefusal"
+  >
 ): Promise<boolean> {
   // `next build` runs no migration, whatever the setting: the build may point
   // at a database other deployments share, and the deploy's own `nextly
@@ -538,7 +541,10 @@ function bootMigrationsArgs(
   rawDb: NonNullable<NextlyServiceConfig["db"]>,
   effective: NextlyServiceConfig,
   deferredExtends: readonly unknown[],
-  deps: Pick<RunProdMigrationsArgs, "adapter" | "logger" | "onDataLossRefusal">
+  deps: Pick<
+    RunProdMigrationsArgs,
+    "adapter" | "tableRegistry" | "logger" | "onDataLossRefusal"
+  >
 ): RunProdMigrationsArgs {
   return {
     config: {

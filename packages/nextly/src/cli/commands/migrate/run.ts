@@ -11,7 +11,6 @@ import {
   appliedFilesOf,
   databaseUpgradeRun,
 } from "../../../domains/audit/system-run";
-import { registerComponentSchemas } from "../../../domains/field-groups/services/register-field-group-schemas";
 import { siteDefaultLanguage } from "../../../domains/i18n/migration/transition-recorder";
 import { appDatabaseIdentity } from "../../../domains/schema/builder-save/saved-database";
 import {
@@ -616,19 +615,7 @@ export async function runMigrate(
           // run does not put unmigrated edits back to the snapshot. Everywhere
           // else the rows are brought to the newest applied snapshot.
           registryRows: configWatchAllowed() ? "insert-missing" : "write",
-          // A deleted entity's field-group values are read through the ORM, which this command's
-          // resolver of Nextly's own tables cannot address: every field group's table is added to
-          // it first, as `prune` adds them (`registerComponentSchemas`).
           judgeLeftoverTranslations: true,
-          prepareLeftoverTables: async () => {
-            const drizzleAdapter = adapter as unknown as DrizzleAdapter;
-            await registerComponentSchemas({
-              adapter: drizzleAdapter,
-              registry: installRegistryResolver(drizzleAdapter),
-              dialect,
-              logger,
-            });
-          },
           // An app file or a plugin module waits for a busy table in tries; each try's notice goes
           // to standard error, so a run with --json keeps one document on standard output, and is
           // kept back under --quiet.
@@ -682,6 +669,8 @@ export async function runMigrate(
             declared,
             config: configResult.config,
             recordedBefore,
+            tableRegistry: () =>
+              installRegistryResolver(adapter as unknown as DrizzleAdapter),
           }),
           // A production start does not add permissions or set grants, so the deploy step does:
           // through the services a start seeds with, on this command's connection and config.

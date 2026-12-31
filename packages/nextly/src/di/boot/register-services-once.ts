@@ -362,6 +362,7 @@ export async function registerServicesOnce(
       async () =>
         await runBootMigrations(config, transformedConfig, deferredExtends, {
           adapter,
+          tableRegistry: staticRegistry,
           logger: resolvedLogger,
           onDataLossRefusal: refusal => {
             consentRefusal = refusal;

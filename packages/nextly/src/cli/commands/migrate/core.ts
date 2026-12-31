@@ -65,6 +65,7 @@ import {
   judgeCoreDeletionsAgreed,
   judgeFileDeletions,
   keptPluginElementsOf,
+  tellDeletionsDone,
 } from "./deletions";
 import {
   recordAppTableOwners,
@@ -173,10 +174,12 @@ export async function migrateCore(
   // Before the lock as well, so a person is asked without other runs waiting
   // on them; judged again under the lock, below, against the database as it
   // stands then, accepting only what was agreed here.
-  const { agreement: agreedDeletions } = await judgeFileDeletions(deps);
+  const { agreement: agreedDeletions, judged } = await judgeFileDeletions(deps);
   // The translations tables deleted entities left that the judgement under the lock covered, for
   // the metadata pass to drop (`judgeLeftoverTranslations`).
   let judgedLeftovers: readonly string[] = [];
+  // Whether the core reconcile finished, which what it deletes is told by at the run's end.
+  let coreUpgraded = false;
 
   const reconcile = deps.reconcileCoreFn ?? reconcileCore;
   const runFiles = deps.runFileMigrationsFn ?? runFileMigrations;
@@ -402,7 +405,7 @@ export async function migrateCore(
       `Registry record taken at ${point ?? "the point before any app migration"}, with the registry as it stands as its baseline, before ${migration}.sql applies.`
     );
   };
-  const outcome = await lock(
+  const running = lock(
     deps.adapter as unknown as DrizzleAdapter,
     deps.dialect,
     async () => {
@@ -565,6 +568,7 @@ export async function migrateCore(
         ensureLedger: deps.ensureLedger,
       });
       coreChanged = r.changed;
+      coreUpgraded = true;
       await recordNewDatabaseNaming(deps, newSiteNaming);
       // With the run's first write behind it, and every refusal it makes
       // before writing passed, the marks it owes.
@@ -656,6 +660,13 @@ export async function migrateCore(
     },
     lockOptionsOf(deps)
   );
+  let outcome: Awaited<typeof running>;
+  try {
+    outcome = await running;
+  } finally {
+    // However the run ended: a file that failed may follow others that deleted.
+    await tellDeletionsDone(deps, judged, coreUpgraded);
+  }
 
   return {
     applied,

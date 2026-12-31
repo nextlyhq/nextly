@@ -1,8 +1,9 @@
 /**
  * What `nextly migrate` hands `migrateCore` besides the files: the first run's
  * record, the orphan marks an applied migration sets, the refusal of a
- * translations column that cannot hold a newly translated field, and the
- * default language a file's answers are judged against. Built in one
+ * translations column that cannot hold a newly translated field, the default
+ * language a file's answers are judged against, and the field groups' tables
+ * made addressable before a retired entity's values go. Built in one
  * place for the command and for the migrations at start, which are the same
  * step run by a production start, so the two write the same bookkeeping.
  *
@@ -14,6 +15,7 @@ import type { MigrateCoreDeps } from "../../../cli/commands/migrate";
 import type { CommandContext } from "../../../cli/program";
 import type { SupportedDialect } from "../../../cli/utils/adapter";
 import type { DeclaredNames } from "../../../cli/utils/migration-discovery";
+import type { SchemaRegistry } from "../../../database/schema-registry";
 import { describeError } from "../../../errors/describe-error";
 import { PermissionSeedService } from "../../auth/services/permission-seed-service";
 import type { RecordedEntities } from "../../i18n/migration/recorded-before";
@@ -28,7 +30,7 @@ import {
   type MigrationOrphanScope,
 } from "./permission-orphans";
 
-/** The configuration the step runs for, as each of the four reads it. */
+/** The configuration the step runs for, as each of them reads it. */
 type DeployStepConfig = {
   localization?: { defaultLocale?: string };
 } & Parameters<typeof configurationRegistryRows>[0] &
@@ -48,6 +50,13 @@ export interface DeployStepRun {
   config: DeployStepConfig;
   /** Every entity as the registry recorded it before the run's first file. */
   recordedBefore: RecordedEntities | undefined;
+  /**
+   * The registry `adapter` resolves its tables through, asked for only where a
+   * retired entity's values are to go: the one the command installs, or the one
+   * the start set up and goes on registering its tables in. Undefined where the
+   * start could set none up.
+   */
+  tableRegistry: () => SchemaRegistry | undefined;
 }
 
 /**
@@ -132,10 +141,11 @@ export type DeployStepDeps = Required<
     | "firstRun"
     | "markOrphanedPermissions"
     | "beforeMetadata"
+    | "prepareLeftoverTables"
   >
 >;
 
-/** The three for `run`; see the module comment. */
+/** Each of them for `run`; see the module comment. */
 export function deployStepDeps(run: DeployStepRun): DeployStepDeps {
   const { adapter, config, logger } = run;
   return {
@@ -162,6 +172,22 @@ export function deployStepDeps(run: DeployStepRun): DeployStepDeps {
         migration,
         logger
       );
+    },
+    // A retired entity's field-group values are read through the ORM, which can address no field
+    // group's table while the adapter resolves Nextly's own alone: every one is registered first,
+    // as `prune` registers them.
+    prepareLeftoverTables: async () => {
+      const registry = run.tableRegistry();
+      if (registry === undefined) return;
+      const { registerComponentSchemas } = await import(
+        "../../field-groups/services/register-field-group-schemas"
+      );
+      await registerComponentSchemas({
+        adapter,
+        registry,
+        dialect: run.dialect,
+        logger: serviceLoggerOf(logger),
+      });
     },
     // A translations column already in place that cannot hold a field the config newly
     // translates, judged as the files left it and before the registry records them: refused

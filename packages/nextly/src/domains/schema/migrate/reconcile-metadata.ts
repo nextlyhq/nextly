@@ -180,8 +180,9 @@ export interface ReconcileMetadataDeps {
   /**
    * Makes every field group's table addressable before a deleted entity's
    * leftovers are removed (`removeDroppedEntityLeftovers`): given by the
-   * `nextly migrate` command, whose adapter resolves Nextly's own tables
-   * alone. A booted app's adapter already resolves them, and gives none.
+   * `nextly migrate` command and by the migrations at start, whose adapter
+   * resolves Nextly's own tables alone. A development start's adapter already
+   * resolves them, and gives none.
    */
   prepareLeftoverTables?: () => Promise<void>;
   /**

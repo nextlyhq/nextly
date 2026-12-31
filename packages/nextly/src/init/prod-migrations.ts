@@ -13,6 +13,7 @@
 
 import { resolve } from "node:path";
 
+import type { SchemaRegistry } from "../database/schema-registry";
 import type { NextlyServiceConfig } from "../di/register";
 import {
   appliedFilesOf,
@@ -109,6 +110,10 @@ interface MigrateCoreLike {
     markOrphanedPermissions?: DeployStepDeps["markOrphanedPermissions"];
     /** Spread in by `deployStepDeps`, checked here for the reason above. */
     beforeMetadata?: DeployStepDeps["beforeMetadata"];
+    /** Spread in by `deployStepDeps`, checked here for the reason above. */
+    prepareLeftoverTables?: DeployStepDeps["prepareLeftoverTables"];
+    /** See `MigrateCoreDeps.tellDeletionsAfter`. */
+    tellDeletionsAfter?: boolean;
     /** See `MigrateCoreDeps.busyTable`. */
     busyTable?: { bounds: BusyTableBounds; notify: (line: string) => void };
     /** See `MigrateCoreDeps.beforeFirstFile`. */
@@ -166,6 +171,12 @@ export interface RunProdMigrationsArgs {
    */
   lockWaitMs?: number;
   adapter: AdapterLike;
+  /**
+   * The registry the start's adapter resolves tables through, which holds
+   * Nextly's own tables alone while this step runs. Handed in because the
+   * start's registrations are set aside around it.
+   */
+  tableRegistry: SchemaRegistry | undefined;
   logger: LoggerLike;
   /**
    * Told when the data-loss consent refused the run: a failure the app
@@ -524,7 +535,10 @@ async function applyBootMigrations(
       declared,
       config: deployConfig,
       recordedBefore,
+      tableRegistry: () => args.tableRegistry,
     }),
+    // The log is all an operator of a start has: what is to go is said before, and what went after.
+    tellDeletionsAfter: true,
   });
   // REFUSES rather than serving. A held lock no longer comes back as
   // `ran: false` (the lock throws `NEXTLY_MIGRATE_LOCK_BUSY`, which the
