@@ -138,7 +138,7 @@ const KEY_PART_MIN_LENGTH = 8;
  * was given, and a receiver's reply any part of it: the path, the query with
  * or without its `?`, or the key alone.
  */
-export function withoutWebhookUrl(text: string, url: string): string {
+function withoutWebhookUrl(text: string, url: string): string {
   const host = webhookHost(url);
   // The longest spelling first, so a shorter one never leaves the tail of a
   // longer one behind.
@@ -165,7 +165,7 @@ export function withoutWebhookUrl(text: string, url: string): string {
  * `KEY_PART_MIN_LENGTH` stays, as a short part of the address does: taking it
  * out would garble unrelated words in the text.
  */
-export function withoutHeaderValues(
+function withoutHeaderValues(
   text: string,
   headers: Readonly<Record<string, string>> | null | undefined
 ): string {
@@ -181,6 +181,20 @@ export function withoutHeaderValues(
   return spellings.reduce(
     (out, spelling) => out.split(spelling).join(REDACTED_HEADER_VALUE),
     text
+  );
+}
+
+/** Reply or error text with the endpoint's address and stored header values taken out. */
+export function withoutEndpointValues(
+  text: string,
+  endpoint: {
+    url: string;
+    headers?: Readonly<Record<string, string>> | null;
+  }
+): string {
+  return withoutHeaderValues(
+    withoutWebhookUrl(text, endpoint.url),
+    endpoint.headers
   );
 }
 

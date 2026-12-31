@@ -93,4 +93,17 @@ describe("a test send's result, for an endpoint with stored headers", () => {
     expect(result.delivered).toBe(false);
     expect(result.error).toBe(`refused header ${REDACTED_HEADER_VALUE}`);
   });
+
+  it("reports the send, and nothing of the reply, where a stored value cannot be read", async () => {
+    const result = await runEndpointProbe({
+      webhookId: "w1",
+      url: "https://hooks.example.com/in",
+      secrets: [generateWebhookSecret()],
+      pingId: "ping_1",
+      headers: { "X-Value": 4711 } as unknown as Record<string, string>,
+      transport: async () => new Response("got anything", { status: 200 }),
+    });
+    expect(result.delivered).toBe(true);
+    expect(result.responseSnippet).toBe(REDACTED_HEADER_VALUE);
+  });
 });

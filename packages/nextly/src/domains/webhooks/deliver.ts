@@ -36,8 +36,7 @@ import { webhookDisabledAlerts } from "../notices/webhook-disabled-notice";
 import {
   openWebhookUrl,
   storedUrlPrefix,
-  withoutHeaderValues,
-  withoutWebhookUrl,
+  withoutEndpointValues,
 } from "./address";
 import {
   deliveryFailureAlerts,
@@ -741,10 +740,10 @@ async function attemptDelivery(
       // A receiver can echo the request back; the address and the stored
       // header values come out before the reply is recorded, and before it is
       // cut to its snippet, so no value is left half in it.
-      const text = withoutHeaderValues(
-        withoutWebhookUrl(await response.text(), url),
-        webhook.headers
-      );
+      const text = withoutEndpointValues(await response.text(), {
+        url,
+        headers: webhook.headers,
+      });
       responseSnippet = text.slice(0, RESPONSE_SNIPPET_LIMIT);
     } catch {
       // The status is what decides the outcome; a body we cannot read is not
@@ -759,10 +758,10 @@ async function attemptDelivery(
     outcome = classified.outcome;
     // A transport's message can quote the address it was given, and the
     // headers with it.
-    errorMessage = withoutHeaderValues(
-      withoutWebhookUrl(classified.message, url),
-      webhook.headers
-    );
+    errorMessage = withoutEndpointValues(classified.message, {
+      url,
+      headers: webhook.headers,
+    });
     connection = classified.connection;
   }
 

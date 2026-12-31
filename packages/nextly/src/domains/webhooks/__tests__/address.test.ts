@@ -11,8 +11,7 @@ import {
   sealWebhookUrl,
   storedUrlPrefix,
   webhookUrlPrefix,
-  withoutHeaderValues,
-  withoutWebhookUrl,
+  withoutEndpointValues,
 } from "../address";
 import { REDACTED_HEADER_VALUE } from "../types";
 
@@ -129,7 +128,17 @@ describe("storedUrlPrefix", () => {
   });
 });
 
-describe("withoutWebhookUrl", () => {
+/** Text with an address alone taken out: an endpoint with no stored headers. */
+const withoutWebhookUrl = (text: string, url: string) =>
+  withoutEndpointValues(text, { url });
+
+/** Text with stored header values alone taken out: none quotes this address. */
+const withoutHeaderValues = (
+  text: string,
+  headers: Record<string, string> | null
+) => withoutEndpointValues(text, { url: "https://receiver.test/", headers });
+
+describe("withoutEndpointValues, the address", () => {
   it("puts the host where error text quotes the address", () => {
     const text = `request to ${ADDRESS} failed, reason: connect ECONNREFUSED`;
     const out = withoutWebhookUrl(text, ADDRESS);
@@ -204,7 +213,7 @@ describe("withoutWebhookUrl", () => {
   });
 });
 
-describe("withoutHeaderValues", () => {
+describe("withoutEndpointValues, the stored headers", () => {
   /** A receiver's credential, sent as a stored header. */
   const CREDENTIAL = "Bearer receiver-credential-0123456789";
 
@@ -324,5 +333,218 @@ describe("withoutHeaderValues", () => {
     expect(withoutHeaderValues(`got ${CREDENTIAL}`, null)).toBe(
       `got ${CREDENTIAL}`
     );
+  });
+});
+
+describe("withoutEndpointValues, any reply", () => {
+  const URL_WITH_KEY = "https://hooks.example.com/hooks/receiver-route-key";
+  const VALUE = 'Kd8/qT+w4&\u00e9"x<z=';
+  const R = REDACTED_HEADER_VALUE;
+  const at = (unit: string) => unit.charCodeAt(0).toString(16).padStart(4, "0");
+  const escaped = (value: string) =>
+    [...value].map(unit => `\\u${at(unit)}`).join("");
+  const base64 = (value: string) =>
+    Buffer.from(value, "utf8").toString("base64");
+  /** What an endpoint sending `headers` keeps of `text`. */
+  const kept = (text: string, headers: Record<string, string>) =>
+    withoutEndpointValues(text, { url: URL_WITH_KEY, headers });
+
+  // The value a reply holds, as each writer of one may write it.
+  it.each<[string, (value: string) => string]>([
+    ["text", value => value],
+    ["JSON 1", value => JSON.stringify(value).slice(1, -1)],
+    [
+      "JSON 2",
+      value => JSON.stringify(value).slice(1, -1).replaceAll("/", "\\/"),
+    ],
+    [
+      "JSON 3",
+      value =>
+        value.replace(/["&+<=\u00e9]/g, unit => `\\u${at(unit).toUpperCase()}`),
+    ],
+    ["JSON 4", escaped],
+    ["JSON 5", value => JSON.stringify(JSON.stringify(value)).slice(3, -3)],
+    ["address 1", value => encodeURIComponent(value)],
+    [
+      "address 2",
+      value =>
+        encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, unit =>
+          unit.toLowerCase()
+        ),
+    ],
+    [
+      "page",
+      value =>
+        value
+          .replaceAll("&", "&amp;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("<", "&lt;")
+          .replaceAll("/", "&#x2F;")
+          .replaceAll("+", "&#43;"),
+    ],
+  ])("keeps no stored value of a reply: %s", (_, written) => {
+    const text = `before ${written(VALUE)} after`;
+    expect(kept(text, { "X-Value": VALUE })).toBe(`before ${R} after`);
+  });
+
+  it("keeps the rest of a reply as it was written", () => {
+    const text = '{"a":"one\\/two \\u00e9 %41 &amp;","b":"\\n"}';
+    expect(kept(text, { "X-Value": VALUE })).toBe(text);
+  });
+
+  it("keeps no stored value of a reply: values 1", () => {
+    for (const value of [
+      "C:\\new\\table-4711",
+      "a%2Fb%2Fc-4711",
+      "x&amp;y-4711",
+    ]) {
+      const text = `${value} ${JSON.stringify(value)}`;
+      expect(kept(text, { "X-Value": value })).toBe(`${R} "${R}"`);
+    }
+  });
+
+  // The two kinds of value may hold parts of each other, in either direction.
+  it.each([
+    ["values 2", "tenant/receiver-route-key/4711-blue"],
+    ["values 3", "receiver-route-key-4711-blue"],
+    ["values 4", "4711-blue-receiver-route-key"],
+  ])("keeps no stored value of a reply: %s", (_, value) => {
+    expect(kept(`got ${value}.`, { "X-Value": value })).toBe(`got ${R}.`);
+  });
+
+  it("keeps no stored value of a reply: values 5", () => {
+    expect(
+      kept("got one-two-three-four-five.", {
+        "X-A": "one-two-three",
+        "X-B": "three-four-five",
+      })
+    ).toBe(`got ${R}.`);
+  });
+
+  it("names the host where only the address is quoted beside a header value", () => {
+    expect(
+      kept(`receiver-route-key ${VALUE} hooks`, { "X-Value": VALUE })
+    ).toBe(`hooks.example.com ${R} hooks`);
+  });
+
+  it("keeps no stored value of a reply: parts 1", () => {
+    const pair = "account-4711-blue:";
+    for (const header of [
+      { Authorization: `Basic ${base64(pair)}` },
+      { Authorization: `Basic ${base64(`${pair}pass-0123-word`)}` },
+      { Authorization: `ApiKey ${base64(`${pair}pass-0123-word`)}` },
+      { Authorization: `Custom ${pair}pass-0123-word` },
+    ]) {
+      expect(kept("user account-4711-blue.", header)).toBe(`user ${R}.`);
+    }
+    expect(
+      kept("pass pass-0123-word.", {
+        Authorization: `Basic ${base64("me:pass-0123-word")}`,
+      })
+    ).toBe(`pass ${R}.`);
+  });
+
+  it("keeps no stored value of a reply: parts 2", () => {
+    // Bytes whose base64 holds both characters the two alphabets differ in, and padding.
+    const pair = "user-\u00fb\u00ff\u00be:>>>???~~~1";
+    const sent = base64(pair);
+    expect(sent).toMatch(/=$/);
+    const bare = sent.replace(/=+$/, "");
+    const other = bare.replaceAll("+", "-").replaceAll("/", "_");
+    expect(other).not.toBe(bare);
+    for (const [stored, quoted] of [
+      [sent, bare],
+      [sent, other],
+      [other, bare],
+    ]) {
+      expect(kept(`got ${quoted}.`, { Authorization: `Basic ${stored}` })).toBe(
+        `got ${R}.`
+      );
+    }
+  });
+
+  it("keeps no stored value of a reply: parts 3", () => {
+    expect(
+      kept("token tok-0123-abcd, id client-4711.", {
+        Authorization: 'Token token="tok-0123-abcd", id=client-4711',
+      })
+    ).toBe(`token ${R}, id ${R}.`);
+    expect(
+      kept('{"session":"ses-0123-abcd","tenant":"tenant-4711"}', {
+        Cookie: 'session=ses-0123-abcd; tenant="tenant-4711"',
+      })
+    ).toBe(`{"session":"${R}","tenant":"${R}"}`);
+  });
+
+  it("keeps no stored value of a reply: parts 4", () => {
+    for (const name of [
+      "Authorization",
+      "authorization",
+      "Proxy-Authorization",
+    ]) {
+      expect(kept("got key-0123-abcd.", { [name]: "SSWS key-0123-abcd" })).toBe(
+        `got ${R}.`
+      );
+    }
+  });
+
+  it("answers for the largest reply it is given in bounded time", () => {
+    const size = 64 * 1024;
+    const headers = {
+      Authorization: `Basic ${base64("account-4711:pass-0123-word")}`,
+      "X-Value": VALUE,
+      "X-Run": "aaaaaaaaaaaa",
+    };
+    for (const unit of [
+      "\\u0041",
+      "\\\\",
+      "%41",
+      "%C3%A9",
+      "%25",
+      "&amp;",
+      "&",
+      "%",
+      "\\",
+      "a",
+    ]) {
+      const text = unit.repeat(Math.ceil(size / unit.length));
+      const from = performance.now();
+      kept(text, headers);
+      expect(performance.now() - from, unit).toBeLessThan(2_000);
+    }
+  });
+
+  it("answers for a long stored value in bounded time", () => {
+    for (const unit of [" ", "a", "=", '="', "a=", "%41", "\\\\"]) {
+      const value = `Token x${unit.repeat(32 * 1024)}x`;
+      const from = performance.now();
+      const out = kept(`got ${value}.`, { Authorization: value });
+      expect(performance.now() - from, unit).toBeLessThan(2_000);
+      expect(out, unit).not.toContain("Token x");
+    }
+  });
+
+  it("keeps nothing of a reply it cannot read", () => {
+    let text = VALUE;
+    for (let times = 0; times < 12; times += 1) text = encodeURIComponent(text);
+    expect(kept(`got ${text}.`, { "X-Value": VALUE })).toBe(R);
+  });
+
+  it("keeps nothing of a reply, and does not throw, where a stored value cannot be read", () => {
+    const headers = { "X-Value": 4711 } as unknown as Record<string, string>;
+    expect(kept("got anything", headers)).toBe(R);
+  });
+
+  it("leaves short parts, and a reply's ordinary words, where they are", () => {
+    const text = "user hook, session on, region eu-west: webhooks accepted";
+    expect(
+      kept(text, {
+        Authorization: `Basic ${base64("hook:abc")}`,
+        Cookie: "session=on",
+        "X-Region": "eu-west",
+        // Long as stored, short once read.
+        "X-Word": "%68%6F%6F%6B",
+      })
+    ).toBe(text);
   });
 });
