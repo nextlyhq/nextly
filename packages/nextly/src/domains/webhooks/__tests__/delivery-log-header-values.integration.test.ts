@@ -189,5 +189,62 @@ describe.each(getConfiguredTestDialects())(
       expect(read.status).toBe(200);
       expect(JSON.stringify(read.json)).not.toContain("receiver-credential");
     });
+
+    // Fetch strips a value's leading and trailing spaces and tabs before it is sent, so the
+    // receiver echoes the trimmed value, not the one stored.
+    it("keeps a value stored with a trailing space out of the reply, echoed as fetch sent it", async () => {
+      const t = await site();
+      const endpoints = t.getService(
+        "webhookEndpointService"
+      ) as unknown as WebhookEndpointService;
+      const { endpoint } = await endpoints.createEndpoint(
+        {
+          name: "Echo trimmed",
+          url: RECEIVER,
+          eventTypes: ["entry.created"],
+          headers: { Authorization: `${CREDENTIAL} ` },
+        },
+        null,
+        PERSON
+      );
+      await new Promise(resolve =>
+        setTimeout(resolve, 1000 - (Date.now() % 1000) + 10)
+      );
+      await t.nextly.create({
+        collection: "dlh_posts",
+        data: { title: "Hello" },
+      });
+
+      // The headers as fetch puts them on the wire, echoed back.
+      const transport: DeliverTransport = async (_url, options) =>
+        new Response(
+          JSON.stringify({
+            headers: Object.fromEntries(new Headers(options.headers)),
+          }),
+          { status: 200 }
+        );
+      await runWebhookDrain(
+        t.adapter as unknown as WebhookDrainDatabase,
+        new WebhookEndpointRegistry(
+          t.adapter as unknown as WebhookEndpointReader
+        ),
+        { transport }
+      );
+
+      const key = await readOnlyKey(t);
+      const listed = await get(key, ["webhooks", endpoint.id, "deliveries"]);
+      const items = listed.json.items as { id: string; status: string }[];
+      expect(items.map(item => item.status)).toEqual(["delivered"]);
+      const delivery = await get(key, [
+        "webhooks",
+        endpoint.id,
+        "deliveries",
+        items[0]?.id ?? "",
+      ]);
+      expect(delivery.status).toBe(200);
+      expect(JSON.stringify(delivery.json)).not.toContain(
+        "receiver-credential"
+      );
+    });
   }
 );

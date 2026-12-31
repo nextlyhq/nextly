@@ -247,6 +247,70 @@ describe("withoutHeaderValues", () => {
     expect(out).toBe(`echo: ${REDACTED_HEADER_VALUE}`);
   });
 
+  // Fetch strips a header value's leading and trailing spaces and tabs before it is sent, so a
+  // receiver echoes the value without them, whatever was stored.
+  it("rests on fetch sending a value without its leading and trailing spaces and tabs", () => {
+    const sent = new Request("http://receiver.test/", {
+      headers: { Authorization: ` \t${CREDENTIAL} \t` },
+    });
+    expect(sent.headers.get("Authorization")).toBe(CREDENTIAL);
+  });
+
+  it("takes out a value stored with leading or trailing spaces or tabs, as it was sent: trimmed", () => {
+    for (const stored of [`${CREDENTIAL} `, `\t${CREDENTIAL}`, ` ${CREDENTIAL}\t `]) {
+      const out = withoutHeaderValues(`got authorization: ${CREDENTIAL}`, {
+        Authorization: stored,
+      });
+      expect(out, JSON.stringify(stored)).toBe(
+        `got authorization: ${REDACTED_HEADER_VALUE}`
+      );
+    }
+  });
+
+  it("takes out the trimmed value as a JSON echo spells it", () => {
+    const value = 'tok"en-with-a-quote-0123';
+    const echo = JSON.stringify({ headers: { authorization: value } });
+    const out = withoutHeaderValues(echo, { Authorization: `  ${value} ` });
+    expect(out).not.toContain(JSON.stringify(value).slice(1, -1));
+  });
+
+  // A receiver that reads the credential out of the header can echo it without its scheme.
+  it("takes out the credentials of a value with an authorization scheme, echoed without it", () => {
+    const out = withoutHeaderValues(
+      "token: receiver-credential-0123456789",
+      { Authorization: CREDENTIAL }
+    );
+    expect(out).toBe(`token: ${REDACTED_HEADER_VALUE}`);
+  });
+
+  it("takes out a Basic value's user and password, and the password alone, as a receiver decodes them", () => {
+    const basic = `Basic ${Buffer.from("hook-user:hook-password-0123").toString("base64")}`;
+    const out = withoutHeaderValues(
+      "pair hook-user:hook-password-0123, password hook-password-0123",
+      { Authorization: basic }
+    );
+    expect(out).toBe(
+      `pair ${REDACTED_HEADER_VALUE}, password ${REDACTED_HEADER_VALUE}`
+    );
+  });
+
+  it("leaves a scheme's short credentials, and a Basic value that is not base64, where they are", () => {
+    const text = "token abc123, scheme Basic not-base64!!";
+    expect(
+      withoutHeaderValues(text, {
+        Authorization: "Bearer abc123",
+        "X-Other": "Basic not-base64!!",
+      })
+    ).toBe(text.replace("Basic not-base64!!", REDACTED_HEADER_VALUE));
+  });
+
+  it("splits no value that carries no authorization scheme: a user agent's words stay", () => {
+    const text = "agent Nextly Webhooks 1.0, version Webhooks 1.0";
+    expect(
+      withoutHeaderValues(text, { "User-Agent": "Nextly Webhooks 1.0" })
+    ).toBe(`agent ${REDACTED_HEADER_VALUE}, version Webhooks 1.0`);
+  });
+
   it("changes nothing for an endpoint with no stored headers", () => {
     expect(withoutHeaderValues(`got ${CREDENTIAL}`, null)).toBe(
       `got ${CREDENTIAL}`
