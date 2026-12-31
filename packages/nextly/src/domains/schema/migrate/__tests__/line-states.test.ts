@@ -10,6 +10,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { SnapshotFile } from "../../migrate-create/snapshot-io";
+import {
+  appliedSnapshotsOf,
+  databaseBehindError,
+  missingFromDatabase,
+} from "../database-behind-migrations";
 import { RECORDS_MERGE_LINE } from "../history-line-names";
 import { loadHistoryEnd, sidesOfFiles, withChange } from "../line-states";
 
@@ -263,6 +268,90 @@ it("settings, permissions and contributions are taken from every branch", async 
   expect((await end())?.data).toMatchObject(
     parts("Articles", ["export", "import", "archive"], ["x", "y", "z"])
   );
+});
+
+/**
+ * What the check of a database behind its migrations finds: a table or column the applied
+ * migrations made and the database lacks is named and refused, whether or not branches among them
+ * have their merge recorded, and one a branch dropped is not.
+ */
+describe("a database behind its migrations", () => {
+  const behind = async (live: Record<string, string[]>) => {
+    const missing = missingFromDatabase(
+      await appliedSnapshotsOf(dir, () => Promise.resolve(true)),
+      new Map(
+        Object.entries(live).map(([table, columns]) => [
+          table,
+          new Set(columns),
+        ])
+      )
+    );
+    return { missing, refused: databaseBehindError(missing) !== undefined };
+  };
+  const base = { posts: ["title"], notes: ["body"], tags: ["label"] };
+
+  it("names a missing table and a missing column on a history with no branches", async () => {
+    migration("0001_a", base, { parent: null });
+    migration(
+      "0002_b",
+      { ...base, posts: ["title", "color"] },
+      { parent: "0001_a" }
+    );
+
+    expect(await behind({ posts: ["title"], tags: ["label"] })).toEqual({
+      missing: [
+        { table: "posts", column: "color", createdBy: "0002_b" },
+        { table: "notes", createdBy: "0001_a" },
+      ],
+      refused: true,
+    });
+    expect((await behind({ ...base, posts: ["title", "color"] })).refused).toBe(
+      false
+    );
+  });
+
+  it("names them where a merge of branches is not recorded, and not what one of them dropped", async () => {
+    migration("0001_a", base, { parent: null });
+    // One branch drops the tags, one adds a color, and the newest knows of neither.
+    migration(
+      "0002_drop_tags",
+      { posts: ["title"], notes: ["body"] },
+      { parent: "0001_a" }
+    );
+    migration(
+      "0003_color",
+      { ...base, posts: ["title", "color"] },
+      { parent: "0001_a" }
+    );
+    migration(
+      "0004_size",
+      { ...base, posts: ["title", "size"] },
+      { parent: "0001_a" }
+    );
+
+    expect(await behind({ posts: ["title", "size"] })).toEqual({
+      missing: [
+        { table: "posts", column: "color", createdBy: "0003_color" },
+        { table: "notes", createdBy: "0001_a" },
+      ],
+      refused: true,
+    });
+    expect(
+      await behind({ posts: ["title", "color", "size"], notes: ["body"] })
+    ).toEqual({ missing: [], refused: false });
+  });
+
+  it("still reads an applied snapshot whose migration file is gone, beside a branch", async () => {
+    migration("0001_a", base, { parent: null });
+    migration("0002_b", base, { parent: "0001_a" });
+    migration("0003_c", base, { parent: "0001_a" });
+    migration("0004_d", { ...base, later: ["x"] }, { parent: "0003_c" });
+    rmSync(join(dir, "0004_d.sql"));
+
+    expect((await behind(base)).missing).toEqual([
+      { table: "later", createdBy: "0004_d" },
+    ]);
+  });
 });
 
 describe("withChange", () => {

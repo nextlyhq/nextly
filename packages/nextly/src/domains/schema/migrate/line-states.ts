@@ -301,6 +301,8 @@ export async function sidesOfFiles(args: {
   return async name => {
     const index = at.get(name) ?? 0;
     const target = await snapshotOf(name);
+    // A snapshot whose migration file is not in the folder is part of no line.
+    if (target !== null && !recorded.has(name)) return asFiled(name);
     const there = order.filter(
       other =>
         other !== name &&

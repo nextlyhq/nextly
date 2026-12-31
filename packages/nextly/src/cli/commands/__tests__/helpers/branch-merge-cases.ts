@@ -589,6 +589,49 @@ export function branchMergeCases(args: {
         }
       }, 240_000);
 
+      // Broken by comparing the database with the newest snapshot alone: it holds the collection
+      // the other branch dropped, so every run that found the branches applied was refused.
+      it("a run between the branches and their record goes on, and one that lacks a table is refused", async () => {
+        const adapter = await begin(dialect, { tags: true });
+        const branchFiles = (
+          await branches(
+            {
+              name: "drop_tags",
+              project: {},
+              consent: { acceptDataLoss: true },
+            },
+            { name: "add_size", project: { tags: true, numbers: ["size"] } }
+          )
+        ).flat();
+        const merged = { numbers: ["size"] };
+        await written("record_merge", merged);
+        await migrated(merged, {
+          acceptDataLoss: true,
+          step: branchFiles.length,
+        });
+        expect(await adapter.tableExists(TAGS_TABLE)).toBe(false);
+
+        // CONTROL: a table that is really gone is still named and refused.
+        const rename = (from: string, to: string) =>
+          adapter.executeQuery(
+            dialect === "mysql"
+              ? `RENAME TABLE \`${from}\` TO \`${to}\``
+              : `ALTER TABLE "${from}" RENAME TO "${to}"`
+          );
+        await rename(POSTS_TABLE, "bm_posts_away");
+        const behind = await run(merged, context =>
+          runMigrate({ cwd: dir }, context)
+        );
+        expect(well, behind.said).not.toContain(behind.code);
+        expect(behind.said).toContain("DATABASE_BEHIND_MIGRATIONS");
+        expect(behind.said).toContain(`table ${POSTS_TABLE}`);
+        expect(behind.said).not.toContain(TAGS_TABLE);
+        await rename("bm_posts_away", POSTS_TABLE);
+
+        await migrated(merged);
+        expect(await migrated(merged)).toContain("Nothing to migrate");
+      }, 240_000);
+
       it.each([
         { kept: "size", dropped: "color", end: "the newest" },
         { kept: "color", dropped: "size", end: "an older" },

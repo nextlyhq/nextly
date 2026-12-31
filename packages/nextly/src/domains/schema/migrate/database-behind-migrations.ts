@@ -34,6 +34,7 @@ import {
 } from "../migrate-create/snapshot-io";
 import type { NextlySchemaSnapshot } from "../pipeline/diff/types";
 
+import { sidesOfFiles } from "./line-states";
 import {
   orderedMigrations,
   qualifiedFilename,
@@ -235,25 +236,40 @@ export async function appliedSnapshotsOf(
     if ((error as { code?: string }).code === "ENOENT") return [];
     throw error;
   }
-  const applied: AppliedSnapshot[] = [];
+  const files = new Map<string, SnapshotFile>();
   for (const name of names.reverse()) {
     if (!(await isApplied(ledgerNameOfSnapshot(name)))) continue;
     try {
-      const file = parseSnapshotFile(
-        await readFile(join(metaDir, name), "utf-8"),
-        name
+      files.set(
+        name.replace(/\.snapshot\.json$/, ""),
+        parseSnapshotFile(await readFile(join(metaDir, name), "utf-8"), name)
       );
-      applied.push({
-        migration: name.replace(/\.snapshot\.json$/, ""),
-        fieldGroupNaming: snapshotFieldGroupNaming(file),
-        ...appOwnedTables(file),
-      });
     } catch (error) {
       if (!(error instanceof SnapshotFileError)) throw error;
       break;
     }
   }
-  return applied.reverse();
+  const read = [...files.keys()].reverse();
+  // Where branches are applied and the record of their merge is not yet, the newest snapshot
+  // knows nothing of what another branch made or dropped, so each entry is what the migrations up
+  // to it make together.
+  const sidesOf = await sidesOfFiles({
+    files: read.map(name => ({ name, content: "" })),
+    applied: new Set(),
+    metaDir,
+    snapshotOf: name => Promise.resolve(files.get(name) ?? null),
+  });
+  const applied: AppliedSnapshot[] = [];
+  for (const migration of read) {
+    const { target } = await sidesOf(migration);
+    if (target === null) continue;
+    applied.push({
+      migration,
+      fieldGroupNaming: snapshotFieldGroupNaming(target),
+      ...appOwnedTables(target),
+    });
+  }
+  return applied;
 }
 
 /** One line per missing table or column, as the refusal names them. */
