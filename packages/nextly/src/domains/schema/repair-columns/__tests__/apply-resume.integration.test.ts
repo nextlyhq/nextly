@@ -345,6 +345,61 @@ describe.each(getConfiguredTestDialects().filter(d => d === "mysql"))(
       expect(await snapshot(shape)).toEqual(before);
     });
 
+    it("a conversion recorded and never started, of a column a sync changed, is dropped and the column left to its migration", async () => {
+      // Applied required; a sync made it optional, on the table and on the registry row. An earlier
+      // release took that for a difference, and stopped before its first statement took it back.
+      const required = f({ ...AUTHOR, required: true });
+      const synced = collection(POSTS, [TITLE, required]);
+      const entity: RepairEntity = {
+        ...synced,
+        registered: { ...synced.configured!, fields: [TITLE, AUTHOR] },
+      };
+      await tools.createTable(POSTS, [TITLE, AUTHOR]);
+      await tools.insert(POSTS, [
+        { id: "p1", title: "a", author: "u1" },
+        { id: "p2", title: "b", author: null },
+      ]);
+      const live = (await tools.columnState(POSTS, "author"))!;
+      expect(live.nullable).toBe(true);
+      const values = await tools.values(POSTS, "author");
+      await ensureColumnRepairsTable(handle.adapter, dialect);
+      await insertRepair(
+        db(),
+        dialect,
+        {
+          table: POSTS,
+          column: "author",
+          from: live,
+          to: { ...live, nullable: false },
+          class: "safe",
+          consent: false,
+          valuesCleared: 0,
+        },
+        { state: "in-progress", step: 0, steps: 1 }
+      );
+
+      const ran: number[] = [];
+      const applied = await applyRepairs({
+        adapter: handle.adapter,
+        dialect,
+        entities: [entity],
+        nextlyVersion: "test",
+        beforeStep: (at: ConversionStepAt) => {
+          ran.push(at.step);
+          return Promise.resolve();
+        },
+      });
+
+      expect(
+        applied.result?.records.map(record => [record.column, record.outcome])
+      ).toEqual([["author", "pending-migration"]]);
+      expect(applied.exitCode).toBe(2);
+      expect(ran).toEqual([]);
+      expect(await readRepairs(db(), dialect)).toEqual([]);
+      expect(await tools.columnState(POSTS, "author")).toEqual(live);
+      expect(await tools.values(POSTS, "author")).toEqual(values);
+    });
+
     it("a column changed by hand to no step is failed and left with its record", async () => {
       const shape = shapes[0];
       await stopAt(shape, 0, 0);
