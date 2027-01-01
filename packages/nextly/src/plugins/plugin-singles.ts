@@ -227,14 +227,25 @@ export interface PluginSingleReadOptions {
    * publish it, or the system: anyone else, a visitor among them, reads the
    * published values.
    *
+   * Alone it does not reach a Single that has never been published, which is
+   * not found until `status: "all"` is named beside it.
+   *
    * @default false
    */
   draft?: boolean;
   /**
    * Which lifecycle states the read may answer, on a Single that keeps
    * drafts. Absent, the read takes a collection read's default: published
-   * for a visitor and for a person, every state for the system. A visitor's
-   * read is bounded to published content whatever this names.
+   * for a visitor and for a person, every state for the system.
+   *
+   * This is no permission check. `"all"` and `"draft"` answer a Single that
+   * was never published to anyone who may read it: a person who holds the
+   * read permission alone, and a `principal`, somebody a plugin signed in to
+   * the site. Only a visitor, a call naming nobody, is bounded to published
+   * content whatever this names. So do not pass on a value a request gave.
+   *
+   * The draft waiting behind a published Single is not among these states:
+   * only `draft` asks for it, and that is checked.
    */
   status?: StatusOption;
   /** How deep relationships are expanded, as on a collection read. */
@@ -289,13 +300,21 @@ export interface PluginSinglesService {
    * signed-out visitor.
    *
    * Judged as a collection read through `ctx.services.collections` is: the
-   * one access decision (the system skips it, as it does there), then the
-   * Single's read hooks and its fields' read rules, which run for every
-   * caller. `opts.locale` and `opts.fallbackLocale` choose the language of a
-   * translated Single; `read` chooses drafts.
+   * one access decision, then the Single's read hooks and its fields' read
+   * rules. The system skips the access decision and the field rules, as it
+   * does there; the hooks run for every caller. `opts.locale` and
+   * `opts.fallbackLocale` choose the language of a translated Single; `read`
+   * chooses drafts.
    *
    * A Single nobody has written to answers its default document, built and
-   * not stored: this read creates nothing.
+   * not stored: this read creates nothing. Its `id` is made anew by each
+   * read, so name such a Single by its slug. Where the Single keeps drafts,
+   * those defaults are a draft: a visitor and a person are told it is not
+   * found, and only the system, or a person or `principal` whose `status`
+   * asks for unpublished content, is given them.
+   *
+   * A field the admin hides (`admin.hidden`) is in the answer: that flag is
+   * about the admin's forms, not about secrecy. Passwords never are.
    *
    * @experimental
    */
