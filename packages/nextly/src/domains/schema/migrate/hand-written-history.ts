@@ -102,7 +102,7 @@ export async function asAccountedFor(
 }
 
 /** What one snapshot accounts for, and the migration it is beside. */
-interface AccountingRecord {
+export interface AccountingRecord {
   record: string;
   accountsFor: AccountedMigration[];
 }
@@ -129,7 +129,9 @@ function accountsForIn(content: string): AccountedMigration[] {
  * that record a written migration (`recordedSnapshotNames`): one whose writer stopped before its
  * migration was written describes nothing that runs.
  */
-async function accountingRecords(metaDir: string): Promise<AccountingRecord[]> {
+export async function accountingRecords(
+  metaDir: string
+): Promise<AccountingRecord[]> {
   const records: AccountingRecord[] = [];
   for (const file of await recordedSnapshotNames(metaDir)) {
     const content = await readIfPresent(resolve(metaDir, file));

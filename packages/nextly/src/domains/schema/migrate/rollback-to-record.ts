@@ -721,7 +721,8 @@ async function undoToOwnSource(args: {
   const undone: EntitySettingsRecord[] = [];
   const rolledBack: RolledBackMigration[] = [];
   for (const name of args.targets) {
-    const { target: snapshot } = await args.sides.sidesOf(name);
+    const { target } = await args.sides.sidesOf(name);
+    const snapshot = target ?? (await args.sides.recordedWith(name));
     rolledBack.push({ snapshot });
     if (snapshot !== null && carriesRegistryMetadata(snapshot)) {
       undone.push(snapshot.entities);

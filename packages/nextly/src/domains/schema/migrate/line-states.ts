@@ -28,6 +28,7 @@ import {
 } from "../migrate-create/snapshot-io";
 import { toSnakeCase } from "../services/field-column-descriptor";
 
+import { accountingRecords } from "./hand-written-history";
 import {
   headerLinesOf,
   readHistoryLine,
@@ -435,9 +436,16 @@ export interface RollbackSides {
   sidesOf: SidesOf;
   /**
    * What the migrations that stay applied make together, where branches wrote some of them without
-   * each other; undefined where the newest one's snapshot says it whole.
+   * each other, or where a snapshot rolled back accounts for a hand-written one of them; undefined
+   * where the newest one's snapshot says it whole.
    */
   left: () => Promise<SnapshotFile | undefined>;
+  /**
+   * The snapshot that accounts for a rolled-back hand-written migration, where the rollback undoes
+   * the last of those it accounts for: what the registry recorded with it, since its own file has
+   * none. Null for any other migration.
+   */
+  recordedWith: (name: string) => Promise<SnapshotFile | null>;
 }
 
 /**
@@ -452,6 +460,10 @@ export interface RollbackSides {
  * A record of a merge an earlier release wrote repeats the other branches' changes, so its DOWN
  * undoes those with it: once it is rolled back, what it merged beside its parent counts as undone,
  * though the database records those migrations applied.
+ *
+ * A snapshot that accounts for hand-written migrations (`accountsFor`) holds what they made, and
+ * its own file changes nothing. So what it holds stands while any of them stays applied, whether or
+ * not its file does, and goes with the last of them.
  *
  * What branches make together is listed in the order the file rolled back had it, so undoing a
  * record that holds nothing leaves each entity as it was.
@@ -469,14 +481,26 @@ export async function sidesOfRollback(args: {
   const filed: RollbackSides = {
     sidesOf: asFiled,
     left: () => Promise.resolve(undefined),
+    recordedWith: () => Promise.resolve(null),
   };
   const line = await readHistoryLine(dirname(metaDir));
-  if (!hasBranches(line)) return filed;
+  // The snapshots that account for a hand-written migration this database has.
+  const accounting = new Map(
+    (await accountingRecords(metaDir))
+      .map(({ record, accountsFor }): [string, string[]] => [
+        record,
+        accountsFor.map(each => each.migration),
+      ])
+      .filter(([, names]) => names.some(name => args.applied.has(name)))
+  );
+  if (!hasBranches(line) && accounting.size === 0) return filed;
 
   const recorded = new Set(
     (await recordedSnapshotNames(metaDir)).map(migrationOf)
   );
-  const order = applied.filter(name => recorded.has(name));
+  const order = [...new Set([...applied, ...accounting.keys()])]
+    .filter(name => recorded.has(name))
+    .sort(compareMigrationBaseNames);
   const earlierRecords = await recordsOfEarlierReleases({
     line,
     order,
@@ -497,7 +521,18 @@ export async function sidesOfRollback(args: {
         if (!kept.has(other)) undone.add(other);
       }
     }
-    return order.filter(name => !undone.has(name));
+    const left = new Set(applied.filter(name => !undone.has(name)));
+    // A record whose own file is undone, or not applied yet, stands by what it accounts for, where
+    // everything it was written after is there.
+    for (const [record, accountedFor] of accounting) {
+      const stands =
+        accountedFor.some(name => left.has(name)) &&
+        [...line.known(record)].every(
+          name => !recorded.has(name) || left.has(name)
+        );
+      if (stands) left.add(record);
+    }
+    return order.filter(name => left.has(name));
   };
 
   const stateOf = statesOf(line, order, args.snapshotOf);
@@ -535,11 +570,23 @@ export async function sidesOfRollback(args: {
     left: async () => {
       const names = standingAfter(rolledBack.length - 1);
       const ends = endsAmong(line, names);
-      const newest = order.findLast(name => !rolledBack.includes(name));
+      const newest = order.findLast(
+        name => args.applied.has(name) && !rolledBack.includes(name)
+      );
       if (ends.length < 2 && ends[0] === newest) return undefined;
       let like: SnapshotFile | null = null;
       for (const name of rolledBack) like ??= await snapshotOf(name);
       return (await said(names, like)) ?? undefined;
+    },
+    recordedWith: async name => {
+      const at = rolledBack.indexOf(name);
+      if (at < 0) return null;
+      const after = new Set(standingAfter(at));
+      const undone = standingAfter(at - 1).findLast(
+        record =>
+          accounting.get(record)?.includes(name) === true && !after.has(record)
+      );
+      return undone === undefined ? null : snapshotOf(undone);
     },
   };
 }
