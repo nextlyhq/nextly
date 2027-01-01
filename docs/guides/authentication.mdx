@@ -136,12 +136,19 @@ export default async function InternalPage() {
 }
 ```
 
+**Always check a role where registration is open.** With `auth.allowRegistration` on, anyone can make an account and sign in, and `getSignedInStaff()` answers them too, with no roles until you give them one.
+
+Like a session read, this needs Nextly initialised in the process: start it in `instrumentation.ts`, or call `await getNextly({ config })` before `getSignedInStaff()` (see [Reading the session in code](#reading-the-session-in-code)).
+
 The marker lasts as long as the access token it was issued with (15 minutes) and is renewed with it, while the admin is open. A page reads "no one" once the person signs out, once their sessions are ended or their account is deactivated (within a few seconds, as a session is), and once the marker expires.
+
+The browser sends the marker to every path of your site, and it's signed, not encrypted. A route that receives it, a third-party one included, can read what it holds: the account's id and name, a session number, and when it was issued and expires. It holds no email, no roles and nothing that signs in, and no script in a page can read it.
 
 ### What never to do
 
 - **Never use `nextly.login()` to sign a person in** from a page, a route or a server action. It's for trusted server code acting on its own behalf: it skips a second factor and every plugin's sign-in hooks, and its token lasts a day. People sign in at the admin, or as visitors through the accounts plugin.
 - **Never copy the session cookie, or its token, to a wider path or another cookie.** The session is scoped to `/admin` so that no page of your site, and no third-party route on it, ever receives the credential that can act as the person in the admin. Read who is signed in with `getSignedInStaff()` instead.
+- **Never let a shared cache keep a page or route that calls `getSignedInStaff()`**, by a CDN rule or a `Cache-Control` header of your own: it would show one person's answer to everyone. A route handler answers with `Cache-Control: private, no-store`.
 
 ## When an account may hold a session
 

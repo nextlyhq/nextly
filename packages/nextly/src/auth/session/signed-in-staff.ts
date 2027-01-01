@@ -27,9 +27,12 @@ import { staffMarkerCookieName, verifyStaffMarker } from "./staff-marker";
 export interface SignedInStaff {
   /** The account's id. */
   id: string;
-  /** Its display name. */
+  /** Its display name at the last sign-in or refresh: up to 15 minutes old. */
   name: string;
-  /** Its role slugs, inherited ones included, as access rules see them. */
+  /**
+   * Its role slugs, inherited ones included, as access rules see them, read at
+   * the call. Empty for an account that registered itself, until it is given one.
+   */
   roles: string[];
 }
 
@@ -65,6 +68,10 @@ export async function signedInStaffFrom(
  * Whether a staff member is signed in to the admin, and who, for server code
  * on any page of the site: a server component, a route handler or a server
  * action, called without a request.
+ *
+ * It answers every account that is signed in. Where registration is open
+ * (`auth.allowRegistration`) that is anyone who made one, so check a role. Keep
+ * the page or route out of every shared cache: the answer is one person's.
  *
  * Reads the request's cookies through Next.js's `next/headers`, loaded inside
  * the call, so `nextly/auth` itself loads outside Next.js; called outside a
