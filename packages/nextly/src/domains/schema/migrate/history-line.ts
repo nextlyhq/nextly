@@ -640,7 +640,6 @@ export async function unrecordedMerges(
 }
 
 /**
-/**
  * What the branches change in common, as their snapshots tell it (`overlapOf`). Where a blank
  * migration is among them, what the generated ones show in common stands whatever it makes, and
  * where they show nothing it is undefined: what the blank one makes is in no snapshot.
