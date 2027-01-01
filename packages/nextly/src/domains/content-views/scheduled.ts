@@ -250,6 +250,29 @@ async function* releaseWindows(
 }
 
 /**
+ * Where `release` falls against the position a walk starts after: before it
+ * (negative), the release it names (zero), or past it (positive). Every
+ * release is past the start of a walk from the first.
+ */
+function placeAgainst(
+  release: ReleaseRow,
+  after: ScheduledPosition | undefined
+): number {
+  return after === undefined ? 1 : comparePlaces(placeOf(release), after);
+}
+
+/**
+ * Whether a walk resumes inside the release at `order`: it is the release
+ * `after` names, and `after` is past one of its members.
+ */
+function resumesInside(
+  order: number,
+  after: ScheduledPosition | undefined
+): boolean {
+  return order === 0 && after !== undefined && "member" in after;
+}
+
+/**
  * The scheduled members after `after`, soonest release first, in bounded
  * windows.
  *
@@ -271,15 +294,14 @@ async function* scheduledWindows(
   let visited = 0;
   let run: ReleaseRow[] = [];
   for await (const release of scheduledReleases(repository, after, reach)) {
-    const order =
-      after === undefined ? 1 : comparePlaces(placeOf(release), after);
+    const order = placeAgainst(release, after);
     if (order < 0) continue;
     if (visited >= MAX_RELEASES_READ) {
       reach.exhausted = true;
       break;
     }
     visited += 1;
-    if (order === 0 && after !== undefined && "member" in after) {
+    if (resumesInside(order, after)) {
       // The release resumed inside comes first of all those read, so no run
       // is held back behind it.
       reach.lastRelease = release;

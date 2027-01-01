@@ -165,16 +165,18 @@ function typesOf(
   };
 }
 
-/** The slugs of `kind` the arranged menu draws under any heading. */
-function drawnOf(
-  groups: readonly ContentMenuGroup[],
-  kind: ContentMenuItem["kind"]
-): Set<string> {
-  return new Set(
-    groups.flatMap(group =>
-      group.items.filter(item => item.kind === kind).map(item => item.slug)
-    )
-  );
+/**
+ * The slugs the arranged menu draws under any heading, by kind, from one
+ * pass over its headings.
+ */
+function drawnByKind(
+  groups: readonly ContentMenuGroup[]
+): Record<ContentMenuItem["kind"], Set<string>> {
+  const drawn = { collection: new Set<string>(), single: new Set<string>() };
+  for (const group of groups) {
+    for (const item of group.items) drawn[item.kind].add(item.slug);
+  }
+  return drawn;
 }
 
 /**
@@ -186,11 +188,9 @@ function drawnOf(
  */
 export async function viewTypes(caller: ReadCaller): Promise<ViewTypes> {
   const menu = await readContentMenu(readAccessCaller(caller));
-  const collections = typesOf(
-    menu.collections,
-    drawnOf(menu.groups, "collection")
-  );
-  const singles = typesOf(menu.singles, drawnOf(menu.groups, "single"));
+  const drawn = drawnByKind(menu.groups);
+  const collections = typesOf(menu.collections, drawn.collection);
+  const singles = typesOf(menu.singles, drawn.single);
   return {
     collections: collections.all,
     singles: singles.all,

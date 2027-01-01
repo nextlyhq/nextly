@@ -22,7 +22,7 @@ import { buildRoute, ROUTES } from "@admin/constants/routes";
 import {
   type ContentViewListRow,
   useContentViewPage,
-} from "@admin/hooks/queries/useContentViews";
+} from "@admin/hooks/queries/useContentViewPage";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type { ContentViewName } from "@admin/services/contentViewsApi";
