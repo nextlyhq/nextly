@@ -67,6 +67,22 @@ vi.mock("../../utils/config-loader", async importOriginal => ({
   loadConfig: async () => ({ config: loaded.config, dependencies: [] }),
 }));
 
+/** How often a run asked whether its files drop anything in use. */
+const asked = vi.hoisted(() => ({ times: 0 }));
+vi.mock("../../../domains/schema/migrate/drops-in-use", async original => {
+  const real =
+    await original<
+      typeof import("../../../domains/schema/migrate/drops-in-use")
+    >();
+  return {
+    ...real,
+    refuseDropsInUse: (args: Parameters<typeof real.refuseDropsInUse>[0]) => {
+      asked.times += 1;
+      return real.refuseDropsInUse(args);
+    },
+  };
+});
+
 useGeneratedMigrations(loaded);
 
 /** A Single nothing names, which only the app's own table's key points at. */
@@ -92,7 +108,7 @@ const linksToHome: SchemaHook = ({ schema }) => {
   );
 };
 
-/** A plugin whose own table's key points at the Single's. */
+/** A plugin whose own table's key points at an entity's, the Single's unless said. */
 const LINKER = "@t/dep-linker";
 const LINKER_TABLE = "lk__links";
 
@@ -102,7 +118,7 @@ const LINKER_TABLE = "lk__links";
  * the entity's table; one to a table the database already holds is not, so this is what a plugin
  * installed after the Single was removed from code can still ship.
  */
-async function linkerPlugin() {
+async function linkerPlugin(target = HOME_TABLE) {
   const links = defineTable(
     "links",
     { id: col.id(), homeId: col.shortText({ nullable: true }) },
@@ -110,7 +126,7 @@ async function linkerPlugin() {
       foreignKeys: [
         {
           columns: ["homeId"],
-          references: { table: HOME_TABLE, columns: ["id"] },
+          references: { table: target, columns: ["id"] },
         },
       ],
     }
@@ -255,6 +271,15 @@ function droppedByHand(
   );
 }
 
+const HOME_ENTITY = {
+  kind: "singles",
+  slug: HOME,
+  table: HOME_TABLE,
+} as const;
+
+/** After the hand-written drop's own time, so the file made then runs after it. */
+const AFTER_THE_DROP = new Date(Date.UTC(2026, 10, 13, 14));
+
 const TAGS_ENTITY = {
   kind: "collections",
   slug: TAGS,
@@ -292,6 +317,11 @@ describeEachDialect(
       expect(await columnValues(project.adapter, TAGS_TABLE, "id")).toEqual([
         "row1",
       ]);
+      // The field answers for the key its column may hold, so that is not named beside it.
+      expect(refused).not.toContain("Foreign keys that point at its tables");
+      // Said as the refusal it is, with what to do, and not as an error to report.
+      expect(refused).toContain("(ENTITY_IN_USE)");
+      expect(refused).toContain("Next: Remove the uses named above");
       // Refused before the run records an attempt at the file.
       expect((await attempted()).join()).not.toContain("dropped_by_hand");
     });
@@ -519,6 +549,118 @@ describeEachDialect(
       expect(
         (await liveForeignKeys(project.adapter, dialect, LINKS_TABLE)).join()
       ).toContain(HOME_TABLE);
+    });
+
+    it("applies a drop of a Single made again later, on a database that does not hold the key into it yet", async () => {
+      const plain = appWith({ collections: [], singles: [home] });
+      const keyed = appWith({ collections: [], singles: [home] }, [
+        linksToHome,
+      ]);
+      await startedWith(dialect, plain, HOME_TABLE);
+      droppedByHand(dialect, HOME_ENTITY);
+      // Written after the drop: the Single is made again, now with the key into it.
+      expect(
+        (await migrateCreate(keyed, "again", AFTER_THE_DROP)).refused
+      ).toBe(undefined);
+
+      expect(await migrate(keyed)).toBeUndefined();
+
+      // The drop ran, and the Single made again is there, empty, with the key into it.
+      expect(await columnValues(project.adapter, HOME_TABLE, "id")).toEqual([]);
+      expect(
+        (await liveForeignKeys(project.adapter, dialect, LINKS_TABLE)).join()
+      ).toContain(HOME_TABLE);
+    });
+
+    it("refuses a drop of a Single made again later, where the database holds the key into it", async () => {
+      const keyed = appWith({ collections: [], singles: [home] }, [
+        linksToHome,
+      ]);
+      await startedWith(dialect, keyed, HOME_TABLE);
+      droppedByHand(dialect, HOME_ENTITY);
+      expect(
+        (await migrateCreate(keyed, "again", AFTER_THE_DROP)).refused
+      ).toBe(undefined);
+
+      const refused = await migrate(keyed);
+
+      expect(refused, "applied").toContain(
+        `Foreign keys that point at its tables: "fk_${LINKS_TABLE}_home_id" on "${LINKS_TABLE}" (${LINKS_OWNER}).`
+      );
+      expect(await columnValues(project.adapter, HOME_TABLE, "id")).toEqual([
+        "row1",
+      ]);
+    });
+
+    it("refuses a drop of a collection the table of a removed plugin still has a key into", async () => {
+      await startedWith(
+        dialect,
+        appWith({ collections: [plainTags] }),
+        TAGS_TABLE
+      );
+      droppedByHand(dialect, TAGS_ENTITY);
+      // The plugin's module makes its table and key before the app's files run, and the run is refused.
+      const plugin = await linkerPlugin(TAGS_TABLE);
+      expect(
+        await migrate(appWith({ collections: [], plugins: [plugin] }))
+      ).toContain(`on "${LINKER_TABLE}" (plugin "${LINKER}")`);
+      const keys = await liveForeignKeys(
+        project.adapter,
+        dialect,
+        LINKER_TABLE
+      );
+      expect(keys.join(), "the key is there").toContain(TAGS_TABLE);
+
+      // Out of the configuration, the plugin declares nothing, and its table and key stay.
+      const refused = await migrate(appWith({ collections: [] }));
+
+      // Named by the check of what other owners built, which reads the database's keys.
+      expect(refused, "applied").toContain("(FOREIGN_ELEMENT_REMOVED)");
+      expect(refused).toContain(`on ${LINKER_TABLE} points at`);
+      expect(await columnValues(project.adapter, TAGS_TABLE, "id")).toEqual([
+        "row1",
+      ]);
+      expect(
+        await liveForeignKeys(project.adapter, dialect, LINKER_TABLE)
+      ).toEqual(keys);
+    });
+
+    it("refuses a drop of a collection a field names that only the registry holds", async () => {
+      const unnamed = appWith({
+        collections: [plainTags],
+        singles: [settingsWithoutTags],
+      });
+      await startedWith(dialect, unnamed, TAGS_TABLE);
+      // As `db:sync` leaves it: the field is in the registry, and no migration records it.
+      await project.adapter.update(
+        "dynamic_singles",
+        { fields: JSON.parse(JSON.stringify(settings.fields)) },
+        { and: [{ column: "slug", op: "=", value: SETTINGS }] }
+      );
+      droppedByHand(dialect, TAGS_ENTITY);
+
+      const refused = await migrate(
+        appWith({ collections: [], singles: [settingsWithoutTags] })
+      );
+
+      expect(refused, "applied").toContain(
+        `Fields that point at it: the Single ${SETTINGS}.featured.`
+      );
+      expect(await columnValues(project.adapter, TAGS_TABLE, "id")).toEqual([
+        "row1",
+      ]);
+    });
+
+    it("asks nothing where no file is pending", async () => {
+      const config = appWith({ collections: [plainTags] });
+      asked.times = 0;
+      await startedWith(dialect, config, TAGS_TABLE);
+      // CONTROL: the run that applied a file did ask.
+      expect(asked.times).toBe(1);
+
+      expect(await migrate(config)).toBeUndefined();
+
+      expect(asked.times).toBe(1);
     });
 
     it("applies a drop once an earlier file of the same run stops naming the collection", async () => {

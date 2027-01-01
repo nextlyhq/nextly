@@ -151,6 +151,8 @@ describeEachDialect(
       expect(run.errors.join("\n")).toContain(
         `"${TAGS}" cannot be deleted while other schema depends on it. Fields that point at it: the Single ${SETTINGS}.featured. Remove those fields, or point them at another collection, then delete "${TAGS}".`
       );
+      // Said as the refusal it is, and not as an error to report.
+      expect(run.errors.join("\n")).toContain("(ENTITY_IN_USE)");
       expect(await migrationFiles()).toEqual(before);
     });
 
