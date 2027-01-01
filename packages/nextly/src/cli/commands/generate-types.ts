@@ -704,6 +704,22 @@ export function earlierZodSchemasNotice(
 }
 
 /**
+ * Said by a run under `-o`, whose Zod schemas go to `zod/` beside the types file it names, while
+ * the folder a run without `-o` writes them to is there: an app may go on importing that one, which
+ * this run does not update. None when that folder is not there, or is the one beside the file.
+ */
+function zodSchemasLeftBehindNotice(
+  cwd: string,
+  config: Pick<LoadConfigResult["config"], "db">,
+  typesFile: string
+): string | undefined {
+  const dir = generatedZodDir(cwd, config.db.schemasDir);
+  const beside = resolve(dirname(typesFile), "zod");
+  if (dir === beside || !existsSync(dir)) return undefined;
+  return `${projectPath(cwd, dir)} holds Zod schemas an earlier run wrote, which this run did not update: under -o they go to ${projectPath(cwd, beside)}, where they are asked for. Delete the folder if nothing imports it.`;
+}
+
+/**
  * Writes the configured types file as `generate:types` writes it, from the same records and with
  * the same `typescript.declare`, for a command that writes it beside other work (`db:sync
  * --types`): a sync writing it from its own collections alone dropped every Single, field group
@@ -841,11 +857,12 @@ async function writeGeneration(
     durationMs: 0,
     warnings: [],
   };
-  // Under `-o` the folder this names is not one the run would have written.
-  if (plan.zodIndex === undefined && !writesElsewhere(options, config, cwd)) {
-    const notice = earlierZodSchemasNotice(cwd, config);
-    if (notice !== undefined) result.warnings.push(notice);
-  }
+  const zodNotice = writesElsewhere(options, config, cwd)
+    ? zodSchemasLeftBehindNotice(cwd, config, plan.types.path)
+    : plan.zodIndex === undefined
+      ? earlierZodSchemasNotice(cwd, config)
+      : undefined;
+  if (zodNotice !== undefined) result.warnings.push(zodNotice);
 
   await writeGeneratedOutput(outputOf(plan), {
     cwd,

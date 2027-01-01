@@ -9,7 +9,14 @@
  * replaced, so the paths the command resolves are part of what is tested.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 
@@ -197,6 +204,23 @@ describe("generate:types with -o", () => {
     const said = await generateTo(cwd, "my out/types.ts");
 
     expect(manifestPathNamed(said), said).toBe('"my out/types.ts"');
+  });
+
+  it("names the folder of earlier Zod schemas it did not update, where there is one", async () => {
+    const cwd = await app();
+    expect(await generateTo(cwd)).not.toContain("holds Zod schemas");
+    const folder = "src/db/schemas/collections/zod";
+    await mkdir(join(cwd, folder), { recursive: true });
+    await writeFile(join(cwd, folder, "posts.zod.ts"), "// as it was\n");
+
+    const said = await generateTo(cwd);
+
+    expect(said).toContain(
+      `${folder} holds Zod schemas an earlier run wrote, which this run did not update`
+    );
+    expect(await readFile(join(cwd, folder, "posts.zod.ts"), "utf-8")).toBe(
+      "// as it was\n"
+    );
   });
 
   it("the list matches the files on disk", async () => {
