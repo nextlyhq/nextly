@@ -6,7 +6,8 @@
  *   page's own read. Neither an exact count nor a capped count runs beside it.
  * - **Paging still works:** a page with more after it says so, and the last
  *   page says there's nothing after it, even when it's exactly full. The page
- *   reads one row past its end to find out, rather than assume.
+ *   reads one row past its end to find out, rather than assume. An empty page
+ *   past the end stays the page asked for, with a page before it.
  * - **`meta` says the total wasn't counted:** `totalSkipped` is set, and
  *   `total` is a lower bound (the rows before the page plus those read), never
  *   0.
@@ -221,6 +222,10 @@ describe.each(getConfiguredTestDialects())(
       expect(listed.status).toBe(200);
       expect(listed.items).toEqual([]);
       expect(listed.meta).toMatchObject({
+        // The page asked for, and the way back from it: nothing read says
+        // which page is the last.
+        page: 4,
+        hasPrev: true,
         hasNext: false,
         totalSkipped: true,
         total: 0,
@@ -251,6 +256,15 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(last.reads.filter(isCount)).toEqual([]);
       expect(last.reads).toHaveLength(1);
+
+      const past = await findUncounted(t, 3);
+      expect(past.items).toEqual([]);
+      expect(past.meta).toMatchObject({
+        page: 3,
+        hasPrev: true,
+        hasNext: false,
+        totalSkipped: true,
+      });
     }, 120_000);
 
     it.each(["", "&count=exact"])(
