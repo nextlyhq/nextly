@@ -203,6 +203,41 @@ describe.each(getConfiguredTestDialects())(
       );
     }, 300_000);
 
+    it("leaves an orphan whose own table is where a collection still in use keeps its translations", async () => {
+      await make("posts", true);
+      await project.nextly.create({
+        collection: "posts",
+        locale: "de",
+        data: { title: "Hallo", note: "n" },
+      });
+      const translations = await rowsIn("dc_posts_locales");
+      expect(translations).toBeGreaterThan(0);
+      // As a database from before such a pair was refused holds it: one table, two records.
+      await make("old");
+      await project.adapter.executeQuery(`DROP TABLE ${q("dc_old")}`);
+      await record("old", { table_name: "dc_posts_locales" });
+      await orphaned("old");
+
+      const ran = await project.prune({ acceptDataLoss: true });
+
+      expect(ran.code, ran.said).toBe(0);
+      expect(await rowsIn("dc_posts_locales")).toBe(translations);
+      expect(ran.said).toMatch(/Kept .*dc_posts_locales, used by posts/);
+    }, 300_000);
+
+    it("drops an orphan stored under the name a collection's translations would have, where it has none", async () => {
+      await make("posts");
+      await archiveIn("dc_posts_locales");
+      await orphaned("archive");
+
+      const ran = await project.prune({ acceptDataLoss: true });
+
+      expect(ran.code, ran.said).toBe(0);
+      expect(await rowsIn("dc_posts_locales")).toBeNull();
+      expect(await rowsIn("dc_posts")).toBe(0);
+      expect(ran.said).not.toContain("Kept");
+    }, 300_000);
+
     it("drops two orphans that point only at each other", async () => {
       await make("posts");
       await make("tags");
