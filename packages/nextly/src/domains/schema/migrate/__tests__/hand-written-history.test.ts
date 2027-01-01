@@ -20,8 +20,7 @@ import type { AccountedMigration } from "../../migrate-create/snapshot-io";
 import { BLANK_FILE_LINE, blankLineHeader } from "../history-line";
 import {
   asAccountedFor,
-  editedSinceRecorded,
-  unaccountedHandWritten,
+  unverifiableHandWritten,
 } from "../hand-written-history";
 
 let dir: string;
@@ -96,7 +95,19 @@ async function accountedSlug(): Promise<void> {
   );
 }
 
-describe("unaccountedHandWritten", () => {
+/** `SLUG` as it is named once it changed since `accountedSlug`'s snapshot. */
+const changed = (
+  how: "edited" | "deleted" | "added",
+  file = `${SLUG}.sql`
+) => ({ file, changed: { record: "20261103_000000_000_later", how } });
+
+/** The files `unverifiableHandWritten` names. */
+const filesNamed = async (
+  ...args: Parameters<typeof unverifiableHandWritten>
+): Promise<string[]> =>
+  (await unverifiableHandWritten(...args)).map(each => each.file);
+
+describe("unverifiableHandWritten", () => {
   it("names a hand-written migration that changes schema where no snapshot accounts for it", async () => {
     generated("20261101_000000_000_first", null);
     handWritten(
@@ -105,7 +116,7 @@ describe("unaccountedHandWritten", () => {
       ADD_SLUG
     );
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+    expect(await filesNamed(dir, "postgresql")).toEqual([
       "20261102_000000_000_add_slug.sql",
     ]);
   });
@@ -113,7 +124,7 @@ describe("unaccountedHandWritten", () => {
   it("names one in a folder with no snapshot at all", async () => {
     handWritten("20261102_000000_000_add_slug", null, ADD_SLUG);
 
-    expect(await unaccountedHandWritten(dir, "sqlite")).toEqual([
+    expect(await filesNamed(dir, "sqlite")).toEqual([
       "20261102_000000_000_add_slug.sql",
     ]);
   });
@@ -126,7 +137,7 @@ describe("unaccountedHandWritten", () => {
       BACKFILL
     );
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([]);
+    expect(await filesNamed(dir, "postgresql")).toEqual([]);
   });
 
   it("names none for a hand-written migration of comments only, as a recorded merge is", async () => {
@@ -137,7 +148,7 @@ describe("unaccountedHandWritten", () => {
       "-- nothing to run"
     );
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([]);
+    expect(await filesNamed(dir, "postgresql")).toEqual([]);
   });
 
   // Filename order plays no part: a generated snapshot recorded after the hand-written migration
@@ -151,7 +162,7 @@ describe("unaccountedHandWritten", () => {
     );
     generated("20261103_000000_000_later", "20261102_000000_000_add_slug");
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+    expect(await filesNamed(dir, "postgresql")).toEqual([
       "20261102_000000_000_add_slug.sql",
     ]);
   });
@@ -159,7 +170,7 @@ describe("unaccountedHandWritten", () => {
   it("names none once a snapshot names it as accounted for", async () => {
     await accountedSlug();
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([]);
+    expect(await filesNamed(dir, "postgresql")).toEqual([]);
   });
 
   // The snapshot was confirmed to hold what the migration made then. Edited, it makes something no
@@ -172,22 +183,32 @@ describe("unaccountedHandWritten", () => {
       `${ADD_SLUG}\nALTER TABLE "dc_posts" ADD COLUMN "size" integer;`
     );
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
-      `${SLUG}.sql`,
-    ]);
-    // Which snapshot holds what it made before, and none for one no snapshot ever named.
+    expect(await filesNamed(dir, "postgresql")).toEqual([`${SLUG}.sql`]);
+    // And by which snapshot it was accounted for; one no snapshot ever named has none.
     handWritten("20261104_000000_000_index", null, ADD_SLUG);
-    expect(
-      await editedSinceRecorded(
-        dir,
-        await unaccountedHandWritten(dir, "postgresql")
-      )
-    ).toEqual([{ file: `${SLUG}.sql`, record: "20261103_000000_000_later" }]);
+    expect(await unverifiableHandWritten(dir, "postgresql")).toEqual([
+      changed("edited"),
+      { file: "20261104_000000_000_index.sql" },
+    ]);
 
     // Put back as it was, it is accounted for again.
     handWritten(SLUG, "20261101_000000_000_first", ADD_SLUG);
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+    expect(await filesNamed(dir, "postgresql")).toEqual([
       "20261104_000000_000_index.sql",
+    ]);
+  });
+
+  // The snapshot holds what it made, which no migration of the folder makes any more.
+  it("names one edited to change rows alone after a snapshot accounted for it, and one deleted", async () => {
+    await accountedSlug();
+    handWritten(SLUG, "20261101_000000_000_first", BACKFILL);
+    expect(await unverifiableHandWritten(dir, "postgresql")).toEqual([
+      changed("edited"),
+    ]);
+
+    rmSync(join(dir, `${SLUG}.sql`));
+    expect(await unverifiableHandWritten(dir, "postgresql")).toEqual([
+      changed("deleted"),
     ]);
   });
 
@@ -198,34 +219,30 @@ describe("unaccountedHandWritten", () => {
     expect(text).not.toContain("\r\n");
     writeFileSync(path, text.replaceAll("\n", "\r\n"));
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([]);
+    expect(await filesNamed(dir, "postgresql")).toEqual([]);
   });
 
   // Each dialect is told by the file it runs.
   it("names an edited dialect variant, and one added since, on that dialect alone", async () => {
     const variant = (dialect: string, up: string) =>
       handWritten(SLUG, null, up, `${SLUG}.${dialect}.sql`);
-    const named = async () =>
-      Object.fromEntries(
-        await Promise.all(
-          (["sqlite", "postgresql", "mysql"] as const).map(async dialect => [
-            dialect,
-            await unaccountedHandWritten(dir, dialect),
-          ])
-        )
-      );
     variant("postgresql", ADD_SLUG);
     await accountedSlug();
-    expect(await named()).toEqual({ sqlite: [], postgresql: [], mysql: [] });
+    for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
+      expect(await unverifiableHandWritten(dir, dialect), dialect).toEqual([]);
+    }
 
     variant("postgresql", `${ADD_SLUG}\n${ADD_SLUG}`);
     variant("mysql", ADD_SLUG);
 
-    expect(await named()).toEqual({
-      sqlite: [],
-      postgresql: [`${SLUG}.postgresql.sql`],
-      mysql: [`${SLUG}.mysql.sql`],
-    });
+    expect(await unverifiableHandWritten(dir, "sqlite")).toEqual([]);
+    expect(await unverifiableHandWritten(dir, "postgresql")).toEqual([
+      changed("edited", `${SLUG}.postgresql.sql`),
+    ]);
+    // Nothing was edited here: a file the snapshot never read now runs in the base file's place.
+    expect(await unverifiableHandWritten(dir, "mysql")).toEqual([
+      changed("added", `${SLUG}.mysql.sql`),
+    ]);
   });
 
   it("names it while the snapshot naming it describes a migration never written", async () => {
@@ -246,7 +263,7 @@ describe("unaccountedHandWritten", () => {
       })
     );
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+    expect(await filesNamed(dir, "postgresql")).toEqual([
       "20261102_000000_000_add_slug.sql",
     ]);
   });
@@ -259,7 +276,7 @@ describe("unaccountedHandWritten", () => {
       `{"accountsFor": ${JSON.stringify(await asAccountedFor(dir, [SLUG]))}`
     );
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+    expect(await filesNamed(dir, "postgresql")).toEqual([
       "20261102_000000_000_add_slug.sql",
     ]);
   });
@@ -275,7 +292,7 @@ describe("unaccountedHandWritten", () => {
     );
     generated("20261103_000000_000_other_branch", "20261101_000000_000_first");
 
-    expect(await unaccountedHandWritten(dir, "mysql")).toEqual([
+    expect(await filesNamed(dir, "mysql")).toEqual([
       "20261102_000000_000_add_slug.sql",
     ]);
   });
@@ -289,7 +306,7 @@ describe("unaccountedHandWritten", () => {
     handWritten("20261102_000000_000_add_slug", null, ADD_SLUG);
     handWritten("20261103_000000_000_backfill", null, BACKFILL);
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+    expect(await filesNamed(dir, "postgresql")).toEqual([
       "20261102_000000_000_add_slug.sql",
       "20261104_000000_000_index.sql",
     ]);
@@ -305,10 +322,10 @@ describe("unaccountedHandWritten", () => {
       "20261102_000000_000_slug.postgresql.sql"
     );
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+    expect(await filesNamed(dir, "postgresql")).toEqual([
       "20261102_000000_000_slug.postgresql.sql",
     ]);
-    expect(await unaccountedHandWritten(dir, "sqlite")).toEqual([]);
+    expect(await filesNamed(dir, "sqlite")).toEqual([]);
   });
 
   it("names no file without the blank mark, whose missing snapshot is a check of its own", async () => {
@@ -317,12 +334,10 @@ describe("unaccountedHandWritten", () => {
       `-- UP\n${ADD_SLUG}\n`
     );
 
-    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([]);
+    expect(await filesNamed(dir, "postgresql")).toEqual([]);
   });
 
   it("names none in a missing folder", async () => {
-    expect(
-      await unaccountedHandWritten(join(dir, "absent"), "postgresql")
-    ).toEqual([]);
+    expect(await filesNamed(join(dir, "absent"), "postgresql")).toEqual([]);
   });
 });

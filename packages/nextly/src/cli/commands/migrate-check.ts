@@ -81,7 +81,10 @@ import {
   fileDeletions,
   functionsDefinedBy,
 } from "../../domains/schema/migrate/file-deletions";
-import { unaccountedHandWritten } from "../../domains/schema/migrate/hand-written-history";
+import {
+  unverifiableHandWritten,
+  type UnverifiableMigration,
+} from "../../domains/schema/migrate/hand-written-history";
 import {
   blankMigrationNames,
   forkedHistoryError,
@@ -499,8 +502,8 @@ async function unrecordedMergeFinding(
 }
 
 /**
- * The finding, where hand-written migrations change the schema with no snapshot accounting for
- * them (`unaccountedHandWritten`). The newest snapshot is then not the schema the migrations make,
+ * The finding, where no snapshot accounts for hand-written migrations as they are now
+ * (`unverifiableHandWritten`). The newest snapshot is then not the schema the migrations make,
  * so the changes not yet in a migration are not computed: listed, what such a migration already
  * makes would read as a change no migration records. The finding's own message says none are
  * listed and why, so no line is added for it.
@@ -510,15 +513,15 @@ async function unverifiableHistoryFinding(
   dialect: SupportedDialect,
   logger: CommandContext["logger"]
 ): Promise<CheckFinding | undefined> {
-  let files: string[];
+  let migrations: UnverifiableMigration[];
   try {
-    files = await unaccountedHandWritten(migrationsDir, dialect);
+    migrations = await unverifiableHandWritten(migrationsDir, dialect);
   } catch (error) {
     return findingOrExit(error, logger);
   }
-  if (files.length === 0) return undefined;
+  if (migrations.length === 0) return undefined;
   return {
-    error: migrationHistoryUnverifiable(files),
+    error: migrationHistoryUnverifiable(migrations),
     withholdsPending: true,
   };
 }
@@ -635,7 +638,7 @@ export async function runChecks(args: {
   unwritten: () => Promise<UnwrittenChanges>;
   /**
    * The dialect the files will run on, for the statement check and for what the hand-written
-   * migrations run (`unaccountedHandWritten`). Omitted, both checks are skipped.
+   * migrations run (`unverifiableHandWritten`). Omitted, both checks are skipped.
    */
   dialect?: SupportedDialect;
   /** What the declared schema names, which old Builder files are judged against. */

@@ -70,7 +70,7 @@ import {
   type Deletion,
 } from "../../domains/schema/migrate/data-loss-consent";
 import { countEntityRows } from "../../domains/schema/migrate/entity-shared-rows";
-import { unaccountedHandWritten } from "../../domains/schema/migrate/hand-written-history";
+import { unverifiableHandWritten } from "../../domains/schema/migrate/hand-written-history";
 import {
   blankLineHeader,
   blankLineIn,
@@ -1319,8 +1319,8 @@ export async function runMigrateCreate(
 }
 
 /**
- * Ends the run, writing nothing, while a hand-written migration changes the schema with no
- * snapshot accounting for it (`unaccountedHandWritten`). The newest snapshot is then not the
+ * Ends the run, writing nothing, while no snapshot accounts for a hand-written migration as it is
+ * now (`unverifiableHandWritten`). The newest snapshot is then not the
  * schema the migrations make, and a migration planned from it could make a second time what that
  * one already makes. A dry run ends here too: there is no plan to report.
  */
@@ -1329,7 +1329,7 @@ async function refuseUnverifiableHistory(
   dialect: SupportedDialect,
   logger: CommandContext["logger"]
 ): Promise<void> {
-  const unverifiable = await unaccountedHandWritten(migrationsDir, dialect);
+  const unverifiable = await unverifiableHandWritten(migrationsDir, dialect);
   if (unverifiable.length > 0) {
     exitWithError(
       logger,

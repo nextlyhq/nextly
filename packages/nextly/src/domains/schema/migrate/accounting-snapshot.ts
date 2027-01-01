@@ -15,15 +15,14 @@
  *
  * @module domains/schema/migrate/accounting-snapshot
  */
-import { handWrittenEditedSinceRecorded } from "../../../cli/errors/areas/migrations";
+import { migrationHistoryUnverifiable } from "../../../cli/errors/areas/migrations";
 import { NextlyError } from "../../../errors/nextly-error";
 import { generateMigration } from "../migrate-create/generate";
 
 import { migrationNameOf } from "./dialect-variant";
 import {
   asAccountedFor,
-  editedSinceRecorded,
-  unaccountedHandWritten,
+  unverifiableHandWritten,
 } from "./hand-written-history";
 import {
   declaredSchemaInputs,
@@ -62,18 +61,17 @@ const NAME_OF_RECORD = "record_snapshot";
 /**
  * The hand-written migrations to account for, with every difference the newest snapshot has from
  * the configuration; null where the history is verifiable, so there is nothing to record. Refused
- * where one was edited since a snapshot accounted for it, which a second snapshot cannot put right.
+ * where one changed since a snapshot accounted for it, which a second snapshot cannot put right.
  */
 export async function accountingFindings(
   args: UnwrittenChangesArgs
 ): Promise<AccountingFindings | null> {
-  const migrations = await unaccountedHandWritten(
-    args.migrationsDir,
-    args.dialect
-  );
-  if (migrations.length === 0) return null;
-  const edited = await editedSinceRecorded(args.migrationsDir, migrations);
-  if (edited.length > 0) throw handWrittenEditedSinceRecorded(edited);
+  const found = await unverifiableHandWritten(args.migrationsDir, args.dialect);
+  if (found.length === 0) return null;
+  if (found.some(each => each.changed !== undefined)) {
+    throw migrationHistoryUnverifiable(found, { nothingWritten: true });
+  }
+  const migrations = found.map(each => each.file);
   // The differences the judgement withholds while the history is unverifiable: they may be what
   // the migrations make, which is what the developer is asked.
   const differences = unwrittenChangeLines(

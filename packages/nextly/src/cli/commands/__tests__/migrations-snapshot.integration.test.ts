@@ -383,7 +383,7 @@ describe.each(getConfiguredTestDialects())(
         "MIGRATION_HISTORY_UNVERIFIABLE"
       );
       expect(refused.document.errors[0]?.cause).toContain(
-        `${file}, accounted for by ${record}`
+        `${file}, edited since ${record}`
       );
       expect(refused.document.errors[0]?.next).toContain(
         `delete \`${record}\``

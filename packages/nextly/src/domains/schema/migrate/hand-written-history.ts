@@ -41,13 +41,13 @@ const SNAPSHOT_SUFFIX = ".snapshot.json";
 
 /**
  * What every surface that goes on over an unverifiable history says: the migrations that make it so
- * (`unaccountedHandWritten`), that a change the configuration holds with no migration is not looked
- * for meanwhile, and how the history is verified again. `migrate:check` and `migrate:create` stop on
- * it instead (`migrationHistoryUnverifiable`).
+ * (`unverifiableHandWritten`), that a change the configuration holds with no migration is not looked
+ * for meanwhile, and the command that verifies the history again or says what stands in its way.
+ * `migrate:check` and `migrate:create` stop on it instead.
  */
 export function unverifiableHistoryNotice(files: readonly string[]): string {
   return (
-    `No snapshot accounts for these hand-written migrations, which change the schema: ${files.join(", ")}. ` +
+    `No snapshot accounts for these hand-written migrations as they are now: ${files.join(", ")}. ` +
     "Until one does, changes in the configuration with no migration are not looked for, so the database may lack them. " +
     "Make the configuration describe what those migrations make, run `nextly migrations snapshot` in the project, and commit the files it writes."
   );
@@ -77,9 +77,6 @@ async function readIfPresent(path: string): Promise<string | undefined> {
 const hashOf = (content: string) =>
   computeMigrationHash(content.replace(/\r\n/g, "\n"));
 
-/** A file as one text, its name and its hash: what a snapshot says it read, and what it reads now. */
-const asRead = (file: string, hash: string) => `${file}\n${hash}`;
-
 /**
  * Each of `bases`, hand-written migrations of the folder, with the hash of every file it has: what
  * a snapshot records of the ones it accounts for. Every dialect's variant is one of its files, so a
@@ -104,79 +101,130 @@ export async function asAccountedFor(
   );
 }
 
+/** What one snapshot accounts for, and the migration it is beside. */
+interface AccountingRecord {
+  record: string;
+  accountsFor: AccountedMigration[];
+}
+
 /**
- * What each snapshot of the folder accounts for, in the order the migrations run. Read from the snapshots that record a written migration (`recordedSnapshotNames`): one whose
- * writer stopped before its migration was written describes nothing that runs. A snapshot that
- * cannot be read accounts for none, which leaves the history unverifiable rather than verified on
- * a guess; the checks of snapshots themselves name it.
+ * What the snapshot `content` accounts for. One that cannot be read accounts for none, which leaves
+ * the history unverifiable rather than verified on a guess; the checks of snapshots themselves name
+ * it. Almost every snapshot names none, and is not parsed to say so.
  */
-async function accountingRecords(
-  metaDir: string
-): Promise<{ record: string; accountsFor: AccountedMigration[] }[]> {
-  const records: { record: string; accountsFor: AccountedMigration[] }[] = [];
+function accountsForIn(content: string): AccountedMigration[] {
+  if (!content.includes('"accountsFor"')) return [];
+  try {
+    const { accountsFor } = JSON.parse(content) as { accountsFor?: unknown };
+    return Array.isArray(accountsFor)
+      ? accountsFor.filter(isAccountedMigration)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What the snapshots of the folder account for, in the order their migrations run. Read from those
+ * that record a written migration (`recordedSnapshotNames`): one whose writer stopped before its
+ * migration was written describes nothing that runs.
+ */
+async function accountingRecords(metaDir: string): Promise<AccountingRecord[]> {
+  const records: AccountingRecord[] = [];
   for (const file of await recordedSnapshotNames(metaDir)) {
     const content = await readIfPresent(resolve(metaDir, file));
-    if (content === undefined) continue;
-    let accountsFor: unknown;
-    try {
-      ({ accountsFor } = JSON.parse(content) as { accountsFor?: unknown });
-    } catch {
-      continue;
-    }
-    if (!Array.isArray(accountsFor)) continue;
+    const accountsFor = content === undefined ? [] : accountsForIn(content);
+    if (accountsFor.length === 0) continue;
     records.push({
       record: file.slice(0, -SNAPSHOT_SUFFIX.length),
-      accountsFor: accountsFor.filter(isAccountedMigration),
+      accountsFor,
     });
   }
   return records;
 }
 
-/** A hand-written file that no longer reads as it did when a snapshot accounted for it. */
-export interface EditedSinceRecorded {
-  file: string;
+/** A hand-written migration that is not as the snapshot accounting for it read it. */
+export interface ChangedSinceRecorded {
   /** The migration that snapshot is beside. */
   record: string;
+  /**
+   * What became of the file that runs: it was edited or deleted, or it is a dialect's variant added
+   * since, which the snapshot never read.
+   */
+  how: "edited" | "deleted" | "added";
 }
 
+/** A hand-written migration that makes the history unverifiable. */
+export interface UnverifiableMigration {
+  /** The file that runs on the dialect, or that did before it was deleted. */
+  file: string;
+  /** Present where a snapshot accounts for the migration as it was. */
+  changed?: ChangedSinceRecorded;
+}
+
+/** The file of `files` that runs on `dialect`, for the migration `base`. */
+const runsOf = (
+  files: readonly string[],
+  base: string,
+  dialect: SupportedDialect
+) =>
+  selectVariant(groupMigrationFiles(files).get(base)?.variants ?? [], dialect);
+
 /**
- * Those of `files`, hand-written files no snapshot accounts for as they read, whose migration one
- * accounted for as it read before. That snapshot holds a schema the folder's migrations no longer
- * make, so on a database that runs them all its migration matches neither side: recording the file
- * again beside it would pass `migrate:check` and be refused on deploy.
+ * What became of `base`, which `records` account for, since they did; null where the file that
+ * runs on `dialect` still reads as one of them says. `runs` is that file as it is now, where there
+ * is one. Whatever it does now: the snapshot holds what it did then, which the migrations no longer
+ * make, so a database that runs them all would be refused as different from it.
  */
-export async function editedSinceRecorded(
-  migrationsDir: string,
-  files: readonly string[]
-): Promise<EditedSinceRecorded[]> {
-  const records = await accountingRecords(resolve(migrationsDir, "meta"));
-  return files.flatMap(file => {
-    const earlier = records.findLast(({ accountsFor }) =>
-      accountsFor.some(each => each.migration === migrationNameOf(file))
-    );
-    return earlier === undefined ? [] : [{ file, record: earlier.record }];
+function changeSince(args: {
+  base: string;
+  records: readonly AccountingRecord[];
+  dialect: SupportedDialect;
+  runs: { file: string; hash: string } | undefined;
+}): UnverifiableMigration | null {
+  const { base, records, dialect, runs } = args;
+  const read = records.flatMap(({ record, accountsFor }) =>
+    accountsFor
+      .filter(each => each.migration === base)
+      .map(({ files }) => ({ record, files }))
+  );
+  const last = read.at(-1);
+  if (last === undefined) return null;
+  const changed = (file: string, how: ChangedSinceRecorded["how"]) => ({
+    file,
+    changed: { record: last.record, how },
   });
+  if (runs === undefined) {
+    const ran = runsOf(Object.keys(last.files), base, dialect);
+    return ran === undefined ? null : changed(ran, "deleted");
+  }
+  if (read.some(({ files }) => files[runs.file] === runs.hash)) return null;
+  return changed(
+    runs.file,
+    read.some(({ files }) => Object.hasOwn(files, runs.file))
+      ? "edited"
+      : "added"
+  );
 }
 
 /**
- * The hand-written migrations in `migrationsDir` that change the schema and that no snapshot
- * accounts for, in the order they run: what makes the history unverifiable, empty where it is
- * verifiable. Each is named by the file that runs on `dialect`, the one a developer opens to see
- * what it makes; the migration's own name, which `accountsFor` lists, is that file's
- * `migrationNameOf`.
+ * The hand-written migrations in `migrationsDir` that make the history unverifiable, in the order
+ * they run; none where it is verifiable. Each is named by the file that runs on `dialect`, the one a
+ * developer opens to see what it makes; the migration's own name, which `accountsFor` lists, is that
+ * file's `migrationNameOf`. Two things make it so:
  *
- * A hand-written migration is one with no snapshot of its own whose files carry the blank mark
- * (`blankMigrationNames`), paired as `migrate:check` pairs them; a file with neither is refused
- * by that check as missing its snapshot. What it does is read from the file that runs on
- * `dialect`, its variant in place of the base file as the runner chooses (`selectVariant`), and
- * only one that changes the schema counts (`handWrittenEffect`): a backfill leaves every snapshot
- * true. It is accounted for while that file reads as the snapshot recorded it, so one edited since,
- * and a variant added since, count again.
+ * - One changes the schema and no snapshot accounts for it. A hand-written migration is one with no
+ *   snapshot of its own whose files carry the blank mark (`blankMigrationNames`), paired as
+ *   `migrate:check` pairs them; a file with neither is refused by that check as missing its
+ *   snapshot. What it does is read from the file that runs on `dialect`, its variant in place of the
+ *   base file as the runner chooses (`selectVariant`), and only one that changes the schema counts
+ *   (`handWrittenEffect`): a backfill leaves every snapshot true.
+ * - A snapshot accounts for one that is no longer as it read then (`changeSince`).
  */
-export async function unaccountedHandWritten(
+export async function unverifiableHandWritten(
   migrationsDir: string,
   dialect: SupportedDialect
-): Promise<string[]> {
+): Promise<UnverifiableMigration[]> {
   const metaDir = resolve(migrationsDir, "meta");
   const withSnapshot = new Set(
     (await entriesOf(metaDir))
@@ -184,32 +232,39 @@ export async function unaccountedHandWritten(
       .map(file => file.slice(0, -SNAPSHOT_SUFFIX.length))
   );
   const handWritten = await blankMigrationNames(migrationsDir, withSnapshot);
-  // Most folders hold none, and then no snapshot needs reading.
-  if (handWritten.size === 0) return [];
-
-  const accounted = new Set(
-    (await accountingRecords(metaDir)).flatMap(({ accountsFor }) =>
-      accountsFor.flatMap(each =>
-        Object.entries(each.files).map(([file, hash]) => asRead(file, hash))
-      )
+  const records = await accountingRecords(metaDir);
+  const recorded = new Set(
+    records.flatMap(({ accountsFor }) =>
+      accountsFor.map(each => each.migration)
     )
   );
-  const groups = groupMigrationFiles(
-    (await entriesOf(migrationsDir)).filter(file => file.endsWith(".sql"))
+  const files = (await entriesOf(migrationsDir)).filter(file =>
+    file.endsWith(".sql")
   );
-  const unaccounted: Array<{ base: string; runs: string }> = [];
-  for (const base of handWritten) {
-    const runs = selectVariant(groups.get(base)?.variants ?? [], dialect);
-    if (runs === undefined) continue;
-    const content = await readIfPresent(resolve(migrationsDir, runs));
-    if (content === undefined) continue;
-    if (accounted.has(asRead(runs, hashOf(content)))) continue;
-    if (handWrittenEffect(content, dialect) === "schema") {
-      unaccounted.push({ base, runs });
+  const found: UnverifiableMigration[] = [];
+  for (const base of new Set([...handWritten, ...recorded])) {
+    const file = runsOf(files, base, dialect);
+    const content =
+      file === undefined
+        ? undefined
+        : await readIfPresent(resolve(migrationsDir, file));
+    const runs =
+      file === undefined || content === undefined
+        ? undefined
+        : { file, hash: hashOf(content) };
+    if (recorded.has(base)) {
+      const since = changeSince({ base, records, dialect, runs });
+      if (since !== null) found.push(since);
+    } else if (
+      runs !== undefined &&
+      content !== undefined &&
+      handWrittenEffect(content, dialect) === "schema"
+    ) {
+      found.push({ file: runs.file });
     }
   }
   // In the order the migrations run, which is their names' order, not their files'.
-  return unaccounted
-    .sort((a, b) => compareMigrationBaseNames(a.base, b.base))
-    .map(each => each.runs);
+  return found.sort((a, b) =>
+    compareMigrationBaseNames(migrationNameOf(a.file), migrationNameOf(b.file))
+  );
 }
