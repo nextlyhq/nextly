@@ -44,3 +44,13 @@ export function lookupFailureThrows(lookup: "roles" | "grants"): boolean {
   const which = failing.getStore();
   return which === "every" || (which === "roles" && lookup === "roles");
 }
+
+/**
+ * Whether the work running asked to hear of a check that could not be
+ * answered, in either mode: a reader that says its answer may be incomplete.
+ * A lookup of what the registry holds, which no caller's roles or grants stand
+ * in for, then fails the check it was for rather than refusing it.
+ */
+export function failedChecksAreHeard(): boolean {
+  return failing.getStore() !== undefined;
+}

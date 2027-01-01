@@ -1,7 +1,9 @@
 /**
  * A collection and a departed plugin's Single that share a slug, as the two
  * answers kept by slug alone read them: what `GET /me/capabilities` names a
- * caller, and which Activity log rows it lists.
+ * caller, and which Activity log rows it lists; and, while the twin's registry
+ * row cannot be read, how readable content and the Activity log say their
+ * answer is incomplete.
  *
  * The answer names a slug once for whichever kind holds it, so it must read
  * the departed twin rather than its live namesake: a caller holding the read
@@ -14,7 +16,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   superAdminUser,
@@ -41,6 +43,7 @@ import {
 } from "../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../routeHandler";
 import { buildClaims } from "../jwt/claims";
+import { readableContent } from "../readable-content";
 import { signAccessToken } from "../jwt/sign";
 import { resetSessionStandingForTests } from "../session/session-standing";
 
@@ -93,8 +96,10 @@ describe.each(getConfiguredTestDialects())(
       return Object.keys(body.entities).sort();
     }
 
-    /** The collections the Activity log lists rows of for `userId`. */
-    async function activityOf(userId: string): Promise<string[]> {
+    /** The Activity log's page for `userId`, and the collections it lists rows of. */
+    async function activityPageOf(
+      userId: string
+    ): Promise<{ slugs: string[]; incomplete: boolean }> {
       const page = await listActivityLog(
         t.adapter,
         { auth: sessionOf(userId), caller: readerOf(userId) },
@@ -103,10 +108,18 @@ describe.each(getConfiguredTestDialects())(
           pluginFilters: [],
         })
       );
-      return page.items
-        .map(item => rowOf.get(item.id))
-        .filter((slug): slug is string => slug !== undefined)
-        .sort();
+      return {
+        slugs: page.items
+          .map(item => rowOf.get(item.id))
+          .filter((slug): slug is string => slug !== undefined)
+          .sort(),
+        incomplete: page.incomplete,
+      };
+    }
+
+    /** The collections the Activity log lists rows of for `userId`. */
+    async function activityOf(userId: string): Promise<string[]> {
+      return (await activityPageOf(userId)).slugs;
     }
 
     beforeAll(async () => {
@@ -200,6 +213,51 @@ describe.each(getConfiguredTestDialects())(
 
     it("leaves the shared slug's activity out for a reader, the plain one's in", async () => {
       expect(await activityOf(reader)).toEqual([PLAIN]);
+    });
+
+    it("says readable content and the Activity log are whole while every registry row can be read", async () => {
+      // The control for the cases below: the same answers, with nothing
+      // failing, say they are whole.
+      expect((await readableContent({ user: { id: reader } })).complete).toBe(
+        true
+      );
+      expect((await activityPageOf(reader)).incomplete).toBe(false);
+    });
+
+    describe("while the shared slug's Single registry row cannot be read", () => {
+      beforeAll(() => {
+        // Only the twin's row fails: the registry still lists its content,
+        // so the answer is not incomplete for a registry that cannot be
+        // listed.
+        const singles = t.getService("singleRegistryService");
+        const read = singles.getSingleBySlug.bind(singles);
+        vi.spyOn(singles, "getSingleBySlug").mockImplementation(
+          (slug, ...rest) =>
+            slug === TWIN
+              ? Promise.reject(new Error("registry unreadable"))
+              : read(slug, ...rest)
+        );
+        clearRegistryRowCache();
+      });
+
+      afterAll(() => {
+        vi.restoreAllMocks();
+        clearRegistryRowCache();
+      });
+
+      it("leaves the shared slug out of readable content, and says the answer is not whole", async () => {
+        const answer = await readableContent({ user: { id: reader } });
+        const slugs = answer.entities.map(entity => entity.slug);
+        expect(slugs).toContain(PLAIN);
+        expect(slugs).not.toContain(TWIN);
+        expect(answer.complete).toBe(false);
+      });
+
+      it("withholds the shared slug's activity, and says the page is not whole", async () => {
+        const page = await activityPageOf(reader);
+        expect(page.slugs).toEqual([PLAIN]);
+        expect(page.incomplete).toBe(true);
+      });
     });
   }
 );

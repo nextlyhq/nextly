@@ -33,6 +33,7 @@ import {
 } from "./decide";
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
+import { failedChecksAreHeard } from "./lookup-failures";
 import { decidedRead as decided, filteredRead } from "./read-decision";
 import {
   withDepartedPluginOfEitherKind,
@@ -185,9 +186,14 @@ export async function closureVerdict(
             kind: asked ?? "collection",
             fallback: asked === undefined,
           });
-  } catch {
-    // A registry that cannot be read refuses the read rather than failing it,
-    // as a caller's lookup that fails does here.
+  } catch (error) {
+    // A registry that cannot be read leaves unknown whether the entity left
+    // with its plugin, which is a check that could not be answered, as a
+    // caller's lookup that cannot be read is. A reader that says when its
+    // answer is incomplete (`withLookupsThatFail`) hears of it, so the entity
+    // is left unanswered; every other reader refuses the read. Either way the
+    // entity is not read.
+    if (failedChecksAreHeard()) throw error;
     return { refused: true };
   }
   if (await departedRefuses(caller, target)) return { refused: true };
