@@ -280,6 +280,15 @@ const HOME_ENTITY = {
 /** After the hand-written drop's own time, so the file made then runs after it. */
 const AFTER_THE_DROP = new Date(Date.UTC(2026, 10, 13, 14));
 
+/** Leaves the Single's row as `db:sync` does: with `fields`, and no migration that records them. */
+async function registryHolds(fields: unknown): Promise<void> {
+  await project.adapter.update(
+    "dynamic_singles",
+    { fields: JSON.parse(JSON.stringify(fields)) },
+    { and: [{ column: "slug", op: "=", value: SETTINGS }] }
+  );
+}
+
 const TAGS_ENTITY = {
   kind: "collections",
   slug: TAGS,
@@ -631,12 +640,7 @@ describeEachDialect(
         singles: [settingsWithoutTags],
       });
       await startedWith(dialect, unnamed, TAGS_TABLE);
-      // As `db:sync` leaves it: the field is in the registry, and no migration records it.
-      await project.adapter.update(
-        "dynamic_singles",
-        { fields: JSON.parse(JSON.stringify(settings.fields)) },
-        { and: [{ column: "slug", op: "=", value: SETTINGS }] }
-      );
+      await registryHolds(settings.fields);
       droppedByHand(dialect, TAGS_ENTITY);
 
       const refused = await migrate(
@@ -649,6 +653,65 @@ describeEachDialect(
       expect(await columnValues(project.adapter, TAGS_TABLE, "id")).toEqual([
         "row1",
       ]);
+    });
+
+    it("refuses a drop of a collection a field names that an applied migration removed and the registry holds again", async () => {
+      await startedWith(
+        dialect,
+        appWith({ collections: [plainTags], singles: [settings] }),
+        TAGS_TABLE
+      );
+      const unnamed = appWith({
+        collections: [plainTags],
+        singles: [settingsWithoutTags],
+      });
+      expect((await migrateCreate(unnamed, "unnamed")).refused).toBe(undefined);
+      expect(await migrate(unnamed)).toBeUndefined();
+      await registryHolds(settings.fields);
+      droppedByHand(dialect, TAGS_ENTITY, "unnamed");
+
+      const refused = await migrate(
+        appWith({ collections: [], singles: [settingsWithoutTags] })
+      );
+
+      expect(refused, "applied").toContain(
+        `Fields that point at it: the Single ${SETTINGS}.featured.`
+      );
+      expect(await columnValues(project.adapter, TAGS_TABLE, "id")).toEqual([
+        "row1",
+      ]);
+    });
+
+    it("applies a drop once an earlier file stops naming the collection, where the start records no field list", async () => {
+      await startedWith(
+        dialect,
+        appWith({ collections: [plainTags], singles: [settings] }),
+        TAGS_TABLE
+      );
+      const unnamed = appWith({
+        collections: [plainTags],
+        singles: [settingsWithoutTags],
+      });
+      expect((await migrateCreate(unnamed, "unnamed")).refused).toBe(undefined);
+      droppedByHand(dialect, TAGS_ENTITY, "unnamed");
+      // As a record that holds the Single and not its fields.
+      const start = pathOf("start", "snapshot");
+      const recorded = JSON.parse(readFileSync(start, "utf8")) as {
+        entities: {
+          singles: Record<string, { settings: { fields?: unknown } }>;
+        };
+      };
+      expect(recorded.entities.singles[SETTINGS].settings.fields).toBeDefined();
+      delete recorded.entities.singles[SETTINGS].settings.fields;
+      writeFileSync(start, JSON.stringify(recorded, null, 2));
+
+      expect(
+        await migrate(
+          appWith({ collections: [], singles: [settingsWithoutTags] })
+        )
+      ).toBeUndefined();
+
+      expect(await stands(TAGS_TABLE)).toBe(false);
     });
 
     it("asks nothing where no file is pending", async () => {
