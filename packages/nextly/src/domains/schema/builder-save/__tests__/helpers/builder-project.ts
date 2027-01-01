@@ -19,6 +19,7 @@ import { runMigrate } from "../../../../../cli/commands/migrate";
 import { runMigrateCheck } from "../../../../../cli/commands/migrate-check";
 import { runMigrateCreate } from "../../../../../cli/commands/migrate-create";
 import { runMigrateResolve } from "../../../../../cli/commands/migrate-resolve";
+import { runDbSync } from "../../../../../cli/commands/db-sync";
 import { runPruneCommand } from "../../../../../cli/commands/prune";
 import type { CommandContext } from "../../../../../cli/program";
 import { createLogger } from "../../../../../cli/utils/logger";
@@ -518,6 +519,22 @@ export class BuilderProject {
     this.use(this.developedOn);
     return this.command(context =>
       runPruneCommand({ cwd: this.root, ...options }, context)
+    );
+  }
+
+  /** `nextly db:sync --remove-orphaned` over the development database, with the consent given. */
+  syncRemovingOrphans(): Promise<Ran> {
+    this.use(this.developedOn);
+    return this.command(context =>
+      runDbSync(
+        {
+          cwd: this.root,
+          autoSync: false,
+          removeOrphaned: true,
+          acceptDataLoss: true,
+        } as Parameters<typeof runDbSync>[0],
+        context
+      )
     );
   }
 
