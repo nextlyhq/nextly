@@ -30,7 +30,7 @@ export const SCHEMA_PREFIX = "mcp";
  * The schema version the database must have applied before the plugin starts.
  * It moves with every migration module.
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 1;
 
 /** A person's id, as core stores it. */
 const PERSON_ID = 36;
@@ -137,10 +137,14 @@ type ConnectionsColumns = {
   readonly level: ColumnBuilder<string, false, false>;
   readonly collections: ColumnBuilder<string, true, false>;
   readonly resource: ColumnBuilder<string, false, false>;
+  readonly onThisComputer: ColumnBuilder<boolean, true, false>;
   readonly createdAt: ColumnBuilder<Date, false, false>;
   readonly pickedUpAt: ColumnBuilder<Date, true, false>;
+  readonly renewedAt: ColumnBuilder<Date, true, false>;
+  readonly unusedEndsAt: ColumnBuilder<Date, true, false>;
   readonly endsAt: ColumnBuilder<Date, true, false>;
   readonly endedAt: ColumnBuilder<Date, true, false>;
+  readonly endedBecause: ColumnBuilder<string, true, false>;
   readonly endedByBlock: ColumnBuilder<string, true, false>;
 };
 
@@ -162,10 +166,19 @@ type ConnectionsColumns = {
  *   person was shown them.
  * - `level` and `collections` are what the person allowed, `collections` a
  *   JSON list of slugs: all of them are named too.
- * - `resource` is the door the connection is for, as its tokens name it.
+ * - `resource` is the door the connection is for, as its tokens name it: the
+ *   site's own address, or another on the same database.
+ * - `onThisComputer` is whether the app returned to the person's own computer
+ *   when they allowed it, rather than to a website. With the times, all there
+ *   is to tell apart two installs of one app: neither says which it is.
  * - `pickedUpAt` is when the app got its first tokens, and `endsAt` when they
  *   end whatever their use. Both null until then.
- * - `endedAt` is when this site ended it; null while it stands.
+ * - `renewedAt` is when the app last got tokens, its first ones included. An
+ *   app in use renews them every 15 minutes, so a call can be that much later.
+ *   `unusedEndsAt` is when they end if it doesn't renew them again.
+ * - `endedAt` is when this site ended it; null while it stands. Once it is set
+ *   the connection is over, whatever core still holds of it.
+ * - `endedBecause` is why (`ENDED_BECAUSE` in `oauth/sign-in/parts.ts`).
  * - `endedByBlock` is the `mcp__blocked_apps` row that ended it; null when
  *   something else did. No key: unblocking the app deletes that row.
  */
@@ -184,10 +197,14 @@ export const connections: TableDefinition<"connections", ConnectionsColumns> =
       level: col.varchar(32),
       collections: col.longText({ nullable: true }),
       resource: col.varchar(512),
+      onThisComputer: col.boolean({ nullable: true }),
       createdAt: col.timestamp(),
       pickedUpAt: col.timestamp({ nullable: true }),
+      renewedAt: col.timestamp({ nullable: true }),
+      unusedEndsAt: col.timestamp({ nullable: true }),
       endsAt: col.timestamp({ nullable: true }),
       endedAt: col.timestamp({ nullable: true }),
+      endedBecause: col.varchar(32, { nullable: true }),
       endedByBlock: col.varchar(36, { nullable: true }),
     },
     {
@@ -195,8 +212,10 @@ export const connections: TableDefinition<"connections", ConnectionsColumns> =
         { columns: ["connectionId"], unique: true },
         // One person's connections to one app; and a person's, for the key.
         { columns: ["userId", "clientKey"] },
-        // An app's connections, whoever's they are.
-        { columns: ["clientKey"] },
+        // An app's connections that aren't ended, whoever's they are: the
+        // table keeps the ended ones too, which are read by app only to block
+        // one whose own row is gone.
+        { columns: ["clientKey", "endedAt"] },
         // The people a block disconnected, counted from the index alone.
         { columns: ["endedByBlock", "userId"] },
       ],

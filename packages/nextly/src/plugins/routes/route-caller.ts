@@ -17,11 +17,15 @@
  */
 
 import { readCaller } from "../../api/authenticated-read";
+import { withLookupsThatFail } from "../../auth/access/lookup-failures";
 import { callerMayPerform } from "../../auth/access/route-gate-adapters";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { apiKeyScopeFrom } from "../../auth/authenticated-scope";
 import { readAccessCaller } from "../../auth/entity-read-access";
 import type { AuthContext } from "../../auth/middleware";
+import { container } from "../../di/container";
+import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
+import type { MetaService } from "../../domains/meta/services/meta-service";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 
 import { noteRetiredManageAsked } from "./retired-manage-asked";
@@ -78,6 +82,16 @@ export function buildPluginRouteCaller(
   return {
     authMethod: auth.authMethod,
     ...(auth.apiKeyId === undefined ? {} : { apiKeyId: auth.apiKeyId }),
+    ...(auth.apiKeyForAgent === true
+      ? {
+          agentLevel: async () =>
+            (
+              await effectiveAIAccessLevel(
+                container.get<MetaService>("metaService")
+              )
+            ).level,
+        }
+      : {}),
     ...(auth.claims === undefined ? {} : { claims: auth.claims }),
     identity,
     async can(
@@ -89,14 +103,17 @@ export function buildPluginRouteCaller(
       noteRetiredManageAsked(plugin, action, resource);
       const caller = readAccessCaller(await identity());
       // The one decision either way; `anyEntry` only changes what a rule's
-      // filter answers (see `PluginRouteCanOptions`).
-      return callerMayPerform(
-        scope,
-        action,
-        resource,
-        { id: caller.userId, roles: caller.roles },
-        { anyEntry: options?.anyEntry === true }
-      );
+      // filter answers, and `orThrow` what a lookup that fails does (see
+      // `PluginRouteCanOptions`).
+      const decide = () =>
+        callerMayPerform(
+          scope,
+          action,
+          resource,
+          { id: caller.userId, roles: caller.roles },
+          { anyEntry: options?.anyEntry === true }
+        );
+      return options?.orThrow === true ? withLookupsThatFail(decide) : decide();
     },
   };
 }

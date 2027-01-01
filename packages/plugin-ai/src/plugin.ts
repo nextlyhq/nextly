@@ -37,6 +37,7 @@ import { SCHEMA_VERSION } from "./schema/tables";
 import { registerSettings } from "./settings/register";
 import { registerSuggestions } from "./suggestions/register";
 import { registerTestMyKey } from "./test-my-key/register";
+import { registerVersions } from "./versions/register";
 
 /**
  * Every folder's register, in the order their contributions are joined. Each
@@ -50,6 +51,7 @@ const FOLDERS: readonly FolderRegister[] = [
   registerLedger,
   registerBudgets,
   registerSuggestions,
+  registerVersions,
   registerCache,
   registerInstructions,
   registerBulk,

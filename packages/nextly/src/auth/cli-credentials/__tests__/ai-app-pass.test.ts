@@ -40,6 +40,7 @@ import {
 import { signAccessToken } from "../../jwt/sign";
 import type { PluginAiAccess } from "../../plugin-ai-access";
 import { aiAppAudiences, createAiAppPasses } from "../ai-app-passes";
+import { aiAppPassIdOf } from "../access-claims";
 import { createCliCredentialService } from "../service";
 
 import {
@@ -362,6 +363,30 @@ describe("each code and token is taken only where it belongs", () => {
   });
 });
 
+describe("whose calls a token's are, told without the database", () => {
+  it("is the pass's own id, the same after a renewal, and none for any other token", async () => {
+    const { passes, service } = setup();
+    const { issued } = await connect(passes);
+    const idOf = (token: string, audience = AUDIENCE) =>
+      aiAppPassIdOf(token, audience, SECRET);
+    expect(await idOf(issued.accessToken)).toBe(issued.credentialId);
+    const renewed = await passes.rotate(issued.refreshToken, RENEWAL);
+    if (!renewed.ok) throw new Error(renewed.reason);
+    expect(await idOf(renewed.accessToken)).toBe(issued.credentialId);
+
+    // For another door, by another signer, of another kind, or no token at all.
+    expect(await idOf(issued.accessToken, OTHER_AUDIENCE)).toBeNull();
+    expect(
+      await aiAppPassIdOf(issued.accessToken, AUDIENCE, "other-".repeat(8))
+    ).toBeNull();
+    const signIn = await signedIn(service, { userId: "u1", machine: null });
+    expect(await idOf(signIn.accessToken)).toBeNull();
+    expect(await idOf("not.a.token")).toBeNull();
+    vi.setSystemTime(new Date(START.getTime() + 16 * MINUTE));
+    expect(await idOf(renewed.accessToken)).toBeNull();
+  });
+});
+
 describe("the audience", () => {
   it("accepts a token only at the audience its pass was consented for", async () => {
     const { passes } = setup();
@@ -626,7 +651,7 @@ describe("the one-use code is bound to the app that asked for it", () => {
         ...EXCHANGE,
         codeVerifier: attacker,
       })
-    ).toEqual({ ok: false, reason: "invalid" });
+    ).toMatchObject({ ok: false, reason: "invalid" });
     expect(store.rows.get(consent.credentialId)?.revokedReason).toBe(
       "binding-mismatch"
     );
@@ -642,7 +667,7 @@ describe("the one-use code is bound to the app that asked for it", () => {
     ]) {
       const { passes, store } = setup();
       const consent = await consented(passes);
-      expect(await passes.issue(consent.grantCode, wrong)).toEqual({
+      expect(await passes.issue(consent.grantCode, wrong)).toMatchObject({
         ok: false,
         reason: "invalid",
       });
@@ -669,6 +694,102 @@ describe("the one-use code is bound to the app that asked for it", () => {
       ).toEqual({ ok: false, reason: "invalid" });
     }
     expect(store.rows.size).toBe(0);
+  });
+});
+
+describe("what a plugin with a record of its own is told", () => {
+  const of = (endedNow: boolean) => ({
+    connectionId: "connection-1",
+    userId: "u1",
+    clientId: CLIENT_ID,
+    endedNow,
+  });
+
+  it("when a pass ends unused: 30 days after its renewal, never past its 90 days", async () => {
+    const { passes } = setup();
+    const day = 24 * 60 * MINUTE;
+    const { issued } = await connect(passes);
+    expect(issued.unusedEndsAt.getTime()).toBe(START.getTime() + 30 * day);
+    vi.setSystemTime(START.getTime() + 29 * day);
+    const second = await passes.rotate(issued.refreshToken, RENEWAL);
+    if (!second.ok) throw new Error(second.reason);
+    expect(second.unusedEndsAt.getTime()).toBe(START.getTime() + 59 * day);
+    vi.setSystemTime(START.getTime() + 58 * day);
+    const third = await passes.rotate(second.refreshToken, RENEWAL);
+    if (!third.ok) throw new Error(third.reason);
+    vi.setSystemTime(START.getTime() + 80 * day);
+    const last = await passes.rotate(third.refreshToken, RENEWAL);
+    if (!last.ok) throw new Error(last.reason);
+    expect(last.unusedEndsAt).toEqual(last.passEndsAt);
+  });
+
+  it("which connection a reused token was of, whoever presents it, and that only the first return ended it", async () => {
+    const { passes } = setup();
+    const { consent, issued } = await connect(passes);
+    const renewed = await passes.rotate(issued.refreshToken, RENEWAL);
+    if (!renewed.ok) throw new Error(renewed.reason);
+    // Named by the client the pass was issued to, not the one presenting it.
+    const asAnother = { clientId: "https://evil.example/client.json" };
+    expect(await passes.rotate(issued.refreshToken, asAnother)).toEqual({
+      ok: false,
+      reason: "reused",
+      over: of(true),
+    });
+    for (const again of [
+      await passes.rotate(issued.refreshToken, RENEWAL),
+      await passes.issue(consent.grantCode, EXCHANGE),
+    ]) {
+      expect(again).toEqual({ ok: false, reason: "reused", over: of(false) });
+    }
+    expect(await passes.rotate(renewed.refreshToken, RENEWAL)).toEqual({
+      ok: false,
+      reason: "revoked",
+      over: of(false),
+    });
+  });
+
+  it("which connection is over for its person, its age or its holder", async () => {
+    const inactive = setup();
+    const first = await connect(inactive.passes);
+    inactive.store.accounts.set("u1", { isActive: false, sessionEpoch: 0 });
+    expect(
+      await inactive.passes.rotate(first.issued.refreshToken, RENEWAL)
+    ).toEqual({ ok: false, reason: "account", over: of(true) });
+
+    const roleLost = setup();
+    const second = await connect(roleLost.passes);
+    roleLost.store.roles.set("u1", []);
+    expect(
+      await roleLost.passes.rotate(second.issued.refreshToken, RENEWAL)
+    ).toEqual({ ok: false, reason: "account", over: of(true) });
+
+    const stolen = setup();
+    const third = await connect(stolen.passes);
+    expect(
+      await stolen.passes.rotate(third.issued.refreshToken, {
+        clientId: "https://evil.example/client.json",
+      })
+    ).toEqual({ ok: false, reason: "invalid", over: of(true) });
+
+    const old = setup();
+    const fourth = await connect(old.passes);
+    vi.setSystemTime(START.getTime() + 30 * 24 * 60 * MINUTE);
+    expect(
+      await old.passes.rotate(fourth.issued.refreshToken, RENEWAL)
+    ).toEqual({ ok: false, reason: "expired", over: of(false) });
+  });
+
+  it("nothing of a connection for a token this site never issued", async () => {
+    const { passes, store } = setup();
+    const { issued } = await connect(passes);
+    // The known credential's id with another secret part.
+    const made = `${issued.refreshToken.slice(0, -6)}AAAAAA`;
+    expect(made).not.toBe(issued.refreshToken);
+    expect(await passes.rotate(made, RENEWAL)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(store.rows.get(issued.credentialId)?.revokedAt).toBeNull();
   });
 });
 
@@ -700,7 +821,7 @@ describe("the pass's client and scope", () => {
       await passes.rotate(issued.refreshToken, {
         clientId: "https://evil.example/client.json",
       })
-    ).toEqual({ ok: false, reason: "invalid" });
+    ).toMatchObject({ ok: false, reason: "invalid" });
     expect(store.rows.get(issued.credentialId)?.revokedReason).toBe(
       "binding-mismatch"
     );
@@ -1115,7 +1236,7 @@ describe("while the site serves a person's AI apps nothing", () => {
     // The refusals themselves, so "the same" is not "the same nothing".
     const invalid = { ok: false, reason: "invalid" };
     const revoked = { ok: false, reason: "revoked" };
-    expect(open).toEqual([
+    expect(open).toMatchObject([
       invalid,
       invalid,
       invalid,
@@ -1282,23 +1403,22 @@ describe("asking whether the person on a request may connect AI apps", () => {
     expect(who).not.toHaveBeenCalled();
   });
 
-  it("answers false when it cannot be read", async () => {
+  it("throws when it cannot be read, since false would be said of the person", async () => {
     const { passes, site } = setup();
     site.mayConnect = async () => {
       throw new Error("the database is away");
     };
-    const before = getNextlyLogger();
-    setNextlyLogger({
-      error: vi.fn(),
-      warn: vi.fn(),
-      info: vi.fn(),
-      debug: vi.fn(),
+    await expect(passes.mayConnect(consentPost())).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
     });
-    try {
-      expect(await passes.mayConnect(consentPost())).toBe(false);
-    } finally {
-      setNextlyLogger(before);
-    }
+    // And no pass is begun meanwhile.
+    expect(
+      await passes.beginConsent(consentPost(), {
+        connectionId: "connection-1",
+        audience: AUDIENCE,
+        ...CLIENT,
+      })
+    ).toEqual({ ok: false, reason: "person-not-allowed" });
   });
 });
 

@@ -5,3 +5,12 @@
 # #5895: a word-made fake NEXTLY_SECRET in the AI plugin's key tests. Its values
 # were reworded into plain words in a later commit.
 de8ae083d2ec034a383ffd4c73964d3e70d4662e:packages/plugin-ai/src/keys/keys.integration.test.ts:generic-api-key:50
+#
+# #6846: a made-up connection ID and a made-up key in the tool calls' tests, which
+# hold that no such value is recorded. A later commit builds both of plain words.
+85bec5243a5ceb52af8da0f1069e984b3769a6b6:packages/nextly/src/operations/__tests__/tool-call.test.ts:generic-api-key:29
+85bec5243a5ceb52af8da0f1069e984b3769a6b6:packages/nextly/src/operations/__tests__/tool-call.test.ts:generic-api-key:151
+#
+# #6620: a made-up value in a webhook test, which holds that a reply is kept
+# without it. A later commit writes it in plain words.
+a13a26a5d91a663bbf08d178f03caf33b95577a6:packages/nextly/src/domains/webhooks/__tests__/address.test.ts:generic-api-key:469

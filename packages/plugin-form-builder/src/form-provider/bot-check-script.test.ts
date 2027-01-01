@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 /**
  * The plugin's own script on a page drawing one of its forms, run in a
  * document: what it does before Google's or Cloudflare's script has loaded,
@@ -11,6 +10,7 @@ import { CHOICE_SCRIPT } from "./choice-script";
 import { CONDITION_SCRIPT } from "./condition-script";
 import { PREFILL_SCRIPT } from "./prefill-script";
 import { UPLOAD_SCRIPT } from "./upload-script";
+import "./page-window.test-setup";
 
 // A browser runs the module once per page; these tests run it once per test
 // in one document. Each run's observer is recorded so it stops with its test,
@@ -432,6 +432,83 @@ describe("the provider's script", () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(execute).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a held send, as the visitor sees it", () => {
+  const html = (check: string) =>
+    `<form><input type="hidden" name="token" value="" data-forms-bot-check="${check}" data-forms-site-key="site-1"><button type="submit">Send</button></form>`;
+  const marks = () => [
+    document.querySelector("form")?.getAttribute("aria-busy"),
+    document.querySelector("button")?.getAttribute("aria-disabled"),
+  ];
+  const press = () =>
+    document
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { cancelable: true }));
+  const turns = async () => {
+    for (let turn = 0; turn < 3; turn++) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  };
+
+  it.each(["recaptcha", "turnstile"])(
+    "is marked as being sent until its %s token is there, then handed on unmarked",
+    async check => {
+      document.body.innerHTML = html(check);
+      const markedAtSend: unknown[] = [];
+      vi.spyOn(HTMLFormElement.prototype, "requestSubmit").mockImplementation(
+        () => void markedAtSend.push(marks())
+      );
+      run();
+      expect(marks()).toEqual([null, null]);
+      press();
+      expect(marks()).toEqual(["true", "true"]);
+
+      let give: (token: string) => void = () => undefined;
+      Object.assign(window, {
+        grecaptcha: {
+          ready: (callback: () => void) => callback(),
+          execute: () => new Promise<string>(resolve => (give = resolve)),
+        },
+        turnstile: {
+          render: (_box: unknown, options: { callback: typeof give }) => {
+            give = options.callback;
+            return "widget-1";
+          },
+          reset: () => undefined,
+        },
+      });
+      document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+      await turns();
+      expect(marks()).toEqual(["true", "true"]);
+      give("token-1");
+      await turns();
+      expect(markedAtSend).toEqual([[null, null]]);
+    }
+  );
+
+  it("is unmarked where the check fails and the visitor is told so", async () => {
+    document.body.innerHTML = html("turnstile");
+    run();
+    press();
+    expect(marks()).toEqual(["true", "true"]);
+    document.head.querySelector("script")?.dispatchEvent(new Event("error"));
+    await turns();
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(marks()).toEqual([null, null]);
+  });
+
+  it("leaves the marks of a send on its way alone when the next token fails", async () => {
+    document.body.innerHTML = html("turnstile");
+    run();
+    const sending = document.querySelector("form") as HTMLFormElement;
+    firstUse(sending);
+    sending.setAttribute("aria-busy", "true");
+    document.head.querySelector("script")?.dispatchEvent(new Event("error"));
+    await turns();
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(sending.getAttribute("aria-busy")).toBe("true");
   });
 });
 

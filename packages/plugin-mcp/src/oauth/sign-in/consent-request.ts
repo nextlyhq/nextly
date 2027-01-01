@@ -18,7 +18,8 @@
  *   there only when the person says so: a link to this site never sends anyone
  *   on to another by itself.
  *
- * Reading leaves the request as it is, so the page can be reloaded.
+ * Reading leaves the request as it is, so the page can be reloaded. On a site
+ * that serves no sign-in the answer is `MCP_SIGN_IN_OFF`, whoever asks.
  *
  * @module oauth/sign-in/consent-request
  */
@@ -28,11 +29,20 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
+import type { ToolsDo } from "../../admin/contract";
+import { declaredInputs } from "../../tools/served";
+import { toolsDo } from "../../tools/what-they-do";
+
 import { returnToApp } from "./answers";
 import { beginAgain } from "./authorize-request";
-import { isWithinLevel, MAX_CEILING_COLLECTIONS } from "./ceiling";
-import { checkClient } from "./client-check";
-import { labelled, offerTo } from "./offer";
+import {
+  isWithinLevel,
+  MAX_CEILING_COLLECTIONS,
+  type AccessLevel,
+} from "./ceiling";
+import { checkClient, type AppFacts } from "./client-check";
+import { signInError } from "./errors";
+import { labelled, offerTo, type Offer } from "./offer";
 import { readRequest } from "./request-handle";
 import {
   addressOf,
@@ -40,6 +50,36 @@ import {
   personConnecting,
   type SignInServing,
 } from "./serving";
+
+/** The request can be answered: who asks, and what may be allowed. */
+export interface AskAnswer {
+  readonly status: "ask";
+  readonly app: AppFacts;
+  readonly details: string | null;
+  readonly detailsChanged: boolean;
+  readonly asked: { readonly level: AccessLevel };
+  readonly levels: readonly AccessLevel[];
+  readonly aboveAsked: readonly AccessLevel[];
+  readonly draftsWithheld: Offer["draftsWithheld"];
+  /** What the endpoint's tools do, which the levels are said by. */
+  readonly tools: ToolsDo;
+  readonly content: readonly (Offer["content"][number] & {
+    readonly label: string;
+  })[];
+  readonly mostContent: number;
+  readonly startAgain: string | null;
+  readonly expiresAt: string;
+}
+
+/** The app's own request was wrong: where the browser takes that back to. */
+export interface ReturnAnswer {
+  readonly status: "return";
+  readonly app: AppFacts;
+  readonly redirectTo: string;
+}
+
+/** What the consent page is told about its request. */
+export type ConsentAnswer = AskAnswer | ReturnAnswer;
 
 /** The longest handle read: core's 43 characters, a dot and a tag of 64. */
 export const MAX_HANDLE_LENGTH = 128;
@@ -50,6 +90,11 @@ export async function consentRequest(
   ctx: PluginRouteContext,
   serving: SignInServing
 ): Promise<Response> {
+  // Core lends the plugin its passes only on a site that lists it, so without
+  // them there is no request to read, nor a table to read about apps from.
+  if (ctx.auth.aiAppPasses === undefined) {
+    throw signInError("MCP_SIGN_IN_OFF", "sign-in-off");
+  }
   const address = addressOf(serving);
   const { userId, highestLevel } = await personConnecting(
     request,
@@ -79,7 +124,7 @@ export async function consentRequest(
   );
   const { asked } = held.request;
   if (!asked.ok) {
-    return respondDoc({
+    return respondDoc<ReturnAnswer>({
       status: "return",
       app: facts,
       redirectTo: returnToApp(
@@ -96,7 +141,7 @@ export async function consentRequest(
     userId,
     app.clientId
   );
-  return respondDoc({
+  return respondDoc<AskAnswer>({
     status: "ask",
     app: facts,
     details: app.detailsHash,
@@ -105,6 +150,7 @@ export async function consentRequest(
     levels,
     aboveAsked: levels.filter(level => !isWithinLevel(level, asked.level)),
     draftsWithheld,
+    tools: toolsDo(declaredInputs(ctx)),
     content: await labelled(ctx, content),
     mostContent: MAX_CEILING_COLLECTIONS,
     startAgain: beginAgain(held.request, address),

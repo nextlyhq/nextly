@@ -13,6 +13,8 @@ import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
 import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
 import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
+import type { PluginConnectionSource } from "../domains/connected/plugin-sources";
+import type { AnyRunKind } from "../domains/data/runs/run-kinds";
 import type { SuperAdminEmailDeclaration } from "../domains/email/plugin-super-admin-email";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
@@ -1108,6 +1110,20 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    */
   jobs?: AnyJobDefinition[];
   /**
+   * @experimental Kinds of long-running work this plugin declares, each a
+   * `defineRunKind(...)` result: work done in bounded steps on the site's
+   * jobs runner, which keeps its place between passes, can pause or put off
+   * its next pass, can run every step as the person who started it, and can
+   * narrow who may steer it. Started and steered through
+   * `ctx.services.runs`, which sees only this plugin's own kinds.
+   *
+   * Each kind's name begins with the plugin's slug and a dot
+   * (`acme-billing.export` for `@acme/billing`), as its events' names do.
+   * A start that meets a kind outside that namespace, or one whose name is
+   * taken, by core or another plugin, refuses to boot, naming the plugin.
+   */
+  runKinds?: AnyRunKind[];
+  /**
    * @experimental AI tasks this plugin declares, each a `defineAITask(...)`
    * result. Known by the plugin's name and the task's, so two plugins may
    * each declare `alt-text`. Each start reads them from the plugins that
@@ -1225,6 +1241,19 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * outside 1 to 3, and more than 5 events.
    */
   superAdminEmails?: SuperAdminEmailDeclaration[];
+  /**
+   * @experimental The kinds of connection this plugin keeps on people's
+   * behalf, such as apps they approved: listed and revoked with the site's own
+   * at `/api/ai-access/connected`. Each answers which connections stand and
+   * ends the ones it is told to; who may see and end them is Nextly's to
+   * decide, before the plugin is asked.
+   *
+   * Startup refuses, naming the plugin and the place in the list: a name that
+   * isn't lowercase letters, digits and hyphens (1 to 48) or is declared
+   * twice, a title or a kind's words missing or on more than one line, no kind
+   * or more than 10, and a missing function.
+   */
+  connections?: PluginConnectionSource[];
   /**
    * @experimental The admin's strings this plugin's components show, by
    * interface language and then by key: `{ en: { "acme-shop.cart.title": "Cart" } }`.

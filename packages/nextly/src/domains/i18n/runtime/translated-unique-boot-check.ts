@@ -52,11 +52,16 @@ interface StoredRow {
   fields?: readonly unknown[] | null;
 }
 
-/** The three registries the Schema Builder stores its entities in. */
+/**
+ * The three registries the Schema Builder stores its entities in, read for
+ * what they hold and deciding no write: through each registry's cached
+ * listing (`...ForRead`), which a production start keeps from its own reads,
+ * so listing the translated entities after it reads no registry row again.
+ */
 export interface StoredRegistries {
-  collections: { getAllCollections(): Promise<readonly StoredRow[]> };
-  singles: { getAllSingles(): Promise<readonly StoredRow[]> };
-  fieldGroups: { getAllComponents(): Promise<readonly StoredRow[]> };
+  collections: { getAllCollectionsForRead(): Promise<readonly StoredRow[]> };
+  singles: { getAllSinglesForRead(): Promise<readonly StoredRow[]> };
+  fieldGroups: { getAllComponentsForRead(): Promise<readonly StoredRow[]> };
 }
 
 /** The translated entities the registries hold, configured or made in the Schema Builder. */
@@ -84,13 +89,17 @@ export async function storedLocalizableEntities(
     ...of(
       "collection",
       "collection",
-      await registries.collections.getAllCollections()
+      await registries.collections.getAllCollectionsForRead()
     ),
-    ...of("single", "collection", await registries.singles.getAllSingles()),
+    ...of(
+      "single",
+      "collection",
+      await registries.singles.getAllSinglesForRead()
+    ),
     ...of(
       "fieldGroup",
       "fieldGroup",
-      await registries.fieldGroups.getAllComponents()
+      await registries.fieldGroups.getAllComponentsForRead()
     ),
   ];
 }

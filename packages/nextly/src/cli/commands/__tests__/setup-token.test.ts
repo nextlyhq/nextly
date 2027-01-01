@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import {
   SETUP_TOKEN_ENV,
   SETUP_TOKEN_META_KEY,
-  ensureSetupTokenAtBoot,
   operatorSetupToken,
   readSetupTokenRecord,
   verifySetupToken,
@@ -60,12 +59,15 @@ const accepts = (meta: SetupTokenMeta, presented: string, env = {}) =>
 describe("nextly setup-token", () => {
   it("prints a new token that setup accepts, and the previous one stops working", async () => {
     const meta = memoryMeta();
-    const start = await ensureSetupTokenAtBoot({
+    // The token before, made by an earlier run of the command.
+    const earlier = await setupTokenCommand({
+      generate: false,
       meta,
       hasAdministrator: async () => false,
       env: {},
     });
-    const old = token(start.kind === "printed" ? start.line : "");
+    const old = token(printed(earlier)[0]);
+    expect(await accepts(meta, old)).toBe("valid");
 
     const result = await setupTokenCommand({
       generate: false,

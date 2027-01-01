@@ -1,7 +1,10 @@
 "use client";
 
 /**
- * Settings › AI › Access, "What agents may do": the site's AI access level.
+ * Settings › AI › Access, "What agents may do": the site's AI access level,
+ * and under it, for whoever manages AI access, who may connect AI apps, on a
+ * site they can connect to. Where they can't any more, that setting is hidden
+ * and the choice stored stays, in force again once they can.
  *
  * Someone who manages AI access chooses among the four levels, each saved at
  * once, Full after a question. Anyone else who may use the admin sees the
@@ -15,6 +18,7 @@ import { Button, FieldRow, FormSection } from "@nextlyhq/ui";
 import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "nextly/ai-contract";
 import { useId, useRef, useState, type JSX } from "react";
 
+import { ConnectedSection } from "@admin/components/features/connected/ConnectedSection";
 import { AI_TURNED_OFF_LINE } from "@admin/components/layout/sidebar/lib/settings-nav";
 import { toast } from "@admin/components/ui/toaster";
 import {
@@ -24,9 +28,11 @@ import {
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { apiErrorMessage, isApiError } from "@admin/lib/api/parseApiError";
 
-import { AI_ACCESS_LEVEL_LINES, AI_ACCESS_WORDS } from "./ai-access-words";
+import { AI_ACCESS_LEVEL_LINES } from "./ai-access-words";
+import * as AI_ACCESS_WORDS from "./ai-access-words";
 import { AIAccessLevels } from "./AIAccessLevels";
 import { FullAccessDialog } from "./FullAccessDialog";
+import { WhoMayConnect } from "./WhoMayConnect";
 
 /** The permission that changes the level, as the server asks it. */
 const MANAGE_AI_ACCESS = "manage-ai-access";
@@ -64,33 +70,37 @@ export function AIAccessSection(): JSX.Element {
   }
   if (access.data.turnedOff) return <AITurnedOff />;
 
-  const { level } = access.data;
+  const { level, aiAppsCanConnect } = access.data;
   const manages = hasPermission(MANAGE_AI_ACCESS);
   return (
-    <FormSection label={AI_ACCESS_WORDS.section}>
-      <FieldRow
-        aside={
-          <>
-            <span
-              id={labelId}
-              className="text-sm font-semibold text-foreground"
-            >
-              {AI_ACCESS_WORDS.label}
-            </span>
-            <span className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              {AI_ACCESS_WORDS.scope}
-              {manages ? ` ${AI_ACCESS_WORDS.told}` : ""}
-            </span>
-          </>
-        }
-      >
-        {manages ? (
-          <LevelControl level={level} labelledBy={labelId} />
-        ) : (
-          <LevelShown level={level} />
-        )}
-      </FieldRow>
-    </FormSection>
+    <div className="flex flex-col gap-8">
+      <FormSection label={AI_ACCESS_WORDS.section}>
+        <FieldRow
+          aside={
+            <>
+              <span
+                id={labelId}
+                className="text-sm font-semibold text-foreground"
+              >
+                {AI_ACCESS_WORDS.label}
+              </span>
+              <span className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {AI_ACCESS_WORDS.scope}
+                {manages ? ` ${AI_ACCESS_WORDS.told}` : ""}
+              </span>
+            </>
+          }
+        >
+          {manages ? (
+            <LevelControl level={level} labelledBy={labelId} />
+          ) : (
+            <LevelShown level={level} />
+          )}
+        </FieldRow>
+        {manages && aiAppsCanConnect === true ? <WhoMayConnect /> : null}
+      </FormSection>
+      <ConnectedSection accessOff={level === "off"} />
+    </div>
   );
 }
 

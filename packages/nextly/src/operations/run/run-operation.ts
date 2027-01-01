@@ -40,13 +40,16 @@ import {
   approvalRequestsNeedSignIn,
   approvalsNotAvailable,
   operationDoorRefused,
+  operationNotConfirmed,
   operationPageOnly,
   operationPlanChanged,
   operationStoppedAtChangedTarget,
 } from "../../cli/errors/areas/operations";
 import { CliError } from "../../cli/errors/cli-error";
 import { approvalRequestView } from "../../domains/agent-access/approvals/request-view";
-import { failureCode } from "../../domains/audit/system-run";
+import { failureCode } from "../../domains/audit/failure-code";
+import type { DataRunView } from "../../domains/data/runs/data-runs";
+import type { RunSteerer } from "../../domains/data/runs/run-kinds";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
 import type {
@@ -61,6 +64,7 @@ import type {
   OperationRunContext,
 } from "../definition";
 import type { ListedOperation } from "../list";
+import { commandLists } from "../list-commands";
 import { isOperationJob, type OperationJob } from "../long/job";
 import {
   longOperationOf,
@@ -79,6 +83,7 @@ import type {
   ApprovalRequestRef,
 } from "./approval";
 import { makePlan } from "./plan";
+import { isRefusal } from "./refusal";
 import { boundedSite } from "./site-boundary";
 import {
   RUN_EXIT_CODES,
@@ -204,6 +209,13 @@ function requestProblem(
   return undefined;
 }
 
+/** How a run ends that its operation's own code ended with `error`: refused where that says so. */
+const endedBy = (
+  error: unknown,
+  plan: OperationPlan | null = null
+): OperationRunOutcome =>
+  ended(isRefusal(error) ? "refused" : "failed", { error, ...withPlan(plan) });
+
 /**
  * The plan for this run, or null for an operation that makes none (a plain
  * read); or the failure that stopped planning.
@@ -213,19 +225,22 @@ async function planFor(
   context: OperationContext,
   input: unknown,
   made: PlansMade
-): Promise<{ plan: OperationPlan | null } | { outcome: OperationRunOutcome }> {
+): Promise<
+  | { plan: OperationPlan | null; foretold?: unknown }
+  | { outcome: OperationRunOutcome }
+> {
   if (op.plan === undefined) return { plan: null };
   let phase: Phase<OperationContext> | undefined;
   try {
     // Inside the `try`: a door's handle that can't be read ends the plan as
     // a failure, never as a throw out of the run.
-    phase = inPhase(context, "plan");
+    phase = inPhase(context, "plan", op);
     const draft = await op.plan(phase.context, input);
     const plan = makePlan(op, input, draft);
     made.latest = plan;
-    return { plan };
+    return { plan, foretold: draft.foretold };
   } catch (error) {
-    return { outcome: ended("failed", { error }) };
+    return { outcome: endedBy(error) };
   } finally {
     await phase?.close();
   }
@@ -243,7 +258,7 @@ function contextFor(
   dependencies: OperationRunDependencies
 ): OperationContext | { outcome: OperationRunOutcome } {
   const { access } = ready;
-  const runs = runsContextOf(ready.follows, dependencies.runs);
+  const runs = runsContextOf(ready.follows, dependencies.runs, request.caller);
   const approvals = approvalsContextOf(op, dependencies.approvals);
   // The person's keys only for an operation that hands a secret over: no
   // other operation's code is handed a way to make one.
@@ -252,6 +267,11 @@ function contextFor(
     ...(runs === undefined ? {} : { runs }),
     ...(approvals === undefined ? {} : { approvals }),
     ...(apiKeys === undefined ? {} : { apiKeys }),
+    // Only of a run on this machine: no other door has a terminal to speak of.
+    ...(request.atTerminal === true && request.door === "local"
+      ? { atTerminal: true as const }
+      : {}),
+    ...(request.byAgent === true ? { byAgent: true as const } : {}),
   };
   if (access.kind === "project") {
     // Project work reads the project's own files: the configuration file the caller named, where
@@ -283,12 +303,14 @@ function contextFor(
 
 /**
  * The runs an operation judged on the run it reads or steers is given: the record (to read and
- * steer only), the long operation each run's kind names, and the runs the access step found this
- * person may follow. None for any other operation, and none on a door that keeps no runs.
+ * steer only), the long operation each run's kind names, the runs the access step found this
+ * person may follow, and whether they may read what one made. None for any other operation, and
+ * none on a door that keeps no runs.
  */
 function runsContextOf(
   follows: FollowedRuns | undefined,
-  runs: OperationRunsDependency | undefined
+  runs: OperationRunsDependency | undefined,
+  caller: RunCaller
 ): OperationRunsContext | undefined {
   if (follows === undefined || runs === undefined) return undefined;
   const { record, operations } = runs;
@@ -300,6 +322,13 @@ function runsContextOf(
       resume: (id: string) => record.resume(id),
     },
     longOperation: (kind: string) => longOperationOf(operations, kind),
+    // Only a person is ever let follow runs; anyone else reads none of what they made.
+    mayRead: async (run: DataRunView) =>
+      caller.kind === "person" &&
+      record.mayRead(run, {
+        id: caller.person.id,
+        holds: permission => caller.holds(permission),
+      }),
     follows,
   });
 }
@@ -366,9 +395,19 @@ function accessReadsOf(
   runs: OperationRunReads | undefined
 ): AccessRunReads | undefined {
   if (runs === undefined) return undefined;
+  const { record } = runs;
+  const steer = record.maySteer;
   return {
-    kindOf: (id: string) => runs.record.kindOf(id),
+    kindOf: (id: string) => record.kindOf(id),
     operations: runs.operations,
+    // Only where the record can ask it: a door's early check, before the
+    // site's services start, knows no kind, and the run asks it again.
+    ...(steer === undefined
+      ? {}
+      : {
+          maySteer: (id: string, steerer: RunSteerer) =>
+            steer.call(record, id, steerer),
+        }),
   };
 }
 
@@ -387,7 +426,8 @@ const NOTHING_HELD = (): Promise<undefined> => Promise.resolve(undefined);
  */
 function inPhase<C extends OperationContext>(
   given: C,
-  phase: "plan" | "run"
+  phase: "plan" | "run",
+  op: Pick<RunnableOperation, "savesDraftsOnly">
 ): Phase<C> {
   // A plan reads only: the runs and approval requests it is given can be read, never steered or
   // withdrawn.
@@ -401,6 +441,7 @@ function inPhase<C extends OperationContext>(
     phase,
     access: context.access,
     ...(plan?.version === undefined ? {} : { version: plan.version }),
+    ...(op.savesDraftsOnly === true ? { savesDraftsOnly: true } : {}),
   });
   return { context: { ...context, site: handle.site }, close: handle.close };
 }
@@ -746,7 +787,7 @@ async function outcomeOf(
 
   const planned = await planFor(op, context, ready.input, made);
   if ("outcome" in planned) return planned.outcome;
-  const { plan } = planned;
+  const { plan, foretold } = planned;
 
   // Compared before the rules are asked about the run: a run bound to a plan
   // whose target changed never asks to go ahead. A plan is made for every
@@ -775,7 +816,9 @@ async function outcomeOf(
   if ("outcome" in answer) return answer.outcome;
   // A dry run goes no further: its plan is for the person who asked, or the
   // one who would approve it.
-  if (request.dryRun === true) return ended("planned", withPlan(plan));
+  if (request.dryRun === true) {
+    return ended("planned", { ...withPlan(plan), result: foretold ?? null });
+  }
   if (answer.kind === "hold") {
     return ended("held", { approval: answer.approval, ...withPlan(plan) });
   }
@@ -786,6 +829,8 @@ async function outcomeOf(
   if (op.pageOnly === true && request.approvedRun?.via !== "page-decision") {
     return ended("refused", { error: operationPageOnly(op.command) });
   }
+  const unconfirmed = await notConfirmed(op, plan, dependencies);
+  if (unconfirmed !== undefined) return unconfirmed;
   made.ran = plan;
   return ranToEnd(
     op,
@@ -795,6 +840,24 @@ async function outcomeOf(
     dependencies,
     made
   );
+}
+
+/**
+ * What ends a run whose plan asks a person something, unless they said yes to it: a no, nobody to
+ * ask, or asking that failed. Undefined for a yes, and for a run that asks nothing.
+ */
+async function notConfirmed(
+  op: RunnableOperation,
+  plan: OperationPlan | null,
+  { confirm }: OperationRunDependencies
+): Promise<OperationRunOutcome | undefined> {
+  if (plan?.asks === undefined) return undefined;
+  try {
+    if ((await confirm?.(plan)) === true) return undefined;
+  } catch (error) {
+    return ended("failed", { error });
+  }
+  return ended("refused", { error: operationNotConfirmed(op.command) });
 }
 
 /**
@@ -904,7 +967,7 @@ async function ranToEnd(
   try {
     // Inside the `try`, as for the plan: a handle that can't be read ends
     // the run as a failure, with its plan.
-    phase = inPhase(withHandOver(op, context, sink), "run");
+    phase = inPhase(withHandOver(op, context, sink), "run", op);
     ran = { threw: false, result: await op.run(phase.context, input) };
   } catch (error) {
     ran = { threw: true, error };
@@ -920,9 +983,7 @@ async function ranToEnd(
       made
     );
   }
-  if (ran.threw) {
-    return ended("failed", { error: ran.error, ...withPlan(context.plan) });
-  }
+  if (ran.threw) return endedBy(ran.error, context.plan);
   if (op.long) {
     return startedRun(op, context, ran.result, dependencies);
   }
@@ -1059,12 +1120,12 @@ function isRunPage(value: unknown): value is OperationRunPage {
   );
 }
 
-/** Where a list operation's page ended: its result's `meta`, for a command whose verb is `list`. */
+/** Where a list operation's page ended: its result's `meta`, for a command that lists. */
 function pageOf(
   op: RunnableOperation,
   result: unknown
 ): OperationRunPage | undefined {
-  if (op.command.at(-1) !== "list") return undefined;
+  if (!commandLists(op.command)) return undefined;
   if (typeof result !== "object" || result === null) return undefined;
   const meta = (result as Record<string, unknown>).meta;
   if (!isRunPage(meta)) return undefined;

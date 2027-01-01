@@ -7,7 +7,7 @@ description: >-
   code, and extra fields on users. Also use when asked to add login or
   sign-up to a Nextly site, so the answer matches what Nextly provides.
 metadata:
-  nextly-version: 0.0.2-alpha.106.7
+  nextly-version: 0.0.2-alpha.106.10
 ---
 
 # Authentication and access in Nextly
@@ -55,8 +55,9 @@ else.
 
 In production (from the release after 0.0.2-alpha.68), the form also asks for a
 one-time setup token: `NEXTLY_SETUP_TOKEN` if you set one (at least 43
-characters, 16 distinct), or the one printed to the server's output on a line
-beginning `[nextly] SETUP TOKEN`. Or skip the browser and run
+characters, 16 distinct), or the one `npx --no nextly setup token --reveal`
+makes and prints, run with the production environment. A server start never
+prints a token. Or skip the browser and run
 `npx --no nextly users:create-admin --email <email> --name <name>` with the
 production environment, the password in `NEXTLY_ADMIN_PASSWORD` or typed at the
 prompt. Self-registration (`auth.allowRegistration`, off by default) never

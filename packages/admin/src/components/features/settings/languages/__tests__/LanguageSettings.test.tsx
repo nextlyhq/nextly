@@ -745,6 +745,37 @@ describe("Settings › Languages", () => {
     expect(within(row("Arabic")).getByText("Not counted")).toBeInTheDocument();
   });
 
+  it.each([
+    ["an unlocked", false],
+    ["a locked", true],
+  ])(
+    'says there is nothing to translate yet on %s list with no documents, not "0 of 0"',
+    async (_list, lockedByConfig) => {
+      await open({ ...THREE, lockedByConfig }, READER, undefined, () =>
+        Promise.resolve({
+          languages: [
+            { code: "en", documents: 0 },
+            { code: "ar", translated: 0, of: 0 },
+          ],
+          // A language that could not be counted still says so: nothing is known of it.
+          notCounted: ["es"],
+        })
+      );
+
+      expect(
+        await within(row("Arabic")).findByText("Nothing to translate yet")
+      ).toBeInTheDocument();
+      expect(within(row("Arabic")).queryByText(/of 0/)).toBeNull();
+      expect(
+        within(row("English")).getByText("0 documents")
+      ).toBeInTheDocument();
+      expect(
+        within(row("Spanish")).getByText("Not counted")
+      ).toBeInTheDocument();
+      expect(within(row("Spanish")).queryByText(/Nothing/)).toBeNull();
+    }
+  );
+
   it("draws no Content fact while the counts are being read", async () => {
     const reading = deferred<LanguageContent>();
     await open(THREE, READER, undefined, () => reading.promise);

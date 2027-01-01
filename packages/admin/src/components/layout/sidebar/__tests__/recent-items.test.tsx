@@ -17,6 +17,10 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RecentItem } from "@admin/hooks/queries/useRecentItems";
+import {
+  rememberLayout,
+  resetDeviceMemoryForTests,
+} from "@admin/lib/device-memory/device-memory";
 
 /** The address rule, as the test's: distinct from any hand-built link. */
 const addressOf = vi.hoisted(() =>
@@ -162,6 +166,119 @@ describe("Recent in the Content panel", () => {
 
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByRole("navigation", { name: "Recent" })).toBeNull();
+  });
+
+  it("keeps the opened document's row from the first draw to its title", () => {
+    const target = {
+      targetType: "entry",
+      targetSlug: "posts",
+      entryId: "e-new",
+    } as const;
+    const one = items.slice(0, 1);
+    const rowsIn = (recent: HTMLElement) =>
+      Array.from(recent.querySelectorAll("li")).map(row => row.textContent);
+    const { rerender } = render(
+      <RecentItems
+        items={one}
+        opened={{ target, outcome: undefined }}
+        isActive={() => false}
+      />
+    );
+    const recent = screen.getByRole("navigation", { name: "Recent" });
+    expect(rowsIn(recent)).toEqual(["", "Spring launch"]);
+    // Neutral: no link and nothing read out for it.
+    expect(within(recent).getAllByRole("link")).toHaveLength(1);
+    expect(within(recent).getByTestId("panel-ghost-row")).toHaveAttribute(
+      "aria-hidden",
+      "true"
+    );
+
+    rerender(
+      <RecentItems
+        items={one}
+        opened={{ target, outcome: { title: "Autumn launch" } }}
+        isActive={() => false}
+      />
+    );
+    expect(rowsIn(recent)).toEqual(["Autumn launch", "Spring launch"]);
+    expect(
+      within(recent).getByRole("link", { name: "Autumn launch" })
+    ).toHaveAttribute("href", "/opens/collection/posts/e-new");
+  });
+
+  it("keeps an empty place for a document that did not open, and says nothing of it", () => {
+    const opened = {
+      target: { targetType: "entry", targetSlug: "posts", entryId: "e-3f9a" },
+      outcome: "not-opened",
+    } as const;
+    const { container, rerender } = render(
+      <RecentItems
+        items={items.slice(0, 2)}
+        opened={opened}
+        isActive={() => false}
+      />
+    );
+    expect(container.textContent).not.toContain("Spring launch");
+    expect(container.querySelectorAll("li")).toHaveLength(2);
+    expect(screen.getAllByRole("link").map(link => link.textContent)).toEqual([
+      "Homepage",
+    ]);
+
+    // Nothing else to list: the place is kept, and the heading is not seen.
+    rerender(<RecentItems items={[]} opened={opened} isActive={() => false} />);
+    expect(container.querySelectorAll("li")).toHaveLength(1);
+    expect(container.querySelector("nav")).toHaveClass("invisible");
+
+    // The next page.
+    rerender(<RecentItems items={[]} opened={null} isActive={() => false} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("holds its room on the page it waited on until the person leaves it, not when they come back", () => {
+    resetDeviceMemoryForTests();
+    rememberLayout("recent-rows", 1);
+    const block = (waiting: boolean) => (
+      <RecentItems items={items} waiting={waiting} isActive={() => false} />
+    );
+    const rows = () => document.querySelectorAll("li").length;
+    router.pathname = "/admin/collections/posts/a";
+    const { rerender } = render(block(true));
+    expect(rows()).toBe(1);
+    // As many as there was room for, so nothing below moves on this page.
+    rerender(block(false));
+    expect(rows()).toBe(1);
+
+    router.pathname = "/admin/collections/posts/b";
+    rerender(block(false));
+    expect(rows()).toBe(3);
+
+    router.pathname = "/admin/collections/posts/a";
+    rerender(block(false));
+    expect(rows()).toBe(3);
+  });
+
+  it("shows every item on the next page, where this page had room for fewer", () => {
+    resetDeviceMemoryForTests();
+    rememberLayout("recent-rows", 1);
+    const isActive = () => false;
+    const { rerender } = render(
+      <RecentItems items={[]} waiting isActive={isActive} />
+    );
+    const rows = () => document.querySelectorAll("li");
+    rerender(<RecentItems items={items} isActive={isActive} />);
+    // This page keeps the room it waited with, so nothing below it moves.
+    expect(rows()).toHaveLength(1);
+
+    // The person goes on, or loads the next page whole.
+    router.pathname = "/admin/collections/pages";
+    rerender(<RecentItems items={[]} waiting isActive={isActive} />);
+    expect(rows()).toHaveLength(3);
+    rerender(<RecentItems items={items} isActive={isActive} />);
+    expect(screen.getAllByRole("link").map(link => link.textContent)).toEqual([
+      "Spring launch",
+      "Homepage",
+      "About us",
+    ]);
   });
 
   it("records the item a click opens, wherever it opens", () => {

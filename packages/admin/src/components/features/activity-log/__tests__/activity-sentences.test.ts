@@ -316,6 +316,23 @@ describe("a phrase for every kind core declares", () => {
     }
   });
 
+  it.each([
+    [1, "revoked a connected app or device"],
+    [3, "revoked 3 connected apps and devices"],
+  ])("says that %i connections were ended", (ended, words) => {
+    const sentence = sentenceOf(
+      item({
+        type: { id: "agents", label: "Agents and AI access" },
+        kind: { id: "ai-access", label: "AI access" },
+        what: { action: "update" },
+        target: { kind: "settings", slug: "ai-access" },
+        facts: { setting: "connected-apps-and-devices", ended },
+      }),
+      names
+    );
+    expect(said(sentence)).toBe(words);
+  });
+
   it("says a change of who may connect AI apps by core's own labels, an unknown choice left out", () => {
     const changed = (from: string, to: string) =>
       said(
@@ -1144,5 +1161,74 @@ describe("the changes a person makes to access, files and the site's settings", 
     ).toBe("changed the default language");
     // The site's general settings keep their own wording.
     expect(setting("update", { area: "general" })).toBe("changed Settings");
+  });
+});
+
+describe("an agent's call of a tool", () => {
+  /** What the list says of a call with `facts`, a read unless told otherwise. */
+  const said = (facts: Record<string, unknown>, action = "read") =>
+    sentenceText(
+      sentenceOf(
+        item({
+          kind:
+            action === "read"
+              ? { id: "agent-read", label: "Agent reads" }
+              : { id: "operation-runs", label: "Operation runs" },
+          what: { action },
+          target: {
+            kind: "settings",
+            slug: "operation-runs",
+            label: String(facts.tool ?? ""),
+          },
+          facts: { requestId: "r-1", ...facts },
+        }),
+        { collection: slug => slug }
+      )
+    );
+
+  it("says which tool and how it ended, a refused read as refused", () => {
+    const tool = "get_review_state";
+    expect(said({ tool, outcome: "done" })).toBe(
+      "called get_review_state: done"
+    );
+    expect(said({ tool, outcome: "refused", reason: "NOT_FOUND" })).toBe(
+      "called get_review_state: refused (not found)"
+    );
+    expect(said({ tool, outcome: "refused", reason: "SOMETHING_NEW" })).toBe(
+      "called get_review_state: refused"
+    );
+    expect(said({ tool, outcome: "failed", reason: "INTERNAL_ERROR" })).toBe(
+      "called get_review_state: failed"
+    );
+  });
+
+  it("says that a change without an answer may have finished", () => {
+    expect(
+      said(
+        {
+          tool: "submit_for_review",
+          outcome: "unknown",
+          reason: "TOOL_TIMED_OUT",
+        },
+        "run"
+      )
+    ).toBe("called submit_for_review: may have finished");
+  });
+
+  it("says how many more were refused than have rows, and not that a tool isn't there", () => {
+    const facts = { outcome: "refused", furtherRefused: 1_204 };
+    expect(said(facts)).toBe("had 1,204 more calls refused");
+    expect(said({ ...facts, furtherRefused: 1 })).toBe(
+      "had 1 more call refused"
+    );
+  });
+
+  it("says that a tool isn't there, and leaves an operation's own read as it reads", () => {
+    expect(said({ outcome: "refused", reason: "NOT_FOUND" })).toBe(
+      "called a tool the site doesn’t have: refused (not found)"
+    );
+    expect(
+      said({ requestId: undefined, operation: "content.list", outcome: "done" })
+    ).toBe("read entries in Agent reads");
   });
 });

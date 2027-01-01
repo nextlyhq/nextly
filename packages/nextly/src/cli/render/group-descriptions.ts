@@ -5,7 +5,11 @@
  * registered by hand. A group not named here, a plugin's among them, has no line of its own.
  */
 const CORE_GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  content:
+    "Read entries and Singles, see their fields, and save changes as drafts (experimental)",
   sites: "Save live sites by name, and list and remove them (experimental)",
+  workflows:
+    "See a review workflow, where a document stands in it and what waits for you (experimental)",
   telemetry: "Manage anonymous CLI telemetry",
 };
 

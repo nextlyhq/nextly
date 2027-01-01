@@ -648,6 +648,10 @@ succeeded: an `afterChange` hook cannot un-save the document, so the operation
 reports success and the failed side effect is reported beside it rather than
 being turned into an error that would invite a retry.
 
+A single nobody has opened has no version yet. Pass `_rev: "new"` to make its
+first document: where somebody has made one in the meantime, the save is refused
+with `STALE_VERSION` and nothing is written.
+
 ### findSingles
 
 List the actual content for every registered single. Returns the legacy list shape `{ docs, totalDocs, limit, offset }` (this method has not yet been migrated to the canonical `{ items, meta }` envelope).
@@ -880,6 +884,12 @@ const state = await nextly.workflows.reviewState({
 });
 // state.workflow is null, and state.parts empty, where no workflow is attached.
 
+const { workflow } = await nextly.workflows.definitionOf({
+  overrideAccess: true, // trusted server code
+  collection: "posts", // or single: "homepage"
+});
+// workflow is its stages and steps, or null where none is attached.
+
 await nextly.workflows.takeStep({
   overrideAccess: true, // trusted server code
   document: { collection: "posts", id },
@@ -944,6 +954,10 @@ await nextly.workflows.settings.update({
 });
 ```
 
+`definitionOf` answers a collection's or Single's workflow as its code defines it, `{ slug, label, stages, steps }`, without its settings. A checked call for someone who may not read that collection or Single is refused as `NOT_FOUND`, as is one naming none that exists.
+
+A checked call made for an API key passes the key's scope as `actor`. A scope that Nextly made for an authenticated key already says which key it is, and a call that gives another key's id as `apiKeyId` beside it is refused with `AUTH_REQUIRED`. Beside a scope you build yourself, give the key's id as `apiKeyId`.
+
 `list` answers the same items as `GET /admin/api/workflows`, `configPath`, the diagram's data and `stageCounts` included; `candidates` and `fallbacks` the same as `GET /admin/api/workflows/candidates` and `/fallbacks`, each asking what its route asks; and `settings.read` the same settings, `defaultReviewerHolds` and `reviewerRoles` included. `waiting` answers the same items as `GET /admin/api/workflows/waiting`, each with `publishable`, `reviewStage` and its `lastMove` (`{ kind, at, to }`, or `null`), what tells a part sent back for changes from one still being written.
 
 `stepMany` and `assignMany` answer `{ moved, refused }` and `{ assigned, refused }`, each refusal naming its `document` as you named it (`{ collection, id }`, or a Single's `{ single }` alone), its `code` and its `message`. The other shapes and refusals are those of the REST routes; see [Workflows](/docs/api-reference/rest-api#workflows).
@@ -952,20 +966,22 @@ await nextly.workflows.settings.update({
 
 The Direct API also exposes typed namespaces for users, media, forms, field groups, email providers + templates, RBAC, API keys, and access checks. They follow the same `find` / `findByID` / `create` / `update` / `delete` shape and use the canonical `ListResult<T>` and `MutationResult<T>` envelopes:
 
-| Namespace               | Purpose                          | Key methods                                                                                            |
-| ----------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `nextly.users`          | User records                     | `find`, `findOne`, `findByID`, `create`, `update`, `delete`                                            |
-| `nextly.media`          | Media library                    | `upload`, `find`, `findByID`, `update`, `delete`, `bulkDelete`, `folders.list`, `folders.create`       |
-| `nextly.forms`          | Form-builder forms               | `find`, `findBySlug`, `submit`, `submissions`                                                          |
-| `nextly.fieldGroups`    | Field group definitions (read)   | `find`, `findBySlug`                                                                                   |
-| `nextly.emailProviders` | Provider CRUD                    | `find`, `findByID`, `create`, `update`, `delete`, `setDefault`, `test`                                 |
-| `nextly.emailTemplates` | Template CRUD + preview + layout | `find`, `findByID`, `findBySlug`, `create`, `update`, `delete`, `preview`, `getLayout`, `updateLayout` |
-| `nextly.userFields`     | Custom user field definitions    | `find`, `findByID`, `create`, `update`, `delete`, `reorder`                                            |
-| `nextly.roles`          | RBAC roles                       | `find`, `findByID`, `create`, `update`, `delete`, `getPermissions`, `setPermissions`                   |
-| `nextly.permissions`    | RBAC permissions                 | `find`, `findByID`, `create`, `delete`                                                                 |
-| `nextly.access`         | Permission checks                | `check`, `checkApiKey`                                                                                 |
-| `nextly.apiKeys`        | API keys                         | `list`, `findByID`, `create`, `update`, `revoke`                                                       |
-| `nextly.webhooks`       | Webhook endpoints (experimental) | `list`, `get`                                                                                          |
+| Namespace               | Purpose                                               | Key methods                                                                                            |
+| ----------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `nextly.users`          | User records                                          | `find`, `findOne`, `findByID`, `create`, `update`, `delete`                                            |
+| `nextly.media`          | Media library                                         | `upload`, `find`, `findByID`, `update`, `delete`, `bulkDelete`, `folders.list`, `folders.create`       |
+| `nextly.forms`          | Form-builder forms                                    | `find`, `findBySlug`, `submit`, `submissions`                                                          |
+| `nextly.fieldGroups`    | Field group definitions (read)                        | `find`, `findBySlug`                                                                                   |
+| `nextly.emailProviders` | Provider CRUD                                         | `find`, `findByID`, `create`, `update`, `delete`, `setDefault`, `test`                                 |
+| `nextly.emailTemplates` | Template CRUD + preview + layout                      | `find`, `findByID`, `findBySlug`, `create`, `update`, `delete`, `preview`, `getLayout`, `updateLayout` |
+| `nextly.userFields`     | Custom user field definitions                         | `find`, `findByID`, `create`, `update`, `delete`, `reorder`                                            |
+| `nextly.roles`          | RBAC roles                                            | `find`, `findByID`, `create`, `update`, `delete`, `getPermissions`, `setPermissions`                   |
+| `nextly.permissions`    | RBAC permissions                                      | `find`, `findByID`, `create`, `delete`                                                                 |
+| `nextly.access`         | Permission checks                                     | `check`, `checkApiKey`                                                                                 |
+| `nextly.apiKeys`        | API keys                                              | `list`, `findByID`, `create`, `update`, `revoke`                                                       |
+| `nextly.webhooks`       | Webhook endpoints (experimental)                      | `list`, `get`                                                                                          |
+| `nextly.fields`         | What a collection or Single is made of (experimental) | `describe`                                                                                             |
+| `nextly.rateLimit`      | Limit store sweep (experimental)                      | `sweep`                                                                                                |
 
 `nextly.access.checkApiKey({ rawKey })` authenticates a key as a REST request does. For a valid key it returns the key's `userId`, its own id as `apiKeyId`, its `permissions`, `roles` and `expiresAt`, whether an admin marked it as an agent's (`forAgent`), and its scope as `actor`. Pass `actor` (and `apiKeyId`, where a call names its key) to a Direct API call made for the key, so it is judged by the key's own grants.
 
@@ -991,6 +1007,10 @@ A super-admin passes. An API key (`actor`) is judged by its own grants. A checke
 In a request an API key makes, a call that isn't trusted, which is the default, and names the key's owner as its `user` is made with that key, and judged by the key's grants. This holds for collections and Singles and for every namespace that checks its caller. A call for another person passes an `actor` (`authenticatedScope` with `apiKeyId` for `nextly.releases`), or is trusted where your own code decides who may do this; without either it is refused with `FORBIDDEN`. A call that names nobody is a signed-out visitor's.
 
 `nextly.webhooks` reads endpoints only: `list()` answers every endpoint on one page as `{ items, meta }`, and `get({ id })` one endpoint or `null`, each in the shape `GET /admin/api/webhooks` answers, with its `failing` mark and `switchedOff` record and never a secret. With `overrideAccess: false` each asks of its `user` `read-webhooks` or `update-webhooks`, as the REST routes do; see [Webhooks](/docs/webhooks#an-endpoint-that-keeps-failing).
+
+`nextly.fields.describe({ collection: "posts", user })`, or with `single`, answers the fields that `user` may read on every entry, and what each takes: `{ kind: "described", source }`. A source or a field that isn't there and one they may not read are answered alike, `{ kind: "no-such-source" }` or `{ kind: "no-such-field" }`. `field` gives what is inside one field, by its path. It is never trusted: `overrideAccess: true` changes nothing here, and a call that names no one is answered as an anonymous visitor. It is what [`nextly content describe`](/docs/cli/content#content-describe) shows.
+
+`nextly.rateLimit.sweep()` removes the limit store's expired entries now and answers how many went, for a site that sets `rateLimit.sweep: "app"` and sweeps from a scheduled task or a request's after-response work; see [Who sweeps](/docs/configuration/limit-store#who-sweeps).
 
 The full TypeScript surface is generated from [`packages/nextly/src/direct-api/namespaces/`](https://github.com/nextlyhq/nextly/tree/main/packages/nextly/src/direct-api/namespaces).
 

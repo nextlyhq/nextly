@@ -14,7 +14,8 @@
  * outcome goes where the receiver's own answer goes: the page's own message
  * for a form sent, closed or failing, through the address's fragment, or
  * another page. An accepted send, either way, dispatches the form's event
- * (`nextly:form-sent`) on it.
+ * (`nextly:form-sent`) on it. With a script, a form is sent once at a time
+ * (`useOneSendAtATime`).
  *
  * Its own entry, and a client one: React's form state lives in client
  * components, and the block's server render hands each control here as
@@ -27,12 +28,15 @@ import {
   createContext,
   createElement,
   useActionState,
+  useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
+  type FormEvent,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { dispatchFormSent, type FormSentDetail } from "./form-sent";
@@ -119,7 +123,7 @@ export function SendingForm({
   // The permalink is the address a post with no script is sent to, the
   // summary's fragment on it, and the key the post's result is matched to
   // this form by: each form on the page has its own.
-  const [state, action] = useActionState(
+  const [state, action, pending] = useActionState(
     send,
     null,
     `${page}#${summaryId(stem)}`
@@ -130,6 +134,7 @@ export function SendingForm({
   useEffect(() => setScripted(true), []);
   const box = useRef<HTMLDivElement>(null);
   const sentForm = useRef<HTMLFormElement>(null);
+  const oneSend = useOneSendAtATime(sentForm, state, pending);
   // Read when a send is answered, not a reason to answer it again: the
   // detail is drawn from the stored block, a new object on each render.
   const sentDetail = useRef(sent);
@@ -161,7 +166,7 @@ export function SendingForm({
     window.location.assign(state.location);
   }, [state, stem]);
   return (
-    <form ref={sentForm} {...attributes} action={action}>
+    <form ref={sentForm} {...attributes} {...oneSend} action={action}>
       <SentState value={state}>
         {state?.kind === "refused" ? (
           <div
@@ -194,6 +199,70 @@ export function SendingForm({
       </SentState>
     </form>
   );
+}
+
+/**
+ * What keeps the form from being sent twice: from the press that sends it to
+ * its answer, and after an accepted send until the page it leads to has
+ * loaded, another press sends nothing. React would queue it and send it after
+ * the first. Meanwhile the form is marked (`aria-busy`), which its button is
+ * drawn by (`FORM_SENDING_CSS`), and its button says it takes no press
+ * (`aria-disabled`) and keeps focus, as a disabled one would not. The forms
+ * plugin's spam check marks them so too, while it holds a press.
+ */
+function useOneSendAtATime(
+  form: RefObject<HTMLFormElement | null>,
+  state: FormSendState,
+  pending: boolean
+) {
+  // Why a press sends nothing now: a send is on its way (`true`), or the
+  // page at this address is loading.
+  const held = useRef<boolean | string>(false);
+  const hold = useCallback(
+    (why: boolean | string) => {
+      held.current = why;
+      const mark = (element: Element | null | undefined, name: string) => {
+        if (why === false) element?.removeAttribute(name);
+        else element?.setAttribute(name, "true");
+      };
+      mark(form.current, "aria-busy");
+      mark(form.current?.querySelector('[type="submit"]'), "aria-disabled");
+    },
+    [form]
+  );
+  useEffect(() => {
+    if (pending || held.current === false) return;
+    hold(
+      state?.kind === "go" &&
+        state.sent === true &&
+        !staysInDocument(state.location) &&
+        state.location
+    );
+  }, [state, pending, hold]);
+  useEffect(() => {
+    // Kept by the browser as it was left, and shown again by a move back.
+    const shownAgain = (event: PageTransitionEvent) => {
+      if (event.persisted) hold(false);
+    };
+    window.addEventListener("pageshow", shownAgain);
+    return () => window.removeEventListener("pageshow", shownAgain);
+  }, [hold]);
+  return {
+    // On the way down, before the page's own scripts on the form: a spam
+    // check that holds a press until its token is there makes it later.
+    onSubmitCapture: (event: FormEvent) => {
+      if (held.current === false) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // A visitor who stopped that page from loading goes on to it.
+      if (held.current !== true) window.location.assign(held.current);
+    },
+    // On the way up, after those scripts: a press one of them held back is
+    // no send yet.
+    onSubmit: (event: FormEvent) => {
+      if (!event.defaultPrevented) hold(true);
+    },
+  };
 }
 
 /** The answer a refused post's control draws again. */

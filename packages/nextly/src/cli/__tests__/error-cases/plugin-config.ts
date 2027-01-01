@@ -18,6 +18,7 @@ import {
   adminWidgetError,
   adminWidgetShapeError,
 } from "../../../plugins/admin-widget-error";
+import { declaredPluginsWithParts } from "../../../plugins/allowed-parts";
 import {
   validateCapabilities,
   validateRequires,
@@ -25,7 +26,10 @@ import {
 import { clientConfigError } from "../../../plugins/client-config-error";
 import { collectHookPoints } from "../../../plugins/hook-points";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
-import { assertPluginConsent } from "../../../plugins/plugin-consent";
+import {
+  assertPluginConsent,
+  NO_PLUGIN_CONSENT,
+} from "../../../plugins/plugin-consent";
 import { permissionCollisionError } from "../../../plugins/permission-error";
 import { assertNoRemovedWidgetKeys } from "../../../plugins/removed-widget-keys";
 import { resolutionError } from "../../../plugins/resolution-error";
@@ -767,6 +771,42 @@ export const PLUGIN_CONFIG_MERGED_CASES: Record<
           capability: "capabilities.db.rawSql",
           path: "init",
         }
+      ),
+  },
+  PLUGIN_ALLOWED_PART_INVALID: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        declaredPluginsWithParts(
+          [
+            plugin("door", {
+              whenAllowed: {
+                aiAppPasses: {
+                  capabilities: { auth: { aiAppPasses: true } },
+                  contributes: { collections: [{ slug: "apps" }] } as never,
+                },
+              },
+            }),
+          ],
+          NO_PLUGIN_CONSENT
+        )
+      ),
+  },
+  PLUGIN_DEFINITION_UNREADABLE: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        declaredPluginsWithParts(
+          [
+            Object.defineProperty(plugin("door"), "contributes", {
+              enumerable: true,
+              get() {
+                throw new Error("no licence file");
+              },
+            }),
+          ],
+          NO_PLUGIN_CONSENT
+        )
       ),
   },
   PLUGIN_CAPABILITY_ADDED_BY_SETUP: {

@@ -19,6 +19,7 @@ import { z } from "zod";
 import type { PaginationMeta } from "../api/response-shapes";
 import type { WorkflowAsker } from "../api/workflows";
 import { nextlyValidationFromZod } from "../api/zod-to-nextly-error";
+import { personOfScope } from "../auth/authenticated-scope";
 import {
   currentCallerScope,
   currentRouteActor,
@@ -44,18 +45,6 @@ import { resolveServiceOpts, type ServiceOpts } from "./service-opts";
 type PluginWorkflowDocumentRef =
   | { collection: string; id: string }
   | { single: string };
-
-/**
- * The reference a read takes for a document the store keys by kind, slug and id: a Single is
- * named by its slug alone, as the reads name it, since it has one document.
- */
-function documentRefOf(
-  document: WaitingPart["document"]
-): PluginWorkflowDocumentRef {
-  return document.scopeKind === "single"
-    ? { single: document.scopeSlug }
-    : { collection: document.scopeSlug, id: document.entryId };
-}
 
 /** @experimental A collection or a Single, by its slug. */
 type PluginWorkflowEntityRef = { collection: string } | { single: string };
@@ -244,7 +233,14 @@ async function asAsker<T>(
         const { workflowAskerOf } = await operations();
         // The read checks are asked as the person resolved, whole (its claims, name and email with
         // it), as the plugin's collection reads for them are; `auth` answers the permission checks.
-        return work(await workflowAskerOf(auth, keyId, resolved.user));
+        return work(
+          await workflowAskerOf(
+            auth,
+            keyId,
+            resolved.user,
+            personOfScope(resolved.authenticatedScope)
+          )
+        );
       },
       resolved.user?.id
     );
@@ -278,7 +274,7 @@ export function pluginWorkflowsService(): PluginWorkflowsService {
     },
     async waiting(query, opts) {
       const page = parse(WaitingInput, query ?? {});
-      const { workflowOperations } = await operations();
+      const { workflowOperations, namedDocument } = await operations();
       const listed = await asAsker(opts, asker =>
         workflowOperations.waiting(asker, page)
       );
@@ -286,7 +282,7 @@ export function pluginWorkflowsService(): PluginWorkflowsService {
         ...listed,
         items: listed.items.map(item => ({
           ...item,
-          document: documentRefOf(item.document),
+          document: namedDocument(item.document),
         })),
       };
     },

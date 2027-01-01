@@ -22,7 +22,12 @@ import {
 import { readOperation } from "../../../operations/__tests__/fixtures";
 import { CliError } from "../../errors/cli-error";
 import { documentProblemOf } from "../json-document";
-import { childStdio, runRendered, type RunOutcome } from "../run-rendered";
+import {
+  childStdio,
+  printingAsRun,
+  runRendered,
+  type RunOutcome,
+} from "../run-rendered";
 
 type Write = typeof process.stdout.write;
 
@@ -244,6 +249,29 @@ function onTerminal(isTerminal: boolean): void {
     else Object.defineProperty(process.stdout, "isTTY", was);
   });
 }
+
+describe("what is printed for a run before it starts", () => {
+  it.each([
+    ["a terminal", "text", "standard output"],
+    ["a terminal", "json", "standard error"],
+    ["no terminal", "text", "standard error"],
+    ["no terminal", "json", "standard error"],
+  ] as const)(
+    "at %s, as %s, goes to %s, as the run's own printing does",
+    async (where, mode, stream) => {
+      onTerminal(where === "a terminal");
+      const loaded = await printingAsRun(mode, async () => {
+        process.stdout.write("from the configuration\n");
+        return "loaded";
+      });
+      expect(loaded).toBe("loaded");
+      const shown = ["from the configuration\n"];
+      expect(out).toEqual(stream === "standard output" ? shown : []);
+      expect(err).toEqual(stream === "standard output" ? [] : shown);
+      expect(process.stdout.write).toBe(outCollector);
+    }
+  );
+});
 
 describe("runRendered as text", () => {
   /** A run that logs on its way, its result rendered as one line. */

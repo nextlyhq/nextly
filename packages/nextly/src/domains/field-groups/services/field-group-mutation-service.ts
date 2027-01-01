@@ -1193,7 +1193,8 @@ export class FieldGroupMutationService extends BaseService {
     const shaped = { ...schema, localizedFields };
     const { main, companion, sharedStructures } = splitLocalizedWrite(
       data,
-      localizedFields
+      localizedFields,
+      "name"
     );
     // The main row goes through serializeComponentRow, but the companion is upserted directly.
     // Serialize the companion values the same way so a JSON-backed localized field (richText/
@@ -1575,11 +1576,17 @@ export class FieldGroupMutationService extends BaseService {
       status: false,
     });
     if (!schema) return;
-    await resolveCompanionReadiness(this.adapter, {
-      companionTableName: schema.companionTableName,
-      mainTableName: meta.tableName,
-      localizedColumns: schema.localizedFields.map(f => f.column),
-    });
+    // For the write this precedes, which then relies on the answer: one
+    // remembered missing is asked for by name first (`ReadinessAsk`).
+    await resolveCompanionReadiness(
+      this.adapter,
+      {
+        companionTableName: schema.companionTableName,
+        mainTableName: meta.tableName,
+        localizedColumns: schema.localizedFields.map(f => f.column),
+      },
+      { forWrite: true }
+    );
   }
 
   async saveComponentDataInTransaction(

@@ -42,6 +42,7 @@ import {
 import type { RBACAccessControlService } from "../../../domains/auth/services/rbac-access-control-service";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
+import { refusedByDatabase } from "../../../errors/refused-by-database";
 import type { HookRegistry } from "../../../hooks/hook-registry";
 import {
   inTransactionHandlersFor,
@@ -65,6 +66,7 @@ import {
   type VisitorGrantsLoader,
 } from "../../../shared/lib/field-level-registry";
 import type { Logger } from "../../../shared/types";
+import type { SupportedDialect } from "../../../types/database";
 import type { PublicationFacts } from "../../audit/record-activity";
 import {
   type LifecycleParts,
@@ -141,6 +143,7 @@ import {
   companionFoundMissing,
   companionNotReadyMessage,
   isCompanionReady,
+  type ReadinessAsk,
   resolveCompanionColumn,
 } from "../../i18n/runtime/companion-readiness";
 import {
@@ -852,7 +855,8 @@ export class SinglePublishAllService extends BaseService {
         error,
         singleNotMigrated(this.singleRegistryService, slug, {
           trusted: fieldTrustOf(options),
-        })
+        }),
+        this.adapter.dialect
       );
     }
   }
@@ -1526,7 +1530,11 @@ export class SinglePublishAllService extends BaseService {
     error: NextlyError,
     refused: { denied?: SingleResult<PublishAllSingleResult> }
   ): NextlyError {
-    const result = buildSingleErrorResult(error, "Refused.");
+    const result = buildSingleErrorResult(
+      error,
+      "Refused.",
+      this.adapter.dialect
+    );
     const issues = result.errors ?? [];
     refused.denied =
       issues.length > 0
@@ -1742,7 +1750,8 @@ export class SinglePublishAllService extends BaseService {
       error,
       singleNotMigrated(this.singleRegistryService, slug, {
         trusted: fieldTrustOf(options),
-      })
+      }),
+      this.adapter.dialect
     );
   }
 
@@ -1772,7 +1781,8 @@ export class SinglePublishAllService extends BaseService {
           authenticatedScope: options.authenticatedScope,
         },
       }),
-      "Failed to publish all languages"
+      "Failed to publish all languages",
+      this.adapter.dialect
     );
   }
 
@@ -1851,7 +1861,7 @@ export class SinglePublishAllService extends BaseService {
     if (refused) return { result: refused };
 
     const { hasMainStatus, companion, companionPublishable, companionReady } =
-      await this.resolveLifecycle(slug, singleMeta);
+      await this.resolveLifecycle(slug, singleMeta, { forWrite: true });
 
     if (!hasMainStatus && !companionPublishable) {
       // Nothing moves, so this is no publish: the caller's update gate decides
@@ -1954,7 +1964,9 @@ export class SinglePublishAllService extends BaseService {
    */
   private async resolveLifecycle(
     slug: string,
-    singleMeta: DynamicSingleRecord
+    singleMeta: DynamicSingleRecord,
+    // A publish or an unpublish asks for a table remembered missing first.
+    ask: ReadinessAsk = {}
   ): Promise<{
     hasMainStatus: boolean;
     companion: CompanionSchema | null;
@@ -1969,7 +1981,7 @@ export class SinglePublishAllService extends BaseService {
     // about that.
     const companionReady =
       !!companion &&
-      (await isCompanionReady(this.adapter, companion.companionTableName));
+      (await isCompanionReady(this.adapter, companion.companionTableName, ask));
     // The stamp column's verdict beside the table's own, for the recovery a
     // publish of a held draft makes before it moves the language's stamp.
     if (companionReady) {
@@ -3521,6 +3533,7 @@ export class SinglePublishAllService extends BaseService {
     return liveSharedSingle(
       tx,
       {
+        dialect: this.dialect,
         fieldGroupDataService: this.fieldGroupDataService,
         deserialize: row =>
           reader.deserializeJsonFields(
@@ -4556,17 +4569,21 @@ interface SharedFieldsCaller {
 
 /**
  * What a Single's publish-all throws for `error`: a typed error as it is, the
- * not-migrated answer for a database not migrated for the Single, and an
- * internal error for anything else. Nothing after the publish's transaction
+ * not-migrated answer for a database not migrated for the Single, the reason
+ * for what the database refused of its own accord, and an internal error for
+ * anything else. Nothing after the publish's transaction
  * reads the database, so a failure here never follows a written row.
  */
 async function publishAllFailure(
   error: unknown,
-  single: NotMigratedEntity
+  single: NotMigratedEntity,
+  dialect: SupportedDialect
 ): Promise<NextlyError> {
   if (error instanceof NextlyError) return error;
   const notMigrated = await asNotMigrated(error, single);
   if (NextlyError.is(notMigrated)) return notMigrated;
+  const refused = refusedByDatabase(error, dialect);
+  if (refused) return refused;
   return NextlyError.internal({
     cause: error instanceof Error ? error : undefined,
     logContext: { reason: "single-publish-all", single: single.slug },

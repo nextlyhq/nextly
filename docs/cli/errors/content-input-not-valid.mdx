@@ -1,0 +1,25 @@
+---
+title: CONTENT_INPUT_NOT_VALID
+description: "Something in the values given for an entry or a Single can't be saved as it is, so nothing was saved."
+---
+
+## Cause
+
+Something in the values given for an entry or a Single can't be saved as it is, so nothing was saved.
+
+Every problem found is listed by its place in the input, with what the field takes. In `--json`, `errors[0].problems` holds them one by one, each with its `path`, `code`, `message` and, where it can be said, `needs`.
+
+## Fix
+
+- Correct each place that is named, and run the command again. `--dry-run` checks the values without saving them.
+- `nextly content describe` lists the fields of a collection or a Single and what each takes.
+
+## Example
+
+```text
+✗ What was given can't be saved as it is. Nothing was saved.
+  Why:  fields.title: Must be at most 60 characters.
+        fields.servings: This is text, and the field takes a number. Needs: a number, such as 4.
+  Next: Correct each of these and run the command again. `nextly content describe` says what every field takes.
+  Docs: https://nextlyhq.com/docs/cli/errors/content-input-not-valid  (CONTENT_INPUT_NOT_VALID)
+```

@@ -67,7 +67,11 @@ import {
   SampleContentPanel,
   sampleHint,
 } from "./setup/SampleContentStep";
-import { STEP_BUTTON, STEP_GHOST_BUTTON } from "./setup/step-buttons";
+import {
+  STEP_BUTTON,
+  STEP_GHOST_BUTTON,
+  STEP_LATER,
+} from "./setup/step-buttons";
 import {
   filledIn,
   stepPresentation,
@@ -291,10 +295,7 @@ interface OwnActionProps {
 /** "Later", in place of a button, on a step that waits for something to come. */
 function LaterBadge() {
   return (
-    <span
-      className="inline-flex h-[22px] shrink-0 items-center rounded-[4px] border border-border bg-muted px-2.5 text-xs font-medium text-foreground"
-      data-setup-later=""
-    >
+    <span className={STEP_LATER} data-setup-later="">
       Later
     </span>
   );

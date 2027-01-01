@@ -39,6 +39,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { siteActorFor } from "../api/command-door/site-actor";
 import { runWithRequestCaller } from "../auth/caller-scope";
 import { defineCollection, text } from "../config";
 import { container } from "../di/container";
@@ -66,6 +67,7 @@ import type { WebhookEndpointService } from "../domains/webhooks/services/webhoo
 import { CORE_OPERATIONS } from "../operations/core";
 import type { OperationDefinition, RiskLevel } from "../operations/definition";
 import { levelRank } from "../operations/levels";
+import { assembleOperationList } from "../operations/list";
 import { MemoryPrivateStorage } from "../domains/files/__tests__/memory-private-storage";
 import type { UserFieldDefinitionService } from "../domains/users/services/user-field-definition-service";
 import { definePlugin } from "../plugins/plugin-context";
@@ -291,6 +293,39 @@ const DATA_RUN_FOLLOW_UP =
 
 /** The trash record the trash entry's preparation made, which its run empties. */
 let trashRecord = "";
+
+/** The entry the content change's preparation made, with the revision its run names. */
+let toChange: { id: string; rev: unknown } = { id: "", rev: undefined };
+
+/** Runs the operation `id` through the site's door, as the admin's own command-line sign-in. */
+async function runAsAdmin(
+  { t, admin }: Site,
+  id: string,
+  input: unknown
+): Promise<void> {
+  const [list, actor] = await Promise.all([
+    assembleOperationList({ core: CORE_OPERATIONS }),
+    siteActorFor(t.adapter as unknown as Parameters<typeof siteActorFor>[0])({
+      kind: "cli",
+      credential: {
+        purpose: "cli-sign-in",
+        userId: admin,
+        credentialId: "ledger-sign-in",
+      },
+    } as unknown as Parameters<ReturnType<typeof siteActorFor>>[0]),
+  ]);
+  const { status, error } = await list.run(
+    { operation: id, input, door: "site", caller: actor.caller },
+    {
+      activity: actor.activity,
+      approval: { decide: () => Promise.resolve({ kind: "run" }) },
+      site: actor.site,
+    }
+  );
+  if (status !== "done") {
+    throw new Error(`${id} ended ${status}`, { cause: error });
+  }
+}
 
 /**
  * What each operation records, keyed `<service>.<method>`, or why it is
@@ -840,6 +875,43 @@ const LEDGER: Record<string, Entry> = {
     "The key it makes writes its `api-key-created` security row, naming the person, the agent that asked and the request; the run itself writes its `operation-runs` row naming the approval.",
     "src/api/__tests__/api-key-requests.integration.test.ts"
   ),
+  // The media library written from the command line.
+  "media.upload": exempt(
+    "own-suite",
+    "The run writes its `operation-runs` row, naming the person and the door, in the site's Activity log.",
+    "src/operations/core/media/__tests__/media-operations.integration.test.ts"
+  ),
+  "media.delete": exempt(
+    "own-suite",
+    "As `media.upload`.",
+    "src/operations/core/media/__tests__/media-operations.integration.test.ts"
+  ),
+  // Content saved as a draft from the command line, recorded as any save of an entry is.
+  "content.create": {
+    records: [LEDGER_POSTS],
+    run: site =>
+      runAsAdmin(site, "content.create", {
+        collection: LEDGER_POSTS,
+        fields: { title: "Made by a command" },
+      }),
+  },
+  "content.update": {
+    records: [LEDGER_POSTS],
+    prepare: async site => {
+      const { item } = await site.t.nextly.create({
+        collection: LEDGER_POSTS as never,
+        data: { title: "To change", status: "draft" } as never,
+      });
+      const { id, _rev: rev } = item as { id: unknown; _rev?: unknown };
+      toChange = { id: String(id), rev };
+    },
+    run: site =>
+      runAsAdmin(site, "content.update", {
+        collection: LEDGER_POSTS,
+        ...toChange,
+        fields: { title: "Changed by a command" },
+      }),
+  },
   // The sites a project knows, kept in its own file.
   "sites.add": exempt(
     "machine-only",

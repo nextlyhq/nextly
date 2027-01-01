@@ -118,7 +118,7 @@ const GO: AskedBeforeRun = { go: true };
  * The exit code of a run the person stopped with Ctrl-C at its question: the contract's
  * `interrupted` (`SHARED_EXIT_CODES`), 128 + SIGINT, as every prompt the CLI asks ends on Ctrl-C.
  */
-const INTERRUPTED_EXIT_CODE = 130;
+export const INTERRUPTED_EXIT_CODE = 130;
 
 /**
  * The level the run's input raises its operation to here, by the run path's own rule

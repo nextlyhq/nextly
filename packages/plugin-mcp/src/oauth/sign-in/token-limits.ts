@@ -11,10 +11,10 @@
  *   allowed far fewer than exchanges that work, which count nothing here. An
  *   app's client ID is public, and a hosted app calls for many people from
  *   one address, so anybody can make failures in another's name. So these
- *   never refuse a request: a credential core accepts always works, and once
- *   there have been too many failures, a further one is told only to wait,
- *   not whether its credential was wrong. An address the site can't tell is
- *   counted for nobody.
+ *   never refuse a request: a credential core accepts always works, one core
+ *   has ended is always told so, and once there have been too many failures,
+ *   a credential core doesn't know is told only to wait, not that it is
+ *   wrong. An address the site can't tell is counted for nobody.
  *
  * Guessing gains nothing either way: a code or token holds 32 random bytes.
  *

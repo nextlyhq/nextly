@@ -11,10 +11,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { forgetPerson, resetDeviceMemoryForTests } from "../device-memory";
+import {
+  confirmLabels,
+  forgetPerson,
+  resetDeviceMemoryForTests,
+} from "../device-memory";
 import {
   DEVICE_PINS_LEFT_KEY,
   DEVICE_PINS_MOVED_KEY,
+  holdsDevicePins,
+} from "../device-pins";
+import {
   moveDevicePinsOnce,
   type MovedPin,
   type PinAnswer,
@@ -224,5 +231,66 @@ describe("moving the panel's device-kept pins to the server", () => {
     const { pin } = server();
     await expect(moveDevicePinsOnce(pin)).resolves.toBe("nothing");
     expect(pin).not.toHaveBeenCalled();
+  });
+});
+
+describe("whether this device still keeps pins to move", () => {
+  it("is no where none was kept, yes while one kind is, and no again once they are moved", async () => {
+    expect(holdsDevicePins("ana")).toBe(false);
+
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    expect(holdsDevicePins("ana")).toBe(true);
+
+    const { pin } = server();
+    await expect(moveDevicePinsOnce(pin)).resolves.toBe("moved");
+    expect(holdsDevicePins("ana")).toBe(false);
+  });
+
+  it("stays yes for pins left over for want of room", async () => {
+    window.localStorage.setItem(COLLECTIONS, JSON.stringify(["posts"]));
+    await expect(moveDevicePinsOnce(async () => "full")).resolves.toBe("left");
+    expect(holdsDevicePins("ana")).toBe(true);
+  });
+
+  it("is no for pins an earlier version kept after the move was marked done", () => {
+    window.localStorage.setItem(DEVICE_PINS_MOVED_KEY, "1");
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    expect(holdsDevicePins("ana")).toBe(false);
+  });
+
+  describe("where someone else is confirmed with no sign-out before", () => {
+    const confirm = (user: string) =>
+      confirmLabels({ user, permissionVersion: "1", schemaVersion: "1" });
+
+    it("is no for them, on this page and a later one, and yes again for the first person", () => {
+      window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+      confirm("ana");
+      confirm("ben");
+      expect(holdsDevicePins("ben")).toBe(false);
+
+      // A later page, which knows only what the device keeps.
+      resetDeviceMemoryForTests();
+      confirm("ben");
+      expect(holdsDevicePins("ben")).toBe(false);
+      confirm("carla");
+      expect(holdsDevicePins("carla")).toBe(false);
+
+      confirm("ana");
+      expect(holdsDevicePins("ana")).toBe(true);
+    });
+
+    it("is no for anyone after the first person signed out: their pins went with them", () => {
+      window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+      confirm("ana");
+      confirm("ben");
+      forgetPerson();
+      confirm("ana");
+      expect(holdsDevicePins("ana")).toBe(false);
+    });
+  });
+
+  it("is no until someone is confirmed on this page", () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    expect(holdsDevicePins(null)).toBe(false);
   });
 });

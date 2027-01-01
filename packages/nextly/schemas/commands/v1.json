@@ -217,6 +217,9 @@
               "chatExposed": {
                 "type": "boolean"
               },
+              "codingTools": {
+                "type": "boolean"
+              },
               "permission": {
                 "type": "object",
                 "properties": {
@@ -226,6 +229,10 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,31}$"
                   },
                   "reason": {
                     "type": "string"

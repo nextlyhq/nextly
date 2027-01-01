@@ -442,6 +442,48 @@ export function anyFieldGroupHasAccessRule(
   return fieldGroupsWithRule(operation).next().done !== true;
 }
 
+/**
+ * Whether a field group's own fields declare a create or update rule, at any depth, that may refuse
+ * a write: one written as `true` refuses nobody.
+ */
+export function fieldGroupMayRefuseWrite(slug: string): boolean {
+  return holdsRuleFor(getFieldFunctions("fieldGroup", slug), [
+    "create",
+    "update",
+  ]);
+}
+
+/**
+ * Whether a field group's own fields declare a read rule, at any depth, that may hide one: a rule
+ * written as `true` hides nothing from anybody.
+ */
+export function fieldGroupMayHidePart(slug: string): boolean {
+  return holdsRuleFor(getFieldFunctions("fieldGroup", slug), ["read"]);
+}
+
+/** Whether a field inside `field`, at any depth, declares a read rule that may hide it. */
+export function fieldMayHidePart(
+  kind: EntityKind,
+  slug: string,
+  field: string
+): boolean {
+  return holdsRuleFor(getFieldFunctions(kind, slug)?.[field]?.fields, ["read"]);
+}
+
+/** Whether a field at any depth declares a rule for one of `operations` other than one written as `true`. */
+function holdsRuleFor(
+  fns: Record<string, FieldFunctions> | undefined,
+  operations: readonly ("create" | "update" | "read")[]
+): boolean {
+  return Object.values(fns ?? {}).some(
+    ({ access, fields }) =>
+      operations.some(operation => {
+        const rule = access?.[operation];
+        return rule !== undefined && literalRules.get(rule) !== true;
+      }) || holdsRuleFor(fields, operations)
+  );
+}
+
 /** Each registered field group with a read rule on a field, at any depth, by its slug. */
 export function fieldGroupsWithReadRules(): Map<
   string,

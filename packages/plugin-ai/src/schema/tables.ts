@@ -15,7 +15,7 @@ import { TASK_NAME_MAX } from "../task-name";
 export const SCHEMA_PREFIX = "ai";
 
 /** Bumped with every migration, so a production start knows it is current. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 5;
 
 /** A person's or a role's id, as core stores them. */
 const PERSON_ID = 36;
@@ -27,8 +27,11 @@ const TASK_NAME = TASK_NAME_MAX;
 const PROVIDER_ID = 40;
 /** A model's name, as core's usage check allows it. */
 const MODEL = 200;
-/** A monthly total's group key: a SHA-256, as 64 hex digits. */
+/** A key made as a SHA-256: 64 hex digits. */
 const GROUP_KEY = 64;
+/** An agent's id, as the ledger keeps it, and the longest name kept of one. */
+const AGENT_ID = 64;
+const AGENT_NAME = 191;
 
 type Timestamps = {
   readonly createdAt: ColumnBuilder<Date, false, true>;
@@ -230,14 +233,25 @@ type SuggestionsColumns = Id &
     readonly state: ColumnBuilder<string, false, false>;
     readonly reviewerId: ColumnBuilder<string, true, false>;
     readonly reviewedAt: ColumnBuilder<Date, true, false>;
+    readonly readFields: ColumnBuilder<unknown, true, false>;
+    readonly taskVersion: ColumnBuilder<number, true, false>;
+    readonly provider: ColumnBuilder<string, true, false>;
+    readonly model: ColumnBuilder<string, true, false>;
+    readonly personId: ColumnBuilder<string, true, false>;
+    readonly agentId: ColumnBuilder<string, true, false>;
+    readonly agentName: ColumnBuilder<string, true, false>;
+    readonly openKey: ColumnBuilder<string, true, false>;
   };
 
 /**
  * AI suggestions for tasks whose owner keeps no suggestion store of its own:
  * where it goes (collection, entry, field, language), the proposed value, the
- * target's content hash when the task ran, the run, and its review.
+ * target's content hash when the task ran, the fields it was made from, what
+ * made it (the task, the model, the person and the agent) and the run. A row
+ * is one that waits: a decision takes it away, and an accepted one goes on in
+ * `versionOrigins`. The review's columns are never written.
  */
-const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
+export const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
   defineTable<"suggestions", SuggestionsColumns>(
     "suggestions",
     {
@@ -254,15 +268,89 @@ const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
       state: col.varchar(20),
       reviewerId: col.varchar(PERSON_ID, { nullable: true }),
       reviewedAt: col.timestamp({ nullable: true }),
+      // The fields it was made from, by name: it is shown to nobody who isn't
+      // shown them whole, and to nobody where a row doesn't say.
+      readFields: col.json({ nullable: true }),
+      taskVersion: col.integer({ nullable: true }),
+      provider: col.varchar(PROVIDER_ID, { nullable: true }),
+      model: col.varchar(MODEL, { nullable: true }),
+      personId: col.varchar(PERSON_ID, { nullable: true }),
+      agentId: col.varchar(AGENT_ID, { nullable: true }),
+      agentName: col.varchar(AGENT_NAME, { nullable: true }),
+      // Its field's key while it waits, null once decided: unique, so the
+      // database holds one waiting suggestion per field.
+      openKey: col.char(GROUP_KEY, { nullable: true }),
       ...col.timestamps(),
     },
     {
       indexes: [
         { columns: ["collection", "entryId"] },
         { columns: ["state", "createdAt"] },
+        { columns: ["openKey"], unique: true },
       ],
     }
   );
+
+type VersionOriginsColumns = Id & {
+  readonly collection: ColumnBuilder<string, false, false>;
+  readonly entryId: ColumnBuilder<string, false, false>;
+  readonly field: ColumnBuilder<string, false, false>;
+  readonly versionNo: ColumnBuilder<number, true, false>;
+  readonly via: ColumnBuilder<string, false, false>;
+  readonly acceptedBy: ColumnBuilder<string, true, false>;
+  readonly suggestionId: ColumnBuilder<string, true, false>;
+  readonly taskOwner: ColumnBuilder<string, false, false>;
+  readonly taskName: ColumnBuilder<string, false, false>;
+  readonly taskVersion: ColumnBuilder<number, true, false>;
+  readonly provider: ColumnBuilder<string, true, false>;
+  readonly model: ColumnBuilder<string, true, false>;
+  readonly personId: ColumnBuilder<string, true, false>;
+  readonly agentId: ColumnBuilder<string, true, false>;
+  readonly agentName: ColumnBuilder<string, true, false>;
+  readonly runId: ColumnBuilder<string, true, false>;
+  readonly at: ColumnBuilder<Date, false, false>;
+};
+
+/**
+ * What AI made a version of an entry with, one row for each save that put a
+ * result in a field: as the run's own draft, or as the save of a person who
+ * accepted it. Names and ids, never what was written. `versionNo` is empty
+ * where the save recorded no version. Kept for good, as who saved a version is:
+ * no clean-up takes a row away, nor does the end of an account it names.
+ */
+export const versionOrigins: TableDefinition<
+  "version_origins",
+  VersionOriginsColumns
+> = defineTable<"version_origins", VersionOriginsColumns>(
+  "version_origins",
+  {
+    id: col.id(),
+    collection: col.varchar(100),
+    entryId: col.varchar(64),
+    field: col.varchar(200),
+    versionNo: col.integer({ nullable: true }),
+    // `draft` for a run's own, `accepted` for a person's.
+    via: col.varchar(20),
+    acceptedBy: col.varchar(PERSON_ID, { nullable: true }),
+    suggestionId: col.varchar(36, { nullable: true }),
+    taskOwner: col.varchar(TASK_OWNER),
+    taskName: col.varchar(TASK_NAME),
+    taskVersion: col.integer({ nullable: true }),
+    provider: col.varchar(PROVIDER_ID, { nullable: true }),
+    model: col.varchar(MODEL, { nullable: true }),
+    personId: col.varchar(PERSON_ID, { nullable: true }),
+    agentId: col.varchar(AGENT_ID, { nullable: true }),
+    agentName: col.varchar(AGENT_NAME, { nullable: true }),
+    runId: col.varchar(36, { nullable: true }),
+    at: col.timestamp(),
+  },
+  {
+    indexes: [
+      { columns: ["collection", "entryId", "at"] },
+      { columns: ["runId"] },
+    ],
+  }
+);
 
 type CacheColumns = Id &
   Timestamps & {
@@ -351,4 +439,5 @@ export const AI_TABLES: readonly TableDefinition[] = [
   cache,
   keys,
   spend,
+  versionOrigins,
 ];

@@ -21,6 +21,8 @@ export interface LevelsRow {
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   readonly chatExposed: boolean;
+  /** Whether coding tools alone are served it. */
+  readonly codingTools?: true;
   /** Whether it is an act kept for a person, refused to agents and keys. */
   readonly personOnly: boolean;
 }
@@ -241,6 +243,119 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // Read the media library as the person: the list, which agents read too, and one item. On a
+  // site's door too.
+  "media.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  "media.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // An upload is seen by nobody until it is used, so it is a draft; each run stores another file,
+  // and the stored upload's media event reaches webhooks. It reads a file on the person's disk, so
+  // it runs only on their machine.
+  "media.upload": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Removes the item and its files with no media trash to bring them back, so it is critical; the
+  // stored delete's media event reaches webhooks.
+  "media.delete": {
+    level: "critical",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Read a collection's entries, and one entry or a Single, as the person: on a site's door too,
+  // and marked for agents, whose tools they are.
+  "content.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  "content.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  // Save drafts alone, on a site's door too: nothing visitors see is changed. A stored save's event
+  // reaches webhooks.
+  "content.create": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    codingTools: true,
+    personOnly: false,
+  },
+  // A change can write over a draft's text for good, where the run asks for it.
+  "content.update": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    codingTools: true,
+    personOnly: false,
+  },
+  // Says what a collection or a Single is made of, as the person may know it.
+  "content.describe": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  // Read review state as whoever asks, on a site's door too, and marked for agents, whose tools they
+  // are.
+  "workflows.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  "workflows.status": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
+  "workflows.waiting": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
 };
 
 /**
@@ -325,6 +440,7 @@ export function levelsTableProblems(
       effects: { ...op.effects },
       doors: [...op.doors].sort(),
       chatExposed: op.chatExposed,
+      ...(op.codingTools === undefined ? {} : { codingTools: op.codingTools }),
       personOnly: op.personOnly === true,
     };
     const expected: LevelsRow = {

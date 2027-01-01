@@ -5,13 +5,13 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-const { readableEntities } = vi.hoisted(() => ({
-  readableEntities: vi.fn(),
+const { entityReadVerdicts } = vi.hoisted(() => ({
+  entityReadVerdicts: vi.fn(),
 }));
 
 vi.mock("../entity-read-access", async importOriginal => ({
   ...(await importOriginal<object>()),
-  readableEntities,
+  entityReadVerdicts,
 }));
 
 vi.mock(
@@ -35,14 +35,20 @@ import { readableContent } from "../readable-content";
 
 describe("readableContent", () => {
   it("reads a shared slug as both, and any other as its registry's kind", async () => {
-    readableEntities.mockResolvedValue(new Set(["posts", "home"]));
+    entityReadVerdicts.mockResolvedValue(
+      new Map([
+        ["posts", { kind: "readable" }],
+        ["about", { kind: "refused" }],
+        ["home", { kind: "readable" }],
+      ])
+    );
     const answer = await readableContent({ user: { id: "user-1" } });
 
     expect(answer.entities).toEqual([
       { slug: "posts", kind: "collection" },
       { slug: "home", kind: "single" },
     ]);
-    const kinds = readableEntities.mock.calls[0]?.[2] as (
+    const kinds = entityReadVerdicts.mock.calls[0]?.[2] as (
       slug: string
     ) => unknown;
     expect(kinds("about")).toBe("both");

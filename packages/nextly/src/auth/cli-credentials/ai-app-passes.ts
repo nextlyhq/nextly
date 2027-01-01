@@ -57,7 +57,24 @@ export type AiAppPassRefusal = CliCredentialRefusal | AiAppPassHold;
  */
 export type AiAppPassResult<T> =
   | ({ ok: true } & T)
-  | { ok: false; reason: AiAppPassRefusal };
+  | {
+      ok: false;
+      reason: AiAppPassRefusal;
+      /**
+       * From `issue` and `rotate` alone: the connection of the code or refresh
+       * token presented, where this site issued it and its connection is over,
+       * for a plugin that keeps a record of its own. `userId` is the person
+       * the pass acted for, `clientId` the client it was issued to, whichever
+       * presented it, and `endedNow` whether presenting it is what ended the
+       * connection.
+       */
+      over?: {
+        connectionId: string;
+        userId: string;
+        clientId: string;
+        endedNow: boolean;
+      };
+    };
 
 /**
  * An AI-app pass an access token was accepted for: the connection it was
@@ -117,8 +134,10 @@ export interface AiAppPasses {
    * Whether the person signed in to the admin on `request` may connect AI
    * apps, as the site's setting has it now, so a consent page can say so
    * before anything is fetched. It answers only who: not whether AI access is
-   * off, which `ctx.auth.aiAccess` answers. False with nobody signed in, and
-   * when it cannot be read. `beginConsent` decides again by itself.
+   * off, which `ctx.auth.aiAccess` answers. False with nobody signed in.
+   * Throws `SERVICE_UNAVAILABLE` when it cannot be read, so that nobody is
+   * told their role may not. `beginConsent` decides again by itself, and
+   * begins nothing then.
    */
   mayConnect(request: Request): Promise<boolean>;
   /**
@@ -227,6 +246,16 @@ export interface AiAppPasses {
    */
   end(input: { connectionId: string }): Promise<void>;
   /**
+   * The id each of these connections goes by in the activity log, by the
+   * connection's own id: what a row names its calls and changes by, for a filter
+   * of the log by connection (`contributes.audit.filters`, on `credentialId`).
+   * Ended connections included, since their rows stay. Only this plugin's own;
+   * any other is left out. At most 500 at once. An id, never a token or a hash.
+   */
+  credentialIds(
+    connectionIds: readonly string[]
+  ): Promise<ReadonlyMap<string, string>>;
+  /**
    * Revoke by token, for the door's revocation endpoint: given an access
    * token, a refresh token or a one-use code of one of this site's AI-app
    * passes, end its connection as {@link AiAppPasses.end} does. Anything else
@@ -260,6 +289,9 @@ export interface AiAppAudiences {
    */
   close(): void;
 }
+
+/** How many connections are named at once, at most. */
+const MOST_NAMED = 500;
 
 /** The longest audience a plugin may register, as a pass's column holds it. */
 const AUDIENCE_MAX = 512;
@@ -470,7 +502,18 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
 
     async mayConnect(request) {
       const person = await deps.currentSession(request);
-      return person !== null && mayConnect(person.id);
+      if (person === null) return false;
+      try {
+        return await deps.mayConnect(person.id);
+      } catch (error) {
+        throw NextlyError.serviceUnavailable({
+          logContext: {
+            reason: "who-may-connect-unreadable",
+            plugin: deps.plugin,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
     },
 
     async beginConsent(request, input) {
@@ -574,6 +617,12 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       await deps
         .credentials()
         .endAiAppConnection(connectionId, "connection-revoked", asker());
+    },
+
+    credentialIds(connectionIds) {
+      return deps
+        .credentials()
+        .credentialsOfAiApps(connectionIds.slice(0, MOST_NAMED), deps.plugin);
     },
 
     async revoke(token) {

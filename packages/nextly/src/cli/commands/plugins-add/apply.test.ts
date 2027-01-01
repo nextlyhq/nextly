@@ -48,12 +48,23 @@ const BEFORE: Record<string, string> = {
   "src/types/generated/nextly-types.ts": "types\n",
 };
 
+/** The signals a case sends on this process, as the apply listens for them. */
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 describe("applyPlan", () => {
   let root: string;
   let ran: string[];
   let reinstalls: number;
+  /**
+   * What else listens in this worker, which other files run in too: taken off,
+   * so a signal a case sends reaches the apply alone. One that hands the signal
+   * on once the apply has let go would end the worker.
+   */
+  let others: [(typeof STOP_SIGNALS)[number], NodeJS.SignalsListener[]][];
 
   beforeEach(async () => {
+    others = STOP_SIGNALS.map(signal => [signal, process.listeners(signal)]);
+    for (const signal of STOP_SIGNALS) process.removeAllListeners(signal);
     root = await mkdtemp(join(tmpdir(), "nextly-apply-"));
     await mkdir(join(root, "src/types/generated"), { recursive: true });
     for (const [path, text] of Object.entries(BEFORE)) {
@@ -64,6 +75,9 @@ describe("applyPlan", () => {
   });
 
   afterEach(async () => {
+    for (const [signal, listeners] of others) {
+      for (const listener of listeners) process.on(signal, listener);
+    }
     await rm(root, { recursive: true, force: true });
   });
 

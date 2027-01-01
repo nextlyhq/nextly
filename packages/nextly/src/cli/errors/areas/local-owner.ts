@@ -138,6 +138,24 @@ export function actingPersonNotPermitted(
   });
 }
 
+/**
+ * The acting person holds `permission`, and the collection's own rule gives it to them for some
+ * entries alone, such as their own. A command is allowed or refused before it knows which entry it
+ * works on, so it is refused, saying what they do hold.
+ */
+export function onlySomeEntriesPermitted(
+  person: string,
+  command: string,
+  permission: string
+): CliError {
+  return new CliError("ACTING_PERSON_NOT_PERMITTED", {
+    what: `${person} holds \`${permission}\` for some entries alone, such as their own, and \`nextly ${command}\` can't be held to those. Nothing was changed.`,
+    why: "The collection's own access rule narrows the permission to the entries it matches. A command is allowed or refused before it knows which entry it works on, so it runs only for somebody who may change every entry.",
+    next: "Make this change in the admin, which asks the rule about the entry itself, or have somebody make it who may change every entry.",
+    context: { permissions: [permission], someEntries: true },
+  });
+}
+
 /** A command that drops or rewrites data or accounts, acted as by someone who is no super-admin. */
 export function localOwnerNotSuperAdmin(
   person: string,

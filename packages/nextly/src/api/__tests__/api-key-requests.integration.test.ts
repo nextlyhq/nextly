@@ -78,6 +78,7 @@ import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-set
 import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
 import { DataRuns } from "../../domains/data/runs/data-runs";
 import { RunKindRegistry } from "../../domains/data/runs/run-kinds";
+import { memoryChangeLimit } from "../../domains/agent-access/limits/__tests__/helpers/memory-change-limit";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import type { SiteEnvironment } from "../../domains/environments/environments";
@@ -105,7 +106,11 @@ import { consoleLogger } from "../../shared/types";
 import { approvedRunDepsOn } from "../approvals/live";
 import { createApprovalPageHandlers } from "../approvals/page-routes";
 import { createCommandDoor } from "../command-door/route";
-import { personHolds, siteActorFor } from "../command-door/site-actor";
+import {
+  personHolds,
+  personMayPerform,
+  siteActorFor,
+} from "../command-door/site-actor";
 import { commandDoorSiteReads } from "../command-door/site-state";
 import { requireRouteAuthentication } from "../route-auth";
 
@@ -346,6 +351,7 @@ for (const dialect of getConfiguredTestDialects()) {
           meta,
           credentials,
           apiKeys: requireApiKeyAuth,
+          changes: memoryChangeLimit(),
           limits: createCommandDoorLimits({
             store: createMemoryLimitStore(),
             secret: SECRET,
@@ -371,6 +377,7 @@ for (const dialect of getConfiguredTestDialects()) {
           Promise.resolve({
             runs: () => Promise.resolve(deps),
             holds: personHolds,
+            mayPerform: personMayPerform,
             aiAccess: () => effectiveAIAccessLevel(meta),
             placeSources: { vercel: false, cloudflare: false },
           }),

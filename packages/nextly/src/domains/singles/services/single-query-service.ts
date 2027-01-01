@@ -2078,7 +2078,8 @@ export class SingleQueryService extends BaseService {
             trusted: fieldTrustOf(options),
           })
         ),
-        "Failed to get Single document"
+        "Failed to get Single document",
+        this.adapter.dialect
       );
     }
   }
@@ -2248,6 +2249,7 @@ export class SingleQueryService extends BaseService {
       revealed,
       localeChain: translations.localeChain,
       mainIdColumn: (translations.mainTable as { id?: unknown }).id,
+      dialect: this.adapter.dialect,
     });
     if (!condition) return true;
     // The id alone: a read that selects some fields reads only those columns,
@@ -3191,7 +3193,8 @@ export class SingleQueryService extends BaseService {
     );
     const { companion: companionData } = splitLocalizedWrite(
       localizedDefaults,
-      localizedFields
+      localizedFields,
+      "name"
     );
     const companionStatus = companion.hasStatus
       ? (status ?? "draft")
@@ -3351,7 +3354,11 @@ export class SingleQueryService extends BaseService {
     // A container placing a component is split by that component's fields, as the seed splits it.
     const { companion: values } = splitLocalizedWrite(
       built.localizedDefaults,
-      await withComponentShapes(seed.localizedFields, this.adapter.getDrizzle())
+      await withComponentShapes(
+        seed.localizedFields,
+        this.adapter.getDrizzle()
+      ),
+      "name"
     );
     const status = (built.document as { status?: string }).status;
     return {

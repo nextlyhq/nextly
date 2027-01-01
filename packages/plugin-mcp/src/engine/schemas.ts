@@ -10,9 +10,14 @@
  *   list's paging words) answers with `page` beside its result, holding the
  *   cursor for the next page.
  *
+ * And what the tool's row in the adapter's table takes away (`ToolShape`):
+ * inputs it doesn't offer, inputs it sets itself, and the property of a list's
+ * result that says what `page` says.
+ *
  * @module schemas
  * @experimental
  */
+import type { ToolTableRow } from "./names";
 import type { AgentOperation } from "./operation";
 
 /** The JSON Schema dialect tools are described in, the protocol's default. */
@@ -50,6 +55,12 @@ const FORMAT_PROPERTY: JsonSchema = {
     "How much the answer carries: `concise` (the default) gives the fields that identify each item; `detailed` gives every field.",
 };
 
+/** `format` on a tool whose answer is never cut: one open record, or one its row keeps whole. */
+const WHOLE_FORMAT_PROPERTY: JsonSchema = {
+  ...FORMAT_PROPERTY,
+  description: "Both formats give the whole answer here.",
+};
+
 const LIMIT_PROPERTY: JsonSchema = {
   type: "integer",
   minimum: 1,
@@ -67,7 +78,7 @@ const AFTER_PROPERTY: JsonSchema = {
 const PAGE_PROPERTY: JsonSchema = {
   type: "object",
   description:
-    "Where the list stands. `next` is the cursor for the next page (send it back as `after`), or null on the last page.",
+    "Where the list stands. `next` is the cursor for the next page (send it back as `after`), or null on the last page. A page can hold no items and still have a `next`: the list goes on.",
   properties: {
     next: { type: ["string", "null"] },
     limit: { type: "integer" },
@@ -140,6 +151,141 @@ export function schemaObject(schema: PropertySchema | undefined): JsonSchema {
 /** Whether `schema` describes an object (by its `type`, or with no type at all). */
 function describesObject(schema: JsonSchema): boolean {
   return schema.type === undefined || schema.type === "object";
+}
+
+/**
+ * Whether `schema` describes an object whose fields it doesn't name, taking
+ * any: an entry, whose fields its own collection decides.
+ */
+export function isOpenRecord(schema: JsonSchema): boolean {
+  return (
+    schema.type === "object" &&
+    Object.keys(propertiesOf(schema) ?? {}).length === 0 &&
+    (schema.additionalProperties === true ||
+      isRecord(schema.additionalProperties))
+  );
+}
+
+/** What a tool's row takes away from what its operation takes and answers. */
+export type ToolShape = Pick<
+  ToolTableRow,
+  "leftOut" | "required" | "fixed" | "pageStatedIn" | "whole"
+>;
+
+/** The names of the operation's inputs the tool doesn't take. */
+function untakenInputs(shape: ToolShape): readonly string[] {
+  return [...(shape.leftOut ?? []), ...Object.keys(shape.fixed ?? {})];
+}
+
+/** What is wrong with what `shape` takes away from a tool with these schemas. */
+function shapeProblems(
+  label: string,
+  shape: ToolShape,
+  input: JsonSchema,
+  output: JsonSchema
+): string[] {
+  const inputs = propertiesOf(input) ?? {};
+  const required: readonly unknown[] = Array.isArray(input.required)
+    ? input.required
+    : [];
+  const { pageStatedIn } = shape;
+  return [
+    ...untakenInputs(shape)
+      .filter(name => !Object.hasOwn(inputs, name))
+      .map(
+        name =>
+          `${label}: its row leaves out or sets the input "${name}", which its operation doesn't take`
+      ),
+    ...(shape.required ?? [])
+      .filter(
+        name =>
+          !Object.hasOwn(inputs, name) || untakenInputs(shape).includes(name)
+      )
+      .map(
+        name =>
+          `${label}: its row requires the input "${name}", which the tool doesn't take`
+      ),
+    ...(shape.leftOut ?? [])
+      .filter(name => required.includes(name))
+      .map(
+        name =>
+          `${label}: its row leaves out the input "${name}", which its operation requires`
+      ),
+    ...(pageStatedIn !== undefined &&
+    !Object.hasOwn(propertiesOf(output) ?? {}, pageStatedIn)
+      ? [
+          `${label}: its row says its page is stated in "${pageStatedIn}", which its operation's output doesn't have`,
+        ]
+      : []),
+  ];
+}
+
+/** `schema` without the properties `names`, required or not. */
+function withoutProperties(
+  schema: JsonSchema,
+  names: readonly string[]
+): JsonSchema {
+  if (names.length === 0) return schema;
+  const properties = propertiesOf(schema);
+  return {
+    ...schema,
+    ...(properties
+      ? {
+          properties: Object.fromEntries(
+            Object.entries(properties).filter(([key]) => !names.includes(key))
+          ),
+        }
+      : {}),
+    ...(Array.isArray(schema.required)
+      ? {
+          required: schema.required.filter(
+            key => typeof key !== "string" || !names.includes(key)
+          ),
+        }
+      : {}),
+  };
+}
+
+/** `schema` with the inputs `names` listed as required too. */
+function requiring(schema: JsonSchema, names: readonly string[]): JsonSchema {
+  if (names.length === 0) return schema;
+  const already: readonly unknown[] = Array.isArray(schema.required)
+    ? schema.required
+    : [];
+  return { ...schema, required: [...new Set([...already, ...names])] };
+}
+
+/** Both described sides with what `shape` takes away gone, or what is wrong with it. */
+function shapedSides(
+  label: string,
+  shape: ToolShape,
+  input: JsonSchema,
+  output: JsonSchema
+):
+  | { readonly input: JsonSchema; readonly output: JsonSchema }
+  | { readonly problems: readonly string[] } {
+  const untaken = untakenInputs(shape);
+  const { pageStatedIn, required = [] } = shape;
+  if (
+    untaken.length === 0 &&
+    required.length === 0 &&
+    pageStatedIn === undefined
+  ) {
+    return { input, output };
+  }
+  // The properties of a schema declared with an ID are its definition's.
+  const from = rootInPlace(input) ?? input;
+  const to = rootInPlace(output) ?? output;
+  const problems = shapeProblems(label, shape, from, to);
+  return problems.length > 0
+    ? { problems }
+    : {
+        input: requiring(withoutProperties(from, untaken), required),
+        output: withoutProperties(
+          to,
+          pageStatedIn === undefined ? [] : [pageStatedIn]
+        ),
+      };
 }
 
 /** One side of an operation's schema as JSON Schema, or the problem converting it. */
@@ -634,14 +780,15 @@ function pageProblem(output: JsonSchema, label: string): string | undefined {
   }
   return PAGE_KEY in properties
     ? `${label}: its output already has a "${PAGE_KEY}" property, which the adapter adds to every list`
-    : undefined;
+    : patternProblem(output, PAGE_KEY, `${label}: its output`);
 }
 
 /** The tool's input schema: the operation's, with paging stated and `format` added. */
 function toolInputSchema(
   input: JsonSchema,
   properties: Readonly<Record<string, PropertySchema>>,
-  paged: boolean
+  paged: boolean,
+  format: JsonSchema
 ): JsonSchema {
   const paging = paged
     ? {
@@ -665,7 +812,7 @@ function toolInputSchema(
     ...input,
     type: "object",
     ...(toolRequired === undefined ? {} : { required: toolRequired }),
-    properties: { ...properties, ...paging, [FORMAT_KEY]: FORMAT_PROPERTY },
+    properties: { ...properties, ...paging, [FORMAT_KEY]: format },
     // `format` is optional on a call.
     ...keyLimitsWith(input, FORMAT_KEY, false),
   });
@@ -687,33 +834,49 @@ function toolOutputSchema(output: JsonSchema, paged: boolean): JsonSchema {
   });
 }
 
-/**
- * The tool's schemas for `operation`, or the problems that stop it being
- * served. `name` only labels the problems.
- */
-export function toolSchemas(
-  name: string,
-  operation: AgentOperation
-): ToolSchemas | { readonly problems: readonly string[] } {
-  const label = `The tool "${name}" (operation "${operation.id}")`;
-  const describedInput = describedSide(operation, "input", label);
-  const describedOutput = describedSide(operation, "output", label);
-  if (
-    typeof describedInput === "string" ||
-    typeof describedOutput === "string"
-  ) {
+/** Both sides of the operation's schema, as its tool shows them, or what is wrong with them. */
+function shownSides(
+  label: string,
+  operation: AgentOperation,
+  shape: ToolShape
+): ReturnType<typeof shapedSides> {
+  const input = describedSide(operation, "input", label);
+  const output = describedSide(operation, "output", label);
+  if (typeof input === "string" || typeof output === "string") {
     return {
-      problems: [describedInput, describedOutput].filter(
+      problems: [input, output].filter(
         (side): side is string => typeof side === "string"
       ),
     };
   }
+  return shapedSides(label, shape, input, output);
+}
+
+/** What stops the input taking `format`, which the adapter adds to every tool, if anything. */
+function formatProblem(
+  input: JsonSchema,
+  properties: Readonly<Record<string, PropertySchema>>,
+  label: string
+): string | undefined {
+  return FORMAT_KEY in properties
+    ? `${label}: its input already has a "${FORMAT_KEY}" property, which the adapter adds to every tool`
+    : patternProblem(input, FORMAT_KEY, `${label}: its input`);
+}
+
+/**
+ * The tool's schemas for `operation`, with what its row's `shape` takes away,
+ * or the problems that stop it being served. `name` only labels the problems.
+ */
+export function toolSchemas(
+  name: string,
+  operation: AgentOperation,
+  shape: ToolShape = {}
+): ToolSchemas | { readonly problems: readonly string[] } {
+  const label = `The tool "${name}" (operation "${operation.id}")`;
+  const shaped = shownSides(label, operation, shape);
+  if ("problems" in shaped) return shaped;
   // Every input gains `format`, so the input is always extended.
-  const input = readyToExtend(
-    describedInput,
-    sideProblems(label, "input"),
-    true
-  );
+  const input = readyToExtend(shaped.input, sideProblems(label, "input"), true);
   if (typeof input === "string") return { problems: [input] };
   const properties = propertiesOf(input);
   if (!describesObject(input) || !properties) {
@@ -724,7 +887,7 @@ export function toolSchemas(
   const paged = LIMIT_KEY in properties && AFTER_KEY in properties;
   // Only a list's output gains `page`.
   const output = readyToExtend(
-    describedOutput,
+    shaped.output,
     sideProblems(label, "output"),
     paged
   );
@@ -732,18 +895,22 @@ export function toolSchemas(
     typeof output === "string"
       ? output
       : paged
-        ? (pageProblem(output, label) ??
-          patternProblem(output, PAGE_KEY, `${label}: its output`))
+        ? pageProblem(output, label)
         : undefined;
   const problems = [
-    FORMAT_KEY in properties
-      ? `${label}: its input already has a "${FORMAT_KEY}" property, which the adapter adds to every tool`
-      : patternProblem(input, FORMAT_KEY, `${label}: its input`),
+    formatProblem(input, properties, label),
     outputProblem,
   ].filter((problem): problem is string => problem !== undefined);
   if (problems.length > 0 || typeof output === "string") return { problems };
   return {
-    input: toolInputSchema(input, properties, paged),
+    input: toolInputSchema(
+      input,
+      properties,
+      paged,
+      shape.whole === true || (!paged && isOpenRecord(output))
+        ? WHOLE_FORMAT_PROPERTY
+        : FORMAT_PROPERTY
+    ),
     output: toolOutputSchema(output, paged),
     paged,
   };

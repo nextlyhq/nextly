@@ -22,7 +22,7 @@ import {
   nextlyEditorChrome,
   nextlyHighlighting,
 } from "@admin/lib/code-highlight";
-import { codeLanguageSupport } from "@admin/lib/code-language";
+import { useCodeLanguage } from "@admin/lib/use-code-language";
 
 /** Extension type extracted from ReactCodeMirror props (avoids direct @codemirror/state dependency) */
 type Extension = NonNullable<ReactCodeMirrorProps["extensions"]>[number];
@@ -238,24 +238,10 @@ const LINTERS: Record<
   less: cssLinter,
 };
 
-/**
- * The grammar and the diagnostics for a language.
- *
- * The grammar is asked for rather than chosen here: the same question is
- * answered for a version comparison, and two tables would agree today and
- * drift apart later with nothing to notice it.
- */
-function getLanguageExtensions(language?: CodeLanguage | "plaintext") {
-  const extensions: Extension[] = [];
-  if (language === undefined) return extensions;
-
-  const support = codeLanguageSupport(language);
-  if (support) extensions.push(support);
-
+/** The diagnostics for a language, there from the first moment: they need no grammar. */
+function lintingOf(language: CodeLanguage | "plaintext"): Extension[] {
   const lint = LINTERS[language];
-  if (lint) extensions.push(linter(lint));
-
-  return extensions;
+  return lint ? [linter(lint)] : [];
 }
 
 /**
@@ -298,10 +284,15 @@ export function CodeMirrorEditor({
 }: CodeMirrorEditorProps): JSX.Element {
   // Not a colour: see `EditorChromeOptions.dark`.
   const { resolvedTheme } = useTheme();
+  // Asked for rather than chosen here: the same question is answered for a
+  // version comparison, and two tables would agree today and drift apart later
+  // with nothing to notice it.
+  const grammar = useCodeLanguage(language);
 
   const extensions = useMemo(
     () => [
-      ...getLanguageExtensions(language),
+      ...(grammar ? [grammar] : []),
+      ...lintingOf(language),
       EditorView.contentAttributes.of(
         fieldAttributes({ label, invalid, describedBy })
       ),
@@ -323,6 +314,7 @@ export function CodeMirrorEditor({
         : []),
     ],
     [
+      grammar,
       language,
       label,
       invalid,

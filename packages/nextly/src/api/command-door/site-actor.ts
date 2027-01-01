@@ -22,7 +22,10 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { holdsPermissionAnswer } from "../../auth/access/route-gate-adapters";
+import {
+  callerMayPerform,
+  holdsPermissionAnswer,
+} from "../../auth/access/route-gate-adapters";
 import {
   apiKeyScopeFrom,
   scopeHoldsSuperAdmin,
@@ -42,7 +45,10 @@ import {
 import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
-import type { RunPerson } from "../../operations/definition";
+import type {
+  EntityPermissionAction,
+  RunPerson,
+} from "../../operations/definition";
 import {
   assembleOperationList,
   type OperationList,
@@ -55,6 +61,7 @@ import type { RunCaller, SiteHandles } from "../../operations/run/request";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { pluginOperationSources } from "../../plugins/plugin-operations";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+import { findSlugOwner } from "../../services/lib/resource-slug-guard";
 
 import { apiKeysForRun } from "./api-keys-for-run";
 import type { CommandDoorCaller } from "./authenticate";
@@ -178,12 +185,53 @@ export function personHolds(
   return holdsAs({ userId });
 }
 
+/**
+ * Whether the user `acting` names may take an action on a collection or Single,
+ * by its slug: its own gate's answer for a person and a key alike, a key on its
+ * own scope. The mark that closes a collection to super-admins and the entity's
+ * code rules are asked, so a caller the entity refuses is refused here. A read
+ * rule that answers with a filter is a yes, for the handle applies it to every
+ * read; a write's is a no, as it names no entry here.
+ */
+function mayPerformAs(acting: Pick<Acting, "userId" | "roles" | "scope">): (
+  action: EntityPermissionAction,
+  slug: string,
+  /** `anyEntry`: whether they may on any entry at all, for the words of a refusal alone. */
+  asked?: { readonly anyEntry: true }
+) => Promise<boolean> {
+  return (action, slug, asked) =>
+    callerMayPerform(
+      acting.scope,
+      action,
+      slug,
+      {
+        id: acting.userId,
+        ...(acting.roles === undefined ? {} : { roles: acting.roles }),
+      },
+      asked
+    );
+}
+
+/**
+ * Whether the person `userId` may take an action on a collection or Single
+ * now: the question a run of their command-line sign-in or agent pass is asked
+ * (`mayOnEntity` on its caller), for the approval page.
+ *
+ * @experimental
+ */
+export function personMayPerform(
+  userId: string
+): (action: EntityPermissionAction, slug: string) => Promise<boolean> {
+  return mayPerformAs({ userId });
+}
+
 /** The run path's caller for `acting`, asked of the site's access decision. */
 function runCallerOf(
-  adapter: Pick<DrizzleAdapter, "getDrizzle">,
+  adapter: Pick<DrizzleAdapter, "getDrizzle" | "selectOne">,
   acting: Acting,
   person: RunPerson
 ): RunCaller {
+  const mayPerform = mayPerformAs(acting);
   return {
     kind: "person",
     person,
@@ -194,6 +242,19 @@ function runCallerOf(
       acting.scope === undefined
         ? isSuperAdminOrRefuse(acting.userId, adapter.getDrizzle())
         : Promise.resolve(scopeHoldsSuperAdmin(acting.scope)),
+    // The permission first: someone without it is answered before the name is
+    // looked up, so neither the answer nor its time tells which names exist.
+    mayOnEntity: async (action, { kind, slug }) => {
+      if (!(await mayPerform(action, slug))) {
+        // Told only to somebody who holds the permission, of a rule that narrows it.
+        return (await mayPerform(action, slug, { anyEntry: true }))
+          ? { kind: "some-entries" }
+          : { kind: "lacks-permission" };
+      }
+      // A started site holds every collection and Single it serves in its database.
+      const found = (await findSlugOwner(adapter, slug))?.resourceType ?? null;
+      return found === kind ? { kind: "may" } : { kind: "not-found", found };
+    },
   };
 }
 
@@ -228,7 +289,7 @@ function siteFor(acting: Acting): SiteHandles {
  * @experimental
  */
 export function siteActorFor(
-  adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">
+  adapter: Pick<DrizzleAdapter, "select" | "selectOne" | "getDrizzle">
 ): (
   caller: CommandDoorCaller,
   approval?: OperationRunCredential["approval"]

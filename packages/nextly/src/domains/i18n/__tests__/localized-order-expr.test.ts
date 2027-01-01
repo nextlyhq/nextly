@@ -18,6 +18,7 @@ const render = (
     buildLocalizedOrderExpr({
       companionTableName: "dc_posts_locales",
       mainIdColumn: posts.id,
+      dialect: "postgresql",
       column: "title",
       localeChain,
       ...options,
@@ -37,6 +38,7 @@ const shape = (
     buildLocalizedOrderExpr({
       companionTableName: "dc_posts_locales",
       mainIdColumn: posts.id,
+      dialect: "postgresql",
       column: "title",
       localeChain,
       ...options,

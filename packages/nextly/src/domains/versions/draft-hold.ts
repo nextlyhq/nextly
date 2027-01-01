@@ -16,9 +16,14 @@
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
 import { NextlyError } from "../../errors/nextly-error";
+import { isPublicState } from "../../lib/content-states";
 import { addressableFields } from "../../shared/addressable-fields";
 import { toSnakeCase } from "../../shared/lib/case-conversion";
 import { isJsonFieldType } from "../collections/services/collection-utils";
+import {
+  languageIsLive,
+  type LanguageStatuses,
+} from "../i18n/runtime/language-lifecycle";
 import {
   type SharedStructureShape,
   sameStructure,
@@ -364,5 +369,72 @@ export function sharedEditCannotWaitRefusal(
     message:
       "This save changes a shared field while a language is published, and this document can't keep a pending change for it. Publish the change instead, which needs someone allowed to publish every language, or make it while no language is published.",
     logContext: { reason: "shared-edit-cannot-wait", ...logContext },
+  });
+}
+
+/** What a save is about to write, once its last hook has run and its row is locked. */
+export interface SaveAboutToWrite {
+  /** Whether it is held as a working draft (`resolveDraftHold`). */
+  hold: boolean;
+  /** Whether the collection or Single has Draft/Published. */
+  hasLifecycle: boolean;
+  /**
+   * The statuses that say whether the language written is live before the save. None for a create,
+   * which writes over nothing.
+   */
+  before?: LanguageStatuses;
+  /** The status it writes, or undefined where it names none. */
+  writtenStatus: unknown;
+  /** Whether it changes a value that a live language shows (`DraftHoldInput.changesLiveShared`). */
+  changesLiveShared: boolean;
+}
+
+/**
+ * Whether a save changes what visitors see: it is not held, and it writes over what is live
+ * (`languageIsLive`), puts something live, or changes a shared value another live language shows.
+ * Without Draft/Published every save does.
+ */
+export function savesLive(save: SaveAboutToWrite): boolean {
+  if (save.hold) return false;
+  return (
+    !save.hasLifecycle ||
+    save.changesLiveShared ||
+    (save.before !== undefined && languageIsLive(save.before)) ||
+    (typeof save.writtenStatus === "string" &&
+      isPublicState(save.writtenStatus))
+  );
+}
+
+/**
+ * The status the row is stored with, of what a save's last hook left: a key that names the status
+ * column under another spelling (`Status`) is stored there too, so where any of them is public, that.
+ */
+export function statusToStore(
+  data: Readonly<Record<string, unknown>>
+): unknown {
+  const named = Object.entries(data)
+    .filter(
+      ([key, value]) => value !== undefined && toSnakeCase(key) === "status"
+    )
+    .map(([, value]) => value);
+  return (
+    named.find(value => typeof value === "string" && isPublicState(value)) ??
+    named.at(-1)
+  );
+}
+
+/** Refuse a save that may only leave a draft where it would change what visitors see. */
+export function refuseSaveGoingLive(
+  save: SaveAboutToWrite,
+  logContext: Record<string, unknown>
+): void {
+  if (!savesLive(save)) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: save.hasLifecycle
+      ? "This would change what visitors see, and only a draft can be saved here. Nothing was saved."
+      : "Nothing can be saved here as a draft: Draft/Published is off, so visitors would see the change at once. Nothing was saved.",
+    data: { draftRefusal: "would-go-live" },
+    logContext: { reason: "save-would-go-live", ...logContext },
   });
 }

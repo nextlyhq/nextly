@@ -516,6 +516,18 @@ export type {
 } from "nextly";
 
 /**
+ * The parts of a plugin that come only where the app lists it.
+ * @experimental `PluginAllowedParts` (`whenAllowed`), one part
+ *   (`PluginAllowedPart`: its own capability, contributions and `init`) and
+ *   what it may contribute (`PluginAllowedPartContributions`).
+ */
+export type {
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
+} from "nextly";
+
+/**
  * The passes AI apps hold, for a plugin that opens a door for them.
  * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
  *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
@@ -1510,10 +1522,64 @@ export type {
  *   the same of a write: the update gate, the lifecycle gate only where the
  *   status the write names moves the document into or out of published (as
  *   core's update decides it), and each named field's update rule, for an
- *   entry or a Single.
+ *   entry or a Single. A group or a list answers no where the body sends a
+ *   field inside it the person may not set, otherwise than they are shown it.
  */
 export { mayDeleteEntry, mayWriteEntry } from "nextly";
 export type { PluginDeleteCheck, PluginWriteCheck } from "nextly";
+
+/**
+ * @experimental Whether one field of a collection holds a field group, itself
+ *   or at any depth inside it, whose own fields declare a create or update
+ *   rule. The save applies those to each instance by itself, keeping a part
+ *   the person may not set as it is stored, and `mayWriteEntry` does not judge
+ *   them. For a caller that must have a value stored whole. Goes away once a
+ *   write check judges them.
+ */
+export { fieldPartsHaveEditRules } from "nextly";
+export type { FieldPartsCheck } from "nextly";
+
+/**
+ * @experimental What a route's caller is shown of the suggestions AI made for
+ *   one entry (`AISuggestionAsked`: the field, the value proposed, the
+ *   fields it was made from and the person it was made for): the field's value
+ *   now and whether an accept is live at once (`AISuggestionShown`), or null for one they aren't to be told of. They are shown one where
+ *   they may change its field, and are shown the whole of that field and of
+ *   every field it was made from, by today's rules; and where one of those has
+ *   changed since, or its run was given an input, only as the person it was
+ *   made for. Null is the one answer
+ *   for every reason, an entry that isn't there included, so a route passes it
+ *   on as "not found" and never counts it. `aiSuggestionToAccept` answers one of them for its person to
+ *   accept (`AISuggestionToAccept`): the same of it, and a `save` that puts
+ *   the value proposed in the field as their own draft, or as their own live
+ *   save where the entry keeps none (`goesLive`), with what the plugin
+ *   writes of its own in the same transaction. Tell the person before a save that goes live. An API key is
+ *   refused; whether anybody else acts for the person is the route's to ask
+ *   first.
+ */
+export { aiSuggestionsShownTo, aiSuggestionToAccept } from "nextly";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "nextly";
+
+/**
+ * @experimental The fields of one entry that a route's caller is shown there
+ *   and may change, any waiting draft in place: whom to tell of what AI put in
+ *   them. None for an entry that isn't there or that they may not read.
+ */
+export { aiFieldsShownTo } from "nextly";
+
+/**
+ * @experimental Which waiting AI suggestions have nothing left to wait beside
+ *   (`AISuggestionPlace`: a collection, an entry id and a field): the field is
+ *   no longer the collection's, or the entry was deleted for good. An entry in
+ *   the trash is still there. For the clean-up of a plugin that keeps
+ *   suggestions; it asks nobody's permission.
+ */
+export { aiSuggestionsLeftBehind } from "nextly";
+export type { AISuggestionPlace } from "nextly";
 
 /**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
@@ -1843,6 +1909,27 @@ export { noticeReaderFor } from "nextly";
 export { withRenamedNoticeKind } from "nextly";
 
 /**
+ * @experimental `contributes.connections` — the kinds of connection a plugin
+ * keeps on people's behalf, such as apps they approved, listed and revoked
+ * with the site's own at `/api/ai-access/connected`. Each is a
+ * `PluginConnectionSource`: its `name`, `title`, an optional line `about` it
+ * and its `kinds`, and three functions that take the plugin's `ctx` first.
+ * `list` answers one page of the connections that stand (`ConnectionRow`, with
+ * what each may do as a `ConnectionMay`), `standing` which stand
+ * (`StandingConnection`), and `end` ends exactly the ids it is given. Nextly
+ * decides who may see and end what before it asks, checks every answer,
+ * records each end with who did it, and shows a source that fails as not
+ * loaded without hiding another's. Held experimental until a first-party
+ * plugin uses it in production (see STABILITY.md).
+ */
+export type {
+  ConnectionMay,
+  ConnectionRow,
+  PluginConnectionSource,
+  StandingConnection,
+} from "nextly";
+
+/**
  * @experimental `defineSuperAdminEmail(declaration)` — declare one email the
  * plugin may send the site's owners (its super admins), and list it in
  * `contributes.superAdminEmails`: its `event`, what happened (`label`), why
@@ -2076,6 +2163,52 @@ export type {
   PluginJobsNamespace,
   QueueJobArgs,
   QueueJobResult,
+} from "nextly";
+
+/**
+ * @experimental Long-running work a plugin declares: kinds of run.
+ *
+ * A plugin declares a kind with `defineRunKind` in `contributes.runKinds`,
+ * named in its own namespace (`<plugin slug>.<name>`), and starts, reads and
+ * steers runs of its own kinds through `ctx.services.runs`
+ * (`PluginRunsService`). A run does its work in bounded steps on the site's
+ * jobs runner and keeps its place between passes. A step may pause its run
+ * with a reason (`RunStepOutcome.pause`) or put its next pass off
+ * (`retryAt`, at most `RUN_RETRY_AT_MOST_MS` ahead). A kind may run every
+ * step as the person who started the run (`runAs`), judged again before
+ * each step, and may narrow who may steer its runs from the command line
+ * (`maySteer`).
+ *
+ * Held experimental until the first first-party plugin ships a kind: the
+ * step contract is core's own and settled, but the plugin-facing shapes have
+ * no exerciser outside this repository's tests yet. Intended to become
+ * stable once one does. See STABILITY.md.
+ */
+export {
+  defineRunKind,
+  RUN_PAUSE_TEXT_MOST,
+  RUN_RETRY_AT_MOST_MS,
+  RUN_STARTER_NO_LONGER_STANDS,
+  PLUGIN_RUN_DRIVE_NOW_MAX_MS,
+} from "nextly";
+/** @experimental See `defineRunKind`. */
+export type {
+  DataRunState,
+  NoRunner,
+  PluginListRuns,
+  PluginRunsService,
+  PluginStartRun,
+  RunAsCaller,
+  RunAsNeeds,
+  RunCounts,
+  RunJson,
+  RunKind,
+  RunPauseReason,
+  RunStart,
+  RunStepContext,
+  RunStepOutcome,
+  RunSteerer,
+  RunView,
 } from "nextly";
 
 /**

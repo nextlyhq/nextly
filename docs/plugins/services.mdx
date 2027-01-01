@@ -155,7 +155,8 @@ its methods.
 | `versions`    | `PluginVersionsService`   | `list`, `get`, `setLabel`, `deleteWorkingDraft`, `autosave`, `getAutosave`, `pendingEditRows`, and `pins` (version pins on the plugin's own transaction; see [Pinning a version](/docs/versions#from-a-plugin))                                                                                                                         |
 
 `ctx.services` also has `singles` (the declared Singles), `jobs` (queue
-background work) and `plugins` (services other plugins contribute). The
+background work), `runs` ([long-running work](/docs/plugins/run-kinds) of the
+plugin's own kinds) and `plugins` (services other plugins contribute). The
 service types are `@experimental` and exported from `@nextlyhq/plugin-sdk`.
 
 Calls to `users`, the media reads and the history reads (`versions.list`, `get`,
@@ -686,7 +687,8 @@ ctx.hooks.onInTransaction(ctx.self.collections.claims, async write => {
 
 They follow the rules above: as the system, your own collections and Singles only, and a
 settled token is refused, both before anything is read. On PostgreSQL and MySQL the rows
-they read are locked `FOR SHARE` until the transaction ends. A locked read sees the latest
+they read are locked `FOR SHARE` until the transaction ends, or by the lock MariaDB and TiDB
+[have in its place](/docs/database/support). A locked read sees the latest
 committed row, whatever the transaction's isolation level, and a write to that row from
 elsewhere waits for your transaction. A list's `pagination.total` is a count, which takes
 no lock, so rows can still be added beside your page: page with `limit`, and stop on a

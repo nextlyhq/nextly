@@ -107,6 +107,7 @@ import {
   createApiKeysNamespace,
   createFilesNamespace,
   createContentEventsNamespace,
+  createFieldsNamespace,
   createTrashNamespace,
   createJobsNamespace,
   createNoticesNamespace,
@@ -131,6 +132,7 @@ import {
   type ApiKeysNamespace,
   type FilesNamespace,
   type ContentEventsNamespace,
+  type FieldsNamespace,
   type TrashNamespace,
   type TrashRestoreArgs,
   type JobsNamespace,
@@ -152,6 +154,10 @@ import {
   type UserFieldsNamespace,
   type UsersNamespace,
 } from "./namespaces/index";
+import {
+  createRateLimitNamespace,
+  type RateLimitNamespace,
+} from "./namespaces/rate-limit";
 import * as singlesNs from "./namespaces/singles";
 import { guardPrincipalOperations } from "./principal-boundary";
 import type {
@@ -341,6 +347,8 @@ export class Nextly implements NextlyContext {
   public readonly webhooks: WebhooksNamespace;
   /** A person's own notices. */
   public readonly notices: NoticesNamespace;
+  /** @experimental Housekeeping of the store rate limits count in. */
+  public readonly rateLimit: RateLimitNamespace;
   /** @experimental AI: run, stream, embed, status, and the usage hook. */
   public readonly ai: AINamespace;
   /** @experimental A translated document's texts, their sources and their suggestions. */
@@ -357,6 +365,8 @@ export class Nextly implements NextlyContext {
   public readonly files: FilesNamespace;
   /** @experimental Deleted entries: list, restore, empty. */
   public readonly trash: TrashNamespace;
+  /** @experimental What a collection or a Single is made of, as the caller may know it. */
+  public readonly fields: FieldsNamespace;
 
   /**
    * Create a new Nextly instance.
@@ -440,6 +450,7 @@ export class Nextly implements NextlyContext {
       this.defaultConfig
     );
     this.notices = withLanguagesPinned(createNoticesNamespace());
+    this.rateLimit = createRateLimitNamespace();
     // `onUsage` kept as it is: the pinning wraps a method's answer in a
     // promise, and this one answers with the function that stops listening.
     const ai = createAINamespace(this);
@@ -467,6 +478,8 @@ export class Nextly implements NextlyContext {
       createTrashNamespace(this),
       this.defaultConfig
     );
+    // Not handed the defaults: trust changes nothing of what it answers.
+    this.fields = withLanguagesPinned(createFieldsNamespace(this));
     this.principals = createNextlyPrincipals();
     this.files = withLanguagesPinned(createFilesNamespace());
 
@@ -1358,6 +1371,10 @@ export const nextly = {
     onUsage: listener => onAIUsage(listener),
   } satisfies AINamespace,
 
+  rateLimit: {
+    sweep: async () => (await requireNextlyOnceStarted()).rateLimit.sweep(),
+  } satisfies RateLimitNamespace,
+
   notices: {
     find: async (args: Parameters<NoticesNamespace["find"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.find(args),
@@ -1413,6 +1430,12 @@ export const nextly = {
       (await requireNextlyOnceStarted()).trash.restore(args),
     empty: async args => (await requireNextlyOnceStarted()).trash.empty(args),
   } satisfies TrashNamespace,
+
+  fields: {
+    describe: async args =>
+      (await requireNextlyOnceStarted()).fields.describe(args),
+    check: async args => (await requireNextlyOnceStarted()).fields.check(args),
+  } satisfies FieldsNamespace,
 
   // Checked against the namespace's own type, so a method added there and
   // not delegated here is a compile error rather than a gap a caller finds.
@@ -1470,6 +1493,8 @@ export const nextly = {
   workflows: {
     reviewState: async args =>
       (await requireNextlyOnceStarted()).workflows.reviewState(args),
+    definitionOf: async args =>
+      (await requireNextlyOnceStarted()).workflows.definitionOf(args),
     takeStep: async args =>
       (await requireNextlyOnceStarted()).workflows.takeStep(args),
     assign: async args =>

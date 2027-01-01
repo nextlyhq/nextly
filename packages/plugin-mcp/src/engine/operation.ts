@@ -93,12 +93,20 @@ export interface AgentOperation {
   readonly doors: readonly Door[];
   /** Whether chat apps may see it. */
   readonly chatExposed: boolean;
+  /** Whether coding tools alone are served it, on every door but the chat apps'. */
+  readonly codingTools?: boolean;
   /**
    * Whether it runs in the background with an ID to check or cancel: a run
    * answers at once with its `job`, and its result comes later, through the
    * status operation.
    */
   readonly long?: boolean;
+  /**
+   * Whether it reads or writes a collection's or Single's content, as core
+   * marks it. The adapter tells the agent that such an answer's field values
+   * are data other people wrote.
+   */
+  readonly content?: "read" | "write";
   /** Old tool names it still answers to, unlisted. */
   readonly toolNameAliases?: readonly ToolNameAlias[];
   /**

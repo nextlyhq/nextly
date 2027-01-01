@@ -2393,7 +2393,7 @@ A redirect's From address is held like a page's address, so a published page and
 
 **SEO › Redirects** in the admin lists every redirect: its From and To addresses, the status the site answers with (301 permanent, 302 temporary, or 410 Gone), who made it (a page that moved, a file imported, or the person, "You" for your own), how many requests it has answered and when it last did. **Add redirect** opens a form: type the From and To addresses as visitors open them (`/old-page`, or `/de/alt` on a site with language prefixes), with a pattern such as `/old/*` to `/new/*` for a whole section. A To address may also be a full `https://` address on another site. A redirect is permanent unless you choose Temporary, which tells search engines the page is coming back. Choose **Gone (410)** for a page removed for good with nothing to replace it: the address answers `410 Gone`, which search engines drop sooner than a 404, and needs no To address. The visitor sees a one-line page saying the page is gone, or the site's own page where the site names one with the `gonePage` option (experimental): the Proxy reads that page and sends it with status 410, so search engines still read Gone. Where that page can't be read, or doesn't answer 200, the one-line page is sent. Hide the page itself from search on SEO › Pages. Each row's menu edits or removes it.
 
-Hits are counted by the site's Proxy as it answers each request, in the background, so no visitor waits on the count; a redirect saved before counting began shows none until its next request. Where the Proxy does not run, the list says the redirects are saved but not served, with a note to copy for a developer.
+Hits are counted by the site's Proxy as it answers each request, in the background, so no visitor waits on the count (hits that find the redirect, or every database connection, in use are kept and written with the next); a redirect saved before counting began shows none until its next request. Where the Proxy does not run, the list says the redirects are saved but not served, with a note to copy for a developer. On a serverless host, a server suspended in the middle of a count holds that redirect's count for 5 seconds at most on PostgreSQL. MySQL has no limit for this: there the count stays held until the server runs again or the database closes its connection (`wait_timeout`). Visitors are redirected all the same.
 
 The form refuses what would break: an address a published page holds, a second redirect from one address, and a redirect that would send visitors round in a loop. Where the To address already redirects onward, the new redirect goes straight to the end in one hop, and the form says so.
 
@@ -2536,6 +2536,10 @@ import { notFoundLogged } from "@nextlyhq/plugin-seo/next";
 
 declare function getPost(slug: string): Promise<{ title: string } | null>;
 
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
+
 export default async function Post({
   params,
 }: {
@@ -2552,14 +2556,23 @@ And log the addresses no route matches with a catch-all at the root of `app`, wh
 
 ```tsx
 // src/app/[...missing]/page.tsx
+import { Suspense } from "react";
 import { notFoundLogged } from "@nextlyhq/plugin-seo/next";
 
-export default async function Missing(): Promise<never> {
+async function Missing(): Promise<never> {
   return notFoundLogged();
+}
+
+export default function MissingPage() {
+  return (
+    <Suspense>
+      <Missing />
+    </Suspense>
+  );
 }
 ```
 
-`notFoundLogged` reads the request before it answers, so the answer is made for each request and never kept from a build. With Cache Components on, Next.js then refuses to build the catch-all unless `Missing` renders inside `<Suspense>` from the page, as any part of a page that reads the request must. A not-found answered while the page renders is sent with status 200 and a `noindex` tag rather than a 404, as Next.js answers every request-time not-found under Cache Components; it is logged either way. A site with an optional catch-all at its root (`app/[[...slug]]`) has no addresses left for this one: pass the helper to that route instead.
+`notFoundLogged` reads the request before it answers, so the answer is made for each request and never kept from a build. With Cache Components on, as in a new project, any part of a page that reads the request must render inside `<Suspense>`, or Next.js refuses to build the catch-all. Without Cache Components, export `Missing` itself as the page. A not-found answered while the page renders is sent with status 200 and a `noindex` tag rather than a 404, as Next.js answers every request-time not-found under Cache Components; it is logged either way. A site with an optional catch-all at its root (`app/[[...slug]]`) has no addresses left for this one: pass the helper to that route instead.
 
 #### With Next.js's `global-not-found` page
 
@@ -3014,8 +3027,17 @@ export async function generateMetadata({
   return seoMetadata(`/integrations/${name}`);
 }
 
-export default function IntegrationPage() {
-  return <h1>Integration</h1>;
+// Under Cache Components a page waits for its address, so the route says it may:
+// https://nextlyhq.com/docs/guides/routing-and-seo#let-a-route-wait-for-its-address
+export const instant = false;
+
+export default async function IntegrationPage({
+  params,
+}: {
+  params: Promise<{ name: string }>;
+}) {
+  const { name } = await params;
+  return <h1>{name}</h1>;
 }
 ```
 

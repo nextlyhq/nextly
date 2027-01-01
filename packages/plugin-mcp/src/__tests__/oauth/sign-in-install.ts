@@ -21,6 +21,7 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
+  type CreateTestNextlyOptions,
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
@@ -39,6 +40,7 @@ import type {
 } from "../../oauth/sign-in/parts";
 import { buildMcpPlugin } from "../../plugin";
 import { ownerOf, permissionId, type Handlers } from "../helpers";
+import type { KeptSite } from "../scratch-database";
 
 export const HOST = "cms.example.com";
 export const ISSUER: string = `https://${HOST}`;
@@ -59,22 +61,23 @@ export const CHALLENGE: string = createHash("sha256")
 const CSRF = "c".repeat(64);
 
 /** What the site holds: what a person may let an app into. */
-const CONTENT = {
-  collections: ["posts", "pages"].map(slug =>
-    defineCollection({
-      slug,
-      labels: { singular: slug, plural: `All ${slug}` },
-      fields: [text({ name: "title" })],
-    })
-  ),
-  singles: [
-    defineSingle({
-      slug: "homepage",
-      label: { singular: "Home page" },
-      fields: [text({ name: "title" })],
-    }),
-  ],
-};
+export const CONTENT: Pick<CreateTestNextlyOptions, "collections" | "singles"> =
+  {
+    collections: ["posts", "pages"].map(slug =>
+      defineCollection({
+        slug,
+        labels: { singular: slug, plural: `All ${slug}` },
+        fields: [text({ name: "title" })],
+      })
+    ),
+    singles: [
+      defineSingle({
+        slug: "homepage",
+        label: { singular: "Home page" },
+        fields: [text({ name: "title" })],
+      }),
+    ],
+  };
 
 /** The least a person can allow: to read one collection. */
 export const READ_POSTS: { level: "read"; collections: string[] } = {
@@ -124,22 +127,23 @@ class WatchedRecorder implements ConnectionRecorder {
     this.connections.set(connection.connectionId, connection);
   }
 
-  othersOf: ConnectionRecorder["othersOf"] = (ctx, connectionId) =>
-    connectionRecorder.othersOf(ctx, connectionId);
+  stands: ConnectionRecorder["stands"] = (ctx, connectionId) =>
+    connectionRecorder.stands(ctx, connectionId);
 
-  pickedUp: ConnectionRecorder["pickedUp"] = (ctx, connectionId, endsAt) =>
-    connectionRecorder.pickedUp(ctx, connectionId, endsAt);
+  renewed: ConnectionRecorder["renewed"] = (ctx, connectionId, ends) =>
+    connectionRecorder.renewed(ctx, connectionId, ends);
 
-  ended: ConnectionRecorder["ended"] = (ctx, connectionId, blockId) =>
-    connectionRecorder.ended(ctx, connectionId, blockId);
+  ended: ConnectionRecorder["ended"] = (ctx, connectionId, because) =>
+    connectionRecorder.ended(ctx, connectionId, because);
+
+  endAll: ConnectionRecorder["endAll"] = (ctx, which) =>
+    connectionRecorder.endAll(ctx, which);
+
+  endBeyondMost: ConnectionRecorder["endBeyondMost"] = (ctx, connectionId) =>
+    connectionRecorder.endBeyondMost(ctx, connectionId);
 
   lastShown: ConnectionRecorder["lastShown"] = (ctx, userId, clientId) =>
     connectionRecorder.lastShown(ctx, userId, clientId);
-  connectionsUnder: ConnectionRecorder["connectionsUnder"] = (ctx, blockId) =>
-    connectionRecorder.connectionsUnder(ctx, blockId);
-
-  connectionsOf: ConnectionRecorder["connectionsOf"] = (ctx, clientId) =>
-    connectionRecorder.connectionsOf(ctx, clientId);
 
   async discard(ctx: PluginRouteContext, connectionId: string): Promise<void> {
     await connectionRecorder.discard(ctx, connectionId);
@@ -200,12 +204,26 @@ export async function endInstall(): Promise<void> {
 
 /**
  * Boot an install with every sign-in part, `parts` in place of the usual
- * ones, on a site configured at `address`, or with no address when null.
+ * ones, on a site configured at `address`, or with no address when null. On a
+ * database of its own, or on `kept`: as it was left by a start whose owner
+ * `ownerId` names, or empty. With {@link CONTENT}, or `content` in its place.
  */
 export async function bootSignIn(
   dialect: TestDialect,
   parts: Partial<SignInParts> = {},
-  address: string | null = ISSUER
+  address: string | null = ISSUER,
+  {
+    kept,
+    ownerId: known,
+    content = CONTENT,
+  }: {
+    kept?: KeptSite;
+    ownerId?: string;
+    content?: Pick<
+      CreateTestNextlyOptions,
+      "collections" | "singles" | "localization"
+    >;
+  } = {}
 ): Promise<SignInInstall> {
   vi.stubEnv("NEXT_PUBLIC_APP_URL", address ?? undefined);
   const recorder = new WatchedRecorder();
@@ -232,17 +250,14 @@ export async function bootSignIn(
       consentPage: CONSENT_PAGE,
       fetchDocument,
       storageHosts: () => ["media.example.org"],
-      doorTakesPasses: true,
-      holdToCeiling: async () => {
-        throw new Error("no door here takes a pass");
-      },
       ...parts,
     }
   );
   let captured: PluginContext | undefined;
   const handle = await createTestNextly({
     dialect,
-    ...CONTENT,
+    ...kept,
+    ...content,
     pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
     plugins: [
       {
@@ -259,10 +274,12 @@ export async function bootSignIn(
   if (captured === undefined || passes === undefined) {
     throw new Error("the plugin did not start with its passes");
   }
-  const ownerId = await ownerOf(handle);
+  const ownerId = known ?? (await ownerOf(handle));
   const handlers = createDynamicHandlers();
   const owner = await sessionOf(ownerId, "owner@example.com");
-  await siteOpens({ handlers, owner }, "off", "drafts");
+  if (known === undefined) {
+    await siteOpens({ handlers, owner }, "off", "drafts");
+  }
   return {
     handle,
     ctx: captured,
@@ -616,7 +633,10 @@ export async function connected(
   };
 }
 
-/** Whether the door would take `accessToken`, and if not, why core refuses it. */
+/**
+ * Whether the door is to take `accessToken`, and if not, why: core's refusal,
+ * or `ended` for one core still takes whose connection is ended on record.
+ */
 export async function standing(
   install: SignInInstall,
   accessToken: string
@@ -624,7 +644,13 @@ export async function standing(
   const checked = await install.passes.check(accessToken, {
     audience: RESOURCE,
   });
-  return checked.ok ? "stands" : checked.reason;
+  if (!checked.ok) return checked.reason;
+  return (await connectionRecorder.stands(
+    install.ctx as PluginRouteContext,
+    checked.pass.connectionId
+  ))
+    ? "stands"
+    : "ended";
 }
 
 /** An app added by hand that returns to this computer. */

@@ -1,46 +1,77 @@
 /**
  * The record of which person connected which AI app, in `mcp__connections`.
  *
- * Core holds a connection's pass and is the one that refuses it. The record is
- * what a person or a site owner reads and ends connections by, so it errs one
- * way only: a connection is recorded before its pass is made and marked ended
- * after its pass has ended. One that failed part way is still listed as
- * standing, and ending it again finishes it; none stands unlisted.
+ * Core holds a connection's pass, and this record decides whether it may be
+ * used: a connection marked ended here is over at every address of the site,
+ * whichever one it was made or ended at. Core ends a pass only for the address
+ * that issued it, so a preview site on the same database could otherwise go on
+ * serving an app the site has blocked. The token endpoint asks the record each
+ * time an app renews (`oauth/sign-in/token.ts`), and the endpoint asks it
+ * before every call ({@link connectionRecorder}`.stands`). So a connection is marked
+ * ended first, in one statement for all it is about, and its passes are ended
+ * after it.
+ *
+ * A connection is recorded before its pass is made, so none stands unlisted.
  *
  * @module connections/recorder
  */
-import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import {
+  asc,
   count,
   desc,
   eq,
   gt,
   inArray,
+  isNotNull,
   isNull,
   or,
 } from "@nextlyhq/plugin-sdk/db";
+import type { InferRow } from "@nextlyhq/plugin-sdk/schema";
 
 import { allOf, clientKeyOf } from "../oauth/registry";
-import type { ConnectionRecorder } from "../oauth/sign-in/parts";
+import type {
+  ConnectionRecorder,
+  ConnectionsToEnd,
+} from "../oauth/sign-in/parts";
 import { blockedApps, connections } from "../schema/tables";
 
 type Condition = ReturnType<typeof eq>;
 type SQLWrapper = Extract<Parameters<typeof inArray>[1], { getSQL(): unknown }>;
+type Db = PluginContext["db"];
 
-/** The connections `which` names that still stand: not ended, by us or by time. */
-function standing(ctx: PluginRouteContext, ...which: Condition[]) {
-  const table = ctx.db.table(connections);
-  const inTime = or(isNull(table.endsAt), gt(table.endsAt, new Date()));
-  return ctx.db
-    .select(connections)
-    .where(
-      allOf(
-        isNull(table.endedAt),
-        ...which,
-        ...(inTime === undefined ? [] : [inTime])
-      )
+/** Either condition, as one. */
+function anyOf(first: Condition, second: Condition): Condition {
+  return or(first, second) ?? first;
+}
+
+/** Not ended at `now`: not by us, nor by the time its pass has. */
+function standingAt(db: Db, now: Date): Condition {
+  const table = db.table(connections);
+  return allOf(
+    isNull(table.endedAt),
+    anyOf(isNull(table.endsAt), gt(table.endsAt, now)),
+    anyOf(isNull(table.unusedEndsAt), gt(table.unusedEndsAt, now))
+  );
+}
+
+/** How long the code of a connection just allowed can be exchanged. */
+export const CODE_LIFETIME_MS: number = 10 * 60_000;
+
+/**
+ * The connections that count for people, at `now`: those that stand, but for
+ * one that was allowed and never picked up once its code is over. The one rule
+ * for whoever shows or counts connections.
+ */
+export function countingAt(db: Db, now: Date): Condition {
+  const table = db.table(connections);
+  return allOf(
+    standingAt(db, now),
+    anyOf(
+      isNotNull(table.pickedUpAt),
+      gt(table.createdAt, new Date(now.getTime() - CODE_LIFETIME_MS))
     )
-    .all();
+  );
 }
 
 /** No connection outlasts this, as core ends each 90 days after its consent. */
@@ -57,14 +88,14 @@ interface Query extends SQLWrapper {
 }
 
 /** What `ctx.db` itself has no words for: a count per group, a query in another. */
-const builderOf = (db: PluginContext["db"]) => db.raw as unknown as Builder;
+const builderOf = (db: Db) => db.raw as unknown as Builder;
 
 /**
  * The client keys of every app with a connection that may still stand at
  * `now`, as a query to put in another one's condition. A connection never
  * noted as picked up may have been, so it counts for as long as any can last.
  */
-export function clientsInUse(db: PluginContext["db"], now: Date): SQLWrapper {
+export function clientsInUse(db: Db, now: Date): SQLWrapper {
   const table = db.table(connections);
   const lasting = or(
     gt(table.endsAt, now),
@@ -81,9 +112,44 @@ export function clientsInUse(db: PluginContext["db"], now: Date): SQLWrapper {
     );
 }
 
+/**
+ * The connections `which` names. Those of a block are read off the block in
+ * the same statement, so once it is lifted they are none: whoever read the
+ * block a while ago ends nothing made since.
+ */
+function named(db: Db, which: ConnectionsToEnd): Condition {
+  const { clientKey } = db.table(connections);
+  if ("clientId" in which) return eq(clientKey, clientKeyOf(which.clientId));
+  const block = db.table(blockedApps);
+  return inArray(
+    clientKey,
+    builderOf(db)
+      .select({ key: block.clientKey })
+      .from(block)
+      .where(eq(block.id, which.blockId))
+  );
+}
+
+/**
+ * How many passes are ended at core in the request that ends their
+ * connections. The rest are over all the same: each is refused when it is next
+ * used, and ends unused otherwise.
+ */
+const PASSES_AT_ONCE = 100;
+
+/** The most connections one person may have to one app. */
+export const MOST_PER_APP = 10;
+
+/** When a connection was last renewed, or made where it never was. */
+const lastRenewed = (row: InferRow<typeof connections>): number =>
+  (row.renewedAt ?? row.createdAt).getTime();
+
 /** Keeps the record of connections in the plugin's own table. */
 export const connectionRecorder: ConnectionRecorder = {
-  async record(ctx, { connectionId, userId, app, ceiling, resource }) {
+  async record(
+    ctx,
+    { connectionId, userId, app, ceiling, resource, onThisComputer }
+  ) {
     await ctx.db.insert(connections, {
       connectionId,
       userId,
@@ -95,51 +161,125 @@ export const connectionRecorder: ConnectionRecorder = {
       level: ceiling.level,
       collections: JSON.stringify(ceiling.collections),
       resource,
+      onThisComputer,
       createdAt: new Date(),
     });
   },
 
-  async othersOf(ctx, connectionId) {
-    const table = ctx.db.table(connections);
-    const own = await ctx.db
-      .select(connections)
-      .where(eq(table.connectionId, connectionId))
-      .first();
-    // Ended since it was recorded, or gone with the person's account.
-    if (own === null || own.endedAt !== null) return null;
-    const all = await standing(
-      ctx,
-      eq(table.userId, own.userId),
-      eq(table.clientKey, own.clientKey)
-    );
-    return {
-      earlier: all.filter(row => row.id < own.id).map(row => row.connectionId),
-      later: all.some(row => row.id > own.id),
-    };
+  async stands(ctx, connectionId) {
+    const row = await rowOf(ctx, connectionId);
+    return row !== null && row.endedAt === null;
   },
 
-  async pickedUp(ctx, connectionId, endsAt) {
+  async renewed(ctx, connectionId, { passEndsAt, unusedEndsAt }) {
+    const row = await rowOf(ctx, connectionId);
+    if (row === null || row.endedAt !== null) return "ended";
+    const now = new Date();
     const table = ctx.db.table(connections);
-    await ctx.db
-      .update(connections, { pickedUpAt: new Date(), endsAt })
-      .where(
-        allOf(eq(table.connectionId, connectionId), isNull(table.pickedUpAt))
-      );
-  },
-
-  async ended(ctx, connectionId, blockId) {
-    const table = ctx.db.table(connections);
-    await ctx.db
+    const changed = await ctx.db
       .update(connections, {
-        endedAt: new Date(),
-        endedByBlock: blockId ?? null,
+        pickedUpAt: row.pickedUpAt ?? now,
+        renewedAt: now,
+        endsAt: passEndsAt,
+        unusedEndsAt,
       })
       .where(
         allOf(eq(table.connectionId, connectionId), isNull(table.endedAt))
       );
+    // No row changed: it was ended since it was read, or a database that
+    // counts only rows whose values differ was given the same ones again.
+    if (
+      changed === 0 &&
+      !(await connectionRecorder.stands(ctx, connectionId))
+    ) {
+      return "ended";
+    }
+    return row.pickedUpAt === null ? "first" : "again";
   },
 
-  async lastShown(ctx, userId, clientId) {
+  async ended(ctx, connectionId, because) {
+    const table = ctx.db.table(connections);
+    const changed = await ctx.db
+      .update(connections, { endedAt: new Date(), endedBecause: because })
+      .where(
+        allOf(eq(table.connectionId, connectionId), isNull(table.endedAt))
+      );
+    return changed > 0;
+  },
+
+  async endAll(ctx, which) {
+    const { db } = ctx;
+    const now = new Date();
+    const theirs = named(db, which);
+    const passes = await db
+      .select(connections)
+      .where(allOf(theirs, standingAt(db, now)))
+      .orderBy(asc(db.table(connections).id))
+      .limit(PASSES_AT_ONCE)
+      .all();
+    if ("blockId" in which) {
+      // Named by the block only where someone lost a connection by it.
+      await db
+        .update(connections, {
+          endedAt: now,
+          endedBecause: "blocked",
+          endedByBlock: which.blockId,
+        })
+        .where(allOf(theirs, countingAt(db, now)));
+    }
+    await db
+      .update(connections, {
+        endedAt: now,
+        endedBecause: "blockId" in which ? "blocked" : "removed",
+      })
+      .where(allOf(theirs, isNull(db.table(connections).endedAt)));
+    return passes.map(row => row.connectionId);
+  },
+
+  async endBeyondMost(ctx, connectionId) {
+    const own = await rowOf(ctx, connectionId);
+    if (own === null) return [];
+    const table = ctx.db.table(connections);
+    const held = await ctx.db
+      .select(connections)
+      .where(
+        allOf(
+          eq(table.userId, own.userId),
+          eq(table.clientKey, own.clientKey),
+          isNotNull(table.pickedUpAt),
+          standingAt(ctx.db, new Date())
+        )
+      )
+      .all();
+    const longestUnused = held
+      .filter(row => row.id !== own.id)
+      .sort((a, b) => lastRenewed(a) - lastRenewed(b) || a.id - b.id);
+    const over = longestUnused.slice(
+      0,
+      Math.max(0, held.length - MOST_PER_APP)
+    );
+    const ended = [];
+    for (const row of over) {
+      const { connectionId: id, userId } = row;
+      try {
+        // Whoever ends it first, of two at the same moment, answers for it.
+        if (await connectionRecorder.ended(ctx, id, "replaced")) {
+          ended.push({ connectionId: id, userId });
+        }
+      } catch (error) {
+        // It is still over the most, so the next pick-up ends it. The caller
+        // hears of the others, which are ended.
+        ctx.logger.error("An AI app's connection over the most still stands", {
+          reason: "mcp-connection-not-replaced",
+          connectionId: id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return ended;
+  },
+
+  lastShown(ctx, userId, clientId) {
     const table = ctx.db.table(connections);
     return ctx.db
       .select(connections)
@@ -159,29 +299,27 @@ export const connectionRecorder: ConnectionRecorder = {
       .delete(connections)
       .where(eq(table.connectionId, connectionId));
   },
-
-  async connectionsOf(ctx, clientId) {
-    const table = ctx.db.table(connections);
-    const rows = await standing(
-      ctx,
-      eq(table.clientKey, clientKeyOf(clientId))
-    );
-    return rows.map(row => row.connectionId);
-  },
-
-  async connectionsUnder(ctx, blockId) {
-    const block = ctx.db.table(blockedApps);
-    const blocked = builderOf(ctx.db)
-      .select({ key: block.clientKey })
-      .from(block)
-      .where(eq(block.id, blockId));
-    const rows = await standing(
-      ctx,
-      inArray(ctx.db.table(connections).clientKey, blocked)
-    );
-    return rows.map(row => row.connectionId);
-  },
 };
+
+/**
+ * The host that published the details of the app a connection is for, which was
+ * checked when it signed in; null for an app added by hand, and for none.
+ */
+export async function appHostOf(
+  ctx: PluginContext,
+  connectionId: string
+): Promise<string | null> {
+  return (await rowOf(ctx, connectionId))?.appHost ?? null;
+}
+
+/** The row of a connection, ended or not; null for none. */
+function rowOf(ctx: PluginContext, connectionId: string) {
+  const table = ctx.db.table(connections);
+  return ctx.db
+    .select(connections)
+    .where(eq(table.connectionId, connectionId))
+    .first();
+}
 
 /**
  * How many different people each of these blocks disconnected: counted by the

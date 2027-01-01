@@ -15,7 +15,7 @@
  * @module plugins/database/plugin-transaction-link
  */
 
-import { AsyncResource } from "node:async_hooks";
+import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
@@ -83,6 +83,21 @@ interface TransactionScopeView {
 
 const links = new WeakMap<object, LinkedTransaction>();
 
+/**
+ * The plugin transactions whose own work the calling flow is inside: work a
+ * `run` or a contained run of that transaction is running. A contained run
+ * waits until the transaction's other work has finished, so one asked from
+ * inside such work would wait for the work it is part of, which waits for
+ * it, and never start. It is refused at once instead (`runContained`).
+ */
+const insideWorkOf = new AsyncLocalStorage<ReadonlySet<object>>();
+
+/** Run `work` as the work of the transaction behind `surface`; see {@link insideWorkOf}. */
+function asWorkOf<R>(surface: object, work: () => Promise<R>): Promise<R> {
+  const outer = insideWorkOf.getStore();
+  return insideWorkOf.run(new Set([...(outer ?? []), surface]), work);
+}
+
 /** Savepoint names, unique within a process so nested ones never collide. */
 let savepointSequence = 0;
 
@@ -117,13 +132,22 @@ export function linkPluginTransaction(
     // the call is made: a transaction cannot finish in between.
     async run<R>(work: (tx: TransactionContext) => Promise<R>): Promise<R> {
       scope.assertOpen();
-      return scope.track(work(tx));
+      return scope.track(asWorkOf(surface, () => work(tx)));
     },
     async runContained<R>(
       work: (tx: TransactionContext) => Promise<R>
     ): Promise<R> {
       scope.assertOpen();
-      const turn = lastContained.then(() => runUnderSavepoint(tx, scope, work));
+      // Asked from inside work this transaction is already running, it would
+      // wait for that work, which waits for it: refused, never waited for.
+      if (insideWorkOf.getStore()?.has(surface)) {
+        throw containedInsideItsOwnWorkError();
+      }
+      const turn = lastContained.then(() =>
+        runUnderSavepoint(tx, scope, inner =>
+          asWorkOf(surface, () => work(inner))
+        )
+      );
       lastContained = turn.catch(() => undefined);
       return scope.track(turn, "contained");
     },
@@ -182,6 +206,21 @@ async function runUnderSavepoint<R>(
   }
   await tx.releaseSavepoint(name);
   return result;
+}
+
+/**
+ * Why a contained run is refused when it was asked from inside work its own
+ * transaction is running (`insideWorkOf`): it would wait for that work to
+ * finish, and that work for it, so it would never start.
+ */
+function containedInsideItsOwnWorkError(): NextlyError {
+  return NextlyError.internal({
+    logContext: {
+      reason: "plugin-transaction-contained-inside-its-own-work",
+      detail:
+        "A contained core write was asked from inside work already running on the same plugin transaction, which it would wait for and never start.",
+    },
+  });
 }
 
 /**

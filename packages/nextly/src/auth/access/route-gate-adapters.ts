@@ -1129,21 +1129,29 @@ export async function callerHoldsAny(
  * action and the resource the slug names. A key holds it by its own
  * permissions alone; a signed-in user is asked as a
  * capability cell asks one, a rule's filter counting as the permission held.
+ *
+ * With `executor`, a signed-in user's roles and permissions are read on it:
+ * the database of the installation that asks, for work which may outlive the
+ * registration the process's own lookups follow.
  */
 export function holdsPermissionAnswer(
   slug: string,
   caller: ReadAccessCaller,
-  rules: RouteRules
+  rules: RouteRules,
+  executor?: unknown
 ): Promise<boolean> {
   // The slug is the subject, so a dashboard deciding many widgets at once
   // still says what deviated in deciding each.
-  return aboutSubject(slug, () => heldPermission(slug, caller, rules));
+  return aboutSubject(slug, () =>
+    heldPermission(slug, caller, rules, executor)
+  );
 }
 
 async function heldPermission(
   slug: string,
   caller: ReadAccessCaller,
-  rules: RouteRules
+  rules: RouteRules,
+  executor?: unknown
 ): Promise<boolean> {
   if (!caller.userId || !slug) return false;
   const { action, resource } = parsePermissionSlug(slug);
@@ -1173,7 +1181,14 @@ async function heldPermission(
   // Holding a permission is a hint of what the caller may do, as a capability
   // cell is: a lock's release and the dashboard's offers read a filter as the
   // permission held, and the write itself applies the filter.
-  return sessionAnswer(caller.userId, action, resource, rules, "cell");
+  return sessionAnswer(
+    caller.userId,
+    action,
+    resource,
+    rules,
+    "cell",
+    executor
+  );
 }
 
 /**
@@ -1189,7 +1204,7 @@ async function sessionAnswer(
   resource: string,
   rules: RouteRules,
   readFilter: "some-entries" | "cell",
-  /** The caller's transaction, as {@link gateVerdict} is handed it. */
+  /** What the lookups read on, as {@link gateVerdict} is handed it. */
   executor?: unknown
 ): Promise<boolean> {
   const caller: GateCaller = { userId };

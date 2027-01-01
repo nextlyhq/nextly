@@ -6,9 +6,8 @@
  * would be asked a plain y/N, or answered by `--yes`.
  *
  * The tables are written from what each handler does, not copied from its declaration: they are
- * the second, independent statement. Core lists no content or media operation yet, so both are
- * empty today, and the catalog check then fails as soon as one is added without a row here. The
- * controls show each kind of problem reported on a list where the answer is known.
+ * the second, independent statement. The catalog check fails as soon as one is added without a
+ * row here. The controls show each kind of problem reported on a list where the answer is known.
  */
 import { describe, expect, it } from "vitest";
 
@@ -20,10 +19,26 @@ import { assembleOperationList } from "../list";
 import { readOperation, writeOperation } from "./fixtures";
 
 /** Core's content and media operations whose handler deletes rows, by ID. */
-const DELETES_ROWS: readonly string[] = [];
+const DELETES_ROWS: readonly string[] = [
+  // Deletes the media item's row, and its files in storage.
+  "media.delete",
+];
 
 /** Core's content and media operations whose handler deletes no row, by ID. */
-const DELETES_NO_ROWS: readonly string[] = [];
+const DELETES_NO_ROWS: readonly string[] = [
+  // Read the media library.
+  "media.list",
+  "media.get",
+  // Adds a media item's row, and sets its caption and tags.
+  "media.upload",
+  // Read a collection's entries, and one entry or a Single.
+  "content.list",
+  "content.get",
+  // Create an entry, and change one or a Single: a list's rows that are named go from its column.
+  // The change declares destroys all the same: asked to, it writes over a draft's text for good.
+  "content.create",
+  "content.update",
+];
 
 /** What of an operation the check reads. */
 type Checked = Pick<

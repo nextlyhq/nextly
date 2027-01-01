@@ -11,7 +11,6 @@
  * on the server `TEST_POSTGRES_URL` or `TEST_MYSQL_URL` names, and drops.
  */
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -25,10 +24,12 @@ import {
 import { createAdapter } from "nextly/database";
 import { describe, expect, it } from "vitest";
 
+import { scratchDatabase } from "../__tests__/scratch-database";
+
 const run = promisify(execFile);
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** What the migrations must create: each table's columns, as SQL names them. */
+/** What the migration must create: each table's columns, as SQL names them. */
 const APPS_COLUMNS = [
   "client_id",
   "client_key",
@@ -56,12 +57,16 @@ const CONNECTIONS_COLUMNS = [
   "created_at",
   "details_hash",
   "ended_at",
+  "ended_because",
   "ended_by_block",
   "ends_at",
   "id",
   "level",
+  "on_this_computer",
   "picked_up_at",
+  "renewed_at",
   "resource",
+  "unused_ends_at",
   "user_id",
 ];
 
@@ -76,40 +81,6 @@ const BLOCKED_APPS_COLUMNS = [
 ];
 
 type Adapter = Awaited<ReturnType<typeof createAdapter>>;
-
-/** A database for this test on `dialect`: its URL, and how to give it back. */
-async function scratchDatabase(
-  dialect: TestDialect,
-  scratch: string
-): Promise<{ url: string; drop: () => Promise<void> }> {
-  if (dialect === "sqlite") {
-    return {
-      url: `file:${join(scratch, "site.sqlite")}`,
-      drop: async () => {},
-    };
-  }
-  const serverUrl =
-    dialect === "postgresql"
-      ? process.env.TEST_POSTGRES_URL
-      : process.env.TEST_MYSQL_URL;
-  if (serverUrl === undefined) throw new Error(`${dialect} is not configured`);
-  // Random, so two runs on one server can never name the same database.
-  const name = `nextly_mcp_mig_${randomBytes(8).toString("hex")}`;
-  const server = await createAdapter({ type: dialect, url: serverUrl });
-  await server.executeQuery(`CREATE DATABASE ${name}`);
-  const url = new URL(serverUrl);
-  url.pathname = `/${name}`;
-  return {
-    url: url.toString(),
-    drop: async () => {
-      try {
-        await server.executeQuery(`DROP DATABASE IF EXISTS ${name}`);
-      } finally {
-        await server.disconnect();
-      }
-    },
-  };
-}
 
 /** The table's column names, and the columns of each of its unique indexes. */
 async function tableShape(
@@ -254,7 +225,7 @@ describe.each(getConfiguredTestDialects())(
           ["migrate"],
           { cwd: scratch, env: environment, timeout: 120_000 }
         );
-        expect(stdout).toContain("Plugin migrations: 4 applied");
+        expect(stdout).toContain("Plugin migrations: 1 applied");
 
         // Read what the command wrote, through an adapter of this test's own.
         const adapter = await createAdapter({

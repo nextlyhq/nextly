@@ -22,6 +22,17 @@
  * (`own-approval-requests`) run as the person, and are handed only the requests of the sign-in the
  * door resolved, so no permission decides which requests are theirs.
  *
+ * Another is judged on the collection or Single its input names: core's own `content.` and
+ * `trash.` operations (`entity`) need the permission for their action on it, made from the parsed
+ * input (`./entity-permission`) and asked of the door (`RunCaller.mayOnEntity`). Someone who lacks
+ * it is told which it is, in the same words whether the name exists or not; only someone who holds
+ * it learns that a name is none of the site's.
+ *
+ * And one is judged by the service it reads through: core's own `workflows.` operations that read
+ * review state (`review-state`) run as the person or the key that asks, and the workflow service
+ * decides, document by document, what that caller may see. Refused here is only an asker who is no
+ * one, so nothing of a document, not even that it exists, is told before the service has decided.
+ *
  * Both exceptions are core's fixed set by operation ID
  * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
  * and a stored permission unless it is a plugin's read of its own data. The
@@ -37,30 +48,40 @@
 import {
   actingPersonNotPermitted,
   localOwnerNotSuperAdmin,
+  onlySomeEntriesPermitted,
 } from "../../cli/errors/areas/local-owner";
 import {
   backgroundRunNotFound,
+  backgroundRunSteerRefused,
+  entityNotFound,
+  entityNotNamed,
   operationDoorRefused,
   operationNeedsPerson,
   operationNotTrusted,
 } from "../../cli/errors/areas/operations";
 import type { CliError } from "../../cli/errors/cli-error";
+import type { RunSteerer } from "../../domains/data/runs/run-kinds";
+import { NextlyError } from "../../errors/nextly-error";
 import type { Door, OperationAccess } from "../definition";
 import type { ListedOperation } from "../list";
 import { longOperationOf, type FollowedRuns } from "../long/runs";
 import {
   DOORS_WITHOUT_PERMISSION,
+  isEntityPermissionAction,
+  mayBeJudgedOnEntity,
   mayFollowBackgroundRuns,
   mayReadOwnApprovalRequests,
+  mayReadReviewState,
   mayRunWithoutPermission,
 } from "../start-up-checks";
 
+import { namedEntityOf } from "./entity-permission";
 import type { RunCaller } from "./request";
 
 /** The part of an operation its access is decided from. */
 type Accessed = Pick<
   ListedOperation,
-  "id" | "source" | "command" | "permission" | "effects"
+  "id" | "source" | "command" | "permission" | "effects" | "level"
 >;
 
 /**
@@ -93,6 +114,12 @@ export const MANAGE_BACKGROUND_JOBS = "manage-background-jobs";
 export interface AccessRunReads {
   kindOf(id: string): Promise<string | null>;
   readonly operations: readonly ListedOperation[];
+  /**
+   * Whether `steerer` may steer the run `id`, by its kind's own steer check
+   * (`DataRuns.maySteer`). Left out only by a door's check before the site's
+   * services start, where no kind is known yet: the run itself asks it.
+   */
+  maySteer?(id: string, steerer: RunSteerer): Promise<boolean>;
 }
 
 /** What a run asks, beyond the operation, the door and who asks: its parsed input, and what it may read. */
@@ -119,7 +146,8 @@ function refused(error: CliError): AccessAnswer {
 
 /**
  * The access a run of `op` through `door`, asked for by `caller`, gets, or
- * the refusal that stops it before anything is read or changed.
+ * the refusal that stops it before anything is read or changed. One switch on
+ * purpose: which kind of permission lets whom through is read in one place.
  */
 export async function accessFor(
   op: Accessed,
@@ -150,6 +178,8 @@ export async function accessFor(
     }
     case "background-run":
       return backgroundRunAccess(op, caller, subject);
+    case "entity":
+      return entityAccess(op, permission.action, caller, subject.input);
     case "own-approval-requests":
       // Read again here, beside the list's check: only core's own `approvals.` operations are
       // handed the caller's requests. They run as the person; which requests are theirs is the
@@ -157,6 +187,12 @@ export async function accessFor(
       return mayReadOwnApprovalRequests(op)
         ? asPerson(op, caller)
         : refused(operationNotTrusted(op.command, "own-approval-requests"));
+    case "review-state":
+      // Read again here, beside the list's check: only core's own `workflows.` operations, whose
+      // service judges the caller the handle names, are let through with no permission named.
+      return mayReadReviewState(op)
+        ? asPerson(op, caller)
+        : refused(operationNotTrusted(op.command, "review-state"));
     case "own-data":
       // A plugin reading its own data needs no stored permission, but it
       // still runs as a person, never as no one.
@@ -204,6 +240,65 @@ function asPerson(op: Accessed, caller: RunCaller): AccessAnswer {
 }
 
 /**
+ * The access of an `entity` operation, core's own `content.` and `trash.` operations alone: a
+ * person who holds the permission for `action` on the collection or Single `input` names.
+ *
+ * The door answers it (`mayOnEntity`), in the order that is safe where it is reached from, and
+ * every answer is worded here: lacking the permission is one refusal, naming it, whether the site
+ * has the name or not. A super-admin holds the permission on any name, so a name the site doesn't
+ * have is an answer of its own, and never lets a run through.
+ */
+async function entityAccess(
+  op: Accessed,
+  action: unknown,
+  caller: RunCaller,
+  input: unknown
+): Promise<AccessAnswer> {
+  // Read again here, beside the list's check, as every kind that grants trust is.
+  if (!mayBeJudgedOnEntity(op) || !isEntityPermissionAction(action)) {
+    return refused(operationNotTrusted(op.command, "entity"));
+  }
+  if (caller.kind !== "person") {
+    return refused(operationNeedsPerson(op.command));
+  }
+  const named = namedEntityOf(action, input);
+  if ("problem" in named) {
+    return refused(entityNotNamed(op.command, named.problem));
+  }
+  if (caller.mayOnEntity === undefined) {
+    // The door's fault, not the person's: it can't say what they may do to the name.
+    throw NextlyError.internal({
+      logContext: { reason: "door-judges-no-entities", operation: op.id },
+    });
+  }
+  const answer = await caller.mayOnEntity(action, {
+    kind: named.kind,
+    slug: named.slug,
+  });
+  switch (answer.kind) {
+    case "may":
+      return asPerson(op, caller);
+    case "not-found":
+      return refused(entityNotFound(op.command, named.slug, answer.found));
+    case "some-entries":
+      return refused(
+        onlySomeEntriesPermitted(
+          caller.person.name,
+          op.command.join(" "),
+          named.permission
+        )
+      );
+    default:
+      // Lacking the permission, and any answer that is none of these.
+      return refused(
+        actingPersonNotPermitted(caller.person.name, op.command.join(" "), [
+          named.permission,
+        ])
+      );
+  }
+}
+
+/**
  * The run ID the input names, or undefined for input that names none (a list of runs). Every
  * operation judged on a run is one of core's `jobs.` operations, and each names its run `id`
  * (`positional: ["id"]`); a new one naming it otherwise would be judged as a list.
@@ -234,6 +329,11 @@ async function mayRun(
  * operations they may run. For the run the input names, its kind is read and judged; for a list,
  * the kinds the person may follow are worked out. Either way through `holds`, as every stored
  * permission is asked.
+ *
+ * An operation that steers the run it names (any that is not a read: `jobs cancel`, `jobs
+ * resume`) then asks the run's kind's own steer check, ON TOP of the follow rule: a person who may
+ * follow the run may still be refused its steering, never the other way round, and a kind that
+ * declares no check is steered by whoever follows it.
  */
 async function backgroundRunAccess(
   op: Accessed,
@@ -247,17 +347,24 @@ async function backgroundRunAccess(
     return refused(operationNeedsPerson(op.command));
   }
   const access: OperationAccess = { kind: "person", person: caller.person };
-  if (await caller.holds(MANAGE_BACKGROUND_JOBS)) {
-    return { kind: "allowed", access, follows: "all" };
-  }
   const id = runIdOf(subject.input);
-  const follows =
-    subject.runs === undefined
+  const follows: FollowedRuns = (await caller.holds(MANAGE_BACKGROUND_JOBS))
+    ? "all"
+    : subject.runs === undefined
       ? []
       : id === undefined
         ? await kindsFollowed(subject.runs, caller)
         : await runFollowed(subject.runs, caller, id);
-  if (follows.length > 0) return { kind: "allowed", access, follows };
+  if (follows === "all" || follows.length > 0) {
+    if (
+      op.level !== "read" &&
+      id !== undefined &&
+      !(await maySteerRun(subject.runs, caller, id))
+    ) {
+      return refused(backgroundRunSteerRefused(op.command, id));
+    }
+    return { kind: "allowed", access, follows };
+  }
   // A run the person may not follow reads as one that does not exist.
   return refused(
     id === undefined
@@ -266,6 +373,23 @@ async function backgroundRunAccess(
         ])
       : backgroundRunNotFound(op.command, id)
   );
+}
+
+/**
+ * Whether `caller` may steer the run `id` by its kind's steer check, where the reads can ask it.
+ * Reads that can't (a door's check before its services start) leave it to the run, which asks
+ * again with the site's run record.
+ */
+async function maySteerRun(
+  runs: AccessRunReads | undefined,
+  caller: Extract<RunCaller, { kind: "person" }>,
+  id: string
+): Promise<boolean> {
+  if (runs?.maySteer === undefined) return true;
+  return runs.maySteer(id, {
+    id: caller.person.id,
+    holds: permission => caller.holds(permission),
+  });
 }
 
 /** The kinds of run `caller` may follow: the IDs of the long operations they may run. */

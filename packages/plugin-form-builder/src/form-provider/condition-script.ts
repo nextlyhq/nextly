@@ -44,7 +44,12 @@ import {
   conditionDependencies,
   fieldsHiddenByCondition,
 } from "../utils/evaluate-conditions";
-import { ANSWER_RULES, coercedAnswer, isBlank } from "../utils/generate-schema";
+import {
+  ANSWER_RULES,
+  coercedAnswer,
+  isBlank,
+  keepsLineBreaks,
+} from "../utils/generate-schema";
 import { OTHER_CHOICE_RULES, postedPicks } from "../utils/other-choice";
 
 import { POSTED_ANSWER_RULES, postedAnswer } from "./posted-answer";
@@ -80,9 +85,9 @@ const stripHtmlTags = ${String(stripHtmlTags)};
 const [conditionPicks] = ${carried(OTHER_CHOICE_RULES, [postedPicks])};
 // A field's answer from its posted values: the server's own.
 const [conditionPosted] = ${carried(POSTED_ANSWER_RULES, [postedAnswer])};
-// An answer coerced by its field's type, and whether one is blank: the
-// server's own.
-const [conditionCoerced, conditionBlank] = ${carried(ANSWER_RULES, [coercedAnswer, isBlank])};
+// An answer coerced by its field's type, whether one is blank, and whether
+// its line breaks are kept: the server's own.
+const [conditionCoerced, conditionBlank, conditionKeepsLines] = ${carried(ANSWER_RULES, [coercedAnswer, isBlank, keepsLineBreaks])};
 // A consent's answer, with the words agreed to: the server's own.
 const [conditionConsent] = ${carried(CONSENT_RULES, [consentAnswerOf])};
 // The forms readied, kept here rather than marked on the page, as the
@@ -156,7 +161,9 @@ function conditionAnswer(type, values) {
   const posted = conditionPosted(type.shape, values);
   if (type.type === "consent") return conditionConsent(posted, { agreementText: type.text });
   const value = conditionCoerced(type.type, posted);
-  return type.clean && typeof value === "string" ? stripHtmlTags(value) : value;
+  return type.clean && typeof value === "string"
+    ? stripHtmlTags(value, { keepLineBreaks: conditionKeepsLines(type.type) })
+    : value;
 }
 // The control the field's refusal is set on, where the browser says it.
 function conditionCarrier(field) {
@@ -291,7 +298,7 @@ function judgeConditionsOnce(form) {
     if (!field.slotId) continue;
     const holder = conditionHolder(field);
     if (hidden.has(field.name)) {
-      rules.push(holder + "{display:none!important}");
+      rules.push(holder + "{display:none!important}"); // design-lint-ok: hidden whatever display the site gives the field
       conditionHide(field);
       continue;
     }

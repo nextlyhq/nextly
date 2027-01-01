@@ -611,7 +611,7 @@ export default defineConfig({
 - **A failed migration** is logged with its reason and the app continues (it does not crash the
   process); resolve with `nextly migrate`. A lock still held after waiting, or a table kept busy,
   refuses the start instead: the app would otherwise serve a schema it cannot account for.
-- Tune lock takeover with `db.migrateLockTtlSeconds` (default **900s**).
+- Tune lock takeover with `db.migrateLockTtlSeconds` (default **120s**).
 
 > **Serverless caveat.** Running migrations on boot adds work to cold starts. On
 > platforms with many short-lived instances (e.g. Vercel), prefer the CI patterns
@@ -750,6 +750,8 @@ its file returns it is never run again and is checked against its recorded check
 `nextly migrate:status` lists it as `applied (file removed)`, as information, where an applied
 migration whose file is gone with no removal recorded shows as `applied (file missing)`. The
 `--json` output carries the same value in `status`.
+A plugin's migration (`--plugin <name>`) that belongs to a part of the plugin your configuration
+leaves off shows as `applied (part off)`: its tables are kept, and nothing is missing.
 
 With [`db.runMigrationsOnBoot`](#pattern-4-run-migrations-on-boot-opt-in), an older build's start
 stops its migrations the same way, before writing anything, but goes on starting: it logs a
@@ -883,8 +885,8 @@ With [`db.runMigrationsOnBoot`](#pattern-4-run-migrations-on-boot-opt-in), the s
 What a production start still writes is its own upkeep, none of which compares your build with
 the database:
 
-- the [setup token](/docs/guides/deployment#the-first-administrator), made while the install has
-  no administrator and cleared once it has one;
+- the [setup token](/docs/guides/deployment#the-first-administrator), cleared once the install
+  has an administrator (a start never makes one);
 - stored secrets sealed again under the current `NEXTLY_SECRET`, before any plugin starts;
 - on SQLite, the database file's journal mode;
 - after the start, the built-in email templates and, on SQLite, a one-time repair of timestamps
@@ -978,6 +980,18 @@ migration `nextly migrate:create` writes after the upgrade creates those tables 
 that already has a migration history; for one whose starts made only some of its tables, write
 the migration for them with `nextly migrate:create` and record it as applied, without running
 it, with `nextly migrate:resolve --applied <file>`.
+
+Any other site whose tables no migration made, as with `db:sync`, may take the baseline before the
+upgrade or after it. Before is the safer order, since the build that made the tables describes their
+columns. After it, `migrate:baseline` records the tables as the database holds them, and refuses
+where a translations table holds a column the upgraded configuration no longer describes. The refusal
+lists those columns by table, and writes neither files nor history. Go back to the release you came
+from, take the baseline there, and upgrade again.
+
+One case is not refused. Where the upgraded configuration leaves a collection, Single or field group
+with nothing translated, or no longer has it, the baseline leaves its translations table out and says
+nothing. Your database keeps the table, but one built from the files doesn't get it. Take the baseline
+before the upgrade there.
 
 ### The schema version a production start checks
 
@@ -2105,9 +2119,10 @@ Each run also records which tables the plugin owns and which columns,
 indexes, keys and checks its modules added to other owners' tables, so an
 install run again after one that stopped part way records whatever that run
 did not.
-`nextly plugins install --all` runs it for every enabled plugin in your config,
-in dependency order, and stops at the first that fails; a disabled plugin is
-skipped and named.
+`nextly plugins install --all` runs it for every plugin in your config, in
+dependency order, and stops at the first that fails. For a disabled plugin,
+`--all` and an install by name apply its migration modules only, so the
+production boot finds its tables.
 
 That makes the build the place to run it, against the database the build
 targets. A project from `create-nextly-app` does so already: its `build`

@@ -8,7 +8,10 @@
  * configuration would tell it (`withRuleContextOf`), and the languages the command writes. A rule
  * that answers with a filter allows only the entries it matches, which a command cannot narrow
  * its work to, so a command treats that answer as a refusal, as the gate refuses any asker that
- * cannot apply one.
+ * cannot apply one. The one exception is a read of a collection whose need says so
+ * (`someEntries`): every read of that work goes through a handle checked as the person, which
+ * applies the filter, so the filter means yes, for the entries it matches. Never a write: one under
+ * a filter names no entry here, so a yes would let the person act past the filter.
  *
  * A system permission (`delete-media`) has no code rule, and is asked as stored, with the
  * super-admin bypass (`hasPermission` on the command's connection and its dialect).
@@ -113,7 +116,8 @@ export function withAccessContext<T>(
  * `languages` (one language a command writes, kept under its own name: a restore writes archived
  * values under the language they were archived in, so one the site no longer configures is
  * judged as every language, never as the default it would resolve to), or every language where
- * it names none.
+ * it names none. With `asksSomeEntries`, a collection's read rule that answers with a filter
+ * allows the read (`CommandNeed`'s `someEntries`).
  */
 async function mayAct(
   adapter: DrizzleAdapter,
@@ -121,7 +125,8 @@ async function mayAct(
   action: AccessOperation,
   entity: EntityRef,
   rules: EntityRules,
-  languages?: string | readonly string[]
+  languages?: string | readonly string[],
+  asksSomeEntries?: boolean
 ): Promise<boolean> {
   const db = adapter.getDrizzle();
   const { dialect } = adapter.getCapabilities();
@@ -146,6 +151,7 @@ async function mayAct(
           principal: null,
           executor: db,
           rules,
+          asksSomeEntries,
           // Read from the command's own database, with its dialect's tables.
           permissionWithoutService: () =>
             hasPermission(person.userId, action, entity.slug, db, dialect),
@@ -186,7 +192,8 @@ export function unmetNeeds(
               need.action,
               need.entity,
               rules,
-              need.languages
+              need.languages,
+              need.someEntries
             );
       const slugs =
         need.kind === "system"
@@ -203,6 +210,31 @@ export function unmetNeeds(
     }
     return unmet;
   });
+}
+
+/**
+ * Whether `person` may take `action`, a write, on some entries of `collection`, which its own rule
+ * names by a filter: for the words of a refusal alone. It allows nothing, since a write under a
+ * filter names no entry here.
+ */
+export function mayOnSomeEntries(
+  adapter: DrizzleAdapter,
+  person: Pick<ResolvedPerson, "userId">,
+  action: AccessOperation,
+  collection: string,
+  config: RuleContextConfig
+): Promise<boolean> {
+  return withAccessContext(adapter, config, () =>
+    mayAct(
+      adapter,
+      person,
+      action,
+      { kind: "collection", slug: collection },
+      entityRulesOf(config),
+      undefined,
+      true
+    )
+  );
 }
 
 /** Whether `person` holds any one of `grants`, each asked as stored, with the super-admin bypass. */

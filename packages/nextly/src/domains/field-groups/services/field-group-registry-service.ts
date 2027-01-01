@@ -27,7 +27,10 @@ import {
   type RecordedWriteOptions,
 } from "../../collections/services/collection-registry-service";
 import type { TeardownAdapter } from "../../collections/services/teardown-adapter-in-transaction";
-import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import {
+  cachedRegistryRow,
+  clearRegistryRowCache,
+} from "../../dynamic-collections/services/collection-row-cache";
 import { teardownEntityI18n } from "../../i18n/migration/teardown-entity-i18n";
 import type { BuilderSaveSetup } from "../../schema/builder-save/collection-save";
 import type { SettledSave } from "../../schema/builder-save/settle-left-save";
@@ -37,6 +40,7 @@ import {
   schemaHashesMatch,
 } from "../../schema/services/schema-hash";
 import { isConfigOwnedSource } from "../../webhooks/recording-provenance";
+import { columnsNamedApart } from "../columns-named-apart";
 import {
   lookingUpRegistry,
   notedRegistryName,
@@ -442,6 +446,18 @@ export class FieldGroupRegistryService extends BaseRegistryService<
   }
 
   /**
+   * Every field group, oldest first, from the registry cache outside a
+   * transaction (`getAllRecordsForRead`): for a read that decides no write,
+   * as `getAllCollectionsForRead` is for collections. A write decides from
+   * `getAllComponents`, which reads them as stored.
+   */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async getAllComponentsForRead(): Promise<DynamicFieldGroupRecord[]> {
+    return this.lookingUp(undefined, () => this.getAllRecordsForRead());
+  }
+
+  /**
    * Every stored field group with only its slug and fields read, as stored rather than cached:
    * what a save's cycle check judges the saved definition against.
    */
@@ -449,6 +465,31 @@ export class FieldGroupRegistryService extends BaseRegistryService<
     return this.lookingUp(undefined, () =>
       this.getAllRecordsWithColumns(["fields"], { forWrite: true })
     );
+  }
+
+  /**
+   * The columns of every stored field group's table whose names are not their fields' declared
+   * ones: what a save asks before it reads a definition to find a value sent under one.
+   * Kept as the registry's rows are, and read again once any registry write is made; undefined
+   * while a transaction is open, where nothing kept may be served.
+   */
+  async getColumnsNamedApart(): Promise<readonly string[] | undefined> {
+    if (this.adapter.transactionOpenInFlow()) return undefined;
+    const { columns } = await cachedRegistryRow(
+      this.adapter,
+      "field-group-columns-named-apart",
+      "",
+      async () => ({
+        columns: [
+          ...new Set(
+            (await this.getAllFieldLists()).flatMap(({ fields }) =>
+              columnsNamedApart(fields ?? [])
+            )
+          ),
+        ],
+      })
+    );
+    return columns;
   }
 
   /**

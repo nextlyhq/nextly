@@ -144,6 +144,7 @@ import {
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
 import { lockedForRead } from "../../../shared/lib/read-transaction-scope";
+import { sortedByKeys } from "../../../shared/lib/sorted-by-keys";
 import {
   buildPaginatedResponse,
   clampLimit,
@@ -1224,6 +1225,7 @@ export class CollectionQueryService extends BaseService {
           revealed,
           localeChain: [filter.locale],
           mainIdColumn,
+          dialect: this.dialect,
         })
       : undefined;
     if (publicRead) {
@@ -1341,6 +1343,7 @@ export class CollectionQueryService extends BaseService {
             }))
           );
     return buildTranslationStatusCondition({
+      dialect: this.dialect,
       ...(collection !== undefined && components !== undefined
         ? {
             parentTableName: collectionTableName(
@@ -2207,6 +2210,7 @@ export class CollectionQueryService extends BaseService {
       statusColumn: schema.status,
       idColumn: schema.id,
       decisions,
+      dialect: this.dialect,
     });
     if (releaseCondition) conditions.push(releaseCondition);
     // In the requested language too, by the same public states and the same
@@ -2225,6 +2229,7 @@ export class CollectionQueryService extends BaseService {
       revealed: decisions.reveal,
       localeChain,
       mainIdColumn: schema.id,
+      dialect: this.dialect,
     });
     if (inLanguage) conditions.push(inLanguage);
 
@@ -3922,7 +3927,13 @@ export class CollectionQueryService extends BaseService {
           : hookedWhere;
 
       // Build base query using Drizzle (via BaseService db compatibility layer)
-      let query = this.db.select().from(schema);
+      // The entries of a sort are found by their keys, so that an entry of any
+      // size is sorted; led by the id, the sort is the order of the key.
+      const plain = this.db.select().from(schema);
+      let query =
+        (sortKeys[0]?.field ?? "id") === "id"
+          ? plain
+          : sortedByKeys(plain, this.db, schema, this.adapter);
 
       // ONE instant for this read. Each release lookup taking its own
       // `new Date()` let a release become due between the row query and a
@@ -4001,6 +4012,7 @@ export class CollectionQueryService extends BaseService {
                 column: named.column,
                 localeChain,
                 statusValues: localizedCtx?.statusValues, // don't sort by draft translations
+                dialect: this.dialect,
                 nonText: companion.localizedFields.some(
                   field => field.column === named.column && field.nonText
                 ),
@@ -5652,6 +5664,7 @@ export class CollectionQueryService extends BaseService {
             statusColumn: schema.status,
             idColumn: schema.id,
             decisions,
+            dialect: this.dialect,
           });
       // The read rule's filter, in the language this read resolves through,
       // so an entry it does not match is not found: the same `404` a missing
@@ -5689,6 +5702,7 @@ export class CollectionQueryService extends BaseService {
         revealed: decisions.reveal,
         localeChain,
         mainIdColumn: schema.id,
+        dialect: this.dialect,
       });
       const whereParts = [
         idCondition,

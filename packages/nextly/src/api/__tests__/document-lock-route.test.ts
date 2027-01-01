@@ -80,7 +80,12 @@ const { readLock, acquireLock, renewLock, releaseLock } = await import(
 );
 
 const ref = { scopeKind: "collection", slug: "posts", entryId: "42" };
-const holder = { ownerId: "u2", ownerLabel: "Bob", expiresInSeconds: 90 };
+const holder = {
+  ownerId: "u2",
+  ownerLabel: "Bob",
+  expiresInSeconds: 90,
+  heldForSeconds: 60,
+};
 const post = (body: unknown, method = "POST") =>
   new Request("https://x.test/api/document-lock", {
     method,

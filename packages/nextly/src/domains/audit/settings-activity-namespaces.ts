@@ -254,6 +254,16 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // The door it came through, the credential's id and the agent are the
   // row's attribution, not facts. Read by whoever may read the site's
   // settings, as the system runs are.
+  //
+  // And one row per call of a tool a plugin's route serves to agents, reads
+  // and refusals included (`operations/run/tool-call`): the `tool`, how it
+  // ended, its level and code, the names of the `inputs` it was sent that the
+  // tool declares and how many `otherInputs` came with them, the document it
+  // named as `member`, shown only as far as a reader may read it, the
+  // `requestId` the caller was given, how long it took, how many `calls` the
+  // row stands for where a request was refused whole, and the checked
+  // `address` of the app. A row with `furtherRefused` names no tool: it says how
+  // many more calls were refused than were recorded. Never what an input held.
   "operation-runs": {
     type: "data",
     label: "Operation runs",
@@ -265,6 +275,15 @@ export const SETTINGS_ACTIVITY_KINDS = {
       "reason",
       "request",
       "credential",
+      "tool",
+      "inputs",
+      "otherInputs",
+      "member",
+      "requestId",
+      "durationMs",
+      "calls",
+      "furtherRefused",
+      "address",
     ],
     readWith: "read-settings",
   },
@@ -272,13 +291,28 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // the level it moved `from` and `to`, each one of the four levels' ids
   // (`off`, `read-only`, `drafts`, `full`). One per change of who may connect
   // AI apps too, its `setting` saying so: the choice it moved `from` and `to`,
-  // and the ids of the roles each named, never their names. Under "Agents and AI access", and
+  // and the ids of the roles each named, never their names. And one for each
+  // person whose connections someone ended (`setting` saying so): from which
+  // `connectionSource`, whose by their id, how many and of which `kinds`, and
+  // the ended `connections` by their ids. Under "Agents and AI access", and
   // read by whoever may read the site's settings, as the usage-data switch's
   // rows are.
   "ai-access": {
     type: "agents",
     label: "AI access",
-    facts: ["setting", "from", "to", "fromRoles", "toRoles", CHANGED_FIELDS],
+    facts: [
+      "setting",
+      "from",
+      "to",
+      "fromRoles",
+      "toRoles",
+      "connectionSource",
+      "person",
+      "ended",
+      "kinds",
+      "connections",
+      CHANGED_FIELDS,
+    ],
     readWith: "read-settings",
   },
   // One row per email a plugin sent the site's owners, written by the

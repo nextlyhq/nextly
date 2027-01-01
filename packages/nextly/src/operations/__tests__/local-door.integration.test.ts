@@ -34,6 +34,7 @@ import {
   minute,
 } from "../../cli/__tests__/helpers/local-people";
 import { dryRunLines } from "../../cli/dry-run";
+import { defineCollection, text } from "../../config";
 import type { ResolvedPerson } from "../../cli/local-owner/person";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import { CliError } from "../../cli/errors/cli-error";
@@ -48,6 +49,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
+import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
 import {
   FIXTURE_KIND,
   fixtureRunKind,
@@ -73,7 +75,16 @@ import {
 } from "./local-door-fixtures";
 import { NO_ROWS, spiesOf } from "./run-fixtures";
 
-const CONFIG = { collections: FIXTURE_COLLECTIONS };
+/** Keeps drafts, so the operations that save content have an entry to plan against. */
+const DRAFTS = defineCollection({
+  slug: "fixture-drafts",
+  dbName: "opld_fixture_drafts",
+  status: true,
+  versions: { drafts: true },
+  fields: [text({ name: "title" })],
+});
+
+const CONFIG = { collections: [...FIXTURE_COLLECTIONS, DRAFTS] };
 
 /** A statement that changes something, as its caller wrote it. */
 const WRITES =
@@ -126,7 +137,7 @@ function codeOf(outcome: OperationRunOutcome): string | undefined {
  * the posts and nothing more; one post, "Spring menu"; and the operations.
  */
 async function install(dialect: TestDialect, world: LocalWorld = {}) {
-  t = await createTestNextly({ dialect, collections: FIXTURE_COLLECTIONS });
+  t = await createTestNextly({ dialect, collections: CONFIG.collections });
   const n = t;
   await account(n, "ada", "Ada", minute(1));
   await makeSuperAdmin(n, "ada");
@@ -362,6 +373,41 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
       "jobs.cancel": { id: run },
       "jobs.resume": { id: run },
     };
+    // The media writes plan against a file on this machine and an item the site holds, which
+    // their examples name neither of. The item is removed after the sweep, with its file.
+    const mediaFile = join(
+      scratchFolder("nextly-local-door-media-"),
+      "menu.pdf"
+    );
+    writeFileSync(mediaFile, pdfDocument("sweep"));
+    const mediaPdf = pdfDocument("held");
+    const mediaItem = await n.nextly.media.upload({
+      file: {
+        data: mediaPdf,
+        name: "held.pdf",
+        mimetype: "application/pdf",
+        size: mediaPdf.length,
+      },
+    });
+    inputs["media.upload"] = { file: mediaFile };
+    inputs["media.delete"] = { id: mediaItem.id };
+    // A new entry, and a change of one that is there, from the revision it has.
+    const { slug: drafts } = DRAFTS;
+    const { item: draft } = await n.nextly.create({
+      collection: drafts,
+      data: { title: "Autumn", status: "published" },
+    });
+    const { id: draftId, _rev: rev } = draft as { id: string; _rev?: string };
+    inputs["content.create"] = {
+      collection: drafts,
+      fields: { title: "Winter" },
+    };
+    inputs["content.update"] = {
+      collection: drafts,
+      id: draftId,
+      rev,
+      fields: { title: "Late autumn" },
+    };
     // A dry run of the locked create is refused at the access step for Ed,
     // not Ada; the sweep runs as Ada, so it is planned like the rest.
     // The operations this door runs: one on a site's door alone (`approvals.reject`) is refused
@@ -431,6 +477,11 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
       state: "draft",
     });
     expect(await postCount(n)).toBe(1);
+    // The media dry runs stored nothing and deleted nothing: the one item the setup stored.
+    expect(
+      (await n.nextly.media.find({ limit: 10 })).items.map(item => item.id)
+    ).toEqual([mediaItem.id]);
+    await n.nextly.media.delete({ id: mediaItem.id });
   });
 
   it("catches a plan that writes, with the same check (control); and the plan's own handle refuses to write", async () => {

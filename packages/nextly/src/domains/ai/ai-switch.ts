@@ -14,6 +14,7 @@
  *
  * @module domains/ai/ai-switch
  */
+import { copyOfDefinition } from "../../plugins/part-states";
 import { resolutionError } from "../../plugins/resolution-error";
 
 import { AI_CAPABILITY, AI_LOCK_OFF, AI_LOCK_VARIABLE } from "./ai-contract";
@@ -195,7 +196,9 @@ export function aiPluginsForStart<P extends LockedPlugin>(
   const { providing, needing } = aiQuietPlugins(plugins, sources, before);
   const quiet = new Set([...providing, ...needing]);
   return plugins.map(plugin =>
-    quiet.has(plugin.name) ? { ...plugin, enabled: false } : plugin
+    quiet.has(plugin.name)
+      ? copyOfDefinition(plugin, () => ({ ...plugin, enabled: false }))
+      : plugin
   );
 }
 

@@ -83,6 +83,26 @@ export interface OperationEffects {
 }
 
 /**
+ * What an operation judged on the collection or Single its input names (`entity`) does to it, as
+ * the stored permission's action: `read` on `posts` is `read-posts`.
+ *
+ * @experimental
+ */
+export const ENTITY_PERMISSION_ACTIONS = Object.freeze([
+  "read",
+  "create",
+  "update",
+  "delete",
+  "publish",
+  "unpublish",
+  "restore",
+  "empty",
+] as const);
+
+/** @experimental */
+export type EntityPermissionAction = (typeof ENTITY_PERMISSION_ACTIONS)[number];
+
+/**
  * What a run needs from the person it acts as, or why it needs nothing.
  *
  * - `permission`: a stored permission, spelled as stored (`read-posts`).
@@ -103,6 +123,24 @@ export interface OperationEffects {
  *   sign-in hands them, so on any other door, and for an API key, the run is
  *   refused. Only core's `approvals.` operations may declare it.
  *   Experimental: its name and what it hands may change.
+ * - `entity`: the stored permission for `action` on the collection or Single
+ *   the run's input names (`collection` or `single`): `read-posts` for a read
+ *   of `posts`. Made from the parsed input at the access step and asked as
+ *   every stored permission is, before anything of the entry is read and
+ *   before the operation's code is called. Input that names neither, both, or
+ *   something that is not a slug is refused. Only core's `content.` and
+ *   `trash.` operations may declare it. Experimental.
+ *   For `restore` and `empty` the stored permission is all that is asked
+ *   here, and a super-admin holds it on a collection closed to super-admins
+ *   too. The trash service then answers them as it does whoever may not read
+ *   the collection's deleted entries: an entry to restore, and a collection
+ *   named to empty, are not found.
+ * - `review-state`: reads where documents stand in review, as the person or
+ *   the key that asks. What they may see is decided document by document, by
+ *   the workflow service, with the check the admin and the REST API make, so
+ *   a document they may not read, or a collection or Single, is not found,
+ *   exactly as one that doesn't exist. Only core's `workflows.` operations
+ *   may declare it, and only one that changes nothing. Experimental.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.
@@ -116,7 +154,15 @@ export type OperationPermission =
         | "own-data"
         | "background-run"
         /** @experimental */
-        | "own-approval-requests";
+        | "own-approval-requests"
+        /** @experimental */
+        | "review-state";
+      readonly reason: string;
+    }
+  /** @experimental */
+  | {
+      readonly kind: "entity";
+      readonly action: EntityPermissionAction;
       readonly reason: string;
     };
 
@@ -325,11 +371,22 @@ export interface OperationPlanDraft {
    */
   readonly removesForGood?: boolean;
   /**
+   * What a person is asked before the run goes ahead, as a question a yes answers. They are shown
+   * the plan's steps first, so those hold what the answer is about. Only the command line at a
+   * terminal can ask, and `--yes` never answers it: anywhere else, such a run changes nothing.
+   */
+  readonly asks?: string;
+  /**
    * The run in one line, as a person deciding on it reads it: what it does,
    * to how many of what (`count` is what the approval rules weigh against
    * the bulk number), and a detail line.
    */
   readonly summary?: OperationPlanSummary;
+  /**
+   * What the run would answer, as far as it is known before it, in the form of its result: a dry
+   * run answers this as its own. Not in the plan, nor in its fingerprint.
+   */
+  readonly foretold?: unknown;
 }
 
 /**
@@ -546,6 +603,23 @@ export interface OperationContext {
    */
   readonly site: OperationSite | null;
   /**
+   * Set where the run was made at a terminal on this machine that could ask something, with no
+   * coding tool known to make it: only the command line says so. It tells of a terminal, not of who
+   * sits at it. Left out for every other run, one through a site's door or a script's among them,
+   * so an operation that keeps something for a terminal refuses whatever isn't known to be at one.
+   *
+   * @experimental
+   */
+  readonly atTerminal?: true;
+  /**
+   * Set where an agent is known to make the run: one with an agent's pass or key, one of the MCP
+   * server, or a command run by a coding tool that says so. Left out where none is known, which
+   * doesn't say that none is there.
+   *
+   * @experimental
+   */
+  readonly byAgent?: true;
+  /**
    * The site's background runs, and which of them this person may follow:
    * given only to an operation that declares the `background-run` permission,
    * on a door that keeps runs.
@@ -671,6 +745,15 @@ export interface OperationDefinition<
    * decide that.
    */
   readonly chatExposed?: boolean;
+  /**
+   * Set on an operation that coding tools are served through `nextly mcp`, on
+   * this machine and on a saved site, and that chat apps may not see: it runs
+   * on no chat door. One that chat apps may see (`chatExposed`) is served to
+   * coding tools too, and leaves this out.
+   *
+   * @experimental
+   */
+  readonly codingTools?: true;
   readonly permission: OperationPermission;
   /** Whether `--dry-run` returns the run's plan without changing anything. */
   readonly dryRun: boolean;
@@ -732,6 +815,15 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly content?: "read" | "write";
+  /**
+   * Set on an operation whose every save stays a draft: its run may create and update entries and
+   * Singles and write nothing else, and a save that would change what visitors see is refused by
+   * the service that makes it, with nothing written. Held by the handle its run is given, so its
+   * own code can't leave it out. Only core's operations may declare it, on the `draft` level.
+   *
+   * @experimental
+   */
+  readonly savesDraftsOnly?: true;
   /**
    * Fields of the input its command takes as words after its own, in this
    * order: `["name", "url"]` makes `nextly sites add <name> <url>`. Each names

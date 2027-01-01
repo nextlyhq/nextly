@@ -119,6 +119,16 @@ export {
   type PluginNoticeKindDeclaration,
 } from "./domains/notices/notice-kinds";
 
+// The kinds of connection a plugin keeps on people's behalf, listed in its
+// `contributes.connections`. Re-exported by the plugin SDK.
+// @experimental
+export type { PluginConnectionSource } from "./domains/connected/plugin-sources";
+export type {
+  ConnectionMay,
+  SourceRow as ConnectionRow,
+  StandingRow as StandingConnection,
+} from "./domains/connected/source";
+
 // A plugin's emails to the site's owners: declared once with
 // `defineSuperAdminEmail`, listed in `contributes.superAdminEmails`, and sent
 // through `ctx.notify.superAdmins`. Re-exported by the plugin SDK.
@@ -653,6 +663,9 @@ export {
   isSecret,
   type TxOption,
   type PluginAuthApi,
+  type PluginAllowedPart,
+  type PluginAllowedPartContributions,
+  type PluginAllowedParts,
   type PluginCapabilities,
   type CompleteLoginOptions,
   // `ctx.config` and what it lists, so a plugin can type a helper that reads
@@ -1230,8 +1243,30 @@ export type {
 export { mayDeleteEntry } from "./plugins/entry-delete-access";
 export type { PluginDeleteCheck } from "./plugins/entry-delete-access";
 // The same question for a write: the update gate, the publish gate where it
-// puts the document live, and each named field's update rule.
+// puts the document live, and each named field's update rule, those inside its
+// groups and lists too.
 export { mayWriteEntry } from "./plugins/entry-write-access";
+// Whether a field holds a field group whose own fields have edit rules, which
+// that check does not judge. Here for `@nextlyhq/plugin-sdk` to publish.
+export { fieldPartsHaveEditRules } from "./plugins/field-parts-rules";
+export type { FieldPartsCheck } from "./plugins/field-parts-rules";
+// What somebody is shown of the suggestions AI made for an entry: only one for a field they may
+// change, and are shown the whole of, as of each field it was made from. Here for
+// `@nextlyhq/plugin-sdk` to publish.
+export {
+  // And whom the record of what AI put in an entry's fields is for.
+  aiFieldsShownTo,
+  aiSuggestionsShownTo,
+  aiSuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+export type {
+  AISuggestionAsked,
+  AISuggestionShown,
+  AISuggestionToAccept,
+} from "./domains/ai/ai-run-suggestions";
+// Which waiting suggestions have nothing left to wait beside, for the clean-up of whoever keeps them.
+export { aiSuggestionsLeftBehind } from "./domains/ai/ai-suggestions-left-behind";
+export type { AISuggestionPlace } from "./domains/ai/ai-suggestions-left-behind";
 // The person a plugin's notice kind reads as, asked about by id: core's own
 // notices' reader, so a plugin's notice and core's are read as one person.
 // Here for `@nextlyhq/plugin-sdk` to publish.
@@ -1491,6 +1526,38 @@ export type { WebhooksNamespace } from "./direct-api/namespaces/webhooks";
 // A plugin's `ctx.services.jobs`: the queue, and running one of its own
 // sweeps now. Named so a plugin can annotate what it hands that service to.
 export type { PluginJobsNamespace } from "./plugins/jobs/plugin-jobs";
+// @experimental Long-running work a plugin declares in
+// `contributes.runKinds`: a kind's steps, which keep their place between
+// passes, pause, put off their next pass, run as the person who started the
+// run, and narrow who may steer it; and `ctx.services.runs`, which starts,
+// reads and steers the plugin's own runs. See `domains/data/runs`.
+export {
+  defineRunKind,
+  RUN_PAUSE_TEXT_MOST,
+  RUN_RETRY_AT_MOST_MS,
+} from "./domains/data/runs/run-kinds";
+export type {
+  RunAsCaller,
+  RunAsNeeds,
+  RunCounts,
+  RunJson,
+  RunKind,
+  RunPauseReason,
+  RunStart,
+  RunStepContext,
+  RunStepOutcome,
+  RunSteerer,
+} from "./domains/data/runs/run-kinds";
+export { RUN_STARTER_NO_LONGER_STANDS } from "./domains/data/runs/run-as";
+export type { RunView } from "./domains/data/runs/run-view";
+export type { NoRunner } from "./domains/data/runs/data-runs";
+export type { DataRunState } from "./schemas/data-runs/types";
+export { PLUGIN_RUN_DRIVE_NOW_MAX_MS } from "./plugins/runs/plugin-runs";
+export type {
+  PluginListRuns,
+  PluginRunsService,
+  PluginStartRun,
+} from "./plugins/runs/plugin-runs";
 
 // The release materialiser, as a job definition. Exported so an application can
 // register it with the runner today: the periodic trigger that would register it

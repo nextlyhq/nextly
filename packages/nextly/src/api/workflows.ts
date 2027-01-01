@@ -14,7 +14,10 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
-import type { AuthenticatedScope } from "../auth/authenticated-scope";
+import type {
+  AuthenticatedScope,
+  PersonBehind,
+} from "../auth/authenticated-scope";
 import { canReadEntity, readAccessCaller } from "../auth/entity-read-access";
 import {
   authorizeCaller,
@@ -120,8 +123,8 @@ export interface NamedRefusal {
   message: string;
 }
 
-/** A document as review state keys it, named as a request names it. */
-const namedDocument = (document: ReviewDocument): NamedDocument =>
+/** A document as review state keys it, named as a request names it: a Single by its slug alone. */
+export const namedDocument = (document: ReviewDocument): NamedDocument =>
   document.scopeKind === "single"
     ? { single: document.scopeSlug }
     : { collection: document.scopeSlug, id: document.entryId };
@@ -305,11 +308,16 @@ export type WorkflowAsker = {
  * claims, name or email, and a read hook deciding on one would answer for someone else than the
  * call's own reads do. Given, it is the user every read check is asked as; the scope still comes
  * from `auth`, so a key is judged by its own grants either way.
+ *
+ * `behind` is whom the call's scope holds to less than they may do, where it is such a scope
+ * (`personOfScope`): judged by the scope as a key is, and recorded as that person, named by the
+ * credential that acts for them.
  */
 export async function workflowAskerOf(
   auth: AuthContext,
   apiKeyId: string | undefined,
-  person?: UserContext
+  person?: UserContext,
+  behind?: PersonBehind
 ): Promise<NonNullable<WorkflowAsker>> {
   const read = await readCaller(auth);
   const user = person ?? read.user;
@@ -322,7 +330,8 @@ export async function workflowAskerOf(
       auth,
     };
   }
-  if (!apiKeyId) {
+  const keyId = behind?.actor.attribution?.credentialId ?? apiKeyId;
+  if (!keyId) {
     throw NextlyError.validation({
       errors: [
         {
@@ -336,7 +345,13 @@ export async function workflowAskerOf(
   return {
     user,
     scope,
-    caller: { kind: "key", keyId: apiKeyId, userId: auth.userId, scope },
+    caller: {
+      kind: "key",
+      keyId,
+      userId: auth.userId,
+      scope,
+      ...(behind === undefined ? {} : { person: behind }),
+    },
     auth,
   };
 }
@@ -466,6 +481,15 @@ async function assertReadable(
 ): Promise<void> {
   if (asker === null) return;
   await assertEntityReadable(asker, document.scopeKind, document.scopeSlug);
+  await assertDocumentReadable(asker, document, parts);
+}
+
+/** The second half of {@link assertReadable}: the document itself, once its collection or Single may be read. */
+async function assertDocumentReadable(
+  asker: NonNullable<WorkflowAsker>,
+  document: ReviewDocument,
+  parts: "all" | readonly (string | null)[]
+): Promise<void> {
   // Each language named is asked about in its own right: one the caller may not read refuses the
   // whole move.
   await assertVersionDocumentReadable(
@@ -479,6 +503,26 @@ async function assertReadable(
       ? namedParts("all", (await documentTableOf(document)).localized)
       : parts
   );
+}
+
+/**
+ * The document `ref` names, once the asker may read it in every part named
+ * ({@link assertReadable}). It asks about the collection or Single first, then finds the document.
+ */
+async function readableDocument(
+  asker: WorkflowAsker,
+  ref: z.infer<typeof DocumentRef>,
+  parts: "all" | readonly (string | null)[] = []
+): Promise<ReviewDocument> {
+  if (asker === null) return documentOf(ref);
+  if ("collection" in ref) {
+    await assertEntityReadable(asker, "collection", ref.collection);
+  } else {
+    await assertEntityReadable(asker, "single", ref.single);
+  }
+  const document = await documentOf(ref);
+  await assertDocumentReadable(asker, document, parts);
+  return document;
 }
 
 /** Whether the asker may read `document`; refusals other than not found are thrown. */
@@ -742,8 +786,9 @@ async function assignmentsOf(
 ): Promise<Assignment[]> {
   const assignments: Assignment[] = [];
   for (const each of body.assignments) {
-    const document = await documentOf(each.document);
-    if (check) await assertReadable(asker, document, [each.part]);
+    const document = check
+      ? await readableDocument(asker, each.document, [each.part])
+      : await documentOf(each.document);
     assignments.push({
       document,
       part: each.part,
@@ -805,8 +850,7 @@ export const workflowOperations = {
   /** One step on one document, as the caller saw it. */
   async takeStep(asker: WorkflowAsker, input: unknown) {
     const body = parse(StepBody, input);
-    const document = await documentOf(body.document);
-    await assertReadable(asker, document, body.parts);
+    const document = await readableDocument(asker, body.document, body.parts);
     return takeWorkflowStep(adapter(), {
       document,
       step: body.step,
@@ -824,8 +868,7 @@ export const workflowOperations = {
    */
   async submit(asker: WorkflowAsker, input: unknown) {
     const body = parse(SubmitBody, input);
-    const document = await documentOf(body.document);
-    await assertReadable(asker, document, body.parts);
+    const document = await readableDocument(asker, body.document, body.parts);
     return submitForReview(adapter(), {
       document,
       ...(body.step === undefined ? {} : { step: body.step }),

@@ -10,6 +10,7 @@
 import type { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import type {
   Door,
+  EntityPermissionAction,
   OperationAccess,
   OperationApiKeysContext,
   OperationHandOver,
@@ -22,6 +23,27 @@ import type { OperationRunsDependency } from "../long/runs";
 
 import type { OperationRunActivity } from "./activity";
 import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
+
+/** What a slug names on a site. */
+export type EntityKind = "collection" | "single";
+
+/**
+ * Whether a person may take an action on a collection or Single:
+ * - `may`: they hold the permission, and the site has it.
+ * - `lacks-permission`: they don't. Never says whether the site has it.
+ * - `some-entries`: they hold the permission for a write, and the collection's own rule narrows it
+ *   to the entries a filter matches, such as their own. A run is let through or refused before it
+ *   knows an entry, so this refuses it, in words of its own.
+ * - `not-found`: they hold the permission, and the site has nothing of that
+ *   name (`found: null`), or has one of the other kind.
+ *
+ * @experimental
+ */
+export type EntityAnswer =
+  | { readonly kind: "may" }
+  | { readonly kind: "lacks-permission" }
+  | { readonly kind: "some-entries" }
+  | { readonly kind: "not-found"; readonly found: EntityKind | null };
 
 /**
  * Who asks for a run, as the door that took the request names them. The door
@@ -37,6 +59,19 @@ export type RunCaller =
       holds(permission: string): Promise<boolean>;
       /** Whether they hold the super-admin role. */
       isSuperAdmin(): Promise<boolean>;
+      /**
+       * Whether they may take `action` on the collection or Single their
+       * input names. A door reached over the network asks for the permission
+       * before it looks the name up, so neither its answer nor the time it
+       * takes tells someone without it which names exist. A door that leaves
+       * this out can't run an operation judged on a collection (`entity`).
+       *
+       * @experimental
+       */
+      mayOnEntity?(
+        action: EntityPermissionAction,
+        entity: { readonly kind: EntityKind; readonly slug: string }
+      ): Promise<EntityAnswer>;
     }
   /** A deploy pipeline acting as itself, holding no person's permissions. */
   | { readonly kind: "deployment"; readonly name: string }
@@ -62,6 +97,17 @@ export interface OperationRunRequest {
   readonly caller: RunCaller;
   /** Return the plan and change nothing. */
   readonly dryRun?: boolean;
+  /**
+   * It was made at a terminal on this machine, by no known coding tool
+   * (`OperationContext.atTerminal`): said by the command line alone, never by a door from what a
+   * caller sent.
+   */
+  readonly atTerminal?: boolean;
+  /**
+   * An agent is known to make it (`OperationContext.byAgent`): said by the door, from the credential
+   * it resolved or the tool it serves.
+   */
+  readonly byAgent?: boolean;
   /**
    * A plan this run must still match, such as an approved one: when a fresh
    * plan's fingerprint differs, the run changes nothing.
@@ -132,6 +178,14 @@ export interface OperationRunDependencies {
    * @experimental
    */
   readonly apiKeys?: OperationApiKeysContext;
+  /**
+   * Shows a person the plan and asks what it asks (`OperationPlanDraft.asks`), and answers whether
+   * they said yes. Given by the command line at a terminal alone; where it is left out, a run whose
+   * plan asks something is refused.
+   *
+   * @experimental
+   */
+  readonly confirm?: (plan: OperationPlan) => Promise<boolean>;
 }
 
 /**
@@ -167,7 +221,7 @@ export interface SiteHandles {
  * - `done`: it ran.
  * - `started`: a long operation's background run was recorded, and its
  *   `job` comes back at once; its result comes later, through `jobs get`.
- * - `planned`: a dry run, which returns the plan.
+ * - `planned`: a dry run, which returns the plan, and what the run would answer where that is told.
  * - `invalid`: what was asked for could not be run as asked (bad input).
  * - `refused`: refused until something named is fixed or allowed (the
  *   door, the person's permission, the approval rules, a changed plan).
@@ -210,7 +264,7 @@ export interface OperationRunOutcome {
   readonly status: OperationRunStatus;
   /** `RUN_EXIT_CODES[status]`. */
   readonly exitCode: number;
-  /** The operation's result, for a run that is done. */
+  /** The operation's result, for a run that is done; for a dry run, the one its plan foretells. */
   readonly result: unknown;
   /**
    * The plan: a dry run's, the one a run went ahead on or is held on, or the

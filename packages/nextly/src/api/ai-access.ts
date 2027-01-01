@@ -4,7 +4,8 @@
  *   GET   /api/ai-access → how it reads: the level in force and whether AI is
  *         turned off where the site is deployed, for anyone who may use the
  *         admin; and for a holder of `manage-ai-access` also the level stored,
- *         the switch holding it at Off, and when it last changed
+ *         the switch holding it at Off, when it last changed, and whether AI
+ *         apps can connect to this site at all
  *   PATCH /api/ai-access → change it: `{ "from": level, "to": level }`, where
  *         `from` is the level the person saw, so a change made from a level
  *         someone else has changed since is refused rather than applied
@@ -36,12 +37,6 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import { crossSiteSessionWrite } from "../auth/csrf/cross-site-session-write";
-import {
-  authorizeCallerForAny,
-  isErrorResponse,
-  requireAuthentication,
-} from "../auth/middleware";
-import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { actorFromAuthContext } from "../auth/request-actor";
 import { getService } from "../di/service-access";
 import {
@@ -77,27 +72,16 @@ import {
 } from "../domains/command-door/ai-app-connectors";
 import { changeAIAppConnectors } from "../domains/command-door/ai-app-connectors-setting";
 import { getCachedNextly } from "../init";
+import { readPluginGrants } from "../plugins/plugin-consent";
 import { SUPER_ADMIN_SLUG } from "../services/access/super-admin";
-import { directRoleIdsOfUsers } from "../services/lib/permissions";
 import { getPublicOrigin } from "../shared/lib/get-base-url";
 
+import { aiAccessCaller, MANAGE_AI_ACCESS } from "./ai-access-caller";
 import { readJsonBody } from "./read-json-body";
 import { respondData, respondMutation } from "./response-shapes";
-import { personHolding, signedInPersonWith } from "./signed-in-person";
+import { signedInPersonWith } from "./signed-in-person";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
-
-/** The permission that changes the setting, as stored: `manage-ai-access`. */
-const MANAGE_AI_ACCESS = { action: "manage", resource: "ai-access" } as const;
-
-/**
- * What a caller who isn't a signed-in person with a role is asked, so that
- * their refusal is the permission check's own.
- */
-const READ_AI_ACCESS = [
-  { action: "read", resource: "settings" },
-  MANAGE_AI_ACCESS,
-] as const;
 
 /** The one change the route takes. */
 const ChangeAIAccess: z.ZodType<AIAccessChange> = z
@@ -137,37 +121,27 @@ function shownOf(state: AIAccessState): AIAccessShown {
   return { level: state.level, turnedOff: state.lockedBy !== null };
 }
 
-/** What a holder of `manage-ai-access` is told: the record, and what others see. */
-function recordOf(state: AIAccessState): AIAccessState & AIAccessShown {
-  return { ...state, ...shownOf(state) };
+/** How it reads to a holder of `manage-ai-access`: the record, and what others see. */
+interface AIAccessRecord extends AIAccessState, AIAccessShown {
+  /**
+   * Whether AI apps can connect to this site at all: whether the boot let a
+   * plugin issue their passes. Who may connect them matters only then.
+   *
+   * @experimental
+   */
+  aiAppsCanConnect: boolean;
 }
 
-/**
- * Whether the person holds a role in force now, which is what using the admin
- * asks. Read from the database rather than from the session's token, so a
- * role taken away counts at once; a read that fails is thrown, never taken
- * for an answer.
- */
-async function holdsARole(userId: string): Promise<boolean> {
-  const roles = (await directRoleIdsOfUsers([userId])).get(userId);
-  return (roles?.size ?? 0) > 0;
-}
-
-/**
- * Whether the caller may read the setting's whole record, refusing anyone who
- * may not read it at all: a holder of `manage-ai-access` may, a person with
- * any role reads what it shows alone, and everyone else is refused.
- */
-async function readsTheRecord(req: Request): Promise<boolean> {
-  const caller = await requireAuthentication(req);
-  if (isErrorResponse(caller)) throw toNextlyAuthError(caller);
-  if (caller.authMethod === "session") {
-    const manages = await authorizeCallerForAny(caller, [MANAGE_AI_ACCESS]);
-    if (!isErrorResponse(manages)) return true;
-    if (await holdsARole(caller.userId)) return false;
-  }
-  await personHolding(caller, READ_AI_ACCESS, PERSON_ONLY_TO_READ);
-  return false;
+/** What a holder of `manage-ai-access` is told of `state`. */
+function recordOf(state: AIAccessState): AIAccessRecord {
+  const { aiAppPasses = [] } = readPluginGrants(
+    getService as (name: string) => unknown
+  );
+  return {
+    ...state,
+    ...shownOf(state),
+    aiAppsCanConnect: aiAppPasses.length > 0,
+  };
 }
 
 /**
@@ -176,7 +150,9 @@ async function readsTheRecord(req: Request): Promise<boolean> {
  * @experimental
  */
 export const getAIAccess = withErrorHandler(async (req: Request) => {
-  const whole = await readsTheRecord(req);
+  // A holder of `manage-ai-access` reads the whole record; a person with any
+  // other role, what it shows alone.
+  const { manages: whole } = await aiAccessCaller(req, PERSON_ONLY_TO_READ);
   await getCachedNextly();
   const state = await readAIAccess(getService("metaService"));
   return respondData({ ...(whole ? recordOf(state) : shownOf(state)) });

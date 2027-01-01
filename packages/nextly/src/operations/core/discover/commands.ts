@@ -262,6 +262,10 @@ type OperationEntry = Extract<CommandEntry, { kind: "operation" }>;
 
 /** The permission an operation needs, or why it needs none. */
 function permissionText(entry: OperationEntry): string {
+  // Made from the collection or Single a run names, so it is shown by its shape.
+  if (entry.permission.action !== undefined) {
+    return `${entry.permission.action}-<the collection or Single named>`;
+  }
   return (
     entry.permission.name ??
     `none (${entry.permission.kind}): ${entry.permission.reason ?? ""}`
@@ -285,7 +289,14 @@ function factLines(entry: OperationEntry): string[] {
     ]),
     ["Effects", effects.length > 0 ? effects.join(", ") : "none"],
     ["Doors", entry.doors.join(", ")],
-    ["AI apps", entry.chatExposed ? "may see it" : "may not see it"],
+    [
+      "AI apps",
+      entry.chatExposed
+        ? "may see it"
+        : entry.codingTools === true
+          ? "may not see it; a coding tool may use it, through nextly mcp"
+          : "may not see it",
+    ],
     ["Permission", permissionText(entry)],
     ["Dry run", entry.dryRun ? "yes (--dry-run)" : "no"],
     ["Tool name", entry.toolName],

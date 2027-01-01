@@ -108,7 +108,8 @@ export const APPROVAL_LIST: readonly ApprovalListRow[] = deepFreeze([
   {
     group: "cannot-be-undone",
     action: "Deleting for good, and emptying the trash",
-    placed: [],
+    // A media item's delete is for good while media has no trash of its own.
+    placed: ["media.delete"],
     pending: ["trash.empty"],
   },
   {

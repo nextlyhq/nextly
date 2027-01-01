@@ -160,7 +160,9 @@ interface ReloadDeps {
  */
 async function runReload(label: string, creates: boolean): Promise<boolean> {
   // A reload follows a change to the registry made outside the registry
-  // services (a migration, a schema apply), so the cached rows go first.
+  // services (a migration, a schema apply), so the cached rows go first. In
+  // production the translation-table verdicts are worked out again below and
+  // replace the old ones at once, before it answers (`resolveReadinessAgain`).
   clearRegistryRowCache();
   try {
     const deps = await resolveDeps(label, creates);
@@ -215,6 +217,7 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
     if (deps.createMissingCompanions) {
       await provisionFieldGroupCompanions(deps, failures);
     }
+    await resolveReadinessAgain(label, failures);
 
     if (failures.length > 0) {
       consoleLogger.warn(
@@ -237,6 +240,50 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
     );
     return false;
   }
+}
+
+/**
+ * In production, every translated entity's translation table worked out again, from one listing
+ * of the tables, its verdict replacing the old one at once (`replaceCompanionReadiness`): the
+ * change the reload follows may have made or dropped one, which a production process otherwise
+ * remembers until it learns of a schema change. Until then the old verdicts answer, so a write
+ * inside a transaction already under way, which reads only a remembered verdict
+ * (`cachedCompanionReadiness`), is not left with none. The registries it lists are read once
+ * each, into the cache their next lookups read anyway. Nothing in development, where a verdict
+ * is trusted for its time limit only.
+ *
+ * Never throws: a failure is logged, the old verdicts stay, and it is recorded in `failures`. Left
+ * as they were, those verdicts would hide a table the change made until the next schema change, so
+ * the reload is incomplete, and is run again as any incomplete one is.
+ */
+async function resolveReadinessAgain(
+  label: string,
+  failures: string[]
+): Promise<void> {
+  if (!isProductionStart()) return;
+  const [
+    { getService },
+    { resolveEveryCompanionReadiness },
+    { replaceCompanionReadiness },
+  ] = await Promise.all([
+    import("../di/service-access"),
+    import("./warm-companion-readiness"),
+    import("../domains/i18n/runtime/companion-readiness"),
+  ]);
+  const resolved = await resolveEveryCompanionReadiness({
+    adapter: getService("adapter"),
+    registries: {
+      collections: getService("collectionRegistryService"),
+      singles: getService("singleRegistryService"),
+      fieldGroups: getService("fieldGroupRegistryService"),
+    },
+    logger: {
+      warn: (message, meta) => consoleLogger.warn(`${label} ${message}`, meta),
+    },
+    when: "after a schema reload",
+    resolve: replaceCompanionReadiness,
+  });
+  if (!resolved) failures.push("the translation tables' readiness");
 }
 
 /** The console logger, each line led by the reload's `label`. */

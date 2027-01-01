@@ -205,10 +205,67 @@ export async function cachedRegistryListing<T>(
   read: () => Promise<Record<string, unknown>[]>,
   view: (rows: readonly Readonly<Record<string, unknown>>[]) => T
 ): Promise<T> {
-  const key = `${table}\u0000\u0000listing`;
+  const key = listingKey(table);
   const { hit, seq } = await freshHit(database, key);
   if (hit !== undefined) return view(hit.row as Record<string, unknown>[]);
   return view(await sharedRead(database, key, seq, read));
+}
+
+/** The key a registry table's whole listing is kept under. */
+function listingKey(table: string): string {
+  return `${table}\u0000\u0000listing`;
+}
+
+/**
+ * Keep `rows` as the registry table `table`'s listing on `database`, filed
+ * under the stored count `seq` and served as a listing read then would be
+ * (`cachedRegistryListing`): what a production start read of the registry,
+ * once, before it resolved (`di/start-reads`), so the requests after it read
+ * no registry row the start already holds. `rows` must be what the listing
+ * read answers: Drizzle's rows, in the registry's order. Nothing is kept
+ * without a count, since rows with none would be served for a moment only.
+ */
+export function seedRegistryListing(
+  database: object,
+  table: string,
+  rows: readonly Record<string, unknown>[],
+  seq: number | undefined
+): void {
+  if (seq === undefined) return;
+  const cache = cacheState();
+  let kept = cache.byDatabase.get(database);
+  if (kept === undefined) {
+    kept = new Map();
+    cache.byDatabase.set(database, kept);
+  }
+  kept.set(listingKey(table), {
+    row: structuredClone([...rows]),
+    readAt: monotonicNow(),
+    generation: cache.generation,
+    seq,
+  });
+}
+
+/**
+ * The row of the registry table `table` whose `slug` is `slug`, from that
+ * table's listing on `database` while the listing may be served: a copy, or
+ * null where the listing holds no such row, so a slug the registry lacks is
+ * answered missing as long as the listing stands. Undefined where no listing
+ * may be served, and the caller reads the row itself. One listing per table
+ * serves every narrower view of it, a lookup by slug included, so the two
+ * cannot come to disagree.
+ */
+export async function listedRegistryRow(
+  database: object,
+  table: string,
+  slug: string
+): Promise<Record<string, unknown> | null | undefined> {
+  const { hit } = await freshHit(database, listingKey(table));
+  if (hit === undefined) return undefined;
+  const row = (hit.row as Record<string, unknown>[]).find(
+    candidate => candidate.slug === slug
+  );
+  return row === undefined ? null : structuredClone(row);
 }
 
 /**
