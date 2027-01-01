@@ -25,7 +25,7 @@ import {
   usesJunctionTable,
 } from "../services/field-column-descriptor";
 
-import { recordedEntityTable } from "./dropped-translations";
+import { recordedEntityTable, tableNameKey } from "./dropped-translations";
 import type {
   EntitySettingsRecord,
   RecordedEntitySettings,
@@ -137,14 +137,6 @@ export function junctionDropsPlaced(
     out.splice(at.length === 0 ? out.length : Math.min(...at), 0, statement);
   }
   return out;
-}
-
-/**
- * A table's name as the database tells it from another: as written on PostgreSQL, whose names a
- * generated statement quotes, lower-cased where the database compares names without case.
- */
-function tableNameKey(name: string, dialect: SupportedDialect): string {
-  return dialect === "postgresql" ? name : name.toLowerCase();
 }
 
 /** The tables, by `tableNameKey`, no drop here may name. */

@@ -128,35 +128,55 @@ export function areMirrored(
   );
 }
 
+/** A use of a table; a link use with the two columns it stores a link in. */
+interface FoundUse {
+  readonly table: string;
+  readonly use: TableUse;
+  readonly columns?: readonly [string, string];
+}
+
+/** Every use `owners` make of a table, an entity's own table first and its links last. */
+function usesOf(
+  owners: readonly FieldOwner[],
+  slugs: ReadonlyMap<string, string>
+): FoundUse[] {
+  const whole = (owner: FieldOwner): TableUse => ({
+    entityType: owner.entityType,
+    entitySlug: owner.entitySlug,
+  });
+  return [
+    ...owners.map(owner => ({ table: tableOf(owner), use: whole(owner) })),
+    ...owners.map(owner => ({
+      table: `${tableOf(owner)}_locales`,
+      use: whole(owner),
+    })),
+    ...owners.flatMap(owner =>
+      linkTablesOf(owner, slugs).map(link => ({
+        table: link.table,
+        use: link.use,
+        columns: [link.source.column, link.target.column] as const,
+      }))
+    ),
+  ];
+}
+
 /**
  * Which of `tables` any of `others` uses, each with what uses it. An entity's own table is named
- * before a use of it for translations or links, as the one whose loss would be greatest.
+ * before a use of it for translations or links, as the one whose loss would be greatest. Told by
+ * name alone: whether a link table really holds a field's links is `judgeCompanions`'s to say.
  */
 export function usedByOthers(
   tables: readonly string[],
   others: readonly FieldOwner[],
   identifierCase: IdentifierCase = "preserve"
 ): Map<string, TableUse> {
-  const slugs = collectionTables(others);
-  const whole = (owner: FieldOwner): TableUse => ({
-    entityType: owner.entityType,
-    entitySlug: owner.entitySlug,
-  });
-  const uses: Array<readonly [string, TableUse]> = [
-    ...others.map(owner => [tableOf(owner), whole(owner)] as const),
-    ...others.map(
-      owner => [`${tableOf(owner)}_locales`, whole(owner)] as const
-    ),
-    ...others.flatMap(owner =>
-      linkTablesOf(owner, slugs).map(link => [link.table, link.use] as const)
-    ),
-  ];
+  const uses = usesOf(others, collectionTables(others));
   const key = tableKeyAmong(
-    [...tables, ...uses.map(([table]) => table)],
+    [...tables, ...uses.map(({ table }) => table)],
     identifierCase
   );
   const byKey = new Map<string, TableUse>();
-  for (const [table, use] of uses) {
+  for (const { table, use } of uses) {
     if (!byKey.has(key(table))) byKey.set(key(table), use);
   }
   return new Map(
@@ -165,4 +185,82 @@ export function usedByOthers(
       return use === undefined ? [] : [[table, use] as const];
     })
   );
+}
+
+/** What becomes of the translations and link tables of entities that go, where others name them. */
+export interface SharedCompanions {
+  /** Those that stay, each with what uses it. */
+  readonly stays: ReadonlyMap<string, TableUse>;
+  /** Those that go with their entity, each with a field that stays and names it in vain. */
+  readonly goes: ReadonlyMap<string, TableUse>;
+  /** Those of `stays` kept only because nothing tells whose links they hold. */
+  readonly unclear: ReadonlySet<string>;
+}
+
+/**
+ * Judges each translations and link table of `going` that something in `others` names too.
+ *
+ * As an entity's own table, or for its translations, a table is used whatever it holds. A link
+ * table is used by a field whose two columns it has, whoever made it: one that only names a table
+ * made for other columns can store nothing there. So a table with the columns of what goes, and
+ * not of any field that stays, goes too; and one whose columns are not known, or are neither's,
+ * stays.
+ *
+ * @param columnsOf each table's columns in the database, asked only for the link tables to judge; a
+ *   table it cannot answer for is left out
+ */
+export async function judgeCompanions(args: {
+  going: readonly FieldOwner[];
+  others: readonly FieldOwner[];
+  identifierCase: IdentifierCase;
+  columnsOf: (
+    tables: readonly string[]
+  ) => Promise<ReadonlyMap<string, readonly string[]>>;
+}): Promise<SharedCompanions> {
+  const slugs = collectionTables([...args.going, ...args.others]);
+  const own = usesOf(args.going, slugs);
+  const theirs = usesOf(args.others, slugs);
+  const key = tableKeyAmong(
+    [...own, ...theirs].map(({ table }) => table),
+    args.identifierCase
+  );
+  // An entity's own table always goes with it.
+  const mains = new Set(args.going.map(owner => key(tableOf(owner))));
+  const shared = new Map<string, { table: string; named: FoundUse[] }>();
+  for (const { table } of own) {
+    const named = theirs.filter(use => key(use.table) === key(table));
+    if (!mains.has(key(table)) && named.length > 0) {
+      shared.set(key(table), { table, named });
+    }
+  }
+  const linkTables = [...shared.values()].filter(({ named }) =>
+    named.every(({ columns }) => columns !== undefined)
+  );
+  const live =
+    linkTables.length === 0
+      ? new Map<string, readonly string[]>()
+      : await args.columnsOf(linkTables.map(({ table }) => table));
+
+  const stays = new Map<string, TableUse>();
+  const goes = new Map<string, TableUse>();
+  const unclear = new Set<string>();
+  for (const { table, named } of shared.values()) {
+    const whole = named.find(({ columns }) => columns === undefined);
+    // A link table's columns differ by the slugs in them, never by case alone.
+    const has = new Set(
+      (live.get(table) ?? []).map(name => name.toLowerCase())
+    );
+    const fits = ({ columns }: FoundUse) =>
+      columns?.every(column => has.has(column.toLowerCase())) === true;
+    const using = whole ?? named.find(fits);
+    if (using !== undefined) {
+      stays.set(table, using.use);
+    } else if (own.some(use => key(use.table) === key(table) && fits(use))) {
+      goes.set(table, named[0].use);
+    } else {
+      stays.set(table, named[0].use);
+      unclear.add(table);
+    }
+  }
+  return { stays, goes, unclear };
 }

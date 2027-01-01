@@ -30,8 +30,10 @@ import type { TeardownComponentDataAdapter } from "../../field-groups/services/t
 import type { TeardownI18nAdapter } from "../../i18n/migration/teardown-entity-i18n";
 import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoting";
 
+import type { DependentsAdapter } from "./collection-dependents";
+
 /**
- * What both teardown helpers drive. `getCapabilities` too: forgetting a
+ * What both teardown helpers drive, and what reads every entity's fields. `getCapabilities` too: forgetting a
  * translation transition builds a `MetaService` on the adapter it is given,
  * and that service reads its dialect from it. `dropTable` for a delete that
  * drops its entity's tables after the teardowns, on the same transaction
@@ -40,6 +42,7 @@ import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoti
  */
 export type TeardownAdapter = TeardownComponentDataAdapter &
   TeardownI18nAdapter &
+  DependentsAdapter &
   Pick<DrizzleAdapter, "getCapabilities" | "dropTable">;
 
 /**
@@ -69,7 +72,7 @@ export function teardownAdapterIn(
     },
     select<T = Record<string, unknown>>(
       table: string,
-      options: { where?: WhereClause }
+      options?: { where?: WhereClause; columns?: string[] }
     ) {
       return tx.select<T>(table, options);
     },

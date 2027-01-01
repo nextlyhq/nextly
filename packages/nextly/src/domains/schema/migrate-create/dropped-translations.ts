@@ -95,12 +95,15 @@ export function droppedTranslations(args: {
   const dropped = args.operations.flatMap(op =>
     op.type === "drop_table" ? [op.tableName] : []
   );
+  const kept = new Set(
+    [...(args.keepsTables ?? [])].map(name => tableNameKey(name, dialect))
+  );
   const up: TranslationsDrop[] = [];
   const down: string[] = [];
   for (const table of new Set(dropped)) {
     const main = tables.get(table);
     if (main?.localized !== true) continue;
-    if (args.keepsTables?.has(companionTableOf(table)) === true) continue;
+    if (kept.has(tableNameKey(companionTableOf(table), dialect))) continue;
     const quoted = quoteIdent(companionTableOf(table), dialect);
     up.push({
       table,
@@ -114,6 +117,14 @@ export function droppedTranslations(args: {
     down.push(...emptyTranslationsTable(entity, main, args));
   }
   return { up, down };
+}
+
+/**
+ * A table's name as the database tells it from another: as written on PostgreSQL, whose names a
+ * generated statement quotes, lower-cased where the database compares names without case.
+ */
+export function tableNameKey(name: string, dialect: SupportedDialect): string {
+  return dialect === "postgresql" ? name : name.toLowerCase();
 }
 
 /** One translations table's drop, and the table it translates. */

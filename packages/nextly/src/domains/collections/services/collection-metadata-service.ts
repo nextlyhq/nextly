@@ -49,7 +49,10 @@ import {
   type UpdateSettings,
 } from "../../schema/builder-save/update-save";
 import { getActiveExtensionSchema } from "../../schema/extension/active-schema";
-import type { TableUse } from "../../schema/ownership/table-uses";
+import type {
+  SharedCompanions,
+  TableUse,
+} from "../../schema/ownership/table-uses";
 import type { BrowserRenameResolution } from "../../schema/pipeline/prompt-dispatcher/browser";
 import { writeRegistryRows } from "../../schema/schema-version";
 // Only the types: the schema pipeline that applies a change is loaded where a save applies one
@@ -63,7 +66,10 @@ import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import { fieldsDroppedFromRow } from "../../schema/services/translated-drops";
 import { withSystemTextFields } from "../system-text-fields";
 
-import type { ReadableOwnerSlugs } from "./collection-dependents";
+import type {
+  DependentsAdapter,
+  ReadableOwnerSlugs,
+} from "./collection-dependents";
 import type { ConfirmedEntries } from "./collection-entry-counts";
 import { collectionSaveIssuesDdl } from "./collection-save-issues-ddl";
 import { collectionTableName } from "./collection-utils";
@@ -89,6 +95,8 @@ interface RemovedCollection {
   slug: string;
   collection: DeletedCollectionRow;
   keeps: ReadonlySet<string>;
+  /** What became of every shared table of the delete, as it was decided before anything was written. */
+  shared: SharedCompanions;
 }
 
 /**
@@ -1938,9 +1946,9 @@ export class CollectionMetadataService extends BaseService {
           ),
         ...(readable === undefined ? {} : { readable }),
       });
-      const left =
+      const shared =
         going.length === 0
-          ? new Map<string, TableUse>()
+          ? undefined
           : await this.removeJudged(
               going.map(({ chosen: { slug }, row }) => ({
                 slug,
@@ -1956,9 +1964,9 @@ export class CollectionMetadataService extends BaseService {
           deleted: going.map(({ chosen: { id, slug }, row }) => ({
             id,
             slug,
-            ...tablesLeftOf(
+            ...sharedTablesOf(
               collectionOwnTables(row.tableName, row.fields ?? []),
-              left
+              shared
             ),
           })),
           notDeleted: staying.map(
@@ -2137,7 +2145,7 @@ export class CollectionMetadataService extends BaseService {
         )
       );
 
-      const left = await this.removeJudged(
+      const shared = await this.removeJudged(
         slugs.map((slug, index) => ({ slug, collection: collections[index] })),
         params.confirmedEntries
       );
@@ -2149,7 +2157,13 @@ export class CollectionMetadataService extends BaseService {
           slugs.length === 1
             ? "Collection deleted! Restart the app to complete removal."
             : "Collections deleted! Restart the app to complete removal.",
-        data: { deleted: true, ...tablesLeftOf([...left.keys()], left) },
+        data: {
+          deleted: true,
+          ...sharedTablesOf(
+            [...shared.stays.keys(), ...shared.goes.keys()],
+            shared
+          ),
+        },
       };
     } catch (error: unknown) {
       // Default 404 mirrors the original behaviour for "collection not found";
@@ -2168,15 +2182,15 @@ export class CollectionMetadataService extends BaseService {
 
   /**
    * Remove collections judged as one set, nothing outside which depends on any of them. Answers
-   * those of their tables that were left, each with what else uses it.
+   * which of their tables something outside names too, and what became of each.
    */
   private async removeJudged(
     judged: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
     confirmedEntries: readonly ConfirmedEntries[] | undefined
-  ): Promise<Map<string, TableUse>> {
+  ): Promise<SharedCompanions> {
     const { dropOrder } = await import("./collection-drop-order");
-    const left = await this.companionsOthersUse(judged);
-    const keeps = new Set(left.keys());
+    const shared = await this.sharedCompanions(judged);
+    const keeps = new Set(shared.stays.keys());
     // Holder first, so no database refuses a drop over a key another
     // member of the set still holds; refused here, still before anything
     // is removed, when no such order exists (`collection-drop-order`). A key
@@ -2197,45 +2211,145 @@ export class CollectionMetadataService extends BaseService {
         keys: heldKeys[index],
       }))
     );
-    const ordered = order.map(index => ({ ...judged[index], keeps }));
+    const ordered = order.map(index => ({
+      ...judged[index],
+      keeps,
+      shared,
+    }));
     await this.removeTogether(ordered, confirmedEntries);
-    return left;
+    return shared;
   }
 
   /**
-   * Those translations and link tables of the collections `going` that something outside them uses:
-   * as its own table, for its translations or for a field's links. Their names alone make them
-   * these collections' too, so a delete leaves each with every row in it. A collection's own table
-   * always goes with it.
+   * What becomes of the translations and link tables of the collections `going` that something
+   * outside them names too (`judgeCompanions`): each stays with every row in it where the other
+   * really uses it, or where that can't be told.
+   *
+   * @throws NextlyError (conflict) where one that stays for want of knowing holds a key into a
+   *   table that goes: MySQL refuses that drop and SQLite the file it is in, each with the
+   *   collections off the list by then, and PostgreSQL would strip the key and leave links to
+   *   nothing. So it is refused on all three, before anything is removed
    */
-  private async companionsOthersUse(
-    going: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>
-  ): Promise<Map<string, TableUse>> {
+  private async sharedCompanions(
+    going: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
+    /** What it reads through: the delete's transaction, once it holds the rows. */
+    adapter: DependentsAdapter & { getDrizzle<T = unknown>(): T } = this.adapter
+  ): Promise<SharedCompanions> {
     const [
-      { usedByOthers },
+      { judgeCompanions },
       { tableIdentifierCase },
       { readFieldOwners },
-      { collectionOwnTables },
+      { introspectLiveSnapshot },
     ] = await Promise.all([
       import("../../schema/ownership/table-uses"),
       import("../../schema/migrate/entity-coverage"),
       import("./collection-dependents"),
-      import("../../schema/services/field-column-descriptor"),
+      import("../../schema/pipeline/diff/introspect-live"),
     ]);
+    const db: unknown = adapter.getDrizzle();
     const slugs = new Set(going.map(({ slug }) => slug));
-    const others = (await readFieldOwners(this.adapter)).filter(
-      owner => owner.entityType !== "collection" || !slugs.has(owner.entitySlug)
+    const judged = await judgeCompanions({
+      going: going.map(({ slug, collection }) => ({
+        entityType: "collection" as const,
+        entitySlug: slug,
+        table: collection.tableName,
+        fields: collection.fields ?? [],
+      })),
+      others: (await readFieldOwners(adapter)).filter(
+        owner =>
+          owner.entityType !== "collection" || !slugs.has(owner.entitySlug)
+      ),
+      identifierCase: await tableIdentifierCase(db, this.dialect),
+      columnsOf: async tables => {
+        try {
+          const live = await introspectLiveSnapshot(db, this.dialect, [
+            ...tables,
+          ]);
+          return new Map(
+            live.tables.map(table => [
+              table.name,
+              table.columns.map(column => column.name),
+            ])
+          );
+        } catch (error) {
+          // Not known, so each table stays.
+          this.logger.warn(
+            `The columns of ${tables.join(", ")} could not be read, so a delete leaves ${tables.length === 1 ? "it" : "them"}: ${error instanceof Error ? error.message : String(error)}`
+          );
+          return new Map();
+        }
+      },
+    });
+    if (judged.unclear.size > 0) {
+      await this.refuseKeysFrom(
+        db,
+        judged.unclear,
+        going.map(({ collection }) => collection.tableName)
+      );
+    }
+    return judged;
+  }
+
+  /**
+   * Refuses the delete, before it removes anything, where what uses its translations and link
+   * tables is no longer what its files were written from. Asked again once the rows are held: the
+   * schema lock keeps a save out meanwhile, but not where its table is missing, as on a database
+   * only migrations change, and there the translations table goes with this delete at once.
+   */
+  private async refuseSharingChanged(
+    ordered: readonly RemovedCollection[],
+    adapter: TeardownAdapter
+  ): Promise<void> {
+    const now = await this.sharedCompanions(ordered, adapter);
+    const decided = ordered[0].shared;
+    // What becomes of a table and because of whom: the answer names both.
+    const said = (shared: SharedCompanions, table: string) =>
+      JSON.stringify([
+        shared.stays.get(table) ?? null,
+        shared.goes.get(table) ?? null,
+      ]);
+    const changed = [
+      ...new Set(
+        [decided, now].flatMap(shared => [
+          ...shared.stays.keys(),
+          ...shared.goes.keys(),
+        ])
+      ),
+    ].filter(table => said(decided, table) !== said(now, table));
+    if (changed.length === 0) return;
+    throw NextlyError.conflict({
+      reason: "state",
+      message: `What uses ${changed.map(table => `the table "${table}"`).join(", ")} changed while ${ordered.map(({ slug }) => `"${slug}"`).join(", ")} ${ordered.length === 1 ? "was" : "were"} being deleted. Nothing was removed: try again.`,
+      logContext: {
+        reason: "collection-delete-sharing-changed",
+        tables: changed,
+      },
+    });
+  }
+
+  /** Refuses a delete whose own tables one of `tables`, which it would leave, holds a key into. */
+  private async refuseKeysFrom(
+    db: unknown,
+    tables: ReadonlySet<string>,
+    goingTables: readonly string[]
+  ): Promise<void> {
+    const { readReferencingTables } = await import(
+      "../../schema/pipeline/live-table-facts"
     );
-    const companions = going.flatMap(({ collection }) =>
-      collectionOwnTables(collection.tableName, collection.fields ?? []).slice(
-        1
-      )
-    );
-    return usedByOthers(
-      companions,
-      others,
-      await tableIdentifierCase(this.adapter.getDrizzle(), this.dialect)
-    );
+    for (const going of goingTables) {
+      const referencing = await readReferencingTables(db, this.dialect, going);
+      const held = referencing.find(table => tables.has(table));
+      if (held === undefined) continue;
+      throw NextlyError.conflict({
+        reason: "state",
+        message: `Nothing was deleted, because the table "${held}" is also named by a field that stays, its columns don't say whose links it holds, and it has a foreign key to "${going}". Give that field a link table of its own, or drop "${held}" by hand, then try again.`,
+        logContext: {
+          reason: "collection-delete-unclear-link-table",
+          table: held,
+          references: going,
+        },
+      });
+    }
   }
 
   /**
@@ -2410,6 +2524,10 @@ export class CollectionMetadataService extends BaseService {
               })),
               confirmedEntries,
               this.dialect
+            );
+            await this.refuseSharingChanged(
+              ordered,
+              teardownAdapterIn(this.adapter, tx)
             );
             // The plugins' handlers next: what they remove is plain rows, so
             // here, before any DDL, a handler that throws rolls the whole
@@ -2667,16 +2785,30 @@ function definitionOfRow(
   };
 }
 
-/** The `tablesLeft` of an answer: those of `tables` a delete left, each with what uses it. */
-function tablesLeftOf(
+/** What an answer says of those of `tables` something outside the delete names too. */
+interface SharedTables {
+  /** Left with every row in them, each with what uses it. */
+  tablesLeft?: Array<{ table: string; usedBy: TableUse }>;
+  /** Gone with the collection, each with a field that stays and named it, but kept no links in it. */
+  tablesAlsoNamed?: Array<{ table: string; namedBy: TableUse }>;
+}
+
+function sharedTablesOf(
   tables: readonly string[],
-  left: ReadonlyMap<string, TableUse>
-): { tablesLeft?: Array<{ table: string; usedBy: TableUse }> } {
+  shared: SharedCompanions | undefined
+): SharedTables {
   const tablesLeft = tables.flatMap(table => {
-    const usedBy = left.get(table);
+    const usedBy = shared?.stays.get(table);
     return usedBy === undefined ? [] : [{ table, usedBy }];
   });
-  return tablesLeft.length === 0 ? {} : { tablesLeft };
+  const tablesAlsoNamed = tables.flatMap(table => {
+    const namedBy = shared?.goes.get(table);
+    return namedBy === undefined ? [] : [{ table, namedBy }];
+  });
+  return {
+    ...(tablesLeft.length === 0 ? {} : { tablesLeft }),
+    ...(tablesAlsoNamed.length === 0 ? {} : { tablesAlsoNamed }),
+  };
 }
 
 /** What a bulk delete says it did, for the list to show. */

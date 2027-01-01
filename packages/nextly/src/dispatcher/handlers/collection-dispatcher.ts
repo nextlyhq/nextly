@@ -167,7 +167,8 @@ import { entryWithStored } from "../helpers/entry-with-stored";
 import {
   movesRefusedFirst,
   readableOwners,
-  tablesLeftForReader,
+  sharedTablesForReader,
+  type SharedTables,
 } from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";
@@ -1056,15 +1057,12 @@ const COLLECTIONS_METHODS: Record<
         ...(confirmedEntries === undefined ? {} : { confirmedEntries }),
       };
       const result = await svc.deleteCollection(request);
-      const { tablesLeft, ...deleted } = unwrapServiceResult<{
-        deleted: boolean;
-        tablesLeft?: Parameters<typeof tablesLeftForReader>[0];
-      }>(result, { slug: p.collectionName });
+      const { tablesLeft, tablesAlsoNamed, ...deleted } = unwrapServiceResult<
+        { deleted: boolean } & SharedTables
+      >(result, { slug: p.collectionName });
       return respondMutation(result.message ?? "Collection deleted.", {
         ...deleted,
-        ...(tablesLeft === undefined
-          ? {}
-          : { tablesLeft: await tablesLeftForReader(tablesLeft) }),
+        ...(await sharedTablesForReader({ tablesLeft, tablesAlsoNamed })),
       });
     },
   },
@@ -1086,11 +1084,7 @@ const COLLECTIONS_METHODS: Record<
         readable,
       });
       const { deleted, notDeleted } = unwrapServiceResult<{
-        deleted: {
-          id: string;
-          slug: string;
-          tablesLeft?: Parameters<typeof tablesLeftForReader>[0];
-        }[];
+        deleted: ({ id: string; slug: string } & SharedTables)[];
         notDeleted: {
           id: string;
           slug: string;
@@ -1100,14 +1094,11 @@ const COLLECTIONS_METHODS: Record<
         }[];
       }>(result);
       const items = await Promise.all(
-        deleted.map(async ({ tablesLeft, ...item }) =>
-          tablesLeft === undefined
-            ? item
-            : {
-                ...item,
-                tablesLeft: await tablesLeftForReader(tablesLeft, readable),
-              }
-        )
+        deleted.map(async ({ id, slug, ...shared }) => ({
+          id,
+          slug,
+          ...(await sharedTablesForReader(shared, readable)),
+        }))
       );
       return respondBulk(result.message, items, notDeleted);
     },

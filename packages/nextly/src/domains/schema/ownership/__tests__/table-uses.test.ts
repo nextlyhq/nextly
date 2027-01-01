@@ -2,13 +2,14 @@
  * Who else uses a table a change would take, and which two fields share a link table by right. Read
  * from the field lists alone; what each change then does with the answer is the integration tests'.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../../../errors/nextly-error";
 import type { FieldOwner } from "../../../collections/services/collection-dependents";
 import {
   areMirrored,
   collectionTables,
+  judgeCompanions,
   linkTablesOf,
   usedByOthers,
 } from "../table-uses";
@@ -184,5 +185,102 @@ describe("two fields sharing a link table by right", () => {
     const self = collection("people", [linksTo("people", "friends")]);
     const [link] = linkTablesOf(self, collectionTables([self]));
     expect(areMirrored(link, link)).toBe(false);
+  });
+});
+
+describe("a link table that one who goes and one who stays both name", () => {
+  const posts = collection("posts", [linksTo("tags", "links", "shared")]);
+  const pages = collection("pages", [linksTo("tags", "links", "shared")]);
+  const used = {
+    entityType: "collection",
+    entitySlug: "posts",
+    field: "links",
+  };
+
+  /** What becomes of `shared` when PAGES goes, its columns in the database being `columns`. */
+  async function judged(
+    columns: readonly string[] | undefined,
+    others: readonly FieldOwner[] = [posts, collection("tags")]
+  ) {
+    const columnsOf = vi.fn(() =>
+      Promise.resolve(
+        new Map(columns === undefined ? [] : [["shared", columns] as const])
+      )
+    );
+    const { stays, goes, unclear } = await judgeCompanions({
+      going: [pages],
+      others,
+      identifierCase: "preserve",
+      columnsOf,
+    });
+    return {
+      stays: Object.fromEntries(stays),
+      goes: Object.fromEntries(goes),
+      unclear: [...unclear],
+      asked: columnsOf.mock.calls.length,
+    };
+  }
+
+  it("stays where it has the columns of the field that stays", async () => {
+    expect(
+      await judged(["id", "posts_id", "tags_id", "created_at"])
+    ).toMatchObject({ stays: { shared: used }, goes: {}, unclear: [] });
+  });
+
+  it("goes where it has only the columns of what goes, and says who named it", async () => {
+    expect(
+      await judged(["id", "pages_id", "tags_id", "created_at"])
+    ).toMatchObject({ stays: {}, goes: { shared: used }, unclear: [] });
+  });
+
+  it("stays where it has the columns of both", async () => {
+    expect(
+      await judged(["id", "pages_id", "posts_id", "tags_id"])
+    ).toMatchObject({ stays: { shared: used }, goes: {}, unclear: [] });
+  });
+
+  it.each([
+    ["can't be read", undefined],
+    ["are neither's", ["id", "left", "right"]],
+    ["are only one of each", ["id", "tags_id"]],
+  ])("stays, as not known, where its columns %s", async (_why, columns) => {
+    expect(await judged(columns)).toMatchObject({
+      stays: { shared: used },
+      goes: {},
+      unclear: ["shared"],
+    });
+  });
+
+  it("names, of several that stay, the one whose columns it has", async () => {
+    const notes = collection("notes", [linksTo("tags", "marks", "shared")]);
+    expect(
+      await judged(["id", "notes_id", "tags_id"], [posts, notes])
+    ).toMatchObject({
+      stays: { shared: { entitySlug: "notes", field: "marks" } },
+      unclear: [],
+    });
+  });
+
+  it("stays as another's own table whatever its columns, which are not asked for", async () => {
+    expect(
+      await judged(
+        ["id", "pages_id", "tags_id"],
+        [posts, collection("old", [], "shared")]
+      )
+    ).toEqual({
+      stays: { shared: { entityType: "collection", entitySlug: "old" } },
+      goes: {},
+      unclear: [],
+      asked: 0,
+    });
+  });
+
+  it("asks nothing of the database where nothing is shared", async () => {
+    expect(await judged([], [collection("tags")])).toEqual({
+      stays: {},
+      goes: {},
+      unclear: [],
+      asked: 0,
+    });
   });
 });

@@ -77,35 +77,56 @@ export async function readableOwners(): Promise<ReadableOwnerSlugs> {
   return { collection, single };
 }
 
-/** A table a delete left, with what uses it, or null where the reader may not know of that. */
-export interface TableLeft {
-  table: string;
-  usedBy: { kind: string; slug: string; field?: string } | null;
+/** What a delete's answer calls an entity or field, or null where the reader may not know of it. */
+export type NamedUse = { kind: string; slug: string; field?: string } | null;
+
+/** The tables of a delete's collections that something outside it names too, as the service says. */
+export interface SharedTables {
+  tablesLeft?: ReadonlyArray<{ table: string; usedBy: TableUse }>;
+  tablesAlsoNamed?: ReadonlyArray<{ table: string; namedBy: TableUse }>;
 }
 
 /**
- * The tables a delete left as its answer names them to this request's reader: what uses one is
- * named only where they may read it. The delete is done by then, so a reader whose lists cannot be
- * read is told of the tables alone rather than of a failure.
+ * Those tables as the delete's answer tells this request's reader of them: what uses or names one
+ * is named only where they may read it. The delete is done by then, so a reader whose lists cannot
+ * be read is told of the tables alone rather than of a failure.
  */
-export async function tablesLeftForReader(
-  tablesLeft: ReadonlyArray<{ table: string; usedBy: TableUse }>,
+export async function sharedTablesForReader(
+  { tablesLeft, tablesAlsoNamed }: SharedTables,
   /** What the reader may read, where the caller has asked already. */
   known?: ReadableOwnerSlugs
-): Promise<TableLeft[]> {
+): Promise<{
+  tablesLeft?: { table: string; usedBy: NamedUse }[];
+  tablesAlsoNamed?: { table: string; namedBy: NamedUse }[];
+}> {
+  if (tablesLeft === undefined && tablesAlsoNamed === undefined) return {};
   const [{ isReadableBy }, readable] = await Promise.all([
     import("../../domains/collections/services/collection-dependents"),
     known ?? readableOwners().catch(() => ({ collection: [], single: [] })),
   ]);
-  return tablesLeft.map(({ table, usedBy }) => {
-    const { entityType: kind, entitySlug: slug, field } = usedBy;
-    return {
-      table,
-      usedBy: isReadableBy(usedBy, readable)
-        ? { kind, slug, ...(field === undefined ? {} : { field }) }
-        : null,
-    };
-  });
+  const named = (use: TableUse): NamedUse => {
+    const { entityType: kind, entitySlug: slug, field } = use;
+    if (!isReadableBy(use, readable)) return null;
+    return { kind, slug, ...(field === undefined ? {} : { field }) };
+  };
+  return {
+    ...(tablesLeft === undefined
+      ? {}
+      : {
+          tablesLeft: tablesLeft.map(({ table, usedBy }) => ({
+            table,
+            usedBy: named(usedBy),
+          })),
+        }),
+    ...(tablesAlsoNamed === undefined
+      ? {}
+      : {
+          tablesAlsoNamed: tablesAlsoNamed.map(({ table, namedBy }) => ({
+            table,
+            namedBy: named(namedBy),
+          })),
+        }),
+  };
 }
 
 /**

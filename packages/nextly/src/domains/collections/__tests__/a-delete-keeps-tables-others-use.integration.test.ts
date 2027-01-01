@@ -38,6 +38,7 @@ import {
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import { DynamicCollectionService } from "../../dynamic-collections/services/dynamic-collection-service";
 
 const DB = { migrationsDir: "./migrations", uiSchemaFile: "./ui-schema.json" };
 
@@ -454,6 +455,93 @@ describeEachDialect("a change leaves a table others use", dialect => {
       expect(await rowsIn(PAIRED)).toBeNull();
     }, 120_000);
   });
+
+  describe("a link table whose columns are the deleted collection's", () => {
+    /** PAGES made NAMED and keeps a link in it; POSTS only names it, so it can keep none there. */
+    beforeEach(async () => {
+      await make(TAGS, [BODY]);
+      await make(PAGES, [BODY, linksTo(TAGS, "links", NAMED)]);
+      await make(POSTS, [BODY, linksTo(TAGS, "links", OWN)]);
+      await shareNamed("dynamic_collections", POSTS);
+      const tag = await created(TAGS, { title: "News" });
+      const page = await created(PAGES, { title: "Hello", links: [tag] });
+      expect(await linked(PAGES, page)).toEqual([tag]);
+    }, 120_000);
+
+    it("goes with it, and the answer says which field named it", async () => {
+      const item = await remove(PAGES);
+
+      expect(await rowsIn(`dc_${PAGES}`)).toBeNull();
+      expect(await rowsIn(NAMED)).toBeNull();
+      expect(item).not.toHaveProperty("tablesLeft");
+      expect(item).toMatchObject({
+        tablesAlsoNamed: [
+          {
+            table: NAMED,
+            namedBy: { kind: "collection", slug: POSTS, field: "links" },
+          },
+        ],
+      });
+    }, 120_000);
+
+    it("stops the delete before anything is removed once its columns no longer say whose it is", async () => {
+      // Neither field's column, and the key into the deleted collection's table with it.
+      await query(
+        `ALTER TABLE ${q(NAMED)} RENAME COLUMN ${q(`${PAGES}_id`)} TO ${q("one_side")}`
+      );
+      const files = await readdir(join(basePath, DB.migrationsDir));
+
+      const refused: unknown = await remove(PAGES).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      expect(NextlyError.is(refused) && refused.code).toBe("CONFLICT");
+      expect(NextlyError.is(refused) && refused.publicMessage).toContain(
+        `the table "${NAMED}" is also named by a field that stays`
+      );
+      expect(await rowsIn(`dc_${PAGES}`)).toBe(1);
+      expect(await rowsIn(NAMED)).toBe(1);
+      expect(await readdir(join(basePath, DB.migrationsDir))).toEqual(files);
+    }, 120_000);
+  });
+
+  it("removes nothing where another comes to use a table between the decision and the removal", async () => {
+    await make(POSTS, [BODY]);
+    await make(OTHER, [BODY]);
+    await created(POSTS, { title: "Stays" });
+    const files = await readdir(join(basePath, DB.migrationsDir));
+    // As another process leaves it where no schema lock holds the two apart: by the time the
+    // delete holds its rows, OTHER stores in the table POSTS's translations would have.
+    const { holdCollectionsIn } = DynamicCollectionService.prototype;
+    vi.spyOn(
+      DynamicCollectionService.prototype,
+      "holdCollectionsIn"
+    ).mockImplementationOnce(async function (
+      this: DynamicCollectionService,
+      tx,
+      ...rest
+    ) {
+      await tx.update(
+        "dynamic_collections",
+        { table_name: `dc_${POSTS}_locales` },
+        { and: [{ column: "slug", op: "=", value: OTHER }] }
+      );
+      return holdCollectionsIn.call(this, tx, ...rest);
+    });
+
+    const refused: unknown = await remove(POSTS).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    vi.restoreAllMocks();
+
+    expect(NextlyError.is(refused) && refused.publicMessage).toBe(
+      `What uses the table "dc_${POSTS}_locales" changed while "${POSTS}" was being deleted. Nothing was removed: try again.`
+    );
+    expect(await rowsIn(`dc_${POSTS}`)).toBe(1);
+    expect(await readdir(join(basePath, DB.migrationsDir))).toEqual(files);
+  }, 120_000);
 
   it("leaves a collection's own table that has the name of the deleted one's translations table", async () => {
     await make(POSTS, [BODY]);
