@@ -18,6 +18,7 @@
  * @experimental
  */
 import { NextlyError } from "../../errors/nextly-error";
+import { BYTE_ORDER_MARK } from "../../lib/csv";
 import { getNextlyLogger } from "../../observability/logger";
 import { normalizeTimestampsInPayload } from "../../shared/lib/date-formatting";
 
@@ -49,9 +50,6 @@ export interface ActivityExportOptions {
   /** The site's time zone, or null for UTC: the list's own. */
   timezone: string | null;
 }
-
-/** A UTF-8 byte-order mark, so a spreadsheet opens accented names as written. */
-const BYTE_ORDER_MARK = "\uFEFF";
 
 /** How one format writes the parts of a file. */
 interface ExportWriter {

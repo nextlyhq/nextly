@@ -2,18 +2,9 @@
  * The Activity log's CSV export: a row of the log as one CSV record, every
  * cell quoted and guarded against being read as a formula.
  *
- * A spreadsheet that opens a CSV runs a cell starting `=`, `+`, `-` or `@` as
- * a formula, and some also do for a leading tab, carriage return or line
- * feed, for the full-width forms of the four, and for `|` and `%` (old DDE
- * and macro forms). An importer that trims a cell first would also run one
- * behind spaces. A row's values come from people, agents, plugins and the
- * site's own names (an entry titled `=HYPERLINK(…)`), so every cell is
- * guarded, following OWASP's advice
- * (https://owasp.org/www-community/attacks/CSV_Injection): a cell whose first
- * character, or whose first after any leading spaces and control characters,
- * is one of those gets a leading apostrophe, and then every cell is quoted
- * with its own quotes doubled, so a separator or a line break inside a value
- * never starts a new cell or record.
+ * A row's values come from people, agents, plugins and the site's own names
+ * (an entry titled `=HYPERLINK(…)`), so every record is written by the shared
+ * CSV helper, `lib/csv`, which quotes and guards each cell.
  *
  * The guard changes the value: the apostrophe stays in the data. A tool that
  * needs the exact text reads the JSON export.
@@ -21,6 +12,8 @@
  * @module domains/audit/activity-export-csv
  * @experimental
  */
+import { csvRow } from "../../lib/csv";
+
 import {
   activityExportColumns,
   type ActivityExportColumn,
@@ -34,69 +27,9 @@ import {
 } from "./actor-kinds";
 import { ATTRIBUTION_DOOR_LABELS } from "./attribution";
 
-/**
- * The first characters that make a spreadsheet read a cell as a formula:
- * the four operators, their full-width forms, `|` and `%`, and a leading
- * tab, carriage return or line feed.
- */
-const FORMULA_TRIGGERS: ReadonlySet<string> = new Set([
-  "=",
-  "+",
-  "-",
-  "@",
-  "\uFF1D", // ＝
-  "\uFF0B", // ＋
-  "\uFF0D", // －
-  "\uFF20", // ＠
-  "|",
-  "%",
-  "\t",
-  "\r",
-  "\n",
-]);
-
-/** Whether `char` is a space or a control character, which an importer may trim. */
-function trimmable(char: string): boolean {
-  const code = char.charCodeAt(0);
-  return code <= 0x20 || code === 0x7f || /\s/.test(char);
-}
-
-/**
- * Whether a cell could start a formula: by its first character, or by its
- * first once leading spaces and control characters are trimmed.
- */
-function startsFormula(raw: string): boolean {
-  let start = 0;
-  while (start < raw.length && trimmable(raw[start])) start += 1;
-  const trimmed = raw.slice(start);
-  return (
-    (raw.length > 0 && FORMULA_TRIGGERS.has(raw[0])) ||
-    (trimmed.length > 0 && FORMULA_TRIGGERS.has(trimmed[0]))
-  );
-}
-
-/**
- * One CSV cell: guarded with a leading apostrophe where it could start a
- * formula, then quoted, with its own quotes doubled. `null` and `undefined`
- * are an empty cell.
- */
-export function csvCell(value: string | null | undefined): string {
-  const raw = value ?? "";
-  const guarded = startsFormula(raw) ? `'${raw}` : raw;
-  return `"${guarded.replaceAll('"', '""')}"`;
-}
-
-/** The end of every CSV record (RFC 4180). */
-const RECORD_END = "\r\n";
-
-/** Cells as one CSV record, with its line end. */
-function record(cells: readonly (string | null | undefined)[]): string {
-  return `${cells.map(csvCell).join(",")}${RECORD_END}`;
-}
-
 /** The CSV's header record, for an export by an owner or by anyone else. */
 export function csvHeader(owner: boolean): string {
-  return record(activityExportColumns(owner));
+  return csvRow(activityExportColumns(owner));
 }
 
 /** A word from `words` for a stored value, or the value itself. */
@@ -254,5 +187,5 @@ function cellsOf(
  */
 export function csvRecord(item: ActivityLogItem, owner: boolean): string {
   const cells = cellsOf(item);
-  return record(activityExportColumns(owner).map(column => cells[column]));
+  return csvRow(activityExportColumns(owner).map(column => cells[column]));
 }

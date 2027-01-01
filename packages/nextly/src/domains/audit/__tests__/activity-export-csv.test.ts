@@ -1,13 +1,14 @@
 /**
- * The CSV export's cells and records: every cell that a spreadsheet could
- * read as a formula is guarded, every cell is quoted, and a row's record has
- * exactly the header's columns, the owners' two only in an owner's file.
+ * The CSV export's records: a row's record has exactly the header's columns,
+ * the owners' two only in an owner's file, and its cells are guarded against
+ * being read as formulas. How one cell is quoted and guarded is held by
+ * `lib/__tests__/csv.test.ts`.
  *
  * @module domains/audit/__tests__/activity-export-csv.test
  */
 import { describe, expect, it } from "vitest";
 
-import { csvCell, csvHeader, csvRecord } from "../activity-export-csv";
+import { csvHeader, csvRecord } from "../activity-export-csv";
 import { ACTIVITY_EXPORT_COLUMNS } from "../activity-export-format";
 import type { ActivityLogItem } from "../activity-log-read";
 
@@ -44,72 +45,6 @@ function cellsOf(recordText: string): string[] {
   }
   return cells;
 }
-
-describe("csvCell", () => {
-  it.each([
-    ["=", "=1+2"],
-    ["+", "+1"],
-    ["-", "-1"],
-    ["@", "@SUM(A1)"],
-    ["full-width =", "\uFF1D1+2"],
-    ["full-width +", "\uFF0B1"],
-    ["full-width -", "\uFF0D1"],
-    ["full-width @", "\uFF20SUM(A1)"],
-    ["tab", "\t=1"],
-    ["carriage return", "\r=1"],
-    ["line feed", "\n=1"],
-    ["|", "|cmd"],
-    ["%", "%0A=1"],
-  ])("guards a cell starting with %s", (_name, value) => {
-    expect(csvCell(value)).toBe(`"'${value.replaceAll('"', '""')}"`);
-  });
-
-  it.each([
-    ["spaces", "  =1+2"],
-    ["a no-break space", "\u00A0=1+2"],
-    ["a control character", "\u0001=1+2"],
-    ["a delete character", "\u007F@SUM(A1)"],
-    ["spaces before |", " |cmd"],
-    ["spaces before %", " %0A=1"],
-  ])(
-    "guards a cell whose first character after %s could start a formula",
-    (_name, value) => {
-      expect(csvCell(value)).toBe(`"'${value}"`);
-    }
-  );
-
-  it("leaves a cell alone whose first character after spaces is plain", () => {
-    expect(csvCell("  Ada")).toBe(`"  Ada"`);
-    expect(csvCell("\u0001Ada")).toBe(`"\u0001Ada"`);
-  });
-
-  it("guards OWASP's example and doubles its quotes", () => {
-    expect(csvCell('=1+2";=1+2')).toBe(`"'=1+2"";=1+2"`);
-  });
-
-  it("guards a joined value as a whole, by its first character only", () => {
-    expect(csvCell("=HYPERLINK(1); title")).toBe(`"'=HYPERLINK(1); title"`);
-    // A trigger later in the value starts no formula: the cell is quoted, so
-    // nothing in it can begin a new cell.
-    expect(csvCell("Total =1+2")).toBe(`"Total =1+2"`);
-  });
-
-  it("quotes every cell, a plain one included, and keeps separators inside it", () => {
-    expect(csvCell("Ada Lovelace")).toBe(`"Ada Lovelace"`);
-    expect(csvCell("Ada")).toBe(`"Ada"`);
-    expect(csvCell('a, b; "c"\nd')).toBe(`"a, b; ""c""\nd"`);
-    expect(cellsOf(`${csvCell('a, b; "c"\nd')},${csvCell("e")}\r\n`)).toEqual([
-      'a, b; "c"\nd',
-      "e",
-    ]);
-  });
-
-  it("writes nothing as an empty cell", () => {
-    expect(csvCell(null)).toBe(`""`);
-    expect(csvCell(undefined)).toBe(`""`);
-    expect(csvCell("")).toBe(`""`);
-  });
-});
 
 /** A sign-in by an agent's person, with every column filled. */
 const ITEM: ActivityLogItem = {
