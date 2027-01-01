@@ -34,6 +34,8 @@ A hand-written migration that only changes rows (`INSERT`, `UPDATE` and `DELETE`
 
 From then on, `nextly migrate:create` plans from the new snapshot as usual.
 
+After merging two branches, `nextly migrations snapshot` compares the configuration with what the generated migrations of both branches make together. So it asks about the hand-written migration alone, and not about a change the other branch already has a migration for.
+
 ## Example
 
 ```text
