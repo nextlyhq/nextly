@@ -505,12 +505,21 @@ describe("build that writes the Zod schemas and no types", () => {
     const ran = await generate("build", ZOD_ALONE);
 
     expect(ran.status, ran.output).toBe(0);
-    expect(ran.output).toMatch(
-      /were not checked: no migration snapshot says which addresses already exist/
+    expect(ran.output).toContain(
+      "'blog_posts' and 'blog-posts' differ only by `-` and `_` and were not checked: no migration snapshot says which addresses already exist, so a new one can't be told from an existing one."
     );
     expect(
       generatedFiles().filter(file => /blog.posts\.zod\.ts$/.test(file))
     ).toHaveLength(2);
+  });
+
+  it("says nothing of addresses where no migration says which exist and no two are alike", async () => {
+    exported.config = { collections: [named("blog-posts"), named("pages")] };
+
+    const ran = await generate("build", ZOD_ALONE);
+
+    expect(ran.status, ran.output).toBe(0);
+    expect(ran.output).not.toContain("not checked");
   });
 });
 

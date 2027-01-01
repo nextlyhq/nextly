@@ -20,6 +20,10 @@ import { TypeGenerator } from "../../domains/schema/services/type-generator";
 import type { DynamicCollectionRecord } from "../../schemas/dynamic-collections/types";
 import type { DynamicFieldGroupRecord } from "../../schemas/dynamic-field-groups/types";
 import type { DynamicSingleRecord } from "../../schemas/dynamic-singles/types";
+import {
+  addressSnakeForm,
+  type JudgedAddress,
+} from "../../shared/address-rule";
 import { CliError } from "../errors/cli-error";
 
 /** The entities the types are generated from. */
@@ -99,6 +103,27 @@ export async function oneTypeNameRefusal(
   });
 }
 
+/** Whether an address is refused for differing from another only by `-` and `_`. */
+const isOfOneForm = ({ refusal }: JudgedAddress): boolean =>
+  refusal.code === "SLUG_SAME_SNAKE_CASE";
+
+/**
+ * The addresses of `judged` that differ from each other only by `-` and `_`, together. Where every
+ * address is new each of a pair is refused, so both are in `judged`, for this or another reason.
+ */
+function addressesOfOneForm(judged: readonly JudgedAddress[]): string[][] {
+  const byForm = new Map<string, JudgedAddress[]>();
+  for (const each of judged) {
+    // A field group's address may have the form of a collection's or a Single's.
+    const space = each.entity.kind === "fieldGroup" ? "fieldGroup" : "entry";
+    const key = `${space}:${addressSnakeForm(each.entity.address)}`;
+    byForm.set(key, [...(byForm.get(key) ?? []), each]);
+  }
+  return [...byForm.values()]
+    .filter(group => group.some(isOfOneForm))
+    .map(group => [...new Set(group.map(({ entity }) => entity.address))]);
+}
+
 /**
  * The refusal of a new address that differs from another only by `-` and `_`, by the one address rule and
  * against the newest snapshot, as `migrate:check` does; one the snapshot records already exists
@@ -106,7 +131,7 @@ export async function oneTypeNameRefusal(
  * format is one) tells no new address from an existing one, so none is judged, and the run says so:
  * the types do not depend on it, and two such names still clash by their type. No snapshot at all
  * tells no more. A run that writes the types refuses such a pair there all the same, since it gives
- * one type; a build that writes none goes on, and says so, since the pair may be an existing one.
+ * one type; a build that writes none goes on, and names the pair, since it may be an existing one.
  */
 async function oneAddressFormRefusal(
   entities: TypedEntities,
@@ -127,17 +152,18 @@ async function oneAddressFormRefusal(
     );
     return undefined;
   }
+  const judged = judgeMigrationAddresses(entities, latest).refused;
+  // The rule's other refusals are the migrate commands' to make: they do not touch a type's name.
+  const refused = judged.filter(isOfOneForm);
+  if (refused.length === 0) return undefined;
   if (latest === null && !writesTypes) {
-    say(
-      "Addresses that differ only by `-` and `_` were not checked: no migration snapshot says which addresses already exist, so a new one can't be told from an existing one."
-    );
+    for (const addresses of addressesOfOneForm(judged)) {
+      say(
+        `${addresses.map(address => `'${address}'`).join(" and ")} differ only by \`-\` and \`_\` and were not checked: no migration snapshot says which addresses already exist, so a new one can't be told from an existing one.`
+      );
+    }
     return undefined;
   }
-  // The rule's other refusals are the migrate commands' to make: they do not touch a type's name.
-  const refused = judgeMigrationAddresses(entities, latest).refused.filter(
-    ({ refusal }) => refusal.code === "SLUG_SAME_SNAKE_CASE"
-  );
-  if (refused.length === 0) return undefined;
   return new CliError("CONFIG_INVALID", {
     what: "No files were written: an address differs from another only by `-` and `_`.",
     why: refused
