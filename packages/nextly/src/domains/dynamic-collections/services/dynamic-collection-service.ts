@@ -106,6 +106,7 @@ import { DynamicCollectionValidationService } from "./dynamic-collection-validat
 import { namesKeptFromStored } from "./field-names";
 import { refuseNewJunctionsOnRenamedCollection } from "./junctions-on-renamed-collections";
 import { refusalsForCollectionSave } from "./save-preconditions";
+import { saveTables } from "./save-tables";
 
 export interface CollectionArtifacts {
   /**
@@ -676,9 +677,14 @@ export class DynamicCollectionService extends BaseService {
         // A relationship to a renamed collection keys the table it kept.
         // Read for this Builder collection's own keys, so a relationship the admin writes with
         // `relationTo` is keyed too.
-        targetTables: await collectionTablesBySlug(
+        targetTables: await saveTables(
           this.adapter,
-          userDefinedFields,
+          {
+            tableName,
+            entityType: "collection",
+            before: [],
+            after: userDefinedFields,
+          },
           { builder: true }
         ),
       }
@@ -1509,9 +1515,14 @@ export class DynamicCollectionService extends BaseService {
       // Where each relationship's target is stored, so a key this save adds or changes
       // references the table a renamed target kept rather than one spelled from its new slug.
       // Read for this Builder collection's own keys, `relationTo` relationships included.
-      const targetTables = await collectionTablesBySlug(
+      const targetTables = await saveTables(
         this.adapter,
-        [...recorded, ...(updates.fields ?? [])],
+        {
+          tableName: collection.tableName,
+          entityType: "collection",
+          before: recorded,
+          after: updates.fields ?? recorded,
+        },
         { builder: true }
       );
       return {
@@ -2182,11 +2193,24 @@ export class DynamicCollectionService extends BaseService {
     // Read for this Builder collection's own keys, `relationTo` relationships included, those
     // inside a group with no name among them: they hold keys on the row (`keysTheTableHolds`), so
     // their targets are read from the registry as the ones beside the group are.
-    const targetTables = await collectionTablesBySlug(
-      this.adapter,
-      fieldsStoredOnRow([...oldFields, ...newFields]),
-      { builder: true }
-    );
+    // A delete has decided already which link tables stay, and says so (`usedElsewhere`).
+    const targetTables =
+      usedElsewhere === undefined
+        ? await saveTables(
+            this.adapter,
+            {
+              tableName,
+              entityType: "collection",
+              before: oldFields,
+              after: newFields,
+            },
+            { builder: true }
+          )
+        : await collectionTablesBySlug(
+            this.adapter,
+            fieldsStoredOnRow([...oldFields, ...newFields]),
+            { builder: true }
+          );
     const junctions = this.junctionStatements(
       tableName,
       oldFields,

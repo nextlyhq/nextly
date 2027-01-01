@@ -393,6 +393,13 @@ describeEachDialect("a change leaves a table others use", dialect => {
       expect(await linked(POSTS, other)).toEqual([tag]);
     }, 120_000);
 
+    it("is not named in the file that adds the second side, whose way back would drop it", async () => {
+      // The newest file is the one of TAGS's save, above.
+      const file = await newestFile();
+      expect(file).toContain("lt_tags");
+      expect(file).not.toContain(PAIRED);
+    }, 120_000);
+
     it.each([
       ["is removed", [BODY]],
       ["points at another collection", [BODY, linksTo(OTHER)]],
@@ -498,7 +505,7 @@ describeEachDialect("a change leaves a table others use", dialect => {
 
       expect(NextlyError.is(refused) && refused.code).toBe("CONFLICT");
       expect(NextlyError.is(refused) && refused.publicMessage).toContain(
-        `the table "${NAMED}" is also named by a field that stays`
+        `the table "${NAMED}" stays, since something else uses or names it, and it has a foreign key to "dc_${PAGES}"`
       );
       expect(await rowsIn(`dc_${PAGES}`)).toBe(1);
       expect(await rowsIn(NAMED)).toBe(1);

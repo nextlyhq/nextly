@@ -27,6 +27,11 @@ import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor
  */
 export interface CollectionTables extends ReadonlyMap<string, string> {
   readonly keysRelationTo?: true;
+  /**
+   * The link tables of the entity saved that another entity's field keeps links in too
+   * (`saveTables`): its save neither drops nor makes one, and may not carry one to another name.
+   */
+  readonly usedElsewhere?: ReadonlySet<string>;
 }
 
 /**

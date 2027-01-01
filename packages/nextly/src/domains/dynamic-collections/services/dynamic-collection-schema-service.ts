@@ -3699,7 +3699,8 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
     oldFields: FieldDefinition[],
     newFields: FieldDefinition[],
     targetTables?: CollectionTables,
-    usedElsewhere: ReadonlySet<string> = new Set()
+    usedElsewhere: ReadonlySet<string> = targetTables?.usedElsewhere ??
+      new Set()
   ): string[] {
     const before = this.junctionTables(tableName, oldFields, targetTables);
     const after = this.junctionTables(tableName, newFields, targetTables);
@@ -3710,6 +3711,7 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
       targetTables
     );
     this.refuseJunctionMoves(carries, before, after);
+    this.refuseMovingUsedElsewhere(carries, usedElsewhere);
     const moved = carries.filter(({ from, to }) => from.table !== to.table);
     return [
       ...this.junctionDrops(
@@ -4086,6 +4088,37 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
         logContext: { from: from.table, to: to.table },
       });
     }
+  }
+
+  /**
+   * A junction another entity's field keeps its links in cannot move: there is one table, and the
+   * other field would be left naming one that is gone.
+   *
+   * @throws NextlyError (validation, `JUNCTION_TABLE_IN_USE`)
+   */
+  private refuseMovingUsedElsewhere(
+    carries: Array<{ from: JunctionShape; to: JunctionShape }>,
+    usedElsewhere: ReadonlySet<string>
+  ): void {
+    const moved = carries.find(
+      ({ from, to }) => from.table !== to.table && usedElsewhere.has(from.table)
+    );
+    if (moved === undefined) return;
+    const { from, to } = moved;
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "fields",
+          code: "JUNCTION_TABLE_IN_USE",
+          message:
+            `Junction table "${from.table}" cannot move to "${to.table}": a field of something ` +
+            `else keeps its links there too, and one table can't follow both. Remove this field, ` +
+            `then add it again under the new name or with the new table. The links stay with the ` +
+            `other field.`,
+        },
+      ],
+      logContext: { from: from.table, to: to.table },
+    });
   }
 
   /**

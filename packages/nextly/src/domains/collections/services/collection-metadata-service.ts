@@ -64,6 +64,7 @@ import type {
 import { withSchemaChangeExcluded } from "../../schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import { fieldsDroppedFromRow } from "../../schema/services/translated-drops";
+import type { IdentifierCase } from "../../schema/utils/resolve-catalog-name";
 import { withSystemTextFields } from "../system-text-fields";
 
 import type {
@@ -2225,7 +2226,7 @@ export class CollectionMetadataService extends BaseService {
    * outside them names too (`judgeCompanions`): each stays with every row in it where the other
    * really uses it, or where that can't be told.
    *
-   * @throws NextlyError (conflict) where one that stays for want of knowing holds a key into a
+   * @throws NextlyError (conflict) where one that stays holds a key into a
    *   table that goes: MySQL refuses that drop and SQLite the file it is in, each with the
    *   collections off the list by then, and PostgreSQL would strip the key and leave links to
    *   nothing. So it is refused on all three, before anything is removed
@@ -2247,6 +2248,7 @@ export class CollectionMetadataService extends BaseService {
       import("../../schema/pipeline/diff/introspect-live"),
     ]);
     const db: unknown = adapter.getDrizzle();
+    const identifierCase = await tableIdentifierCase(db, this.dialect);
     const slugs = new Set(going.map(({ slug }) => slug));
     const judged = await judgeCompanions({
       going: going.map(({ slug, collection }) => ({
@@ -2259,7 +2261,7 @@ export class CollectionMetadataService extends BaseService {
         owner =>
           owner.entityType !== "collection" || !slugs.has(owner.entitySlug)
       ),
-      identifierCase: await tableIdentifierCase(db, this.dialect),
+      identifierCase,
       columnsOf: async tables => {
         try {
           const live = await introspectLiveSnapshot(db, this.dialect, [
@@ -2280,10 +2282,11 @@ export class CollectionMetadataService extends BaseService {
         }
       },
     });
-    if (judged.unclear.size > 0) {
+    if (judged.stays.size > 0) {
       await this.refuseKeysFrom(
         db,
-        judged.unclear,
+        identifierCase,
+        [...judged.stays.keys()],
         going.map(({ collection }) => collection.tableName)
       );
     }
@@ -2330,21 +2333,27 @@ export class CollectionMetadataService extends BaseService {
   /** Refuses a delete whose own tables one of `tables`, which it would leave, holds a key into. */
   private async refuseKeysFrom(
     db: unknown,
-    tables: ReadonlySet<string>,
+    identifierCase: IdentifierCase,
+    tables: readonly string[],
     goingTables: readonly string[]
   ): Promise<void> {
-    const { readReferencingTables } = await import(
-      "../../schema/pipeline/live-table-facts"
-    );
+    const [{ readReferencingTables }, { tableKeyAmong }] = await Promise.all([
+      import("../../schema/pipeline/live-table-facts"),
+      import("../../schema/migrate/entity-coverage"),
+    ]);
     for (const going of goingTables) {
       const referencing = await readReferencingTables(db, this.dialect, going);
-      const held = referencing.find(table => tables.has(table));
+      // The database may answer a name in another case than the one it is asked by.
+      const key = tableKeyAmong([...tables, ...referencing], identifierCase);
+      const held = tables.find(table =>
+        referencing.some(other => key(other) === key(table))
+      );
       if (held === undefined) continue;
       throw NextlyError.conflict({
         reason: "state",
-        message: `Nothing was deleted, because the table "${held}" is also named by a field that stays, its columns don't say whose links it holds, and it has a foreign key to "${going}". Give that field a link table of its own, or drop "${held}" by hand, then try again.`,
+        message: `Nothing was deleted, because the table "${held}" stays, since something else uses or names it, and it has a foreign key to "${going}". Drop that key, or give the other field a link table of its own, then try again.`,
         logContext: {
-          reason: "collection-delete-unclear-link-table",
+          reason: "collection-delete-kept-table-references",
           table: held,
           references: going,
         },

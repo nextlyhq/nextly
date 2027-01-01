@@ -64,8 +64,8 @@ import { assertAddressAllowed } from "../../../shared/address-rule";
 import { addressableFields } from "../../../shared/addressable-fields";
 import type { Logger } from "../../../shared/types";
 import type { TeardownAdapter } from "../../collections/services/teardown-adapter-in-transaction";
-import { collectionTablesBySlug } from "../../dynamic-collections/services/collection-tables";
 import type { DynamicCollectionSchemaService } from "../../dynamic-collections/services/dynamic-collection-schema-service";
+import { saveTables } from "../../dynamic-collections/services/save-tables";
 import { judgeFieldGroupCopies } from "../../field-groups/field-group-fields-read-only";
 import { fieldGroupSlugList } from "../../field-groups/storage/field-group-field-type";
 import {
@@ -1988,7 +1988,12 @@ export class SingleMetadataService {
           hasStatus,
           localized: isLocalized,
           // A relationship to a renamed collection keys the table it kept.
-          targetTables: await collectionTablesBySlug(adapter, fields),
+          targetTables: await saveTables(adapter, {
+            tableName,
+            entityType: "single",
+            before: previousFields,
+            after: fields,
+          }),
         }),
         fields,
         previousFields,
@@ -2110,10 +2115,12 @@ export class SingleMetadataService {
           columnsAbsentFromTable: liveFacts.columnsAbsentFromTable,
           liveColumnTypes: liveFacts.liveColumnTypes,
           // A key this save adds or changes references the table a renamed target kept.
-          targetTables: await collectionTablesBySlug(adapter, [
-            ...previousFields,
-            ...fields,
-          ]),
+          targetTables: await saveTables(adapter, {
+            tableName,
+            entityType: "single",
+            before: startingFields,
+            after: fields,
+          }),
           ...groupMigration,
           onSqliteNullability: (column, required) =>
             sqliteNullability.set(column, required),
@@ -3544,7 +3551,12 @@ export class SingleMetadataService {
         // A relationship to a renamed collection keys the table it kept. With no adapter the
         // statements are never run, and each target's table is spelled from its slug.
         targetTables: this.adapter
-          ? await collectionTablesBySlug(this.adapter, fields)
+          ? await saveTables(this.adapter, {
+              tableName: input.tableName,
+              entityType: "single",
+              before: [],
+              after: fields,
+            })
           : undefined,
       }
     );

@@ -181,6 +181,21 @@ describe("two fields sharing a link table by right", () => {
     expect(areMirrored(a, b)).toBe(false);
   });
 
+  it("may point at each other by `relationTo` where `options` names no target", () => {
+    const pointing = (target: string) => ({
+      name: "links",
+      type: "relationship",
+      relationTo: target,
+      options: { relationType: "manyToMany" },
+    });
+    const [a, b] = linksOf(
+      collection("posts", [pointing("tags")]),
+      collection("tags", [pointing("posts")])
+    );
+    expect(a.table).toBe(PAIRED);
+    expect(areMirrored(a, b)).toBe(true);
+  });
+
   it("is never one field and itself", () => {
     const self = collection("people", [linksTo("people", "friends")]);
     const [link] = linkTablesOf(self, collectionTables([self]));
@@ -249,6 +264,34 @@ describe("a link table that one who goes and one who stays both name", () => {
       goes: {},
       unclear: ["shared"],
     });
+  });
+
+  it("is told by columns the database answers under the name in another case", async () => {
+    const { stays, unclear } = await judgeCompanions({
+      going: [collection("pages", [linksTo("tags", "links", "MyLinks")])],
+      others: [collection("posts", [linksTo("tags", "links", "MyLinks")])],
+      identifierCase: "fold-ascii",
+      columnsOf: () =>
+        Promise.resolve(new Map([["mylinks", ["id", "posts_id", "tags_id"]]])),
+    });
+    expect(stays.get("MyLinks")).toEqual(used);
+    expect([...unclear]).toEqual([]);
+  });
+
+  it("goes as the translations table of what goes, which a field only names", async () => {
+    const { stays, goes } = await judgeCompanions({
+      going: [collection("pages")],
+      others: [
+        collection("posts", [linksTo("tags", "links", "dc_pages_locales")]),
+      ],
+      identifierCase: "preserve",
+      columnsOf: () =>
+        Promise.resolve(
+          new Map([["dc_pages_locales", ["_parent", "_locale", "body"]]])
+        ),
+    });
+    expect(stays.size).toBe(0);
+    expect(goes.get("dc_pages_locales")).toEqual(used);
   });
 
   it("names, of several that stay, the one whose columns it has", async () => {

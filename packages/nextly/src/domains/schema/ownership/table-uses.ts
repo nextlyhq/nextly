@@ -17,10 +17,11 @@ import type {
   EntityKind,
   FieldOwner,
 } from "../../collections/services/collection-dependents";
+import { COMPANION_KEY_COLUMNS } from "../../i18n/companion-columns";
 import { tableKeyAmong } from "../migrate/entity-coverage";
 import {
   junctionLinkColumnsOf,
-  junctionTableNameFor,
+  junctionTableTo,
   usesJunctionTable,
 } from "../services/field-column-descriptor";
 import type { IdentifierCase } from "../utils/resolve-catalog-name";
@@ -43,7 +44,7 @@ export interface LinkTable {
   readonly target: { readonly table: string; readonly column: string };
 }
 
-type JunctionField = Parameters<typeof junctionTableNameFor>[1];
+type JunctionField = Parameters<typeof junctionTableTo>[2];
 
 /** The table an entity stores in. One that is not known answers nothing about what it uses. */
 function tableOf(owner: FieldOwner): string {
@@ -55,6 +56,18 @@ function tableOf(owner: FieldOwner): string {
       entitySlug: owner.entitySlug,
     },
   });
+}
+
+/**
+ * The collection a many-to-many field links to, as reads and writes of its links take it:
+ * `options.target`, and `relationTo` only where that is absent.
+ */
+function linkTargetOf(field: JunctionField): string {
+  const { target } = (field.options ?? {}) as { target?: unknown };
+  if (typeof target === "string" && target !== "") return target;
+  const { relationTo } = field as { relationTo?: unknown };
+  const named: unknown = Array.isArray(relationTo) ? relationTo[0] : relationTo;
+  return typeof named === "string" ? named : "";
 }
 
 /**
@@ -71,8 +84,7 @@ export function linkTablesOf(
   return (owner.fields as readonly JunctionField[])
     .filter(usesJunctionTable)
     .map(field => {
-      const { target: named } = (field.options ?? {}) as { target?: unknown };
-      const target = typeof named === "string" ? named : "";
+      const target = linkTargetOf(field);
       const columns = junctionLinkColumnsOf(source, target);
       return {
         use: {
@@ -80,7 +92,7 @@ export function linkTablesOf(
           entitySlug: owner.entitySlug,
           field: field.name ?? "",
         },
-        table: junctionTableNameFor(source, field),
+        table: junctionTableTo(source, target, field),
         source: { table: source, column: columns.sourceColumn },
         target: {
           table: tables.get(target) ?? `dc_${target}`,
@@ -128,11 +140,13 @@ export function areMirrored(
   );
 }
 
-/** A use of a table; a link use with the two columns it stores a link in. */
-interface FoundUse {
+/** A use of a table, with how its links are kept where it is a field's. */
+export interface FoundUse {
   readonly table: string;
   readonly use: TableUse;
-  readonly columns?: readonly [string, string];
+  readonly link?: LinkTable;
+  /** Whether it is the entity's translations table, which its name alone makes it. */
+  readonly translations?: true;
 }
 
 /** Every use `owners` make of a table, an entity's own table first and its links last. */
@@ -149,15 +163,39 @@ function usesOf(
     ...owners.map(owner => ({
       table: `${tableOf(owner)}_locales`,
       use: whole(owner),
+      translations: true as const,
     })),
     ...owners.flatMap(owner =>
       linkTablesOf(owner, slugs).map(link => ({
         table: link.table,
         use: link.use,
-        columns: [link.source.column, link.target.column] as const,
+        link,
       }))
     ),
   ];
+}
+
+/** Every use `others` make of the table `link` names, by the server's rule for names. */
+export function usesOfTable(
+  link: LinkTable,
+  others: readonly FieldOwner[],
+  identifierCase: IdentifierCase
+): FoundUse[] {
+  // The entity `link` belongs to is among the collections a field of theirs can point at.
+  const uses = usesOf(
+    others,
+    new Map([
+      ...collectionTables(others),
+      ...(link.use.entityType === "collection"
+        ? [[link.use.entitySlug, link.source.table] as const]
+        : []),
+    ])
+  );
+  const key = tableKeyAmong(
+    [link.table, ...uses.map(({ table }) => table)],
+    identifierCase
+  );
+  return uses.filter(({ table }) => key(table) === key(link.table));
 }
 
 /**
@@ -202,9 +240,9 @@ export interface SharedCompanions {
  *
  * As an entity's own table, or for its translations, a table is used whatever it holds. A link
  * table is used by a field whose two columns it has, whoever made it: one that only names a table
- * made for other columns can store nothing there. So a table with the columns of what goes, and
- * not of any field that stays, goes too; and one whose columns are not known, or are neither's,
- * stays.
+ * made for other columns can store nothing there. So a table with the columns of what goes, its
+ * translations' or its links', and not of any field that stays, goes too; and one whose columns
+ * are not known, or are neither's, stays.
  *
  * @param columnsOf each table's columns in the database, asked only for the link tables to judge; a
  *   table it cannot answer for is left out
@@ -234,24 +272,38 @@ export async function judgeCompanions(args: {
     }
   }
   const linkTables = [...shared.values()].filter(({ named }) =>
-    named.every(({ columns }) => columns !== undefined)
+    named.every(({ link }) => link !== undefined)
   );
   const live =
     linkTables.length === 0
       ? new Map<string, readonly string[]>()
       : await args.columnsOf(linkTables.map(({ table }) => table));
 
+  // The database may answer a name in another case than the one it was asked by.
+  const liveKey = tableKeyAmong(
+    [...linkTables.map(({ table }) => table), ...live.keys()],
+    args.identifierCase
+  );
+  const columnsByKey = new Map(
+    [...live].map(([table, columns]) => [liveKey(table), columns])
+  );
+
   const stays = new Map<string, TableUse>();
   const goes = new Map<string, TableUse>();
   const unclear = new Set<string>();
   for (const { table, named } of shared.values()) {
-    const whole = named.find(({ columns }) => columns === undefined);
+    const whole = named.find(({ link }) => link === undefined);
     // A link table's columns differ by the slugs in them, never by case alone.
     const has = new Set(
-      (live.get(table) ?? []).map(name => name.toLowerCase())
+      (columnsByKey.get(liveKey(table)) ?? []).map(name => name.toLowerCase())
     );
-    const fits = ({ columns }: FoundUse) =>
-      columns?.every(column => has.has(column.toLowerCase())) === true;
+    const fits = ({ link, translations }: FoundUse) =>
+      link === undefined
+        ? translations === true &&
+          COMPANION_KEY_COLUMNS.every(column => has.has(column))
+        : [link.source, link.target].every(({ column }) =>
+            has.has(column.toLowerCase())
+          );
     const using = whole ?? named.find(fits);
     if (using !== undefined) {
       stays.set(table, using.use);
