@@ -378,7 +378,7 @@ describe.each(["generate:types", "build"])(
       expect(refused.output).toContain("collection 'post-create-input'");
       exported.config = {
         collections: [named("post")],
-        plugins: [notes.rename({ "post-create-input": "post-note" })],
+        plugins: [notes.rename!({ "post-create-input": "post-note" })],
       };
 
       const ran = await generate(command);
