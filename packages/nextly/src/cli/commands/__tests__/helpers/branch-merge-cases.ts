@@ -41,6 +41,7 @@ import {
   defineConfig,
   defineFieldGroup,
   defineSingle,
+  group,
   number,
   text,
 } from "../../../../config";
@@ -93,6 +94,8 @@ interface Project {
   texts?: string[];
   /** Those of the posts' numbers that must have a value. */
   required?: string[];
+  /** The posts' groups, each with its own numbers and texts. */
+  groups?: Record<string, { numbers?: string[]; texts?: string[] }>;
   /** A second collection, with a text field. */
   tags?: boolean;
   /** Numbers the second collection has beside its text. */
@@ -117,6 +120,15 @@ const configOf = (project: Project) =>
             })
           ),
           ...(project.texts ?? []).map(name => text({ name })),
+          ...Object.entries(project.groups ?? {}).map(([name, inside]) =>
+            group({
+              name,
+              fields: [
+                ...(inside.numbers ?? []).map(each => number({ name: each })),
+                ...(inside.texts ?? []).map(each => text({ name: each })),
+              ],
+            })
+          ),
         ],
       }),
       ...(project.tags === true
@@ -151,6 +163,12 @@ const configOf = (project: Project) =>
     localization: { locales: ["en", "es"], defaultLocale: "en" },
     db: { migrationsDir: "./migrations" },
   });
+
+/** What a run of `migrate:create` is told to accept. */
+interface Consent {
+  acceptDataLoss?: true;
+  acceptMoves?: true;
+}
 
 /** How a command ended: its exit code, none where it returned, and all it said. */
 interface Ended {
@@ -265,7 +283,7 @@ export function branchMergeCases(args: {
   async function create(
     name: string,
     project: Project,
-    consent: { acceptDataLoss?: true } = {}
+    consent: Consent = {}
   ): Promise<Ended & { files: string[] }> {
     const before = new Set(sqlFiles());
     // A later file is named for a later millisecond.
@@ -280,7 +298,7 @@ export function branchMergeCases(args: {
   async function written(
     name: string,
     project: Project,
-    consent: { acceptDataLoss?: true } = {}
+    consent: Consent = {}
   ): Promise<string[]> {
     const { code, said, files } = await create(name, project, consent);
     expect(well, said).toContain(code);
@@ -308,7 +326,7 @@ export function branchMergeCases(args: {
     ...changes: {
       name: string;
       project: Project;
-      consent?: { acceptDataLoss?: true };
+      consent?: Consent;
     }[]
   ): Promise<string[][]> {
     const files: string[][] = [];
@@ -1126,6 +1144,157 @@ export function branchMergeCases(args: {
         },
         240_000
       );
+
+      const everything = {
+        acceptDataLoss: true as const,
+        acceptMoves: true as const,
+      };
+
+      // Broken by comparing the branches' tables alone, where a group is one column whatever is
+      // in it: the second file found nothing to move, and cleared what the first had moved.
+      it("one move of a field between two groups made on both branches is no merge to record", async () => {
+        const groups = (meta: string[], seo: string[]) => ({
+          groups: { meta: { numbers: meta }, seo: { numbers: seo } },
+        });
+        await begin(dialect, groups(["rank", "price"], ["depth"]));
+        const moved = groups(["rank"], ["depth", "price"]);
+        await branches(
+          { name: "move_price", project: moved, consent: everything },
+          {
+            name: "move_price_too",
+            project: { ...moved, numbers: ["size"] },
+            consent: everything,
+          }
+        );
+
+        await refusedToRecord(
+          { ...moved, numbers: ["size"] },
+          `${POSTS_TABLE}.meta.price`
+        );
+      }, 180_000);
+
+      it.each([
+        {
+          to: "two groups",
+          other: {
+            groups: {
+              meta: { numbers: ["rank"] },
+              seo: { numbers: ["depth"] },
+              extra: { numbers: ["width", "price"] },
+            },
+          },
+        },
+        {
+          to: "a group and the top level",
+          other: {
+            numbers: ["price"],
+            groups: {
+              meta: { numbers: ["rank"] },
+              seo: { numbers: ["depth"] },
+              extra: { numbers: ["width"] },
+            },
+          },
+        },
+      ])(
+        "a field the branches move to different places, $to, is no merge to record",
+        async ({ other }) => {
+          await begin(dialect, {
+            groups: {
+              meta: { numbers: ["rank", "price"] },
+              seo: { numbers: ["depth"] },
+              extra: { numbers: ["width"] },
+            },
+          });
+          const one = {
+            groups: {
+              meta: { numbers: ["rank"] },
+              seo: { numbers: ["depth", "price"] },
+              extra: { numbers: ["width"] },
+            },
+          };
+          await branches(
+            { name: "price_to_seo", project: one, consent: everything },
+            { name: "price_elsewhere", project: other, consent: everything }
+          );
+
+          await refusedToRecord(other, `${POSTS_TABLE}.meta.price`);
+        },
+        180_000
+      );
+
+      it.each([
+        { first: "the removal", order: ["remove", "add"] },
+        { first: "the addition", order: ["add", "remove"] },
+      ])(
+        "a group one branch removes and the other adds a field to is no merge to record, $first named first",
+        async ({ order }) => {
+          await begin(dialect, { groups: { meta: { numbers: ["rank"] } } });
+          const added = { groups: { meta: { numbers: ["rank", "note"] } } };
+          const change = {
+            remove: { name: "drop_meta", project: {}, consent: everything },
+            add: { name: "add_note", project: added },
+          };
+          await branches(
+            ...order.map(each => change[each as keyof typeof change])
+          );
+
+          await refusedToRecord(added, `${POSTS_TABLE}.meta`);
+        },
+        180_000
+      );
+
+      it("branches that change different fields inside one group are recorded, and both changes apply", async () => {
+        const inside = (meta: string[], seo: string[]) => ({
+          groups: { meta: { numbers: meta }, seo: { numbers: seo } },
+        });
+        const adapter = await begin(
+          dialect,
+          inside(["rank", "price"], ["depth"])
+        );
+        await branches(
+          {
+            name: "move_price",
+            project: inside(["rank"], ["depth", "price"]),
+            consent: everything,
+          },
+          {
+            name: "add_note",
+            project: inside(["rank", "price", "note"], ["depth", "width"]),
+          }
+        );
+        const both = inside(["rank", "note"], ["depth", "price", "width"]);
+
+        expect(upOf(await recorded(both))).toBe("");
+        await migrated(both, { acceptDataLoss: true });
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toEqual(
+          expect.arrayContaining(["meta", "seo"])
+        );
+      }, 180_000);
+
+      // Broken by leaving the group out of the columns both make together where one branch removed
+      // its only text: the record added the column again, and its DOWN dropped it with the other
+      // branch's text in it.
+      it("a group one branch leaves with no text and the other adds a text to keeps its texts when the record is rolled back", async () => {
+        const meta = (...texts: string[]) => ({
+          groups: { meta: { numbers: ["rank"], texts } },
+        });
+        await begin(dialect, meta("subtitle"));
+        await branches(
+          {
+            name: "drop_subtitle",
+            project: meta(),
+            consent: everything,
+          },
+          { name: "add_note", project: meta("subtitle", "note") }
+        );
+
+        const files = await written("record_merge", meta("note"), everything);
+
+        for (const file of files) {
+          expect(textOf(file), file).not.toMatch(/\bCOLUMN\b[^;]*\bmeta\b/i);
+        }
+        await migrated(meta("note"), { acceptDataLoss: true });
+      }, 180_000);
 
       it.each([
         { kept: "size", dropped: "color", end: "the newest" },

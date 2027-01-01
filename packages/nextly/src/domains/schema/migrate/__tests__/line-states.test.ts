@@ -290,6 +290,125 @@ it("settings, permissions and contributions are taken from every branch", async 
   );
 });
 
+describe("a word a snapshot says of all it records", () => {
+  it.each([
+    { says: "the later branch alone", first: {}, later: true, both: undefined },
+    { says: "the earlier alone", first: true, later: {}, both: undefined },
+    { says: "both", first: true, later: true, both: true },
+  ])(
+    "holds of both branches together only where both say it: $says",
+    async ({ first, later, both }) => {
+      const word = (said: unknown): Partial<SnapshotFile> =>
+        said === true ? { translatedFieldsRecorded: true } : {};
+      migration("0001_p", { posts: ["title"] }, { parent: null }, word(true));
+      migration(
+        "0002_a",
+        { posts: ["title", "color"] },
+        { parent: "0001_p" },
+        word(first)
+      );
+      migration(
+        "0003_b",
+        { posts: ["title", "size"] },
+        { parent: "0001_p" },
+        word(later)
+      );
+
+      expect((await end())?.data.translatedFieldsRecorded).toBe(both);
+      const { target } = await (await sides())("0003_b");
+      expect(target?.translatedFieldsRecorded).toBe(both);
+    }
+  );
+});
+
+/**
+ * The columns a translations table keeps for the groups with text in them, which a snapshot leaves
+ * out where there are none (`overlayColumns`).
+ */
+describe("the group columns two branches' translations make together", () => {
+  const number = { name: "rank", type: "number" };
+  const group = (name: string, ...texts: string[]) => ({
+    name,
+    type: "group",
+    fields: [number, ...texts.map(each => ({ name: each, type: "text" }))],
+  });
+
+  /** A migration leaving the posts with `groups`, its snapshot listing those with a text. */
+  function posts(
+    name: string,
+    parent: string | null,
+    groups: ReturnType<typeof group>[]
+  ): void {
+    const overlays = groups.filter(each => each.fields.length > 1);
+    migration(name, {}, { parent }, {
+      snapshot: {
+        tables: [
+          {
+            name: "dc_posts",
+            columns: [],
+            localized: true,
+            localizedColumns: [],
+            ...(overlays.length === 0
+              ? {}
+              : { overlayColumns: overlays.map(each => each.name) }),
+          },
+        ],
+      },
+      entities: {
+        collections: {
+          posts: {
+            source: "code",
+            settings: { slug: "posts", fields: groups },
+          },
+        },
+        singles: {},
+        fieldGroups: {},
+      },
+    } as unknown as Partial<SnapshotFile>);
+  }
+
+  const together = async () =>
+    (await end())?.data.snapshot.tables[0].overlayColumns;
+
+  const lastTextLeaves = [group("meta")];
+  const anotherGroup = [group("meta", "subtitle"), group("seo", "label")];
+  it.each([
+    { first: "the group left with no text", names: ["0002_a", "0003_b"] },
+    { first: "the new group", names: ["0003_b", "0002_a"] },
+  ])(
+    "are the new group's alone where the other's last text goes, $first named first",
+    async ({ names: [leaves, adds] }) => {
+      posts("0001_p", null, [group("meta", "subtitle")]);
+      posts(leaves, "0001_p", lastTextLeaves);
+      posts(adds, "0001_p", anotherGroup);
+
+      expect(await together()).toEqual(["seo"]);
+    }
+  );
+
+  it.each([
+    { first: "the one that deletes", names: ["0002_a", "0003_b"] },
+    { first: "the one that adds", names: ["0003_b", "0002_a"] },
+  ])(
+    "keep a group's where one branch deletes its only text and the other adds one, $first named first",
+    async ({ names: [leaves, adds] }) => {
+      posts("0001_p", null, [group("meta", "subtitle")]);
+      posts(leaves, "0001_p", lastTextLeaves);
+      posts(adds, "0001_p", [group("meta", "subtitle", "note")]);
+
+      expect(await together()).toEqual(["meta"]);
+    }
+  );
+
+  it("are none where neither branch leaves a group a text", async () => {
+    posts("0001_p", null, [group("meta", "subtitle"), group("seo")]);
+    posts("0002_a", "0001_p", [group("meta"), group("seo")]);
+    posts("0003_b", "0001_p", [group("meta", "subtitle")]);
+
+    expect(await together()).toBeUndefined();
+  });
+});
+
 /**
  * What the check of a database behind its migrations finds: a table or column the applied
  * migrations made and the database lacks is named and refused, whether or not branches among them

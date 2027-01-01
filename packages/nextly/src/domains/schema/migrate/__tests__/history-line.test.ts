@@ -941,6 +941,210 @@ describe("what migrate:create refuses to record", () => {
   });
 });
 
+/**
+ * What two branches change inside a group or a repeater, which a table's columns don't tell: a
+ * group is one column there, whatever fields are in it.
+ */
+describe("what both branches change inside a group", () => {
+  interface Field {
+    name?: string;
+    type: string;
+    fields?: Field[];
+    label?: string;
+  }
+  const num = (name: string): Field => ({ name, type: "number" });
+  const txt = (name: string): Field => ({ name, type: "text" });
+  const grp = (name: string, ...fields: Field[]): Field => ({
+    name,
+    type: "group",
+    fields,
+  });
+
+  /** A migration leaving the posts with `fields`: a column for each, and a group's texts apart. */
+  function posts(
+    base: string,
+    parent: string | null,
+    fields: Field[],
+    recordsFields = true
+  ): void {
+    const texts = (field: Field): boolean =>
+      field.type === "text" || (field.fields ?? []).some(texts);
+    const overlays = fields.filter(f => f.type !== "text" && texts(f));
+    writeFileSync(join(dir, `${base}.sql`), "");
+    writeFileSync(
+      join(dir, "meta", `${base}.snapshot.json`),
+      JSON.stringify({
+        snapshot: {
+          tables: [
+            {
+              name: "dc_posts",
+              columns: fields
+                .filter(field => field.type !== "text")
+                .map(field => ({ name: field.name, type: field.type })),
+              localizedColumns: fields
+                .filter(field => field.type === "text")
+                .map(field => field.name),
+              ...(overlays.length === 0
+                ? {}
+                : { overlayColumns: overlays.map(field => field.name) }),
+            },
+          ],
+        },
+        ...(recordsFields
+          ? {
+              entities: {
+                collections: {
+                  posts: {
+                    source: "code",
+                    settings: { slug: "posts", fields },
+                  },
+                },
+                singles: {},
+                fieldGroups: {},
+              },
+            }
+          : {}),
+        parent,
+        migration: base,
+      })
+    );
+  }
+
+  /** What the branches ending in `one` and `other`, both written from `start`, both change. */
+  async function bothChange(
+    start: Field[],
+    one: Field[],
+    other: Field[],
+    recordsFields = true
+  ): Promise<string[] | undefined> {
+    posts("0001_p", null, start, recordsFields);
+    posts("0002_a", "0001_p", one, recordsFields);
+    posts("0003_b", "0001_p", other, recordsFields);
+    const found = (await unrecordedMerges(dir))[0].overlap;
+    // Whichever branch is named first.
+    posts("0002_a", "0001_p", other, recordsFields);
+    posts("0003_b", "0001_p", one, recordsFields);
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual(found);
+    return found;
+  }
+
+  const meta = (...fields: Field[]) => grp("meta", num("rank"), ...fields);
+  const seo = (...fields: Field[]) => grp("seo", num("depth"), ...fields);
+
+  it.each([
+    {
+      what: "the same move of a field between two groups",
+      start: [meta(num("price")), seo()],
+      one: [meta(), seo(num("price"))],
+      other: [meta(), seo(num("price")), num("size")],
+      found: ["dc_posts.meta.price", "dc_posts.seo.price"],
+    },
+    {
+      what: "a move of one field to two groups",
+      start: [meta(num("price")), seo(), grp("extra", num("width"))],
+      one: [meta(), seo(num("price")), grp("extra", num("width"))],
+      other: [meta(), seo(), grp("extra", num("width"), num("price"))],
+      found: ["dc_posts.meta.price"],
+    },
+    {
+      what: "a move of one field to a group and to the top level",
+      start: [meta(num("price")), seo()],
+      one: [meta(), seo(num("price"))],
+      other: [meta(), seo(), num("price")],
+      found: ["dc_posts.meta.price"],
+    },
+    {
+      what: "a field one moves and the other deletes",
+      start: [meta(num("price")), seo()],
+      one: [meta(), seo(num("price"))],
+      other: [meta(), seo()],
+      found: ["dc_posts.meta.price"],
+    },
+    {
+      what: "a field one moves and the other gives another type",
+      start: [meta(num("price")), seo()],
+      one: [meta(), seo(num("price"))],
+      other: [meta({ name: "price", type: "checkbox" }), seo()],
+      found: ["dc_posts.meta.price"],
+    },
+    {
+      what: "a group one removes and the other adds a field to",
+      start: [meta(), num("size")],
+      one: [num("size")],
+      other: [meta(num("note")), num("size")],
+      found: ["dc_posts.meta"],
+    },
+    {
+      what: "a group inside a group one removes and the other adds a field to",
+      start: [grp("meta", num("rank"), grp("inner", num("a")))],
+      one: [grp("meta", num("rank"))],
+      other: [grp("meta", num("rank"), grp("inner", num("a"), num("b")))],
+      found: ["dc_posts.meta.inner"],
+    },
+    {
+      what: "a group whose last text one moves out and the other adds a text to",
+      start: [meta(txt("subtitle"))],
+      one: [meta(), txt("subtitle")],
+      other: [meta(txt("subtitle"), txt("note"))],
+      found: ["dc_posts.meta"],
+    },
+  ])("names $what", async ({ start, one, other, found }) => {
+    expect(await bothChange(start, one, other)).toEqual(found);
+  });
+
+  it.each([
+    {
+      what: "different fields added to one group",
+      start: [meta()],
+      one: [meta(num("price"))],
+      other: [meta(num("note"))],
+    },
+    {
+      what: "a field moved out of a group, and another added to it",
+      start: [meta(num("price")), seo()],
+      one: [meta(), seo(num("price"))],
+      other: [meta(num("price"), num("note")), seo(num("width"))],
+    },
+    {
+      what: "a group's last text moved out, and a number added to it",
+      start: [meta(txt("subtitle"))],
+      one: [meta(), txt("subtitle")],
+      other: [meta(txt("subtitle"), num("note"))],
+    },
+    {
+      what: "a group's last text deleted, and another added to it",
+      start: [meta(txt("subtitle"))],
+      one: [meta()],
+      other: [meta(txt("subtitle"), txt("note"))],
+    },
+    {
+      what: "one field of a group deleted on both",
+      start: [meta(num("price"))],
+      one: [meta()],
+      other: [meta(), num("size")],
+    },
+    {
+      what: "another label on a group the other adds a field to",
+      start: [meta()],
+      one: [{ ...meta(), label: "Meta" }],
+      other: [meta(num("note"))],
+    },
+  ])("does not name $what", async ({ start, one, other }) => {
+    expect(await bothChange(start, one, other)).toEqual([]);
+  });
+
+  it("says nothing of what is inside a group where the snapshots record no fields", async () => {
+    expect(
+      await bothChange(
+        [meta(num("price")), seo()],
+        [meta(), seo(num("price"))],
+        [meta(), seo(num("price"))],
+        false
+      )
+    ).toEqual([]);
+  });
+});
+
 describe("what migrate:create says where it finds nothing to record", () => {
   it("names the migrations written without the newest where one of them is blank, since nothing says what it changes", async () => {
     migration("0001_a", null);
