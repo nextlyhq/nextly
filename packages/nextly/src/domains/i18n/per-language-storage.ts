@@ -9,8 +9,10 @@
  * @module domains/i18n/per-language-storage
  * @experimental
  */
+// The walk `fieldsStoredOnRow` is, taken from where it lives: this module is loaded by light
+// commands, and the descriptor module beside it brings the schema and field-rule modules along.
+import { addressableFields } from "../../shared/addressable-fields";
 import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
-import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
 import { isFieldLocalized } from "./classify-fields";
 
@@ -155,7 +157,7 @@ export function contentDiffersByLanguage(
   // The fields a row holds: a group with no name is layout only, and a translated field inside
   // one differs by language exactly as a top-level field does. Read at the top level alone, an
   // entity whose only translatable field sits in such a group answered "no".
-  return fieldsStoredOnRow(entity?.fields ?? []).some(
+  return addressableFields(entity?.fields ?? []).some(
     field =>
       isFieldLocalized(field as Parameters<typeof isFieldLocalized>[0], true) ||
       isFieldGroupFieldType(field.type)
