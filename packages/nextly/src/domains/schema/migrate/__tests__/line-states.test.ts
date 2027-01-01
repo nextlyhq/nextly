@@ -919,9 +919,12 @@ describe("a rollback of a snapshot that accounts for hand-written migrations", (
     expect(await left()).toBeUndefined();
   });
 
-  it("says nothing once one of them was edited since", async () => {
+  it.each([
+    { what: "was edited", file: "0003_h.sql" },
+    { what: "has a file for one database", file: "0003_h.postgresql.sql" },
+  ])("says nothing once one of them $what since", async ({ file }) => {
     await recordOfTwo();
-    writeFileSync(join(dir, "0003_h.sql"), "-- edited\n", { flag: "a" });
+    writeFileSync(join(dir, file), "-- since\n", { flag: "a" });
 
     const { left, recordedWith } = await rollback(["0004_r"], all);
 

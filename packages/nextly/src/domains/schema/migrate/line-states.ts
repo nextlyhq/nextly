@@ -592,7 +592,7 @@ export async function sidesOfRollback(args: {
 
 /**
  * Each snapshot of the folder that accounts for hand-written migrations, by its migration's name,
- * with theirs. One that accounts for a migration edited since is left out: what it holds is no
+ * with theirs. One that accounts for a migration whose files changed since is left out: what it holds is no
  * longer what that migration makes.
  */
 async function recordsStillTrue(
@@ -602,10 +602,9 @@ async function recordsStillTrue(
   for (const { record, accountsFor } of await accountingRecords(metaDir)) {
     const names = accountsFor.map(each => each.migration);
     const now = await asAccountedFor(dirname(metaDir), names);
+    // Every file each has now, as the snapshot read it: a variant added since was never read.
     const same = accountsFor.every(({ files }, index) =>
-      Object.entries(files).every(
-        ([file, hash]) => now[index].files[file] === hash
-      )
+      isDeepStrictEqual(now[index].files, files)
     );
     if (same) found.push([record, names]);
   }
