@@ -33,17 +33,23 @@ export function recordedTablesOfEntities(
     recorded: Readonly<Record<string, RecordedEntitySettings>> | undefined,
     namesOf: (slug: string, dbName: string | undefined) => readonly string[]
   ) =>
-    Object.entries(recorded ?? {}).map(([slug, { settings }]) => {
+    Object.entries(recorded ?? {}).flatMap(([slug, entry]) => {
+      // A snapshot edited by hand may hold an entry that declares nothing.
+      const settings = (entry as Partial<RecordedEntitySettings> | null)
+        ?.settings;
+      if (settings === undefined) return [];
       const { dbName } = settings;
       const names = namesOf(
         slug,
         typeof dbName === "string" ? dbName : undefined
       );
-      return {
-        entity: `${kind} ${slug}`,
-        table: names.find(name => tables.has(name)),
-        settings,
-      };
+      return [
+        {
+          entity: `${kind} ${slug}`,
+          table: names.find(name => tables.has(name)),
+          settings,
+        },
+      ];
     });
   return [
     ...named("collection", entities?.collections, (slug, dbName) => [
