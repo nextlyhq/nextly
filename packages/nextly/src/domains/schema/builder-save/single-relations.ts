@@ -22,7 +22,9 @@ export async function entityRelations(
   logger: Logger,
   tableName: string,
   before: readonly FieldDefinition[],
-  after: readonly FieldDefinition[]
+  after: readonly FieldDefinition[],
+  /** For a delete: the link tables it has decided to leave. */
+  keeps?: ReadonlySet<string>
 ): Promise<{
   junctions: NonNullable<CollectionSave["junctions"]>;
   keys: NonNullable<CollectionSave["keys"]>;
@@ -35,6 +37,7 @@ export async function entityRelations(
   return new DynamicCollectionService(adapter, logger).writerRelations(
     tableName,
     [...before],
-    [...after]
+    [...after],
+    keeps
   );
 }

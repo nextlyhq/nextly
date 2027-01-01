@@ -32,6 +32,8 @@ export interface CollectionTables extends ReadonlyMap<string, string> {
    * (`saveTables`): its save neither drops nor makes one, and may not carry one to another name.
    */
   readonly usedElsewhere?: ReadonlySet<string>;
+  /** What uses each of them, in words the person saving may read. */
+  readonly usedElsewhereBy?: ReadonlyMap<string, string>;
 }
 
 /**

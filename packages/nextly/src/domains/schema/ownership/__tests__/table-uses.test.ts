@@ -11,7 +11,6 @@ import {
   collectionTables,
   judgeCompanions,
   linkTablesOf,
-  usedByOthers,
 } from "../table-uses";
 
 const linksTo = (target: string, name = "links", junctionTable?: string) => ({
@@ -33,9 +32,34 @@ const collection = (
 const PAIRED = "dc_posts_dc_tags_links";
 
 describe("who else uses a table", () => {
-  it("is the entity whose own table it is", () => {
+  /**
+   * What is said to use each of `tables`, the link tables of something that goes. Their columns are
+   * not known, so each that `others` name stays, with the use it is named by.
+   */
+  async function usedBy(
+    tables: readonly string[],
+    others: readonly FieldOwner[],
+    identifierCase: "preserve" | "fold-ascii" = "preserve"
+  ) {
+    const { stays } = await judgeCompanions({
+      going: [
+        collection(
+          "going",
+          tables.map((table, index) =>
+            linksTo("anything", `links${String(index)}`, table)
+          )
+        ),
+      ],
+      others,
+      identifierCase,
+      columnsOf: () => Promise.resolve(new Map()),
+    });
+    return stays;
+  }
+
+  it("is the entity whose own table it is", async () => {
     expect(
-      usedByOthers(
+      await usedBy(
         ["dc_posts_locales"],
         [collection("old", [], "dc_posts_locales")]
       )
@@ -46,9 +70,9 @@ describe("who else uses a table", () => {
     );
   });
 
-  it("is the entity whose translations table it is", () => {
+  it("is the entity whose translations table it is", async () => {
     expect(
-      usedByOthers(["dc_posts_locales"], [collection("posts")]).get(
+      (await usedBy(["dc_posts_locales"], [collection("posts")])).get(
         "dc_posts_locales"
       )
     ).toEqual({ entityType: "collection", entitySlug: "posts" });
@@ -56,14 +80,14 @@ describe("who else uses a table", () => {
 
   it.each(["collection", "single"] as const)(
     "is the field of a %s that keeps its links there",
-    entityType => {
+    async entityType => {
       const owner = {
         entityType,
         entitySlug: "home",
         table: "the_home",
         fields: [linksTo("tags", "links", "shared")],
       };
-      expect(usedByOthers(["shared"], [owner]).get("shared")).toEqual({
+      expect((await usedBy(["shared"], [owner])).get("shared")).toEqual({
         entityType,
         entitySlug: "home",
         field: "links",
@@ -71,50 +95,52 @@ describe("who else uses a table", () => {
     }
   );
 
-  it("is nobody for a field group's list, which its own rows hold", () => {
+  it("is nobody for a field group's list, which its own rows hold", async () => {
     const group = {
       entityType: "fieldGroup" as const,
       entitySlug: "card",
       table: "fg_card",
       fields: [linksTo("tags", "links", "shared")],
     };
-    expect(usedByOthers(["shared"], [group])).toEqual(new Map());
+    expect(await usedBy(["shared"], [group])).toEqual(new Map());
   });
 
-  it("names the entity whose own table it is before a field that uses it", () => {
+  it("names the entity whose own table it is before a field that uses it", async () => {
     expect(
-      usedByOthers(
-        ["dc_tags"],
-        [
-          collection("posts", [linksTo("pages", "links", "dc_tags")]),
-          collection("tags"),
-        ]
+      (
+        await usedBy(
+          ["dc_tags"],
+          [
+            collection("posts", [linksTo("pages", "links", "dc_tags")]),
+            collection("tags"),
+          ]
+        )
       ).get("dc_tags")
     ).toEqual({ entityType: "collection", entitySlug: "tags" });
   });
 
-  it("leaves out a table nobody else uses", () => {
+  it("leaves out a table nobody else uses", async () => {
     expect(
-      usedByOthers(["dc_notes", "dc_notes_locales"], [collection("posts")])
+      await usedBy(["dc_notes", "dc_notes_locales"], [collection("posts")])
     ).toEqual(new Map());
   });
 
-  it("compares names by the server's rule for upper and lower case", () => {
+  it("compares names by the server's rule for upper and lower case", async () => {
     const others = [
       collection("posts", [linksTo("tags", "links", "Shared_Links")]),
     ];
-    expect(usedByOthers(["shared_links"], others, "preserve").size).toBe(0);
+    expect((await usedBy(["shared_links"], others, "preserve")).size).toBe(0);
     expect(
-      usedByOthers(["shared_links"], others, "fold-ascii").get("shared_links")
+      (await usedBy(["shared_links"], others, "fold-ascii")).get("shared_links")
         ?.field
     ).toBe("links");
   });
 
-  it("refuses to answer where an entity's table is not known", () => {
+  it("refuses to answer where an entity's table is not known", async () => {
     const unknown = { entityType: "collection", entitySlug: "x", fields: [] };
-    expect(() =>
-      usedByOthers(["dc_y"], [unknown as unknown as FieldOwner])
-    ).toThrow(NextlyError);
+    await expect(
+      usedBy(["dc_y"], [unknown as unknown as FieldOwner])
+    ).rejects.toThrow(NextlyError);
   });
 });
 

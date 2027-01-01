@@ -184,7 +184,10 @@ import {
   getSingleMetadataServiceFromDI,
   getSingleRegistryFromDI,
 } from "../helpers/di";
-import { movesRefusedFirst } from "../helpers/readable-field-owners";
+import {
+  movesRefusedFirst,
+  sharedTablesForReader,
+} from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";
 import {
@@ -1283,16 +1286,20 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       // words the driver chose for it.
       // The metadata service's delete writes it as the Single's migration where a writer is set
       // up, inside the same exclusion as its drops.
-      await svc.metadata.deleteSingle(slug, single.tableName);
+      const shared = await svc.metadata.deleteSingle(slug, single.tableName);
 
       // Spec divergence: spec §5.1 / §7.4 strictly maps delete to
-      // respondMutation, but registry.deleteSingle returns void (no
-      // deleted record to surface). We use respondAction here so the
-      // wire shape is `{ message, slug }` rather than the awkward
+      // respondMutation, but metadata.deleteSingle returns no deleted
+      // record to surface, only the tables something else shares. We use
+      // respondAction here so the wire shape is `{ message, slug }`, with
+      // those tables where there are any, rather than the awkward
       // `{ message, item: undefined }` that respondMutation would emit.
-      // If registry.deleteSingle is later refactored to return the
+      // If metadata.deleteSingle is later refactored to return the
       // deleted record, switch this back to respondMutation.
-      return respondAction(`Single "${slug}" deleted successfully`, { slug });
+      return respondAction(`Single "${slug}" deleted successfully`, {
+        slug,
+        ...(await sharedTablesForReader(shared)),
+      });
     },
   },
 

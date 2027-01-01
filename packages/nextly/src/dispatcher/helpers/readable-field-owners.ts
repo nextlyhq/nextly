@@ -18,6 +18,7 @@ import {
 } from "../../domains/schema/field-moves/check-move";
 import type { FieldGroupMoves } from "../../domains/schema/field-moves/held-field-groups";
 import type { RefusedMove } from "../../domains/schema/field-moves/moves-road";
+import type { SharedTables } from "../../domains/schema/ownership/shared-companions";
 import type { TableUse } from "../../domains/schema/ownership/table-uses";
 import { NextlyError } from "../../errors";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
@@ -80,14 +81,8 @@ export async function readableOwners(): Promise<ReadableOwnerSlugs> {
 /** What a delete's answer calls an entity or field, or null where the reader may not know of it. */
 export type NamedUse = { kind: string; slug: string; field?: string } | null;
 
-/** The tables of a delete's collections that something outside it names too, as the service says. */
-export interface SharedTables {
-  tablesLeft?: ReadonlyArray<{ table: string; usedBy: TableUse }>;
-  tablesAlsoNamed?: ReadonlyArray<{ table: string; namedBy: TableUse }>;
-}
-
 /**
- * Those tables as the delete's answer tells this request's reader of them: what uses or names one
+ * The tables of a delete that something outside it names too, as its answer tells this request's reader: what uses or names one
  * is named only where they may read it. The delete is done by then, so a reader whose lists cannot
  * be read is told of the tables alone rather than of a failure.
  */

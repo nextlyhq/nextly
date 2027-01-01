@@ -102,6 +102,11 @@ import {
   declinedRename,
   refuseUnansweredRename,
 } from "../../schema/field-rename-answers";
+import {
+  sharedCompanionsOf,
+  sharedTablesOf,
+  type SharedTables,
+} from "../../schema/ownership/shared-companions";
 import { refuseRenamedFieldOntoTakenColumn } from "../../schema/rename-target";
 import { writeRegistryRowsWith } from "../../schema/schema-version";
 import {
@@ -738,7 +743,7 @@ export class SingleMetadataService {
   async deleteSingle(
     slug: string,
     tableName: string | undefined
-  ): Promise<void> {
+  ): Promise<SharedTables> {
     return withSchemaChangeExcluded(
       {
         adapter: this.adapter,
@@ -754,7 +759,7 @@ export class SingleMetadataService {
   private async deleteSingleExcluded(
     slug: string,
     callerTableName: string | undefined
-  ): Promise<void> {
+  ): Promise<SharedTables> {
     // 🔴 Re-read before dropping anything. The caller checked `locked` outside this exclusion, and
     // an HMR reload can turn an unlocked UI Single into a locked code-first one in between — after
     // which this would drop the table and call `deleteSingle(..., { force: true })`, walking past
@@ -789,10 +794,27 @@ export class SingleMetadataService {
         fields: current?.fields ?? [],
       });
     }
+    // Those of its tables something else uses stay, whichever step would drop one.
+    const shared =
+      tableName && this.adapter
+        ? await sharedCompanionsOf({
+            adapter: this.adapter,
+            logger: this.logger,
+            going: [
+              {
+                entityType: "single",
+                entitySlug: slug,
+                table: tableName,
+                fields: current?.fields ?? [],
+              },
+            ],
+          })
+        : undefined;
+    const keeps = new Set(shared?.stays.keys());
 
     // `committed` marks the moment the delete is the database's, where it runs in one transaction.
     const remove = (committed: () => void = () => undefined): Promise<void> =>
-      this.removeSingle(slug, tableName, current, committed);
+      this.removeSingle(slug, tableName, current, keeps, committed);
 
     // Where a Builder save writer is set up, the delete is written as the Single's migration,
     // inside this same exclusion, with its junction tables and relationship keys, so no snapshot
@@ -801,7 +823,7 @@ export class SingleMetadataService {
     const deps = current ? this.saveDeps() : undefined;
     if (deps === undefined || !current) {
       await remove();
-      return;
+      return sharedTablesOf(shared);
     }
     const { checkEntitySaveHistory, writeEntityDelete } =
       await loadEntitySave();
@@ -817,13 +839,16 @@ export class SingleMetadataService {
           this.logger,
           current.tableName,
           (current.fields ?? []) as unknown as FieldDefinition[],
-          []
+          [],
+          keeps
         )),
+        keepsTables: keeps,
       },
       remove,
       // A failure undone whole changed nothing, so the delete's files are withdrawn with it.
       { rollsBackWhole: this.wholeDeleteAdapter() !== undefined }
     );
+    return sharedTablesOf(shared);
   }
 
   /**
@@ -850,6 +875,7 @@ export class SingleMetadataService {
     slug: string,
     tableName: string | undefined,
     stored: { fields?: readonly unknown[] } | null | undefined,
+    keeps: ReadonlySet<string>,
     committed: () => void
   ): Promise<void> {
     const fields = stored?.fields ?? [];
@@ -857,8 +883,9 @@ export class SingleMetadataService {
     return whole !== undefined
       ? this.removeSingleWhole(whole, slug, tableName, fields, committed, {
           rowRead: stored !== undefined && stored !== null,
+          keeps,
         })
-      : this.removeSingleInSteps(this.adapter, slug, tableName, fields);
+      : this.removeSingleInSteps(this.adapter, slug, tableName, fields, keeps);
   }
 
   /**
@@ -870,14 +897,15 @@ export class SingleMetadataService {
     adapter: DrizzleAdapter | undefined,
     slug: string,
     tableName: string | undefined,
-    fields: readonly unknown[]
+    fields: readonly unknown[],
+    keeps: ReadonlySet<string>
   ): Promise<void> {
     if (tableName && adapter) {
       // Its many-to-many junction tables first: each holds a key into the Single's table, and
       // the delete is not done while any stands, so its migration is never recorded applied
       // with them left.
-      await this.dropJunctionTables(tableName, fields, adapter);
-      await this.dropSingleStorage(slug, tableName, adapter);
+      await this.dropJunctionTables(tableName, fields, adapter, keeps);
+      await this.dropSingleStorage(slug, tableName, adapter, keeps);
     }
 
     // A row a concurrent delete already took is the state this method exists to reach, so it
@@ -907,8 +935,8 @@ export class SingleMetadataService {
     tableName: string | undefined,
     fields: readonly unknown[],
     committed: () => void,
-    /** Whether the delete read the Single's registry row before it began. */
-    options: { rowRead: boolean }
+    /** Whether the delete read the Single's registry row before it began, and what it leaves. */
+    options: { rowRead: boolean; keeps: ReadonlySet<string> }
   ): Promise<void> {
     const [
       { teardownAdapterIn },
@@ -930,8 +958,9 @@ export class SingleMetadataService {
         async tx => {
           const through = teardownAdapterIn(adapter, tx);
           if (tableName) {
-            await this.dropJunctionTables(tableName, fields, through);
-            await this.dropSingleStorage(slug, tableName, through);
+            const { keeps } = options;
+            await this.dropJunctionTables(tableName, fields, through, keeps);
+            await this.dropSingleStorage(slug, tableName, through, keeps);
           }
           unregistered = await this.registry.unregisterSingleIn(tx, slug);
           // A row the delete read, which its removal then did not remove (a row-level rule or a
@@ -974,7 +1003,8 @@ export class SingleMetadataService {
   private async dropJunctionTables(
     tableName: string,
     fields: readonly unknown[],
-    adapter: TeardownAdapter
+    adapter: TeardownAdapter,
+    keeps: ReadonlySet<string>
   ): Promise<void> {
     // Loaded on demand, as this service loads the column descriptor elsewhere.
     const { junctionTablesOf } = await import(
@@ -984,7 +1014,7 @@ export class SingleMetadataService {
       tableName,
       fields as Parameters<typeof junctionTablesOf>[1]
     );
-    for (const junction of junctions) {
+    for (const junction of junctions.filter(table => !keeps.has(table))) {
       await adapter.dropTable(junction, {
         ifExists: true,
         cascade: adapter.getCapabilities().dialect === "postgresql",
@@ -1004,7 +1034,8 @@ export class SingleMetadataService {
     slug: string,
     tableName: string,
     // The adapter itself, or one bound to a delete's transaction.
-    adapter: TeardownAdapter
+    adapter: TeardownAdapter,
+    keeps: ReadonlySet<string> = new Set()
   ): Promise<void> {
     // Embedded field-group instances point back at this table by a plain string with no foreign
     // key, so the drop below cascades nothing and would strand them. Sweep first.
@@ -1019,7 +1050,13 @@ export class SingleMetadataService {
     const { teardownEntityI18n } = await import(
       "../../i18n/migration/teardown-entity-i18n"
     );
-    await teardownEntityI18n({ adapter, slug, tableName, kind: "single" });
+    await teardownEntityI18n({
+      adapter,
+      slug,
+      tableName,
+      kind: "single",
+      keepsTable: keeps.has(`${tableName}_locales`),
+    });
 
     // PostgreSQL needs CASCADE to drop dependent objects: the companion's foreign key makes the
     // main table a target, and a non-cascading drop raises rather than proceeding. The other two

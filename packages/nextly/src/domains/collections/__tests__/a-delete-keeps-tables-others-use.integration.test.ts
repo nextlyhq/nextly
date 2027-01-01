@@ -28,6 +28,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
 import { NextlyError } from "../../../errors/nextly-error";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
@@ -39,6 +40,20 @@ import {
 import type { ServiceContainer } from "../../../services";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import { DynamicCollectionService } from "../../dynamic-collections/services/dynamic-collection-service";
+
+/** What the request's reader may read; everything unless a test says otherwise. */
+const readable = vi.hoisted(() => ({
+  slugs: {} as { collection?: string[]; single?: string[] },
+}));
+vi.mock(
+  "../../../dispatcher/helpers/readable-field-owners",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("../../../dispatcher/helpers/readable-field-owners")
+    >()),
+    readableOwners: () => Promise.resolve(readable.slugs),
+  })
+);
 
 const DB = { migrationsDir: "./migrations", uiSchemaFile: "./ui-schema.json" };
 
@@ -234,6 +249,18 @@ describeEachDialect("a change leaves a table others use", dialect => {
     return errors?.map(({ code }) => code) ?? [error.code];
   }
 
+  /** What a save was refused with, in the words the person saving is given. */
+  async function refusalWords(change: Promise<unknown>): Promise<string> {
+    const error: unknown = await change.then(
+      () => undefined,
+      (reason: unknown) => reason
+    );
+    const { errors } = (
+      NextlyError.is(error) ? (error.publicData ?? {}) : {}
+    ) as { errors?: { message?: string }[] };
+    return (errors ?? []).map(({ message }) => message ?? "").join(" ");
+  }
+
   beforeEach(async () => {
     basePath = await mkdtemp(join(tmpdir(), "nextly-tables-others-use-"));
     vi.stubEnv("NODE_ENV", "development");
@@ -247,6 +274,7 @@ describeEachDialect("a change leaves a table others use", dialect => {
 
   afterEach(async () => {
     await t?.destroy();
+    readable.slugs = {};
     vi.unstubAllEnvs();
     await rm(basePath, { recursive: true, force: true });
   }, 60_000);
@@ -309,10 +337,23 @@ describeEachDialect("a change leaves a table others use", dialect => {
       );
       await shareNamed("dynamic_singles", slug);
 
-      await dispatchSingles("deleteSingle", { slug }, {});
+      const answer = (await dispatchSingles(
+        "deleteSingle",
+        { slug },
+        {}
+      )) as Response;
 
       expect(await rowsIn(`single_${slug}`)).toBeNull();
       await expectPostsWhole();
+      expect(await newestFile()).not.toContain(NAMED);
+      expect(await answer.json()).toMatchObject({
+        tablesLeft: [
+          {
+            table: NAMED,
+            usedBy: { kind: "collection", slug: POSTS, field: "links" },
+          },
+        ],
+      });
     }, 120_000);
 
     it("goes when both collections naming it are deleted together", async () => {
@@ -332,6 +373,21 @@ describeEachDialect("a change leaves a table others use", dialect => {
       ).toEqual(["JUNCTION_TABLE_SHARED"]);
 
       await expectPostsWhole();
+    }, 120_000);
+
+    it("names who uses it only to someone who may read that", async () => {
+      await make(PAGES, [BODY]);
+      const second = () => save(PAGES, [BODY, linksTo(TAGS, "links", NAMED)]);
+
+      expect(await refusalWords(second())).toContain(
+        `which the field "links" of the collection "${POSTS}" already uses`
+      );
+
+      // The same save by someone whose own lists hide POSTS.
+      readable.slugs = { collection: [TAGS, PAGES], single: [] };
+      const hidden = await refusalWords(second());
+      expect(hidden).toContain("which something you can't see already uses");
+      expect(hidden).not.toContain(POSTS);
     }, 120_000);
 
     it("is refused to a new collection's field, which is not made", async () => {
@@ -440,6 +496,12 @@ describeEachDialect("a change leaves a table others use", dialect => {
       expect(await linked(POSTS, post)).toEqual([]);
     }, 120_000);
 
+    it("says whose links a refused rename would have taken", async () => {
+      expect(
+        await refusalWords(save(POSTS, [BODY, linksTo(TAGS, "labels")]))
+      ).toContain(`the field "links" of the collection "${TAGS}" keeps links`);
+    }, 120_000);
+
     it.each([
       ["a new name", linksTo(TAGS, "labels")],
       ["a table of its own", linksTo(TAGS, "links", NAMED)],
@@ -512,6 +574,43 @@ describeEachDialect("a change leaves a table others use", dialect => {
       expect(await readdir(join(basePath, DB.migrationsDir))).toEqual(files);
     }, 120_000);
   });
+
+  it("leaves a collection's own table that has the name of a deleted field group's translations table", async () => {
+    const slug = "lt_card";
+    await dispatchComponents(
+      "createComponent",
+      {},
+      { slug, label: "Card", fields: [BODY] }
+    );
+    const [group] = await query<{ name: string }>(
+      `SELECT ${q("table_name")} AS name FROM ${q("dynamic_field_groups")} WHERE ${q("slug")} = '${slug}'`
+    );
+    const own = String(group?.name);
+    await make(OTHER, [BODY]);
+    await created(OTHER, { title: "Kept" });
+    const taken = `${own}_locales`;
+    await query(`ALTER TABLE ${q(`dc_${OTHER}`)} RENAME TO ${q(taken)}`);
+    await t.adapter.update(
+      "dynamic_collections",
+      { table_name: taken },
+      { and: [{ column: "slug", op: "=", value: OTHER }] }
+    );
+    clearRegistryRowCache();
+
+    const answer = (await dispatchComponents(
+      "deleteComponent",
+      { slug },
+      {}
+    )) as Response;
+
+    expect(await rowsIn(own)).toBeNull();
+    expect(await rowsIn(taken)).toBe(1);
+    expect(await answer.json()).toMatchObject({
+      tablesLeft: [
+        { table: taken, usedBy: { kind: "collection", slug: OTHER } },
+      ],
+    });
+  }, 120_000);
 
   it("removes nothing where another comes to use a table between the decision and the removal", async () => {
     await make(POSTS, [BODY]);

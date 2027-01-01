@@ -87,6 +87,7 @@ import {
   withFieldRenameAnswers,
   withoutRenameAnswers,
 } from "../../domains/schema/field-rename-answers";
+import type { SharedTables } from "../../domains/schema/ownership/shared-companions";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
 import type {
   BrowserRenameResolution,
@@ -168,7 +169,6 @@ import {
   movesRefusedFirst,
   readableOwners,
   sharedTablesForReader,
-  type SharedTables,
 } from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";

@@ -36,6 +36,11 @@ import type { BuilderSaveSetup } from "../../schema/builder-save/collection-save
 import type { SettledSave } from "../../schema/builder-save/settle-left-save";
 import { declarationTakesRow } from "../../schema/migrate/plugin/declared-owner";
 import {
+  sharedCompanionsOf,
+  sharedTablesOf,
+  type SharedTables,
+} from "../../schema/ownership/shared-companions";
+import {
   calculateSchemaHash,
   schemaHashesMatch,
 } from "../../schema/services/schema-hash";
@@ -966,7 +971,7 @@ export class FieldGroupRegistryService extends BaseRegistryService<
    * Builder save that places the field group, or a migration that keys its
    * table, cannot land between the two and be dropped with it.
    */
-  async deleteComponent(slug: string): Promise<void> {
+  async deleteComponent(slug: string): Promise<SharedTables | undefined> {
     const { withSchemaChangeExcluded } = await import(
       "../../schema/services/schema-change-exclusion"
     );
@@ -985,7 +990,7 @@ export class FieldGroupRegistryService extends BaseRegistryService<
   private async deleteComponentExcluded(
     slug: string,
     settledBefore: readonly SettledSave[] = []
-  ): Promise<void> {
+  ): Promise<SharedTables | undefined> {
     this.logger.debug("Deleting Component", { slug });
 
     const existing = await this.findRecordForWrite(slug);
@@ -1002,7 +1007,7 @@ export class FieldGroupRegistryService extends BaseRegistryService<
         )
       ) {
         this.logger.info("Component deleted", { slug });
-        return;
+        return undefined;
       }
       throw NextlyError.notFound({
         logContext: { entity: this.resourceType, slug },
@@ -1022,6 +1027,20 @@ export class FieldGroupRegistryService extends BaseRegistryService<
     // into its tables, or another owner's element on them refuses the delete
     // by name, and so does any of those that cannot be read.
     await this.assertNothingDependsOn(slug, existing.tableName);
+    // Its translations table stays where something else uses it, whichever step would drop it.
+    const shared = await sharedCompanionsOf({
+      adapter: this.adapter,
+      logger: this.logger,
+      going: [
+        {
+          entityType: "fieldGroup",
+          entitySlug: slug,
+          table: existing.tableName,
+          fields: [],
+        },
+      ],
+    });
+    const keeps = new Set(shared.stays.keys());
 
     // Where a Builder save writer is set up, the delete is written as the field group's migration,
     // inside this same exclusion, so every entry point that deletes one (the Builder, the REST
@@ -1039,13 +1058,20 @@ export class FieldGroupRegistryService extends BaseRegistryService<
     try {
       await writeEntityDelete(
         deps,
-        { kind: "fieldGroup", slug, stored: fieldGroupEntity(existing) },
-        committed => this.removeComponent(slug, existing.tableName, committed),
+        {
+          kind: "fieldGroup",
+          slug,
+          stored: fieldGroupEntity(existing),
+          keepsTables: keeps,
+        },
+        committed =>
+          this.removeComponent(slug, existing.tableName, keeps, committed),
         // A failure undone whole changed nothing, so the delete's files are withdrawn with it.
         { rollsBackWhole: this.dialect !== "mysql" }
       );
 
       this.logger.info("Component deleted", { slug });
+      return sharedTablesOf(shared);
     } catch (error) {
       // Preserve mapped NextlyErrors thrown from the locked / has-references
       // checks above and the writer; raw DB errors map via fromDatabaseError. Normalise raw
@@ -1069,12 +1095,13 @@ export class FieldGroupRegistryService extends BaseRegistryService<
   private async removeComponent(
     slug: string,
     tableName: string,
+    keeps: ReadonlySet<string>,
     // Called once the delete's one transaction has committed: where it runs in one.
     committed: () => void = () => undefined
   ): Promise<void> {
     const table = await this.resolveRegistryTableName();
     if (this.dialect === "mysql") {
-      await this.tearDownAndDrop(this.adapter, slug, tableName);
+      await this.tearDownAndDrop(this.adapter, slug, tableName, keeps);
       // PG RETURNING-less DELETE always returns 0 rows, so no post-delete count check.
       // With the stored schema version's count (`writeRegistry`).
       await this.writeRegistry(() =>
@@ -1099,7 +1126,8 @@ export class FieldGroupRegistryService extends BaseRegistryService<
           await this.tearDownAndDrop(
             teardownAdapterIn(this.adapter, tx),
             slug,
-            tableName
+            tableName,
+            keeps
           );
           const removed = await tx.delete(table, this.whereEq("slug", slug));
           // The row this delete read, not removed (a row-level rule or a trigger keeping it), would
@@ -1143,7 +1171,8 @@ export class FieldGroupRegistryService extends BaseRegistryService<
   private async tearDownAndDrop(
     adapter: TeardownAdapter,
     slug: string,
-    tableName: string
+    tableName: string,
+    keeps: ReadonlySet<string>
   ): Promise<void> {
     // Tear down the localization artifacts BEFORE the main table: the companion
     // `_locales` table holds an FK to this table's `id`, so dropping the main table
@@ -1160,6 +1189,7 @@ export class FieldGroupRegistryService extends BaseRegistryService<
       adapter,
       slug,
       tableName,
+      keepsTable: keeps.has(`${tableName}_locales`),
     });
 
     // Drop the data table after its dependents, since both hold references into it.

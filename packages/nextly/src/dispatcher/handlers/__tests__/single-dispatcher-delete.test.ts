@@ -75,7 +75,8 @@ function wireRegistry(deleteSingle: () => Promise<void>) {
   return registry;
 }
 
-function wireMetadata(deleteSingle: () => Promise<void>) {
+/** The service answers which tables something else shares: none here. */
+function wireMetadata(deleteSingle: () => Promise<object>) {
   const metadata = { deleteSingle: vi.fn(deleteSingle) };
   vi.mocked(getSingleMetadataServiceFromDI).mockReturnValue(
     metadata as unknown as ReturnType<typeof getSingleMetadataServiceFromDI>
@@ -92,7 +93,7 @@ beforeEach(() => {
 describe("deleteSingle reports what actually happened", () => {
   it("removes the storage and the row when both succeed", async () => {
     wireRegistry(async () => {});
-    const metadata = wireMetadata(async () => {});
+    const metadata = wireMetadata(async () => ({}));
 
     await expect(
       dispatchSingles("deleteSingle", { slug: SLUG }, {})
@@ -156,9 +157,8 @@ describe("the metadata service tolerates one failure and no others", () => {
       throw NextlyError.notFound({ logContext: { slug: SLUG } });
     });
 
-    await expect(
-      service.deleteSingle(SLUG, undefined)
-    ).resolves.toBeUndefined();
+    // Done, with no table that something else shares.
+    await expect(service.deleteSingle(SLUG, undefined)).resolves.toEqual({});
     expect(registry.deleteSingle).toHaveBeenCalled();
   });
 

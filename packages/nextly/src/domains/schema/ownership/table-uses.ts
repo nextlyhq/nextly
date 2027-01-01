@@ -198,33 +198,6 @@ export function usesOfTable(
   return uses.filter(({ table }) => key(table) === key(link.table));
 }
 
-/**
- * Which of `tables` any of `others` uses, each with what uses it. An entity's own table is named
- * before a use of it for translations or links, as the one whose loss would be greatest. Told by
- * name alone: whether a link table really holds a field's links is `judgeCompanions`'s to say.
- */
-export function usedByOthers(
-  tables: readonly string[],
-  others: readonly FieldOwner[],
-  identifierCase: IdentifierCase = "preserve"
-): Map<string, TableUse> {
-  const uses = usesOf(others, collectionTables(others));
-  const key = tableKeyAmong(
-    [...tables, ...uses.map(({ table }) => table)],
-    identifierCase
-  );
-  const byKey = new Map<string, TableUse>();
-  for (const { table, use } of uses) {
-    if (!byKey.has(key(table))) byKey.set(key(table), use);
-  }
-  return new Map(
-    tables.flatMap(table => {
-      const use = byKey.get(key(table));
-      return use === undefined ? [] : [[table, use] as const];
-    })
-  );
-}
-
 /** What becomes of the translations and link tables of entities that go, where others name them. */
 export interface SharedCompanions {
   /** Those that stay, each with what uses it. */

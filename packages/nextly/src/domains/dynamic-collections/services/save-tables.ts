@@ -50,14 +50,48 @@ export async function saveTables(
     options
   );
   if (tables === undefined) return undefined;
-  const usedElsewhere = await linkTablesUsedElsewhere(adapter, save);
-  return usedElsewhere.size === 0
-    ? tables
-    : Object.assign(tables, { usedElsewhere });
+  const uses = await linkTablesUsedElsewhere(adapter, save);
+  if (uses.size === 0) return tables;
+  const usedElsewhereBy = new Map<string, string>();
+  for (const [table, use] of uses) {
+    usedElsewhereBy.set(table, await describedForReader(use));
+  }
+  return Object.assign(tables, {
+    usedElsewhere: new Set(uses.keys()),
+    usedElsewhereBy,
+  });
+}
+
+/** What an entity of each kind is called in a refusal. */
+const KIND_WORDS: Record<TableUse["entityType"], string> = {
+  collection: "collection",
+  single: "Single",
+  fieldGroup: "field group",
+};
+
+/**
+ * What uses a table, as the person saving may be told: by name only where they may read it, by the
+ * decision their own lists are scoped by. Where those lists can't be read, not by name.
+ */
+async function describedForReader(use: TableUse): Promise<string> {
+  const [{ readableOwners }, { isReadableBy }] = await Promise.all([
+    import("../../../dispatcher/helpers/readable-field-owners"),
+    import("../../collections/services/collection-dependents"),
+  ]);
+  const readable = await readableOwners().catch(() => ({
+    collection: [],
+    single: [],
+  }));
+  if (!isReadableBy(use, readable)) return "something you can't see";
+  const entity = `the ${KIND_WORDS[use.entityType]} "${use.entitySlug}"`;
+  return use.field === undefined
+    ? entity
+    : `the field "${use.field}" of ${entity}`;
 }
 
 /**
- * The link tables of a save, before it and after it, that another entity's field keeps links in.
+ * The link tables of a save, before it and after it, that another entity's field keeps links in,
+ * each with what uses it.
  *
  * @throws NextlyError (validation, `JUNCTION_TABLE_SHARED`) where the save puts a field on a table
  *   something else names and the two are not mirrored
@@ -65,9 +99,9 @@ export async function saveTables(
 async function linkTablesUsedElsewhere(
   adapter: DrizzleAdapter,
   { tableName, entityType, before, after }: SavedLinks
-): Promise<ReadonlySet<string>> {
+): Promise<ReadonlyMap<string, TableUse>> {
   // Most saves have no such field, and read nothing.
-  if (![...before, ...after].some(usesJunctionTable)) return new Set();
+  if (![...before, ...after].some(usesJunctionTable)) return new Map();
   // Loaded where a save has one: they reach every registry.
   const [
     { collectionTables, judgeCompanions, linkTablesOf },
@@ -112,7 +146,7 @@ async function linkTablesUsedElsewhere(
         )
       ),
   });
-  return new Set(stays.keys());
+  return stays;
 }
 
 /**
@@ -145,12 +179,22 @@ async function refuseNewlyShared({
       use =>
         use.link === undefined || !areMirrored(link, use.link, identifierCase)
     );
-    if (other !== undefined) throw sharedLinkTable(link, other.use);
+    if (other !== undefined) {
+      throw sharedLinkTable(
+        link,
+        other.use,
+        await describedForReader(other.use)
+      );
+    }
   }
 }
 
 /** The refusal of a field whose links would share a table. */
-function sharedLinkTable(link: LinkTable, other: TableUse): NextlyError {
+function sharedLinkTable(
+  link: LinkTable,
+  other: TableUse,
+  described: string
+): NextlyError {
   return NextlyError.validation({
     errors: [
       {
@@ -158,7 +202,7 @@ function sharedLinkTable(link: LinkTable, other: TableUse): NextlyError {
         code: "JUNCTION_TABLE_SHARED",
         message:
           `Field "${link.use.field ?? ""}" would store its links in the table "${link.table}", ` +
-          `which something else already uses. Give this field another name, or a link table of ` +
+          `which ${described} already uses. Give this field another name, or a link table of ` +
           `its own.`,
       },
     ],

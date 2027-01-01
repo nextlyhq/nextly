@@ -3711,7 +3711,11 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
       targetTables
     );
     this.refuseJunctionMoves(carries, before, after);
-    this.refuseMovingUsedElsewhere(carries, usedElsewhere);
+    this.refuseMovingUsedElsewhere(
+      carries,
+      usedElsewhere,
+      targetTables?.usedElsewhereBy
+    );
     const moved = carries.filter(({ from, to }) => from.table !== to.table);
     return [
       ...this.junctionDrops(
@@ -4098,7 +4102,8 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
    */
   private refuseMovingUsedElsewhere(
     carries: Array<{ from: JunctionShape; to: JunctionShape }>,
-    usedElsewhere: ReadonlySet<string>
+    usedElsewhere: ReadonlySet<string>,
+    described: ReadonlyMap<string, string> = new Map()
   ): void {
     const moved = carries.find(
       ({ from, to }) => from.table !== to.table && usedElsewhere.has(from.table)
@@ -4111,8 +4116,9 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
           path: "fields",
           code: "JUNCTION_TABLE_IN_USE",
           message:
-            `Junction table "${from.table}" cannot move to "${to.table}": a field of something ` +
-            `else keeps its links there too, and one table can't follow both. Remove this field, ` +
+            `Junction table "${from.table}" cannot move to "${to.table}": ` +
+            `${described.get(from.table) ?? "something else"} keeps links there too, and one ` +
+            `table can't follow both. Remove this field, ` +
             `then add it again under the new name or with the new table. The links stay with the ` +
             `other field.`,
         },

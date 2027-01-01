@@ -49,10 +49,11 @@ import {
   type UpdateSettings,
 } from "../../schema/builder-save/update-save";
 import { getActiveExtensionSchema } from "../../schema/extension/active-schema";
-import type {
-  SharedCompanions,
-  TableUse,
-} from "../../schema/ownership/table-uses";
+import {
+  sharedTablesOf,
+  type SharedCompanionsAdapter,
+} from "../../schema/ownership/shared-companions";
+import type { SharedCompanions } from "../../schema/ownership/table-uses";
 import type { BrowserRenameResolution } from "../../schema/pipeline/prompt-dispatcher/browser";
 import { writeRegistryRows } from "../../schema/schema-version";
 // Only the types: the schema pipeline that applies a change is loaded where a save applies one
@@ -64,13 +65,9 @@ import type {
 import { withSchemaChangeExcluded } from "../../schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import { fieldsDroppedFromRow } from "../../schema/services/translated-drops";
-import type { IdentifierCase } from "../../schema/utils/resolve-catalog-name";
 import { withSystemTextFields } from "../system-text-fields";
 
-import type {
-  DependentsAdapter,
-  ReadableOwnerSlugs,
-} from "./collection-dependents";
+import type { ReadableOwnerSlugs } from "./collection-dependents";
 import type { ConfirmedEntries } from "./collection-entry-counts";
 import { collectionSaveIssuesDdl } from "./collection-save-issues-ddl";
 import { collectionTableName } from "./collection-utils";
@@ -1966,8 +1963,8 @@ export class CollectionMetadataService extends BaseService {
             id,
             slug,
             ...sharedTablesOf(
-              collectionOwnTables(row.tableName, row.fields ?? []),
-              shared
+              shared,
+              collectionOwnTables(row.tableName, row.fields ?? [])
             ),
           })),
           notDeleted: staying.map(
@@ -2160,10 +2157,7 @@ export class CollectionMetadataService extends BaseService {
             : "Collections deleted! Restart the app to complete removal.",
         data: {
           deleted: true,
-          ...sharedTablesOf(
-            [...shared.stays.keys(), ...shared.goes.keys()],
-            shared
-          ),
+          ...sharedTablesOf(shared),
         },
       };
     } catch (error: unknown) {
@@ -2221,76 +2215,25 @@ export class CollectionMetadataService extends BaseService {
     return shared;
   }
 
-  /**
-   * What becomes of the translations and link tables of the collections `going` that something
-   * outside them names too (`judgeCompanions`): each stays with every row in it where the other
-   * really uses it, or where that can't be told.
-   *
-   * @throws NextlyError (conflict) where one that stays holds a key into a
-   *   table that goes: MySQL refuses that drop and SQLite the file it is in, each with the
-   *   collections off the list by then, and PostgreSQL would strip the key and leave links to
-   *   nothing. So it is refused on all three, before anything is removed
-   */
+  /** What becomes of the tables of the collections `going` that something else names too. */
   private async sharedCompanions(
     going: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
     /** What it reads through: the delete's transaction, once it holds the rows. */
-    adapter: DependentsAdapter & { getDrizzle<T = unknown>(): T } = this.adapter
+    adapter: SharedCompanionsAdapter = this.adapter
   ): Promise<SharedCompanions> {
-    const [
-      { judgeCompanions },
-      { tableIdentifierCase },
-      { readFieldOwners },
-      { introspectLiveSnapshot },
-    ] = await Promise.all([
-      import("../../schema/ownership/table-uses"),
-      import("../../schema/migrate/entity-coverage"),
-      import("./collection-dependents"),
-      import("../../schema/pipeline/diff/introspect-live"),
-    ]);
-    const db: unknown = adapter.getDrizzle();
-    const identifierCase = await tableIdentifierCase(db, this.dialect);
-    const slugs = new Set(going.map(({ slug }) => slug));
-    const judged = await judgeCompanions({
+    const { sharedCompanionsOf } = await import(
+      "../../schema/ownership/shared-companions"
+    );
+    return sharedCompanionsOf({
+      adapter,
+      logger: this.logger,
       going: going.map(({ slug, collection }) => ({
         entityType: "collection" as const,
         entitySlug: slug,
         table: collection.tableName,
         fields: collection.fields ?? [],
       })),
-      others: (await readFieldOwners(adapter)).filter(
-        owner =>
-          owner.entityType !== "collection" || !slugs.has(owner.entitySlug)
-      ),
-      identifierCase,
-      columnsOf: async tables => {
-        try {
-          const live = await introspectLiveSnapshot(db, this.dialect, [
-            ...tables,
-          ]);
-          return new Map(
-            live.tables.map(table => [
-              table.name,
-              table.columns.map(column => column.name),
-            ])
-          );
-        } catch (error) {
-          // Not known, so each table stays.
-          this.logger.warn(
-            `The columns of ${tables.join(", ")} could not be read, so a delete leaves ${tables.length === 1 ? "it" : "them"}: ${error instanceof Error ? error.message : String(error)}`
-          );
-          return new Map();
-        }
-      },
     });
-    if (judged.stays.size > 0) {
-      await this.refuseKeysFrom(
-        db,
-        identifierCase,
-        [...judged.stays.keys()],
-        going.map(({ collection }) => collection.tableName)
-      );
-    }
-    return judged;
   }
 
   /**
@@ -2328,37 +2271,6 @@ export class CollectionMetadataService extends BaseService {
         tables: changed,
       },
     });
-  }
-
-  /** Refuses a delete whose own tables one of `tables`, which it would leave, holds a key into. */
-  private async refuseKeysFrom(
-    db: unknown,
-    identifierCase: IdentifierCase,
-    tables: readonly string[],
-    goingTables: readonly string[]
-  ): Promise<void> {
-    const [{ readReferencingTables }, { tableKeyAmong }] = await Promise.all([
-      import("../../schema/pipeline/live-table-facts"),
-      import("../../schema/migrate/entity-coverage"),
-    ]);
-    for (const going of goingTables) {
-      const referencing = await readReferencingTables(db, this.dialect, going);
-      // The database may answer a name in another case than the one it is asked by.
-      const key = tableKeyAmong([...tables, ...referencing], identifierCase);
-      const held = tables.find(table =>
-        referencing.some(other => key(other) === key(table))
-      );
-      if (held === undefined) continue;
-      throw NextlyError.conflict({
-        reason: "state",
-        message: `Nothing was deleted, because the table "${held}" stays, since something else uses or names it, and it has a foreign key to "${going}". Drop that key, or give the other field a link table of its own, then try again.`,
-        logContext: {
-          reason: "collection-delete-kept-table-references",
-          table: held,
-          references: going,
-        },
-      });
-    }
   }
 
   /**
@@ -2791,32 +2703,6 @@ function definitionOfRow(
     slug,
     labels: row.labels ?? { singular: slug, plural: slug },
     fields: row.fields ?? [],
-  };
-}
-
-/** What an answer says of those of `tables` something outside the delete names too. */
-interface SharedTables {
-  /** Left with every row in them, each with what uses it. */
-  tablesLeft?: Array<{ table: string; usedBy: TableUse }>;
-  /** Gone with the collection, each with a field that stays and named it, but kept no links in it. */
-  tablesAlsoNamed?: Array<{ table: string; namedBy: TableUse }>;
-}
-
-function sharedTablesOf(
-  tables: readonly string[],
-  shared: SharedCompanions | undefined
-): SharedTables {
-  const tablesLeft = tables.flatMap(table => {
-    const usedBy = shared?.stays.get(table);
-    return usedBy === undefined ? [] : [{ table, usedBy }];
-  });
-  const tablesAlsoNamed = tables.flatMap(table => {
-    const namedBy = shared?.goes.get(table);
-    return namedBy === undefined ? [] : [{ table, namedBy }];
-  });
-  return {
-    ...(tablesLeft.length === 0 ? {} : { tablesLeft }),
-    ...(tablesAlsoNamed.length === 0 ? {} : { tablesAlsoNamed }),
   };
 }
 

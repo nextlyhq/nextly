@@ -127,6 +127,7 @@ import {
   movesRefusedFirst,
   readableFieldOwners,
   refuseHeldFieldGroupMoves,
+  sharedTablesForReader,
 } from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";
@@ -1431,9 +1432,10 @@ export const COMPONENTS_METHODS: Record<
 
   deleteComponent: {
     // Spec divergence: spec §5.1 / §7.4 strictly maps delete to
-    // respondMutation, but registry.deleteComponent returns void (no
-    // deleted record to surface). We use respondAction here so the wire
-    // shape is `{ message, slug }` rather than the awkward
+    // respondMutation, but registry.deleteComponent returns no deleted
+    // record to surface, only the tables something else shares. We use
+    // respondAction here so the wire shape is `{ message, slug }`, with
+    // those tables where there are any, rather than the awkward
     // `{ message, item: undefined }` that respondMutation would emit.
     // If registry.deleteComponent is later refactored to return the
     // deleted record, switch this back to respondMutation.
@@ -1455,10 +1457,11 @@ export const COMPONENTS_METHODS: Record<
 
       // The registry's delete writes it as the field group's migration where a writer is set up,
       // so every entry point that deletes one leaves no snapshot still recording its table.
-      await svc.registry.deleteComponent(slug);
+      const shared = await svc.registry.deleteComponent(slug);
 
       return respondAction(`Component "${slug}" deleted successfully.`, {
         slug,
+        ...(await sharedTablesForReader(shared ?? {})),
       });
     },
   },

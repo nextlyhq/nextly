@@ -144,6 +144,8 @@ export async function writeEntityDelete(
     /** A Single's junction statements and relationship keys, as they go. */
     junctions?: NonNullable<CollectionSave["junctions"]>;
     keys?: NonNullable<CollectionSave["keys"]>;
+    /** Its tables that stay, which the file does not name (`CollectionSave.keepsTables`). */
+    keepsTables?: CollectionSave["keepsTables"];
   },
   /**
    * Removes the entity. Where it runs in one transaction (`rollsBackWhole`),
@@ -190,6 +192,9 @@ export async function writeEntityDelete(
         ? {}
         : { junctions: removed.junctions }),
       ...(removed.keys === undefined ? {} : { keys: removed.keys }),
+      ...(removed.keepsTables === undefined
+        ? {}
+        : { keepsTables: removed.keepsTables }),
     },
     async () => {
       if (options.rollsBackWhole === true) {

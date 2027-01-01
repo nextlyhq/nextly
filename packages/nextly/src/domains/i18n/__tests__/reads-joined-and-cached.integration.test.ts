@@ -509,7 +509,7 @@ describe.each(getConfiguredTestDialects())(
       const groups = t.getService("fieldGroupRegistryService") as {
         registerComponent(data: object): Promise<unknown>;
         getComponentBySlug(slug: string): Promise<{ locked?: boolean } | null>;
-        deleteComponent(slug: string): Promise<void>;
+        deleteComponent(slug: string): Promise<unknown>;
       };
       await groups.registerComponent({
         slug: "promo",
@@ -543,7 +543,7 @@ describe.each(getConfiguredTestDialects())(
         getSingleBySlug(slug: string): Promise<{ locked?: boolean } | null>;
       };
       const metadata = t.getService("singleMetadataService") as {
-        deleteSingle(slug: string, tableName: string): Promise<void>;
+        deleteSingle(slug: string, tableName: string): Promise<unknown>;
       };
       await singles.registerSingle({
         slug: "notice",
