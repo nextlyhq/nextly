@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -556,7 +556,9 @@ describe("the choice to join", () => {
     await file("tools/site/pnpm-workspace.yaml", "packages: []\n");
     expect(await settle("pnpm", { join: true })).toEqual({ joined: false });
     expect(await read("pnpm-workspace.yaml")).toBe("packages:\n  - apps/*\n");
-    expect(ui.out.join("\n")).toContain("tools/site/pnpm-workspace.yaml");
+    expect(ui.out.join("\n")).toContain(
+      join("tools", "site", "pnpm-workspace.yaml")
+    );
   });
 
   it("leaves a Yarn workspace as it is, and says joining one is not done yet", async () => {
@@ -626,11 +628,21 @@ describe("a scaffold inside a workspace", () => {
     await mkdir(bin, { recursive: true });
     await writeFile(log, "");
     await writeFile(
+      join(bin, "yalc.mjs"),
+      'import { appendFileSync } from "node:fs";\n' +
+        `appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + "\\n");\n`
+    );
+    // As the fake managers are: a script for a Unix shell, and one Windows runs.
+    await writeFile(
       join(bin, "yalc"),
-      `#!/bin/sh\nnode -e 'require("fs").appendFileSync(process.argv[1], JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + "\\n")' "${log}" "$@"\n`,
+      `#!/bin/sh\nexec "${process.execPath}" "\${0%/*}/yalc.mjs" "$@"\n`,
       { mode: 0o755 }
     );
-    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+    await writeFile(
+      join(bin, "yalc.cmd"),
+      `@"${process.execPath}" "%~dp0yalc.mjs" %*\r\n`
+    );
+    vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`);
     return async () =>
       (await readFile(log, "utf-8"))
         .split("\n")
