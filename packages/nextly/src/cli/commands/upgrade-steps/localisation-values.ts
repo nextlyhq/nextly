@@ -76,53 +76,16 @@ async function entitiesToMove(context: UpgradeStepContext): Promise<ToMove[]> {
   const found = await valuesKeptOnMain(adapter, await siteEntities(context));
   const toMove: ToMove[] = [];
   const unresolved: string[] = [];
-  let store: Awaited<ReturnType<typeof resolveTransitionStore>> | undefined;
+  let store: TransitionStore | undefined;
+  const storeOf = async () => (store ??= await resolveTransitionStore(adapter));
   for (const { entity, onMain } of found) {
-    const companion = await companionColumnsOf(adapter, entity.tableName);
-    if (companion === undefined) {
-      toMove.push({ entity, onMain, how: "copy" });
-      continue;
-    }
-    store ??= await resolveTransitionStore(adapter);
-    const kind = transitionKindOf(entity);
-    const recorded = await readI18nTransitionState(store, kind, entity.slug);
-    // A copy recorded as begun and stopped before it finished: the run finishes it.
-    if (recorded.status === "enabling") {
-      toMove.push({ entity, onMain, how: "copy" });
-      continue;
-    }
-    // A column the translations table lacks has no other copy to weigh against: it joins. So does
-    // one a join added and recorded as owed its copy (`joinValues`), which a run that stopped
-    // before the copy leaves in both tables: an older record of the entity's transition says
-    // nothing of it.
-    const pending = await readI18nSeedPending(store, kind, entity.slug);
-    const owed = new Set(
-      pending !== undefined && pending.seeded !== true
-        ? pending.columns.map(c => c.toLowerCase())
-        : []
+    const { moves, open } = await movesOfEntity(
+      adapter,
+      storeOf,
+      entity,
+      onMain
     );
-    const joining = onMain.filter(
-      c => !companion.has(c.toLowerCase()) || owed.has(c.toLowerCase())
-    );
-    if (joining.length > 0) {
-      toMove.push({ entity, onMain: joining, how: "join" });
-    }
-    const held = onMain.filter(
-      c => companion.has(c.toLowerCase()) && !owed.has(c.toLowerCase())
-    );
-    if (held.length === 0) continue;
-    // Both tables hold it: current in the translations table where its copy is recorded, as a
-    // finished transition, or as a copy made while the main column stood (`seededFromMain`).
-    const copied = new Set(
-      recorded.status === "seeded"
-        ? held
-        : await readI18nSeededFromMain(store, kind, entity.slug)
-    );
-    const settled = held.filter(c => copied.has(c));
-    if (settled.length > 0) {
-      toMove.push({ entity, onMain: settled, how: "drop" });
-    }
-    const open = held.filter(c => !copied.has(c));
+    toMove.push(...moves);
     if (open.length > 0) {
       unresolved.push(
         `the ${entity.kind} "${entity.slug}" (${open.join(", ")})`
@@ -154,6 +117,68 @@ async function entitiesToMove(context: UpgradeStepContext): Promise<ToMove[]> {
     });
   }
   return toMove;
+}
+
+/** Where transitions are recorded, read once for a count. */
+type TransitionStore = Awaited<ReturnType<typeof resolveTransitionStore>>;
+
+/**
+ * How one entity's translatable columns still on its main table move, and the ones nothing
+ * records which copy of is current (`open`), which the count refuses.
+ */
+async function movesOfEntity(
+  adapter: DrizzleAdapter,
+  storeOf: () => Promise<TransitionStore>,
+  entity: LaidOutEntity,
+  onMain: string[]
+): Promise<{ moves: ToMove[]; open: string[] }> {
+  const companion = await companionColumnsOf(adapter, entity.tableName);
+  if (companion === undefined) {
+    return { moves: [{ entity, onMain, how: "copy" }], open: [] };
+  }
+  const store = await storeOf();
+  const kind = transitionKindOf(entity);
+  const recorded = await readI18nTransitionState(store, kind, entity.slug);
+  // A copy recorded as begun and stopped before it finished: the run finishes it.
+  if (recorded.status === "enabling") {
+    return { moves: [{ entity, onMain, how: "copy" }], open: [] };
+  }
+  // A column the translations table lacks has no other copy to weigh against: it joins. So does
+  // one a join added and recorded as owed its copy (`joinValues`), which a run that stopped
+  // before the copy leaves in both tables: an older record of the entity's transition says
+  // nothing of it.
+  const owed = await owedColumnsOf(store, kind, entity.slug);
+  const joins = (c: string) =>
+    !companion.has(c.toLowerCase()) || owed.has(c.toLowerCase());
+  const joining = onMain.filter(joins);
+  const moves: ToMove[] =
+    joining.length > 0 ? [{ entity, onMain: joining, how: "join" }] : [];
+  const held = onMain.filter(c => !joins(c));
+  if (held.length === 0) return { moves, open: [] };
+  // Both tables hold it: current in the translations table where its copy is recorded, as a
+  // finished transition, or as a copy made while the main column stood (`seededFromMain`).
+  const copied = new Set(
+    recorded.status === "seeded"
+      ? held
+      : await readI18nSeededFromMain(store, kind, entity.slug)
+  );
+  const settled = held.filter(c => copied.has(c));
+  if (settled.length > 0) moves.push({ entity, onMain: settled, how: "drop" });
+  return { moves, open: held.filter(c => !copied.has(c)) };
+}
+
+/** The columns a join recorded as owed their copy and not yet seeded, lower-cased. */
+async function owedColumnsOf(
+  store: TransitionStore,
+  kind: ReturnType<typeof transitionKindOf>,
+  slug: string
+): Promise<Set<string>> {
+  const pending = await readI18nSeedPending(store, kind, slug);
+  return new Set(
+    pending !== undefined && pending.seeded !== true
+      ? pending.columns.map(c => c.toLowerCase())
+      : []
+  );
 }
 
 /** The translations table's columns, lower-cased, or undefined where it is not there. */
