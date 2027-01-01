@@ -110,7 +110,7 @@ function config(plugins: unknown[], typescript: { zod?: boolean } = {}): void {
 /** Runs the command in `cwd` and answers what it printed through `info` and, as a list, `item`. */
 async function run(
   cwd: string,
-  options: { dryRun?: boolean; zod?: boolean } = {}
+  options: { dryRun?: boolean; zod?: boolean; output?: string } = {}
 ): Promise<string[]> {
   const context = createContext({ cwd });
   const printed: string[] = [];
@@ -218,6 +218,29 @@ describe("generate:types --dry-run", () => {
           target => ({ action: "write", target })
         ),
       })
+    );
+  });
+
+  it("names the import map under -o by its own path, as the real run then lists it", async () => {
+    const cwd = await project();
+    const before = folderSnapshot(cwd);
+    const targets = [
+      `src/types/${COMPONENT_IMPORT_MAP_FILENAME}`,
+      `src/types/${COMPONENT_PATHS_FILENAME}`,
+      "out/types.ts",
+    ];
+
+    const planned = await run(cwd, { dryRun: true, output: "out/types.ts" });
+
+    expect(report(planned)).toEqual(
+      dryRunLines({
+        changes: targets.map(target => ({ action: "write", target })),
+      })
+    );
+    expect(folderSnapshot(cwd)).toEqual(before);
+    const printed = await run(cwd, { output: "out/types.ts" });
+    expect(printed.filter(line => line.startsWith("Wrote "))).toEqual(
+      targets.map(target => `Wrote ${target}`)
     );
   });
 

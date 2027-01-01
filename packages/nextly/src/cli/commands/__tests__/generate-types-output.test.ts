@@ -1,9 +1,9 @@
 /**
  * `generate:types -o <path>`: the path is the types file's, the Zod schemas
- * go to a `zod` folder beside it, and the block manifest and the plugin
- * import map, which other code reads from where the configuration puts them,
- * are not written there, which the run says. Every file the run writes or
- * removes is listed, and the list is what is on disk.
+ * go to a `zod` folder beside it, and the plugin import map goes where the
+ * admin imports it from, beside the configured types file. The block manifest
+ * is not written, which the run says. Every file the run writes or removes is
+ * listed, and the list is what is on disk.
  *
  * Driven through `runGenerateTypes` itself, with only the config loader
  * replaced, so the paths the command resolves are part of what is tested.
@@ -23,6 +23,10 @@ import { isAbsolute, join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PAGE_BUILDER_PLUGIN } from "../../../plugins/codegen/block-manifest";
+import {
+  COMPONENT_IMPORT_MAP_FILENAME,
+  COMPONENT_PATHS_FILENAME,
+} from "../../../plugins/codegen/component-import-map";
 import { definePlugin } from "../../../plugins/define-plugin";
 import {
   DEFAULT_DB_CONFIG,
@@ -157,7 +161,7 @@ const manifestPathNamed = (said: string) =>
   /`nextly generate:manifest -o ([^`]+)`/.exec(said)?.[1];
 
 describe("generate:types with -o", () => {
-  it("-o in a temporary folder: every file written is listed and in that folder", async () => {
+  it("-o in a temporary folder: every file written is listed, and in that folder but for the import map", async () => {
     const cwd = await app();
 
     const said = await generateTo(cwd);
@@ -165,22 +169,26 @@ describe("generate:types with -o", () => {
     const written = await filesUnder(cwd);
     expect(written).toContain("out/types.ts");
     expect(written.some(file => file.startsWith("out/zod/"))).toBe(true);
-    // Nothing outside the folder -o names: no schemas folder, no generated
-    // folder beside the configured types file.
-    expect(written.filter(file => !file.startsWith("out/"))).toEqual([]);
+    // Outside the folder -o names, only the map's two files, which the admin imports from beside
+    // the configured types file: no types file there, and no schemas folder.
+    expect(written.filter(file => !file.startsWith("out/"))).toEqual([
+      `src/types/generated/${COMPONENT_PATHS_FILENAME}`,
+      `src/types/generated/${COMPONENT_IMPORT_MAP_FILENAME}`,
+    ]);
     // Each is named, with where it went.
     for (const file of written) {
       expect(said, file).toContain(file);
     }
   });
 
-  it("names the skipped manifest and import map", async () => {
+  it("names the skipped manifest, and says of nothing else that it was not written", async () => {
     const cwd = await app();
 
     const said = await generateTo(cwd);
 
-    expect(said).toMatch(/import map[^\n]*(skipp|not written)/i);
-    expect(said).toMatch(/manifest[^\n]*(skipp|not written)/i);
+    expect(said.match(/[^\n]*not written/gi)).toEqual([
+      "Block manifest not written",
+    ]);
   });
 
   it("names the command that writes the manifest beside that types file", async () => {

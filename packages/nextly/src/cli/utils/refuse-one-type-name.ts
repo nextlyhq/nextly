@@ -10,6 +10,8 @@ import { resolve } from "node:path";
 
 import {
   judgeMigrationAddresses,
+  type LatestSnapshot,
+  RECORD_KEY,
   REFUSED_ADDRESS_NEXT_STEP,
 } from "../../domains/schema/migrate-create/addresses";
 import {
@@ -21,8 +23,10 @@ import type { DynamicCollectionRecord } from "../../schemas/dynamic-collections/
 import type { DynamicFieldGroupRecord } from "../../schemas/dynamic-field-groups/types";
 import type { DynamicSingleRecord } from "../../schemas/dynamic-singles/types";
 import {
+  type AddressKind,
   addressSnakeForm,
   type JudgedAddress,
+  sharesNamespace,
 } from "../../shared/address-rule";
 import { CliError } from "../errors/cli-error";
 
@@ -125,6 +129,40 @@ function addressesOfOneForm(judged: readonly JudgedAddress[]): string[][] {
 }
 
 /**
+ * The address a refused one differs from only by `-` and `_`, where the configuration no longer
+ * declares it and only the newest snapshot has it, or undefined where the two are both declared. A
+ * declared one is the one the refusal names, as the rule looks at those first.
+ */
+function removedAddressLike(
+  { entity }: JudgedAddress,
+  entities: TypedEntities,
+  latest: LatestSnapshot
+): string | undefined {
+  const form = addressSnakeForm(entity.address);
+  const kinds = (Object.keys(RECORD_KEY) as AddressKind[]).filter(kind =>
+    sharesNamespace(entity.kind, kind)
+  );
+  const like = (addresses: string[]) =>
+    addresses.find(
+      address =>
+        address !== entity.address && addressSnakeForm(address) === form
+    );
+  const declared = {
+    collection: entities.collections,
+    single: entities.singles,
+    fieldGroup: entities.components,
+  };
+  const bothDeclared = like(
+    kinds.flatMap(kind => declared[kind].map(({ slug }) => slug))
+  );
+  if (bothDeclared !== undefined) return undefined;
+  const recorded = latest?.data.entities;
+  return recorded === undefined
+    ? undefined
+    : like(kinds.flatMap(kind => Object.keys(recorded[RECORD_KEY[kind]])));
+}
+
+/**
  * The refusal of a new address that differs from another only by `-` and `_`, by the one address rule and
  * against the newest snapshot, as `migrate:check` does; one the snapshot records already exists
  * and is not judged. A history whose newest snapshot cannot be read here (a template's older
@@ -167,7 +205,14 @@ async function oneAddressFormRefusal(
   return new CliError("CONFIG_INVALID", {
     what: "No files were written: an address differs from another only by `-` and `_`.",
     why: refused
-      .map(({ refusal }) => `${refusal.code}: ${refusal.message}`)
+      .map(each => {
+        const removed = removedAddressLike(each, entities, latest);
+        const origin =
+          removed === undefined
+            ? ""
+            : `. '${removed}' is no longer in the configuration, but the newest migration still records it.`;
+        return `${each.refusal.code}: ${each.refusal.message}${origin}`;
+      })
       .join("\n"),
     next: nextStep(
       command,

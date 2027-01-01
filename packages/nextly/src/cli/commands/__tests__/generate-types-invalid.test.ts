@@ -453,6 +453,15 @@ describe("two entities that give one type and both hold content", () => {
     }
   );
 
+  it("generate:types writes nothing under -o either, the import map included", async () => {
+    exported.config = both;
+
+    const refused = await generate("generate:types", ["-o", "out/types.ts"]);
+
+    expect(refused.status, refused.output).toBe(1);
+    expect(generatedFiles()).toEqual([]);
+  });
+
   it("generate:types, which only writes types, does not name it", async () => {
     exported.config = both;
 
@@ -538,6 +547,8 @@ describe.each(["generate:types", "build"])(
       expect(ran.output).toContain("'blog-posts'");
       expect(ran.output).toContain("'blog_posts'");
       expect(ran.output).not.toContain("BlogPosts'");
+      // Both are in the configuration, so neither comes from a migration.
+      expect(ran.output).not.toContain("the newest migration still records");
       expect(generatedFiles()).toEqual([]);
     });
 
@@ -549,6 +560,10 @@ describe.each(["generate:types", "build"])(
 
       expect(ran.status, ran.output).toBe(1);
       expect(ran.output).toContain("SLUG_SAME_SNAKE_CASE");
+      // The configuration holds no such address, so the run says where it comes from.
+      expect(ran.output).toContain(
+        "'blog_posts' is no longer in the configuration, but the newest migration still records it."
+      );
       // The way on for an entity that already exists, in the migrate commands' own words.
       expect(ran.output).toContain(REFUSED_ADDRESS_NEXT_STEP);
       expect(outsideHistory()).toEqual([]);

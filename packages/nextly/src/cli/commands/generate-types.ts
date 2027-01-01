@@ -336,11 +336,10 @@ export async function runGenerateTypes(
     manifestCwd,
     configResult.config.typescript.outputFile
   );
-  // Under an `-o` naming another types file, the run writes the types file and the Zod schemas
-  // alone (`writesElsewhere`). Nextly reads the plugin import map and the block manifest from
-  // beside the configured types file (the admin page imports the map from there, its check in
-  // development looks there, and so does `generate:manifest --check`); the configured ones are
-  // left as they are, and the run says so.
+  // Under an `-o` naming another types file, the types file and the Zod schemas go there
+  // (`writesElsewhere`), and the block manifest is left as it is, which the run says: Nextly reads
+  // it from beside the configured types file (`generate:manifest --check`). The plugin import map
+  // is written there on every run, below.
   const outputGiven = writesElsewhere(
     options,
     configResult.config,
@@ -362,7 +361,7 @@ export async function runGenerateTypes(
     // Quoted where the path holds a space, so the command runs as it is shown.
     const shown = /\s/.test(typesFile) ? `"${typesFile}"` : typesFile;
     logger.info(
-      `Block manifest not written: -o writes only the types file, and the Zod schemas where they are asked for, and \`nextly generate:manifest --check\` reads the manifest beside the configured types file, in ${configuredFolder}. To have one beside ${typesFile} too, run \`nextly generate:manifest -o ${shown}\`.`
+      `Block manifest not written: under -o the one beside the configured types file, in ${configuredFolder}, which \`nextly generate:manifest --check\` reads, is left as it is. To have one beside ${typesFile} too, run \`nextly generate:manifest -o ${shown}\`.`
     );
   } else {
     const manifestState = await readBlockManifestState(
@@ -393,8 +392,9 @@ export async function runGenerateTypes(
   // declares nothing in code, yet still renders plugin admin components — its
   // plugins' pages and settings, and a document view offered on a field type.
   // Without the map a bundled admin cannot resolve them and draws an empty
-  // slot. Beside the CONFIGURED types file, fitted to the app's layout; under
-  // `-o` it is not written at all, as said above.
+  // slot. Beside the CONFIGURED types file, fitted to the app's layout, under
+  // `-o` too: the admin page imports the map from that one place, and nothing
+  // else writes it where the files are not there yet, as in a fresh checkout.
   const importMapArgs: Parameters<typeof planComponentMapFiles> = [
     configResult.config.plugins ?? [],
     configuredTypesFile,
@@ -407,47 +407,39 @@ export async function runGenerateTypes(
     configResult.config.collections,
   ];
   let writtenImportMapPath: string | undefined;
-  if (outputGiven) {
-    logger.info(
-      `Plugin admin import map not written: -o writes only the types file, and the Zod schemas where they are asked for, and the admin imports the map from beside the configured types file, in ${configuredFolder}.`
+  // A dry run names each file of the pair the real run would rewrite, from the
+  // plan the writer writes from.
+  if (dryRun) {
+    for (const each of await planComponentMapFiles(...importMapArgs)) {
+      if (each.previous === each.code) continue;
+      dryRunChanges.push({
+        action: "write",
+        target: projectPath(manifestCwd, each.file),
+      });
+    }
+  }
+  // Each contribution the map leaves out because its module is not there,
+  // named, since its place then draws its fallback with no other sign.
+  for (const each of unbackedContributions(
+    configResult.config.plugins ?? [],
+    importMapArgs[1],
+    manifestCwd,
+    configResult.config.admin?.dashboard
+  )) {
+    logger.warn(describeUnbackedContribution(each));
+  }
+  if (!dryRun) {
+    const written = await settleImportMap(...importMapArgs);
+    writtenImportMapPath = written.paths[0];
+    changed.push(
+      ...written.changed.map(file => ({
+        action: "write",
+        target: projectPath(manifestCwd, file),
+      }))
     );
-  } else {
-    // A dry run names each file of the pair the real run would rewrite, from the
-    // plan the writer writes from.
-    if (dryRun) {
-      for (const each of await planComponentMapFiles(...importMapArgs)) {
-        if (each.previous === each.code) continue;
-        dryRunChanges.push({
-          action: "write",
-          target: projectPath(manifestCwd, each.file),
-        });
-      }
-    }
-    // Each contribution the map leaves out because its module is not there,
-    // named, since its place then draws its fallback with no other sign.
-    for (const each of unbackedContributions(
-      configResult.config.plugins ?? [],
-      importMapArgs[1],
-      manifestCwd,
-      configResult.config.admin?.dashboard
-    )) {
-      logger.warn(describeUnbackedContribution(each));
-    }
-    if (!dryRun) {
-      const written = await settleImportMap(...importMapArgs);
-      writtenImportMapPath = written.paths[0];
-      changed.push(
-        ...written.changed.map(file => ({
-          action: "write",
-          target: projectPath(manifestCwd, file),
-        }))
-      );
-    }
-    if (writtenImportMapPath) {
-      logger.debug(
-        `Written plugin admin import map to: ${writtenImportMapPath}`
-      );
-    }
+  }
+  if (writtenImportMapPath) {
+    logger.debug(`Written plugin admin import map to: ${writtenImportMapPath}`);
   }
 
   if (plan === undefined) {
@@ -1039,7 +1031,7 @@ function toTitleCase(slug: string): string {
 
 /**
  * Whether `-o` names a types file other than the configured one: then the run writes that types
- * file and the Zod schemas beside it, and nothing else. An `-o` naming the configured file is the
+ * file and the Zod schemas beside it, and no block manifest. An `-o` naming the configured file is the
  * configured run.
  */
 function writesElsewhere(
