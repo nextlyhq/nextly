@@ -33,7 +33,8 @@ const POSTS_WITH_EXCERPT: MinimalConfigEntity = {
   fields: [...POSTS.fields, { name: "excerpt", type: "text" }],
 };
 
-const HAND_WRITTEN = "20260429_155000_000_add_excerpt";
+const NAME = "20260429_155000_000_add_excerpt";
+const HAND_WRITTEN = { migration: NAME, files: { [`${NAME}.sql`]: "a1" } };
 
 describe("generateMigration accounting for hand-written migrations", () => {
   let migrationsDir: string;
@@ -41,7 +42,7 @@ describe("generateMigration accounting for hand-written migrations", () => {
   const run = (
     entity: MinimalConfigEntity,
     now: Date,
-    accountFor?: readonly string[]
+    accountFor?: readonly (typeof HAND_WRITTEN)[]
   ) =>
     generateMigration({
       name: accountFor === undefined ? "change" : "record_snapshot",
@@ -67,7 +68,7 @@ describe("generateMigration accounting for hand-written migrations", () => {
     const sql = await readFile(result!.sqlPath, "utf-8");
     expect(sql).not.toMatch(/ALTER TABLE|CREATE TABLE|ADD COLUMN/i);
     expect(sql).toContain("Written by `nextly migrations snapshot`");
-    expect(sql).toContain(`--   ${HAND_WRITTEN}`);
+    expect(sql).toContain(`--   ${NAME}`);
     expect(result!.operationCount).toBe(0);
 
     const snapshot = JSON.parse(await readFile(result!.snapshotPath, "utf-8"));

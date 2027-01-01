@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { defineCollection, text } from "../../../../config";
 import type { appMigrationInputs } from "../../migrate-create/app-migration-inputs";
+import { computeMigrationHash } from "../../migrate-create/snapshot-io";
 import {
   accountingFindings,
   accountingFacts,
@@ -163,7 +164,16 @@ describe("recordAccountingSnapshot", () => {
 
     expect(
       JSON.parse(readFileSync(written.snapshot, "utf-8")).accountsFor
-    ).toEqual(["20261130_101500_000_add_posts"]);
+    ).toEqual([
+      {
+        migration: "20261130_101500_000_add_posts",
+        files: {
+          "20261130_101500_000_add_posts.sql": computeMigrationHash(
+            before.toString("utf-8")
+          ),
+        },
+      },
+    ]);
     expect(readFileSync(file).equals(before)).toBe(true);
     // The history is verifiable again, and nothing is pending: the snapshot holds what it makes.
     expect(await accountingFindings(asked())).toBeNull();

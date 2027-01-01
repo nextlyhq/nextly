@@ -17,6 +17,13 @@ While a hand-written migration that changes the schema is in the folder and no s
 
 A snapshot accounts for a hand-written migration only by naming it. Neither the order the files' names sort in nor a generated snapshot written after the migration says so: a generated migration from another branch may sort later and still have been recorded without it. Snapshots written before this release name none, so they account for none.
 
+The snapshot keeps each file of the migration as it read then, every dialect's variant included. If the file that runs on the project's database is edited afterwards, a comment included, or a variant for that database is added, the migration is named again. Line endings do not count.
+
+`nextly migrations snapshot` does not record such a migration a second time. The first record would stay in the folder with a schema the migrations no longer make, and every database that runs them all would be refused with `MIGRATION_DRIFT`. Instead:
+
+- Put the file back as it was, and make the change in a new migration.
+- Or, only where neither the migration nor its record was applied to any database and no migration was generated after them: delete the record and its snapshot in `meta/`, and run the command again.
+
 A hand-written migration that only changes rows (`INSERT`, `UPDATE` and `DELETE`, such as a backfill) leaves every snapshot true and never makes the history unverifiable. Any other statement, one the system cannot classify included, counts as changing the schema.
 
 ## Fix

@@ -353,6 +353,64 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.said).toContain(`${POSTS_TABLE}.summary`);
     }, 120_000);
 
+    // Recorded a second time beside the first record, the check would pass and every database that
+    // runs the three files would be refused: the first record's schema is one they no longer make.
+    it("a migration edited after it was accounted for is not recorded a second time beside the first record", async () => {
+      const file = await handWritten(
+        "add_summary",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN summary ${textType};`
+      );
+      expect((await snapshot(postsWith(["summary"]), ["--yes"])).code).toBe(0);
+      const record = fileOf("record_snapshot");
+      const path = join(dir, "migrations", file);
+      writeFileSync(
+        path,
+        readFileSync(path, "utf-8").replace(
+          "-- UP\n",
+          `-- UP\nALTER TABLE ${POSTS_TABLE} ADD COLUMN extra ${textType};\n`
+        )
+      );
+
+      // The configuration and the newest snapshot agree, and neither holds the added column.
+      const checked = await migrateCheck(postsWith(["summary"]), dialect);
+      expect(checked.refused, checked.said).toBe(true);
+
+      const both = postsWith(["summary", "extra"]);
+      const before = sqlFiles();
+      const refused = await snapshot(both, ["--yes"]);
+      expect(refused.code).not.toBe(0);
+      expect(refused.document.errors[0]?.code).toBe(
+        "MIGRATION_HISTORY_UNVERIFIABLE"
+      );
+      expect(refused.document.errors[0]?.cause).toContain(
+        `${file}, accounted for by ${record}`
+      );
+      expect(refused.document.errors[0]?.next).toContain(
+        `delete \`${record}\``
+      );
+      expect(sqlFiles()).toEqual(before);
+
+      // As it says, where neither was applied: the record deleted, then recorded again.
+      rmSync(join(dir, "migrations", record));
+      rmSync(
+        join(
+          dir,
+          "migrations",
+          "meta",
+          record.replace(/\.sql$/, ".snapshot.json")
+        )
+      );
+      const again = await snapshot(both, ["--yes"]);
+      expect(again.code, JSON.stringify(again.document)).toBe(0);
+      expect(
+        (again.document.result as { migrations: string[] }).migrations
+      ).toEqual([file]);
+      const passed = await migrateCheck(both, dialect);
+      expect(passed.refused, passed.said).toBe(false);
+      const applied = await migrate(both);
+      expect(applied.refused, applied.said).toBe(false);
+    }, 120_000);
+
     it("records with no DATABASE_URL set", async () => {
       const file = await handWritten(
         "add_summary",

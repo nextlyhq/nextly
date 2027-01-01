@@ -1688,6 +1688,30 @@ export function migrationHistoryUnverifiable(
 }
 
 /**
+ * `nextly migrations snapshot` meeting a hand-written migration edited since a snapshot accounted
+ * for it (`editedSinceRecorded`). A second snapshot would leave the first beside it, whose schema
+ * the migrations no longer make, so nothing is recorded until one of the two is put right.
+ */
+export function handWrittenEditedSinceRecorded(
+  edited: readonly { file: string; record: string }[]
+): CliError {
+  const records = [...new Set(edited.map(each => each.record))];
+  const named = records.map(record => `\`${record}.sql\``).join(", ");
+  return new CliError("MIGRATION_HISTORY_UNVERIFIABLE", {
+    what: "A hand-written migration no longer reads as it did when a snapshot accounted for it.",
+    why: [
+      ...edited.map(
+        ({ file, record }) => `  ${file}, accounted for by ${record}.sql`
+      ),
+      "A second snapshot beside the first would pass the check and be refused on the database it is deployed to. Nothing was written.",
+    ].join("\n"),
+    next:
+      "Put each file back as it was, and make the change in a new migration. " +
+      `Only where none of them, ${named} included, was applied to any database and nothing was generated after: delete ${named} with its snapshot in \`meta/\`, and run \`nextly migrations snapshot\` again.`,
+  });
+}
+
+/**
  * `migrate:status --check` meeting the schema lock held, read without waiting for it or taking it:
  * a migration is running, so the ledger may be part-written and the check cannot tell whether the
  * database is in step. `holder` is who holds it, in `describeHolder`'s words.

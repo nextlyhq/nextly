@@ -258,6 +258,7 @@ import {
   prepareSnapshot,
   snapshotPathOf,
   snapshotRecordsFieldGroups,
+  type AccountedMigration,
   type GoingIndexDrop,
   type SnapshotFile,
 } from "./snapshot-io";
@@ -555,11 +556,11 @@ export interface GenerateArgs {
   recordSnapshot?: boolean;
   /**
    * `nextly migrations snapshot`: the hand-written migrations the developer confirmed make what the
-   * configuration holds beyond the newest snapshot, by name. The run writes a migration that
+   * configuration holds beyond the newest snapshot, as they read. The run writes a migration that
    * changes nothing, whose snapshot is the configuration as it is and accounts for them
    * (`accountsFor`), whatever the comparison finds pending: those migrations make it.
    */
-  accountFor?: readonly string[];
+  accountFor?: readonly AccountedMigration[];
   /**
    * The field-group names `components` were resolved under. Omitted, the newest snapshot's (the
    * history's) naming; given and different from it, the run is refused, naming the transition
@@ -2537,7 +2538,7 @@ async function recordSnapshot(
 async function accountingSnapshot(
   args: GenerateArgs,
   record: Omit<MigrationPair, "sqlContent">,
-  accountFor: readonly string[]
+  accountFor: readonly AccountedMigration[]
 ): Promise<GenerateResult> {
   return writeUnchangedMigration(args, {
     ...record,
@@ -2546,7 +2547,7 @@ async function accountingSnapshot(
       args.name,
       args.dialect,
       record.now,
-      accountFor
+      accountFor.map(each => each.migration)
     ),
   });
 }
@@ -2682,7 +2683,7 @@ interface MigrationPair {
   /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
   leftoverUniqueDrops?: Parameters<typeof prepareSnapshot>[11];
   /** The hand-written migrations the snapshot accounts for (`SnapshotFile.accountsFor`). */
-  accountsFor?: readonly string[];
+  accountsFor?: readonly AccountedMigration[];
 }
 
 /**

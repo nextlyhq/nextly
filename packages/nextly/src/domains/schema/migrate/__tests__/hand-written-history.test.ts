@@ -1,17 +1,28 @@
 /**
  * The hand-written migrations that make a history unverifiable: each one that changes schema and
  * that no snapshot accounts for, whatever order the files' names sort in. A snapshot accounts for
- * a hand-written migration only by naming it (`accountsFor`); one recorded before snapshots named
- * them accounts for none, and filename order plays no part.
+ * a hand-written migration only by naming it with its files as they read then (`accountsFor`); one
+ * recorded before snapshots named them accounts for none, and filename order plays no part.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import type { AccountedMigration } from "../../migrate-create/snapshot-io";
 import { BLANK_FILE_LINE, blankLineHeader } from "../history-line";
-import { unaccountedHandWritten } from "../hand-written-history";
+import {
+  asAccountedFor,
+  editedSinceRecorded,
+  unaccountedHandWritten,
+} from "../hand-written-history";
 
 let dir: string;
 
@@ -31,7 +42,7 @@ const BACKFILL = `UPDATE "dc_posts" SET "slug" = "id" WHERE "slug" IS NULL;`;
 function generated(
   base: string,
   parent: string | null,
-  accountsFor?: string[]
+  accountsFor?: AccountedMigration[]
 ): void {
   writeFileSync(join(dir, `${base}.sql`), "-- UP\nSELECT 1;\n-- DOWN\n");
   writeFileSync(
@@ -69,6 +80,19 @@ function handWritten(
       "-- DOWN",
       "",
     ].join("\n")
+  );
+}
+
+const SLUG = "20261102_000000_000_add_slug";
+
+/** A hand-written `SLUG` from a first migration, and a later snapshot that accounts for it. */
+async function accountedSlug(): Promise<void> {
+  generated("20261101_000000_000_first", null);
+  handWritten(SLUG, "20261101_000000_000_first", ADD_SLUG);
+  generated(
+    "20261103_000000_000_later",
+    SLUG,
+    await asAccountedFor(dir, [SLUG])
   );
 }
 
@@ -133,17 +157,75 @@ describe("unaccountedHandWritten", () => {
   });
 
   it("names none once a snapshot names it as accounted for", async () => {
-    generated("20261101_000000_000_first", null);
-    handWritten(
-      "20261102_000000_000_add_slug",
-      "20261101_000000_000_first",
-      ADD_SLUG
-    );
-    generated("20261103_000000_000_later", "20261102_000000_000_add_slug", [
-      "20261102_000000_000_add_slug",
-    ]);
+    await accountedSlug();
 
     expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([]);
+  });
+
+  // The snapshot was confirmed to hold what the migration made then. Edited, it makes something no
+  // snapshot was compared with, and only a deploy would tell.
+  it("names it again once it is edited after a snapshot accounted for it", async () => {
+    await accountedSlug();
+    handWritten(
+      SLUG,
+      "20261101_000000_000_first",
+      `${ADD_SLUG}\nALTER TABLE "dc_posts" ADD COLUMN "size" integer;`
+    );
+
+    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+      `${SLUG}.sql`,
+    ]);
+    // Which snapshot holds what it made before, and none for one no snapshot ever named.
+    handWritten("20261104_000000_000_index", null, ADD_SLUG);
+    expect(
+      await editedSinceRecorded(
+        dir,
+        await unaccountedHandWritten(dir, "postgresql")
+      )
+    ).toEqual([{ file: `${SLUG}.sql`, record: "20261103_000000_000_later" }]);
+
+    // Put back as it was, it is accounted for again.
+    handWritten(SLUG, "20261101_000000_000_first", ADD_SLUG);
+    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
+      "20261104_000000_000_index.sql",
+    ]);
+  });
+
+  it("names none for one a checkout gave other line endings", async () => {
+    await accountedSlug();
+    const path = join(dir, `${SLUG}.sql`);
+    const text = readFileSync(path, "utf-8");
+    expect(text).not.toContain("\r\n");
+    writeFileSync(path, text.replaceAll("\n", "\r\n"));
+
+    expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([]);
+  });
+
+  // Each dialect is told by the file it runs.
+  it("names an edited dialect variant, and one added since, on that dialect alone", async () => {
+    const variant = (dialect: string, up: string) =>
+      handWritten(SLUG, null, up, `${SLUG}.${dialect}.sql`);
+    const named = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          (["sqlite", "postgresql", "mysql"] as const).map(async dialect => [
+            dialect,
+            await unaccountedHandWritten(dir, dialect),
+          ])
+        )
+      );
+    variant("postgresql", ADD_SLUG);
+    await accountedSlug();
+    expect(await named()).toEqual({ sqlite: [], postgresql: [], mysql: [] });
+
+    variant("postgresql", `${ADD_SLUG}\n${ADD_SLUG}`);
+    variant("mysql", ADD_SLUG);
+
+    expect(await named()).toEqual({
+      sqlite: [],
+      postgresql: [`${SLUG}.postgresql.sql`],
+      mysql: [`${SLUG}.mysql.sql`],
+    });
   });
 
   it("names it while the snapshot naming it describes a migration never written", async () => {
@@ -160,7 +242,7 @@ describe("unaccountedHandWritten", () => {
         version: 1,
         migrationHash: "a".repeat(64),
         snapshot: { tables: [] },
-        accountsFor: ["20261102_000000_000_add_slug"],
+        accountsFor: await asAccountedFor(dir, [SLUG]),
       })
     );
 
@@ -174,7 +256,7 @@ describe("unaccountedHandWritten", () => {
     writeFileSync(join(dir, "20261103_000000_000_later.sql"), "-- UP\n");
     writeFileSync(
       join(dir, "meta", "20261103_000000_000_later.snapshot.json"),
-      `{"accountsFor": ["20261102_000000_000_add_slug"]`
+      `{"accountsFor": ${JSON.stringify(await asAccountedFor(dir, [SLUG]))}`
     );
 
     expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([

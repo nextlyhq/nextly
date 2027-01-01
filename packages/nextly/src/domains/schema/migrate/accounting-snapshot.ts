@@ -15,11 +15,16 @@
  *
  * @module domains/schema/migrate/accounting-snapshot
  */
+import { handWrittenEditedSinceRecorded } from "../../../cli/errors/areas/migrations";
 import { NextlyError } from "../../../errors/nextly-error";
 import { generateMigration } from "../migrate-create/generate";
 
 import { migrationNameOf } from "./dialect-variant";
-import { unaccountedHandWritten } from "./hand-written-history";
+import {
+  asAccountedFor,
+  editedSinceRecorded,
+  unaccountedHandWritten,
+} from "./hand-written-history";
 import {
   declaredSchemaInputs,
   differencesFromNewestSnapshot,
@@ -56,7 +61,8 @@ const NAME_OF_RECORD = "record_snapshot";
 
 /**
  * The hand-written migrations to account for, with every difference the newest snapshot has from
- * the configuration; null where the history is verifiable, so there is nothing to record.
+ * the configuration; null where the history is verifiable, so there is nothing to record. Refused
+ * where one was edited since a snapshot accounted for it, which a second snapshot cannot put right.
  */
 export async function accountingFindings(
   args: UnwrittenChangesArgs
@@ -66,6 +72,8 @@ export async function accountingFindings(
     args.dialect
   );
   if (migrations.length === 0) return null;
+  const edited = await editedSinceRecorded(args.migrationsDir, migrations);
+  if (edited.length > 0) throw handWrittenEditedSinceRecorded(edited);
   // The differences the judgement withholds while the history is unverifiable: they may be what
   // the migrations make, which is what the developer is asked.
   const differences = unwrittenChangeLines(
@@ -142,7 +150,10 @@ export async function recordAccountingSnapshot(
     languageOrder: args.config.localization?.locales.map(locale => locale.code),
     // Nothing is asked: the developer has answered the one question the record needs.
     nonInteractive: true,
-    accountFor: args.migrations.map(migrationNameOf),
+    accountFor: await asAccountedFor(
+      args.migrationsDir,
+      args.migrations.map(migrationNameOf)
+    ),
     ...(args.now === undefined ? {} : { now: args.now }),
   });
   // An accounting run always writes, whatever the comparison finds.

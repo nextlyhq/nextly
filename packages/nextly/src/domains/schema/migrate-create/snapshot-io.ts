@@ -187,12 +187,21 @@ export interface SnapshotFile {
   merges?: string[];
   /**
    * The hand-written migrations (`migrate:create --blank`, which have no snapshot of their own)
-   * whose changes this snapshot's schema holds, by base name. Only a snapshot naming one accounts
-   * for it: while a hand-written migration that changes the schema is named by none, the history
-   * is unverifiable (`hand-written-history.ts`). Absent from every snapshot recorded before
-   * snapshots named them, which accounts for none, whatever order the files sort in.
+   * whose changes this snapshot's schema holds, each as it read then. Only a snapshot naming one
+   * accounts for it, and only while the file that runs still reads so: while a hand-written
+   * migration that changes the schema is accounted for by none, the history is unverifiable
+   * (`hand-written-history.ts`). Absent from every snapshot recorded before snapshots named them,
+   * which accounts for none, whatever order the files sort in.
    */
-  accountsFor?: string[];
+  accountsFor?: AccountedMigration[];
+}
+
+/** A hand-written migration a snapshot accounts for, as it read when the snapshot was recorded. */
+export interface AccountedMigration {
+  /** Its base name. */
+  migration: string;
+  /** Each of its files, the base file and the dialects' variants, with the hash of its text. */
+  files: Record<string, string>;
 }
 
 /**
@@ -825,11 +834,34 @@ function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
   return historyPartProblem(obj);
 }
 
-/** Whether `value`, present, lists migrations by name, as `merges` and `accountsFor` do. */
+/** Whether `value`, present, lists migrations by name, as `merges` does. */
 function listsNamesWhenPresent(value: unknown): boolean {
   return (
     value === undefined ||
     (Array.isArray(value) && value.every(each => typeof each === "string"))
+  );
+}
+
+/** Whether `value`, present, lists hand-written migrations with their files' hashes (`accountsFor`). */
+function listsAccountedWhenPresent(
+  value: unknown
+): value is AccountedMigration[] | undefined {
+  if (value === undefined) return true;
+  return Array.isArray(value) && value.every(isAccountedMigration);
+}
+
+/** Whether `value` names a hand-written migration and the hash of each of its files. */
+export function isAccountedMigration(
+  value: unknown
+): value is AccountedMigration {
+  if (typeof value !== "object" || value === null) return false;
+  const { migration, files } = value as Record<string, unknown>;
+  return (
+    typeof migration === "string" &&
+    typeof files === "object" &&
+    files !== null &&
+    !Array.isArray(files) &&
+    Object.values(files).every(hash => typeof hash === "string")
   );
 }
 
@@ -848,8 +880,8 @@ function historyPartProblem(obj: Record<string, unknown>): string | undefined {
   if (!listsNamesWhenPresent(obj.merges)) {
     return `expected merges to list migrations' names when present, got ${JSON.stringify(obj.merges)}`;
   }
-  if (!listsNamesWhenPresent(obj.accountsFor)) {
-    return `expected accountsFor to list migrations' names when present, got ${JSON.stringify(obj.accountsFor)}`;
+  if (!listsAccountedWhenPresent(obj.accountsFor)) {
+    return `expected accountsFor to list migrations with their files' hashes when present, got ${JSON.stringify(obj.accountsFor)}`;
   }
   if (obj.migration !== undefined && typeof obj.migration !== "string") {
     return `expected migration to be a migration's name when present, got ${JSON.stringify(obj.migration)}`;
@@ -922,10 +954,10 @@ export async function prepareSnapshot(
   /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
   leftoverUniqueDrops?: readonly LeftoverUniqueDrop[],
   /**
-   * The hand-written migrations this snapshot accounts for, by name (`SnapshotFile.accountsFor`):
-   * their effects are in the schema it records.
+   * The hand-written migrations this snapshot accounts for (`SnapshotFile.accountsFor`): their
+   * effects are in the schema it records.
    */
-  accountsFor: readonly string[] = []
+  accountsFor: readonly AccountedMigration[] = []
 ): Promise<PreparedFile> {
   await mkdir(metaDir, { recursive: true });
   // By code point, so the bytes are the same whatever locale the writer runs in.
@@ -981,7 +1013,13 @@ export async function prepareSnapshot(
         }),
     // Only where it accounts for one, in a stable order, so every other file is written exactly as
     // before.
-    ...(accountsFor.length > 0 ? { accountsFor: [...accountsFor].sort() } : {}),
+    ...(accountsFor.length > 0
+      ? {
+          accountsFor: [...accountsFor].sort((a, b) =>
+            a.migration < b.migration ? -1 : 1
+          ),
+        }
+      : {}),
     // Sort tables by name for reproducibility across machines.
     snapshot: {
       tables: [...snapshot.tables]
