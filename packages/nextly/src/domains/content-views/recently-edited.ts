@@ -64,17 +64,14 @@ export async function recentlyEditedPage(
       scope: await resolveReadableResources(caller),
       caller,
       ...subjects,
+      // The View's own types, asked of the trail's read, so a page holds
+      // `limit` documents of them and never comes back short for saves of
+      // types the menu does not list (a form's submissions).
+      among: { collections: types.collections, singles: types.singles },
       ...(before ? { before } : {}),
     }
   );
-  const collections = new Set(types.collections);
-  const singles = new Set(types.singles);
-  const listed = edits.filter(edit =>
-    edit.subjectKind === "single"
-      ? singles.has(edit.collection)
-      : collections.has(edit.collection)
-  );
-  const refs: DocumentRef[] = listed.map(edit => ({
+  const refs: DocumentRef[] = edits.map(edit => ({
     kind: edit.subjectKind === "single" ? "single" : "collection",
     slug: edit.collection,
     entryId: edit.subjectKind === "single" ? "" : (edit.entryId ?? ""),
@@ -85,7 +82,7 @@ export async function recentlyEditedPage(
     caller,
     bootedHeadingRegistries()
   );
-  const rows: ContentViewRow[] = listed.flatMap((edit, index) => {
+  const rows: ContentViewRow[] = edits.flatMap((edit, index) => {
     const ref = refs[index];
     const heading = headings.get(headingKey(ref));
     if (heading === undefined) return [];

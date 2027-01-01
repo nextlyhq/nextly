@@ -47,6 +47,11 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { registerHook, unregisterHook } from "../../../hooks";
+import { AdminPlacement } from "../../../plugins/admin-placement";
+import {
+  definePlugin,
+  type PluginDefinition,
+} from "../../../plugins/plugin-context";
 import type { HookHandler } from "../../../hooks/types";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { ATTENTION_MAX_COLLECTIONS } from "../../../services/dashboard/attention-source";
@@ -159,6 +164,24 @@ const about: SingleConfig = defineSingle({
 
 const COLLECTIONS: CollectionConfig[] = [posts, pages, notes];
 
+/** A forms plugin's submissions: readable, and in no menu, Content's included. */
+const SUBMISSIONS = "cv_submissions";
+const forms = definePlugin({
+  name: "cv-forms",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  admin: { placement: AdminPlacement.NONE },
+  contributes: {
+    collections: [
+      defineCollection({
+        slug: SUBMISSIONS,
+        admin: { isPlugin: true },
+        fields: [text({ name: "title" })],
+      }),
+    ],
+  },
+});
+
 /** More collections that keep drafts than one panel load counts. */
 const MANY = Array.from({ length: 60 }, (_, i) =>
   defineCollection({
@@ -177,21 +200,25 @@ afterEach(async () => {
 
 describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
   let collections: CollectionConfig[] = COLLECTIONS;
+  let plugins: PluginDefinition[] = [];
 
   function handlers() {
     return createDynamicHandlers({
-      config: sanitizeConfig({ collections, singles: [about] }),
+      config: sanitizeConfig({ collections, singles: [about], plugins }),
     });
   }
 
   async function boot(
-    types: CollectionConfig[] = COLLECTIONS
+    types: CollectionConfig[] = COLLECTIONS,
+    withPlugins: PluginDefinition[] = []
   ): Promise<TestNextly> {
     collections = types;
+    plugins = withPlugins;
     current = await createTestNextly({
       dialect,
       collections: types,
       singles: [about],
+      ...(withPlugins.length === 0 ? {} : { plugins: withPlugins }),
     });
     return current;
   }
@@ -618,6 +645,53 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     }
   });
 
+  it("says a Drafts page is incomplete when a collection's read fails, and never that there are no drafts", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const post = await create(
+      t,
+      ANA,
+      POSTS,
+      { title: "Post draft", status: "draft" },
+      at(20)
+    );
+    await create(
+      t,
+      ANA,
+      PAGES,
+      { title: "Page draft", status: "draft" },
+      at(10)
+    );
+
+    const whole = await onePage("drafts", admin, 25);
+    expect(whole.incomplete).toBeUndefined();
+
+    // The pages collection's read fails, as a read hook that throws makes it.
+    const failing: HookHandler = () => {
+      throw new Error("pages unreadable");
+    };
+    registerHook("beforeRead", PAGES, failing);
+    try {
+      const partial = await onePage("drafts", admin, 25);
+      // 🔴 The posts' draft is listed, and the page says it is incomplete.
+      expect(partial.items.map(row => row.entryId)).toEqual([post]);
+      expect(partial.incomplete).toBe(true);
+
+      // Both collections fail: no rows, and still incomplete, never empty.
+      registerHook("beforeRead", POSTS, failing);
+      try {
+        const none = await onePage("drafts", admin, 25);
+        expect(none.items).toEqual([]);
+        expect(none.incomplete).toBe(true);
+      } finally {
+        unregisterHook("beforeRead", POSTS, failing);
+      }
+    } finally {
+      unregisterHook("beforeRead", PAGES, failing);
+    }
+  });
+
   it("pages Drafts past a read whose hook handed back fewer rows, without skipping another type's draft or listing one twice", async () => {
     const t = await boot();
     const admin = await sessionOf(await owner(t));
@@ -797,17 +871,18 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     cookie: string,
     limit: number,
     before?: string
-  ): Promise<{ items: ViewRow[]; nextBefore?: string }> {
+  ): Promise<{ items: ViewRow[]; nextBefore?: string; incomplete?: true }> {
     const query = `limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`;
     const response = await get(`content-views/${view}?${query}`, cookie);
     expect(response.status, await response.clone().text()).toBe(200);
     const body = (await response.json()) as {
       items: ViewRow[];
-      meta: { nextBefore?: string };
+      meta: { nextBefore?: string; incomplete?: true };
     };
     return {
       items: body.items,
       ...(body.meta.nextBefore ? { nextBefore: body.meta.nextBefore } : {}),
+      ...(body.meta.incomplete ? { incomplete: body.meta.incomplete } : {}),
     };
   }
 
@@ -1398,6 +1473,8 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       locale: string | null;
       when: Date;
       count: number;
+      /** What the rows say they changed; a title by default. */
+      changed?: string[];
     }
   ): Promise<void> {
     for (let i = 0; i < save.count; i++) {
@@ -1413,36 +1490,93 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
         entry_title: "Saved",
         subject_kind: "collection",
         locale: save.locale,
-        metadata: JSON.stringify({ changedFields: ["title"] }),
+        metadata: JSON.stringify({ changedFields: save.changed ?? ["title"] }),
         created_at: new Date(save.when.getTime() + i * 1000),
       });
     }
   }
 
-  it("names who edited a draft last by the saves the reader may see, never one in a language they cannot read", async () => {
+  it("names who made a draft's last change, a status change included, and no one where the reader may not be told of that change", async () => {
     const t = await boot();
     const admin = await sessionOf(await owner(t));
     await people(t);
-    const draft = await create(
+    // Ana edits a page; Ben, later, only unpublishes it, which leaves it a
+    // draft and is its last change.
+    const unpublished = await create(
       t,
       ANA,
       PAGES,
-      { title: "Draft", status: "draft" },
+      { title: "Unpublished", status: "draft" },
       at(30)
     );
-    // A newer save by Ben in a language the site does not configure.
     await trailSaves(t, {
       collection: PAGES,
-      entryId: draft,
+      entryId: unpublished,
+      locale: null,
+      when: at(10),
+      count: 1,
+      changed: ["status"],
+    });
+    // Ana edits another; its newer change, by Ben, is in a language the site
+    // does not configure, which no reader is told of.
+    const hidden = await create(
+      t,
+      ANA,
+      PAGES,
+      { title: "Hidden change", status: "draft" },
+      at(30)
+    );
+    await trailSaves(t, {
+      collection: PAGES,
+      entryId: hidden,
       locale: "xx",
       when: at(10),
       count: 1,
     });
 
     const rows = await walk("drafts", admin);
-    const row = rows.find(each => each.entryId === draft);
-    // 🔴 Ana's save, the last the reader may be told of; not Ben's.
-    expect(row?.by?.userName).toBe(ANA.name);
+    // 🔴 The unpublish is the change the row's time tells of: Ben, not Ana.
+    expect(rows.find(each => each.entryId === unpublished)?.by?.userName).toBe(
+      BEN.name
+    );
+    // 🔴 The newest change is one the reader may not be told of: no name,
+    // never Ana's older save beside a time that is not hers.
+    const hiddenRow = rows.find(each => each.entryId === hidden);
+    expect(hiddenRow).toBeDefined();
+    expect(hiddenRow?.by ?? null).toBeNull();
+  });
+
+  it("fills Recently edited's first page with the types the menu lists, though a plugin's newer submissions outnumber it", async () => {
+    const t = await boot(COLLECTIONS, [forms]);
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    // Four posts edited, then twenty-five submissions to a form, all newer.
+    const posted: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      posted.push(
+        await create(t, ANA, POSTS, { title: `Post ${i}` }, at(100 - i))
+      );
+    }
+    for (let i = 0; i < 25; i++) {
+      await create(
+        t,
+        BEN,
+        SUBMISSIONS,
+        { title: `Submission ${i}` },
+        at(50 - i)
+      );
+    }
+
+    const first = await onePage("recent", admin, 3);
+    // 🔴 A full page of posts, newest first; never a page emptied by the
+    // submissions read first and left out after.
+    expect(first.items.map(row => row.entryId)).toEqual([
+      posted[3],
+      posted[2],
+      posted[1],
+    ]);
+    expect(first.items.every(row => row.slug === POSTS)).toBe(true);
+    expect(first.nextBefore).toBeDefined();
   });
 
   it("continues Recently edited past a read that showed the reader nothing, to the older saves they may see", async () => {
@@ -1535,6 +1669,72 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     );
     expect(trailReads.length).toBeGreaterThan(0);
     for (const read of trailReads) expect(read).toMatch(/\blimit\b/i);
+  }, 120_000);
+
+  it("reads a Drafts page of sixty draft-keeping collections with no exact count of any", async () => {
+    const t = await boot(MANY);
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    for (const type of MANY) {
+      for (const minutes of [1, 2]) {
+        await create(
+          t,
+          ANA,
+          type.slug,
+          { title: "Draft", status: "draft" },
+          at(minutes)
+        );
+      }
+    }
+    // Once first, so what one page reads is not the boot's own first reads.
+    await onePage("drafts", admin, 25);
+
+    let page: { items: ViewRow[] } = { items: [] };
+    const statements = await statementsOf(dialect, async () => {
+      page = await onePage("drafts", admin, 25);
+    });
+    expect(page.items).toHaveLength(25);
+    const ofCollections = statements.filter(statement =>
+      /dc_cv_m\d\d/.test(statement)
+    );
+    const counts = ofCollections.filter(statement =>
+      /\bcount\s*\(/i.test(statement)
+    );
+    // The reads of rows in the list's order, apart from the unordered reads
+    // of ids (a bounded count, a heading read).
+    const listReads = ofCollections.filter(
+      statement =>
+        !/\bcount\s*\(/i.test(statement) && /\border\s+by\b/i.test(statement)
+    );
+    const unorderedReads = ofCollections.filter(
+      statement =>
+        !/\bcount\s*\(/i.test(statement) && !/\border\s+by\b/i.test(statement)
+    );
+    // The columns of the first list read, as its SELECT names them.
+    const columns = (
+      listReads[0]?.match(/^\s*select\s+(.*?)\s+from\s/is)?.[1] ?? ""
+    )
+      .split(",")
+      .filter(column => column.trim() !== "").length;
+    if (process.env.CV_MEASURE) {
+      console.log(
+        `MEASURE ${dialect} ${JSON.stringify({
+          statements: statements.length,
+          collectionStatements: ofCollections.length,
+          counts: counts.length,
+          headingCounts: counts.filter(c => /\bin\s*\(/i.test(c)).length,
+          draftCounts: counts.filter(c => !/\bin\s*\(/i.test(c)).length,
+          listReads: listReads.length,
+          unorderedReads: unorderedReads.length,
+          columnsPerRow: columns,
+        })}`
+      );
+    }
+    // 🔴 No collection's drafts are counted whole. The one count left on
+    // the page is the heading read's, over the page's own rows by their ids;
+    // the Drafts read's own count is bounded at the rows it asks for, a read
+    // of ids with a limit rather than a COUNT.
+    for (const count of counts) expect(count).toMatch(/\bin\s*\(/i);
   }, 120_000);
 
   it("reads a bounded number of collections for one panel load's numbers, however many the site has", async () => {

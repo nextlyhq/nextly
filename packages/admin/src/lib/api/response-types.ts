@@ -35,6 +35,11 @@ export type PaginationMeta = {
    * there is one. Lists paged by number never send it.
    */
   nextBefore?: string;
+  /**
+   * Whether part of what the page reads could not be read, so it may leave
+   * out items that exist. Optional: not every list sends it.
+   */
+  incomplete?: boolean;
 };
 
 /** Paginated list response. Matches server's `respondList(items, meta)`. */

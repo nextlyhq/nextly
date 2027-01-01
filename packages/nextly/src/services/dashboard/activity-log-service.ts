@@ -62,6 +62,7 @@ import {
   activityMetadataOf,
   isContentSave,
   isSettingsChange,
+  isTranslationReview,
   type ActivityEvent,
 } from "./activity-changes";
 import {
@@ -503,6 +504,40 @@ function oneSubjectConditions(
 }
 
 /**
+ * The rows of `among`'s types, as {@link oneSubjectConditions} reads one: a
+ * collection's by its slug and a kind that is not a Single's, a Single's by
+ * its slug and its kind. `null` when both lists are empty, which no row is of.
+ */
+function amongConditions(
+  among: RecentEditsOptions["among"]
+): NonNullable<WhereClause["and"]> | null {
+  if (among === undefined) return [];
+  const kinds: WhereClause[] = [];
+  if (among.collections.length > 0) {
+    kinds.push({
+      and: [
+        { column: "collection", op: "IN", value: [...among.collections] },
+        {
+          or: [
+            { column: "subjectKind", op: "IS NULL" },
+            { column: "subjectKind", op: "=", value: "collection" },
+          ],
+        },
+      ],
+    });
+  }
+  if (among.singles.length > 0) {
+    kinds.push({
+      and: [
+        { column: "collection", op: "IN", value: [...among.singles] },
+        { column: "subjectKind", op: "=", value: "single" },
+      ],
+    });
+  }
+  return kinds.length === 0 ? null : [{ or: kinds }];
+}
+
+/**
  * The rows a person acted on themselves: their id as the actor, and the actor
  * a user, as a row written before the kind was recorded is. An API key's row
  * is never a person's, whatever its id. The one statement of "a person's
@@ -570,6 +605,16 @@ export interface RecentEditsOptions {
    * its slug. Given with `collection`, both narrow, and no save is of both.
    */
   single?: string;
+  /**
+   * Only saves of these collections' entries and these Singles: a reader's
+   * own types, asked of the database, so a page of `limit` documents is one
+   * of these and never comes back short for the types left out. Both empty,
+   * no save is of either.
+   */
+  among?: {
+    collections: readonly string[];
+    singles: readonly string[];
+  };
   /**
    * Only saves this person made. A PERSON's id: a row whose actor is an API
    * key never matches it, though a key's id and a person's could be equal.
@@ -859,7 +904,7 @@ function atOrAbove(cursor: ActivityCursor): WhereClause {
 }
 
 /**
- * A document whose latest save {@link ActivityLogService.latestSavesOf} is
+ * A document whose latest change {@link ActivityLogService.latestChangesOf} is
  * asked for: an entry of a collection, or a Single, whose own id is not asked
  * since a Single is one document.
  *
@@ -872,7 +917,7 @@ export interface SavedDocument {
 }
 
 /**
- * The key {@link ActivityLogService.latestSavesOf} answers a document under.
+ * The key {@link ActivityLogService.latestChangesOf} answers a document under.
  *
  * @experimental
  */
@@ -884,7 +929,7 @@ export function savedDocumentKeyOf(document: SavedDocument): string {
   );
 }
 
-/** The most trail rows one {@link ActivityLogService.latestSavesOf} reads. */
+/** The most trail rows one {@link ActivityLogService.latestChangesOf} reads. */
 const LATEST_SAVES_READ = 1_000;
 
 /**
@@ -1547,10 +1592,14 @@ export class ActivityLogService extends BaseService {
       options.singles,
       options.keptOffCollections
     );
-    if (starting === null) return { edits: [], hasMore: false };
+    const among = amongConditions(options.among);
+    if (starting === null || among === null) {
+      return { edits: [], hasMore: false };
+    }
     const where: WhereClause = {
       and: [
         ...starting,
+        ...among,
         // Deletions are never a save; filtered by the database, not the walk.
         { column: "action", op: "IN", value: ["create", "update"] },
         { column: "entryId", op: "IS NOT NULL" },
@@ -1609,37 +1658,47 @@ export class ActivityLogService extends BaseService {
   }
 
   /**
-   * Each of `documents`' latest save in the trail, as the feed maps a row,
-   * keyed by {@link savedDocumentKeyOf}: who saved it last and when, for a list
-   * that already read the documents as its reader and names who changed each.
+   * Each of `documents`' latest change in the trail, as the feed maps a row,
+   * keyed by {@link savedDocumentKeyOf}: who changed it last and when, for a
+   * list that already read the documents as its reader and names who changed
+   * each, beside the time of its last change.
    *
-   * Each save counts only where the reader may be told of it, admitted by
-   * {@link authorizedRows} as the feed and Recently edited admit theirs: being
-   * allowed to read a document in one language does not tell them of a save
-   * in a language they may not read. One read of at most
-   * {@link LATEST_SAVES_READ} rows, newest first; a document whose last save
-   * the reader may see lies past them, behind that many newer saves, is
-   * answered without one, as a document saved before the trail was kept is.
+   * A change is every create or update, a publish or an unpublish on its own
+   * included, as the feed counts them, since each moves the document's last
+   * change; a review of a translation that wrote no text is not one. Only a
+   * document's newest change answers for it, and only where the reader may be
+   * told of that row, admitted by {@link authorizedRows} as the feed and
+   * Recently edited admit theirs. A newest change the reader may not be told
+   * of answers nothing: an older one they may see would name someone with a
+   * time that is not theirs. One read of at most {@link LATEST_SAVES_READ}
+   * rows, newest first; a document whose newest change lies past them, behind
+   * that many newer changes, is answered without one, as a document changed
+   * before the trail was kept is.
    *
    * @experimental
    */
   // Called through `getService("activityLogService")`, which the dead-code
   // gate cannot trace.
   // fallow-ignore-next-line unused-class-member
-  async latestSavesOf(
+  async latestChangesOf(
     documents: readonly SavedDocument[],
     caller: ReadCaller
   ): Promise<Map<string, RecentEdit>> {
     const answered = new Map<string, RecentEdit>();
     if (documents.length === 0) return answered;
     const asked = new Set(documents.map(savedDocumentKeyOf));
-    const ids = [
-      ...new Set(
-        documents.flatMap(document =>
-          document.kind === "single" ? [] : [document.entryId]
-        )
-      ),
-    ];
+    // Each collection's entries by their ids within that collection, so an
+    // equal id in another collection never takes a place in the bounded read.
+    const idsByCollection = new Map<string, Set<string>>();
+    for (const document of documents) {
+      if (document.kind === "single") continue;
+      const held = idsByCollection.get(document.slug);
+      if (held === undefined) {
+        idsByCollection.set(document.slug, new Set([document.entryId]));
+      } else {
+        held.add(document.entryId);
+      }
+    }
     const singles = [
       ...new Set(
         documents.flatMap(document =>
@@ -1647,11 +1706,23 @@ export class ActivityLogService extends BaseService {
         )
       ),
     ];
-    // An entry by its id, a Single by its slug: a branch only for a kind
-    // asked, since an empty `IN ()` is a syntax error on some dialects.
+    // An entry by its collection and id, a Single by its slug: a branch only
+    // for what is asked, since an empty `IN ()` is a syntax error on some
+    // dialects.
     const named: WhereClause[] = [];
-    if (ids.length > 0) {
-      named.push({ and: [{ column: "entryId", op: "IN", value: ids }] });
+    for (const [collection, ids] of idsByCollection) {
+      named.push({
+        and: [
+          { column: "collection", op: "=", value: collection },
+          { column: "entryId", op: "IN", value: [...ids] },
+          {
+            or: [
+              { column: "subjectKind", op: "IS NULL" },
+              { column: "subjectKind", op: "=", value: "collection" },
+            ],
+          },
+        ],
+      });
     }
     if (singles.length > 0) {
       named.push({
@@ -1674,19 +1745,30 @@ export class ActivityLogService extends BaseService {
       ],
       limit: LATEST_SAVES_READ,
     });
-    const admitted = await this.authorizedRows(
-      rows,
-      await this.readableScope(),
-      caller
-    );
-    for (const row of latestSaves(admitted)) {
+    // Each asked document's newest change, chosen before the reader's
+    // rights are asked, so a change hidden from them is never passed over
+    // for an older one. The rows come newest first: a Single changed under
+    // two ids keeps its latest.
+    const newest = new Map<string, Record<string, unknown>>();
+    for (const row of rows) {
+      if (typeof row.entryId !== "string" || row.entryId.length === 0) continue;
+      if (isTranslationReview(row.metadata)) continue;
       const key = savedDocumentKeyOf({
         kind: row.subjectKind === "single" ? "single" : "collection",
         slug: String(row.collection),
-        entryId: String(row.entryId),
+        entryId: row.entryId,
       });
-      // The newest first: a Single saved under two ids keeps its latest.
-      if (!asked.has(key) || answered.has(key)) continue;
+      if (asked.has(key) && !newest.has(key)) newest.set(key, row);
+    }
+    const admitted = new Set(
+      await this.authorizedRows(
+        [...newest.values()],
+        await this.readableScope(),
+        caller
+      )
+    );
+    for (const [key, row] of newest) {
+      if (!admitted.has(row)) continue;
       answered.set(key, {
         ...this.mapRow(row),
         locale: toNullableString(row.locale),

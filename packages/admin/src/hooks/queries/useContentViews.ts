@@ -157,7 +157,12 @@ export function useContentViewPage({
   view: ContentViewName;
   page: number;
   limit: number;
-}): PagedRows<ContentViewListRow> {
+}): PagedRows<ContentViewListRow> & {
+  /** The server could not read part of this page: rows may be missing. */
+  incomplete: boolean;
+  /** Reads the page again. */
+  retry: () => void;
+} {
   // Where each page starts, as the page before handed it back.
   const { before, recordNext } = usePageCursors(page);
   const query = useQuery({
@@ -200,5 +205,7 @@ export function useContentViewPage({
     hasPrev: page > 1,
     isLoading: query.isLoading,
     error: query.error ?? null,
+    incomplete: query.data?.meta.incomplete === true,
+    retry: () => void query.refetch(),
   };
 }

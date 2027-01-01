@@ -1,14 +1,14 @@
 /**
  * One of the Content panel's Views as a page: its rows across every
  * collection and Single the reader may read, each naming its document (a link
- * to it), where it lives and when, and what the View adds: who edited it last
+ * to it), where it lives and when, and what the View adds: who changed it last
  * (Drafts), who saved it (Recently edited), or what a scheduled release will
  * do to it, and which release carries it (Scheduled). The pages are walked
  * one at a time, as the waiting view walks its own.
  *
  * @module components/features/content/views/ContentViewList
  */
-import { PageHeader, TableCell, TableRow } from "@nextlyhq/ui";
+import { Button, PageHeader, TableCell, TableRow } from "@nextlyhq/ui";
 import { useState, type JSX } from "react";
 
 import {
@@ -55,9 +55,11 @@ const WORDS: Record<ContentViewName, ViewWords> = {
   drafts: {
     title: "Drafts",
     description:
-      "Every draft you can open, across collections and Singles, last edited first.",
-    when: "Last edited",
-    who: "Edited by",
+      "Every draft you can open, across collections and Singles, last changed first.",
+    // The time of the draft's last change, and who made it: a publish or an
+    // unpublish is a change too, so the column never claims an edit.
+    when: "Last changed",
+    who: "Changed by",
     empty: "No drafts.",
     failed: "The drafts couldn't be read.",
   },
@@ -89,9 +91,10 @@ function ReleaseCell({ row }: { row: ContentViewListRow }): JSX.Element | null {
 
 /**
  * A View's column headings, in order: the document and where it lives, then
- * what the View adds (the scheduled action and its release, or who edited it
- * last), then when. The table's header and its loading placeholder both read
- * this one list, so the placeholder has as many columns as the table.
+ * what the View adds (the scheduled action and its release, or who saved or
+ * changed it last), then when. The table's header and its loading placeholder
+ * both read this one list, so the placeholder has as many columns as the
+ * table.
  */
 function headingsOf(view: ContentViewName): string[] {
   const words = WORDS[view];
@@ -146,6 +149,23 @@ function ViewTable({
   );
 }
 
+/**
+ * One line saying part of the page could not be read, so rows may be
+ * missing, with a way to read it again. Announced, as a failed read is.
+ */
+function IncompleteNote({ onRetry }: { onRetry: () => void }): JSX.Element {
+  return (
+    <div role="alert" className="flex items-center gap-3 text-sm">
+      <span className="text-muted-foreground">
+        Part of this list couldn&apos;t be read, so some rows may be missing.
+      </span>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 export function ContentViewList({
   view,
 }: {
@@ -154,11 +174,12 @@ export function ContentViewList({
   const words = WORDS[view];
   // The page shown: every page of the View is reachable, a page at a time.
   const [page, setPage] = useState(1);
-  const { rows, hasNext, hasPrev, isLoading, error } = useContentViewPage({
-    view,
-    page,
-    limit: PAGE_SIZE,
-  });
+  const { rows, hasNext, hasPrev, isLoading, error, incomplete, retry } =
+    useContentViewPage({
+      view,
+      page,
+      limit: PAGE_SIZE,
+    });
 
   return (
     <div className="space-y-4 p-6">
@@ -170,10 +191,20 @@ export function ContentViewList({
         <p role="alert" className="text-sm text-destructive">
           {apiErrorMessage(error, words.failed)}
         </p>
+      ) : incomplete &&
+        !isLoading &&
+        rows.length === 0 &&
+        !hasPrev &&
+        !hasNext ? (
+        // Nothing listed, and part of the View unread: never "empty".
+        <IncompleteNote onRetry={retry} />
       ) : !isLoading && rows.length === 0 && !hasPrev && !hasNext ? (
         <p className="text-sm text-muted-foreground">{words.empty}</p>
       ) : (
         <>
+          {/* Part of this page could not be read: said above its rows, which
+              may then leave some out. */}
+          {incomplete && !isLoading ? <IncompleteNote onRetry={retry} /> : null}
           {/* A window the server read past without one row the reader may
               open is not the end of the View: it says so, and the pager
               still leads on. */}

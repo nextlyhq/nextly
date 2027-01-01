@@ -229,6 +229,49 @@ describe("ContentViewList", () => {
     expect(screen.queryByText(/has been saved yet/)).not.toBeInTheDocument();
   });
 
+  it("says a page is incomplete where part of it could not be read, with Try again, and never that the View is empty", async () => {
+    const incomplete = (rows: ContentViewRow[]) => {
+      const page = pageOf(rows);
+      return { ...page, meta: { ...page.meta, incomplete: true as const } };
+    };
+    const draft: ContentViewRow = {
+      kind: "collection",
+      slug: "posts",
+      entryId: "e1",
+      locale: null,
+      title: "Spring launch",
+      status: "draft",
+      at: "2026-12-20T10:00:00.000Z",
+      by: person("u-ana", "Ana"),
+    };
+    // Nothing listed, and part of the View unread.
+    api.get.mockResolvedValue(incomplete([]));
+    render(<ContentViewList view="drafts" />);
+
+    // 🔴 The note, never "No drafts.".
+    const note = await screen.findByRole("alert");
+    expect(note).toHaveTextContent(/couldn't be read/);
+    expect(screen.queryByText("No drafts.")).not.toBeInTheDocument();
+
+    // Try again reads the page again; this time it lists a draft and still
+    // says part of it is missing, above its rows.
+    const asked = api.get.mock.calls.length;
+    api.get.mockResolvedValue(incomplete([draft]));
+    await userEvent.click(
+      within(note).getByRole("button", { name: "Try again" })
+    );
+    await screen.findByRole("link", { name: "Spring launch" });
+    expect(api.get.mock.calls.length).toBeGreaterThan(asked);
+    expect(screen.getByRole("alert")).toHaveTextContent(/couldn't be read/);
+  });
+
+  it("draws no incomplete note on a page read whole", async () => {
+    api.get.mockResolvedValue(pageOf([]));
+    render(<ContentViewList view="drafts" />);
+    await screen.findByText("No drafts.");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("draws placeholder rows while the View is read, never a header over no rows", async () => {
     let answer: (page: unknown) => void = () => {};
     api.get.mockReturnValue(

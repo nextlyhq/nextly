@@ -1,7 +1,8 @@
 /**
  * The Drafts View: across every collection and Single the reader's Content
  * menu lists, the documents each list's Draft filter counts as drafts, newest
- * edit first, each with who edited it last and when.
+ * change first, each with when it last changed and who changed it, where the
+ * reader may be told of that change.
  *
  * ## The list's own read, as the reader
  *
@@ -163,6 +164,8 @@ function isoOf(value: unknown): string | undefined {
 interface CollectionRead {
   drafts: FoundDraft[];
   readTo?: FoundDraft;
+  /** The read failed or was refused: this collection's drafts are unknown. */
+  failed?: true;
 }
 
 /** A row the read handed back, as a draft; none without an instant or an id. */
@@ -192,7 +195,8 @@ function readToOf(
  * The newest `take` drafts of one collection after `after`, as the reader
  * reads them through the list, and where that read stopped short of the
  * collection's end. A refused or failed read answers none for this
- * collection alone, and is logged.
+ * collection alone, is logged, and is marked failed, so the page says it is
+ * incomplete.
  */
 async function collectionDrafts(
   caller: ReadCaller,
@@ -214,6 +218,10 @@ async function collectionDrafts(
     select: { updatedAt: true },
     sort: ["-updatedAt", "-id"],
     limit: take,
+    // No total is read from this answer: its count is bounded at the rows
+    // asked for, as the list read bounds every count it is asked to, rather
+    // than counting the collection's every draft on each page.
+    countUpTo: take,
     depth: 0,
     // What the list asks by default: every lifecycle state, narrowed by the
     // Draft filter above.
@@ -229,7 +237,7 @@ async function collectionDrafts(
       source: CONTENT_VIEWS_SOURCE,
       collection: slug,
     });
-    return { drafts: [] };
+    return { drafts: [], failed: true };
   }
   const docs = (result.data.docs ?? []) as Record<string, unknown>[];
   const readTo = readToOf(slug, result.data.rowsRead ?? rowsReadOf(docs), take);
@@ -372,6 +380,9 @@ export async function draftsPage(
   return {
     rows,
     ...(next === undefined ? {} : { next: encodePosition(positionOf(next)) }),
+    // A collection whose read failed is left out of this page, which then
+    // says so rather than reading as the whole of the drafts.
+    ...(reads.some(read => read.failed) ? { incomplete: true as const } : {}),
   };
 }
 
@@ -387,7 +398,8 @@ function positionOf(draft: FoundDraft): DraftPosition {
 
 /**
  * The page's drafts as rows: each under its heading read now as the reader,
- * and with who edited it last from the trail. A draft whose heading cannot be
+ * and with who made its last change, from the trail (`latestChangesOf`): the
+ * change its time tells of, never an older one. A draft whose heading cannot be
  * read now (deleted, or no longer readable since its list read) is left out.
  */
 async function draftRows(
@@ -406,7 +418,7 @@ async function draftRows(
   }));
   const [headings, saves] = await Promise.all([
     readableHeadings(refs, caller, bootedHeadingRegistries()),
-    getService("activityLogService").latestSavesOf(saved, caller),
+    getService("activityLogService").latestChangesOf(saved, caller),
   ]);
   return page.flatMap((draft, index) => {
     const heading = headings.get(headingKey(refs[index]));

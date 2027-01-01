@@ -112,6 +112,8 @@ export const getContentViews = withErrorHandler(async (req: Request) => {
       hasNext: answered.next !== undefined,
       hasPrev: page.before !== undefined,
       ...(answered.next === undefined ? {} : { nextBefore: answered.next }),
+      // Part of the page could not be read: the View says so.
+      ...(answered.incomplete ? { incomplete: true as const } : {}),
     },
     { headers: PRIVATE_NO_STORE_HEADERS }
   );

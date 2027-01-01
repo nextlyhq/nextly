@@ -96,6 +96,12 @@ export interface ContentViewRow {
 export interface ContentViewPage {
   rows: ContentViewRow[];
   next?: string;
+  /**
+   * Some of what the page reads could not be read (a collection whose read
+   * failed), so the page may leave out rows that exist: never "nothing here"
+   * where it only could not tell. Absent when everything was read.
+   */
+  incomplete?: true;
 }
 
 /** A trail entry's actor, as a View names it. */

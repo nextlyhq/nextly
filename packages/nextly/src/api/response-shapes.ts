@@ -101,6 +101,13 @@ export type PaginationMeta = {
    * it stopped, or the walk could never move past them.
    */
   nextBefore?: string;
+  /**
+   * Whether part of what the page reads could not be read, so it may leave
+   * out items that exist: the client says the list is incomplete rather than
+   * empty or whole. Optional: the Content Views send it only when it is so,
+   * and the Activity log sends it on every page.
+   */
+  incomplete?: boolean;
 };
 
 /**
