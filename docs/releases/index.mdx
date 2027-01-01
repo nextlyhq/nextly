@@ -613,6 +613,11 @@ hidden, before anything has run. On a multi-instance deployment an instance othe
 one that scheduled it can be up to 30 seconds behind, so treat this as "within seconds of
 the instant" rather than exactly at it.
 
+A page Next.js has cached is the exception. With Cache Components on, it changes when the
+sweep applies the release, so a scheduled page appears on a cached site as late as the sweep
+runs. How often the scheduler calls the jobs route sets how late that can be. Scheduling
+itself rebuilds no page ([which writes expire a page](/docs/guides/isr-caching#which-writes-expire-a-page)).
+
 As `apply-due-releases.ts` puts it, the read path can only make a due release LOOK applied.
 The sweep is what applies it for real, writing as the member's own author, and it is the
 only thing that advances the release's own state.

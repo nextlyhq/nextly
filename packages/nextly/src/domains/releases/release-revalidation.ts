@@ -1,18 +1,18 @@
 /**
- * The cache tags a release's schedule changes.
+ * The cache tags of the documents a release names, for a change to it that
+ * visitors can see.
  *
- * ## The gap this closes
+ * ## When they are flushed
  *
- * A cached page's lifetime is bounded by the next scheduled release, but that
- * bound is computed when the page is CACHED. A page cached while nothing was
- * scheduled was stored tag-only — `revalidate: false` — and scheduling a
- * release afterwards cannot reach back into an entry that already exists. It
- * would sit there past the transition indefinitely, until some unrelated write
- * happened to bust its collection tag.
+ * Reads show a release's effect from its instant on, before the job that
+ * performs it has run. So a change to a release already due changes pages at
+ * once: calling it off, postponing it, putting an entry in. Those flush here.
  *
- * So scheduling has to do what an ordinary edit does: flush the tags of the
- * documents it affects. From that moment the page is re-resolved, and the
- * re-resolution is what picks up the new bound.
+ * Scheduling one for later flushes nothing (`release-shown`), since until the
+ * instant every page is right as it is. What reaches a page cached before it
+ * is, when the instant comes, the job's own writes, which flush as any write
+ * does; and, without Cache Components, the page's lifetime, which is never
+ * longer than half a minute (`release-cache-bound`).
  *
  * ## Why the tags are the document's own, not a release tag
  *
@@ -45,7 +45,7 @@ export type ScopeRevalidateConfig = (
 ) => RevalidateConfig | undefined;
 
 /**
- * The intent to flush for a release whose schedule just changed.
+ * The intent to flush for a release a change to which visitors can see.
  *
  * One intent with every affected tag rather than one per member: the flush is a
  * single call, and a reader cannot observe a partial one.

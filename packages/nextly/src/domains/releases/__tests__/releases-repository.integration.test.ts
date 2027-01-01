@@ -130,6 +130,8 @@ describe.each(getConfiguredTestDialects())(
           { releaseId: release.id, action: "publish", ...ref(entryId) },
           ANY_EDITABLE_STATE
         );
+        // Already due, so visitors may see it and its pages are expired.
+        await scheduleAsItStands(repo, release.id, PAST, "UTC");
         ids.push(release.id);
       }
       flush.mockClear();
@@ -744,12 +746,10 @@ describe.each(getConfiguredTestDialects())(
       expect(instants[0]!.getTime()).toBeLessThan(instants[1]!.getTime());
     });
 
-    it("flushes the members' cache tags when a release is SCHEDULED", async () => {
-      // A page cached while nothing was scheduled was stored tag-only, and the
-      // bound computed at read time cannot reach back into an entry that
-      // already exists. Scheduling has to flush those tags itself, or the page
-      // serves pre-release content past the transition until some unrelated
-      // write happens to bust it.
+    it("flushes the members' cache tags when a release is scheduled for a time already past", async () => {
+      // Reads show it from that write on, before the job has performed it, so
+      // a page cached without it is out of date at once. One still to come is
+      // in `scheduling-keeps-cached-pages.integration.test.ts`.
       const app = await boot(dialect);
       const flushed: unknown[] = [];
       const repo = new ReleasesRepository(app.adapter, {
@@ -766,9 +766,8 @@ describe.each(getConfiguredTestDialects())(
         },
         ANY_EDITABLE_STATE
       );
-      // `addMember` flushes too, for its own reason. Cleared so this case
-      // measures what SCHEDULING flushed rather than the sum of both.
-      flushed.length = 0;
+      // Nothing so far: a draft release shows visitors nothing.
+      expect(flushed).toEqual([]);
 
       await scheduleAsItStands(repo, release.id, PAST, "UTC");
 
