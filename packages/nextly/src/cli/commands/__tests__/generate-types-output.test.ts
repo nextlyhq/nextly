@@ -15,6 +15,8 @@ import { isAbsolute, join, relative } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { PAGE_BUILDER_PLUGIN } from "../../../plugins/codegen/block-manifest";
+import { definePlugin } from "../../../plugins/define-plugin";
 import {
   DEFAULT_DB_CONFIG,
   DEFAULT_TYPESCRIPT_CONFIG,
@@ -24,6 +26,7 @@ const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
 
 const { runGenerateTypes } = await import("../generate-types");
+const { runGenerateManifest } = await import("../generate-manifest");
 const { createContext } = await import("../../program");
 
 const dirs: string[] = [];
@@ -36,8 +39,33 @@ afterEach(async () => {
   );
 });
 
+/** A page builder and a plugin that declares one block for it, so the app has a block manifest. */
+const blockPlugins = [
+  definePlugin({ name: PAGE_BUILDER_PLUGIN, version: "1.0.0", nextly: "*" }),
+  definePlugin({
+    name: "@acme/blocks",
+    version: "1.0.0",
+    nextly: "*",
+    contributes: {
+      declarations: {
+        [PAGE_BUILDER_PLUGIN]: {
+          blocks: [
+            {
+              name: "acme/hero",
+              version: 1,
+              description: "The hero block.",
+              example: { props: {} },
+              render: () => null,
+            },
+          ],
+        },
+      },
+    },
+  }),
+];
+
 /** An app under src/ with one collection, whose config keeps the default paths. */
-async function app(): Promise<string> {
+async function app(plugins: unknown[] = []): Promise<string> {
   const cwd = await mkdtemp(join(tmpdir(), "nextly-types-output-"));
   dirs.push(cwd);
   await mkdir(join(cwd, "src/app"), { recursive: true });
@@ -54,7 +82,7 @@ async function app(): Promise<string> {
       singles: [],
       fieldGroups: [],
       users: { fields: [] },
-      plugins: [],
+      plugins,
       typescript: { ...DEFAULT_TYPESCRIPT_CONFIG },
       db: {
         ...DEFAULT_DB_CONFIG,
@@ -76,8 +104,11 @@ async function filesUnder(cwd: string): Promise<string[]> {
     .sort();
 }
 
-/** Run `generate:types -o out/types.ts` in `cwd`, and answer everything it said. */
-async function generateTo(cwd: string): Promise<string> {
+/** Run `generate:types -o <output>` in `cwd`, and answer everything it said. */
+async function generateTo(
+  cwd: string,
+  output = "out/types.ts"
+): Promise<string> {
   const context = createContext({ quiet: true, cwd });
   const said: string[] = [];
   for (const level of [
@@ -96,7 +127,7 @@ async function generateTo(cwd: string): Promise<string> {
     );
   }
   await runGenerateTypes(
-    { cwd, quiet: true, zod: true, output: join(cwd, "out/types.ts") },
+    { cwd, quiet: true, zod: true, output: join(cwd, output) },
     context
   );
   return said.join("\n");
@@ -113,6 +144,10 @@ function pathsNamed(said: string, cwd: string): string[] {
     ),
   ].sort();
 }
+
+/** The path in the `generate:manifest` command a run names, as it is written there. */
+const manifestPathNamed = (said: string) =>
+  /`nextly generate:manifest -o ([^`]+)`/.exec(said)?.[1];
 
 describe("generate:types with -o", () => {
   it("-o in a temporary folder: every file written is listed and in that folder", async () => {
@@ -139,6 +174,29 @@ describe("generate:types with -o", () => {
 
     expect(said).toMatch(/import map[^\n]*(skipp|not written)/i);
     expect(said).toMatch(/manifest[^\n]*(skipp|not written)/i);
+  });
+
+  it("names the command that writes the manifest beside that types file", async () => {
+    const cwd = await app(blockPlugins);
+
+    const said = await generateTo(cwd);
+
+    const named = manifestPathNamed(said);
+    expect(named, said).toBe("out/types.ts");
+    expect(existsSync(join(cwd, "out/blocks.manifest.json"))).toBe(false);
+    await runGenerateManifest(
+      { cwd, quiet: true, output: named },
+      createContext({ quiet: true, cwd })
+    );
+    expect(existsSync(join(cwd, "out/blocks.manifest.json"))).toBe(true);
+  });
+
+  it("quotes a path with a space in that command", async () => {
+    const cwd = await app(blockPlugins);
+
+    const said = await generateTo(cwd, "my out/types.ts");
+
+    expect(manifestPathNamed(said), said).toBe('"my out/types.ts"');
   });
 
   it("the list matches the files on disk", async () => {

@@ -337,11 +337,10 @@ export async function runGenerateTypes(
     configResult.config.typescript.outputFile
   );
   // Under an `-o` naming another types file, the run writes the types file and the Zod schemas
-  // alone (`writesElsewhere`). The block manifest and
-  // the plugin import map are read from beside the configured types file (the admin page imports
-  // the map from there, and the admin's check and `generate:manifest` look there), so a copy
-  // beside another path is one nothing reads; the configured ones are left as they are, and the
-  // run says so.
+  // alone (`writesElsewhere`). Nextly reads the plugin import map and the block manifest from
+  // beside the configured types file (the admin page imports the map from there, its check in
+  // development looks there, and so does `generate:manifest --check`); the configured ones are
+  // left as they are, and the run says so.
   const outputGiven = writesElsewhere(
     options,
     configResult.config,
@@ -353,8 +352,17 @@ export async function runGenerateTypes(
   const changed: DryRunChange[] = [];
   let writtenManifestPath: string | undefined;
   if (outputGiven) {
+    const typesFile = projectPath(
+      manifestCwd,
+      generatedTypesFile(
+        manifestCwd,
+        options.output ?? configResult.config.typescript.outputFile
+      )
+    );
+    // Quoted where the path holds a space, so the command runs as it is shown.
+    const shown = /\s/.test(typesFile) ? `"${typesFile}"` : typesFile;
     logger.info(
-      `Block manifest not written: -o writes only the types file, and the Zod schemas where they are asked for, and the admin reads the manifest beside the configured types file, in ${configuredFolder}.`
+      `Block manifest not written: -o writes only the types file, and the Zod schemas where they are asked for, and \`nextly generate:manifest --check\` reads the manifest beside the configured types file, in ${configuredFolder}. To have one beside ${typesFile} too, run \`nextly generate:manifest -o ${shown}\`.`
     );
   } else {
     const manifestState = await readBlockManifestState(
