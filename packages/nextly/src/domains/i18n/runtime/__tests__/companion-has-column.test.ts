@@ -27,6 +27,10 @@ vi.mock("../../../schema/pipeline/diff/introspect-live", () => ({
   get introspectLiveSnapshot() {
     return introspectLiveSnapshot;
   },
+  // The column list alone, as the probe reads it now: the same tables, answered by one mock.
+  get introspectLiveColumns() {
+    return introspectLiveSnapshot;
+  },
 }));
 
 /** An adapter that can introspect and nothing else — the probe needs no write surface. */

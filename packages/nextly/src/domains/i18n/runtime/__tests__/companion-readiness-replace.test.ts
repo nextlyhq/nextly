@@ -33,6 +33,8 @@ vi.mock("../companion-probes", () => ({
   mainTableHasColumns: (_adapter: object, table: string) =>
     probes.mainTableHasColumns(table),
   companionHasColumn: async () => false,
+  // A companion found there carries the columns its translated fields are kept in.
+  companionTableColumnNames: async () => ["_parent", "_locale", "title"],
 }));
 
 /** What a statement reaches, as the catalogue's listing answers: a case sets it. */
