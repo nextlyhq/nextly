@@ -672,14 +672,14 @@ Specific examples:
 9. Names [where the registry and the tables disagree](#where-the-registry-and-the-tables-disagree), once everything above has run. It changes nothing.
 10. Counts the accounts holding a password stored as typed, and when there are any, names the command that clears them. It changes nothing; see [Clearing passwords stored as typed](#clearing-passwords-stored-as-typed).
 
-| Exit code | Meaning                                                                  |
-| --------- | ------------------------------------------------------------------------ |
-| 0         | All pending applied OR no pending                                        |
-| 1         | A migration failed during execution                                      |
-| 2         | `MIGRATION_TAMPERED`. Abort before running any.                          |
-| 2         | `MIGRATION_NOT_PROVEN`. Stop before running or recording that file.      |
-| 3         | `MIGRATION_MISSING`. Abort; file referenced in DB but missing from disk. |
-| 6         | Schema applied, but a plugin's after-migrate work was cut short.         |
+| Exit code | Meaning                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------- |
+| 0         | All pending applied OR no pending                                                                         |
+| 1         | A migration failed during execution                                                                       |
+| 2         | `MIGRATION_TAMPERED`. Abort before running any.                                                           |
+| 2         | `MIGRATION_NOT_PROVEN`. Stop before running or recording that file.                                       |
+| 3         | `MIGRATION_MISSING`. Abort; file referenced in DB but missing from disk.                                  |
+| 6         | Schema applied, but a plugin's after-migrate work was cut short. Run `nextly migrate` again to finish it. |
 
 A plugin's [`onMigrate`](/docs/plugins/lifecycle#after-a-migrate) runs once a run leaves
 nothing pending, and can set off event handlers that do its work. `nextly migrate` waits
