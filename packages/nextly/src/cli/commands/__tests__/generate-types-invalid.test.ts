@@ -333,10 +333,52 @@ describe.each(["generate:types", "build"])(
       };
       const refused = await generate(command);
       expect(refused.status, refused.output).toBe(1);
-      expect(refused.output).toContain("Rename the one that holds no content");
-      expect(refused.output).toContain("a new, empty table");
+      // Which one, what it costs, and how: for the two by their kind and address.
+      expect(refused.output).toContain(
+        "Change the address of the one that holds no content, then run the command again: its new table starts empty, and the old one is dropped with its content."
+      );
+      expect(refused.output).toContain(
+        "For collection 'post-create-input' or collection 'post', set another `slug` in its definition, or use `.rename()` on the plugin that brings it."
+      );
+      expect(refused.output).not.toContain("Schema Builder");
       exported.config = {
         collections: [named("post"), named("post-entry")],
+      };
+
+      const ran = await generate(command);
+
+      expect(ran.status, ran.output).toBe(0);
+    });
+
+    it("says of one made in the Schema Builder that its address is fixed, and what to do there", async () => {
+      exported.config = { fieldGroups: [named("seo")] };
+      builderDefines([named("seo-field-group")]);
+
+      const refused = await generate(command);
+
+      expect(refused.status, refused.output).toBe(1);
+      expect(refused.output).toContain(
+        "For field group 'seo', set another `slug` in its definition"
+      );
+      expect(refused.output).toContain(
+        "The Schema Builder fixes a saved address: delete collection 'seo-field-group' there and create it again under another one."
+      );
+    });
+
+    it("goes on once a plugin's entity is renamed with `.rename()`", async () => {
+      const notes = definePlugin({
+        name: "@acme/notes",
+        version: "1.0.0",
+        nextly: "*",
+        contributes: { collections: [named("post-create-input") as never] },
+      });
+      exported.config = { collections: [named("post")], plugins: [notes] };
+      const refused = await generate(command);
+      expect(refused.status, refused.output).toBe(1);
+      expect(refused.output).toContain("collection 'post-create-input'");
+      exported.config = {
+        collections: [named("post")],
+        plugins: [notes.rename({ "post-create-input": "post-note" })],
       };
 
       const ran = await generate(command);
@@ -566,6 +608,9 @@ describe.each(["generate:types", "build"])(
       );
       // The way on for an entity that already exists, in the migrate commands' own words.
       expect(ran.output).toContain(REFUSED_ADDRESS_NEXT_STEP);
+      expect(ran.output).toContain(
+        "For collection 'blog-posts', set another `slug` in its definition"
+      );
       expect(outsideHistory()).toEqual([]);
     });
 

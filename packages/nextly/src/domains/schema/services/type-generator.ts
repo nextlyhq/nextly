@@ -75,11 +75,18 @@ import { typeIdentifierOf } from "./type-identifiers";
 // Types
 // ============================================================
 
+/** An entity a generated type belongs to, by its kind, as a sentence names it, and its address. */
+export interface TypeOwner {
+  kind: "collection" | "single" | "field group";
+  slug: string;
+}
+
 /** A name the types file declares for an entity. */
 interface EntityTypeName {
   typeName: string;
   /** Whose it is, as a sentence names it. */
   owner: string;
+  entity: TypeOwner;
   /** Whether it is a create or update input's. */
   input?: boolean;
 }
@@ -89,17 +96,27 @@ interface TypeNameClash {
   first: string;
   second: string;
   typeName: string;
+  /** The two entities themselves, in the same order. */
+  entities: [TypeOwner, TypeOwner];
 }
 
 /** The first of `names` an earlier one already has, or undefined where every name is its own. */
 function firstNameClash(
   names: Iterable<EntityTypeName>
 ): TypeNameClash | undefined {
-  const owners = new Map<string, string>();
-  for (const { typeName, owner } of names) {
+  const owners = new Map<string, EntityTypeName>();
+  for (const name of names) {
+    const { typeName } = name;
     const first = owners.get(typeName);
-    if (first !== undefined) return { first, second: owner, typeName };
-    owners.set(typeName, owner);
+    if (first !== undefined) {
+      return {
+        first: first.owner,
+        second: name.owner,
+        typeName,
+        entities: [first.entity, name.entity],
+      };
+    }
+    owners.set(typeName, name);
   }
   return undefined;
 }
@@ -1985,6 +2002,7 @@ ${properties}
       yield {
         typeName: this.toPascalCase(slug),
         owner: `collection '${slug}'`,
+        entity: { kind: "collection", slug },
       };
     }
     for (const collection of collections) {
@@ -1992,20 +2010,30 @@ ${properties}
       yield {
         typeName: this.toDraftInterfaceName(collection.slug),
         owner: `the draft type of collection '${collection.slug}'`,
+        entity: { kind: "collection", slug: collection.slug },
       };
     }
     for (const { slug } of singles) {
-      yield { typeName: this.toPascalCase(slug), owner: `single '${slug}'` };
+      yield {
+        typeName: this.toPascalCase(slug),
+        owner: `single '${slug}'`,
+        entity: { kind: "single", slug },
+      };
     }
     for (const { slug } of components) {
       yield {
         typeName: this.toComponentInterfaceName(slug),
         owner: `field group '${slug}'`,
+        entity: { kind: "field group", slug },
       };
     }
     for (const { kind, slug } of this.attachedSlugs(collections, singles)) {
       for (const typeName of this.workflowAliasNames(slug)) {
-        yield { typeName, owner: `the workflow of ${kind} '${slug}'` };
+        yield {
+          typeName,
+          owner: `the workflow of ${kind} '${slug}'`,
+          entity: { kind, slug },
+        };
       }
     }
     if (!this.generateInputTypes) return;
@@ -2014,11 +2042,13 @@ ${properties}
       yield {
         typeName: `${name}CreateInput`,
         owner: `the create input of collection '${slug}'`,
+        entity: { kind: "collection", slug },
         input: true,
       };
       yield {
         typeName: `${name}UpdateInput`,
         owner: `the update input of collection '${slug}'`,
+        entity: { kind: "collection", slug },
         input: true,
       };
     }
@@ -2027,6 +2057,7 @@ ${properties}
       yield {
         typeName: `${this.toPascalCase(slug)}UpdateInput`,
         owner: `the update input of single '${slug}'`,
+        entity: { kind: "single", slug },
         input: true,
       };
     }

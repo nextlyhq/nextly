@@ -325,6 +325,10 @@ describe("TypeGenerator — two entities that give one input type", () => {
       first: "collection 'post-create-input'",
       second: "the create input of collection 'post'",
       typeName: "PostCreateInput",
+      entities: [
+        { kind: "collection", slug: "post-create-input" },
+        { kind: "collection", slug: "post" },
+      ],
     });
   });
 

@@ -18,7 +18,10 @@ import {
   loadLatestSnapshot,
   SnapshotFileError,
 } from "../../domains/schema/migrate-create/snapshot-io";
-import { TypeGenerator } from "../../domains/schema/services/type-generator";
+import {
+  TypeGenerator,
+  type TypeOwner,
+} from "../../domains/schema/services/type-generator";
 import type { DynamicCollectionRecord } from "../../schemas/dynamic-collections/types";
 import type { DynamicFieldGroupRecord } from "../../schemas/dynamic-field-groups/types";
 import type { DynamicSingleRecord } from "../../schemas/dynamic-singles/types";
@@ -44,6 +47,42 @@ interface TypedEntities {
  */
 const MAP_NOT_WRITTEN =
   "The plugin import map was not written either: the development server brings an existing one up to date when you open the admin.";
+
+/** `owners`, each by its kind and address. */
+const named = (owners: readonly TypeOwner[]): string =>
+  owners.map(({ kind, slug }) => `${kind} '${slug}'`).join(" or ");
+
+/**
+ * How a person gives one of `owners` another address: in its definition, or, for one a plugin
+ * brings, through the plugin. The Schema Builder fixes an address at the first save and no update
+ * sends a new one, so one made there is deleted and created again.
+ */
+function howToRename(
+  owners: readonly TypeOwner[],
+  entities: TypedEntities
+): string[] {
+  const records = {
+    collection: entities.collections,
+    single: entities.singles,
+    "field group": entities.components,
+  };
+  const fromBuilder = ({ kind, slug }: TypeOwner) =>
+    records[kind].some(each => each.slug === slug && each.source === "ui");
+  const builder = owners.filter(fromBuilder);
+  const code = owners.filter(owner => !fromBuilder(owner));
+  return [
+    ...(code.length > 0
+      ? [
+          `For ${named(code)}, set another \`slug\` in its definition, or use \`.rename()\` on the plugin that brings it.`,
+        ]
+      : []),
+    ...(builder.length > 0
+      ? [
+          `The Schema Builder fixes a saved address: delete ${named(builder)} there and create it again under another one.`,
+        ]
+      : []),
+  ];
+}
 
 /** The refusal's next step: `steps`, and for `generate:types` what became of the import map. */
 function nextStep(
@@ -98,11 +137,11 @@ export async function oneTypeNameRefusal(
     why: "TypeScript would merge the two into one type or refuse the file, so neither would describe what it is given.",
     next: nextStep(
       command,
-      "Rename the one that holds no content, then run the command again. A renamed entity gets a new, empty table, and the migration for it drops the old one with its content.",
+      "Change the address of the one that holds no content, then run the command again: its new table starts empty, and the old one is dropped with its content.",
+      ...howToRename(clash.entities, entities),
       command === "build"
         ? "If both hold content, types can't be written for both: run `nextly build --no-types` to build without writing them."
-        : "If both hold content, types can't be written for both.",
-      "The site still starts, and a command that writes no types still accepts this configuration."
+        : "If both hold content, types can't be written for both."
     ),
   });
 }
@@ -217,6 +256,13 @@ async function oneAddressFormRefusal(
     next: nextStep(
       command,
       REFUSED_ADDRESS_NEXT_STEP,
+      ...howToRename(
+        refused.map(({ entity }) => ({
+          kind: entity.kind === "fieldGroup" ? "field group" : entity.kind,
+          slug: entity.address,
+        })),
+        entities
+      ),
       "Then run the command again."
     ),
   });
