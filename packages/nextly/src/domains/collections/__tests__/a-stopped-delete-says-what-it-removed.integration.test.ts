@@ -349,6 +349,8 @@ describe.each(getConfiguredTestDialects())(
 
       expect(answer.refused).toBeDefined();
       expect(await project.tableExists("dc_posts")).toBe(true);
+      // What went with the delete's transaction is gone.
+      expect(await project.tableExists("dc_posts_locales")).toBe(false);
       const ran = await project.migrate(project.developmentDatabase());
       expect(ran.code, ran.said).toBe(0);
       // Listed again with their entries, and deleting them again works.

@@ -74,6 +74,7 @@ import { collectionTableName } from "./collection-utils";
 import type { ChosenCollection } from "./collections-that-can-go";
 import { creationSecond } from "./creation-time";
 import { slugLettersOf } from "./slug-as-stored";
+import type { LeftByStop, StoppedDelete } from "./stopped-delete";
 import type { TeardownAdapter } from "./teardown-adapter-in-transaction";
 
 /** The parts of a collection's registry row its delete reads. */
@@ -1944,22 +1945,17 @@ export class CollectionMetadataService extends BaseService {
           ),
         ...(readable === undefined ? {} : { readable }),
       });
-      const shared =
-        going.length === 0
-          ? undefined
-          : await this.removeJudged(
-              going.map(({ chosen: { slug }, row }) => ({
-                slug,
-                collection: row,
-              })),
-              confirmedEntries
-            );
+      const { shared, left } = await this.removeThoseGoing(
+        going.map(({ chosen: { slug }, row }) => ({ slug, collection: row })),
+        confirmedEntries
+      );
+      const whole = going.filter(({ chosen: { slug } }) => !left.has(slug));
       return {
         success: true,
         statusCode: 200,
-        message: bulkDeleteMessage(going.length, chosen.length),
+        message: bulkDeleteMessage(whole.length, chosen.length),
         data: {
-          deleted: going.map(({ chosen: { id, slug }, row }) => ({
+          deleted: whole.map(({ chosen: { id, slug }, row }) => ({
             id,
             slug,
             ...sharedTablesOf(
@@ -1967,15 +1963,19 @@ export class CollectionMetadataService extends BaseService {
               collectionOwnTables(row.tableName, row.fields ?? [])
             ),
           })),
-          notDeleted: staying.map(
-            ({ chosen: { id, slug }, outcome, reason }) => ({
+          notDeleted: [
+            ...staying.map(({ chosen: { id, slug }, outcome, reason }) => ({
               id,
               slug,
               outcome,
               code: String(reason.code),
               message: reason.publicMessage,
-            })
-          ),
+            })),
+            ...going.flatMap(({ chosen: { id, slug } }) => {
+              const stop = left.get(slug);
+              return stop === undefined ? [] : [{ id, ...stop }];
+            }),
+          ],
         },
       };
     } catch (error: unknown) {
@@ -1985,6 +1985,63 @@ export class CollectionMetadataService extends BaseService {
         this.dialect
       );
     }
+  }
+
+  /**
+   * Remove the collections of a bulk delete that can go, and answer what a stop part-way left of
+   * each, by its slug. A failure that concerns them all, with nothing removed, is thrown.
+   */
+  private async removeThoseGoing(
+    going: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
+    confirmedEntries: readonly ConfirmedEntries[] | undefined
+  ): Promise<{
+    shared: SharedCompanions | undefined;
+    left: ReadonlyMap<string, LeftByStop>;
+  }> {
+    if (going.length === 0) return { shared: undefined, left: new Map() };
+    const bySlug = (left: readonly LeftByStop[]) =>
+      new Map(left.map(each => [each.slug, each]));
+    try {
+      const { shared, stopped } = await this.removeJudged(
+        going,
+        confirmedEntries
+      );
+      if (stopped !== undefined) this.logStop(stopped.refusal);
+      return { shared, left: bySlug(stopped?.left ?? []) };
+    } catch (error) {
+      const { leftIncomplete } = await import("./stopped-delete");
+      const left = leftIncomplete(
+        error,
+        going.map(({ slug }) => slug)
+      );
+      // Said only of collections that are still listed: a connection lost as their rows were
+      // committed fails the same way, with every one of them gone.
+      if (left === undefined || !(await this.allRegistered(going))) throw error;
+      this.logStop(error);
+      return { shared: undefined, left: bySlug(left) };
+    }
+  }
+
+  /** Whether each of `collections` is registered; false where that can't be read. */
+  private async allRegistered(
+    collections: readonly { slug: string }[]
+  ): Promise<boolean> {
+    try {
+      const rows = await Promise.all(
+        collections.map(({ slug }) => this.registeredRow(slug))
+      );
+      return rows.every(row => row !== null);
+    } catch {
+      return false;
+    }
+  }
+
+  /** The answer to a bulk delete that stopped says what to do; the log keeps what stopped it. */
+  private logStop(error: unknown): void {
+    const said = NextlyError.is(error) ? error.logMessage : undefined;
+    this.logger.error(
+      `A bulk collection delete stopped part-way: ${said ?? (error instanceof Error ? error.message : String(error))}`
+    );
   }
 
   /** A collection's registry row, or null where none is registered. */
@@ -2143,10 +2200,11 @@ export class CollectionMetadataService extends BaseService {
         )
       );
 
-      const shared = await this.removeJudged(
+      const { shared, stopped } = await this.removeJudged(
         slugs.map((slug, index) => ({ slug, collection: collections[index] })),
         params.confirmedEntries
       );
+      if (stopped !== undefined) throw stopped.refusal;
 
       return {
         success: true,
@@ -2182,7 +2240,7 @@ export class CollectionMetadataService extends BaseService {
   private async removeJudged(
     judged: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
     confirmedEntries: readonly ConfirmedEntries[] | undefined
-  ): Promise<SharedCompanions> {
+  ): Promise<{ shared: SharedCompanions; stopped?: StoppedDelete }> {
     const { dropOrder } = await import("./collection-drop-order");
     const shared = await this.sharedCompanions(judged);
     const keeps = new Set(shared.stays.keys());
@@ -2211,8 +2269,8 @@ export class CollectionMetadataService extends BaseService {
       keeps,
       shared,
     }));
-    await this.removeTogether(ordered, confirmedEntries);
-    return shared;
+    const stopped = await this.removeTogether(ordered, confirmedEntries);
+    return { shared, ...(stopped === undefined ? {} : { stopped }) };
   }
 
   /** What becomes of the tables of the collections `going` that something else names too. */
@@ -2318,8 +2376,8 @@ export class CollectionMetadataService extends BaseService {
    * the earlier collections as they were, and the migration written for the
    * delete is withdrawn. PostgreSQL and SQLite undo the table drops with the
    * rest. MySQL commits each table drop as it runs, and what ran before it:
-   * there the registry rows, removed last, keep every collection the delete
-   * had not finished registered, and deleting again finishes it, the
+   * there the registry rows, removed last and all or none, keep every
+   * collection registered, and deleting again finishes it, the
    * teardowns finding nothing left where they had run. What this process
    * remembers about each collection is forgotten only once the delete has
    * committed.
@@ -2327,11 +2385,10 @@ export class CollectionMetadataService extends BaseService {
   private async removeTogether(
     ordered: readonly RemovedCollection[],
     confirmedEntries: readonly ConfirmedEntries[] | undefined
-  ): Promise<void> {
+  ): Promise<StoppedDelete | undefined> {
     const deps = this.saveDeps();
     if (deps !== undefined) {
-      await this.removeThroughWriter(ordered, deps, confirmedEntries);
-      return;
+      return this.removeThroughWriter(ordered, deps, confirmedEntries);
     }
     const { splitStatements } = await import(
       "../../schema/pipeline/sql-statement-utils"
@@ -2361,6 +2418,7 @@ export class CollectionMetadataService extends BaseService {
         unregistered.get(slug) ?? { removed: 0, expire: undefined }
       );
     }
+    return undefined;
   }
 
   /**
@@ -2480,6 +2538,18 @@ export class CollectionMetadataService extends BaseService {
               ddlStarted = true;
               await tx.execute(statement);
             }
+            // MySQL committed what ran before each table drop, and each statement since on its own.
+            // The rows go in a transaction opened again here, so a failure at any of them leaves
+            // every collection listed, and deleting them again finishes.
+            if (ddlStarted && this.dialect === "mysql") {
+              const { startMysqlTransaction } = await import(
+                "../../schema/migrate/mysql-transaction-start"
+              );
+              await startMysqlTransaction(
+                this.adapter.getCapabilities().transactionIsolation?.level,
+                statement => tx.execute(statement)
+              );
+            }
             for (const { slug } of ordered) {
               unregistered.set(
                 slug,
@@ -2516,14 +2586,15 @@ export class CollectionMetadataService extends BaseService {
    * collection's field-group values, translations and registry row, as without
    * the writer, and a failure there withdraws the files too: the collections
    * still stand. Last, in development, each file runs as `nextly migrate` runs
-   * it; a failure there keeps the files, which `nextly migrate` finishes from,
-   * since the registry rows are gone already.
+   * it; a failure there keeps that file and those after it, which `nextly migrate`
+   * finishes from, since the registry rows are gone already. That stop is
+   * returned, with what it left of each collection.
    */
   private async removeThroughWriter(
     ordered: readonly RemovedCollection[],
     deps: CollectionSaveDeps,
     confirmedEntries: readonly ConfirmedEntries[] | undefined
-  ): Promise<void> {
+  ): Promise<StoppedDelete | undefined> {
     const { checkSaveHistory, prepareCollectionSave, undoThenThrow } =
       await loadCollectionSave();
     await checkSaveHistory(deps);
@@ -2590,13 +2661,53 @@ export class CollectionMetadataService extends BaseService {
     } catch (error) {
       return withdrawAllThenThrow(error);
     }
-    for (const save of prepared) await save.run();
+    // The rows are gone, so what follows a delete follows now: a drop file that fails below leaves a
+    // table, never a deleted collection's permissions or its cached reads.
     for (const { slug, collection } of ordered) {
       await this.forgetDeleted(
         slug,
         collection,
         unregistered.get(slug) ?? { removed: 0, expire: undefined }
       );
+    }
+    for (const [at, save] of prepared.entries()) {
+      try {
+        await save.run();
+      } catch (error) {
+        const { stoppedAtDropFile } = await import("./stopped-delete");
+        return stoppedAtDropFile({
+          error,
+          slugs: ordered.map(({ slug }) => slug),
+          at,
+          files: save.files,
+          partly: await this.attemptLeft(deps, error),
+        });
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether `nextly migrate` refuses until a drop file's failed attempt is settled: asked by the
+   * check it makes itself, which passed before the delete began. On MySQL it refuses a file of
+   * several statements even where the first had nothing left to drop. Where the check can't be made,
+   * the failure's own account decides.
+   */
+  private async attemptLeft(
+    deps: CollectionSaveDeps,
+    error: unknown
+  ): Promise<boolean> {
+    const { checkSaveHistory, partlyApplied } = await loadCollectionSave();
+    try {
+      await checkSaveHistory(deps);
+      return false;
+    } catch (refusal) {
+      const by = NextlyError.is(refusal)
+        ? (refusal.logContext as { refusedBy?: unknown } | undefined)?.refusedBy
+        : undefined;
+      return by === undefined
+        ? partlyApplied(error)
+        : by === "NEXTLY_MIGRATION_PARTIALLY_APPLIED";
     }
   }
 

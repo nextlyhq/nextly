@@ -189,7 +189,7 @@ When an error carries `error.data.retryAfterSeconds` the runtime also sets `Retr
 | `403`  | `EMAIL_NOT_VERIFIED`                          | Login with the correct password for an address not yet verified.                                                                                                                                                                                                                                                                                                                              |
 | `403`  | `API_KEY_ROLE_ABOVE_CREATOR`                  | Creating an API key (or its summary) with a role that allows more than you can.                                                                                                                                                                                                                                                                                                               |
 | `403`  | `ACTION_NOT_AVAILABLE`                        | A plugin's action asked of an entry its rule does not hold for, or outside its collections.                                                                                                                                                                                                                                                                                                   |
-| `403`  | `AI_ACCESS_LEVEL_EXCEEDED`                    | An agent pass asked the command door for a run above what the site's AI access level lets agents run, or a key made for an agent asked the MCP endpoint for a change at Read only.                                                                                                                                                                                                                                                                                         |
+| `403`  | `AI_ACCESS_LEVEL_EXCEEDED`                    | An agent pass asked the command door for a run above what the site's AI access level lets agents run, or a key made for an agent asked the MCP endpoint for a change at Read only.                                                                                                                                                                                                            |
 | `403`  | `AGENT_PASS_AI_ACCESS_OFF`                    | An agent pass asked for while the site's AI access is Off, or while `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. The message names the switch.                                                                                                                                                                                                                                 |
 | `403`  | `AGENT_KEY_AI_ACCESS_OFF`                     | An API key marked as an agent's, used while the site's AI access is Off, or while `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. The message names the switch.                                                                                                                                                                                                                   |
 | `403`  | `OPERATION_KEPT_FOR_PERSON`                   | An agent pass or an API key asked the command door for an act kept for a person, such as approving in a workflow.                                                                                                                                                                                                                                                                             |
@@ -607,6 +607,24 @@ curl -X POST http://localhost:3000/admin/api/auth/setup \
 ```
 
 Re-running setup after the first super admin exists returns a 409.
+
+### Deleting collections together
+
+`POST /admin/api/collections/schema/bulk-delete` deletes those of the collections it is given that can go. The body names each as the list of collections answers it: `{ "collections": [{ "slug": "posts", "id": "…", "createdAt": "…" }] }`.
+
+The status is 200 for a partial result too. `items` holds the collections that were deleted. `errors` names every other one, with an `outcome`:
+
+| Outcome      | What it means                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------ |
+| `not-found`  | It is not there any more, or the caller may not see it.                                                      |
+| `replaced`   | Another collection was made under its address since. That one is not touched.                                |
+| `kept`       | It can't be deleted now, for example because something still uses it. Nothing of it changed.                 |
+| `unfinished` | It is deleted, but its table still stands, because a migration file failed. The `message` names what to run. |
+| `incomplete` | On MySQL only: it is still listed, but part of its content may be gone. Delete it again to finish.           |
+
+Treat an outcome you don't know as a collection that may still be there.
+
+`nextly migrate` finishes an `unfinished` one. It asks before it deletes the data; where nobody can be asked, as in a script, it needs the [data-loss consent](/docs/cli/errors/data-loss-consent-required).
 
 ### Collection entries
 

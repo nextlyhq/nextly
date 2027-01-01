@@ -301,19 +301,19 @@ describe.each(getConfiguredTestDialects())(
       expect(items).toEqual(set.map(named));
     }, 300_000);
 
-    it("passes on the delete's own failure where a drop fails, and claims nothing more", async () => {
+    it("names what a drop file that failed left, and asked again claims nothing more", async () => {
       for (const name of ["posts", "tags"]) await make(name);
       const set = await chosen("posts", "tags");
       const failed = failStatements(project.adapter, dropOf("dc_tags"));
 
-      const stopped = await project.deleteWhatCanGo(set).then(
-        () => undefined,
-        (error: unknown) => error
-      );
+      const stopped = await project.deleteWhatCanGo(set);
       vi.restoreAllMocks();
 
       expect(failed()).toBeGreaterThan(0);
-      expect(NextlyError.is(stopped)).toBe(true);
+      expect(stopped.items).toEqual([named(set[0])]);
+      expect(
+        stopped.errors.map(({ slug, outcome }) => ({ slug, outcome }))
+      ).toEqual([{ slug: "tags", outcome: "unfinished" }]);
       expect(await project.tableExists("dc_tags")).toBe(true);
 
       // Asked again, it does not say that what is off the list was deleted: its table stands.
