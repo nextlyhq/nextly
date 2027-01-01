@@ -989,10 +989,20 @@ export async function collectOrphanDeletions(
   };
 
   // The same detections the syncs delete from.
-  const collections = await new CollectionSyncService(
-    drizzleAdapter,
-    quiet
-  ).detectRemovedCollections(config.collections);
+  const collectionSync = new CollectionSyncService(drizzleAdapter, quiet);
+  const removed = await collectionSync.detectRemovedCollections(
+    config.collections
+  );
+  // What something else still uses stays, and is named instead of asked about.
+  const kept = await collectionSync.keptOf(removed);
+  const collections = removed.filter(({ slug }) => !kept.orphans.has(slug));
+  const keptTables = new Set(kept.tables.map(({ table }) => table));
+  if (kept.tables.length > 0) {
+    const { keptTablesLine } = await import(
+      "../../domains/schema/ownership/orphans-kept"
+    );
+    logger.info(keptTablesLine(kept.tables));
+  }
   const singles = await detectRemovedSingles(
     config.singles,
     new SingleRegistryService(drizzleAdapter, quiet)
@@ -1023,8 +1033,12 @@ export async function collectOrphanDeletions(
       });
       // The translations table is dropped with it, listed as its own table
       // as `prune` lists it.
-      if (await drizzleAdapter.tableExists(`${tableName}_locales`)) {
-        deletions.push({ kind: "table", table: `${tableName}_locales` });
+      const companion = `${tableName}_locales`;
+      if (
+        !keptTables.has(companion) &&
+        (await drizzleAdapter.tableExists(companion))
+      ) {
+        deletions.push({ kind: "table", table: companion });
       }
     }
   }

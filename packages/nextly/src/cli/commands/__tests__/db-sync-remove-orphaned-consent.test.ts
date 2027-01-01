@@ -29,6 +29,12 @@ const orphans = vi.hoisted(() => ({
   permissions: [] as Array<{ id: string; slug: string; resource: string }>,
 }));
 
+/** What of its collections something else still uses. */
+const kept = vi.hoisted(() => ({
+  tables: [] as Array<{ table: string; because: string }>,
+  orphans: new Set<string>(),
+}));
+
 const confirm = vi.hoisted(() =>
   vi.fn(async () => {
     events.push("ask");
@@ -211,6 +217,9 @@ vi.mock("../../../services/collections/collection-sync-service", () => ({
   CollectionSyncService: class {
     async detectRemovedCollections() {
       return orphans.collections;
+    }
+    async keptOf() {
+      return kept;
     }
     async syncWithValidation(
       _config: unknown,
@@ -483,6 +492,26 @@ describe("db:sync --remove-orphaned and the data-loss consent", () => {
     }
     expect(output).toContain("rows of permissions");
     expect(output).not.toMatch(NEXT_RELEASE);
+  });
+
+  it("asks no consent for a collection something else still uses, and names its table", async () => {
+    orphans.collections.push({ slug: "old", tableName: "dc_pages_locales" });
+    kept.orphans.add("old");
+    kept.tables.push({ table: "dc_pages_locales", because: "used by pages" });
+    try {
+      const { code, output } = await run({ acceptDataLoss: true });
+
+      expect(code).toBe(0);
+      expect(output).toContain("table dc_posts");
+      expect(output).not.toContain("table dc_pages_locales");
+      expect(output).toContain(
+        "Kept 1 table(s) something else still uses: dc_pages_locales, used by pages"
+      );
+    } finally {
+      orphans.collections.pop();
+      kept.orphans.clear();
+      kept.tables.length = 0;
+    }
   });
 
   it("deletes with NEXTLY_ACCEPT_DATA_LOSS, listing what goes, with no notice", async () => {

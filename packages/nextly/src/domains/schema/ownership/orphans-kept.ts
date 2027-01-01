@@ -1,31 +1,28 @@
 /**
- * The tables `nextly prune` leaves although their names or their owners say they go: those that
- * something still registered stores in, and with them what they point at.
+ * What the removal of collections the code no longer declares leaves, since something registered
+ * still uses it: the one answer of `nextly prune` and of `nextly db:sync --remove-orphaned`.
  *
- * A prune finds a collection's translations table by name, and a collection can keep its own entries
+ * Both find a collection's translations table by name, and a collection can keep its own entries
  * under such a name. That table stays. So does an orphan whose own table is another's too, as its
  * translations table for one: a database from before such a pair was refused can hold it. Where a
- * table that stays has a foreign key into an orphan's table, the orphan
- * stays too, registry row and all: its table can't go without cutting the key, and a table no row
- * names would be nobody's. A prune refuses for none of this; it drops the rest and names what it
- * left.
+ * table that stays has a foreign key into an orphan's table, the orphan stays too, registry row and
+ * all: its table can't go without cutting the key, and a table no row names would be nobody's.
+ * Nothing is refused for any of this: the rest goes, and what was left is named.
  *
- * @module cli/commands/prune-kept-tables
+ * @module domains/schema/ownership/orphans-kept
  */
-import { fieldsPointingAt } from "../../domains/collections/services/collection-dependents";
-import {
-  tableIdentifierCase,
-  tableKeyAmong,
-} from "../../domains/schema/migrate/entity-coverage";
+import type { Logger } from "../../../shared/types";
+import { fieldsPointingAt } from "../../collections/services/collection-dependents";
+import { tableIdentifierCase, tableKeyAmong } from "../migrate/entity-coverage";
+import { readReferencingTables } from "../pipeline/live-table-facts";
+
 import {
   judgeSharedCompanions,
   ownTablesOthersUse,
   type SharedCompanionsAdapter,
-} from "../../domains/schema/ownership/shared-companions";
-import { readReferencingTables } from "../../domains/schema/pipeline/live-table-facts";
-import type { Logger } from "../../shared/types";
+} from "./shared-companions";
 
-/** A table a prune leaves, and what it is left for, as the command says it. */
+/** A table that is left, and what it is left for, as the command says it. */
 export interface KeptTable {
   table: string;
   because: string;
@@ -38,17 +35,17 @@ interface Orphan {
   fields?: unknown;
 }
 
-/** What a prune leaves: tables by name, and the orphans that stay whole, by slug. */
-export interface PruneKeeps {
+/** What is left: tables by name, and the orphans that stay whole, by slug. */
+export interface OrphansKept {
   tables: KeptTable[];
   orphans: ReadonlySet<string>;
 }
 
 /**
- * What of `orphans` and of `strays`, the translations tables whose main table is gone, a prune
- * leaves. Link tables are not asked about: a prune drops none.
+ * What of `orphans` and of `strays`, the translations tables whose main table is gone, a removal
+ * leaves. Link tables are not asked about: neither command drops one.
  */
-export async function tablesPruneKeeps({
+export async function tablesOrphansKeep({
   adapter,
   logger,
   orphans,
@@ -60,7 +57,10 @@ export async function tablesPruneKeeps({
   logger: Pick<Logger, "warn">;
   orphans: readonly Orphan[];
   strays: readonly string[];
-}): Promise<PruneKeeps> {
+}): Promise<OrphansKept> {
+  if (orphans.length + strays.length === 0) {
+    return { tables: [], orphans: new Set() };
+  }
   const going = (entitySlug: string, table: string) => ({
     entityType: "collection" as const,
     entitySlug,
@@ -143,3 +143,9 @@ export async function tablesPruneKeeps({
   }
   return { tables, orphans: held };
 }
+
+/** What a command says of the tables it leaves. */
+export const keptTablesLine = (tables: readonly KeptTable[]): string =>
+  `Kept ${String(tables.length)} table(s) something else still uses: ${tables
+    .map(({ table, because }) => `${table}, ${because}`)
+    .join("; ")}`;

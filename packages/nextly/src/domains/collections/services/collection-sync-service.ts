@@ -76,6 +76,7 @@ import {
 } from "../../schema/migrate/plugin/plugin-collection-sources";
 // Resolve the versioning config so the CLI `db:sync` path persists it too
 // (parity with the boot/HMR registry sync).
+import type { OrphansKept } from "../../schema/ownership/orphans-kept";
 import { resolveCollectionTableName } from "../../schema/utils/resolve-table-name";
 import {
   deleteEntityRegistryRow,
@@ -987,6 +988,27 @@ export class CollectionSyncService extends BaseService {
     );
   }
 
+  /**
+   * What removing the collections `removed` from the code leaves, since something else still uses
+   * it: asked by the removal, and before it by the consent, which lists only what goes.
+   */
+  async keptOf(removed: readonly { slug: string }[]): Promise<OrphansKept> {
+    if (removed.length === 0) return { tables: [], orphans: new Set() };
+    // Loaded where a sync removes: everything that holds this service would load it too.
+    const { tablesOrphansKeep } = await import(
+      "../../schema/ownership/orphans-kept"
+    );
+    const slugs = new Set(removed.map(({ slug }) => slug));
+    return tablesOrphansKeep({
+      adapter: this.adapter,
+      logger: this.logger,
+      orphans: (
+        await this.registry.getAllCollections({ source: "code" })
+      ).filter(({ slug }) => slugs.has(slug)),
+      strays: [],
+    });
+  }
+
   private async handleRemovedCollections(
     removed: Array<{ slug: string; tableName: string }>,
     action: "warn" | "delete" | "ignore",
@@ -1010,7 +1032,10 @@ export class CollectionSyncService extends BaseService {
         const change = "the removal of orphaned collections";
         // What a busy-table report names as done before the drop that stopped.
         const applied: string[] = [];
+        const kept = await this.keptOf(removed);
         for (const { slug, tableName } of removed) {
+          // Something registered still uses its table: it stays whole (`tablesOrphansKeep`).
+          if (kept.orphans.has(slug)) continue;
           try {
             // Sweep the entity's dependent data BEFORE anything else. Embedded component
             // instances point back by a plain string with no FK, and the `_locales`
@@ -1028,6 +1053,9 @@ export class CollectionSyncService extends BaseService {
               adapter: this.adapter,
               slug,
               tableName,
+              keepsTable: kept.tables.some(
+                ({ table }) => table === `${tableName}_locales`
+              ),
             });
 
             // The table is dropped before the registry entry is deleted: a drop that stops (a

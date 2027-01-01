@@ -4,10 +4,11 @@
  *
  * `posts` keeps its translations in `dc_posts_locales`, which is also the table a collection
  * `posts_locales` would have. Making such a pair is refused, but a database from before that can
- * hold one: one table, two records. Deleting `posts_locales` took it off the list, then stopped at
- * its drop file, whose history does not match the table, and `nextly migrate` stops there too. It is
- * refused before anything changes, told by the columns the table really has, so a collection that
- * only has such a name still goes.
+ * hold one: one table, two records. Deleting `posts_locales` dropped the table, with every
+ * translation of `posts`, where no migration records it. Where one does, it left the list and then
+ * stopped at its drop file, whose history does not match the table, and `nextly migrate` stops there
+ * too. It is refused before anything changes, told by the columns the table really has, so a
+ * collection that only has such a name still goes.
  */
 // Set before the harness boots (env validation reads it once).
 process.env.NEXTLY_SECRET =
@@ -56,6 +57,27 @@ const TWIN = "posts_locales";
 const TABLE = "dc_posts_locales";
 const NOTE = { name: "note", type: "text", label: "Note" };
 
+/** A definition file or a snapshot without anything it says of the collection `older`. */
+function withoutOlder(value: unknown): unknown {
+  const isOlder = (each: unknown) =>
+    typeof each === "object" &&
+    each !== null &&
+    ["older", "dc_older"].includes(
+      String(
+        (each as { slug?: unknown }).slug ?? (each as { name?: unknown }).name
+      )
+    );
+  if (Array.isArray(value)) {
+    return value.filter(each => !isOlder(each)).map(withoutOlder);
+  }
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => key !== "older")
+      .map(([key, each]) => [key, withoutOlder(each)])
+  );
+}
+
 describe.each(getConfiguredTestDialects())(
   "deleting a collection whose table another uses (%s)",
   dialect => {
@@ -79,8 +101,14 @@ describe.each(getConfiguredTestDialects())(
       return Number(row?.n);
     }
 
-    /** Makes TWIN, recorded everywhere as the collection whose own table TABLE is. */
-    async function makeTwin(table: "shared" | "its own"): Promise<void> {
+    /**
+     * Makes TWIN, the collection whose own table TABLE is, recorded in the registry and, unless it
+     * is `unrecorded`, in the definition file and the migrations' snapshots as well.
+     */
+    async function makeTwin(
+      table: "shared" | "its own",
+      unrecorded = false
+    ): Promise<void> {
       await make("older");
       await project.adapter.executeQuery(
         table === "shared"
@@ -98,11 +126,14 @@ describe.each(getConfiguredTestDialects())(
         join(project.root, "schema", "builder.json"),
         ...readdirSync(meta).map(name => join(meta, name)),
       ]) {
+        const text = readFileSync(path, "utf-8");
         writeFileSync(
           path,
-          readFileSync(path, "utf-8")
-            .replaceAll('"dc_older"', `"${TABLE}"`)
-            .replaceAll('"older"', `"${TWIN}"`)
+          unrecorded
+            ? JSON.stringify(withoutOlder(JSON.parse(text)), null, 2)
+            : text
+                .replaceAll('"dc_older"', `"${TABLE}"`)
+                .replaceAll('"older"', `"${TWIN}"`)
         );
       }
     }
@@ -140,10 +171,19 @@ describe.each(getConfiguredTestDialects())(
         });
         translations = await rowsIn(TABLE);
         expect(translations).toBeGreaterThan(0);
-        await makeTwin("shared");
+      }, 120_000);
+
+      it("keeps every translation where no migration records the collection, whose delete dropped the table", async () => {
+        await makeTwin("shared", true);
+
+        const refused = await refusalOf(project.deleteCollections([TWIN]));
+
+        expect(await rowsIn(TABLE)).toBe(translations);
+        expect(refused).toContain("also holds the translations");
       }, 120_000);
 
       it("refuses the delete before anything changes, and says whose translations would be lost", async () => {
+        await makeTwin("shared");
         const files = project.migrationFiles();
 
         const refused = await refusalOf(project.deleteCollections([TWIN]));
@@ -158,6 +198,7 @@ describe.each(getConfiguredTestDialects())(
       }, 120_000);
 
       it("keeps it in a bulk delete, with the reason, and deletes the rest", async () => {
+        await makeTwin("shared");
         await make("tags");
         const rows = await project.listedInBuilder();
         const chosen = [TWIN, "tags"].map(slug => {
@@ -179,6 +220,7 @@ describe.each(getConfiguredTestDialects())(
       }, 120_000);
 
       it("does not name what the person may not see", async () => {
+        await makeTwin("shared");
         readable.slugs = { collection: [TWIN], single: [] };
 
         const refused = await refusalOf(project.deleteCollections([TWIN]));

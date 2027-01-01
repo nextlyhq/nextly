@@ -74,6 +74,8 @@ const adapter = {
     return { expire: undefined };
   },
   tableExists: async () => false,
+  // Nothing is registered that could use an orphan's table.
+  select: () => Promise.resolve([]),
   // Outside a transaction, an effect after commit runs at once.
   afterCommit: async (effect: () => unknown) => {
     await effect();

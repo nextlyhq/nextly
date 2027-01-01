@@ -50,6 +50,10 @@ import {
   readEntityProvenance,
 } from "../../domains/schema/migrate-create/departed-plugin-entities";
 import type { ExtensionSchemaRecord } from "../../domains/schema/ownership/dependent-elements";
+import type {
+  KeptTable,
+  OrphansKept,
+} from "../../domains/schema/ownership/orphans-kept";
 import {
   readDepartedPlugins,
   readUninstalledPlugins,
@@ -86,7 +90,6 @@ import {
   keptColumnsFor,
   type KeptColumn,
 } from "./prune-kept-columns";
-import type { KeptTable, PruneKeeps } from "./prune-kept-tables";
 
 /** A collection a plugin taken out of the config left, which the prune keeps, with that plugin. */
 export interface KeptPluginCollection {
@@ -118,7 +121,7 @@ export interface PruneResult {
   orphanedCompanions: string[];
   /**
    * The tables left since something still registered stores in them, or since one of those points
-   * at them (`prune-kept-tables.ts`). Neither listed among the drops nor dropped.
+   * at them (`orphans-kept.ts`). Neither listed among the drops nor dropped.
    */
   keptTables: KeptTable[];
   /** Companion tables actually dropped (empty unless the drop was approved). */
@@ -175,13 +178,13 @@ interface RunPruneArgs {
   approve: (deletions: Deletion[]) => Promise<boolean>;
   /**
    * What the prune leaves of `orphans` and of `strays`, the companions whose main table is gone,
-   * since something else still uses it (`tablesPruneKeeps`). Absent, each table is taken for what
+   * since something else still uses it (`tablesOrphansKeep`). Absent, each table is taken for what
    * its name says it is.
    */
   keeps?: (
     orphans: readonly DynamicCollectionRecord[],
     strays: readonly string[]
-  ) => Promise<PruneKeeps>;
+  ) => Promise<OrphansKept>;
   /**
    * How many archived translations an orphaned collection has, which its
    * teardown removes from the archive every entity shares; undefined when
@@ -320,7 +323,7 @@ interface PrunePlan {
   /** The orphans a departed plugin left or the history carries for one, kept and never dropped here. */
   keptForPlugins: KeptPluginCollection[];
   orphanedCompanions: string[];
-  /** The tables left out of the drops (`prune-kept-tables.ts`). */
+  /** The tables left out of the drops (`orphans-kept.ts`). */
   keptTables: KeptTable[];
   /** The orphans that stay whole, since one of those points at their table. */
   heldOrphans: DynamicCollectionRecord[];
@@ -964,8 +967,10 @@ export async function runPruneCommand(
         countArchivedTranslations(drizzleAdapter, dialect, slug),
       keeps: async (orphans, strays) => {
         // Loaded when a prune finds something to drop, not with every command.
-        const { tablesPruneKeeps } = await import("./prune-kept-tables");
-        return tablesPruneKeeps({
+        const { tablesOrphansKeep } = await import(
+          "../../domains/schema/ownership/orphans-kept"
+        );
+        return tablesOrphansKeep({
           adapter: drizzleAdapter,
           logger,
           orphans,
@@ -1015,11 +1020,10 @@ export async function runPruneCommand(
     );
 
     if (result.keptTables.length > 0) {
-      logger.info(
-        `Kept ${result.keptTables.length} table(s) something else still uses: ${result.keptTables
-          .map(({ table, because }) => `${table}, ${because}`)
-          .join("; ")}`
+      const { keptTablesLine } = await import(
+        "../../domains/schema/ownership/orphans-kept"
       );
+      logger.info(keptTablesLine(result.keptTables));
     }
 
     // A dry run names what the real prune drops, in the consent's words.
