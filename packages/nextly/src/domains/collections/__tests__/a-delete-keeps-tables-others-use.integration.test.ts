@@ -1,0 +1,456 @@
+/**
+ * A change takes only the tables nothing else uses, on every dialect.
+ *
+ * A collection stores in more than its own table: its translations table, named after its own, and
+ * a table of links for each many-to-many field. Either name can be another's. An author can give
+ * two fields one link table, and a collection can keep a table of its own under the name another's
+ * translations table would have. Two fields of one name that point at each other share a link table
+ * without anyone naming it: they are the two sides of one relation.
+ *
+ * So deleting a collection or a Single, removing a field, and pointing one elsewhere each leave a
+ * table something else still uses, with every row in it, and take it with the last that does.
+ *
+ * Links are read through the Direct API from the side that stays: a table that stands and is no
+ * longer read would be no use to the site. The cases that share a name by hand make the second
+ * field with a table of its own and then rename that table wherever it is recorded, as a site from
+ * before such a save was refused holds it.
+ */
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
+import { NextlyError } from "../../../errors/nextly-error";
+import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import {
+  createTestNextly,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import type { ServiceContainer } from "../../../services";
+import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+
+const DB = { migrationsDir: "./migrations", uiSchemaFile: "./ui-schema.json" };
+
+const TAGS = "lt_tags";
+const POSTS = "lt_posts";
+const PAGES = "lt_pages";
+const OTHER = "lt_other";
+/** A link table an author named. */
+const NAMED = "lt_named_links";
+/** Another one, for a field that is then given NAMED behind the Builder. */
+const OWN = "lt_own_links";
+/** The link table `links` gets in POSTS pointing at TAGS, and in TAGS pointing at POSTS. */
+const PAIRED = `dc_${POSTS}_dc_${TAGS}_links`;
+
+type Field = Record<string, unknown> & { name: string };
+
+const BODY: Field = { name: "body", label: "Body", type: "text" };
+
+/** A many-to-many as the Builder sends one, its link table named where `table` is given. */
+const linksTo = (target: string, name = "links", table?: string): Field => ({
+  name,
+  label: name,
+  type: "relationship",
+  options: {
+    target,
+    relationType: "manyToMany",
+    ...(table === undefined ? {} : { junctionTable: table }),
+  },
+});
+
+describeEachDialect("a change leaves a table others use", dialect => {
+  let t: TestNextly;
+  let basePath: string;
+
+  const q = (name: string) =>
+    dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+  const query = <T>(statement: string): Promise<T[]> =>
+    (
+      t.adapter as unknown as {
+        executeQuery<R>(sql: string): Promise<R[]>;
+      }
+    ).executeQuery<T>(statement);
+
+  /** How many rows `table` holds, or null where it does not stand. */
+  async function rowsIn(table: string): Promise<number | null> {
+    if (!(await t.adapter.tableExists(table))) return null;
+    const [row] = await query<{ n: unknown }>(
+      `SELECT COUNT(*) AS n FROM ${q(table)}`
+    );
+    return Number(row?.n);
+  }
+
+  const collections = (
+    method: string,
+    params: Record<string, string>,
+    body?: unknown
+  ) => dispatchCollections({} as ServiceContainer, method, params, body);
+
+  const make = (name: string, fields: readonly Field[]) =>
+    collections("createCollection", {}, { name, label: name, fields });
+
+  /** The Builder's save of a collection's fields, its review confirmed. */
+  async function save(
+    collectionName: string,
+    fields: readonly Field[]
+  ): Promise<void> {
+    const [row] = await query<{ v: unknown }>(
+      `SELECT ${q("schema_version")} AS v FROM ${q("dynamic_collections")} WHERE ${q("slug")} = '${collectionName}'`
+    );
+    await collections(
+      "applySchemaChanges",
+      { collectionName },
+      {
+        fields,
+        confirmed: true,
+        schemaVersion: Number(row?.v ?? 1),
+        resolutions: { links: { action: "confirm_drop" } },
+      }
+    );
+  }
+
+  /** Deletes collections in one request and gives the answer's `item`. */
+  async function remove(
+    first: string,
+    ...together: string[]
+  ): Promise<Record<string, unknown>> {
+    const answer = (await collections("deleteCollection", {
+      collectionName: first,
+      ...(together.length === 0 ? {} : { together: together.join(",") }),
+    })) as Response;
+    return ((await answer.json()) as { item: Record<string, unknown> }).item;
+  }
+
+  /**
+   * Gives an entity made with its links in OWN the table NAMED instead, as a site from before such
+   * a save was refused has it. Everything that records the field says so: the registry, the
+   * definition file and the migrations' snapshots, which a save and a delete are worked out from.
+   */
+  async function shareNamed(
+    registry: "dynamic_collections" | "dynamic_singles",
+    slug: string
+  ): Promise<void> {
+    const renamed = (text: string) => text.replaceAll(OWN, NAMED);
+    const [row] = await query<{ fields: unknown }>(
+      `SELECT ${q("fields")} AS fields FROM ${q(registry)} WHERE ${q("slug")} = '${slug}'`
+    );
+    const stored =
+      typeof row?.fields === "string"
+        ? row.fields
+        : JSON.stringify(row?.fields);
+    expect(stored).toContain(OWN);
+    await t.adapter.update(
+      registry,
+      { fields: JSON.parse(renamed(stored)) as unknown },
+      { and: [{ column: "slug", op: "=", value: slug }] }
+    );
+    const snapshots = join(basePath, DB.migrationsDir, "meta");
+    for (const path of [
+      join(basePath, DB.uiSchemaFile),
+      ...(await readdir(snapshots)).map(name => join(snapshots, name)),
+    ]) {
+      await writeFile(path, renamed(await readFile(path, "utf-8")));
+    }
+    await query(`DROP TABLE ${q(OWN)}`);
+    clearRegistryRowCache();
+  }
+
+  /** PAGES, its field `links` keeping its links where POSTS keeps its own. */
+  async function makePagesSharing(): Promise<void> {
+    await make(PAGES, [BODY, linksTo(TAGS, "links", OWN)]);
+    await shareNamed("dynamic_collections", PAGES);
+  }
+
+  /** The names of the fields the registry records for a collection. */
+  async function fieldsOf(slug: string): Promise<string[]> {
+    const [row] = await query<{ fields: unknown }>(
+      `SELECT ${q("fields")} AS fields FROM ${q("dynamic_collections")} WHERE ${q("slug")} = '${slug}'`
+    );
+    const fields: unknown =
+      typeof row?.fields === "string" ? JSON.parse(row.fields) : row?.fields;
+    return (fields as Field[]).map(field => field.name);
+  }
+
+  const created = async (
+    collection: string,
+    data: Record<string, unknown>
+  ): Promise<string> =>
+    String((await t.nextly.create({ collection, data })).item.id);
+
+  /** The entries an entry's `links` names, read as a site reads them. */
+  async function linked(collection: string, id: string): Promise<string[]> {
+    const entry = (await t.nextly.findByID({ collection, id, depth: 0 })) as {
+      links?: unknown;
+    } | null;
+    const links = entry?.links;
+    if (!Array.isArray(links)) return [`not a list: ${JSON.stringify(links)}`];
+    return links
+      .map(link =>
+        typeof link === "string" ? link : String((link as { id: unknown }).id)
+      )
+      .sort();
+  }
+
+  /** What a save or a delete was refused with: each error's code, or the refusal's own. */
+  async function refusedWith(change: Promise<unknown>): Promise<unknown> {
+    const error: unknown = await change.then(
+      () => undefined,
+      (reason: unknown) => reason
+    );
+    if (!NextlyError.is(error)) return error ?? "not refused";
+    const { errors } = (error.publicData ?? {}) as {
+      errors?: { code?: string }[];
+    };
+    return errors?.map(({ code }) => code) ?? [error.code];
+  }
+
+  beforeEach(async () => {
+    basePath = await mkdtemp(join(tmpdir(), "nextly-tables-others-use-"));
+    vi.stubEnv("NODE_ENV", "development");
+    t = await createTestNextly({ dialect, basePath, db: DB });
+  }, 180_000);
+
+  afterEach(async () => {
+    await t?.destroy();
+    vi.unstubAllEnvs();
+    await rm(basePath, { recursive: true, force: true });
+  }, 60_000);
+
+  describe("a link table two fields name", () => {
+    let post: string;
+    let tag: string;
+
+    /** POSTS keeps its links in NAMED, and has one. */
+    beforeEach(async () => {
+      await make(TAGS, [BODY]);
+      await make(POSTS, [BODY, linksTo(TAGS, "links", NAMED)]);
+      tag = await created(TAGS, { title: "News", body: "n" });
+      post = await created(POSTS, { title: "Hello", links: [tag] });
+      expect(await linked(POSTS, post)).toEqual([tag]);
+    }, 120_000);
+
+    async function expectPostsWhole() {
+      expect(await rowsIn(NAMED)).toBe(1);
+      expect(await linked(POSTS, post)).toEqual([tag]);
+    }
+
+    it("stays with its links when the other collection naming it is deleted, and the answer says so", async () => {
+      await makePagesSharing();
+
+      const item = await remove(PAGES);
+
+      expect(await rowsIn(`dc_${PAGES}`)).toBeNull();
+      await expectPostsWhole();
+      expect(item).toMatchObject({
+        tablesLeft: [
+          {
+            table: NAMED,
+            usedBy: { kind: "collection", slug: POSTS, field: "links" },
+          },
+        ],
+      });
+    }, 120_000);
+
+    it("stays with its links when the other collection's field is removed", async () => {
+      await makePagesSharing();
+
+      await save(PAGES, [BODY]);
+
+      // The save did take the field away.
+      expect(await fieldsOf(PAGES)).toEqual(["body"]);
+      await expectPostsWhole();
+    }, 120_000);
+
+    it("stays with its links when a Single naming it is deleted", async () => {
+      const slug = "lt_home";
+      await dispatchSingles(
+        "createSingle",
+        {},
+        {
+          slug,
+          label: "Home",
+          fields: [BODY, linksTo(TAGS, "links", OWN)],
+        }
+      );
+      await shareNamed("dynamic_singles", slug);
+
+      await dispatchSingles("deleteSingle", { slug }, {});
+
+      expect(await rowsIn(`single_${slug}`)).toBeNull();
+      await expectPostsWhole();
+    }, 120_000);
+
+    it("goes when both collections naming it are deleted together", async () => {
+      await makePagesSharing();
+
+      await remove(PAGES, POSTS);
+
+      expect(await rowsIn(NAMED)).toBeNull();
+      expect(await rowsIn(`dc_${POSTS}`)).toBeNull();
+    }, 120_000);
+
+    it("is refused to a second field on a save, which changes nothing", async () => {
+      await make(PAGES, [BODY]);
+
+      expect(
+        await refusedWith(save(PAGES, [BODY, linksTo(TAGS, "links", NAMED)]))
+      ).toEqual(["JUNCTION_TABLE_SHARED"]);
+
+      await expectPostsWhole();
+    }, 120_000);
+
+    it("is refused to a new collection's field, which is not made", async () => {
+      expect(
+        await refusedWith(make(PAGES, [BODY, linksTo(TAGS, "links", NAMED)]))
+      ).toEqual(["JUNCTION_TABLE_SHARED"]);
+
+      expect(await rowsIn(`dc_${PAGES}`)).toBeNull();
+      await expectPostsWhole();
+    }, 120_000);
+
+    it("is refused to a field pointing back under another name", async () => {
+      // The same two collections and the same two columns, but not two sides of one field.
+      expect(
+        await refusedWith(save(TAGS, [BODY, linksTo(POSTS, "others", NAMED)]))
+      ).toEqual(["JUNCTION_TABLE_SHARED"]);
+
+      await expectPostsWhole();
+    }, 120_000);
+
+    it("does not stop a save that leaves a field already sharing it as it is", async () => {
+      await makePagesSharing();
+
+      await save(PAGES, [
+        BODY,
+        linksTo(TAGS, "links", NAMED),
+        { name: "summary", label: "Summary", type: "text" },
+      ]);
+
+      await expectPostsWhole();
+    }, 120_000);
+  });
+
+  describe("the link table of two fields that point at each other", () => {
+    let post: string;
+    let other: string;
+    let tag: string;
+
+    /** One link made from each side: POSTS's first entry to the tag, and the tag to the second. */
+    beforeEach(async () => {
+      await make(TAGS, [BODY]);
+      await make(OTHER, [BODY]);
+      await make(POSTS, [BODY, linksTo(TAGS)]);
+      await save(TAGS, [BODY, linksTo(POSTS)]);
+      tag = await created(TAGS, { title: "News" });
+      post = await created(POSTS, { title: "Hello", links: [tag] });
+      other = await created(POSTS, { title: "Second" });
+      await t.nextly.update({
+        collection: TAGS,
+        id: tag,
+        data: { links: [post, other], _overwrite: true },
+      });
+    }, 120_000);
+
+    it("is one table read from both sides", async () => {
+      expect(await rowsIn(PAIRED)).toBe(2);
+      expect(await linked(TAGS, tag)).toEqual([post, other].sort());
+      expect(await linked(POSTS, post)).toEqual([tag]);
+      expect(await linked(POSTS, other)).toEqual([tag]);
+    }, 120_000);
+
+    it.each([
+      ["is removed", [BODY]],
+      ["points at another collection", [BODY, linksTo(OTHER)]],
+      [
+        "becomes a field of one entry",
+        [
+          BODY,
+          {
+            name: "links",
+            label: "links",
+            type: "relationship",
+            options: { target: TAGS, relationType: "manyToOne" },
+          },
+        ],
+      ],
+      [
+        "becomes a text field",
+        [BODY, { name: "links", label: "links", type: "text" }],
+      ],
+    ])(
+      "stays with every link when one side %s, and goes when the last does",
+      async (_change, fields) => {
+        await save(POSTS, fields);
+
+        expect(await rowsIn(PAIRED)).toBe(2);
+        expect(await linked(TAGS, tag)).toEqual([post, other].sort());
+
+        await save(TAGS, [BODY]);
+
+        expect(await rowsIn(PAIRED)).toBeNull();
+      },
+      120_000
+    );
+
+    it("holds no links of a side that now points elsewhere", async () => {
+      await save(POSTS, [BODY, linksTo(OTHER)]);
+
+      expect(await linked(POSTS, post)).toEqual([]);
+    }, 120_000);
+
+    it.each([
+      ["a new name", linksTo(TAGS, "labels")],
+      ["a table of its own", linksTo(TAGS, "links", NAMED)],
+    ])(
+      "refuses one side %s, which would take the table from the other",
+      async (_change, field) => {
+        expect(await refusedWith(save(POSTS, [BODY, field]))).toEqual([
+          "JUNCTION_TABLE_IN_USE",
+        ]);
+
+        expect(await linked(TAGS, tag)).toEqual([post, other].sort());
+        expect(await linked(POSTS, post)).toEqual([tag]);
+      },
+      120_000
+    );
+
+    it("goes when both collections are deleted together", async () => {
+      await remove(POSTS, TAGS);
+
+      expect(await rowsIn(PAIRED)).toBeNull();
+    }, 120_000);
+  });
+
+  it("leaves a collection's own table that has the name of the deleted one's translations table", async () => {
+    await make(POSTS, [BODY]);
+    await make(OTHER, [BODY]);
+    await created(OTHER, { title: "Kept" });
+    // Such an address is refused today. A site from before holds one, its table named so.
+    const taken = `dc_${POSTS}_locales`;
+    await query(`ALTER TABLE ${q(`dc_${OTHER}`)} RENAME TO ${q(taken)}`);
+    await t.adapter.update(
+      "dynamic_collections",
+      { table_name: taken },
+      { and: [{ column: "slug", op: "=", value: OTHER }] }
+    );
+    clearRegistryRowCache();
+
+    const item = await remove(POSTS);
+
+    expect(await rowsIn(`dc_${POSTS}`)).toBeNull();
+    expect(await rowsIn(taken)).toBe(1);
+    expect(item).toMatchObject({
+      tablesLeft: [
+        { table: taken, usedBy: { kind: "collection", slug: OTHER } },
+      ],
+    });
+  }, 120_000);
+});
