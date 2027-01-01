@@ -38,6 +38,8 @@ const isWithin = (path: Path, at: Path) =>
 interface FieldChanges {
   /** Each field added, removed or given another type. */
   changed: Path[];
+  /** Each field that stays and starts or stops keeping a value for each language. */
+  reflagged: Path[];
   /** Each place a field of the branch's moves leaves or arrives at. */
   moved: Path[];
   /** Each group or repeater that is gone, or is another kind of field. */
@@ -92,6 +94,9 @@ const innerOf = (field: FieldDefinition): readonly FieldDefinition[] => {
 const holdsFields = (field: FieldDefinition) =>
   Array.isArray((field as { fields?: unknown }).fields);
 
+const localizedOf = (field: FieldDefinition): unknown =>
+  (field as { localized?: unknown }).localized;
+
 const keepsText = (field: FieldDefinition | undefined) =>
   field !== undefined && keepsTranslationsInside(field, true);
 
@@ -103,16 +108,20 @@ function changesBetween(
     everyField(after).map(({ path, field }) => [keyOf(path), field])
   );
   const was = everyField(before);
-  const retyped = was.filter(({ path, field }) => {
-    const there = now.get(keyOf(path));
-    return there !== undefined && there.type !== field.type;
+  const kept = was.flatMap(({ path, field }) => {
+    const after = now.get(keyOf(path));
+    return after === undefined ? [] : [{ path, field, after }];
   });
+  const retyped = kept.filter(({ field, after }) => after.type !== field.type);
   const left = fieldsThatLeft(before, after);
   const moves = moveCandidates(before, after);
   return {
     changed: [...left, ...fieldsThatLeft(after, before), ...retyped].map(
       each => each.path
     ),
+    reflagged: kept
+      .filter(({ field, after }) => localizedOf(after) !== localizedOf(field))
+      .map(each => each.path),
     moved: moves.flatMap(({ from, to }) => [from, to]),
     removed: [...left, ...retyped]
       .filter(each => holdsFields(each.field))
@@ -138,6 +147,7 @@ function inBoth(one: FieldChanges, other: FieldChanges): FieldChanges {
   };
   return {
     changed: both(one.changed, other.changed),
+    reflagged: both(one.reflagged, other.reflagged),
     moved: both(one.moved, other.moved),
     removed: both(one.removed, other.removed),
     emptied: both(one.emptied, other.emptied),
@@ -182,13 +192,21 @@ function clashes(
   const changedInside = (at: Path) =>
     theirs.changed.filter(path => isWithin(path, at));
   const gone = [
+    // Only what they leave in it can be lost with it: a field they delete there is gone as well.
     ...mine.removed.filter(
       at =>
         there.has(keyOf(at)) &&
-        changedInside(at).some(path => path.length > at.length)
+        changedInside(at).some(
+          path => path.length > at.length && there.has(keyOf(path))
+        )
     ),
     ...mine.emptied.filter(
-      at => there.has(keyOf(at)) && gainsText(theirEnd, at, changedInside(at))
+      at =>
+        there.has(keyOf(at)) &&
+        gainsText(theirEnd, at, [
+          ...changedInside(at),
+          ...theirs.reflagged.filter(path => isWithin(path, at)),
+        ])
     ),
   ];
   const named = [

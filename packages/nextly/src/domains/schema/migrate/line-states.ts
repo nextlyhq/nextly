@@ -136,7 +136,10 @@ function byEntryKey(
   return keyed;
 }
 
-/** The change `from` to `to` made to `onto`, entry by entry: what it leaves alone stays. */
+/**
+ * The change `from` to `to` made to `onto`, entry by entry: what it leaves alone stays, and what
+ * `onto` has taken away stays away, though the change alters it: nothing is left to alter.
+ */
 function changedEntries(
   onto: ReadonlyMap<string, unknown>,
   from: ReadonlyMap<string, unknown>,
@@ -145,6 +148,7 @@ function changedEntries(
   const result = new Map(onto);
   for (const key of from.keys()) if (!to.has(key)) result.delete(key);
   for (const [key, value] of to) {
+    if (from.has(key) && !onto.has(key)) continue;
     const changed = withChange(onto.get(key), from.get(key), value);
     if (changed !== undefined) result.set(key, changed);
   }
