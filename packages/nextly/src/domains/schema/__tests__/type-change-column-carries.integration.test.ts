@@ -382,10 +382,10 @@ describe.each(RUNS)(
       const one = { name: "v", type: "relationship", relationTo: TARGET };
       expect(await save(t, [one])).toBeUndefined();
       await addPluginIndex(t, TABLE);
-      const author = (await t.nextly.create({
+      const author = await t.nextly.create({
         collection: TARGET,
         data: { title: "ada" },
-      } as never)) as { item: { id: string } };
+      } as never);
       expect(await write(t, "a", { v: author.item.id })).toBeUndefined();
       const before = await schemaVersion(t);
       const standing = async () => {
