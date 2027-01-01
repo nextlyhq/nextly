@@ -2186,7 +2186,9 @@ ${properties}
           message:
             `${clash.first} and ${clash.second} both generate the ` +
             `interface '${clash.typeName}'. Rename one of them: the ` +
-            `generated types cannot distinguish the two.`,
+            `generated types cannot distinguish the two. A renamed entity ` +
+            `starts with a new, empty table, and the old one is dropped ` +
+            `with its content.`,
         },
       ],
       logContext: {

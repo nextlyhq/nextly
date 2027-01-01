@@ -41,7 +41,8 @@ interface TypedEntities {
 }
 
 /**
- * What a refusal of `generate:types` leaves undone beside the types: it also writes the plugin
+ * What the refusal of two names that give one type leaves undone beside the types, in
+ * `generate:types`: it also writes the plugin
  * import map, which the development server's check writes again where the map has fallen behind
  * (`checkAdminComponents`). `build` never writes the map.
  */
@@ -84,16 +85,9 @@ function howToRename(
   ];
 }
 
-/** The refusal's next step: `steps`, and for `generate:types` what became of the import map. */
-function nextStep(
-  command: "generate:types" | "build",
-  ...steps: string[]
-): string {
-  return [
-    ...steps,
-    ...(command === "generate:types" ? [MAP_NOT_WRITTEN] : []),
-  ].join(" ");
-}
+/** What another address costs an entity, whichever way it gets one (`howToRename`). */
+const ADDRESS_COST =
+  "its new table starts empty, and the old one is dropped with its content.";
 
 /**
  * The refusal of `entities` that cannot be given distinct type names, naming both of the two that
@@ -122,7 +116,6 @@ export async function oneTypeNameRefusal(
   const addresses = await oneAddressFormRefusal(entities, {
     migrationsDir,
     writesTypes,
-    command,
     say,
   });
   if (addresses !== undefined || !writesTypes) return addresses;
@@ -135,14 +128,14 @@ export async function oneTypeNameRefusal(
   return new CliError("CONFIG_INVALID", {
     what: `No types were written: ${clash.first} and ${clash.second} both generate the type '${clash.typeName}'.`,
     why: "TypeScript would merge the two into one type or refuse the file, so neither would describe what it is given.",
-    next: nextStep(
-      command,
-      "Change the address of the one that holds no content, then run the command again: its new table starts empty, and the old one is dropped with its content.",
+    next: [
+      `Change the address of the one that holds no content, then run the command again: ${ADDRESS_COST}`,
       ...howToRename(clash.entities, entities),
       command === "build"
         ? "If both hold content, types can't be written for both: run `nextly build --no-types` to build without writing them."
-        : "If both hold content, types can't be written for both."
-    ),
+        : "If both hold content, types can't be written for both.",
+      ...(command === "generate:types" ? [MAP_NOT_WRITTEN] : []),
+    ].join(" "),
   });
 }
 
@@ -215,9 +208,8 @@ async function oneAddressFormRefusal(
   {
     migrationsDir,
     writesTypes,
-    command,
     say,
-  }: Parameters<typeof oneTypeNameRefusal>[1]
+  }: Omit<Parameters<typeof oneTypeNameRefusal>[1], "command">
 ): Promise<CliError | undefined> {
   let latest: Awaited<ReturnType<typeof loadLatestSnapshot>>;
   try {
@@ -253,8 +245,10 @@ async function oneAddressFormRefusal(
         return `${each.refusal.code}: ${each.refusal.message}${origin}`;
       })
       .join("\n"),
-    next: nextStep(
-      command,
+    // The cost first: each step after it takes an entity away. One refused here can hold content,
+    // since with no snapshot every address counts as new.
+    next: [
+      `An entity that gets another address loses its content: ${ADDRESS_COST}`,
       REFUSED_ADDRESS_NEXT_STEP,
       ...howToRename(
         refused.map(({ entity }) => ({
@@ -263,7 +257,7 @@ async function oneAddressFormRefusal(
         })),
         entities
       ),
-      "Then run the command again."
-    ),
+      "Then run the command again.",
+    ].join(" "),
   });
 }

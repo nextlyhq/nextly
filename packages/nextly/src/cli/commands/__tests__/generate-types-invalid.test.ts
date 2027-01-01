@@ -473,27 +473,18 @@ describe("two entities that give one type and both hold content", () => {
 
   // `build` never writes the map, so only `generate:types` has something to say about it. What it
   // names is run in `component-map-despite-one-type-name.integration.test.ts`.
-  it.each([
-    ["two names that give one type", both],
-    [
-      "two addresses that differ only by - and _",
-      { collections: [named("blog-posts"), named("blog_posts")] },
-    ],
-  ])(
-    "generate:types says what still updates the plugin import map, refusing %s",
-    async (_pair, config) => {
-      exported.config = config;
+  it("generate:types says what still updates the plugin import map", async () => {
+    exported.config = both;
 
-      const types = await generate("generate:types");
-      const build = await generate("build");
+    const types = await generate("generate:types");
+    const build = await generate("build");
 
-      expect(types.status, types.output).toBe(1);
-      expect(types.output).toContain(
-        "The plugin import map was not written either: the development server brings an existing one up to date when you open the admin."
-      );
-      expect(build.output).not.toContain("import map");
-    }
-  );
+    expect(types.status, types.output).toBe(1);
+    expect(types.output).toContain(
+      "The plugin import map was not written either: the development server brings an existing one up to date when you open the admin."
+    );
+    expect(build.output).not.toContain("import map");
+  });
 
   it("generate:types writes nothing under -o either, the import map included", async () => {
     exported.config = both;
@@ -593,6 +584,45 @@ describe.each(["generate:types", "build"])(
       expect(ran.output).not.toContain("the newest migration still records");
       expect(generatedFiles()).toEqual([]);
     });
+
+    // Without a snapshot every address counts as new, so either may already hold content.
+    it.each([
+      {
+        origin: "from the configuration",
+        declare: () => {
+          exported.config = {
+            collections: [named("blog-posts"), named("blog_posts")],
+          };
+        },
+        how: "For collection 'blog-posts' or collection 'blog_posts', set another `slug` in its definition",
+      },
+      {
+        origin: "made in the Schema Builder",
+        declare: () => {
+          exported.config = {};
+          builderDefines([named("blog-posts"), named("blog_posts")]);
+        },
+        how: "delete collection 'blog-posts' or collection 'blog_posts' there and create it again",
+      },
+    ])(
+      "says that another address costs the content before it says how, for two $origin",
+      async ({ declare, how }) => {
+        declare();
+
+        const refused = await generate(command);
+
+        expect(refused.status, refused.output).toBe(1);
+        expect(refused.output).toContain("SLUG_SAME_SNAKE_CASE");
+        const cost = refused.output.indexOf(
+          "An entity that gets another address loses its content: its new table starts empty, and the old one is dropped with its content."
+        );
+        expect(cost, refused.output).toBeGreaterThan(-1);
+        // Before every step that removes one: the migrate commands' own, and how to do it.
+        for (const step of [REFUSED_ADDRESS_NEXT_STEP, how]) {
+          expect(refused.output.indexOf(step), step).toBeGreaterThan(cost);
+        }
+      }
+    );
 
     it("refuses a new address sharing the form of one the history still records", async () => {
       exported.config = { collections: [named("blog-posts")] };

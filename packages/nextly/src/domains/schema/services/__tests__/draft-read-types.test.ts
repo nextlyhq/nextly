@@ -117,5 +117,9 @@ describe("generated types of a collection with drafts", () => {
     const detail = JSON.stringify(refusal);
     expect(detail).toContain("GENERATED_TYPE_NAME_COLLISION");
     expect(detail).toContain("PostsDraft");
+    // It says to rename one, so it says what that costs.
+    expect(detail).toContain(
+      "A renamed entity starts with a new, empty table, and the old one is dropped with its content."
+    );
   });
 });
