@@ -31,6 +31,7 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
+import { savedContentMenuGroup } from "@admin/components/features/schema-builder/builder-settings-modal/ContentMenuGroupField";
 import {
   keepsDrafts,
   namedWorkflowOf,
@@ -44,6 +45,7 @@ import {
   useCreateCollection,
   useUpdateCollection,
 } from "@admin/hooks/queries";
+import { useContentMenuCollections } from "@admin/hooks/queries/useContentMenu";
 import { useBuilderEntityState } from "@admin/hooks/useBuilderEntityState";
 import { useBuilderFieldActions } from "@admin/hooks/useBuilderFieldActions";
 import { useBuilderSettingsChange } from "@admin/hooks/useBuilderSettingsChange";
@@ -110,7 +112,8 @@ function collectionLabels(collection: Collection): {
  */
 function collectionSettings(
   collection: Collection,
-  slug: string | undefined
+  slug: string | undefined,
+  menu: readonly { slug?: unknown; admin?: unknown }[] | undefined
 ): BuilderSettingsValues {
   const { singular, plural } = collectionLabels(collection);
   return {
@@ -120,10 +123,13 @@ function collectionSettings(
     description: collection.description || "",
     // As stored: what is drawn for a collection without one is not its own.
     icon: collection.admin?.icon ?? "",
+    // The Content menu group as the menu shows it, an older `sidebarGroup`
+    // included, so a save writes back the group it showed.
+    group: savedContentMenuGroup(slug ?? "", menu),
     // The Draft/Published flag; false for collections written before the
-    // column existed. `admin.group` / `admin.order` are deliberately absent:
-    // the server still honours them from code-first config, and round-tripping
-    // them through this modal would let a settings save wipe them.
+    // column existed. `admin.order` is deliberately absent: the server still
+    // honours it from code-first config, and round-tripping it through this
+    // modal would let a settings save wipe it.
     status: collection.status === true,
     i18n: (collection as { localized?: boolean }).localized === true,
     versions:
@@ -193,6 +199,12 @@ export default function CollectionBuilderEditPage({
   );
   // The tab names the collection being edited, by the name it is listed under.
   const listedAs = collection ? collectionLabels(collection) : undefined;
+  // The settings open with the group the server resolves for the collection's
+  // row in the Content menu's answer, so the page waits for that answer
+  // (usually read already, by the sidebar). Where it fails the settings open
+  // with no group, and a save that leaves it so keeps the grouping as it was.
+  const contentMenu = useContentMenuCollections();
+  const groupReadable = contentMenu.data !== undefined || contentMenu.isError;
   useDocumentTitle(listedAs?.plural || listedAs?.singular);
 
   const builder = useFieldBuilder<FormData>({
@@ -225,11 +237,12 @@ export default function CollectionBuilderEditPage({
     moveAddress,
   } = useBuilderEntityState({
     kind: "collection",
-    entity: collection,
+    entity: groupReadable ? collection : undefined,
     builder,
     toFields: getCollectionFields,
     // An unsaved collection opens with what the dialog set.
-    toSettings: loaded => unsaved?.settings ?? collectionSettings(loaded, slug),
+    toSettings: loaded =>
+      unsaved?.settings ?? collectionSettings(loaded, slug, contentMenu.data),
     onLoad: loaded => {
       const { singular, plural } = collectionLabels(loaded);
       builder.form.reset({ singularName: singular, pluralName: plural });
@@ -279,7 +292,11 @@ export default function CollectionBuilderEditPage({
       updateCollection(
         {
           collectionName: slug,
-          updates: collectionSettingsUpdate(settings, pending.settingChanges),
+          updates: collectionSettingsUpdate(
+            settings,
+            pending.settingChanges,
+            collection?.admin
+          ),
         },
         {
           onSuccess: () => {
@@ -290,7 +307,14 @@ export default function CollectionBuilderEditPage({
         }
       );
     },
-    [slug, settings, updateCollection, pinSettings, pending.settingChanges]
+    [
+      slug,
+      settings,
+      updateCollection,
+      pinSettings,
+      pending.settingChanges,
+      collection?.admin,
+    ]
   );
   // Where the stored workflow fell back, a save changing what the apply is judged with as stored
   // (the workflow, or the switches its drafts need) writes the settings first
@@ -314,9 +338,13 @@ export default function CollectionBuilderEditPage({
         {
           collectionName: slug,
           // The settings as both saves send them, with the fields. Stored hooks are not sent
-          // (see above), and group and order never are.
+          // (see above), and the order never is.
           updates: {
-            ...collectionSettingsUpdate(settings, pending.settingChanges),
+            ...collectionSettingsUpdate(
+              settings,
+              pending.settingChanges,
+              collection?.admin
+            ),
             fields: fieldDefinitions,
           },
         },
@@ -348,6 +376,7 @@ export default function CollectionBuilderEditPage({
       pinSettings,
       groupsFirst,
       pending.settingChanges,
+      collection?.admin,
     ]
   );
 

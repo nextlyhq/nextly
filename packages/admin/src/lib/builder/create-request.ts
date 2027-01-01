@@ -34,8 +34,9 @@ export function collectionCreatePayload(
     },
     description: settings.description,
     icon: settings.icon,
-    // Code-first config can still set admin.group / admin.order; the Builder
-    // does not surface them at create.
+    // The Content menu group chosen in the dialog, only where one is. Code-first
+    // config can still set admin.order; the Builder does not surface it.
+    ...(settings.group ? { group: settings.group } : {}),
     status: settings.status === true,
     // Created as localized when Internationalization is on, so the collection
     // is not persisted as non-localized regardless of the switch.
@@ -68,9 +69,12 @@ export function singleCreatePayload(
     slug: address,
     label: settings.singularName.trim(),
     description: settings.description,
-    // Code-first config can still set admin.group / admin.order; the Builder
-    // does not surface them at create.
-    admin: { icon: settings.icon },
+    // The Content menu group chosen in the dialog, only where one is. Code-first
+    // config can still set admin.order; the Builder does not surface it.
+    admin: {
+      icon: settings.icon,
+      ...(settings.group ? { group: settings.group } : {}),
+    },
     // Status passes through; the server adds its column on first enable.
     ...(settings.status === true ? { status: true } : {}),
     // The Internationalization flag at create; the companion table is

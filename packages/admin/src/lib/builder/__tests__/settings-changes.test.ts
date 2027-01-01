@@ -55,6 +55,7 @@ describe("settingChanges", () => {
       "Now described",
     ],
     icon: [{ ...base, icon: "Database" }, "icon", "FileText", "Database"],
+    group: [{ ...base, group: "Shop" }, "Content menu group", "", "Shop"],
     category: [{ ...base, category: "Layout" }, "category", "", "Layout"],
     status: [{ ...base, status: false }, "drafts and publishing", "on", "off"],
     i18n: [{ ...base, i18n: true }, "translation", "off", "on"],

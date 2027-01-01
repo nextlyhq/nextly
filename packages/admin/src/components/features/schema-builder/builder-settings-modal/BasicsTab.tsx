@@ -26,6 +26,7 @@ import { cn } from "@admin/lib/utils";
 import type { BasicsField, BuilderKind } from "../builder-config";
 import type { BuilderSettingsValues } from "../BuilderSettingsModal";
 
+import { ContentMenuGroupField } from "./ContentMenuGroupField";
 import { IconPicker } from "./IconPicker";
 import { SlugInput } from "./SlugInput";
 
@@ -97,6 +98,15 @@ export function BasicsTab({
     </div>
   );
 
+  // Drawn after the icon in the icon's grid, so a Single's icon and group
+  // share a row.
+  const groupField = fields.includes("group") && (
+    <ContentMenuGroupField
+      value={values.group}
+      onChange={next => set("group", next)}
+    />
+  );
+
   // The slug and plural follow the singular name until each holds a value of
   // its own; empty, or equal to what the old name derived, still follows. The
   // derivation is shared with the new-entity dialog (`namesFollowingName`), so
@@ -145,11 +155,13 @@ export function BasicsTab({
       {!hasPlural &&
         (fields.includes("singularName") ||
           fields.includes("slug") ||
-          fields.includes("icon")) && (
+          fields.includes("icon") ||
+          fields.includes("group")) && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {singularField}
             {slugField}
             {iconField}
+            {groupField}
           </div>
         )}
 
@@ -174,14 +186,19 @@ export function BasicsTab({
           </div>
         )}
 
-      {hasPlural && (fields.includes("slug") || fields.includes("icon")) && (
-        // Why: collections -- slug + icon paired in their own 50/50
-        // row. Description (full-width) renders below.
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {slugField}
-          {iconField}
-        </div>
-      )}
+      {hasPlural &&
+        (fields.includes("slug") ||
+          fields.includes("icon") ||
+          fields.includes("group")) && (
+          // Why: collections -- slug + icon paired in their own 50/50
+          // row, the group on the next. Description (full-width) renders
+          // below.
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {slugField}
+            {iconField}
+            {groupField}
+          </div>
+        )}
 
       {fields.includes("description") && (
         <DescriptionField

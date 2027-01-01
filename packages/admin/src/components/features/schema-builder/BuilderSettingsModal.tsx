@@ -94,6 +94,11 @@ export type BuilderSettingsValues = {
   slug: string;
   description?: string;
   icon: string;
+  /**
+   * The Content menu group it is listed under, as shown; undefined for the
+   * default heading. Saved as `admin.group`.
+   */
+  group?: string;
   category?: string;
   status?: boolean;
   i18n?: boolean;
@@ -266,6 +271,9 @@ export function normalizedSettings(
   return {
     ...values,
     description: values.description?.trim(),
+    // The group as it is shown: only surrounding spaces go, and none left is
+    // no group.
+    group: values.group?.trim() || undefined,
     // The address as it is checked: the check asks about it trimmed, so the
     // one that moves the entity, names its route and creates it is the same.
     slug: values.slug.trim(),

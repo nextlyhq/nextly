@@ -2,8 +2,8 @@
 // for the Collection builder. useAsTitle is dropped (the system title is
 // always the display) and timestamps are always emitted; showSystemFields is
 // a UI pref toggle. The rest: Hooks button visible, schema-change preview on
-// save, all Advanced tab; code-first config can still set admin.group /
-// admin.order.
+// save, all Advanced tab; code-first config can still set admin.order, and
+// admin.group is the Content menu group row in Basics.
 import type { BuilderConfig } from "@admin/components/features/schema-builder/builder-config";
 
 export const COLLECTION_BUILDER_CONFIG: BuilderConfig = {
@@ -14,6 +14,7 @@ export const COLLECTION_BUILDER_CONFIG: BuilderConfig = {
     "slug",
     "description",
     "icon",
+    "group",
     "startingField",
   ],
   advancedFields: [
