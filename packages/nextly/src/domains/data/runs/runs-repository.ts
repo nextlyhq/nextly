@@ -33,12 +33,15 @@ import type {
   WhereClause,
 } from "@nextlyhq/adapter-drizzle/types";
 
+import { isMissingNamedColumnError } from "../../../database/missing-column";
+import { NextlyError } from "../../../errors/nextly-error";
 import { DATA_RUNS_TABLE } from "../../../schemas/data-runs/table-name";
 import type {
   DataRunRunner,
   DataRunState,
 } from "../../../schemas/data-runs/types";
 
+import type { RunStartedWith } from "./run-credential";
 import { holdUntil } from "./run-hold";
 import type { RunCounts, RunJson } from "./run-kinds";
 
@@ -70,6 +73,11 @@ export interface DataRunRow {
   step: number;
   planDigest: string | null;
   startedBy: string | null;
+  /**
+   * What the person started it with, as stored: read through
+   * `startedWithOf`, never as it is. Null where no person's credential did.
+   */
+  startedWith: unknown;
   onBehalfOf: string | null;
   siteRole: string | null;
   backupId: string | null;
@@ -98,6 +106,8 @@ export interface NewDataRun {
   runsIn: DataRunRunner;
   planDigest: string | null;
   startedBy: string | null;
+  /** What that person started it with; `null` where nobody did. */
+  startedWith: RunStartedWith | null;
   onBehalfOf: string | null;
   siteRole: string | null;
   backupId: string | null;
@@ -123,6 +133,29 @@ export interface SavedStep {
    * runner, until someone resumes it. Never with `finished`.
    */
   paused?: true;
+}
+
+/**
+ * `work` on the whole row, its failure on a database that doesn't hold what a
+ * run was started with yet told as what to do: `nextly migrate` adds the
+ * column. Never read without it: a run whose start can't be read would look
+ * like one an earlier version recorded, and be stopped for good.
+ */
+async function onMigrated<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!isMissingNamedColumnError(error, "started_with")) throw error;
+    throw new NextlyError({
+      code: "NEXTLY_DATABASE_NOT_MIGRATED",
+      publicMessage:
+        "This site's database has not been migrated for background runs. Run `nextly migrate`, then try again.",
+      logMessage:
+        "nextly_data_runs.started_with is missing; nextly migrate adds it",
+      logContext: { reason: "data-runs-not-migrated" },
+      ...(error instanceof Error ? { cause: error } : {}),
+    });
+  }
 }
 
 const byId = (id: string) => ({ column: "id", op: "=", value: id }) as const;
@@ -198,42 +231,44 @@ export class RunsRepository {
     writer: Pick<TransactionContext, "insert">,
     run: NewDataRun
   ): Promise<void> {
-    await writer.insert(
-      DATA_RUNS_TABLE,
-      {
-        id: run.id,
-        kind: run.kind,
-        state: run.state ?? ("queued" satisfies DataRunState),
-        stage: run.stage,
-        counts: run.counts,
-        position: run.position,
-        input: run.input,
-        step: 0,
-        plan_digest: run.planDigest,
-        started_by: run.startedBy,
-        on_behalf_of: run.onBehalfOf,
-        site_role: run.siteRole,
-        backup_id: run.backupId,
-        runs_in: run.runsIn,
-        runner_id: run.handedTo,
-        held_until: run.handedTo === null ? null : holdUntil(run.now),
-        cancel_requested_at: null,
-        error: null,
-        result: null,
-        queued_at: run.now,
-        started_at: null,
-        ended_at: null,
-        updated_at: run.now,
-      },
-      { returning: [] }
+    const values = {
+      id: run.id,
+      kind: run.kind,
+      state: run.state ?? ("queued" satisfies DataRunState),
+      stage: run.stage,
+      counts: run.counts,
+      position: run.position,
+      input: run.input,
+      step: 0,
+      plan_digest: run.planDigest,
+      started_by: run.startedBy,
+      started_with: run.startedWith,
+      on_behalf_of: run.onBehalfOf,
+      site_role: run.siteRole,
+      backup_id: run.backupId,
+      runs_in: run.runsIn,
+      runner_id: run.handedTo,
+      held_until: run.handedTo === null ? null : holdUntil(run.now),
+      cancel_requested_at: null,
+      error: null,
+      result: null,
+      queued_at: run.now,
+      started_at: null,
+      ended_at: null,
+      updated_at: run.now,
+    };
+    await onMigrated(() =>
+      writer.insert(DATA_RUNS_TABLE, values, { returning: [] })
     );
   }
 
   async get(id: string): Promise<DataRunRow | null> {
-    const rows = await this.db.select<DataRunRow>(DATA_RUNS_TABLE, {
-      where: { and: [byId(id)] },
-      limit: 1,
-    });
+    const rows = await onMigrated(() =>
+      this.db.select<DataRunRow>(DATA_RUNS_TABLE, {
+        where: { and: [byId(id)] },
+        limit: 1,
+      })
+    );
     return rows[0] ?? null;
   }
 
@@ -262,14 +297,16 @@ export class RunsRepository {
       conditions.push({ column: "kind", op: "IN", value: [...input.kinds] });
     }
     if (input.after !== undefined) conditions.push(olderThan(input.after));
-    return this.db.select<DataRunRow>(DATA_RUNS_TABLE, {
-      ...(conditions.length === 0 ? {} : { where: { and: conditions } }),
-      orderBy: [
-        { column: "queuedAt", direction: "desc" },
-        { column: "id", direction: "desc" },
-      ],
-      limit: input.limit,
-    });
+    return onMigrated(() =>
+      this.db.select<DataRunRow>(DATA_RUNS_TABLE, {
+        ...(conditions.length === 0 ? {} : { where: { and: conditions } }),
+        orderBy: [
+          { column: "queuedAt", direction: "desc" },
+          { column: "id", direction: "desc" },
+        ],
+        limit: input.limit,
+      })
+    );
   }
 
   /** A run's kind, or `null` when there is no such run: the one fact a reader is judged by. */
@@ -279,6 +316,19 @@ export class RunsRepository {
       { columns: ["kind"], where: { and: [byId(id)] }, limit: 1 }
     );
     return rows[0]?.kind ?? null;
+  }
+
+  /**
+   * The runner that holds a run, or the pass it was handed to; `null` where
+   * nobody does or there is no such run. Reads that one column, so it answers
+   * on a database that doesn't hold what a run was started with yet.
+   */
+  async holderOf(id: string): Promise<string | null> {
+    const rows = await this.db.select<Pick<DataRunRow, "runnerId">>(
+      DATA_RUNS_TABLE,
+      { columns: ["runnerId"], where: { and: [byId(id)] }, limit: 1 }
+    );
+    return rows[0]?.runnerId ?? null;
   }
 
   /**

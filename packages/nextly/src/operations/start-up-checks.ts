@@ -156,6 +156,21 @@ export function mayRunWithoutPermission(
 /** The longest permission name the permissions table stores. */
 const MAX_PERMISSION_NAME_LENGTH = 100;
 
+/**
+ * The doors agents reach that hand a background run the credential its caller
+ * came with, so each pass of the run can ask after it again. Only these may
+ * serve a long operation: a run started through any other would go on after
+ * the pass that asked for it was taken away. The chat door isn't one, and is
+ * no candidate: AI apps look and read there, and the run path refuses them a
+ * long operation too. Frozen, so nothing that imports it can widen it.
+ */
+export const DOORS_THAT_BIND_RUNS: readonly Door[] = Object.freeze([
+  "site",
+] as const);
+
+/** The doors agents reach, on the network: the command door and the chat apps'. */
+const AGENT_DOORS: readonly Door[] = ["site", "chat"];
+
 /** The effects every declaration states, each a yes or a no. */
 const EFFECTS = ["destroys", "idempotent", "outside", "spendsAi"] as const;
 
@@ -734,11 +749,32 @@ const handlerProblems: DefinitionCheck = op => {
   return problems;
 };
 
-/** Whether it runs in the background. */
-const longProblems: DefinitionCheck = op =>
-  typeof op.long === "boolean"
-    ? []
-    : ["it does not say whether it is long-running"];
+/**
+ * Whether it runs in the background, and, on a door agents reach, whether its
+ * run can be held to who asked for it: through a door that says what they
+ * asked with, and on one stored permission each pass can ask for again.
+ */
+const longProblems: DefinitionCheck = op => {
+  if (typeof op.long !== "boolean") {
+    return ["it does not say whether it is long-running"];
+  }
+  const doors = Array.isArray(op.doors) ? op.doors : [];
+  const agents = AGENT_DOORS.filter(door => doors.includes(door));
+  if (!op.long || agents.length === 0) return [];
+  return [
+    ...agents
+      .filter(door => !DOORS_THAT_BIND_RUNS.includes(door))
+      .map(
+        door =>
+          `it is long-running and runs on the ${door} door, where AI apps only look and read and no background run starts`
+      ),
+    ...(op.permission?.kind === "permission"
+      ? []
+      : [
+          "it is long-running and agents reach it, so its background run is held to one stored permission at every pass, and it names none",
+        ]),
+  ];
+};
 
 /** At least one example, each with a summary; parsing them comes later. */
 const exampleShapeProblems: DefinitionCheck = op => {

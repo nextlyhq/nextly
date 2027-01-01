@@ -78,6 +78,7 @@ import {
   personOnlyRefusal,
   type CommandDoorCredentialKind,
 } from "../../domains/command-door/door-level";
+import type { RunCredential } from "../../domains/data/runs/run-credential";
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import type {
@@ -676,9 +677,25 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
 }
 
 /**
+ * The credential `caller` came with, as a background run it starts keeps it:
+ * its kind and its own id, never its token.
+ *
+ * @experimental
+ */
+export function runCredentialOf(caller: CommandDoorCaller): RunCredential {
+  return caller.kind === "api-key"
+    ? { kind: "api-key", id: caller.key.apiKeyId }
+    : {
+        kind: caller.credential.purpose,
+        id: caller.credential.credentialId,
+      };
+}
+
+/**
  * What the run path is handed for a run through this door as `actor`, beside
  * its approval rules: where its runs are recorded, the site's data as the
- * caller, the site's run record, the caller's own approval requests and the
+ * caller, the site's run record, the credential a background run is held to,
+ * the caller's own approval requests and the
  * person's API keys where the door gives them. One answer for one operation
  * and for each operation of a plan.
  *
@@ -695,6 +712,7 @@ export function runDependenciesOf(
     activity: actor.activity,
     site: actor.site,
     runs: { record: deps.runs(), operations: list.operations },
+    startedWith: runCredentialOf(caller),
     ...ownApprovalsOf(caller, origin, deps.approvals),
     ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),
   };

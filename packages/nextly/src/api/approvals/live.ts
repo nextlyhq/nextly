@@ -35,6 +35,7 @@ import type { OperationRunCredential } from "../../operations/run/activity";
 import type { CommandDoorCaller } from "../command-door/authenticate";
 import {
   approvedRunApprovals,
+  runCredentialOf,
   type CommandDoorActor,
 } from "../command-door/run";
 import type { CommandDoorSiteReads } from "../command-door/site-state";
@@ -137,10 +138,8 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
       // The credential recorded on the request, whose standing its approval
       // recorded: the run acts as it, and its rows name the approval.
       const credential = await credentialOf(site.adapter, request);
-      const actor = await site.actorFor(
-        { kind: "cli", credential },
-        approvalOf(request)
-      );
+      const caller: CommandDoorCaller = { kind: "cli", credential };
+      const actor = await site.actorFor(caller, approvalOf(request));
       const { level, lockedBy } = await effectiveAIAccessLevel(site.meta);
       let environment: PolicyEnvironment;
       try {
@@ -152,6 +151,9 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
         caller: actor.caller,
         site: actor.site,
         activity: actor.activity,
+        // What a long operation's run is held to: the approval lets it start while the
+        // credential that asked for it stands, and gives it no longer to run than that has.
+        startedWith: runCredentialOf(caller),
         // The person's keys, made under this request's approval, for an item that hands one over.
         ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),
         // Only the plans this request's approval covers go ahead past the page.

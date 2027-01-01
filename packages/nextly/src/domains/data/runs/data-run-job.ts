@@ -46,16 +46,24 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import { NextlyError } from "../../../errors";
+import { getNextlyLogger } from "../../../observability/logger";
+import type { ActivityLogService } from "../../../services/dashboard/activity-log-service";
+import { failureCode } from "../../audit/failure-code";
 import { readPersonActions } from "../../jobs/job-person-action-record";
 import { defineJob, type JobDefinition } from "../../jobs/job-registry";
 import { enqueueInTransaction } from "../../jobs/jobs-repository";
 import { JOBS_TABLE } from "../../jobs/jobs-table";
 
 import { liveRunAsReads, runAsResolver, type RunAsResolver } from "./run-as";
+import { startedWithOf } from "./run-credential";
 import { NO_HELD_EFFECTS, type RunHeldEffects } from "./run-held-effects";
 import type { RunKindRegistry } from "./run-kinds";
-import { runSteps, type RunRunner } from "./run-steps";
-import { RunsRepository, type RunsDatabase } from "./runs-repository";
+import { runSteps, type RunRunner, type StarterFellCause } from "./run-steps";
+import {
+  RunsRepository,
+  type DataRunRow,
+  type RunsDatabase,
+} from "./runs-repository";
 
 /** The job type every data run pass runs as. In core's reserved namespace. */
 export const DATA_RUN_JOB_SLUG = "nextly:data-run";
@@ -66,6 +74,16 @@ export const DATA_RUN_JOB_SLUG = "nextly:data-run";
  * on, short enough that the run barely notices.
  */
 export const UNKNOWN_KIND_RETRY_MS = 60_000;
+
+/**
+ * How long a pass that couldn't tell whether its run's starter still stands
+ * waits before the next asks again: long enough for a busy database to catch
+ * up, well inside the run's hold.
+ */
+const STARTER_UNCHECKED_RETRY_MS = 60_000;
+
+/** How long a pass on a database that isn't migrated yet waits before the next looks again. */
+const NOT_MIGRATED_RETRY_MS = 60_000;
 
 /** A pass's input, as stored on its job. */
 const passInput = z.object({ runId: z.string().min(1) });
@@ -168,11 +186,17 @@ export interface DataRunJobDeps {
   kinds: RunKindRegistry;
   heldEffects?: RunHeldEffects;
   /**
-   * Rebuilds a run's starter before each step of a kind that runs as them.
-   * Absent, the site's own: its users, its key service and its access
-   * decision, read on the pass's database.
+   * Judges the starter of a run a person started, once a pass, and rebuilds
+   * them for each step of a kind that runs as them. Absent, the site's own:
+   * its users, its credentials and keys and its access decision, read on the
+   * pass's database.
    */
   runAs?: RunAsResolver;
+  /**
+   * The Activity log of the installation the runs are kept in, which a run
+   * stopped for its starter is explained in. Absent, the process's own.
+   */
+  activityLog?: ActivityLogService;
   /** Overrides for tests; see `run-steps`. */
   stepBudgetMs?: number;
   marginMs?: number;
@@ -200,7 +224,7 @@ export function createDataRunJob(
       if (execution === null || execution.attempt !== context.attempt) return;
       const runner = passRunner(context.jobId, execution);
       const from = { holder: runner.id, job: context.jobId };
-      const result = await runSteps(
+      const pass = runSteps(
         {
           store: new RunsRepository(db),
           kinds: deps.kinds,
@@ -214,6 +238,9 @@ export function createDataRunJob(
               runAt: dueAt,
               waitsUntil: dueAt,
             }),
+          onStarterFell: (run, cause) =>
+            recordStarterFell(run, cause, deps.activityLog),
+          onStarterUnchecked: warnStarterUnchecked,
           now,
         },
         {
@@ -224,6 +251,20 @@ export function createDataRunJob(
           marginMs: deps.marginMs,
         }
       );
+      const result = await pass.catch(async (error: unknown) => {
+        // Tried again later, as below: attempts spent before `nextly migrate`
+        // has run would leave the run with no pass once it has.
+        const later = new Date(now().getTime() + NOT_MIGRATED_RETRY_MS);
+        if (
+          !isNotMigrated(error) ||
+          !(await passOnUnread(db, { runId, runner, from, now, later }))
+        ) {
+          throw error;
+        }
+        warnNotMigrated(runId, error);
+        return null;
+      });
+      if (result === null) return;
       if (result.outcome === "more") {
         await queueNextPass(db, { runId, from, now, runAt: null });
       } else if (result.outcome === "no_kind") {
@@ -235,12 +276,119 @@ export function createDataRunJob(
         // so the hold runs from now: a pass that never comes shows by it.
         const later = new Date(now().getTime() + UNKNOWN_KIND_RETRY_MS);
         await queueNextPass(db, { runId, from, now, runAt: later });
+      } else if (result.outcome === "unchecked") {
+        // Tried again later, for the same reason: attempts spent on a busy
+        // database would leave a run whose starter still stands with no pass.
+        const later = new Date(now().getTime() + STARTER_UNCHECKED_RETRY_MS);
+        await queueNextPass(db, { runId, from, now, runAt: later });
       }
     },
   });
   // A run goes on for as long as its pass lets it: it leaves the site's other
   // scheduled work its share of every pass (`run-jobs`).
   return { ...job, sharesPass: true };
+}
+
+/**
+ * Record in the site's Activity log that a run stopped because its starter no
+ * longer stands: the site's own act, naming the run, its kind, what kind of
+ * credential it was started with and why it stopped, and never the person,
+ * whose account may be gone. The run's own words say less, since whoever
+ * follows runs reads those. A row that can't be written is logged: the run
+ * has stopped whatever becomes of it.
+ */
+async function recordStarterFell(
+  run: DataRunRow,
+  cause: StarterFellCause,
+  log: ActivityLogService | undefined
+): Promise<void> {
+  const credential = startedWithOf(run.startedWith)?.credential.kind;
+  try {
+    // Loaded with the first run that stops so: most never do.
+    const { recordSettingsActivity } = await import(
+      "../../audit/record-settings-activity"
+    );
+    await recordSettingsActivity(
+      {
+        action: "run",
+        collection: "operation-runs",
+        entityId: run.id,
+        entityTitle: run.kind,
+        metadata: {
+          operation: run.kind,
+          outcome: "failed",
+          reason: cause,
+          ...(credential === undefined ? {} : { credential }),
+        },
+        bySite: true,
+      },
+      log === undefined ? {} : { log }
+    );
+  } catch (error) {
+    getNextlyLogger().warn({
+      kind: "data-run-stop-not-recorded",
+      message:
+        "A background run stopped because whoever started it no longer may, and the Activity log could not record it.",
+      runId: run.id,
+      reason: cause,
+      code: failureCode(error),
+    });
+  }
+}
+
+/** Say in the site's log that a pass took no step because its run's starter couldn't be judged. */
+function warnStarterUnchecked(run: DataRunRow, error: unknown): void {
+  getNextlyLogger().warn({
+    kind: "data-run-starter-unchecked",
+    message:
+      "A background run waits: whether whoever started it still may could not be checked. It is tried again in a minute.",
+    runId: run.id,
+    code: failureCode(error),
+  });
+}
+
+/** Whether `error` says the run's row can't be read until `nextly migrate` has run. */
+function isNotMigrated(error: unknown): error is NextlyError {
+  return NextlyError.is(error) && error.code === "NEXTLY_DATABASE_NOT_MIGRATED";
+}
+
+/** Say in the site's log that a pass took no step because the database isn't migrated. */
+function warnNotMigrated(runId: string, error: unknown): void {
+  getNextlyLogger().warn({
+    kind: "data-run-not-migrated",
+    message:
+      "A background run waits: this site's database has not been migrated for background runs. Run `nextly migrate`; it is tried again in a minute.",
+    runId,
+    code: failureCode(error),
+  });
+}
+
+/**
+ * Queue the next pass of a run this one couldn't read, and so never took up:
+ * handed on from whoever holds it, its hand-over to this pass or an attempt
+ * at it that stopped, and only where this pass may take it over from them.
+ * False where it may not, or where the run moved meanwhile.
+ */
+async function passOnUnread(
+  db: RunsDatabase,
+  pass: {
+    runId: string;
+    runner: RunRunner;
+    /** This pass, as the run's holder and by its job. */
+    from: { holder: string; job: string };
+    now: () => Date;
+    later: Date;
+  }
+): Promise<boolean> {
+  const { runId, runner, from, now, later } = pass;
+  const holder = (await new RunsRepository(db).holderOf(runId)) ?? from.holder;
+  if (holder !== from.holder && !runner.mayTakeOver(holder)) return false;
+  return queueNextPass(db, {
+    runId,
+    from: { holder, job: from.job },
+    now,
+    runAt: later,
+  });
 }
 
 /**
@@ -294,7 +442,7 @@ function heldElsewhere(runId: string, holder: string): NextlyError {
 /**
  * Queue the run's next pass and hand the run to it, together. When the run
  * is no longer this pass's to hand on (another pass holds it, or it ended),
- * nothing is queued.
+ * nothing is queued and the answer is false.
  */
 async function queueNextPass(
   db: RunsDatabase,
@@ -305,7 +453,7 @@ async function queueNextPass(
     now: () => Date;
     runAt: Date | null;
   }
-): Promise<void> {
+): Promise<boolean> {
   const { runId, from, runAt } = pass;
   // Thrown inside the transaction only to roll the queued pass back.
   const notOurs = heldElsewhere(runId, from.holder);
@@ -318,7 +466,9 @@ async function queueNextPass(
         () => notOurs
       )
     );
+    return true;
   } catch (error) {
     if (error !== notOurs) throw error;
+    return false;
   }
 }

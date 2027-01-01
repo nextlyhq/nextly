@@ -32,6 +32,21 @@
  * A cancel is honoured before the run's kind is looked for, so a run whose
  * kind this instance does not know can still be stopped.
  *
+ * ## Held to who started it
+ *
+ * A run a person started is held to them and to what they started it with
+ * (`run-as`), whatever its kind: both are judged once a pass, before its
+ * first step, and again before each later step of a kind whose steps act as
+ * them. Three answers, and only the first takes a step:
+ *
+ * - they stand: the pass goes on;
+ * - they don't, or the run doesn't say what it was started with: the run
+ *   fails, saying so, with no work done;
+ * - it can't be told (the database is busy, a value can't be read): neither.
+ *   The run stays as it is, and the caller tries again later.
+ *
+ * A run no person started is held to nobody, and goes on as it is.
+ *
  * @module domains/data/runs/run-steps
  */
 
@@ -44,14 +59,8 @@ import {
 } from "../../../auth/caller-scope";
 import { NextlyError } from "../../../errors";
 
-import {
-  inputWithoutRunAs,
-  keepsStarter,
-  STARTER_FELL_ERROR,
-  storedStarter,
-  type RunAsResolver,
-  type StandingStarter,
-} from "./run-as";
+import type { RunAsRefusal, RunAsResolver, StandingStarter } from "./run-as";
+import { startedWithOf } from "./run-credential";
 import { LONGEST_STEP_MS } from "./run-hold";
 import type { RunHeldEffects } from "./run-held-effects";
 import {
@@ -64,6 +73,7 @@ import {
   type RunStepOutcome,
 } from "./run-kinds";
 import type { DataRunRow, RunsRepository, SavedStep } from "./runs-repository";
+import { STARTED_WITH_UNKNOWN_ERROR, STARTER_FELL_ERROR } from "./starter-fell";
 
 /**
  * How long a step may take when the caller does not say. Never more than
@@ -71,6 +81,13 @@ import type { DataRunRow, RunsRepository, SavedStep } from "./runs-repository";
  * the shortest serverless time limit.
  */
 const DEFAULT_STEP_BUDGET_MS = 5_000;
+/**
+ * How long a pass goes on what it was told of its run's starter before it asks
+ * again, for a kind not asked before every step. Longer than a scheduled pass
+ * lasts, so those ask once; a pass with no such limit is held to its run's
+ * starter all the same.
+ */
+const STANDING_HOLDS_MS = 60_000;
 /** Time kept free at the end of a pass for the last write to commit. */
 const DEFAULT_PASS_MARGIN_MS = 2_000;
 
@@ -105,11 +122,19 @@ export interface RunStepsDeps {
   kinds: RunKindRegistry;
   heldEffects: RunHeldEffects;
   /**
-   * Rebuilds a run's starter before each step of a kind that runs as them
-   * (`run-as`). Absent, such a step never runs: its run fails as one whose
-   * starter can't be found standing.
+   * Judges the starter of a run a person started, and rebuilds them for a
+   * kind that runs as them (`run-as`). Absent, no step of such a run is
+   * taken: it fails as one whose starter can't be found standing.
    */
   runAs?: RunAsResolver;
+  /**
+   * Told of a run this runner stopped because its starter no longer stands,
+   * and why, once the run is marked. A failure of it is the caller's to keep
+   * from the run, which has stopped either way.
+   */
+  onStarterFell?: (run: DataRunRow, cause: StarterFellCause) => Promise<void>;
+  /** Told that a run's starter couldn't be judged, with the error, so no step was taken. */
+  onStarterUnchecked?: (run: DataRunRow, error: unknown) => void;
   /**
    * Queues the pass a run waits for until `dueAt` and hands the run to it, in
    * the transaction that saves the step that put it off, so a runner that
@@ -161,6 +186,9 @@ export interface RunStepsInput {
  * - `no_kind`: this instance does not know the run's kind, so it took no
  *   step and left the run as it was. During a rolling deploy an instance not
  *   replaced yet can meet a kind added since; the caller tries again later.
+ * - `unchecked`: whether the run's starter still stands could not be told, so
+ *   no further step was taken and the run was left as it was; the caller tries
+ *   again later.
  * - `paused`: a step paused the run; it waits for someone to resume it.
  * - `later`: a step put the run's next pass off until `retryAt`, queued with
  *   the step where the caller has passes (`RunStepsDeps.passLater`).
@@ -173,6 +201,7 @@ export type RunStepsOutcome =
   | "lost"
   | "idle"
   | "no_kind"
+  | "unchecked"
   | "paused"
   | "later";
 
@@ -199,12 +228,28 @@ export async function runSteps(
 
   let steps = 0;
   let longestMs = 0;
+  let judged: Judged | undefined;
   for (;;) {
     const startedAt = now();
     const stepDeadline = nextStepDeadline(input, startedAt, steps, longestMs);
     if (stepDeadline === null) return { outcome: "more", steps };
 
+    // A precondition of the step, asked before anything of it runs.
+    const standing = await standingFor(
+      deps,
+      kind,
+      run,
+      judged,
+      startedAt.getTime()
+    );
+    if (!("starter" in standing)) {
+      const outcome = await stopped(deps, run, input.runner.id, standing, now);
+      return { outcome, steps };
+    }
+    judged = standing;
+
     const ended = await takeStep(deps, kind, run, input.runner.id, {
+      starter: standing.starter,
       stepDeadline,
       startedAt,
       now,
@@ -499,31 +544,124 @@ function savedWith(
   };
 }
 
+/** Why a run's starter no longer stands, or why the run can't be held to one at all. */
+export type StarterFellCause =
+  | RunAsRefusal
+  /** A person started it, and it doesn't say with what: an earlier version's run. */
+  | "started-with-unknown"
+  /** What it keeps of its start is not what its kind's steps act on now. */
+  | "kind-changed"
+  /** Nobody started a run whose steps act as whoever did, or nothing here can judge them. */
+  | "no-starter";
+
 /**
- * Who a step of `kind` acts as, rebuilt from the run's record: nobody
- * for a kind that runs as nobody; `null` when the run's starter no longer
- * stands (or the run keeps none to act as, or nothing here can judge them),
- * so the step must not run. Nor may it where the run was started to act as
- * somebody and its kind no longer runs as its starter: its steps would go on
- * as nobody, held to no one's rights.
+ * What judging a run's starter came to: who the step acts as (nobody for a
+ * kind that runs as nobody), why the run stops, or the error that left it
+ * unanswered.
  */
-async function stepStarter(
+type Judgement =
+  | { readonly starter: StandingStarter | undefined }
+  | { readonly fell: StarterFellCause }
+  | { readonly unchecked: unknown };
+
+/**
+ * Whether the run may take a step, by who started it and with what, judged
+ * now. `samePass` says this pass has judged them already (`RunAsResolver`).
+ *
+ * A run nobody started is held to nobody. One a person started that keeps
+ * nothing of what they started it with can't be held to it, so it takes no
+ * step. Nor does one whose kind has changed under it: its steps would go on
+ * as nobody, held to no one's rights, or as somebody it wasn't started to act
+ * as.
+ */
+async function judgeStarter(
   deps: RunStepsDeps,
   kind: AnyRunKind,
-  run: DataRunRow
-): Promise<StandingStarter | undefined | null> {
-  if (kind.runAs === undefined) {
-    return keepsStarter(run.input) ? null : undefined;
+  run: DataRunRow,
+  samePass: boolean
+): Promise<Judgement> {
+  const acts = kind.runAs !== undefined;
+  if (run.startedBy === null) {
+    return acts || run.startedWith !== null
+      ? { fell: "no-starter" }
+      : { starter: undefined };
   }
-  const kept = storedStarter(run.input);
-  if (run.startedBy === null || kept === null || deps.runAs === undefined) {
-    return null;
+  const kept = startedWithOf(run.startedWith);
+  if (kept === null) return { fell: "started-with-unknown" };
+  if (kept.actsAs !== acts) return { fell: "kind-changed" };
+  if (deps.runAs === undefined) return { fell: "no-starter" };
+  try {
+    const answer = await deps.runAs.resolve(
+      { startedBy: run.startedBy, credential: kept.credential },
+      {
+        permissions: [
+          ...new Set([...kept.needs, ...(kind.runAs?.permissions ?? [])]),
+        ],
+      },
+      { samePass }
+    );
+    if (!answer.stands) return { fell: answer.cause };
+    return { starter: acts ? answer : undefined };
+  } catch (error) {
+    return { unchecked: error };
   }
-  const answer = await deps.runAs.resolve(
-    { startedBy: run.startedBy, keyId: kept.keyId },
-    kind.runAs
+}
+
+/** A run's starter found standing, or that it has none, and when this pass was told. */
+interface Judged {
+  readonly starter: StandingStarter | undefined;
+  readonly at: number;
+}
+
+/**
+ * The run's starter as this pass goes on: `earlier`, what it was already
+ * told, while that holds, or judged now. A kind whose steps act as their
+ * starter has them judged before every step, since each step acts with what
+ * they hold then.
+ */
+async function standingFor(
+  deps: RunStepsDeps,
+  kind: AnyRunKind,
+  run: DataRunRow,
+  earlier: Judged | undefined,
+  at: number
+): Promise<Judged | Exclude<Judgement, { starter: unknown }>> {
+  const holds = earlier !== undefined && at - earlier.at < STANDING_HOLDS_MS;
+  if (holds && kind.runAs === undefined) return earlier;
+  const answer = await judgeStarter(deps, kind, run, holds);
+  if (!("starter" in answer)) return answer;
+  return { starter: answer.starter, at: holds ? earlier.at : at };
+}
+
+/**
+ * Ends a pass whose run may take no step: the run failed, saying why in the
+ * words everybody who follows it may read, or left as it is where nothing
+ * could be told. `lost` where the run moved under this runner, which whoever
+ * moved it then decides.
+ */
+async function stopped(
+  deps: RunStepsDeps,
+  run: DataRunRow,
+  runnerId: string,
+  answer: Exclude<Judgement, { starter: unknown }>,
+  now: () => Date
+): Promise<"failed" | "lost" | "unchecked"> {
+  if ("unchecked" in answer) {
+    deps.onStarterUnchecked?.(run, answer.unchecked);
+    return "unchecked";
+  }
+  const failed = await deps.store.markFailed(
+    run.id,
+    run.step,
+    runnerId,
+    answer.fell === "started-with-unknown"
+      ? STARTED_WITH_UNKNOWN_ERROR
+      : STARTER_FELL_ERROR,
+    now()
   );
-  return answer.stands ? answer : null;
+  if (!failed) return "lost";
+  await deps.onStarterFell?.(run, answer.fell);
+  return "failed";
 }
 
 /**
@@ -551,38 +689,29 @@ function actingAs<T>(
 /**
  * Take one step and commit it with its writes. `null` when it was saved and
  * the run goes on; `paused` or a later pass when the step said so; otherwise
- * how the run ended here: `failed` when the step threw or its starter no
- * longer stands, `lost` when the run moved under this runner.
- *
- * A kind that runs as its starter has them judged first, before the step is
- * called: one who no longer stands fails the run with no work done for it.
+ * how the run ended here: `failed` when the step threw, `lost` when the run
+ * moved under this runner. Called only once the run's starter was found
+ * standing, with who the step acts as (`time.starter`).
  */
 async function takeStep(
   deps: RunStepsDeps,
   kind: AnyRunKind,
   run: DataRunRow,
   runnerId: string,
-  time: { stepDeadline: Date; startedAt: Date; now: () => Date }
+  time: {
+    starter: StandingStarter | undefined;
+    stepDeadline: Date;
+    startedAt: Date;
+    now: () => Date;
+  }
 ): Promise<"failed" | "lost" | StepThen> {
-  const { now } = time;
+  const { now, starter } = time;
   try {
-    const starter = await stepStarter(deps, kind, run);
-    if (starter === null) {
-      const failed = await deps.store.markFailed(
-        run.id,
-        run.step,
-        runnerId,
-        STARTER_FELL_ERROR,
-        now()
-      );
-      return failed ? "failed" : "lost";
-    }
     return await actingAs(starter, async () => {
       const outcome = await kind.step({
         runId: run.id,
         runnerId,
-        // The caller's own input: the key core keeps on it is not the kind's.
-        input: inputWithoutRunAs(run.input ?? {}),
+        input: run.input ?? {},
         position: run.position ?? {},
         step: run.step,
         stepDeadline: time.stepDeadline,

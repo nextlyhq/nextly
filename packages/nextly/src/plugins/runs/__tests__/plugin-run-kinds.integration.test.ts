@@ -33,7 +33,7 @@ import { AGENT_KEY_AGENT } from "../../../domains/agent-access/caller/agent-key"
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
 import { AI_ACCESS_META_KEY } from "../../../domains/command-door/ai-access-level";
 import type { DataRuns } from "../../../domains/data/runs/data-runs";
-import { RUN_STARTER_NO_LONGER_STANDS } from "../../../domains/data/runs/run-as";
+import { RUN_STARTER_NO_LONGER_STANDS } from "../../../domains/data/runs/starter-fell";
 import {
   defineRunKind,
   type RunAsCaller,
@@ -300,16 +300,18 @@ async function install(dialect: string) {
     runs: own.services.runs,
     otherRuns: other.services.runs,
     record: t.getService("dataRuns") as unknown as DataRuns,
-    /** The input each step was handed, in order. */
-    get inputs(): unknown[] {
-      return taken.map(each => each.input);
-    },
   };
 }
 
 /** A signed-in person as a route hands them on. */
 const signedIn = (userId: string): Promise<ReadCaller> =>
-  readCaller({ userId, authMethod: "session", permissions: [], roles: [] });
+  readCaller({
+    userId,
+    authMethod: "session",
+    sessionEpoch: 0,
+    permissions: [],
+    roles: [],
+  });
 
 /** An API key Ed makes on a role of its own, and the caller a route hands on for it. */
 async function edsKey(
@@ -407,7 +409,7 @@ describe.each(getConfiguredTestDialects())(
           input: { total: 5 },
           as: key.as,
         });
-        // The run keeps the key's id for itself; the plugin sees its own input.
+        // The run keeps the key's id apart; the plugin sees its own input.
         expect(run.input).toEqual({ total: 5 });
         expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
         expect(site.taken).toHaveLength(1);
@@ -679,6 +681,7 @@ describe.each(getConfiguredTestDialects())(
           readCaller({
             userId: "ed",
             authMethod: "session",
+            sessionEpoch: 0,
             permissions: [],
             roles: [],
             claims: { tenant: "acme" },
@@ -710,57 +713,62 @@ describe.each(getConfiguredTestDialects())(
         expect((await site.runs.get(taken.id))?.state).toBe("done");
       });
 
-      it("refuses caller input carrying the key core keeps for itself, and never shows a step that key", async () => {
+      it("keeps what a run was started with apart from its input, by id or epoch and never a token, and shows the plugin none of it", async () => {
         const site = await install(dialect);
         const key = await edsKey(site.t);
-        // A caller can't name a key the run would act with.
-        expect(
-          await codeOf(
-            site.runs.start({
-              kind: "test-runs.count",
-              input: { total: 1, "nextly:runAs": { keyId: key.id } },
-              as: await signedIn("ed"),
-            })
-          )
-        ).toBe("INVALID_INPUT");
-        expect(await site.runs.list()).toEqual([]);
+        const keptOf = async (kind: string, as: ReadCaller) => {
+          const run = await site.runs.start({
+            kind,
+            input: kind === "test-runs.count" ? { total: 1 } : {},
+            as,
+          });
+          expect(run).not.toHaveProperty("startedWith");
+          const stored = await site.record.get(run.id);
+          expect(stored?.startedBy).toBe("ed");
+          expect(stored?.input).toEqual(run.input);
+          return stored?.startedWith;
+        };
+        expect(await keptOf("test-runs.count", key.as)).toEqual({
+          credential: { kind: "api-key", id: key.id },
+          needs: [],
+          actsAs: true,
+        });
+        expect(await keptOf("test-runs.count", await signedIn("ed"))).toEqual({
+          credential: { kind: "session", sessionEpoch: 0 },
+          needs: [],
+          actsAs: true,
+        });
+        // A kind that runs as nobody is held to its starter all the same.
+        expect(await keptOf("test-runs.pausing", key.as)).toEqual({
+          credential: { kind: "api-key", id: key.id },
+          needs: [],
+          actsAs: false,
+        });
+      });
+    });
 
-        // Started on the key, the run keeps its id, and the step sees only
-        // its own input.
-        const run = await site.runs.start({
-          kind: "test-runs.count",
-          input: { total: 1 },
-          as: key.as,
-        });
-        const stored = await site.record.get(run.id);
-        expect(stored?.input).toEqual({
-          total: 1,
-          "nextly:runAs": { keyId: key.id },
-        });
-        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
-        expect(site.inputs).toEqual([{ total: 1 }]);
-        expect((await site.runs.get(run.id))?.input).toEqual({ total: 1 });
-
-        // Started on no key, the run says so, and the plugin sees none of it.
-        const own = await site.runs.start({
-          kind: "test-runs.count",
-          input: { total: 1 },
-          as: await signedIn("ed"),
-        });
-        expect(own.input).toEqual({ total: 1 });
-        expect((await site.record.get(own.id))?.input).toEqual({
-          total: 1,
-          "nextly:runAs": { keyId: null },
-        });
-        // A kind that runs as nobody is given nobody to act as later.
-        const nobodys = await site.runs.start({
-          kind: "test-runs.pausing",
-          input: {},
-          as: key.as,
-        });
-        const plain = await site.record.get(nobodys.id);
-        expect(plain?.startedBy).toBe("ed");
-        expect(plain?.input).toEqual({});
+    describe("a kind that runs as nobody, started by somebody", () => {
+      it("stops at its next pass once the key it was started on is revoked, and goes on while it stands (control)", async () => {
+        const site = await install(dialect);
+        const key = await edsKey(site.t);
+        for (const revoked of [false, true]) {
+          site.taken.length = 0;
+          const run = await site.runs.start({
+            kind: "test-runs.pausing",
+            input: {},
+            as: key.as,
+          });
+          expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+          expect((await site.runs.get(run.id))?.state).toBe("paused");
+          if (revoked) {
+            await site.t.getService("apiKeyService").revokeApiKey(key.id, "ed");
+          }
+          await site.runs.resume(run.id);
+          expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+          const after = await site.runs.get(run.id);
+          expect(after?.state).toBe(revoked ? "failed" : "done");
+          expect(site.taken).toHaveLength(revoked ? 1 : 2);
+        }
       });
     });
 
@@ -794,6 +802,65 @@ describe.each(getConfiguredTestDialects())(
         expect(await start("a")).toMatchObject({ id, state: "done" });
         expect(site.taken).toHaveLength(1);
         expect((await start("b")).id).not.toBe(id);
+      });
+
+      it("answers the one run on another credential too, held to the first alone, and never started again once that is gone", async () => {
+        const site = await install(dialect);
+        const key = await edsKey(site.t);
+        const start = (as: ReadCaller, once = "a") =>
+          site.runs.start({
+            kind: "test-runs.count",
+            input: { total: 5 },
+            as,
+            once,
+          });
+        const { id } = await start(key.as);
+        expect(await site.runs.driveNow(id)).toEqual({ ran: true });
+
+        // Ed himself, signed in: his start finds the run, and takes nothing over.
+        const signed = await signedIn("ed");
+        expect((await start(signed)).id).toBe(id);
+        expect((await site.record.get(id))?.startedWith).toMatchObject({
+          credential: { kind: "api-key", id: key.id },
+        });
+
+        // The key gone, the run stops, though Ed stands and asked for it too.
+        await site.t.getService("apiKeyService").revokeApiKey(key.id, "ed");
+        expect(await site.runs.driveNow(id)).toEqual({ ran: true });
+        expect(site.taken).toHaveLength(1);
+        expect(await start(signed)).toMatchObject({ id, state: "failed" });
+        expect(await site.runs.list()).toHaveLength(1);
+
+        // Another word starts it anew, held to his own session.
+        const anew = await start(signed, "b");
+        expect(anew.id).not.toBe(id);
+        expect(await site.runs.driveNow(anew.id)).toEqual({ ran: true });
+        expect(site.taken).toHaveLength(2);
+      });
+
+      it("is held to the one that made it where two credentials ask at the same instant", async () => {
+        const site = await install(dialect);
+        const key = await edsKey(site.t);
+        const callers = [key.as, await signedIn("ed")];
+        const asked = await Promise.all(
+          callers.map(as =>
+            site.runs.start({
+              kind: "test-runs.count",
+              // Which start's input was kept tells which start made the run.
+              input: { total: as === key.as ? 2 : 3 },
+              as,
+              once: "a",
+            })
+          )
+        );
+        expect(new Set(asked.map(run => run.id)).size).toBe(1);
+        const kept = await site.record.get(asked[0]?.id ?? "");
+        expect(kept?.startedWith).toMatchObject({
+          credential:
+            kept?.input?.total === 2
+              ? { kind: "api-key", id: key.id }
+              : { kind: "session", sessionEpoch: 0 },
+        });
       });
 
       it("is one person's: the same word from another starts a run of theirs", async () => {

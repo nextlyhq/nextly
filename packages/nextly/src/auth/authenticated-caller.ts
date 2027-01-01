@@ -7,13 +7,15 @@
  * when it began. An AI app's connection is the case in point. Its door knows whose it is, and that
  * person's id alone would say nothing of what they allowed the app, or that they ended it since.
  *
- * So the one place that makes a caller from an authenticated request (`readCaller`) records it here,
- * by the object itself, as the key of a scope is (`scopeKeyId`). A copy, or a caller that names
- * another person or key since, is not one it made. Whether the sign-in carried claims is recorded
- * too, so taking them off the caller afterwards does not hide that it had them.
+ * So whoever makes a caller from an authenticated call records it here, by the object itself, as the
+ * key of a scope is (`scopeKeyId`), with the credential it came with, by its id: `readCaller`, for a
+ * request's own caller. A copy, or a caller that names another person or key since, is not one they
+ * made. Whether the sign-in carried claims is recorded too, so taking them off the caller afterwards
+ * does not hide that it had them.
  *
  * @module auth/authenticated-caller
  */
+import type { RunCredential } from "../domains/data/runs/run-credential";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
 import { sharedAcrossCopies } from "../shared/lib/shared-across-copies";
 
@@ -24,6 +26,7 @@ import { holdsClaims } from "./user-context";
 interface Made {
   readonly userId: unknown;
   readonly scope: AuthenticatedScope | undefined;
+  readonly credential: RunCredential | undefined;
   /** Whether the sign-in carried claims of its own. */
   readonly claimed: boolean;
 }
@@ -33,14 +36,30 @@ const MADE = sharedAcrossCopies(
   () => new WeakMap<ReadCaller, Made>()
 );
 
-/** Records `caller` as made from an authenticated request, and hands it back. */
-export function madeByAuthentication(caller: ReadCaller): ReadCaller {
+/**
+ * Records `caller` as made from an authenticated call, and hands it back. `credential` is what the
+ * call came with; left out where that isn't known, and then no work can go on as this caller.
+ */
+export function madeByAuthentication(
+  caller: ReadCaller,
+  credential?: RunCredential
+): ReadCaller {
   MADE.set(caller, {
     userId: caller.user.id,
     scope: caller.authenticatedScope,
+    credential,
     claimed: holdsClaims(caller.user),
   });
   return caller;
+}
+
+/** What `caller` came with, or undefined for one authentication didn't make, or didn't say it of. */
+export function credentialOfCaller(
+  caller: ReadCaller
+): RunCredential | undefined {
+  return isMadeByAuthentication(caller)
+    ? MADE.get(caller)?.credential
+    : undefined;
 }
 
 /** Whether authentication made `caller`, and it still names the person and the key it was made for. */

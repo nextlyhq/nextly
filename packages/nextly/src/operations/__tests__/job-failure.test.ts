@@ -7,7 +7,8 @@
  *
  * What separates a correct mapping from a plausible broken one: the stored message handed to every
  * door alike (the site and chat doors would show it), or withheld from the local door too (the
- * control: a person on their own machine loses what failed).
+ * control: a person on their own machine loses what failed), or a step's text let through for
+ * beginning as one of core's own two sentences does, which every door is told.
  *
  * What it made, for a run no long operation started: its result and the names of what it counts are
  * told on the person's own machine, and elsewhere only to whoever its kind lets read them. A
@@ -15,6 +16,10 @@
  */
 import { describe, expect, it } from "vitest";
 
+import {
+  STARTED_WITH_UNKNOWN_ERROR,
+  STARTER_FELL_ERROR,
+} from "../../domains/data/runs/starter-fell";
 import type { Door } from "../definition";
 import { assembleOperationList } from "../list";
 import { jobOf } from "../long/job";
@@ -79,6 +84,22 @@ describe("a failed background run's job", () => {
         message: "The background run failed.",
       });
       expect(JSON.stringify(job)).not.toContain("nextly_posts_pkey");
+    }
+  );
+
+  it.each<Door>(["site", "chat"])(
+    "is told through the %s door that whoever started it no longer may, in core's own words alone",
+    async door => {
+      for (const error of [STARTER_FELL_ERROR, STARTED_WITH_UNKNOWN_ERROR]) {
+        const told = async (stored: string) =>
+          (await jobOf({ ...failedRun(), error: stored }, undefined, door))
+            .failure?.message;
+        expect(await told(error)).toBe(error);
+        // A step's own text is withheld, also where it begins as core's does.
+        expect(await told(`${error} ${STORED}`)).toBe(
+          "The background run failed."
+        );
+      }
     }
   );
 

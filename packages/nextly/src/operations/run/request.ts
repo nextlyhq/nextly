@@ -8,6 +8,7 @@
  * @experimental
  */
 import type { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
+import type { RunCredential } from "../../domains/data/runs/run-credential";
 import type {
   Door,
   EntityPermissionAction,
@@ -147,6 +148,16 @@ export interface OperationRunDependencies {
    * followed only with `manage-background-jobs`.
    */
   readonly runs?: OperationRunsDependency;
+  /**
+   * The credential the door resolved the caller from, by its kind and id:
+   * what a long operation's background run is held to at every pass. Never
+   * from the caller's input. Left out only by the door on the person's own
+   * machine, which takes none; any other door that leaves it out can't start
+   * a long operation for a person.
+   *
+   * @experimental
+   */
+  readonly startedWith?: RunCredential;
   /**
    * The approval requests of the caller's own command-line sign-in, held to
    * it by the door that resolved the caller's credential: what an operation

@@ -19,6 +19,7 @@
  * @module di/registrations/register-jobs
  */
 
+import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { nextly } from "../../direct-api/nextly";
 import { APPROVAL_WAITING_NOTICE } from "../../domains/agent-access/approvals/approval-notice";
 import { approvalRunKind } from "../../domains/agent-access/approvals/approval-run-kind";
@@ -89,6 +90,7 @@ import { collectJobs } from "../../plugins/jobs/collect-jobs";
 import { registerPluginRunKinds } from "../../plugins/runs/collect-run-kinds";
 import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
+import { ActivityLogService } from "../../services/dashboard/activity-log-service";
 import type { Logger } from "../../services/shared";
 import { container } from "../container";
 import type { NextlyServiceConfig } from "../register";
@@ -264,17 +266,18 @@ export function registerJobServices(ctx: RegistrationContext): void {
     "dataRunKinds",
     () => dataRunKinds
   );
-  // A run's starter, and the key they started it on, are judged by this
-  // registration: its key service and its AI access setting, on the database
-  // the run is kept in, and the rules its collections declare. Bound here
-  // rather than read from the container when the run record is built, which a
-  // plugin's context left from this registration may first ask for once the
-  // container holds another's services.
+  // A run's starter, and what they started it with, are judged by this
+  // registration: its key service, its credentials and its AI access setting,
+  // on the database the run is kept in, and the rules its collections declare.
+  // Bound here rather than read from the container when the run record is
+  // built, which a plugin's context left from this registration may first ask
+  // for once the container holds another's services.
   const runAsSite: RunAsSite = {
     keys: {
       keyStandingById: (keyId, own) =>
         new ApiKeyService(adapter, logger).keyStandingById(keyId, own),
     },
+    credentials: cliCredentialStore(adapter),
     meta: new MetaService(adapter, logger),
     rules: container.get<RBACAccessControlService>("rbacAccessControlService"),
   };
@@ -497,6 +500,9 @@ export function registerJobServices(ctx: RegistrationContext): void {
         kinds: dataRunKinds,
         heldEffects: heldRunEffects,
         runAs: runAs(),
+        // Bound as the judge of its runs is: a run this registration stops is
+        // explained where the run is kept.
+        activityLog: new ActivityLogService(adapter, logger),
       })
     );
     // What a data run's writes held back, done once its run ends: every

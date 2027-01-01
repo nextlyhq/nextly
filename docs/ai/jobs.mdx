@@ -150,7 +150,7 @@ Every entry is run as the person who started the job, or the API key they starte
 
 - a model is told only of fields they may read, and never of what [the site holds back](/docs/ai/runs#what-is-never-sent);
 - an entry they may not change fails, and the job goes on;
-- once their account or key no longer stands, or they lose one of the two permissions or their right to the collection, the job stops, and no model is asked for them again.
+- once their account or key no longer stands, or they lose one of the two permissions or their right to the collection, the job stops, and no model is asked for them again. It is held to [what they started it with](/docs/plugins/run-kinds#a-run-stops-with-whoever-started-it) too: a job started in the admin stops once its person has a new password, whoever set it, not when they sign out.
 
 ## What is paid once
 

@@ -2,8 +2,9 @@
  * `nextly_data_runs` on MySQL. See `postgres.ts` for what each column is for.
  *
  * Ids are `varchar(191)`, as `users.id` is on MySQL. `json` columns hold the
- * counts, position, input and result: MySQL stores them in its binary JSON
- * form with longtext-class limits, so a large result is not cut short.
+ * counts, position, input, result and what the run was started with: MySQL
+ * stores them in its binary JSON form with longtext-class limits, so a large
+ * result is not cut short.
  * `datetime(3)` keeps the milliseconds, as the other core tables do.
  *
  * @module schemas/data-runs/mysql
@@ -43,6 +44,7 @@ export const nextlyDataRunsMysql = mysqlTable(
     step: int("step").notNull().default(0),
     planDigest: varchar("plan_digest", { length: 191 }),
     startedBy: varchar("started_by", { length: 191 }),
+    startedWith: json("started_with"),
     onBehalfOf: varchar("on_behalf_of", { length: 191 }),
     siteRole: varchar("site_role", { length: 191 }),
     backupId: varchar("backup_id", { length: 191 }),

@@ -48,6 +48,10 @@ import { CliError } from "../../cli/errors/cli-error";
 import { approvalRequestView } from "../../domains/agent-access/approvals/request-view";
 import { failureCode } from "../../domains/audit/failure-code";
 import type { DataRunView } from "../../domains/data/runs/data-runs";
+import type {
+  RunCredential,
+  RunStarter,
+} from "../../domains/data/runs/run-credential";
 import type { RunSteerer } from "../../domains/data/runs/run-kinds";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
@@ -947,7 +951,7 @@ async function ranToEnd(
     return ended("failed", { error: ran.error, ...withPlan(context.plan) });
   }
   if (op.long) {
-    return startedRun(op, context, ran.result, dependencies);
+    return startedRun(op, request, context, ran.result, dependencies);
   }
   // The secret goes only on a done run's outcome, in its own field: a run
   // that stopped or failed carries none, so no error path holds it.
@@ -965,6 +969,8 @@ async function ranToEnd(
  *
  * - A door that keeps no runs can neither start a long operation's run nor read or steer one: a
  *   failure of the site, never a refusal of the person.
+ * - Nor can a door that doesn't say what the person asked with start one for them: the run would be
+ *   held to nothing they, or the site, can take away.
  * - An operation on the caller's own approval requests never runs unscoped: where the door knows
  *   no command-line sign-in to hold them to (an API key, this machine), it is refused.
  * - An operation that hands a secret over is refused where the door hands it no person's keys
@@ -977,6 +983,13 @@ function withoutWhatItNeeds(
 ): OperationRunOutcome | undefined {
   if (dependencies.runs === undefined && needsRuns(op)) {
     return ended("failed", { error: noRunsKept(op, request.door) });
+  }
+  if (
+    op.long &&
+    request.caller.kind === "person" &&
+    startedWithAt(request.door, dependencies) === undefined
+  ) {
+    return ended("failed", { error: noRunBound(op, request.door) });
   }
   if (
     op.permission.kind === "own-approval-requests" &&
@@ -1011,6 +1024,50 @@ function noRunsKept(op: RunnableOperation, door: Door): NextlyError {
   });
 }
 
+/** The failure of a long operation on a door that names no credential to hold its run to. */
+function noRunBound(op: RunnableOperation, door: Door): NextlyError {
+  return NextlyError.internal({
+    logContext: {
+      reason: "long-operation-door-names-no-credential",
+      operation: op.id,
+      door,
+    },
+  });
+}
+
+/**
+ * What a person asking through `door` asks with: the credential the door resolved them from, or,
+ * on their own machine, where none is presented, being its owner.
+ */
+function startedWithAt(
+  door: Door,
+  dependencies: OperationRunDependencies
+): RunCredential | undefined {
+  return (
+    dependencies.startedWith ??
+    (door === "local" ? { kind: "local-owner" } : undefined)
+  );
+}
+
+/** Who a run through `door` is started by, and with what; null where no person asked for it. */
+function starterAt(
+  door: Door,
+  access: OperationAccess,
+  dependencies: OperationRunDependencies
+): RunStarter | null {
+  const startedBy = personIdOf(access);
+  if (startedBy === null) return null;
+  const credential = startedWithAt(door, dependencies);
+  // Refused before anything was planned (`withoutWhatItNeeds`); refused here too should a run
+  // reach this another way, rather than recorded as nobody's.
+  if (credential === undefined) {
+    throw NextlyError.internal({
+      logContext: { reason: "long-operation-door-names-no-credential", door },
+    });
+  }
+  return { startedBy, credential };
+}
+
 /**
  * How a long operation's run ends once its code answered its background run's input: the run
  * recorded on the door's run record, its job handed back at once as `started`. A door that keeps
@@ -1018,6 +1075,7 @@ function noRunsKept(op: RunnableOperation, door: Door): NextlyError {
  */
 async function startedRun(
   op: RunnableOperation,
+  request: OperationRunRequest,
   context: OperationRunContext,
   input: unknown,
   dependencies: OperationRunDependencies
@@ -1034,7 +1092,8 @@ async function startedRun(
       record: runs.record,
       operation: op,
       input,
-      startedBy: personIdOf(context.access),
+      starter: starterAt(context.door, context.access, dependencies),
+      askedEarlier: request.approvedRun !== undefined,
       planDigest: context.plan?.fingerprint ?? null,
       door: context.door,
     });
